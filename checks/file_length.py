@@ -18,13 +18,17 @@ left without one. A file that is one concept and cannot be cut cleanly is
 listed in ``EXCEPTIONS`` with the reason it cannot be split; any other file
 over its limit is split along clean boundaries.
 
-Usage: python3 -m checks.file_length [--staged] [PATH...]
+Usage: python3 -m checks.file_length [--staged] [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence
 import sys
 
+from checks import report
 from checks import sources
+
+# The rule that names this validator's failures.
+RULE = "file_length"
 
 IMPLEMENTATION_SUFFIXES = (".cc", ".cc.in", ".cu")
 SOURCE_TREES = ("src/", "apps/umbra/")
@@ -58,7 +62,7 @@ def applies_to(path: str) -> bool:
     return limit_of(path) is not None
 
 
-def validate(path: str, text: str) -> list[str]:
+def validate(path: str, text: str) -> list[report.Failure]:
     """Validates that a file is within its limit of lines.
 
     Args:
@@ -66,15 +70,20 @@ def validate(path: str, text: str) -> list[str]:
         text: The content of the file.
 
     Returns:
-        The human-readable errors; empty when the file is within its limit.
+        The failures; empty when the file is within its limit.
     """
     limit = limit_of(path)
     lines = text.count("\n") + (bool(text) and not text.endswith("\n"))
     if limit is None or lines <= limit:
         return []
     return [
-        f"{path}:{limit + 1}: {lines} lines, over the limit of {limit}; "
-        "split it along clean boundaries (CONTRIBUTING.md, Style and lint)"
+        report.Failure(
+            RULE,
+            f"{lines} lines, over the limit of {limit}; split it along clean "
+            "boundaries (CONTRIBUTING.md, Style and lint)",
+            path,
+            limit + 1,
+        )
     ]
 
 

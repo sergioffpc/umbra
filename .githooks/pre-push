@@ -249,10 +249,14 @@ def build_and_test() -> int:
     if missing:
         return report.fail(
             "cannot build and test before pushing",
-            [
-                "not found on PATH: " + ", ".join(missing),
-                "push from the devcontainer, the only supported environment",
-            ],
+            report.messages(
+                "pre-push",
+                [
+                    "not found on PATH: " + ", ".join(missing),
+                    "push from the devcontainer, the only supported"
+                    " environment",
+                ],
+            ),
         )
     print(
         "pre-push: debug build and tests (python3 -m forge check)",
@@ -317,10 +321,16 @@ def main(argv: Sequence[str], refs: Iterable[str]) -> int:
                 push.commits.append(sha)
             if sha not in unsigned and not is_signed(sha):
                 unsigned[sha] = subject(sha)
-    status = report.fail("invalid branch name", branch_errors)
+    status = report.fail(
+        "invalid branch name",
+        report.messages(branch_name.RULE, branch_errors),
+    )
     signature_errors = [f"unsigned commit {line}" for line in unsigned.values()]
     status = (
-        report.fail("push contains unsigned commits", signature_errors)
+        report.fail(
+            "push contains unsigned commits",
+            report.messages("pre-push", signature_errors),
+        )
         or status
     )
     if status or not push.trees:

@@ -7,14 +7,18 @@ description block, is ``#pragma once``, and the header has no include guard:
 no ``#ifndef NAME`` or ``#if !defined(NAME)`` whose next directive is a
 bare ``#define NAME`` (CONTRIBUTING.md, Style and lint).
 
-Usage: python3 -m checks.pragma_once [--staged] [PATH...]
+Usage: python3 -m checks.pragma_once [--staged] [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence
 import re
 import sys
 
+from checks import report
 from checks import sources
+
+# The rule that names this validator's failures.
+RULE = "pragma_once"
 
 PRAGMA_ONCE = "#pragma once"
 DIRECTIVE = re.compile(r"^\s*#")
@@ -65,7 +69,7 @@ def guards(text: str) -> list[tuple[int, str]]:
     return found
 
 
-def validate(path: str, text: str) -> list[str]:
+def validate(path: str, text: str) -> list[report.Failure]:
     """Validates that a header opens with #pragma once.
 
     Args:
@@ -73,18 +77,28 @@ def validate(path: str, text: str) -> list[str]:
         text: The content of the header.
 
     Returns:
-        The human-readable errors; empty when the header is valid.
+        The failures; empty when the header is valid.
     """
     errors = [
-        f"{path}:{number}: include guard {name}; '{PRAGMA_ONCE}' replaces it"
+        report.Failure(
+            RULE,
+            f"include guard {name}; '{PRAGMA_ONCE}' replaces it",
+            path,
+            number,
+        )
         for number, name in guards(text)
     ]
     number, first = next(iter(directives(text)), (1, ""))
     if first != PRAGMA_ONCE:
         errors.insert(
             0,
-            f"{path}:{number}: the first directive of a header is "
-            f"'{PRAGMA_ONCE}', after the SPDX header and description block",
+            report.Failure(
+                RULE,
+                f"the first directive of a header is '{PRAGMA_ONCE}', after "
+                "the SPDX header and description block",
+                path,
+                number,
+            ),
         )
     return errors
 

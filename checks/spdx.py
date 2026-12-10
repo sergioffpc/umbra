@@ -6,14 +6,18 @@ Every source file (code, build and tool configuration; see
 ``sources.is_source``) identifies its license as Apache-2.0 in a comment
 within its first lines: ``SPDX-License-Identifier: Apache-2.0``.
 
-Usage: python3 -m checks.spdx [--staged] [PATH...]
+Usage: python3 -m checks.spdx [--staged] [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence
 import re
 import sys
 
+from checks import report
 from checks import sources
+
+# The rule that names this validator's failures.
+RULE = "spdx"
 
 # The header may follow a shebang and a file-type comment.
 HEAD_LINES = 5
@@ -25,7 +29,7 @@ def applies_to(path: str) -> bool:
     return sources.is_source(path)
 
 
-def validate(path: str, text: str) -> list[str]:
+def validate(path: str, text: str) -> list[report.Failure]:
     """Validates the SPDX header of a file.
 
     Args:
@@ -33,14 +37,19 @@ def validate(path: str, text: str) -> list[str]:
         text: The content of the file.
 
     Returns:
-        The human-readable errors; empty when the header is present.
+        The failures; empty when the header is present.
     """
     head = text.splitlines()[:HEAD_LINES]
     if any(HEADER.search(line) for line in head):
         return []
     return [
-        f"{path}:1: no 'SPDX-License-Identifier: Apache-2.0' comment in the "
-        f"first {HEAD_LINES} lines"
+        report.Failure(
+            RULE,
+            "no 'SPDX-License-Identifier: Apache-2.0' comment in the first "
+            f"{HEAD_LINES} lines",
+            path,
+            1,
+        )
     ]
 
 

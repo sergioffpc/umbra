@@ -254,7 +254,22 @@ jobs:
 
       - name: Build and test
         id: build
-        run: python3 -m forge check --preset debug
+        run: python3 -m forge check --preset debug --junit build/junit.xml
+
+      # The failed tests, each with the file and line of its first failure,
+      # in the job's summary, and ctest's JUnit report as an artifact.
+      - name: Failed tests
+        if: failure() && steps.build.outcome == 'failure'
+        run: python3 -m forge check --summary build/junit.xml
+
+      - name: Upload the test report
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-debug-${{ matrix.arch }}
+          path: build/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Compiler cache statistics
         if: always()
@@ -322,7 +337,22 @@ jobs:
 
       - name: Build and test
         id: build
-        run: python3 -m forge check --preset release
+        run: python3 -m forge check --preset release --junit build/junit.xml
+
+      # The failed tests, each with the file and line of its first failure,
+      # in the job's summary, and ctest's JUnit report as an artifact.
+      - name: Failed tests
+        if: failure() && steps.build.outcome == 'failure'
+        run: python3 -m forge check --summary build/junit.xml
+
+      - name: Upload the test report
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-release-${{ matrix.arch }}
+          path: build/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Compiler cache statistics
         if: always()
@@ -516,7 +546,22 @@ jobs:
 
       - name: Build and test
         id: build
-        run: python3 -m forge check --preset asan
+        run: python3 -m forge check --preset asan --junit build/junit.xml
+
+      # The failed tests, each with the file and line of its first failure,
+      # in the job's summary, and ctest's JUnit report as an artifact.
+      - name: Failed tests
+        if: failure() && steps.build.outcome == 'failure'
+        run: python3 -m forge check --summary build/junit.xml
+
+      - name: Upload the test report
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-asan-${{ matrix.arch }}
+          path: build/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Compiler cache statistics
         if: always()
@@ -581,7 +626,22 @@ jobs:
 
       - name: Build and test
         id: build
-        run: python3 -m forge check --preset tsan
+        run: python3 -m forge check --preset tsan --junit build/junit.xml
+
+      # The failed tests, each with the file and line of its first failure,
+      # in the job's summary, and ctest's JUnit report as an artifact.
+      - name: Failed tests
+        if: failure() && steps.build.outcome == 'failure'
+        run: python3 -m forge check --summary build/junit.xml
+
+      - name: Upload the test report
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-tsan-${{ matrix.arch }}
+          path: build/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Compiler cache statistics
         if: always()
@@ -646,7 +706,22 @@ jobs:
 
       - name: Build and test
         id: build
-        run: python3 -m forge check --preset rtsan
+        run: python3 -m forge check --preset rtsan --junit build/junit.xml
+
+      # The failed tests, each with the file and line of its first failure,
+      # in the job's summary, and ctest's JUnit report as an artifact.
+      - name: Failed tests
+        if: failure() && steps.build.outcome == 'failure'
+        run: python3 -m forge check --summary build/junit.xml
+
+      - name: Upload the test report
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-rtsan-${{ matrix.arch }}
+          path: build/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Compiler cache statistics
         if: always()
@@ -862,9 +937,27 @@ jobs:
           restore-keys: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-
 
       - name: Lint
+        id: lint
         env:
           SINCE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
-        run: python3 -m forge lint ${SINCE:+--since "$SINCE"}
+        run: >-
+          python3 -m forge lint --json build/lint.json
+          ${SINCE:+--since "$SINCE"}
+
+      # The failures, each with its file and line, in the job's summary, and
+      # their JSON records as an artifact.
+      - name: Lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        run: python3 -m forge lint --summary build/lint.json
+
+      - name: Upload the lint failures
+        if: failure() && steps.lint.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-${{ matrix.arch }}
+          path: build/lint.json
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Save the clang-tidy cache
         if: always()

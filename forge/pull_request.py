@@ -107,14 +107,18 @@ def check_branch_name(pull: PullRequest) -> int:
     if pull.author == DEPENDABOT:
         return 0
     errors = branch_name.validate(pull.head, pull_request=True)
-    return report.fail("invalid branch name", errors)
+    return report.fail(
+        "invalid branch name", report.messages(branch_name.RULE, errors)
+    )
 
 
 def check_title(pull: PullRequest) -> int:
     """Validates the title as a commit message without a sign-off."""
     message = commit_message.clean(f"{pull.title}\n")
     errors = commit_message.validate(message, commit_message.allowed_scopes())
-    return report.fail("invalid commit message", errors)
+    return report.fail(
+        "invalid commit message", report.messages(commit_message.RULE, errors)
+    )
 
 
 def commit_errors(
@@ -175,7 +179,10 @@ def check_commits(pull: PullRequest) -> int:
         )
     for commit in commits:
         errors.extend(commit_errors(commit, scopes, merges_allowed))
-    return report.fail("invalid pull request commits", errors)
+    return report.fail(
+        "invalid pull request commits",
+        report.messages(commit_message.RULE, errors),
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

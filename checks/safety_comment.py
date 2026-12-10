@@ -9,14 +9,18 @@ above it must start with ``// SAFETY: <why the region is sound>``. Every
 UMBRA_UNSAFE_BUFFER_BEGIN is closed by an UMBRA_UNSAFE_BUFFER_END in the same
 file.
 
-Usage: python3 -m checks.safety_comment [--staged] [PATH...]
+Usage: python3 -m checks.safety_comment [--staged] [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence
 import re
 import sys
 
+from checks import report
 from checks import sources
+
+# The rule that names this validator's failures.
+RULE = "safety_comment"
 
 BUFFER_BEGIN = re.compile(
     r"\bUMBRA_UNSAFE_BUFFER_BEGIN\b|unsafe_buffer_usage\s+begin"
@@ -56,7 +60,7 @@ def has_safety_comment(lines: Sequence[str], index: int) -> bool:
     return first < index and bool(SAFETY.match(lines[first]))
 
 
-def validate(path: str, text: str) -> list[str]:
+def validate(path: str, text: str) -> list[report.Failure]:
     """Validates the unsafe regions of a C++ file.
 
     Args:
@@ -64,8 +68,7 @@ def validate(path: str, text: str) -> list[str]:
         text: The content of the file.
 
     Returns:
-        The human-readable errors; empty when every region is justified and
-        closed.
+        The failures; empty when every region is justified and closed.
     """
     lines = text.splitlines()
     errors = []
@@ -79,27 +82,47 @@ def validate(path: str, text: str) -> list[str]:
             lines, index
         ):
             errors.append(
-                f"{path}:{number}: an unsafe region must be immediately "
-                "preceded by a '// SAFETY: <reason>' comment"
+                report.Failure(
+                    RULE,
+                    "an unsafe region must be immediately preceded by a "
+                    "'// SAFETY: <reason>' comment",
+                    path,
+                    number,
+                )
             )
         if opens_buffer:
             if open_line:
                 errors.append(
-                    f"{path}:{number}: unsafe buffer region nested in the "
-                    f"one opened on line {open_line}"
+                    report.Failure(
+                        RULE,
+                        "unsafe buffer region nested in the one opened on "
+                        f"line {open_line}",
+                        path,
+                        number,
+                    )
                 )
             open_line = number
         elif BUFFER_END.search(code(line)):
             if not open_line:
                 errors.append(
-                    f"{path}:{number}: UMBRA_UNSAFE_BUFFER_END without a "
-                    "matching UMBRA_UNSAFE_BUFFER_BEGIN"
+                    report.Failure(
+                        RULE,
+                        "UMBRA_UNSAFE_BUFFER_END without a matching "
+                        "UMBRA_UNSAFE_BUFFER_BEGIN",
+                        path,
+                        number,
+                    )
                 )
             open_line = 0
     if open_line:
         errors.append(
-            f"{path}:{open_line}: unsafe buffer region never closed with "
-            "UMBRA_UNSAFE_BUFFER_END"
+            report.Failure(
+                RULE,
+                "unsafe buffer region never closed with "
+                "UMBRA_UNSAFE_BUFFER_END",
+                path,
+                open_line,
+            )
         )
     return errors
 

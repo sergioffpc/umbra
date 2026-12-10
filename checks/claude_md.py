@@ -19,7 +19,10 @@ drifted from its owner:
 
 The rules in prose are not checked: each names its owner in CONTRIBUTING.md.
 
-Usage: python3 -m checks.claude_md [--staged]
+With --json FILE the failures are also written as JSON records (see
+``checks.report``).
+
+Usage: python3 -m checks.claude_md [--staged] [--json FILE]
 """
 
 import argparse
@@ -71,6 +74,8 @@ class Limit(NamedTuple):
 FUNCTION_SIZE = "readability-function-size."
 # What the line of CLAUDE.md that copies the function limits names, so that
 # a number of lines or parameters elsewhere in it is not taken for a limit.
+# The rule that names this validator's failures.
+RULE = "claude_md"
 LIMITS_RULE = "readability-function-size"
 LIMITS = (
     Limit(
@@ -114,7 +119,7 @@ def numbered_lines(text: str) -> Iterator[tuple[int, str]]:
     yield from enumerate(text.splitlines(), 1)
 
 
-def limit_errors(claude: str, clang_tidy: str) -> list[str]:
+def limit_errors(claude: str, clang_tidy: str) -> list[report.Failure]:
     """Returns where CLAUDE.md's function limits differ from .clang-tidy's.
 
     Args:
@@ -140,13 +145,22 @@ def limit_errors(claude: str, clang_tidy: str) -> list[str]:
         ]
         if not cited:
             errors.append(
-                f"{CLAUDE_MD}: its line that names {LIMITS_RULE} gives no"
-                f" limit of {limit.name}; {CLANG_TIDY}"
-                f" sets {limit.option} to {expected}"
+                report.Failure(
+                    RULE,
+                    f"its line that names {LIMITS_RULE} gives no limit of"
+                    f" {limit.name}; {CLANG_TIDY} sets {limit.option} to"
+                    f" {expected}",
+                    CLAUDE_MD,
+                )
             )
         errors.extend(
-            f"{CLAUDE_MD}:{number}: '{found.group(0)}', but {CLANG_TIDY}"
-            f" sets {limit.option} to {expected}"
+            report.Failure(
+                RULE,
+                f"'{found.group(0)}', but {CLANG_TIDY} sets {limit.option}"
+                f" to {expected}",
+                CLAUDE_MD,
+                number,
+            )
             for number, found in cited
             if found.group(1) != expected
         )
@@ -207,14 +221,16 @@ def forge_refusal(argv: list[str]) -> str | None:
     return None
 
 
-def forge_errors(claude: str) -> list[str]:
+def forge_errors(claude: str) -> list[report.Failure]:
     """Returns the forge command lines of CLAUDE.md that forge refuses."""
     errors = []
     for number, argv in forge_command_lines(claude):
         refusal = forge_refusal(argv)
         if refusal is not None:
             cited = shlex.join(["python3", "-m", "forge", *argv])
-            errors.append(f"{CLAUDE_MD}:{number}: '{cited}': {refusal}")
+            errors.append(
+                report.Failure(RULE, f"'{cited}': {refusal}", CLAUDE_MD, number)
+            )
     return errors
 
 
@@ -252,7 +268,9 @@ def index_section(claude: str) -> list[tuple[int, str]]:
     return lines
 
 
-def adr_errors(claude: str, titles: dict[str, tuple[str, str]]) -> list[str]:
+def adr_errors(
+    claude: str, titles: dict[str, tuple[str, str]]
+) -> list[report.Failure]:
     """Returns the ADRs CLAUDE.md cites wrongly or leaves out of the index.
 
     Args:
@@ -264,14 +282,16 @@ def adr_errors(claude: str, titles: dict[str, tuple[str, str]]) -> list[str]:
         names no ADR by its number and title, and each ADR in no entry.
     """
     errors = [
-        f"{CLAUDE_MD}:{number}: {path} is no ADR"
+        report.Failure(RULE, f"{path} is no ADR", CLAUDE_MD, number)
         for number, line in numbered_lines(claude)
         for path in ADR_PATH.findall(line)
         if path not in titles
     ]
     section = index_section(claude)
     if not section:
-        errors.append(f"{CLAUDE_MD}: has no section '{INDEX_HEADING}'")
+        errors.append(
+            report.Failure(RULE, f"has no section '{INDEX_HEADING}'", CLAUDE_MD)
+        )
     known = set(titles.values())
     indexed = set()
     for number, line in section:
@@ -280,12 +300,21 @@ def adr_errors(claude: str, titles: dict[str, tuple[str, str]]) -> list[str]:
             indexed.add(cited)
             if cited not in known:
                 errors.append(
-                    f"{CLAUDE_MD}:{number}: ADR {cited[0]} *{cited[1]}* names"
-                    f" no ADR of {ADR_DIR} by its number and title"
+                    report.Failure(
+                        RULE,
+                        f"ADR {cited[0]} *{cited[1]}* names no ADR of"
+                        f" {ADR_DIR} by its number and title",
+                        CLAUDE_MD,
+                        number,
+                    )
                 )
     errors.extend(
-        f"{path}: ADR {adr[0]} *{adr[1]}* is in no entry of the index of"
-        f" {CLAUDE_MD} ('{INDEX_HEADING}')"
+        report.Failure(
+            RULE,
+            f"ADR {adr[0]} *{adr[1]}* is in no entry of the index of"
+            f" {CLAUDE_MD} ('{INDEX_HEADING}')",
+            path,
+        )
         for path, adr in sorted(titles.items())
         if adr not in indexed
     )
@@ -344,11 +373,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="check the staged content of CLAUDE.md and what it copies",
     )
+    report.add_json_argument(parser)
     args = parser.parse_args(argv)
     read: sources.Reader = (
         sources.read_staged if args.staged else sources.read_working_tree
     )
-    return run(read, adr_paths(args.staged))
+    with report.json_records(args.json):
+        return run(read, adr_paths(args.staged))
 
 
 if __name__ == "__main__":

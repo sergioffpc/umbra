@@ -1762,6 +1762,13 @@ are written from it.
 (`checks/affected.py`) leads from the changed files to the targets that
 compile them, and the target graph CMake writes to the test executables
 that depend on those; a narrowed run is never the gate.
+The checks (`checks/`) report each failure as prose on
+stderr and, on request (`lint --json`), as a JSON record of its file, line,
+rule and message, both from one structured failure (`checks/report.py`);
+the clang-tidy, clang-query, pylint and actionlint findings are read back
+from the tools' output into the same record. ctest writes the tests' JUnit
+report (`check --junit`). A lint or test job that fails turns them into its
+summary and keeps them as artifacts.
 
 Every CMake preset compiles through ccache, which the toolchain image
 carries, when the build finds it, so a build recompiles only the files

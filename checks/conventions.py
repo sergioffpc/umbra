@@ -6,9 +6,11 @@ The validators check SPDX headers, the NOLINT format, SAFETY comments,
 assume-nonnull headers, #pragma once in headers, namespaces matching their
 directory and the limits of lines of sources and headers. This module
 validates the given files, all tracked files when none is given, or with
---staged the staged content of the staged files (the pre-commit hook).
+--staged the staged content of the staged files (the pre-commit hook). With
+--json FILE it also writes the failures as JSON records (see
+``checks.report``).
 
-Usage: python3 -m checks.conventions [--staged] [PATH...]
+Usage: python3 -m checks.conventions [--staged] [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence
@@ -48,10 +50,10 @@ def run(paths: Sequence[str], read: sources.Reader) -> int:
     """
     status = 0
     for subject, validator in VALIDATORS:
-        errors = sources.validate_files(
+        failures = sources.validate_files(
             paths, validator.applies_to, validator.validate, read
         )
-        status = report.fail(subject, errors) or status
+        status = report.fail(subject, failures) or status
     return status
 
 
@@ -65,8 +67,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         The process exit status: 0 when every file is valid, 1 otherwise.
     """
-    paths, read = sources.parse_file_arguments(argv)
-    return run(paths, read)
+    args = sources.parse_file_arguments(argv)
+    with report.json_records(args.json):
+        return run(args.paths, args.read)
 
 
 if __name__ == "__main__":
