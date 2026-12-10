@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How each render node is measured over a frame: see frame_measures.h.
+//
+// 1. A film folded whole measures its render node's rate on the product,
+//    from the time since its last film, or its first block, and its cost,
+//    from its grant to now; T is chosen again for every render node as a
+//    cost changes, and as one joins or leaves.
+// 2. What the coordinator measures of each render node over the frame,
+//    from the bytes its connection received to the passes it returned, is
+//    taken from the frame's start, or its join, until it goes, or the
+//    frame ends.
+
+#include "frame_measures.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "members.h"
+#include "product_film.h"
+#include "umbra/cluster/connection.h"
+#include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/film_interval.h"
+#include "umbra/coordinator/frame_report.h"
+#include "umbra/core/log.h"
+#include "umbra/device/pass_ranges.h"
+#include "umbra/remote/protocol.h"
+
+namespace umbra::coordinator {
+
+std::vector<RenderNodeFrame> FrameMeasures::Result() {
+  std::vector<RenderNodeFrame> nodes;
+  for (const Member* const member : members_->accepted()) {
+    const auto taking = taking_.find(member->figures.number);
+    if (taking == taking_.end()) {
+      continue;
+    }
+    if (taking->second.open == Open::kYes) {
+      StopTaking(*member, taking->second);
+    }
+    RenderNodeFrame& node = nodes.emplace_back();
+    node.number = member->figures.number;
+    node.host = member->figures.host;
+    node.devices = member->figures.devices;
+    node.fit = FitOf(*member);
+    node.measures = taking->second.measures;
+    node.lost =
+        taking->second.loss == Loss::kLost && !taking->second.gone.empty()
+            ? RenderNodeFrame::Lost::kYes
+            : RenderNodeFrame::Lost::kNo;
+    node.gone = taking->second.gone;
+  }
+  return nodes;
+}
+
+void FrameMeasures::StartTakingLive() {
+  for (const Member* const member : members_->accepted()) {
+    if (member->IsLive()) {
+      StartTaking(*member);
+    }
+  }
+}
+
+void FrameMeasures::StartTaking(const Member& member) {
+  const cluster::Connection& connection = *member.link.control;
+  taking_.try_emplace(member.figures.number,
+                      Taking{
+                          .received = connection.figures().received_bytes,
+                          .link = connection.link(),
+                          .measures = {},
+                          .rated_passes = 0,
+                          .rated_seconds = 0.0,
+                          .interval_seconds = 0.0,
+                          .blocks = 0,
+                          .film_seconds = 0.0,
+                          .fold_seconds = 0.0,
+                          .films_timed = 0,
+                          .open = Open::kYes,
+                          .loss = Loss::kLost,
+                          .gone = {},
+                      });
+}
+
+void FrameMeasures::StopTaking(const Member& member, Taking& taking) {
+  const cluster::Connection& connection = *member.link.control;
+  NodeMeasures& measures = taking.measures;
+  measures.received_bytes =
+      connection.figures().received_bytes - taking.received;
+  if (const auto link = connection.link(); link.has_value()) {
+    const cluster::LinkFigures before = taking.link.value_or(*link);
+    measures.segments_sent = link->segments_sent - before.segments_sent;
+    measures.segments_retransmitted =
+        link->segments_retransmitted - before.segments_retransmitted;
+    measures.receive_buffer_ceiling = link->receive_buffer_ceiling;
+  }
+  if (taking.rated_seconds > 0.0) {
+    measures.rate =
+        static_cast<double>(taking.rated_passes) / taking.rated_seconds;
+  }
+  if (taking.blocks > 0) {
+    measures.film_interval_seconds =
+        taking.interval_seconds / static_cast<double>(taking.blocks);
+  }
+  if (taking.films_timed > 0) {
+    const auto films = static_cast<double>(taking.films_timed);
+    measures.film_seconds = taking.film_seconds / films;
+    measures.film_fold_seconds = taking.fold_seconds / films;
+  }
+  taking.open = Open::kNo;
+}
+
+std::optional<std::uint32_t> FrameMeasures::FitOf(const Member& member) const {
+  for (const remote::CommittedFrame& committed : member.figures.commits) {
+    if (committed.frame == frame_) {
+      return static_cast<std::uint32_t>(
+          std::ranges::count(committed.devices, remote::DeviceFit::kFits,
+                             &remote::DeviceCommit::fit));
+    }
+  }
+  return std::nullopt;
+}
+
+FrameMeasures::Taking& FrameMeasures::TakingOf(const Member& member) {
+  StartTaking(member);
+  return taking_.at(member.figures.number);
+}
+
+void FrameMeasures::CountInterval(Taking& taking,
+                                  const FilmInterval& interval) {
+  taking.interval_seconds += interval.interval.count();
+  ++taking.blocks;
+  NoteHeld(taking, interval);
+}
+
+void FrameMeasures::NoteHeld(Taking& taking, const FilmInterval& interval) {
+  std::optional<FilmInterval>& held = taking.measures.film_interval_held;
+  if (interval.IsHeld() &&
+      (!held.has_value() || interval.wanted > held->wanted)) {
+    held = interval;
+  }
+}
+
+void FrameMeasures::Measure(const Member& member, ProductFilm& film) {
+  const auto now = (*pace_->clock)();
+  const auto since = film.since.try_emplace(member.figures.number, now).first;
+  const std::chrono::duration<double> elapsed = now - since->second;
+  since->second = now;
+  if (film.arriving.passes() == 0 || elapsed.count() <= 0.0) {
+    return;
+  }
+  const double rate =
+      static_cast<double>(film.arriving.passes()) / elapsed.count();
+  pace_->rates[{member.figures.number, film.figures.product}] = rate;
+  Taking& taking = TakingOf(member);
+  taking.rated_passes += film.arriving.passes();
+  taking.rated_seconds += elapsed.count();
+  UMBRA_LOG_DEBUG(kCluster, "rate: {}, product {}, {:.3g} passes/s",
+                  member.Name(), film.figures.product, rate);
+}
+
+void FrameMeasures::Cost(Member& member, const ProductFilm& film) {
+  const std::chrono::duration<double> cost = (*pace_->clock)() - film.granted;
+  member.film_costs.Add(film.figures.product, cost);
+  Taking& taking = TakingOf(member);
+  taking.film_seconds += cost.count();
+  taking.fold_seconds += film.folding.count();
+  ++taking.films_timed;
+  Retime();
+}
+
+void FrameMeasures::Retime() {
+  const auto live = static_cast<std::size_t>(
+      std::ranges::count_if(members_->accepted(), &Member::IsLive));
+  for (Member* const member : members_->accepted()) {
+    const auto cost = member->film_costs.PerInterval();
+    if (!member->IsLive() || !cost.has_value()) {
+      continue;
+    }
+    const FilmInterval chosen = FilmIntervalOf(*cost, live);
+    if (chosen.interval != member->film_interval.interval) {
+      LogInterval(*member, chosen);
+    }
+    member->film_interval = chosen;
+    NoteHeld(TakingOf(*member), chosen);
+  }
+}
+
+void FrameMeasures::LogInterval(const Member& member,
+                                const FilmInterval& chosen) {
+  const std::string held = chosen.IsHeld() ? std::format(", held from {:.3g} s",
+                                                         chosen.wanted.count())
+                                           : std::string();
+  UMBRA_LOG_DEBUG(kCluster,
+                  "film interval: {}, film cost {:.3g} s, {} {}, T {:.3g} s{}",
+                  member.Name(), chosen.cost.count(), chosen.render_nodes,
+                  chosen.render_nodes == 1 ? "render node" : "render nodes",
+                  chosen.interval.count(), held);
+}
+
+}  // namespace umbra::coordinator
