@@ -315,9 +315,11 @@ struct FirstHit {
   // Along the ray, in meters; kNoHit when it meets nothing.
   float distance = kNoHit;
   // The geometric normal, facing the ray: its dot product with the ray's
-  // direction is not positive. 0 when it meets nothing.
+  // direction is not positive. When it meets nothing, which the distance
+  // tells, a placeholder nothing reads: +Z, of unit length as every normal
+  // is.
   math::Normalf<math::World> normal =
-      math::Normalf<math::World>::Along(math::Vectorf<math::World>());
+      math::Normalf<math::World>::Along({0.0F, 0.0F, 1.0F});
   // The base color of what it meets, linear RGB in ACEScg: its material's,
   // or a light's own color; 0 when it meets nothing.
   Imath::V3f base_color{0.0F};

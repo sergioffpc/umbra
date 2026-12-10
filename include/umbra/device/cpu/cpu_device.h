@@ -82,9 +82,11 @@ struct Hit {
   // The distance along the ray, in units of its direction: in meters when
   // the direction is of unit length.
   float distance = 0.0F;
-  // The geometric normal there, facing the ray.
+  // The geometric normal there, facing the ray; until a trace fills it
+  // in, a placeholder nothing reads: +Z, of unit length as every normal
+  // is.
   math::Normalf<math::World> normal =
-      math::Normalf<math::World>::Along(math::Vectorf<math::World>());
+      math::Normalf<math::World>::Along({0.0F, 0.0F, 1.0F});
   // The material of a prototype's triangle; none for a light, or for a
   // prototype that has no material.
   std::optional<device::MaterialId> material;

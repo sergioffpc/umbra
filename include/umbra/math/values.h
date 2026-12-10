@@ -25,8 +25,8 @@
 //     include/umbra/math/direction.h).
 //   - A normal is the unit vector perpendicular to a surface at a point. It
 //     is not carried by a transform as a vector is, which is why it is a
-//     type of its own; it is of unit length by invariant, and a sum of
-//     normals, not normalized yet, is a vector.
+//     type of its own; it is of unit length by invariant, never zero, and
+//     a sum of normals, not normalized yet, is a vector.
 //
 // Every operation takes values of one space, and gives one of that space:
 // a value of another space, or of another kind where the algebra has no
@@ -150,14 +150,22 @@ template <typename Space, typename T>
 class Normal {
  public:
   // The normal along `vector`: `vector` normalized, as Imath's normalized
-  // does it; zero when `vector` is.
+  // does it. The zero vector has no direction, and a normal is of unit
+  // length always, so `vector` is not zero: checked by UMBRA_DEBUG_ASSERT,
+  // in a debug build only, as Direction::FromUnit checks its length
+  // (docs/adr/0059-invariants-no-type-expresses-are-asserted.md). Where a
+  // zero can occur, as on a miss, the caller tells it by other evidence,
+  // and does not make a normal of it
+  // (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
   UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Normal Along(
       const Vector<Space, T>& vector) {
-    return Normal(vector.ToImath().normalized());
+    return FromImath(vector.ToImath());
   }
-  // The normal along `value`, normalized: see Along.
+  // The normal along `value`, normalized, which is not zero: see Along.
   UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Normal FromImath(
       const Imath::Vec3<T>& value) {
+    UMBRA_DEBUG_ASSERT(value != Imath::Vec3<T>(T{0}),
+                       "a normal is made from a vector that is not zero");
     return Normal(value.normalized());
   }
   // The normal `other` is, in the precision of T: an explicit conversion,

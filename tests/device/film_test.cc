@@ -4,6 +4,8 @@
 // Tests of the film (see include/umbra/device/film.h): its layout, the
 // indexing of its pixels, the running mean its pixels hold, and the
 // placeholder integrator's pixel, the base colors of its samples' hits.
+// A miss's normal, which nothing reads, is of unit length as every normal
+// is, and adds nothing to the pixel's normal.
 //
 // The layout is right when the count plane, one float per pixel, starts
 // the film, every var's plane starts where the one before ends and takes
@@ -253,6 +255,34 @@ std::vector<std::byte> SamplerCache() {
   return cache;
 }
 
+// +Z, the normal of the hits whose normal a test does not look at.
+math::Normalf<math::World> Up() {
+  return math::Normalf<math::World>::Along({0.0F, 0.0F, 1.0F});
+}
+
+// A miss is told by its distance; its normal is a placeholder, of unit
+// length as every normal is, which nothing reads.
+TEST(FirstHitTest, AMissHasANormalOfUnitLength) {
+  const FirstHit miss;
+  EXPECT_EQ(miss.distance, kNoHit);
+  EXPECT_FLOAT_EQ(math::Length(miss.normal.AsVector()), 1.0F);
+}
+
+// The normal var sums the normals of hits only: where every sample
+// misses, it is 0, whatever a miss's normal is.
+TEST(PlaceholderPixelTest, HasNoNormalWhereEveryRayMeetsNothing) {
+  const CameraModel camera = TestCamera();
+  const std::vector<std::byte> cache = SamplerCache();
+  const PixelSampling sampling{
+      .camera = &camera,
+      .sampler_cache = cache.data(),
+      .passes = {.first = 0, .end = 4},
+  };
+  const auto trace = [](const CameraRay&) { return FirstHit{}; };
+  EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).normal,
+            (std::array{0.0F, 0.0F, 0.0F}));
+}
+
 // Every sample weighs 1: with hits alternating at 1 and 3 m, on red and
 // blue, the depth is 2, the normals average to (0.5, 0.5, 0) and the color
 // and the albedo to (0.5, 0, 0.5); every ray looks towards -Z.
@@ -305,8 +335,8 @@ TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
   const auto trace = [&traced](const CameraRay&) {
     ++traced;
     return traced == 1 ? FirstHit{.distance = 1.0F,
-                                  .normal = math::Normalf<math::World>::FromImath(Imath::V3f(0.0F)),
-                                  .base_color = Imath::V3f(1.0F),}
+                                  .normal = Up(),
+                                  .base_color = Imath::V3f(1.0F)}
                        : FirstHit{};
   };
   const PixelValue value = PlaceholderPixel(sampling, 0, 0, trace);
@@ -330,8 +360,7 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
     return traced == 2 ? FirstHit{}
                        : FirstHit{
                              .distance = 1.0F,
-                             .normal = math::Normalf<math::World>::FromImath(
-                                 Imath::V3f(0.0F)),
+                             .normal = Up(),
                              .base_color = Imath::V3f(0.0F),
                          };
   };
@@ -352,7 +381,7 @@ std::array<float, 3> ColorOver(const PassBatch& passes) {
   const auto trace = [](const CameraRay& ray) {
     return FirstHit{
         .distance = 1.0F,
-        .normal = math::Normalf<math::World>::FromImath(Imath::V3f(0.0F)),
+        .normal = Up(),
         .base_color = (0.5F * ray.direction.ToImath()) + Imath::V3f(0.5F),
     };
   };
@@ -391,7 +420,7 @@ TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
     ++traced;
     return FirstHit{
         .distance = 2.0F,
-        .normal = math::Normalf<math::World>::FromImath(Imath::V3f(0.0F)),
+        .normal = Up(),
         .base_color = Imath::V3f(0.0F),
     };
   };

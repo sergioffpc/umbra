@@ -13,7 +13,10 @@
 // t is in units of the direction; and from 10⁴ m at a sphere of 1 cm, where
 // computing the discriminant as b² − ac would cancel to nothing in float.
 // The normals are checked to point outwards on a sphere and a cylinder and
-// to −Z on a rect and a disk, from either side.
+// to −Z on a rect and a disk, from either side. A miss's normal, which
+// nothing reads, is checked to be of unit length all the same, as every
+// normal is; and a shape of radius 0, which has no surface, is never met,
+// not even by a ray through its center, where its normal would be zero.
 
 #include "umbra/device/light_shapes.h"
 
@@ -69,6 +72,17 @@ void ExpectNormal(const ShapeHit& hit, const Imath::V3f& normal) {
   EXPECT_FLOAT_EQ(hit.normal.ToImath().z, normal.z);
 }
 
+// A miss is told by its distance; its normal is a placeholder, of unit
+// length as every normal is.
+TEST(ShapeHitTest, AMissHasANormalOfUnitLength) {
+  EXPECT_FLOAT_EQ(math::Length(ShapeHit{}.normal.AsVector()), 1.0F);
+  const ShapeHit miss =
+      Intersect(kSphere, RayFrom({2.0F, 0.0F, -5.0F}, kAlongZ));
+
+  ASSERT_FALSE(IsHit(miss));
+  EXPECT_FLOAT_EQ(math::Length(miss.normal.AsVector()), 1.0F);
+}
+
 TEST(IntersectSphereTest, MeetsItsNearSide) {
   const ShapeHit hit =
       Intersect(kSphere, RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ));
@@ -107,6 +121,14 @@ TEST(IntersectSphereTest, MeetsAGrazingRayAtItsTangent) {
 TEST(IntersectSphereTest, MissesARayJustOutside) {
   EXPECT_FALSE(
       IsHit(Intersect(kSphere, RayFrom({1.001F, 0.0F, -5.0F}, kAlongZ))));
+}
+
+// A sphere of radius 0 has no surface: a ray through its center, where
+// the outward normal would be the zero vector, does not meet it.
+TEST(IntersectSphereTest, NeverMeetsASphereOfNoRadius) {
+  constexpr LightShape kPoint{.kind = LightShapeKind::kSphere, .radius = 0.0F};
+
+  EXPECT_FALSE(IsHit(Intersect(kPoint, RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ))));
 }
 
 // A 1 cm sphere from 10 km: b² and ac are about 10⁸ and differ by 10⁻⁴,
@@ -214,6 +236,18 @@ TEST(IntersectCylinderTest, MeetsItsInsideThroughAnOpenEnd) {
   ASSERT_TRUE(IsHit(hit));
   EXPECT_FLOAT_EQ(hit.distance, 2.5F);
   ExpectNormal(hit, {0.0F, 0.0F, 1.0F});
+}
+
+// A cylinder of radius 0 has no side: a ray across its axis does not
+// meet it.
+TEST(IntersectCylinderTest, NeverMeetsACylinderOfNoRadius) {
+  constexpr LightShape kLine{
+      .kind = LightShapeKind::kCylinder,
+      .radius = 0.0F,
+      .length = 2.0F,
+  };
+
+  EXPECT_FALSE(IsHit(Intersect(kLine, RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ))));
 }
 
 // A ray parallel to the axis never meets the side, nor the missing caps.

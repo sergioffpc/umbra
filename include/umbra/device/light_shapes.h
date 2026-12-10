@@ -182,9 +182,10 @@ inline constexpr float kNoHit = __builtin_huge_valf();
 struct ShapeHit {
   // t, in units of the ray's direction; kNoHit for a miss.
   float distance = kNoHit;
-  // 0 for a miss.
+  // For a miss, which the distance tells, a placeholder nothing reads: +Z,
+  // of unit length as every normal is.
   math::Normalf<math::Light> normal =
-      math::Normalf<math::Light>::Along(math::Vectorf<math::Light>());
+      math::Normalf<math::Light>::Along({0.0F, 0.0F, 1.0F});
 };
 
 // Whether `hit` meets the shape: its distance is finite.
@@ -249,13 +250,15 @@ struct Roots {
 // (`org_dir`), o·o (`org_org`) and |p|² (`closest_sq`), the square of the
 // closest the ray comes to it: Δ = a (R² − |p|²), q = −b − sign(b) √Δ,
 // t₁ = c / q and t₂ = q / a (see the file's description). Both are kNoHit
-// when the ray misses it or d is 0.
+// when the ray misses it, when d is 0, or when R² is 0: a shape of no
+// radius has no surface to meet, and its normal there would be the zero
+// vector, which no normal is.
 UMBRA_HOST_DEVICE inline Roots QuadricRoots(float dir_dir, float org_dir,
                                             float org_org, float closest_sq,
                                             float radius) UMBRA_NONBLOCKING {
   const float radius_sq = radius * radius;
   const float discriminant = dir_dir * (radius_sq - closest_sq);
-  if (dir_dir == 0.0F || discriminant < 0.0F) {
+  if (dir_dir == 0.0F || radius_sq == 0.0F || discriminant < 0.0F) {
     return {};
   }
   // q = −b − sign(b) √Δ: the two terms share their sign, so nothing

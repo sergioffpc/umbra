@@ -60,7 +60,8 @@ __device__ Value ValueOf(float3 numbers) {
 
 // The first hit of `ray` in the IAS: its distance, kNoHit when it meets
 // nothing, its normal in world space, facing the ray, and its base color.
-// The payload starts as a miss, which the miss program leaves alone, and a
+// The payload starts as a miss, with FirstHit's placeholder normal +Z, of
+// unit length as every normal is; the miss program leaves it alone, and a
 // closest-hit program overwrites it through ReportHit. The ray carries its
 // time, so a moving instance or a deforming GAS is met where it is at that
 // time; it sees every instance (mask 0xFF), skips any-hit programs, and uses
@@ -70,7 +71,7 @@ __device__ device::FirstHit TraceRay(const device::CameraRay& ray) {
   unsigned int distance = __float_as_uint(device::kNoHit);
   unsigned int normal_x = 0;
   unsigned int normal_y = 0;
-  unsigned int normal_z = 0;
+  unsigned int normal_z = __float_as_uint(1.0F);
   unsigned int red = 0;
   unsigned int green = 0;
   unsigned int blue = 0;
