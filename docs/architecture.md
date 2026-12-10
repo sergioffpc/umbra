@@ -863,7 +863,7 @@ on the frame's passes against the devices it fit. The frame's line of the
 report carries what fired, under `hints`, and each finding is logged once.
 umbra never changes the system and runs none of the commands a hint
 suggests. Each hint, with what fires it, is in
-[apps/umbra/README.md](../apps/umbra/README.md#hints-at-the-end-of-a-run).
+[apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#hints-at-the-end-of-a-run).
 
 ### Suspending, cancelling and checkpoints
 
@@ -1642,7 +1642,7 @@ signal again, so the core dump, the exit status and the run's checkpoint
 state stay what they would be.
 
 SIGUSR1 writes the stacks of every thread on stderr, and umbra carries on;
-SIGQUIT (Ctrl+\) writes the same, then dies of the signal
+SIGQUIT (Ctrl-\) writes the same, then dies of the signal
 ([0033](adr/0033-diagnostic-signals-are-handled-in-process.md)). `main`
 installs this handler beside the crash report's, and both write their
 frames and objects alike (`stack_trace.h`). A thread can unwind only its
@@ -1813,7 +1813,7 @@ decision of its own:
 | The greeting's layout: the frame's header, the numbers of `kHello` and `kWelcome`, and the greeting's magic, role, session and build | Every build, to refuse another naming both | `include/umbra/cluster/frame.h`, `include/umbra/cluster/message.h` | One-way: builds on either side of it no longer refuse each other clearly |
 | The mDNS service type, `_umbra._tcp`, and its TXT key, `umbra` | Every build that browses the link | `include/umbra/discovery/cluster.h` | One-way: a render node no longer finds a coordinator of an earlier build |
 | The run directory's file names: `checkpoint`, `stats.<frame>.json`, and the directory's own, `<a>-<b>` or `<a>-<b>x<step>` | penumbra, which reads a task's run directory ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)) | `src/resume/`, `apps/umbra/stats_report.cc`, `apps/penumbra/penumbra/commands/run_directory.py` | Two-way: penumbra is released with umbra |
-| The stats file's schema, its `schema` field | Scripts, run after run | `apps/umbra/stats_report.cc`, [apps/umbra/README.md](../apps/umbra/README.md) | Two-way: `schema` is bumped |
+| The stats file's schema, its `schema` field | Scripts, run after run | `apps/umbra/stats_report.cc`, [apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures) | Two-way: `schema` is bumped |
 | The dry-run line, `umbra render --dry-run`'s JSON, its `schema` field | penumbra, from whichever release a job's image holds | `apps/umbra/commands/run_plan.cc`, `apps/penumbra/penumbra/commands/render.py` | Two-way: `schema` is bumped, and penumbra refuses one it does not read |
 
 A checkpoint is not among them: a resume demands the build that wrote it

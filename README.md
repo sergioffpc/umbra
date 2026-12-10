@@ -31,7 +31,6 @@ How umbra works inside is described in
   - [Verify the image](#verify-the-image)
 - [Usage](#usage)
 - [penumbra, umbra's render farm](#penumbra-umbras-render-farm)
-- [Preparing a scene](#preparing-a-scene)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -224,6 +223,8 @@ How to use umbra, task by task, is in
 [contents](apps/umbra/README.md#contents) list the tasks: from rendering a
 scene, choosing its devices and its frames, to clusters, movies, reports
 and exit statuses.
+What umbra renders of a USD stage, and what it ignores, is in the manual's
+[Preparing a scene](apps/umbra/README.md#preparing-a-scene).
 
 ## penumbra, umbra's render farm
 
@@ -233,79 +234,6 @@ container of umbra's release image on the farm's hosts. It is released with
 umbra and has its version. How to set up a farm and render on it is in
 [apps/penumbra/README.md](apps/penumbra/README.md), whose
 [contents](apps/penumbra/README.md#contents) list the steps.
-
-## Preparing a scene
-
-A stage, and every layer it sublayers, references or payloads, is a USD
-file (`.usd`, `.usda`, `.usdc` or `.usdz`) or an Alembic file (`.abc`),
-whose transforms, geometry and cameras OpenUSD reads as prims, animated
-over the archive's time samples at 24 time codes per second. Umbra reads
-Alembic's Ogawa archives, its format since Alembic 1.5, not the legacy HDF5
-ones. An Alembic file holds no render settings, so a stage that is one
-opens but does not render: reference or sublayer it from a `.usda` that
-authors them.
-
-```usda
-#usda 1.0
-(
-    renderSettingsPrimPath = "/Render/final"
-)
-
-def "shot" (references = @shot010.abc@) {}
-
-def Scope "Render"
-{
-    # The RenderSettings "final", a camera, its products and vars.
-}
-```
-
-Umbra renders a stage through its `UsdRender` settings:
-
-- **Render settings**: the prim given with `--settings`, or else the one the
-  stage's `renderSettingsPrimPath` names. They must name a camera.
-  `disableMotionBlur` and `disableDepthOfField` are honored.
-- **Render products**: each is written as the OpenEXR file its
-  `productName` names (`.exr` only), relative to the run directory (see
-  [Where a render writes](apps/umbra/README.md#where-a-render-writes))
-  unless absolute, its directories created. `$F`, `$F4` and `$FF` in the
-  name expand to the frame, whole, zero-padded to 4 digits, or exact.
-  Settings with no product render one, `<scene>.<frame>.exr` (`<scene>.exr`
-  at the default time), with its color.
-- **Render vars**: the raw sources `color`, `albedo`, `normal`, `depth` and
-  `denoised`, the source name defaulting to the var's name. Channels are
-  half, or float when the var's `dataType` is a float type. `lpe` and
-  `primvar` vars are written as 0, with a warning, and a `primvar` var has
-  as many channels as its `dataType` has components; one whose `dataType`
-  has more than 4 components (`matrix3d`, `matrix4d`, `frame4d`) is left
-  out, as are other vars, with a warning.
-- **`umbra:samplesPerPixel`**: the samples per pixel, on the render product
-  or else the render settings; 64 by default.
-- **`umbra:dicingRate`**: on the render settings, the longest a triangle's
-  edge of a subdivision surface may look from the camera, in pixels; 1 by
-  default.
-
-What umbra renders:
-
-- **Meshes**, subdivision surfaces included (Catmull-Clark, Loop and
-  bilinear), with their holes and numeric primvars, skinned by UsdSkel, and
-  instanced natively or by point instancers. Implicit surfaces (sphere,
-  cube, cylinder, cone, capsule, plane) render as meshes. Curves, points and
-  volumes are left out, with a warning.
-- **Lights**: UsdLux sphere, rect, disk, cylinder, distant and dome lights,
-  dome portals, emissive meshes (MeshLightAPI), light textures, color
-  temperature and IES profiles with their TILT data. Light filters, light
-  linking, shadow controls, `diffuse` and `specular`, `shaping:focus`,
-  `shaping:cone:softness` and `shaping:ies:angleScale` are ignored, with a
-  warning.
-- **Materials**: MaterialX and UsdPreviewSurface networks, and OSL shaders
-  (`.oso`), with their textures read in their color space. A mesh with no
-  material renders with its `displayColor`, or as 18% gray; so does a
-  material that umbra cannot translate, with a warning.
-- **Cameras**: perspective and orthographic, with their lens (focal length,
-  aperture, f-stop and focus distance), physical exposure and shutter; prims
-  that move within the shutter are sampled over it.
-- **Frames**: `--frames` and `--step` choose the time codes; by default, the
-  stage's start to end time codes.
 
 ## Contributing
 

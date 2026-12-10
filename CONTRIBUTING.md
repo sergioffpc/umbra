@@ -1785,7 +1785,9 @@ A pull request keeps the documents in step with the code it changes:
 - When it changes what a user sees (a command, an option, a message, what
   umbra renders), it updates the [README](README.md), or the README of
   the command it changes: [apps/umbra/README.md](apps/umbra/README.md)
-  for how umbra is used, and
+  for how umbra is used,
+  [apps/umbra/diagnostics.md](apps/umbra/diagnostics.md) for its messages,
+  its stats report, its hints and its crash reports, and
   [apps/penumbra/README.md](apps/penumbra/README.md) for penumbra.
 - When it changes how umbra is developed (a forge command, a hook, a CI
   job, a rule), it updates this document.
@@ -1944,9 +1946,9 @@ Hotfixes follow the same steps from `main` with `hotfix/X.Y.Z`.
 ### Symbolizing a crash report or the thread stacks
 
 A crash report (see
-[When umbra crashes](apps/umbra/README.md#when-umbra-crashes)), and the
-thread stacks of SIGUSR1 and Ctrl+\ (see
-[Where umbra is working](apps/umbra/README.md#where-umbra-is-working)),
+[When umbra crashes](apps/umbra/diagnostics.md#when-umbra-crashes)), and the
+thread stacks of SIGUSR1 and Ctrl-\ (see
+[Where umbra is working](apps/umbra/diagnostics.md#where-umbra-is-working)),
 give each frame as
 `(<object>+<offset>)`, the offset in the object's own addresses, followed by
 the function, which umbra reads from the object's symbol table as it writes
