@@ -57,6 +57,7 @@ on:
       - src/core/stderr_output.*
       - src/device/pass_ranges.cc
       - src/ext/mdns/records.cc
+      - src/remote/figures_wire.*
       - src/remote/protocol.cc
       - src/remote/wire.h
       - fuzz/**
