@@ -16,18 +16,42 @@
 // focus, which is what being in focus means; the shutter by the camera's
 // position at a time; and the world transform by unit directions with
 // distances scaled as the transform scales lengths.
+//
+// And, as property tests over the domains of tests/device/camera_domains.h
+// and tests/math/property_domains.h, what must hold for every input, not
+// only for the cameras above:
+//
+// - The concentric map sends [0, 1)² into the unit disk, and preserves
+//   area: a small square of the uniforms maps to a region of the disk of π
+//   times its area, wherever it lies. Area preservation is what makes a
+//   uniform pair of samples a uniform point of the lens, so that depth of
+//   field blurs with the lens's true aperture; a map that crowded points
+//   in one part of the lens would weigh that part more.
+// - GenerateRay gives a direction of unit length, for every camera model,
+//   pixel and sample: every distance along the ray, the hit's included, is
+//   a distance in meters only if it is.
+// - The ray's clipping distances are where it crosses the near and the far
+//   plane: the point at t_min lies at the near distance along the camera's
+//   axis, the point at t_max at the far one. That is what clipping range
+//   means, for a lens ray as for a pinhole's, whatever the transform scales.
 
 #include "umbra/device/camera_rays.h"
 
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
+#include <fuzztest/fuzztest.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <numbers>
 #include <span>
 
+#include "camera_domains.h"
+#include "property_domains.h"
 #include "umbra/device/device.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
@@ -411,6 +435,154 @@ TEST(GenerateRayTest, GivesWorldDirectionsOfUnitLength) {
   ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
   EXPECT_FLOAT_EQ(ray.t_min, 1.0F);
 }
+
+// The bound, in ulps of 1, on how far outside the unit disk the concentric
+// map may place a point: its radius and its cosine and sine are each
+// rounded.
+constexpr float kDiskUlps = 4.0F;
+
+// The property: the point of the lens at `across` and `down` lies within
+// the unit disk.
+void MapsIntoTheUnitDisk(float across, float down) {
+  const Imath::V2f point =
+      camera_rays_internal::ConcentricDisk(Imath::V2f(across, down));
+  EXPECT_LE(point.length(),
+            1.0F + (kDiskUlps * std::numeric_limits<float>::epsilon()))
+      << point.x << ", " << point.y;
+}
+FUZZ_TEST(ConcentricDiskTest, MapsIntoTheUnitDisk)
+    .WithDomains(math::testing::Uniforms(), math::testing::Uniforms());
+
+// The side of the squares of uniforms whose images the area property
+// compares, and the points it traces along each of their sides.
+constexpr float kCellSide = 1.0F / 64.0F;
+constexpr int kPointsPerSide = 64;
+
+// How far from π times the square's area its image's may be, relatively:
+// the image's sides are curves, traced by chords whose sagitta leaves a
+// relative error of the order of 1 / kPointsPerSide², near the disk's
+// center, where the sides curve most, as anywhere else, since the map
+// scales the curvature with the cell's distance; the float rounding of the
+// points adds 10⁻⁵.
+constexpr double kAreaTolerance = 1e-3;
+
+// The point of the square of side kCellSide at `corner` reached `step`
+// points along its boundary, counterclockwise from that corner.
+Imath::V2f CellBoundary(const Imath::V2f& corner, int step) {
+  const int side = step / kPointsPerSide;
+  const float along = kCellSide * static_cast<float>(step % kPointsPerSide) /
+                      static_cast<float>(kPointsPerSide);
+  const std::array<Imath::V2f, 4> starts{
+      corner, corner + Imath::V2f(kCellSide, 0.0F),
+      corner + Imath::V2f(kCellSide, kCellSide),
+      corner + Imath::V2f(0.0F, kCellSide)};
+  const std::array<Imath::V2f, 4> directions{
+      Imath::V2f(1.0F, 0.0F), Imath::V2f(0.0F, 1.0F), Imath::V2f(-1.0F, 0.0F),
+      Imath::V2f(0.0F, -1.0F)};
+  return starts.at(static_cast<std::size_t>(side)) +
+         (along * directions.at(static_cast<std::size_t>(side)));
+}
+
+// The area of the image of the square at `corner`, by the shoelace formula
+// over its traced boundary, in double, about its first point.
+double ImageArea(const Imath::V2f& corner) {
+  constexpr int kPoints = 4 * kPointsPerSide;
+  const Imath::V2d origin(
+      camera_rays_internal::ConcentricDisk(CellBoundary(corner, 0)));
+  double twice_area = 0.0;
+  for (int step = 0; step < kPoints; ++step) {
+    const Imath::V2d from = Imath::V2d(camera_rays_internal::ConcentricDisk(
+                                CellBoundary(corner, step))) -
+                            origin;
+    const Imath::V2d to = Imath::V2d(camera_rays_internal::ConcentricDisk(
+                              CellBoundary(corner, (step + 1) % kPoints))) -
+                          origin;
+    twice_area += (from.x * to.y) - (from.y * to.x);
+  }
+  return 0.5 * twice_area;
+}
+
+// The property: the square of uniforms at `across` and `down`, of side
+// kCellSide, maps to a region of π times its area, the disk's center and
+// its edge included.
+void PreservesArea(float across, float down) {
+  const Imath::V2f corner(across * (1.0F - kCellSide),
+                          down * (1.0F - kCellSide));
+  const double expected =
+      std::numbers::pi * static_cast<double>(kCellSide * kCellSide);
+  EXPECT_NEAR(ImageArea(corner), expected, kAreaTolerance * expected);
+}
+FUZZ_TEST(ConcentricDiskTest, PreservesArea)
+    .WithDomains(math::testing::Uniforms(), math::testing::Uniforms());
+
+// The bound, in ulps of 1, on how far from 1 a ray's direction may be in
+// length: it is normalized in float once, in the world.
+constexpr float kUnitLengthUlps = 4.0F;
+
+// The property: the ray of `model` through the pixel at `column` and `row`
+// with `samples` has a direction of unit length.
+void GivesADirectionOfUnitLength(const CameraModel& model, std::int32_t column,
+                                 std::int32_t row,
+                                 const CameraSamples& samples) {
+  const CameraRay ray = GenerateRay(model, column, row, samples);
+  EXPECT_NEAR(math::Length(ray.direction.AsVector()), 1.0F,
+              kUnitLengthUlps * std::numeric_limits<float>::epsilon());
+}
+FUZZ_TEST(GenerateRayTest, GivesADirectionOfUnitLength)
+    .WithDomains(testing::CameraModels(), testing::PixelIndices(),
+                 testing::PixelIndices(), testing::CameraSampleSets());
+
+// The bound, in ulps of the largest coordinate along the way and per unit
+// of the condition number κ of the camera's transform at the ray's time,
+// on how far from the near or the far plane the clipping points may lie:
+// the ray is carried into the world and back, in float.
+constexpr float kClippingUlps = 16.0F;
+
+// Where a point of a ray lies along the camera's axis.
+struct Axial {
+  // Its distance along the camera's -Z axis, in the camera's space.
+  float distance = 0.0F;
+  // The largest coordinate, in either space, that finding it passes
+  // through: the scale of its rounding errors.
+  float scale = 0.0F;
+};
+
+// Where the point of `ray` at the distance `along` lies along the axis of
+// the camera of `model`, at the ray's time.
+Axial AxialOf(const CameraModel& model, const CameraRay& ray, float along) {
+  const math::Pointf<math::World> point =
+      ray.origin + (along * ray.direction.AsVector());
+  const math::Pointf<math::Camera> local = math::Inverse(
+      camera_rays_internal::CameraToWorld(model, ray.time))(point);
+  return {
+      .distance = -local.z(),
+      .scale = std::max({math::testing::LargestCoordinate(point),
+                         math::testing::LargestCoordinate(ray.origin),
+                         math::testing::LargestCoordinate(local)}),
+  };
+}
+
+// The property: the ray of `model` through the pixel at `column` and `row`
+// with `samples` crosses the near plane at t_min and the far one at t_max,
+// t_min before t_max.
+void ClipsAtTheNearAndFarPlanes(const CameraModel& model, std::int32_t column,
+                                std::int32_t row,
+                                const CameraSamples& samples) {
+  const CameraRay ray = GenerateRay(model, column, row, samples);
+  EXPECT_GT(ray.t_min, 0.0F);
+  EXPECT_LT(ray.t_min, ray.t_max);
+  const float unit = kClippingUlps *
+                     math::testing::ConditionNumber(
+                         camera_rays_internal::CameraToWorld(model, ray.time)) *
+                     std::numeric_limits<float>::epsilon();
+  const Axial near = AxialOf(model, ray, ray.t_min);
+  EXPECT_NEAR(near.distance, model.near, unit * near.scale);
+  const Axial far = AxialOf(model, ray, ray.t_max);
+  EXPECT_NEAR(far.distance, model.far, unit * far.scale);
+}
+FUZZ_TEST(GenerateRayTest, ClipsAtTheNearAndFarPlanes)
+    .WithDomains(testing::CameraModels(), testing::PixelIndices(),
+                 testing::PixelIndices(), testing::CameraSampleSets());
 
 }  // namespace
 }  // namespace umbra::device
