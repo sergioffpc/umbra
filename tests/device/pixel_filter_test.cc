@@ -96,5 +96,19 @@ TEST(SamplePixelFilterTest, SamplesEachAxisApart) {
   EXPECT_FLOAT_EQ(offset.y, SamplePixelFilter(0.75F));
 }
 
+// Near 1, where the window is flat and C rounds to ulps of 1, as coarse as
+// the uniforms themselves, every float up to 1 still lands in order, to
+// well within a ten-thousandth of a pixel: the upper half is solved as the
+// mirror of the lower, where C is resolved finely.
+TEST(SamplePixelFilterTest, KeepsNeighborsInOrderNearOne) {
+  float previous = SamplePixelFilter(0.999F);
+  for (float uniform = std::nextafter(0.999F, 1.0F); uniform < 1.0F;
+       uniform = std::nextafter(uniform, 1.0F)) {
+    const float offset = SamplePixelFilter(uniform);
+    ASSERT_LE(previous, offset + 5e-5F) << uniform;
+    previous = offset;
+  }
+}
+
 }  // namespace
 }  // namespace umbra::device

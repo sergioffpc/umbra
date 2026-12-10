@@ -127,26 +127,19 @@ UMBRA_HOST_DEVICE inline float Cumulative(float across) UMBRA_NONBLOCKING {
   return integral / kA0;
 }
 
-}  // namespace pixel_filter_internal
-
-// The offset along one axis, in pixels, within the filter's width, at which
-// a fraction `uniform`, from 0 to 1, of the distribution lies below: the
-// inverse of its cumulative distribution, x = W (C⁻¹(u) − 1/2). An offset
-// so drawn is distributed with the density p(x) above.
+// The root s of C(s) = `uniform`, for a uniform of at most 1/2, where C is
+// close to 0 and resolved finely: C⁻¹(u).
 //
-// C(s) = u is solved by Newton's method kept within a bracket: from
-// s₀ = u, each step s ← s − (C(s) − u) / C'(s), with C'(s) = w(s) / a₀,
-// converges quadratically near the root; the bracket [low, high], which
-// always holds the root since C increases, shrinks at every step, and a
-// Newton step that would leave it is replaced by bisection. That keeps the
-// iteration safe near the edges, where w is close to 0 and a Newton step
-// would overshoot. It stops once a step moves s by less than 10⁻⁷, a
+// It is solved by Newton's method kept within a bracket: from s₀ = u, each
+// step s ← s − (C(s) − u) / C'(s), with C'(s) = w(s) / a₀, converges
+// quadratically near the root; the bracket [low, high], which always holds
+// the root since C increases, shrinks at every step, and a Newton step that
+// would leave it is replaced by bisection. That keeps the iteration safe
+// near the edges, where w is close to 0 and a Newton step would overshoot.
+// It stops on the root itself, once a step moves s by less than 10⁻⁷, a
 // float's resolution near 1, or after 32 steps.
-UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
+UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
     UMBRA_NONBLOCKING {
-  using pixel_filter_internal::Cumulative;
-  using pixel_filter_internal::kA0;
-  using pixel_filter_internal::Window;
   constexpr int kIterations = 32;
   constexpr float kTolerance = 1e-7F;
   float low = 0.0F;
@@ -155,6 +148,11 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
   float across = Imath::clamp(uniform, 0.0F, 1.0F);
   for (int iteration = 0; iteration < kIterations; ++iteration) {
     const float error = Cumulative(across) - uniform;
+    // `across` is the root: a Newton step would stay on it, at the bracket's
+    // end, and bisection would leave it.
+    if (error == 0.0F) {
+      break;
+    }
     // C increases: the root lies below `across` when C(across) > u, above
     // it otherwise.
     if (error > 0.0F) {
@@ -175,8 +173,32 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
       break;
     }
   }
-  // From s in [0, 1] to the offset in pixels from the center.
-  return (across - 0.5F) * kPixelFilterWidth;
+  return across;
+}
+
+}  // namespace pixel_filter_internal
+
+// The offset along one axis, in pixels, within the filter's width, at which
+// a fraction `uniform`, from 0 to 1, of the distribution lies below: the
+// inverse of its cumulative distribution, x = W (C⁻¹(u) − 1/2). An offset
+// so drawn is distributed with the density p(x) above.
+//
+// The window is symmetric about its center, so C(1 − s) = 1 − C(s), and a
+// uniform above 1/2 gives the mirror of the offset of 1 − u, which float
+// subtracts exactly there. C⁻¹ is solved only where C is close to 0: near
+// 1, C rounds to ulps of 1, as coarse as the uniforms themselves, and where
+// the window is flat its root would move by several of them, so that
+// neighboring uniforms could land out of order.
+UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
+    UMBRA_NONBLOCKING {
+  using pixel_filter_internal::InverseCumulative;
+  // Whether the offset lies right of the center, mirrored from the lower
+  // half; 1 − u is exact in float there, where u ≥ 1/2.
+  const bool mirrored = uniform > 0.5F;
+  const float lower = mirrored ? 1.0F - uniform : uniform;
+  // From s in [0, 1/2] to the offset in pixels from the center, left of it.
+  const float offset = (InverseCumulative(lower) - 0.5F) * kPixelFilterWidth;
+  return mirrored ? -offset : offset;
 }
 
 // The offset from a pixel's center, in pixels, x to the right and y down,
