@@ -17,7 +17,6 @@
 
 #include "subdivided_mesh.h"
 
-#include <Imath/ImathMatrix.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/base/vt/array.h>
 #include <pxr/imaging/hd/enums.h>
@@ -44,6 +43,8 @@
 #include "primvar.h"
 #include "subdivision.h"
 #include "umbra/core/log.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -390,10 +391,11 @@ std::expected<void, std::string> ReadCage(const SourceMesh& source,
 subdivision::Dicing DicingOf(const DicingView& view,
                              std::span<const host::Float3> frame,
                              std::span<const host::Instance> instances) {
-  std::vector<std::span<const Imath::M44d>> transforms;
+  std::vector<std::span<const math::Transformd<math::Object, math::World>>>
+      transforms;
   transforms.reserve(instances.size());
   for (const host::Instance& instance : instances) {
-    transforms.emplace_back(instance.object_to_world);
+    transforms.emplace_back(instance.to_world);
   }
   return {
       .scale = view.scale,

@@ -78,9 +78,9 @@
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/device/product_passes.h"
-#include "umbra/device/transforms.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/ext/usd/scene.h"
+#include "umbra/math/transform.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node.h"
@@ -462,7 +462,7 @@ std::vector<float> MatrixOf(const ext::oiio::ExrReadPart& part,
 
 // The floats of `matrix`, row after row, as a file records it.
 std::vector<float> FloatsOf(const Imath::M44d& matrix) {
-  const auto numbers = device::RowMajor<float>(matrix);
+  const auto numbers = math::imath::RowMajor<float>(matrix);
   return {numbers.begin(), numbers.end()};
 }
 

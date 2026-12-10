@@ -14,7 +14,6 @@
 #pragma once
 
 #include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
 
 #include <array>
 #include <cstddef>
@@ -31,7 +30,8 @@
 #include "umbra/core/wrapping.h"
 #include "umbra/device/members.h"
 #include "umbra/device/render_data.h"
-#include "umbra/device/transforms.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -66,7 +66,9 @@ class Hasher {
   }
 
   // Hashes the elements of `matrix`, row by row.
-  void Value(const Imath::M44d& matrix) { Value(RowMajor<double>(matrix)); }
+  void Value(const Imath::M44d& matrix) {
+    Value(math::imath::RowMajor<double>(matrix));
+  }
 
   // Hashes the length of `text`, then its characters.
   void Text(std::string_view text) {
@@ -177,11 +179,18 @@ class Digester {
   // A matrix, row by row.
   void Hash(const Imath::M44d& matrix) { hasher_.Value(matrix); }
 
-  // A vector: its x, y and z.
-  void Hash(const Imath::V3f& vector) {
-    hasher_.Value(vector.x);
-    hasher_.Value(vector.y);
-    hasher_.Value(vector.z);
+  // A transform, as its matrix.
+  template <typename From, typename To>
+  void Hash(const math::Transformd<From, To>& transform) {
+    Hash(transform.ToImath());
+  }
+
+  // A point: its x, y and z.
+  template <typename Space>
+  void Hash(const math::Pointf<Space>& point) {
+    hasher_.Value(point.x());
+    hasher_.Value(point.y());
+    hasher_.Value(point.z());
   }
 
   // A struct, member by member in the order of its member list.

@@ -28,6 +28,8 @@
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/embree.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -75,9 +77,9 @@ struct Grid {
   std::vector<std::uint32_t> face_vertex_counts;
   std::array<std::span<const Float3>, 1> samples;
   // Its one instance, where the grid lies.
-  std::array<Imath::M44d, 1> identity = {Imath::M44d()};
+  std::array<math::Transformd<math::Object, math::World>, 1> identity{};
   std::array<Instance, 1> instances = {
-      Instance{.object_to_world = identity, .primvars = {}}};
+      Instance{.to_world = identity, .primvars = {}}};
   // The grid as prototype 0.
   Prototype prototype;
 };

@@ -99,11 +99,12 @@ class TopLevel {
   // An empty top level, of Embree's `device`.
   explicit TopLevel(RTCDevice device);
 
-  // Places `bvh` with the transforms of `instance`, object to world, one
-  // time step per motion sample, and records `placement` for its instance
-  // id. Does nothing when `bvh` or the top level is null; an Embree failure
-  // shows at Build.
-  void Add(const Scene& bvh, const device::Instance& instance,
+  // Places `bvh` with the transforms of `instance`, a prototype's or a
+  // light's, one time step per motion sample, and records `placement` for its
+  // instance id. Does nothing when `bvh` or the top level is null; an Embree
+  // failure shows at Build.
+  template <typename Space>
+  void Add(const Scene& bvh, const device::Placement<Space>& instance,
            const Placement& placement);
 
   // The top level, built, and what each of its instances places, by

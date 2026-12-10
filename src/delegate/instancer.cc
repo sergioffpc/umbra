@@ -60,7 +60,6 @@
 
 #include "gf.h"
 #include "host_copy.h"
-#include "meters.h"
 #include "motion.h"
 #include "motion_samples.h"
 #include "own_materials.h"
@@ -506,23 +505,6 @@ std::vector<FlatInstance> InstancerPrim::Instances(
     instances = Flatten(instances, outer);
   }
   return instances;
-}
-
-std::vector<host::Instance> HostInstances(
-    std::span<const FlatInstance> instances, double meters_per_unit,
-    KeepPrimvars primvars) {
-  std::vector<host::Instance> converted;
-  converted.reserve(instances.size());
-  for (const FlatInstance& instance : instances) {
-    converted.push_back({
-        .object_to_world =
-            TransformsInMeters(instance.transforms, meters_per_unit),
-        .primvars = primvars == KeepPrimvars::kYes
-                        ? instance.primvars
-                        : std::vector<host::Primvar>(),
-    });
-  }
-  return converted;
 }
 
 Placement PlaceInstances(pxr::HdSceneDelegate& delegate,

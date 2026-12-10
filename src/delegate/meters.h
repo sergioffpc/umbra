@@ -29,6 +29,7 @@
 
 #include "host_copy.h"
 #include "umbra/core/safety.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -38,16 +39,22 @@ namespace umbra::delegate::internal {
 // meters, one for one: the translation of each, the first three numbers of
 // its last row, is multiplied by `meters_per_unit` (k above), and its
 // linear part and last column are kept, so it maps points in meters to
-// points in meters. Allocates the copy it returns; the delegate calls it in
+// points in meters, typed as a transform from `Space` to the world.
+// Allocates the copy it returns; the delegate calls it in
 // the sync, never in the render's hot path.
-[[nodiscard]] inline host::HostBuffer<Imath::M44d> TransformsInMeters(
-    std::span<const Imath::M44d> transforms, double meters_per_unit) {
-  host::HostBuffer<Imath::M44d> converted(transforms.begin(), transforms.end());
-  for (Imath::M44d& transform : converted) {
+template <typename Space>
+[[nodiscard]] host::HostBuffer<math::Transformd<Space, math::World>>
+TransformsInMeters(std::span<const Imath::M44d> transforms,
+                   double meters_per_unit) {
+  host::HostBuffer<math::Transformd<Space, math::World>> converted;
+  converted.reserve(transforms.size());
+  for (Imath::M44d transform : transforms) {
     for (double& component :
          std::span(std::span(transform.x).back()).first<3>()) {
       component *= meters_per_unit;
     }
+    converted.push_back(
+        math::Transformd<Space, math::World>::FromImath(transform));
   }
   return converted;
 }

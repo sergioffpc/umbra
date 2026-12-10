@@ -24,8 +24,10 @@ namespace umbra::device::internal {
 // "prototype 3 (/World/Car/Body)".
 std::string PrototypeName(const Prototype& prototype);
 
-// Checks the placements of `owner`: at least one, each valid.
-Checked CheckInstances(std::span<const Instance> instances,
+// Checks the placements of `owner`, a prototype or a light: at least one,
+// each valid.
+template <typename Space>
+Checked CheckInstances(std::span<const Placement<Space>> instances,
                        std::string_view owner);
 
 // Checks a prototype added, whole, against the materials held once the

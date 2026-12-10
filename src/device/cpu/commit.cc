@@ -376,7 +376,7 @@ void PlaceInstances(const Record& record, HitKind kind, std::uint32_t prim,
     placement.materials = record.copy.view.materials;
     placement.triangle_materials = record.copy.view.triangle_materials;
   }
-  for (const device::Instance& placed : record.copy.view.instances) {
+  for (const auto& placed : record.copy.view.instances) {
     top.Add(record.bvh, placed, placement);
     ++placement.instance;
   }

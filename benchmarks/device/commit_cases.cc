@@ -27,6 +27,8 @@
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 namespace umbra::device {
 namespace {
@@ -63,7 +65,8 @@ class MovedPoints {
       : points_(scene.points().begin(), scene.points().end()),
         samples_{points_} {
     for (Float3& point : points_) {
-      point.value.x += offset;
+      point.value =
+          point.value + math::Vectorf<math::Object>(offset, 0.0F, 0.0F);
     }
     const Prototype& added = scene.changes().prototypes.added.front();
     UpdatedPrototype& update = updates_.at(0);

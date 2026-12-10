@@ -49,6 +49,8 @@
 #include "host_copy.h"
 #include "primvar.h"
 #include "umbra/core/log.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -240,7 +242,10 @@ HostBuffer<host::Float3> InMeters(std::span<const Imath::V3f> source,
   HostBuffer<host::Float3> points;
   points.reserve(source.size());
   for (const Imath::V3f& point : source) {
-    points.push_back({.value = point * scale, .padding = 0.0F});
+    points.push_back({
+        .value = math::Pointf<math::Object>::FromImath(point * scale),
+        .padding = 0.0F,
+    });
   }
   return points;
 }
@@ -252,10 +257,11 @@ host::Primvar SmoothNormals(const HostBuffer<host::Float3>& points,
                             const HostBuffer<host::Triangle>& triangles) {
   std::vector<Imath::V3f> sums(points.size(), Imath::V3f(0.0F));
   for (const auto& [first, second, third] : triangles) {
-    const Imath::V3f& origin = points.at(first).value;
+    const Imath::V3f origin = points.at(first).value.ToImath();
     // Not normalized: its length, twice the triangle's area, is the weight.
-    const Imath::V3f normal = (points.at(second).value - origin)
-                                  .cross(points.at(third).value - origin);
+    const Imath::V3f normal =
+        (points.at(second).value.ToImath() - origin)
+            .cross(points.at(third).value.ToImath() - origin);
     for (const std::uint32_t vertex : {first, second, third}) {
       sums.at(vertex) += normal;
     }

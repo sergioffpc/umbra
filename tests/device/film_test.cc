@@ -36,6 +36,8 @@
 #include "umbra/device/image.h"
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/sampler.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 namespace umbra::device {
 namespace {
@@ -271,8 +273,9 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
     const bool first = traced % 2 == 1;
     return FirstHit{
         .distance = first ? 1.0F : 3.0F,
-        .normal =
-            first ? Imath::V3f(1.0F, 0.0F, 0.0F) : Imath::V3f(0.0F, 1.0F, 0.0F),
+        .normal = math::Normalf<math::World>::FromImath(
+            first ? Imath::V3f(1.0F, 0.0F, 0.0F)
+                  : Imath::V3f(0.0F, 1.0F, 0.0F)),
         .base_color =
             first ? Imath::V3f(1.0F, 0.0F, 0.0F) : Imath::V3f(0.0F, 0.0F, 1.0F),
     };
@@ -302,7 +305,7 @@ TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
   const auto trace = [&traced](const CameraRay&) {
     ++traced;
     return traced == 1 ? FirstHit{.distance = 1.0F,
-                                  .normal = Imath::V3f(0.0F),
+                                  .normal = math::Normalf<math::World>::FromImath(Imath::V3f(0.0F)),
                                   .base_color = Imath::V3f(1.0F),}
                        : FirstHit{};
   };
@@ -327,7 +330,8 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
     return traced == 2 ? FirstHit{}
                        : FirstHit{
                              .distance = 1.0F,
-                             .normal = Imath::V3f(0.0F),
+                             .normal = math::Normalf<math::World>::FromImath(
+                                 Imath::V3f(0.0F)),
                              .base_color = Imath::V3f(0.0F),
                          };
   };
@@ -348,7 +352,7 @@ std::array<float, 3> ColorOver(const PassBatch& passes) {
   const auto trace = [](const CameraRay& ray) {
     return FirstHit{
         .distance = 1.0F,
-        .normal = Imath::V3f(0.0F),
+        .normal = math::Normalf<math::World>::FromImath(Imath::V3f(0.0F)),
         .base_color = (0.5F * ray.direction.ToImath()) + Imath::V3f(0.5F),
     };
   };
@@ -387,7 +391,7 @@ TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
     ++traced;
     return FirstHit{
         .distance = 2.0F,
-        .normal = Imath::V3f(0.0F),
+        .normal = math::Normalf<math::World>::FromImath(Imath::V3f(0.0F)),
         .base_color = Imath::V3f(0.0F),
     };
   };

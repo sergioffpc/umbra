@@ -154,9 +154,11 @@ class ChangeSetBuilder {
   // The views of `primvars`, kept; empty for none, which keeps nothing.
   std::span<const device::Primvar> PrimvarsOf(
       const std::vector<host::Primvar>& primvars UMBRA_LIFETIMEBOUND);
-  // The views of `instances`, with their primvars, kept.
-  std::span<const device::Instance> InstancesOf(
-      std::span<const host::Instance> instances UMBRA_LIFETIMEBOUND);
+  // The views of `instances`, of prototypes or of lights, with their
+  // primvars, kept.
+  template <typename Space>
+  std::span<const device::Placement<Space>> InstancesOf(
+      std::span<const host::Placement<Space>> instances UMBRA_LIFETIMEBOUND);
   // The view of a parameter's `value`: a string as a string_view, a texture
   // as its id, an array of numbers as a span, a list of strings as kept
   // string_views, and any other value as it is.
@@ -186,8 +188,8 @@ class ChangeSetBuilder {
   const HeldTextures* textures_;
   // Every array of views made, until the builder is destroyed.
   KeptArrays<std::span<const device::Float3>, device::Primvar, device::Instance,
-             device::Parameter, device::Connection, device::MaterialNode,
-             std::string_view>
+             device::LightInstance, device::Parameter, device::Connection,
+             device::MaterialNode, std::string_view>
       kept_;
   // The prototypes, apart from ChangeLists since an update carries its
   // change flags beside its view.

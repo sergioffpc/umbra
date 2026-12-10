@@ -21,6 +21,7 @@
 #include "umbra/device/sampler.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::device {
 
@@ -36,9 +37,12 @@ __global__ void CallSingleSource(const CameraModel* model, const void* cache,
   const Sampler sampler(column, 0, 0, 0, cache);
   const CameraRay ray =
       GenerateRay(*model, column, 0, DrawCameraSamples(sampler));
+  // The camera ray in the space of a light placed at the identity.
+  const math::Transformf<math::World, math::Light> world_to_light;
+  const math::Transformf<math::Light, math::World> light_to_world;
   const ShapeRay local{
-      .origin = ray.origin.ToImath(),
-      .direction = ray.direction.ToImath(),
+      .origin = world_to_light(ray.origin),
+      .direction = world_to_light(ray.direction),
       .t_min = ray.t_min,
       .t_max = ray.t_max,
   };
@@ -53,7 +57,10 @@ __global__ void CallSingleSource(const CameraModel* model, const void* cache,
       .passes = {.first = 0, .end = 1},
   };
   const auto trace = [&](const CameraRay&) {
-    return FirstHit{.distance = hit.distance, .normal = hit.normal};
+    return FirstHit{
+        .distance = hit.distance,
+        .normal = light_to_world(hit.normal),
+    };
   };
   const PixelWindow window{.x_min = 0, .y_min = 0, .x_end = 32, .y_end = 1};
   AccumulatePixel(PlaceholderPixel(sampling, column, 0, trace),

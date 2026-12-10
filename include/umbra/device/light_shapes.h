@@ -77,7 +77,6 @@
 #pragma once
 
 #include <Imath/ImathBox.h>
-#include <Imath/ImathVec.h>
 
 #include <cmath>
 #include <cstdint>
@@ -87,6 +86,8 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -160,10 +161,10 @@ struct LightShape {
 // length, and the distances along it are in units of its direction. It meets
 // what lies from t_min to t_max, both included.
 struct ShapeRay {
-  // o, in meters in the light's space.
-  Imath::V3f origin{0.0F};
-  // d, in the light's space, of any length but 0.
-  Imath::V3f direction{0.0F};
+  // o.
+  math::Pointf<math::Light> origin;
+  // d, of any length but 0.
+  math::Vectorf<math::Light> direction;
   // The nearest distance along it at which it may meet the shape.
   float t_min = 0.0F;
   // The farthest; kNoHit for no limit.
@@ -181,8 +182,9 @@ inline constexpr float kNoHit = __builtin_huge_valf();
 struct ShapeHit {
   // t, in units of the ray's direction; kNoHit for a miss.
   float distance = kNoHit;
-  // In the light's space, of unit length; 0 for a miss.
-  Imath::V3f normal{0.0F};
+  // 0 for a miss.
+  math::Normalf<math::Light> normal =
+      math::Normalf<math::Light>::Along(math::Vectorf<math::Light>());
 };
 
 // Whether `hit` meets the shape: its distance is finite.
@@ -194,9 +196,29 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsHit(const ShapeHit& hit)
 namespace light_shapes_internal {
 
 // The point o + t·d of `ray` at t = `distance` along it.
-UMBRA_HOST_DEVICE inline Imath::V3f At(const ShapeRay& ray,
-                                       float distance) UMBRA_NONBLOCKING {
+UMBRA_HOST_DEVICE inline math::Pointf<math::Light> At(
+    const ShapeRay& ray, float distance) UMBRA_NONBLOCKING {
   return ray.origin + (distance * ray.direction);
+}
+
+// The vector from the light's origin, the center of every shape, to
+// `point`.
+UMBRA_HOST_DEVICE inline math::Vectorf<math::Light> FromCenter(
+    const math::Pointf<math::Light>& point) UMBRA_NONBLOCKING {
+  return point - math::Pointf<math::Light>();
+}
+
+// −Z, the normal of a rect and of a disk: the side they emit from.
+UMBRA_HOST_DEVICE inline math::Normalf<math::Light> AgainstZ()
+    UMBRA_NONBLOCKING {
+  return math::Normalf<math::Light>::Along({0.0F, 0.0F, -1.0F});
+}
+
+// The box from `min` to `max`, its opposite corners.
+UMBRA_HOST_DEVICE inline Imath::Box3f BoxOf(
+    const math::Pointf<math::Light>& min,
+    const math::Pointf<math::Light>& max) UMBRA_NONBLOCKING {
+  return {min.ToImath(), max.ToImath()};
 }
 
 // `distance` when it is within the ray's range, or kNoHit.
@@ -256,28 +278,34 @@ UMBRA_HOST_DEVICE inline Roots QuadricRoots(float dir_dir, float org_dir,
 // its range, and the outward normal there.
 UMBRA_HOST_DEVICE inline ShapeHit IntersectSphere(
     const ShapeRay& ray, float radius) UMBRA_NONBLOCKING {
-  const float dir_dir = ray.direction.dot(ray.direction);
-  const float org_dir = ray.origin.dot(ray.direction);
+  const math::Vectorf<math::Light> origin = FromCenter(ray.origin);
+  const float dir_dir = math::Dot(ray.direction, ray.direction);
+  const float org_dir = math::Dot(origin, ray.direction);
   // p, the point of the ray closest to the center, at t = −b / a.
-  const Imath::V3f closest =
-      dir_dir == 0.0F ? ray.origin : At(ray, -org_dir / dir_dir);
-  const Roots roots = QuadricRoots(dir_dir, org_dir, ray.origin.dot(ray.origin),
-                                   closest.dot(closest), radius);
+  const math::Vectorf<math::Light> closest =
+      FromCenter(dir_dir == 0.0F ? ray.origin : At(ray, -org_dir / dir_dir));
+  const Roots roots = QuadricRoots(dir_dir, org_dir, math::Dot(origin, origin),
+                                   math::Dot(closest, closest), radius);
   const float distance = FirstInRange(roots.near_t, roots.far_t, ray);
   if (distance == kNoHit) {
     return {};
   }
-  return {.distance = distance, .normal = At(ray, distance) / radius};
+  // The outward normal x / R, as x normalized: |x| = R on the sphere.
+  return {
+      .distance = distance,
+      .normal =
+          math::Normalf<math::Light>::Along(FromCenter(At(ray, distance))),
+  };
 }
 
 // Where a ray meets the XY plane, within its range, or kNoHit; a ray
 // parallel to it never does.
 UMBRA_HOST_DEVICE inline float PlaneDistance(const ShapeRay& ray)
     UMBRA_NONBLOCKING {
-  if (ray.direction.z == 0.0F) {
+  if (ray.direction.z() == 0.0F) {
     return kNoHit;
   }
-  const float distance = -ray.origin.z / ray.direction.z;
+  const float distance = -ray.origin.z() / ray.direction.z();
   return FirstInRange(distance, distance, ray);
 }
 
@@ -289,11 +317,12 @@ UMBRA_HOST_DEVICE inline ShapeHit IntersectRect(
   if (distance == kNoHit) {
     return {};
   }
-  const Imath::V3f point = At(ray, distance);
-  if (std::fabs(point.x) > 0.5F * width || std::fabs(point.y) > 0.5F * height) {
+  const math::Pointf<math::Light> point = At(ray, distance);
+  if (std::fabs(point.x()) > 0.5F * width ||
+      std::fabs(point.y()) > 0.5F * height) {
     return {};
   }
-  return {.distance = distance, .normal = {0.0F, 0.0F, -1.0F}};
+  return {.distance = distance, .normal = AgainstZ()};
 }
 
 // Where `ray` meets the disk of `radius` in the XY plane, rim included,
@@ -304,11 +333,11 @@ UMBRA_HOST_DEVICE inline ShapeHit IntersectDisk(
   if (distance == kNoHit) {
     return {};
   }
-  const Imath::V3f point = At(ray, distance);
-  if ((point.x * point.x) + (point.y * point.y) > radius * radius) {
+  const math::Pointf<math::Light> point = At(ray, distance);
+  if ((point.x() * point.x()) + (point.y() * point.y()) > radius * radius) {
     return {};
   }
-  return {.distance = distance, .normal = {0.0F, 0.0F, -1.0F}};
+  return {.distance = distance, .normal = AgainstZ()};
 }
 
 // The cylinder's hit at `distance`, already within the ray's range or
@@ -320,13 +349,15 @@ UMBRA_HOST_DEVICE inline ShapeHit CylinderHitAt(
   if (distance == kNoHit) {
     return {};
   }
-  const Imath::V3f point = At(ray, distance);
-  if (std::fabs(point.x) > 0.5F * shape.length) {
+  const math::Pointf<math::Light> point = At(ray, distance);
+  if (std::fabs(point.x()) > 0.5F * shape.length) {
     return {};
   }
+  // The outward normal (0, y, z) / R, as (0, y, z) normalized: its length
+  // is R on the cylinder.
   return {
       .distance = distance,
-      .normal = {0.0F, point.y / shape.radius, point.z / shape.radius},
+      .normal = math::Normalf<math::Light>::Along({0.0F, point.y(), point.z()}),
   };
 }
 
@@ -336,18 +367,18 @@ UMBRA_HOST_DEVICE inline ShapeHit IntersectCylinder(
     const ShapeRay& ray, const LightShape& shape) UMBRA_NONBLOCKING {
   // Across the axis, the cylinder is a circle in YZ: the ray seen along X.
   const ShapeRay across{
-      .origin = {0.0F, ray.origin.y, ray.origin.z},
-      .direction = {0.0F, ray.direction.y, ray.direction.z},
+      .origin = {0.0F, ray.origin.y(), ray.origin.z()},
+      .direction = {0.0F, ray.direction.y(), ray.direction.z()},
       .t_min = ray.t_min,
       .t_max = ray.t_max,
   };
-  const float dir_dir = across.direction.dot(across.direction);
-  const float org_dir = across.origin.dot(across.direction);
-  const Imath::V3f closest =
-      At(across, dir_dir == 0.0F ? 0.0F : -org_dir / dir_dir);
-  const Roots roots =
-      QuadricRoots(dir_dir, org_dir, across.origin.dot(across.origin),
-                   closest.dot(closest), shape.radius);
+  const math::Vectorf<math::Light> origin = FromCenter(across.origin);
+  const float dir_dir = math::Dot(across.direction, across.direction);
+  const float org_dir = math::Dot(origin, across.direction);
+  const math::Vectorf<math::Light> closest =
+      FromCenter(At(across, dir_dir == 0.0F ? 0.0F : -org_dir / dir_dir));
+  const Roots roots = QuadricRoots(dir_dir, org_dir, math::Dot(origin, origin),
+                                   math::Dot(closest, closest), shape.radius);
   // The nearer root may lie beyond the cylinder's ends, and the farther one
   // on its inside.
   const ShapeHit near_hit =
@@ -365,29 +396,27 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Box3f BoundsOf(
     const LightShape& shape) UMBRA_NONBLOCKING {
   switch (shape.kind) {
     case LightShapeKind::kSphere:
-      return {Imath::V3f(-shape.radius), Imath::V3f(shape.radius)};
+      return light_shapes_internal::BoxOf(
+          {-shape.radius, -shape.radius, -shape.radius},
+          {shape.radius, shape.radius, shape.radius});
     case LightShapeKind::kRect:
-      return {
-          Imath::V3f(-0.5F * shape.width, -0.5F * shape.height, 0.0F),
-          Imath::V3f(0.5F * shape.width, 0.5F * shape.height, 0.0F),
-      };
+      return light_shapes_internal::BoxOf(
+          {-0.5F * shape.width, -0.5F * shape.height, 0.0F},
+          {0.5F * shape.width, 0.5F * shape.height, 0.0F});
     case LightShapeKind::kDisk:
-      return {
-          Imath::V3f(-shape.radius, -shape.radius, 0.0F),
-          Imath::V3f(shape.radius, shape.radius, 0.0F),
-      };
+      return light_shapes_internal::BoxOf({-shape.radius, -shape.radius, 0.0F},
+                                          {shape.radius, shape.radius, 0.0F});
     case LightShapeKind::kCylinder:
-      return {
-          Imath::V3f(-0.5F * shape.length, -shape.radius, -shape.radius),
-          Imath::V3f(0.5F * shape.length, shape.radius, shape.radius),
-      };
+      return light_shapes_internal::BoxOf(
+          {-0.5F * shape.length, -shape.radius, -shape.radius},
+          {0.5F * shape.length, shape.radius, shape.radius});
   }
-  return {Imath::V3f(0.0F), Imath::V3f(0.0F)};
+  return light_shapes_internal::BoxOf({}, {});
 }
 
 // Where `ray` first meets `shape`, within its range, both ends included:
 // its distance, in units of the ray's direction, and the shape's normal
-// there, in the light's space.
+// there.
 UMBRA_HOST_DEVICE [[nodiscard]] inline ShapeHit Intersect(
     const LightShape& shape, const ShapeRay& ray) UMBRA_NONBLOCKING {
   switch (shape.kind) {

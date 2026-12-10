@@ -39,6 +39,8 @@
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
 #include "umbra/ext/optix/host.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -66,8 +68,9 @@ OptixInstance RecordOf(const Imath::M44d& matrix, RecordKind kind,
 }
 
 // Whether `instance` moves within the shutter: it has more than one key.
-bool IsMoving(const device::Instance& instance) {
-  return instance.object_to_world.size() > 1;
+template <typename Space>
+bool IsMoving(const device::Placement<Space>& instance) {
+  return instance.to_world.size() > 1;
 }
 
 // Writes the bytes of `value` into `out` at `offset`, which must fit: how a
@@ -91,10 +94,12 @@ constexpr std::size_t kKeyBytes = 12 * sizeof(float);
 // header and the most keys any of them has, rounded up to
 // OPTIX_TRANSFORM_BYTE_ALIGNMENT, which every transform's address must
 // keep.
-std::size_t TransformStride(std::span<const device::Instance* const> moving) {
+template <typename Space>
+std::size_t TransformStride(
+    std::span<const device::Placement<Space>* const> moving) {
   std::size_t keys = 0;
-  for (const device::Instance* const instance : moving) {
-    keys = std::max(keys, instance->object_to_world.size());
+  for (const device::Placement<Space>* const instance : moving) {
+    keys = std::max(keys, instance->to_world.size());
   }
   const std::size_t bytes = kKeysOffset + (keys * kKeyBytes);
   return (bytes + OPTIX_TRANSFORM_BYTE_ALIGNMENT - 1) /
@@ -104,20 +109,21 @@ std::size_t TransformStride(std::span<const device::Instance* const> moving) {
 // The motion transforms of `moving`, `stride` bytes apart, each pointing to
 // `child`: its keys equally spaced over the shutter, which OptiX
 // interpolates linearly at a ray's time.
+template <typename Space>
 std::vector<std::byte> TransformsOf(
-    std::span<const device::Instance* const> moving, std::size_t stride,
+    std::span<const device::Placement<Space>* const> moving, std::size_t stride,
     OptixTraversableHandle child) {
   std::vector<std::byte> bytes(stride * moving.size());
   std::size_t offset = 0;
-  for (const device::Instance* const instance : moving) {
-    const auto keys =
-        static_cast<std::uint32_t>(instance->object_to_world.size());
+  for (const device::Placement<Space>* const instance : moving) {
+    const auto keys = static_cast<std::uint32_t>(instance->to_world.size());
     Put(bytes, offset, child);
     Put(bytes, offset + offsetof(OptixMatrixMotionTransform, motionOptions),
         MotionOptions(keys));
     std::size_t key_offset = offset + kKeysOffset;
-    for (const Imath::M44d& matrix : instance->object_to_world) {
-      Put(bytes, key_offset, RowsOf(matrix));
+    for (const math::Transformd<Space, math::World>& transform :
+         instance->to_world) {
+      Put(bytes, key_offset, RowsOf(transform.ToImath()));
       key_offset += kKeyBytes;
     }
     offset += stride;
@@ -127,15 +133,16 @@ std::vector<std::byte> TransformsOf(
 
 // Uploads the records of the still instances, each placed by its only key,
 // pointing to `gas`.
-Result<void> UploadStill(std::span<const device::Instance* const> still,
+template <typename Space>
+Result<void> UploadStill(std::span<const device::Placement<Space>* const> still,
                          RecordKind kind, OptixTraversableHandle gas,
                          InstanceRecords& records, cudaStream_t stream) {
   std::vector<OptixInstance> uploaded;
   uploaded.reserve(still.size());
-  for (const device::Instance* const instance : still) {
-    uploaded.push_back(RecordOf(instance->object_to_world.empty()
+  for (const device::Placement<Space>* const instance : still) {
+    uploaded.push_back(RecordOf(instance->to_world.empty()
                                     ? kIdentity
-                                    : instance->object_to_world.front(),
+                                    : instance->to_world.front().ToImath(),
                                 kind, gas));
   }
   records.still_count = static_cast<std::uint32_t>(uploaded.size());
@@ -166,9 +173,10 @@ Result<std::vector<OptixInstance>> MovingRecords(const InstanceRecords& records,
 
 // Uploads the motion transforms of the moving instances and their records,
 // in that order, since a record needs the address of its transform.
-Result<void> UploadMoving(std::span<const device::Instance* const> moving,
-                          RecordKind kind, OptixTraversableHandle gas,
-                          InstanceRecords& records, const Gpu& gpu) {
+template <typename Space>
+Result<void> UploadMoving(
+    std::span<const device::Placement<Space>* const> moving, RecordKind kind,
+    OptixTraversableHandle gas, InstanceRecords& records, const Gpu& gpu) {
   records.transform_stride = TransformStride(moving);
   records.moving_count = static_cast<std::uint32_t>(moving.size());
   const std::vector<std::byte> transforms =
@@ -189,22 +197,40 @@ Result<void> UploadMoving(std::span<const device::Instance* const> moving,
 
 }  // namespace
 
-OrderedInstances Order(std::span<const device::Instance> instances) {
-  OrderedInstances ordered;
-  for (const device::Instance& instance : instances) {
+template <typename Space>
+OrderedInstances<Space> Order(
+    std::span<const device::Placement<Space>> instances) {
+  OrderedInstances<Space> ordered;
+  for (const device::Placement<Space>& instance : instances) {
     (IsMoving(instance) ? ordered.moving : ordered.still).push_back(&instance);
   }
   return ordered;
 }
 
-Result<void> UploadRecords(const OrderedInstances& ordered, RecordKind kind,
-                           OptixTraversableHandle gas, InstanceRecords& records,
-                           const Gpu& gpu) {
-  return UploadStill(ordered.still, kind, gas, records, gpu.stream)
+template <typename Space>
+Result<void> UploadRecords(const OrderedInstances<Space>& ordered,
+                           RecordKind kind, OptixTraversableHandle gas,
+                           InstanceRecords& records, const Gpu& gpu) {
+  return UploadStill<Space>(ordered.still, kind, gas, records, gpu.stream)
       .and_then([&] {
-        return UploadMoving(ordered.moving, kind, gas, records, gpu);
+        return UploadMoving<Space>(ordered.moving, kind, gas, records, gpu);
       });
 }
+
+// The instances ordered and uploaded: of prototypes and of lights.
+template OrderedInstances<math::Object> Order(
+    std::span<const device::Instance> instances);
+// See the instances of prototypes.
+template OrderedInstances<math::Light> Order(
+    std::span<const device::LightInstance> instances);
+// See the instances ordered.
+template Result<void> UploadRecords(
+    const OrderedInstances<math::Object>& ordered, RecordKind kind,
+    OptixTraversableHandle gas, InstanceRecords& records, const Gpu& gpu);
+// See the instances ordered.
+template Result<void> UploadRecords(
+    const OrderedInstances<math::Light>& ordered, RecordKind kind,
+    OptixTraversableHandle gas, InstanceRecords& records, const Gpu& gpu);
 
 Result<void> PointAt(const InstanceRecords& records, OptixTraversableHandle gas,
                      cudaStream_t stream) {

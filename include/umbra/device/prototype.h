@@ -9,8 +9,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -24,16 +22,18 @@
 #include "umbra/device/instance.h"
 #include "umbra/device/prim_id.h"
 #include "umbra/device/primvar.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// A point or a vector, at a 16-byte stride, as Embree and OptiX read it:
-// its value, then a float of padding.
+// A point of a mesh, at a 16-byte stride, as Embree and OptiX read it: its
+// value, then a float of padding.
 struct alignas(16) Float3 {
-  // The point, in meters, or the vector, in the space of its array.
-  Imath::V3f value{0.0F};
+  // The point, in meters.
+  math::Pointf<math::Object> value;
   // Unread; 0, so that two equal points compare equal byte for byte.
   float padding = 0.0F;
 };
@@ -70,9 +70,8 @@ struct Prototype {
   PrototypeId id{};
   // The path of its prim ("/World/Car/Body").
   std::string_view path;
-  // The positions of its points, in meters in its object space, one array
-  // per motion sample, each as long as the others: more than one only when
-  // they move.
+  // The positions of its points, one array per motion sample, each as long as
+  // the others: more than one only when they move.
   std::span<const std::span<const Float3>> points;
   // Its triangles, indices into each array of points.
   std::span<const Triangle> triangles;

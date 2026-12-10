@@ -78,10 +78,12 @@ struct KeyRange {
   std::uint32_t count = 0;
 };
 
-// Uploads the transforms of `instances` on `stream`, as RowsOf gives them:
-// queued, so the caller waits for the stream before `instances` ends.
+// Uploads the transforms of `instances`, of a light or of a camera, on
+// `stream`, as RowsOf gives them: queued, so the caller waits for the
+// stream before `instances` ends.
+template <typename Space>
 [[nodiscard]] Result<HeldPlacements> UploadPlacements(
-    std::span<const device::Instance> instances, cudaStream_t stream);
+    std::span<const device::Placement<Space>> instances, cudaStream_t stream);
 
 }  // namespace umbra::device::gpu::backend
 

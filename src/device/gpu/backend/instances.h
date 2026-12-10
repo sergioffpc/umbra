@@ -62,23 +62,26 @@ struct InstanceRecords {
 
 // The instances of a prim, still ones first: the order of their records,
 // and of the per-instance primvars that follow them. The pointers borrow
-// the change set's instances, for the commit.
+// the change set's instances, of a prototype or of a light, for the commit.
+template <typename Space>
 struct OrderedInstances {
   // The instances with one key, in their order.
-  std::vector<const device::Instance*> still;
+  std::vector<const device::Placement<Space>*> still;
   // The instances with more than one key, in their order.
-  std::vector<const device::Instance*> moving;
+  std::vector<const device::Placement<Space>*> moving;
 };
 
 // `instances`, still ones first: an instance moves when it has more than
 // one key.
-[[nodiscard]] OrderedInstances Order(
-    std::span<const device::Instance> instances);
+template <typename Space>
+[[nodiscard]] OrderedInstances<Space> Order(
+    std::span<const device::Placement<Space>> instances);
 
 // Uploads the records of `ordered`, each of the `kind` given, pointing to
 // `gas`, into `records`: the still ones' records, the moving ones' motion
 // transforms, and their records, which need the transforms' handles.
-[[nodiscard]] Result<void> UploadRecords(const OrderedInstances& ordered,
+template <typename Space>
+[[nodiscard]] Result<void> UploadRecords(const OrderedInstances<Space>& ordered,
                                          RecordKind kind,
                                          OptixTraversableHandle gas,
                                          InstanceRecords& records,

@@ -880,8 +880,9 @@ Review checks these rules; no tool does yet.
   conversion to Imath and back. Imath is the framework underneath, named
   only in `umbra::math` and in the bridges
   (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
-- The migration is in stages: the camera rays use `umbra::math` today, and
-  the rest of the code still names Imath's types. Where migrated code meets
+- The migration is in stages: the device's interface (render data, the
+  film, the light shapes, the camera rays) and its single-source code use
+  `umbra::math` today, and the rest of the code still names Imath's types. Where migrated code meets
   code that is not, `FromImath` and `ToImath` mark the crossing. New code
   for points, vectors, directions, normals and transforms uses
   `umbra::math`; Imath's

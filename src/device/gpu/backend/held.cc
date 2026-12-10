@@ -26,8 +26,9 @@
 
 #include "support.h"
 #include "umbra/device/render_data.h"
-#include "umbra/device/transforms.h"
 #include "umbra/ext/cuda/owners.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -53,7 +54,7 @@ Result<HeldPrimvar> UploadPrimvar(const device::Primvar& primvar,
 std::array<float, 12> RowsOf(const Imath::M44d& matrix) {
   // Its first three columns, transposed: row `row` of the result is column
   // `row` of the matrix, whose fourth entry is the translation's component.
-  const std::array<float, 16> numbers = device::RowMajor<float>(matrix);
+  const std::array<float, 16> numbers = math::imath::RowMajor<float>(matrix);
   std::array<float, 12> rows{};
   for (std::size_t row = 0; row < 3; ++row) {
     for (std::size_t column = 0; column < 4; ++column) {
@@ -63,18 +64,20 @@ std::array<float, 12> RowsOf(const Imath::M44d& matrix) {
   return rows;
 }
 
+template <typename Space>
 Result<HeldPlacements> UploadPlacements(
-    std::span<const device::Instance> instances, cudaStream_t stream) {
+    std::span<const device::Placement<Space>> instances, cudaStream_t stream) {
   std::vector<KeyRange> ranges;
   ranges.reserve(instances.size());
   std::vector<std::array<float, 12>> keys;
-  for (const device::Instance& instance : instances) {
+  for (const device::Placement<Space>& instance : instances) {
     ranges.push_back({
         .first = static_cast<std::uint32_t>(keys.size()),
-        .count = static_cast<std::uint32_t>(instance.object_to_world.size()),
+        .count = static_cast<std::uint32_t>(instance.to_world.size()),
     });
-    for (const Imath::M44d& matrix : instance.object_to_world) {
-      keys.push_back(RowsOf(matrix));
+    for (const math::Transformd<Space, math::World>& transform :
+         instance.to_world) {
+      keys.push_back(RowsOf(transform.ToImath()));
     }
   }
   HeldPlacements held{
@@ -89,5 +92,13 @@ Result<HeldPlacements> UploadPlacements(
       })
       .transform([&] { return std::move(held); });
 }
+
+// The placements uploaded: of lights and of cameras.
+template Result<HeldPlacements> UploadPlacements(
+    std::span<const device::LightInstance> instances, cudaStream_t stream);
+// See the placements of lights.
+template Result<HeldPlacements> UploadPlacements(
+    std::span<const device::Placement<math::Camera>> instances,
+    cudaStream_t stream);
 
 }  // namespace umbra::device::gpu::backend

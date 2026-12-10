@@ -60,6 +60,7 @@
 #include <vector>
 
 #include "host_copy.h"
+#include "meters.h"
 #include "motion.h"
 #include "motion_samples.h"
 #include "sync_counter.h"
@@ -179,9 +180,23 @@ enum class KeepPrimvars : std::uint8_t { kNo, kYes };
 // `instances` as host copies hold them: their transforms in meters, their
 // translations scaled by `meters_per_unit` (see src/delegate/meters.h), and
 // their primvars when `primvars` is kYes.
-[[nodiscard]] std::vector<host::Instance> HostInstances(
+template <typename Space>
+[[nodiscard]] std::vector<host::Placement<Space>> HostInstances(
     std::span<const FlatInstance> instances, double meters_per_unit,
-    KeepPrimvars primvars);
+    KeepPrimvars primvars) {
+  std::vector<host::Placement<Space>> converted;
+  converted.reserve(instances.size());
+  for (const FlatInstance& instance : instances) {
+    converted.push_back({
+        .to_world =
+            TransformsInMeters<Space>(instance.transforms, meters_per_unit),
+        .primvars = primvars == KeepPrimvars::kYes
+                        ? instance.primvars
+                        : std::vector<host::Primvar>(),
+    });
+  }
+  return converted;
+}
 
 }  // namespace umbra::delegate::internal
 

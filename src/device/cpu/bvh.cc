@@ -41,7 +41,6 @@
 
 #include "bvh.h"
 
-#include <Imath/ImathMatrix.h>
 #include <embree4/rtcore_buffer.h>
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_device.h>
@@ -62,6 +61,8 @@
 #include "umbra/ext/embree/conversions.h"
 #include "umbra/ext/embree/errors.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -267,7 +268,8 @@ std::expected<Scene, Error> BuildLight(RTCDevice device,
 TopLevel::TopLevel(RTCDevice device)
     : device_(device), scene_(NewRobustScene(device)) {}
 
-void TopLevel::Add(const Scene& bvh, const device::Instance& instance,
+template <typename Space>
+void TopLevel::Add(const Scene& bvh, const device::Placement<Space>& instance,
                    const Placement& placement) {
   if (scene_.get() == nullptr || bvh.get() == nullptr) {
     return;
@@ -281,12 +283,13 @@ void TopLevel::Add(const Scene& bvh, const device::Instance& instance,
   // One transform per motion sample of the instance, which Embree
   // interpolates linearly at a ray's time.
   rtcSetGeometryTimeStepCount(
-      geometry, static_cast<unsigned int>(instance.object_to_world.size()));
+      geometry, static_cast<unsigned int>(instance.to_world.size()));
   unsigned int step = 0;
-  for (const Imath::M44d& transform : instance.object_to_world) {
+  for (const math::Transformd<Space, math::World>& transform :
+       instance.to_world) {
     // umbra's row-vector matrix, row by row, is Embree's column-major
     // matrix for column vectors: the same numbers, transposed meaning.
-    const std::array<float, 16> floats = EmbreeMatrix(transform);
+    const std::array<float, 16> floats = EmbreeMatrix(transform.ToImath());
     rtcSetGeometryTransform(geometry, step, RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR,
                             floats.data());
     ++step;
@@ -297,6 +300,15 @@ void TopLevel::Add(const Scene& bvh, const device::Instance& instance,
                         static_cast<unsigned int>(placements_.size()));
   placements_.push_back(placement);
 }
+
+// The placements a top level holds: of prototypes and of lights.
+template void TopLevel::Add(const Scene& bvh,
+                            const device::Placement<math::Object>& instance,
+                            const Placement& placement);
+// See the placements of prototypes.
+template void TopLevel::Add(const Scene& bvh,
+                            const device::Placement<math::Light>& instance,
+                            const Placement& placement);
 
 std::expected<std::pair<Scene, std::vector<Placement>>, Error>
 TopLevel::Build() && {
