@@ -40,12 +40,23 @@ def missing_tools() -> list[str]:
     return [tool for tool in TOOLS if shutil.which(tool) is None]
 
 
-def format_files(paths: Sequence[str]) -> int:
+def formatters(path: str) -> tuple[str, ...]:
+    """Returns the tools that format a file; empty for a kind not formatted."""
+    if sources.is_cpp(path):
+        return ("clang-format",)
+    if sources.is_python(path):
+        return ("isort", "pyink")
+    return ()
+
+
+def format_files(paths: Sequence[str], quiet: bool = False) -> int:
     """Formats C++ and Python files in place.
 
     Args:
         paths: The files, relative to the repository root; other kinds of
             files are skipped.
+        quiet: Whether to discard the formatters' standard output, for a
+            caller whose own output must stay clean.
 
     Returns:
         The process exit status: 0 when every formatter succeeded.
@@ -62,7 +73,7 @@ def format_files(paths: Sequence[str]) -> int:
             ["pyink", "--quiet", *python],
         ]
     for command in commands:
-        status = git.call(command).returncode or status
+        status = git.call(command, quiet=quiet).returncode or status
     return status
 
 

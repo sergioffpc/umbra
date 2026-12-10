@@ -9,5 +9,51 @@
         "repo": "anthropics/claude-plugins-official"
       }
     }
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && python3 -B -m checks.edited_file",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(python3 -m forge build *)",
+      "Bash(python3 -m forge check *)",
+      "Bash(python3 -m forge lint *)",
+      "Bash(python3 -m forge format *)",
+      "Bash(python3 -m forge bench *)",
+      "Bash(python3 -m forge coverage *)",
+      "Bash(python3 -m forge fuzz *)",
+      "Bash(python3 -m forge audit *)",
+      "Bash(python3 -m forge help *)",
+      "Bash(python3 -m forge completion *)",
+      "Bash(python3 -m forge deps --third-party *)",
+      "Bash(python3 -m forge deps --vulnerability-ignores *)",
+      "Bash(python3 -m forge deps --check-downloads *)",
+      "Bash(ctest *)",
+      "Bash(cmake --build *)",
+      "Bash(cmake --preset *)",
+      "Bash(gh issue view *)",
+      "Bash(gh issue list *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr list *)",
+      "Bash(gh pr diff *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh run view *)",
+      "Bash(gh run list *)"
+    ],
+    "ask": [
+      "Bash(python3 -m forge bench --baseline *)",
+      "Bash(python3 -m forge coverage --summary *)"
+    ]
   }
 }

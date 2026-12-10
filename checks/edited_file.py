@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+"""Formats and validates the one file an agent just edited.
+
+Claude Code runs this module after each edit by one of its editing tools (the
+``PostToolUse`` hook of ``.claude/settings.json``), with the edit described
+as JSON on standard input. For the file just written it:
+
+- formats it in place, with the formatters and configuration of
+  ``python3 -m forge format`` (clang-format for C++, isort and pyink for
+  Python), when they are on PATH. A file the formatters changed is named back
+  to the agent, which must read it again; where a formatter is missing, the
+  agent is told once in a session and the file is left as it is;
+- runs the shared file validators on it (those of ``conventions`` and the
+  description block of ``file_description``). Their messages reach the agent
+  unchanged, as the reason the hook objects to the edit; they rewrite nothing.
+
+A file the validators and formatters do not cover, a file outside this
+checkout, in a submodule or ignored by git passes untouched. A file of
+another checkout of umbra, such as a git worktree, is handed to that
+checkout's own copy of this module, so it is checked with that tree's code
+and configuration. Nothing is built and no static analysis runs: the hook
+answers within about a second, and ``python3 -m forge lint --since`` remains
+the way to clang-tidy.
+
+The answer is the JSON of Claude Code's hooks on standard output: a
+``decision`` of ``block`` with the validators' messages as its ``reason``,
+and the formatting notes as ``additionalContext``. The exit status is 0
+whenever the payload is the JSON of an edit.
+
+Usage (run by Claude Code): python3 -m checks.edited_file < EVENT_JSON
+"""
+
+import contextlib
+import io
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from checks import conventions
+from checks import file_description
+from checks import formatting
+from checks import git
+from checks import report
+from checks import sources
+
+# This module's path inside a checkout, which tells a checkout of umbra that
+# can check its own files.
+MODULE = pathlib.PurePosixPath("checks/edited_file.py")
+
+
+def toplevel(directory: pathlib.Path) -> pathlib.Path | None:
+    """Returns the top level of the working tree that holds a directory.
+
+    Args:
+        directory: An existing directory.
+
+    Returns:
+        The absolute top level, or None outside a git working tree.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    top = result.stdout.strip()
+    return (
+        pathlib.Path(top).resolve() if result.returncode == 0 and top else None
+    )
+
+
+def is_ignored(path: str) -> bool:
+    """Returns whether git ignores a file of this checkout, such as a build."""
+    return not git.call(["git", "check-ignore", "--quiet", path]).returncode
+
+
+def first_mention(session: str, tools: list[str]) -> list[str]:
+    """Returns the missing tools not yet mentioned in a session, and marks them.
+
+    A mention is remembered as an empty marker file in the temporary
+    directory, one per session and tool. Where the marker cannot be written,
+    the tool is mentioned at every edit rather than never.
+
+    Args:
+        session: The Claude Code session id.
+        tools: The missing tools.
+
+    Returns:
+        The tools to mention now.
+    """
+    session = re.sub(r"[^A-Za-z0-9-]", "_", session) or "unknown"
+    new = []
+    for tool in tools:
+        marker = pathlib.Path(tempfile.gettempdir()) / (
+            f"umbra-edited-file-{session}-{tool}"
+        )
+        try:
+            marker.touch(exist_ok=False)
+        except FileExistsError:
+            continue
+        except OSError:
+            pass
+        new.append(tool)
+    return new
+
+
+def format_file(path: str, session: str) -> list[str]:
+    """Formats a file in place when its formatters are on PATH.
+
+    Args:
+        path: The file, relative to the repository root.
+        session: The Claude Code session id.
+
+    Returns:
+        The notes for the agent: the file changed, a formatter failed, or a
+        formatter is missing (once in a session); empty otherwise.
+    """
+    tools = formatting.formatters(path)
+    if not tools:
+        return []
+    missing = [tool for tool in tools if shutil.which(tool) is None]
+    if missing:
+        unmentioned = ", ".join(first_mention(session, missing))
+        if not unmentioned:
+            return []
+        return [
+            f"not found on PATH: {unmentioned}; files of this kind are"
+            " left unformatted in this session (python3 -m forge format, in"
+            " the devcontainer, formats them)"
+        ]
+    names = " and ".join(tools)
+    file = git.REPO_ROOT / path
+    before = file.read_bytes()
+    if formatting.format_files([path], quiet=True):
+        return [
+            f"{path}: {names} failed; python3 -m forge format {path} shows"
+            " why"
+        ]
+    if file.read_bytes() == before:
+        return []
+    return [
+        f"{path} was formatted in place by {names}: read it again before"
+        " editing it"
+    ]
+
+
+def validate_file(path: str) -> str:
+    """Runs the shared file validators on a file.
+
+    Args:
+        path: The file, relative to the repository root.
+
+    Returns:
+        The validators' messages, as they print them; empty when the file is
+        valid.
+    """
+    messages = io.StringIO()
+    with contextlib.redirect_stderr(messages):
+        conventions.run([path], sources.read_working_tree)
+        report.fail(
+            "missing file description",
+            sources.validate_files(
+                [path], file_description.applies_to, file_description.validate
+            ),
+        )
+    return messages.getvalue()
+
+
+def answer(reason: str, notes: list[str]) -> dict[str, object]:
+    """Returns the hook's answer to Claude Code.
+
+    Args:
+        reason: The validators' messages; empty when the file is valid.
+        notes: The formatting notes for the agent.
+
+    Returns:
+        The JSON object of the answer; empty when there is nothing to say.
+    """
+    result: dict[str, object] = {}
+    if reason:
+        result["decision"] = "block"
+        result["reason"] = reason
+    if notes:
+        result["hookSpecificOutput"] = {
+            "hookEventName": "PostToolUse",
+            "additionalContext": "\n".join(notes),
+        }
+    return result
+
+
+def main() -> int:
+    """Formats and validates the file of the edit described on stdin.
+
+    Returns:
+        The process exit status: 0 once the event was read, 1 when it is not
+        the JSON of an edit.
+    """
+    payload = sys.stdin.read()
+    try:
+        event = json.loads(payload)
+        file_path = event.get("tool_input", {}).get("file_path")
+    except (json.JSONDecodeError, AttributeError) as error:
+        print(f"error: not a Claude Code hook event: {error}", file=sys.stderr)
+        return 1
+    if not isinstance(file_path, str) or not pathlib.Path(file_path).is_file():
+        return 0
+    file = pathlib.Path(file_path).resolve()
+    top = toplevel(file.parent)
+    if top is None:
+        return 0
+    if top != git.REPO_ROOT:
+        if not (top / MODULE).is_file():
+            return 0
+        return subprocess.run(
+            [sys.executable, "-B", "-m", "checks.edited_file"],
+            cwd=top,
+            input=payload,
+            text=True,
+            check=False,
+        ).returncode
+    path = file.relative_to(top).as_posix()
+    if is_ignored(path):
+        return 0
+    notes = format_file(path, str(event.get("session_id", "")))
+    result = answer(validate_file(path), notes)
+    if result:
+        print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

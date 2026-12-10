@@ -13,7 +13,9 @@ beside it, ``<validator>_test.py``, which ``forge lint`` runs.
 Driver modules run the tools: ``formatting`` (clang-format, pyink, isort),
 ``lint`` (clang-tidy, the clang-query rules of ``clang_query``, pylint,
 actionlint and the Python ``embedded`` in workflows) and ``affected`` (the
-translation units a change affects).
+translation units a change affects). ``edited_file`` formats and validates
+the one file an agent just edited, for the Claude Code hook of
+``.claude/settings.json``.
 
 Helper modules have no entry point: ``git`` runs git and the tools from the
 repository root, ``report`` prints errors uniformly, and ``sources`` lists

@@ -1526,6 +1526,49 @@ The hooks check the working tree git runs them in, with that tree's
 `build/debug`. A commit from a git worktree is checked against the worktree's
 files, even when `core.hooksPath` names another checkout's `.githooks`.
 
+### Claude Code settings
+
+`.claude/settings.json`, the project settings of Claude Code, gives an agent
+the pre-commit hook's feedback on each file as it edits it, and lets it run
+its daily commands without asking.
+
+After each edit by the `Write` or `Edit` tool, a hook runs
+`python3 -m checks.edited_file` on the file just written:
+
+- it formats the file in place with the formatters of
+  `python3 -m forge format` (clang-format for C++, isort and pyink for
+  Python), and tells the agent when that changed the file, so that it reads
+  the file again. Where a formatter is not on `PATH`, as on a host outside
+  the devcontainer, the agent is told once in a session and the file is left
+  as it is;
+- it runs the shared file validators (SPDX, `NOLINT`, `SAFETY`,
+  assume-nonnull, `#pragma once`, namespaces and the description block) on
+  the file, and hands their messages to the agent unchanged. They rewrite
+  nothing: the fix is the agent's.
+
+A file no formatter or validator covers, a file outside the checkout, in a
+submodule or ignored by git passes untouched; a file of another checkout,
+such as a git worktree, is checked by that checkout's own copy of the module.
+The hook builds nothing and runs no static analysis, so it answers within
+about a second; `python3 -m forge lint --since` remains the way to
+clang-tidy and the clang-query rules.
+
+The allow list names the flavors an agent may run without a prompt, never a
+whole program:
+
+- `python3 -m forge` `build`, `check`, `lint`, `format`, `bench`, `coverage`,
+  `fuzz`, `audit`, `help`, `completion`, and of `deps` only `--third-party`,
+  `--vulnerability-ignores` and `--check-downloads`; the CI flavors of those
+  commands, `bench --baseline` and `coverage --summary`, are ask rules;
+- `ctest`, `cmake --build` and `cmake --preset`;
+- the `gh` commands that only read: `issue view`, `issue list`, `pr view`,
+  `pr list`, `pr diff`, `pr checks`, `run view` and `run list`.
+
+Everything else still asks, among it `forge clean`, `release`, `image`, `ci`
+and `deps --pin`, `gh api` and every `gh` command that writes, and every git
+command. The settings hold no deny rule: a developer may widen the list in
+their own `.claude/settings.local.json`, which is never committed.
+
 ### Pull requests
 
 1. Open an issue first for anything beyond a small fix.
