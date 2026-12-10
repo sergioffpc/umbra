@@ -4,9 +4,9 @@
 # Layer "deps": the libraries umbra builds against (GoogleTest, Google
 # Benchmark, oneTBB, Embree, OpenQMC, Imath, OpenEXR, OpenSubdiv, yaml-cpp,
 # pystring, OpenColorIO, MaterialX, {fmt}, robin-map, nlohmann/json,
-# mjansson/mdns, Abseil, libtiff, pugixml, Ptex, OpenImageIO, OpenVDB, OSL,
-# Alembic, OpenUSD, Open Image Denoise, libaom, FFmpeg and libsodium),
-# built with the toolchain image's clang.
+# mjansson/mdns, Abseil, RE2, libtiff, pugixml, Ptex, OpenImageIO, OpenVDB,
+# OSL, Alembic, OpenUSD, Open Image Denoise, libaom, FFmpeg, libsodium and
+# FuzzTest), built with the toolchain image's clang.
 # Every dependency is a Release shared library without LTO, against libc++,
 # for umbra's target CPU, without exceptions where the project allows it,
 # and finds the libraries next to it through RUNPATH ($ORIGIN).
@@ -104,10 +104,11 @@ endif()
 # the install prefix (under the staging directory when there is one). Each
 # comes after the ones it depends on, which ExternalProject must already know.
 set(umbra_deps googletest benchmark oneTBB embree openqmc Imath openexr OpenSubdiv
-  yaml-cpp pystring OpenColorIO fmt robin-map json mdns abseil-cpp libtiff
+  yaml-cpp pystring OpenColorIO fmt robin-map json mdns abseil-cpp re2 libtiff
   pugixml ptex OpenImageIO openvdb OpenShadingLanguage MaterialX alembic OpenUSD
   oidn libaom)
 set(umbra_deps_depends_embree oneTBB)
+set(umbra_deps_depends_re2 abseil-cpp)
 set(umbra_deps_depends_openexr oneTBB Imath)
 set(umbra_deps_depends_OpenColorIO yaml-cpp pystring Imath)
 # MaterialX compiles its standard library to .oso with OSL's oslc.
@@ -247,6 +248,55 @@ ExternalProject_Add(libsodium
 ExternalProject_Add_StepDependencies(libsodium configure
   "${CMAKE_CURRENT_LIST_DIR}/../config/libsodium.cmake")
 
+# FuzzTest, the property-testing framework of umbra's tests, which only
+# tests link. Its CMake build is meant to be added to the project that uses
+# it and installs nothing, so its project is layers/deps/fuzztest/, which
+# adds the source in third_party/fuzztest, patched by patches/fuzztest, and
+# installs the libraries of its unit-test mode with a CMake package. It
+# builds against the layer's Abseil, GoogleTest and RE2, and reads the
+# headers of RE2 that RE2 does not install from its source.
+if(UMBRA_BUILD_CACHE_DIR)
+  set(umbra_fuzztest_binary_dir "${UMBRA_BUILD_CACHE_DIR}/fuzztest")
+else()
+  set(umbra_fuzztest_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/fuzztest")
+endif()
+set(umbra_fuzztest_install_env "")
+if(UMBRA_STAGING_DIR)
+  set(umbra_fuzztest_install_env "DESTDIR=${UMBRA_STAGING_DIR}")
+endif()
+ExternalProject_Add(fuzztest
+  SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/deps/fuzztest"
+  BINARY_DIR "${umbra_fuzztest_binary_dir}"
+  STAMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/stamps/fuzztest"
+  TMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/tmp/fuzztest"
+  DOWNLOAD_COMMAND ""
+  UPDATE_COMMAND ""
+  PATCH_COMMAND ${CMAKE_COMMAND}
+                "-DSOURCE_DIR=${UMBRA_THIRD_PARTY_DIR}/fuzztest"
+                "-DPATCH_DIR=${UMBRA_THIRD_PARTY_DIR}/patches/fuzztest"
+                -P "${UMBRA_THIRD_PARTY_DIR}/cmake/ApplyPatches.cmake"
+  CMAKE_GENERATOR "${CMAKE_GENERATOR}"
+  CMAKE_ARGS
+    "-DCMAKE_BUILD_TYPE=Release"
+    "-DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}"
+    "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+    "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+    "-DCMAKE_AR=${CMAKE_AR}"
+    "-DCMAKE_RANLIB=${CMAKE_RANLIB}"
+    ${umbra_deps_cmake_args}
+    "-DCMAKE_PREFIX_PATH=${UMBRA_STAGING_DIR}${CMAKE_INSTALL_PREFIX}"
+    "-DFUZZTEST_SOURCE_DIR=${UMBRA_THIRD_PARTY_DIR}/fuzztest"
+    "-DRE2_SOURCE_DIR=${UMBRA_THIRD_PARTY_DIR}/re2"
+    -C "${CMAKE_CURRENT_LIST_DIR}/../config/fuzztest.cmake"
+  INSTALL_COMMAND ${CMAKE_COMMAND} -E env ${umbra_fuzztest_install_env}
+                  ${CMAKE_COMMAND} --install <BINARY_DIR>
+  DEPENDS abseil-cpp googletest re2
+  LIST_SEPARATOR |
+  EXCLUDE_FROM_ALL TRUE
+  USES_TERMINAL_CONFIGURE TRUE
+  USES_TERMINAL_BUILD TRUE
+  USES_TERMINAL_INSTALL TRUE)
+
 # The environment of the installs into <prefix>/tsan below, which stages them
 # under the staging directory when there is one.
 set(umbra_tsan_install_env "")
@@ -347,7 +397,7 @@ set(umbra_deps_headers_robin-map include)
 set(umbra_deps_headers_json include)
 set(umbra_deps_headers_mdns .)
 set(umbra_deps_databases "")
-foreach(dependency IN LISTS umbra_deps)
+foreach(dependency IN LISTS umbra_deps fuzztest)
   if(NOT dependency IN_LIST umbra_deps_header_only)
     ExternalProject_Get_Property(${dependency} BINARY_DIR)
     list(APPEND umbra_deps_databases "${BINARY_DIR}/compile_commands.json")
@@ -385,7 +435,7 @@ add_custom_target(deps-clangd-index
   COMMENT "Indexing the dependency sources for clangd"
   USES_TERMINAL
   VERBATIM)
-add_dependencies(deps-clangd-index ${umbra_deps})
+add_dependencies(deps-clangd-index ${umbra_deps} fuzztest)
 
-umbra_add_layer(deps DEPENDENCIES ${umbra_deps} FFmpeg libsodium
+umbra_add_layer(deps DEPENDENCIES ${umbra_deps} FFmpeg libsodium fuzztest
                 deps-clangd-index)
