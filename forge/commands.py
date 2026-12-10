@@ -604,12 +604,13 @@ def lint(options: Options) -> list[Step]:
     """Returns the steps that check without changing any file.
 
     The validators shared with the git hooks (the file validators on every
-    tracked file, the current branch name, the commit messages since
-    develop), the validators' own tests (the unittest modules
-    ``checks/*_test.py``), the formatting, then clang-tidy, the clang-query
-    rules, pylint, actionlint and the Python embedded in the workflows: over
-    every file, or with --since over the files changed since that commit and
-    what they affect (see checks/lint.py). With --only, its one check instead.
+    tracked file, CLAUDE.md against what it copies, the current branch name,
+    the commit messages since develop), the validators' own tests (the
+    unittest modules ``checks/*_test.py``), the formatting, then clang-tidy,
+    the clang-query rules, pylint, actionlint and the Python embedded in the
+    workflows: over every file, or with --since over the files changed since
+    that commit and what they affect (see checks/lint.py). With --only, its
+    one check instead.
     """
     if options.only == "descriptions":
         return descriptions(options)
@@ -618,6 +619,7 @@ def lint(options: Options) -> list[Step]:
     since = [] if options.since is None else ["--since", options.since]
     return [
         Call("checks.conventions"),
+        Call("checks.claude_md"),
         Program(
             [
                 sys.executable,
@@ -1615,10 +1617,11 @@ LINT = Command(
             ),
             details=(
                 "The validators are the file validators on every tracked file,"
-                " the current branch name and the commit messages since"
-                " develop, and their own tests (checks/*_test.py); the static"
-                " analysis is clang-tidy, the clang-query rules, pylint,"
-                " actionlint and the embedded Python checks."
+                " CLAUDE.md against what it copies, the current branch name"
+                " and the commit messages since develop, and their own tests"
+                " (checks/*_test.py); the static analysis is clang-tidy, the"
+                " clang-query rules, pylint, actionlint and the embedded"
+                " Python checks."
                 " With --since BASE, the static analysis covers only the files"
                 " changed since BASE and the translation units they affect, or"
                 " every file when the change reaches them all (the build"

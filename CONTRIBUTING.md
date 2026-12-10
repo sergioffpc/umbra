@@ -1533,9 +1533,9 @@ The hooks in `.githooks/` are Python 3 standard-library executables that
 share their validators (in `checks/`) with CI, so local feedback matches CI:
 
 - **pre-commit** checks staged files only: formatting (git-clang-format,
-  pyink, isort), the shared validators, clang-tidy in parallel and the
-  clang-query rules on the affected translation units (those that include a
-  staged file), pylint on staged Python files, and actionlint and the
+  pyink, isort), the shared validators, the staged `CLAUDE.md` against
+  what it copies, clang-tidy in parallel and the clang-query rules on the
+  affected translation units (those that include a staged file), pylint on staged Python files, and actionlint and the
   embedded Python checks on staged workflows.
 - **commit-msg** validates the Conventional Commit format and the
   Developer Certificate of Origin sign-off, except on merge commits of a
@@ -1629,6 +1629,16 @@ A pull request keeps the documents in step with the code it changes:
 - When it changes how umbra is developed (a forge command, a hook, a CI
   job, a rule), it updates this document.
 - A module's README follows its module.
+- `CLAUDE.md` is the agents' page for the daily work: the daily commands,
+  the rules that most often fail the build, and the ADRs that govern each
+  module. It copies from this document, `.clang-tidy`, forge and
+  `docs/adr/`, and owns none of it: a rule changes where it is owned, and
+  the copy follows. `checks/claude_md.py`, which `python3 -m forge lint`
+  and the pre-commit hook run, fails when a function limit differs from
+  `.clang-tidy`, when a forge command line it cites is one forge refuses,
+  when an ADR it cites does not exist or has another title, and when an
+  ADR is in no entry of its index. A pull request that adds an ADR adds it
+  to the index, under each module it governs.
 
 Every pull request must pass the checks the rulesets require:
 conventions, image, third-party and `gate`, which passes only when lint
