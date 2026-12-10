@@ -6,7 +6,9 @@ checkpoint is the file `checkpoint` in the run's directory,
 `--checkpoint=<file>` and `--resume=<file>` are gone, and
 `--checkpoint=none` is `--no-checkpoint`. It is revised by
 docs/adr/0027-devices-run-one-frame-ahead.md, under which a checkpoint
-holds up to two frames in progress.
+holds up to two frames in progress. ADR 0027 is superseded by
+docs/adr/0036-frames-render-one-after-another.md, under which a checkpoint
+holds one frame.
 It is revised by the distributed render of
 docs/adr/0035-only-the-render-node-renders.md and
 docs/adr/0036-frames-render-one-after-another.md, as **The checkpoint of a

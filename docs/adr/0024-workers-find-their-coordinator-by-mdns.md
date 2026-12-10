@@ -28,7 +28,9 @@ It is revised by docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md, under
 which a run whose coordinator fails is resumed from its last checkpoint. It
 is revised by docs/adr/0027-devices-run-one-frame-ahead.md, under which a
 late worker's snapshot is of the oldest frame in progress, and the host
-copies live until every device has committed the frame.
+copies live until every device has committed the frame. ADR 0027 is
+superseded by docs/adr/0036-frames-render-one-after-another.md, under which
+frames render one after another.
 
 ## A cluster has a name
 
@@ -230,7 +232,7 @@ has the multicast that loopback lacks.
 - **A multicast beacon of umbra's own**, a datagram with the cluster's name
   and port, sent every second. It needs neither a library nor a daemon, but
   no tool of the platform sees it, and it reinvents what DNS-SD already
-  standardises: probing for a name, withdrawing it, caching it with a TTL.
+  standardizes: probing for a name, withdrawing it, caching it with a TTL.
 - **Avahi.** Its library is LGPL-2.1, off the license allow-list, and it
   needs `avahi-daemon` and D-Bus on every machine, inside the container
   too.

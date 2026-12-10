@@ -10,7 +10,9 @@ docs/adr/0027-devices-run-one-frame-ahead.md, under which each device takes
 the commit of a frame when it moves to that frame, and by
 docs/adr/0035-only-the-render-node-renders.md: the coordinator of a
 distributed render has no devices. Last, it is revised by
-docs/adr/0036-frames-render-one-after-another.md: a device that runs out
+docs/adr/0036-frames-render-one-after-another.md, which supersedes
+ADR 0027: every device commits a frame once the coordinator announces it,
+and a device that runs out
 of memory at its commit says so (`kResourceExhausted`) and sits out the
 rest of the run, which is no error; the render stops only when a commit
 fails otherwise. It cannot sit out one frame alone: its commit stopped

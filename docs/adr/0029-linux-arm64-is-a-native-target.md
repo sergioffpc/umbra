@@ -140,7 +140,7 @@ as well.
   tree, kept in the GitHub Actions cache, holds one tree per architecture
   within the same size limit, so its entries are evicted sooner.
 - Every test runs on both architectures. A test that relies on x86-64
-  behaviour, such as an instruction set or the rounding of an intrinsic,
+  behavior, such as an instruction set or the rounding of an intrinsic,
   must hold on both, or say why it does not.
 - The README's platform, the platform row of `docs/architecture.md` and the
   CPU check's messages change when the arm64 build lands, not before.
