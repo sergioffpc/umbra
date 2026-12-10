@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "checkpoints.h"
+#include "frame_measures.h"
 #include "frame_run.h"
 #include "frame_write.h"
 #include "members.h"
