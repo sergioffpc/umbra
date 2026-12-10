@@ -121,4 +121,6 @@ of its own while the next frame renders; `run.h`, `Run`, the run once it
 is prepared, its frames one after another, each handed out, written while
 the next renders, then reported. `coordinator.cc` holds `Coordinate` and
 the run's preparation: the stage's opening and reading, the films'
-reservation and where the run starts.
+reservation and where the run starts. `frame_run.cc`, `frame_passes.cc`
+and `frame_measures.cc` each define the class of the header of their
+name.
