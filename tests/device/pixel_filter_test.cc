@@ -10,14 +10,28 @@
 // density's integral up to the offset drawn from u, by a midpoint rule over
 // the density the tests compute themselves from the Blackman-Harris window,
 // is u. That shows the offsets follow the density.
+//
+// And, as property tests over every uniform of tests/math/property_domains.h,
+// 0 and the largest float below 1 among them, the three properties that
+// make SamplePixelFilter the inverse of a cumulative distribution: it stays
+// within the filter's width, where the density lives; it is monotonic, to
+// within kMonotonicTolerance, since a cumulative distribution increases,
+// so that a larger uniform never lands to the left of a smaller one; and
+// its cumulative at the offset it gives is the uniform it was given.
+// Inversion draws from the density only if all three hold for every
+// uniform, not only for those a hand picks.
 
 #include "umbra/device/pixel_filter.h"
 
 #include <Imath/ImathVec.h>
+#include <fuzztest/fuzztest.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
+
+#include "property_domains.h"
 
 namespace umbra::device {
 namespace {
@@ -95,6 +109,72 @@ TEST(SamplePixelFilterTest, SamplesEachAxisApart) {
   EXPECT_FLOAT_EQ(offset.x, SamplePixelFilter(0.25F));
   EXPECT_FLOAT_EQ(offset.y, SamplePixelFilter(0.75F));
 }
+
+// Near 1, where the window is flat and C rounds to ulps of 1, as coarse as
+// the uniforms themselves, every float up to 1 still lands in order, to
+// well within a ten-thousandth of a pixel: the upper half is solved as the
+// mirror of the lower, where C is resolved finely.
+TEST(SamplePixelFilterTest, KeepsNeighborsInOrderNearOne) {
+  float previous = SamplePixelFilter(0.999F);
+  for (float uniform = std::nextafter(0.999F, 1.0F); uniform < 1.0F;
+       uniform = std::nextafter(uniform, 1.0F)) {
+    const float offset = SamplePixelFilter(uniform);
+    ASSERT_LE(previous, offset + 5e-5F) << uniform;
+    previous = offset;
+  }
+}
+
+// How far, in u, the density's integral up to a sampled offset may lie
+// from the uniform: the solver stops once a step moves s by less than
+// 10⁻⁷, which moves C by at most 10⁻⁷ / a₀ ≈ 2.8·10⁻⁷ since C' = w / a₀ ≤
+// 1 / a₀, and C's float arithmetic rounds by a few ulps of 1, about 6·10⁻⁸
+// each. The integral is the tests' own (Integral), not the header's C, so
+// that the property does not check the header against itself.
+constexpr double kInversionTolerance = 1e-6;
+
+// How far, in pixels, a larger uniform's offset may fall to the left of a
+// smaller one's. Near s = 0, the filter's left edge, C is a sum of terms of
+// about 0.1 that cancel to a value thousands of times smaller, so it keeps
+// their absolute rounding, and where the window is flat its root moves by
+// 1/w(s) times that: two neighbors' roots can cross. Over every float in
+// [0, 1) the largest crossing is 1.5·10⁻⁵ pixels, at u ≈ 2.6·10⁻⁶. That is
+// a defect of C, not a limit of float, which #797 removes; this tolerance
+// leaves room for another machine's rounding until then.
+constexpr float kMonotonicTolerance = 5e-5F;
+
+// The property: the offset of `uniform` lies within the filter's width.
+void StaysWithinTheWidth(float uniform) {
+  const float offset = SamplePixelFilter(uniform);
+  EXPECT_GE(offset, -0.5F * kPixelFilterWidth);
+  EXPECT_LE(offset, 0.5F * kPixelFilterWidth);
+}
+FUZZ_TEST(SamplePixelFilterTest, StaysWithinTheWidth)
+    .WithDomains(math::testing::Uniforms());
+
+// The property: the larger of `first` and `second` never lands to the left
+// of the smaller by more than kMonotonicTolerance, nor does the float just
+// above `first`, the closest pair two draws would rarely give.
+void IsMonotonic(float first, float second) {
+  EXPECT_LE(SamplePixelFilter(std::min(first, second)),
+            SamplePixelFilter(std::max(first, second)) + kMonotonicTolerance);
+  const float next = std::nextafter(first, 1.0F);
+  if (next < 1.0F) {
+    EXPECT_LE(SamplePixelFilter(first),
+              SamplePixelFilter(next) + kMonotonicTolerance)
+        << next;
+  }
+}
+FUZZ_TEST(SamplePixelFilterTest, IsMonotonic)
+    .WithDomains(math::testing::Uniforms(), math::testing::Uniforms());
+
+// The property: the cumulative at the offset of `uniform`, s = x / W + 1/2,
+// is `uniform`.
+void InvertsTheCumulative(float uniform) {
+  EXPECT_NEAR(Integral(SamplePixelFilter(uniform)),
+              static_cast<double>(uniform), kInversionTolerance);
+}
+FUZZ_TEST(SamplePixelFilterTest, InvertsTheCumulative)
+    .WithDomains(math::testing::Uniforms());
 
 }  // namespace
 }  // namespace umbra::device
