@@ -16,6 +16,15 @@
 // process exits. So a deadlock shows where each thread is stuck, including
 // the hangs ThreadSanitizer cannot see: a condition variable waiting for a
 // notify that never comes, a join of a thread that waits for the joiner.
+//
+// A test executable that defines property tests (umbra_add_test's FUZZTEST)
+// compiles this file with UMBRA_TEST_FUZZTEST, and main() then registers
+// each FUZZ_TEST with GoogleTest, which runs it as one of its tests. A
+// property test states what holds for every input of a domain and checks
+// it on inputs FuzzTest generates; run as a test, in its unit-test mode, it
+// checks the inputs of about a second, drawn from the seed the environment
+// gives (FUZZTEST_PRNG_SEED, which CTest sets), and a failure prints the
+// input that broke the property with that seed.
 
 #include <gtest/gtest.h>
 #include <spawn.h>
@@ -32,6 +41,10 @@
 #include <vector>
 
 #include "umbra/core/thread_setup.h"
+
+#ifdef UMBRA_TEST_FUZZTEST
+#include <fuzztest/init_fuzztest.h>
+#endif
 
 namespace {
 
@@ -120,5 +133,8 @@ int main(int argc, char** argv) {
   // it does in a render, or a test could pass on results a render never gets.
   umbra::core::ConfigureThread();
   testing::InitGoogleTest(&argc, argv);
+#ifdef UMBRA_TEST_FUZZTEST
+  fuzztest::InitFuzzTest(&argc, &argv);
+#endif
   return RUN_ALL_TESTS();
 }

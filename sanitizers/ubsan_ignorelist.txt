@@ -40,3 +40,13 @@ src:*/oneapi/tbb/*
 # high bits of a 64-bit unsigned word, as the algorithm defines.
 [unsigned-shift-base]
 src:*/c++/v1/__random/*
+
+# Abseil's random distributions, which FuzzTest's domains draw the inputs of
+# the property tests with: uniform_int_distribution takes the length of its
+# range modulo 2^N, hi - lo and R + 1, which wrap by design for the full
+# range of an N-bit type, and computes them in int for the narrow types,
+# converting back to N bits.
+[unsigned-integer-overflow]
+src:*/absl/random/*
+[implicit-conversion]
+src:*/absl/random/*

@@ -1793,7 +1793,9 @@ Python and the workflows it does not build from, and the builds and
 sanitizers for the rest. Every test has a time limit, and one that hangs
 fails with the stacks of its threads, which a debugger prints from inside
 the test process (`tests/main.cc`); every CI job has one too, so that a hang
-ends it. Each build job keeps its preset's compiler cache
+ends it. A property test (a `FUZZ_TEST` of FuzzTest, a test-only library of
+the deps image) runs as one of the tests, in FuzzTest's unit-test mode,
+from a seed CTest sets for every test, so that a failure is never a flake. Each build job keeps its preset's compiler cache
 between runs, trimmed to what the build used, one per preset, architecture
 and ref, so that the caches fit the repository's quota, and the lint job clang-tidy's results, so that a change to
 one file recompiles and re-analyses little more than that file. A push to

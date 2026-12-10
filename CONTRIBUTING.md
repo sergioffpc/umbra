@@ -1056,6 +1056,22 @@ double focus_distance = 0.0;
   `develop`, for information only.
 - A tested source file gets one test file under `tests/<module>/`, mirroring
   the module tree.
+- A property test states once what holds for every input of a domain, such
+  as "`WrappingMul` is the product modulo 2ᴺ" (`tests/core/wrapping_test.cc`),
+  and checks it on inputs that FuzzTest generates: a `FUZZ_TEST` in a test
+  file, in an executable that `umbra_add_test(... FUZZTEST ...)` links to
+  FuzzTest, whose `main()` (`tests/main.cc`) registers each one as a
+  GoogleTest test. It runs in FuzzTest's unit-test mode only, about a second
+  of inputs, under CTest with the other tests and in every preset; never in
+  its fuzzing mode. The inputs come from a seed that CTest sets for every
+  test, `FUZZTEST_PRNG_SEED` (`cmake/UmbraModules.cmake`), the same on every
+  run: every run draws the same sequence of inputs, a slower one checking
+  less of it, so that a failure is never a flake; a failure prints the input that
+  broke the property, a regression test of it, and the seed. Set another
+  seed in the environment to check other inputs. FuzzTest, and RE2, which
+  it links, are libraries of the deps image that only tests link:
+  `python3 -m forge lint --only modules` fails when any other target
+  reaches either.
 - Test bodies follow the same lint rules, except the function-size limit and
   cognitive complexity.
 - Tests cover the libraries of `src/`. The umbra program of `apps/umbra/`
@@ -1333,7 +1349,9 @@ added unrequested, and they call each parser through its decoding entry
 point even where that is a private header of its module
 (`src/cluster/handshake.h`). No other fuzz
 target is added, and no other parser gets unit tests. `fuzz/fuzz.h` explains
-what a target checks.
+what a target checks. A `FUZZ_TEST` of the tests is not a fuzz target: it is
+a property test, run in FuzzTest's unit-test mode from a fixed seed (see
+Testing policy), never fuzzed, and these rules do not limit it.
 
 - They build only in the `fuzz` preset (`UMBRA_FUZZ`, with the asan
   preset's sanitizers), which builds nothing else; the other presets and
