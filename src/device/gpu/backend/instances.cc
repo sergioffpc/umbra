@@ -17,7 +17,6 @@
 
 #include "instances.h"
 
-#include <Imath/ImathMatrix.h>
 #include <driver_types.h>
 #include <optix_types.h>
 
@@ -49,16 +48,16 @@ using ext::cuda::Replace;
 
 namespace {
 
-// The identity: the transform of an instance that gives none, and of the
-// record of a moving instance, whose motion transform places it.
-constexpr Imath::M44d kIdentity{};
-
-// The record of `kind` placed by `matrix`, an object-to-world transform for
-// row vectors, that points to `handle`.
-OptixInstance RecordOf(const Imath::M44d& matrix, RecordKind kind,
-                       OptixTraversableHandle handle) {
+// The record of `kind` that points to `handle`, whose results are in
+// `Space`, and places them in the world by `transform`, for row vectors: a
+// still instance's only key, from its prim's space, or, for a moving
+// instance, the identity of the world, since `handle` is then its motion
+// transform, which already gives the world.
+template <typename Space>
+OptixInstance RecordOf(const math::Transformd<Space, math::World>& transform,
+                       RecordKind kind, OptixTraversableHandle handle) {
   OptixInstance record{};
-  std::ranges::copy(RowsOf(matrix), std::begin(record.transform));
+  std::ranges::copy(RowsOf(transform), std::begin(record.transform));
   record.instanceId = kind.prim;
   record.sbtOffset = kind.sbt_offset;
   record.visibilityMask = kind.mask;
@@ -123,7 +122,7 @@ std::vector<std::byte> TransformsOf(
     std::size_t key_offset = offset + kKeysOffset;
     for (const math::Transformd<Space, math::World>& transform :
          instance->to_world) {
-      Put(bytes, key_offset, RowsOf(transform.ToImath()));
+      Put(bytes, key_offset, RowsOf(transform));
       key_offset += kKeyBytes;
     }
     offset += stride;
@@ -140,9 +139,10 @@ Result<void> UploadStill(std::span<const device::Placement<Space>* const> still,
   std::vector<OptixInstance> uploaded;
   uploaded.reserve(still.size());
   for (const device::Placement<Space>* const instance : still) {
+    // An instance without keys is placed by the identity.
     uploaded.push_back(RecordOf(instance->to_world.empty()
-                                    ? kIdentity
-                                    : instance->to_world.front().ToImath(),
+                                    ? math::Transformd<Space, math::World>{}
+                                    : instance->to_world.front(),
                                 kind, gas));
   }
   records.still_count = static_cast<std::uint32_t>(uploaded.size());
@@ -166,7 +166,8 @@ Result<std::vector<OptixInstance>> MovingRecords(const InstanceRecords& records,
     if (!handle.has_value()) {
       return std::unexpected(handle.error());
     }
-    moving.push_back(RecordOf(kIdentity, kind, *handle));
+    moving.push_back(
+        RecordOf(math::Transformd<math::World, math::World>{}, kind, *handle));
   }
   return moving;
 }
