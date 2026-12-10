@@ -178,7 +178,7 @@ device::Light::Shape ChangeSetBuilder::ShapeOf(
           return device::Light::Dome{
               .texture = TextureIdOf(held.texture),
               .format = held.format,
-              .orientation = held.orientation,
+              .orientation = held.orientation.ToImath(),
               .portals = held.portals,
           };
         } else {

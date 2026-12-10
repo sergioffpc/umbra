@@ -70,10 +70,12 @@ Sources (`src/delegate/`):
   converted into ACEScg, a texture given the name of its texels' color
   space in the OCIO config. `asset.h`: an asset path, which Hydra hands
   over resolved, read as the file on disk it names.
-- `gf.h`: Gf's vectors, quaternions and matrices as the numbers the host
-  copies hold: their components, or Imath's types (`ImathOf`), which the
-  delegate converts what Hydra hands over to and computes with past that
-  read (docs/adr/0019-imath-is-the-math-framework.md).
+- `gf.h`: Gf's vectors, quaternions and matrices as the values the host
+  copies hold: their components, or umbra's points, vectors and transforms
+  in the space Hydra gives each in (`PointOf`, `VectorOf`, `TransformOf`),
+  which the delegate converts what Hydra hands over to and computes with
+  past that read
+  (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 - `meters.h`: lengths in the stage's units in meters, as the host copies
   hold them.
 - `scene_index.h`: a prim's data source in the terminal scene index, for

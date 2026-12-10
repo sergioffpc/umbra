@@ -41,8 +41,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-
 #include <cstdint>
 #include <expected>
 #include <string>
@@ -51,6 +49,8 @@
 #include <vector>
 
 #include "umbra/core/safety.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -107,10 +107,11 @@ enum class UpAxis : std::uint8_t { kY, kZ };
 
 // The inclination, in degrees within 0 and 180, of a light placed by
 // `light_to_world`: the angle between the nadir of its profile, its -Z axis,
-// in world space, and the stage's down direction, the opposite of `up_axis`. 0
-// when its -Z axis has no length.
-[[nodiscard]] double IesInclination(const Imath::M44d& light_to_world,
-                                    UpAxis up_axis);
+// carried into the world, and the stage's down direction, the opposite of
+// `up_axis`. 0 when its -Z axis has no length.
+[[nodiscard]] double IesInclination(
+    const math::Transformd<math::Light, math::World>& light_to_world,
+    UpAxis up_axis);
 
 // The factor that `tilt` gives at `inclination`, in degrees: linear between
 // the two tilt angles around it, and the factor of the first or the last

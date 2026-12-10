@@ -8,7 +8,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
 #include <opensubdiv/bfr/surface.h>
 #include <opensubdiv/far/types.h>
 
@@ -79,8 +78,7 @@ class Stencil {
   [[nodiscard]] device::Float3 Position(
       std::span<const device::Float3> points) const {
     return {
-        .value =
-            math::Pointf<math::Object>::FromImath(Weigh(position_, points)),
+        .value = math::Pointf<math::Object>() + Weigh(position_, points),
         .padding = 0.0F,
     };
   }
@@ -89,9 +87,10 @@ class Stencil {
   // ∂S/∂u × ∂S/∂v normalized, on the front side for counterclockwise
   // (u, v). Not finite where the surface is degenerate, both derivatives
   // parallel or zero.
-  [[nodiscard]] Imath::V3f Normal(
+  [[nodiscard]] math::Normalf<math::Object> Normal(
       std::span<const device::Float3> points) const {
-    return Weigh(du_, points).cross(Weigh(dv_, points)).normalized();
+    return math::Normalf<math::Object>::Along(
+        Cross(Weigh(du_, points), Weigh(dv_, points)));
   }
 
   // The weighted sum of `values`, `components` numbers per control point,
@@ -111,21 +110,26 @@ class Stencil {
   }
 
  private:
-  // The weighted sum of the control points of `points` by `weights`: the
-  // position weights or one of the derivatives'.
-  [[nodiscard]] Imath::V3f Weigh(const std::vector<float>& weights,
-                                 std::span<const device::Float3> points) const {
-    Imath::V3f sum(0.0F);
+  // The weighted sum of the control points of `points` by `weights`, as
+  // their offsets from the origin: the position weights, which add up to 1,
+  // give the offset of the limit point; the derivatives', which add up to
+  // 0, a tangent.
+  [[nodiscard]] math::Vectorf<math::Object> Weigh(
+      const std::vector<float>& weights,
+      std::span<const device::Float3> points) const {
+    float x_sum = 0.0F;
+    float y_sum = 0.0F;
+    float z_sum = 0.0F;
     for (std::size_t control = 0; control < controls_.size(); ++control) {
       const float weight = weights.at(control);
-      const Imath::V3f point =
+      const math::Pointf<math::Object>& point =
           ElementOf(points, static_cast<std::size_t>(controls_.at(control)))
-              .value.ToImath();
-      sum.x += weight * point.x;
-      sum.y += weight * point.y;
-      sum.z += weight * point.z;
+              .value;
+      x_sum += weight * point.x();
+      y_sum += weight * point.y();
+      z_sum += weight * point.z();
     }
-    return sum;
+    return {x_sum, y_sum, z_sum};
   }
 
   // The control points' indices.

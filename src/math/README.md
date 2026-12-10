@@ -18,8 +18,9 @@ Public headers (`include/umbra/math/`):
   and `Light`.
 - `values.h`: `Point`, `Vector` and `Normal`, over a space and a scalar
   (`Pointf<World>`, `Vectord<Object>`), and their algebra: what adds to
-  what, dot and cross products, and lengths. Each is laid out as the Imath
-  type it stands for, and converts to and from it by name.
+  what, dot and cross products, lengths, and the points between two
+  points. Each is laid out as the Imath type it stands for, and converts
+  to and from it by name.
 - `direction.h`: `Direction`, a vector of unit length, made by the
   normalization, which gives the length it divided by too, or by a
   construction checked in debug builds; and the cosine, between directions

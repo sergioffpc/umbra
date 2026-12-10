@@ -32,14 +32,14 @@
 //    lights, materials), then the tasks, then the rprims (meshes), these in
 //    parallel. Each prim pulls from the scene what its dirty bits name and
 //    converts it into its host copy, in umbra's types and units (see
-//    src/delegate/host_copy.h): Gf's types become Imath's, lengths become
-//    meters, colors become ACEScg. A prim writes only its own host copy,
-//    so the parallel syncs share nothing and take no lock. Between the
-//    sprims and the rprims, the render task's Sync has the delegate choose
-//    what the rprims depend on and the sprims decide: the shutter the
-//    motion is sampled over (ChooseShutter), the view the limit surfaces
-//    are diced for (ChooseDicing), and the lights placed over that shutter
-//    (Place). No device reads anything during the sync.
+//    src/delegate/host_copy.h): Gf's types become umbra's math types,
+//    lengths become meters, colors become ACEScg. A prim writes only its
+//    own host copy, so the parallel syncs share nothing and take no lock.
+//    Between the sprims and the rprims, the render task's Sync has the
+//    delegate choose what the rprims depend on and the sprims decide: the
+//    shutter the motion is sampled over (ChooseShutter), the view the limit
+//    surfaces are diced for (ChooseDicing), and the lights placed over that
+//    shutter (Place). No device reads anything during the sync.
 // 2. Commit. Once every prim has synced, Hydra calls CommitResources, on
 //    one thread, which sees every prim at once. It builds the change set
 //    (the prims added, updated and removed since the last commit, by dense

@@ -60,7 +60,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
 #include <pxr/base/vt/types.h>
 #include <pxr/base/vt/value.h>
 #include <pxr/imaging/hd/meshTopology.h>
@@ -78,6 +77,8 @@
 #include "primvar.h"
 #include "subdivision.h"
 #include "umbra/core/safety.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -98,9 +99,9 @@ struct SourceMesh {
   // point3f[] when valid.
   pxr::VtValue points;
   // The motion samples of its points, each as long as `points`, when they
-  // move within the shutter, converted to Imath's as Hydra gives them; none
+  // move within the shutter, in the float Hydra gives them in; none
   // otherwise.
-  std::vector<std::vector<Imath::V3f>> point_motion;
+  std::vector<std::vector<math::Pointf<math::Object>>> point_motion;
   // Every primvar of every interpolation, `points` and `normals` included.
   std::vector<SourcePrimvar> primvars;
   // Whether it is seen from its back as well as its front.
@@ -160,7 +161,7 @@ struct ConvertedMesh {
 [[nodiscard]] std::expected<std::vector<host::HostBuffer<host::Float3>>,
                             std::string>
 ConvertPoints(const pxr::VtValue& points,
-              std::span<const std::vector<Imath::V3f>> motion,
+              std::span<const std::vector<math::Pointf<math::Object>>> motion,
               double meters_per_unit);
 
 // A polygon mesh's topology, checked.
@@ -190,7 +191,8 @@ PointsInMeters(const pxr::VtValue& value, double meters_per_unit);
 
 // The motion samples of the points of a mesh, `motion`, each in meters.
 [[nodiscard]] std::vector<host::HostBuffer<host::Float3>> MotionInMeters(
-    std::span<const std::vector<Imath::V3f>> motion, double meters_per_unit);
+    std::span<const std::vector<math::Pointf<math::Object>>> motion,
+    double meters_per_unit);
 
 }  // namespace umbra::delegate::internal
 

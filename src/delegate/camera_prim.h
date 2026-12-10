@@ -22,7 +22,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
 #include <pxr/imaging/hd/camera.h>
 #include <pxr/imaging/hd/renderDelegate.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
@@ -37,6 +36,8 @@
 #include "motion_samples.h"
 #include "sync_counter.h"
 #include "umbra/core/safety.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -89,10 +90,15 @@ class CameraPrim final : public pxr::HdCamera {
   // takes only the cameras that did.
   enum class Changed : std::uint8_t { kNo, kYes };
 
+  // Its transform at the frame, as Hydra gives it: from the camera's space
+  // to the world, in scene units.
+  [[nodiscard]] math::Transformd<math::Camera, math::World> CameraToWorld()
+      const;
   // It, in meters, with the motion samples of its transform
   // `camera_to_world`, in scene units.
   [[nodiscard]] host::Camera Converted(
-      std::span<const Imath::M44d> camera_to_world) const;
+      std::span<const math::Transformd<math::Camera, math::World>>
+          camera_to_world) const;
 
   // Where it counts its syncs; null for a fallback prim.
   SyncCounter* UMBRA_NULLABLE counter_;
@@ -102,7 +108,7 @@ class CameraPrim final : public pxr::HdCamera {
   Changed changed_ = Changed::kNo;
   // The samples of its transform over its own shutter, in scene units: its
   // transform at the frame alone when that shutter spans no interval.
-  TimedSamples<Imath::M44d> transform_samples_;
+  TimedSamples<math::Transformd<math::Camera, math::World>> transform_samples_;
   // See motion_outcome().
   MotionOutcome motion_outcome_ = MotionOutcome::kSampled;
   // Its host copy: lengths in meters, its transform's motion samples

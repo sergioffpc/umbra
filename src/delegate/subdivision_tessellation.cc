@@ -34,7 +34,6 @@
 //    normal and face-varying values, so that they may differ across a
 //    crease or a seam.
 
-#include <Imath/ImathVec.h>
 #include <oneapi/tbb/parallel_for.h>
 #include <opensubdiv/bfr/parameterization.h>
 #include <opensubdiv/bfr/tessellation.h>
@@ -56,7 +55,9 @@
 #include "subdivision_refiner.h"
 #include "subdivision_stencil.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 namespace umbra::delegate::internal::subdivision {
 namespace {
@@ -334,9 +335,9 @@ void Refiner::EvaluateCorner(FaceWorkspace& workspace, std::uint32_t corner,
   // The normal is the limit surface's own, from the frame's cage, not an
   // average of the triangles': it is smooth where the surface is, and
   // differs on either side of a crease since each face evaluates its own.
-  const Imath::V3f normal =
-      workspace.vertex_stencil.Normal(surface_->cage.points);
-  std::ranges::copy(std::array{normal.x, normal.y, normal.z},
+  const math::Vectorf<math::Object> normal =
+      workspace.vertex_stencil.Normal(surface_->cage.points).AsVector();
+  std::ranges::copy(std::array{normal.x(), normal.y(), normal.z()},
                     std::span(out_.normals)
                         .subspan(static_cast<std::size_t>(corner) * 3, 3)
                         .begin());
@@ -419,11 +420,11 @@ double Refiner::LongestEdge(const FaceTessellation& tessellation) const {
            .subspan(tessellation.first_triangle, tessellation.triangles)) {
     // The corners in world space, in meters, through the closest
     // viewpoint's transform.
-    std::array<Imath::V3d, 3> world{};
+    std::array<math::Pointd<math::World>, 3> world{};
     for (std::size_t vertex = 0; vertex < 3; ++vertex) {
-      world.at(vertex) = math::imath::TransformPoint(
-          dicing.viewpoint.object_to_world,
-          Imath::V3d(ElementOf(frame, triangle.at(vertex)).value.ToImath()));
+      world.at(vertex) =
+          dicing.viewpoint.object_to_world(math::Pointd<math::Object>(
+              ElementOf(frame, triangle.at(vertex)).value));
     }
     for (std::size_t edge = 0; edge < 3; ++edge) {
       longest = std::max(longest,

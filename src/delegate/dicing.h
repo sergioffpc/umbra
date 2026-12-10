@@ -50,9 +50,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
-
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -63,6 +60,7 @@
 #include "umbra/device/render_data.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -94,22 +92,23 @@ struct ImageScale {
 // the position of the camera then. The subdivision maps its points to world
 // space through `object_to_world` and measures edges from `eye`.
 struct Viewpoint {
-  // Object-to-world, in meters, for row vectors: the identity by default.
-  Imath::M44d object_to_world;
-  // In world space, in meters.
-  Imath::V3d eye{0.0};
+  // In meters: the identity by default.
+  math::Transformd<math::Object, math::World> object_to_world;
+  // In meters: the origin by default.
+  math::Pointd<math::World> eye;
 };
 
-// The length in pixels of the segment from `from` to `until`, in world space,
-// in meters, seen from `eye` through `scale`: p = pixels_per_unit · ℓ / d
+// The length in pixels of the segment from `from` to `until`, in meters,
+// seen from `eye` through `scale`: p = pixels_per_unit · ℓ / d
 // for a perspective camera, ℓ its length and d the distance from the eye to
 // its nearer end (no less than the near plane), as if it faced the camera;
 // p = pixels_per_unit · ℓ for an orthographic one. Foreshortening is
 // ignored, so that a surface seen at a grazing angle, or in a reflection,
 // is diced as finely as one that faces the camera.
-[[nodiscard]] double PixelLength(const ImageScale& scale, const Imath::V3d& eye,
-                                 const Imath::V3d& from,
-                                 const Imath::V3d& until);
+[[nodiscard]] double PixelLength(const ImageScale& scale,
+                                 const math::Pointd<math::World>& eye,
+                                 const math::Pointd<math::World>& from,
+                                 const math::Pointd<math::World>& until);
 
 // The segments an edge `pixels` long is cut into so that each is at most
 // `dicing_rate` pixels long, ⌈pixels / dicing_rate⌉: at least 1, at most
@@ -129,7 +128,7 @@ struct Viewpoint {
     std::span<
         const std::span<const math::Transformd<math::Object, math::World>>>
         instances,
-    std::span<const Imath::V3d> eyes);
+    std::span<const math::Pointd<math::World>> eyes);
 
 }  // namespace umbra::delegate::internal::subdivision
 
@@ -144,9 +143,9 @@ namespace umbra::delegate::internal {
 struct DicingView {
   // How the camera's largest image scales a length.
   subdivision::ImageScale scale;
-  // The camera's position, in world space, in meters, at each motion sample
-  // of its transform; empty when there is no camera.
-  std::vector<Imath::V3d> eyes;
+  // The camera's position, in meters, at each motion sample of its
+  // transform; empty when there is no camera.
+  std::vector<math::Pointd<math::World>> eyes;
   // The dicing rate r, in pixels: `umbra:dicingRate`, positive.
   double rate = 1.0;
 

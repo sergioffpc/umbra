@@ -84,10 +84,11 @@ void ReportVars(const Tally& vars, std::string_view what,
 std::expected<void, Error> PlaceCamera(RenderProduct& product,
                                        const host::Camera& at_frame,
                                        std::string_view owner) {
-  const Imath::M44d camera_to_world = at_frame.camera_to_world.at(0).ToImath();
+  const math::Transformd<math::Camera, math::World>& camera_to_world =
+      at_frame.camera_to_world.at(0);
   // A transform with no inverse maps the scene onto a plane or a point: no
   // world-to-camera transform exists to record.
-  const double determinant = camera_to_world.determinant();
+  const double determinant = camera_to_world.ToImath().determinant();
   if (!std::isfinite(determinant) || determinant == 0.0) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
@@ -99,12 +100,12 @@ std::expected<void, Error> PlaceCamera(RenderProduct& product,
   // model's projection.
   const device::Camera view =
       ChangeSetBuilder::CameraOf(device::CameraId{}, at_frame);
-  const Imath::M44d world_to_camera = camera_to_world.inverse();
-  product.world_to_camera =
-      math::Transformd<math::World, math::Camera>::FromImath(world_to_camera);
+  const math::Transformd<math::World, math::Camera> world_to_camera =
+      math::Inverse(camera_to_world);
+  product.world_to_camera = world_to_camera;
   // Row vectors: world-to-camera applies first, then the projection.
-  product.world_to_ndc =
-      world_to_camera * device::CameraToNdc(view, render::ImageOf(product));
+  product.world_to_ndc = world_to_camera.ToImath() *
+                         device::CameraToNdc(view, render::ImageOf(product));
   // The aperture, conformed to the image, may squeeze the pixels: the file
   // records the pixel aspect ratio that results.
   product.file_pixel_aspect_ratio = static_cast<float>(

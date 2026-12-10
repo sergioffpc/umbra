@@ -36,6 +36,7 @@
 
 #pragma once
 
+#include <Imath/ImathFun.h>
 #include <Imath/ImathVec.h>
 
 #include <type_traits>
@@ -322,6 +323,18 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Length(
     const Vector<Space, T>& vector) UMBRA_NONBLOCKING {
   return vector.ToImath().length();
+}
+
+// The point `fraction` of the way from `start` to `end`, along the line
+// between them: (1 − fraction) start + fraction end, an affine combination,
+// whose weights add up to 1 so that it does not depend on where the origin
+// is. As Imath's lerp gives it.
+template <typename Space, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Point<Space, T> Lerp(
+    const Point<Space, T>& start, const Point<Space, T>& end,
+    std::type_identity_t<T> fraction) UMBRA_NONBLOCKING {
+  return Point<Space, T>::FromImath(
+      Imath::lerp(start.ToImath(), end.ToImath(), fraction));
 }
 
 namespace values_internal {

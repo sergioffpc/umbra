@@ -37,7 +37,6 @@
 
 #include "subdivision.h"
 
-#include <Imath/ImathVec.h>
 #include <oneapi/tbb/parallel_for.h>
 #include <opensubdiv/bfr/parameterization.h>
 #include <opensubdiv/far/topologyLevel.h>
@@ -59,7 +58,9 @@
 #include "subdivision_stencil.h"
 #include "subdivision_topology.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 namespace umbra::delegate::internal::subdivision {
 namespace {
@@ -121,7 +122,7 @@ double Refiner::EdgePixels(FaceWorkspace& workspace, int edge) const {
   const bfr::Parameterization parameterization =
       workspace.vertex.GetParameterization();
   double pixels = 0.0;
-  Imath::V3d previous(0.0);
+  math::Pointd<math::World> previous;
   // kEdgeSamples + 1 points from one end of the edge to the other, equally
   // spaced in the edge's parameter.
   for (int sample = 0; sample <= kEdgeSamples; ++sample) {
@@ -130,10 +131,9 @@ double Refiner::EdgePixels(FaceWorkspace& workspace, int edge) const {
         edge, static_cast<float>(sample) / static_cast<float>(kEdgeSamples),
         parameter.data());
     workspace.vertex_stencil.At(workspace.vertex, parameter);
-    const Imath::V3d world = math::imath::TransformPoint(
-        dicing.viewpoint.object_to_world,
-        Imath::V3d(workspace.vertex_stencil.Position(surface_->cage.points)
-                       .value.ToImath()));
+    const math::Pointd<math::World> world =
+        dicing.viewpoint.object_to_world(math::Pointd<math::Object>(
+            workspace.vertex_stencil.Position(surface_->cage.points).value));
     if (sample > 0) {
       pixels +=
           PixelLength(dicing.scale, dicing.viewpoint.eye, previous, world);

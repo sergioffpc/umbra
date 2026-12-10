@@ -46,8 +46,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -347,8 +345,9 @@ struct Light {
     std::optional<Texture> texture;
     // How the texture maps onto the sphere of directions.
     DomeTextureFormat format = DomeTextureFormat::kAutomatic;
-    // The rotation from the dome's own frame to the light's space.
-    Imath::M44d orientation;
+    // The rotation from the dome's own frame, the frame its texture maps
+    // in, which is no space of its own, to the light's space.
+    math::Transformd<math::Light, math::Light> orientation;
     // Its portals, by the ids the commit assigns.
     HostBuffer<device::LightId> portals;
   };

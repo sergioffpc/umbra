@@ -2,29 +2,33 @@
 // Copyright The Umbra Authors
 //
 // The vectors, quaternions and matrices of Gf, OpenUSD's math library, as
-// the numbers umbra holds them in: their components, or Imath's types, which
-// ImathOf converts them to where Hydra hands them over
-// (docs/adr/0019-imath-is-the-math-framework.md). Past that read the render
-// delegate computes only with Imath.
+// the values umbra holds them in: their components; umbra's points, vectors
+// and transforms, each in the space Hydra gives it in
+// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md); or,
+// for a quaternion, Imath's (docs/adr/0019-imath-is-the-math-framework.md).
+// They are converted where Hydra hands them over; past that read the render
+// delegate computes only with umbra's math types.
 //
-// Gf and Imath agree on conventions, so the conversion copies numbers and
-// never reorders them: both store matrices row-major and transform row
+// Gf and umbra's math agree on conventions, so the conversion copies numbers
+// and never reorders them: both store matrices row-major and transform row
 // vectors, p' = p M, the translation in the last row
 // (see include/umbra/math/transform.h); both write a quaternion
 // q = r + v as its real part r and its imaginary vector v = (i, j, k).
 // Everything widens to double, so that composing and interpolating
-// transforms loses no precision before render data narrows what it needs.
+// transforms loses no precision before render data narrows what it needs;
+// a mesh's points alone stay in the float Hydra gives them in.
 
 #pragma once
 
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathQuat.h>
-#include <Imath/ImathVec.h>
 
 #include <array>
 #include <cstddef>
 
 #include "umbra/core/safety.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -74,13 +78,75 @@ std::array<T, N> Components(const Matrix& matrix) {
   return components;
 }
 
-// A Gf vector of 3 (GfVec3f, GfVec3d, GfVec3h) converted to Imath's, in
-// double.
-template <typename Vector>
+// A Gf vector of 3 (GfVec3f, GfVec3d, GfVec3h) as a point of `Space`, the
+// space Hydra gives it in, in T: double unless a caller keeps Hydra's float.
+template <typename Space, typename T = double, typename Vector>
   requires(Vector::dimension == 3)
-Imath::V3d ImathOf(const Vector& vector) {
+math::Point<Space, T> PointOf(const Vector& vector) {
+  const std::array<T, 3> components = Components<T, 3>(vector);
+  return {components.at(0), components.at(1), components.at(2)};
+}
+
+// A Gf vector of 3 (GfVec3f, GfVec3d, GfVec3h) as a vector of `Space`, the
+// space Hydra gives it in, in double.
+template <typename Space, typename Vector>
+  requires(Vector::dimension == 3)
+math::Vectord<Space> VectorOf(const Vector& vector) {
   const std::array<double, 3> components = Components<double, 3>(vector);
   return {components.at(0), components.at(1), components.at(2)};
+}
+
+// The transform from `From` to `To` whose matrix, for row vectors, is
+// `numbers`, row-major: element (row, column) at 4 × row + column.
+template <typename From, typename To>
+math::Transformd<From, To> TransformOfRows(
+    const std::array<double, 16>& numbers) {
+  return math::Transformd<From, To>::FromImath(Imath::M44d(
+      numbers.at(0), numbers.at(1), numbers.at(2), numbers.at(3), numbers.at(4),
+      numbers.at(5), numbers.at(6), numbers.at(7), numbers.at(8), numbers.at(9),
+      numbers.at(10), numbers.at(11), numbers.at(12), numbers.at(13),
+      numbers.at(14), numbers.at(15)));
+}
+
+// A 4x4 Gf matrix (GfMatrix4f, GfMatrix4d) as the transform from `From` to
+// `To` that Hydra gives it as, in double: a transform for row vectors, as
+// Gf's is, element for element and not transposed. Its translation stays in
+// the stage's units; see src/delegate/meters.h.
+template <typename From, typename To, typename Matrix>
+  requires(Matrix::numRows == 4 && Matrix::numColumns == 4)
+math::Transformd<From, To> TransformOf(const Matrix& matrix) {
+  return TransformOfRows<From, To>(Components<double, 16>(matrix));
+}
+
+// A Gf vector of 3 (GfVec3f, GfVec3d, GfVec3h), a scale per axis, unitless,
+// as the transform within `Space` that applies it: diag(x, y, z, 1).
+template <typename Space, typename Vector>
+  requires(Vector::dimension == 3)
+math::Transformd<Space, Space> ScaleOf(const Vector& scale) {
+  const std::array<double, 3> factors = Components<double, 3>(scale);
+  const std::array<double, 16> numbers{
+      factors.at(0), 0.0,           0.0,           0.0,  //
+      0.0,           factors.at(1), 0.0,           0.0,  //
+      0.0,           0.0,           factors.at(2), 0.0,  //
+      0.0,           0.0,           0.0,           1.0,
+  };
+  return TransformOfRows<Space, Space>(numbers);
+}
+
+// A Gf vector of 3 (GfVec3f, GfVec3d, GfVec3h), a translation in the
+// stage's units, as the transform within `Space` that applies it: the
+// identity with the translation in its last row.
+template <typename Space, typename Vector>
+  requires(Vector::dimension == 3)
+math::Transformd<Space, Space> TranslationOf(const Vector& translation) {
+  const std::array<double, 3> offset = Components<double, 3>(translation);
+  const std::array<double, 16> numbers{
+      1.0,          0.0,          0.0,          0.0,  //
+      0.0,          1.0,          0.0,          0.0,  //
+      0.0,          0.0,          1.0,          0.0,  //
+      offset.at(0), offset.at(1), offset.at(2), 1.0,
+  };
+  return TransformOfRows<Space, Space>(numbers);
 }
 
 // A Gf quaternion (GfQuath, GfQuatf, GfQuatd) converted to Imath's, in
@@ -93,25 +159,13 @@ template <typename Quaternion>
     quaternion.GetImaginary();
   }
 Imath::Quatd ImathOf(const Quaternion& quaternion) {
+  const std::array<double, 3> imaginary =
+      Components<double, 3>(quaternion.GetImaginary());
   return {
       static_cast<double>(quaternion.GetReal()),
-      ImathOf(quaternion.GetImaginary()),
-  };
-}
-
-// A 4x4 Gf matrix (GfMatrix4f, GfMatrix4d) converted to Imath's, in double:
-// a transform for row vectors, as Gf's is, element for element and not
-// transposed. Its translation stays in the stage's units; see
-// src/delegate/meters.h.
-template <typename Matrix>
-  requires(Matrix::numRows == 4 && Matrix::numColumns == 4)
-Imath::M44d ImathOf(const Matrix& matrix) {
-  const std::array<double, 16> values = Components<double, 16>(matrix);
-  return {
-      values.at(0),  values.at(1),  values.at(2),  values.at(3),
-      values.at(4),  values.at(5),  values.at(6),  values.at(7),
-      values.at(8),  values.at(9),  values.at(10), values.at(11),
-      values.at(12), values.at(13), values.at(14), values.at(15),
+      imaginary.at(0),
+      imaginary.at(1),
+      imaginary.at(2),
   };
 }
 
