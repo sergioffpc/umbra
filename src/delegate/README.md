@@ -53,7 +53,10 @@ Sources (`src/delegate/`):
   `unsupported_prim.h`: the RenderSettings, Camera and Mesh prims, and the
   rprims of the types umbra does not take, which are only counted.
 - `mesh.h`, `instancer.h`, `light.h`, `material.h`: the prims' sync into
-  their host copies (`host_copy.h`).
+  their host copies (`host_copy.h`). `mesh.h` converts a polygon mesh;
+  `subdivided_mesh.h` converts a mesh that asks for subdivision, from its
+  limit surface; `primvar.h` reads a primvar into numbers at a rate, for
+  meshes and instancers.
 - `gf.h`: Gf's vectors, quaternions and matrices as the numbers the host
   copies hold: their components, or Imath's types (`ImathOf`), which the
   delegate converts what Hydra hands over to and computes with past that
@@ -91,6 +94,9 @@ Sources (`src/delegate/`):
 - `subdivision.h`, `dicing.h`: the refinement of subdivision surfaces
   through OpenSubdiv, diced to the dicing rate for the view of the active
   camera (`docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md`).
+  Behind `subdivision.h`, `subdivision_topology.h` describes the cage to
+  OpenSubdiv, `subdivision_refiner.h` holds what a refinement keeps from
+  round to round, and `subdivision_stencil.h` the limit stencil of a point.
 - `sync_counter.h`: the phase the prims count their syncs into, and the
   work of each type of prim and of the dicings, summed across threads.
 - `sync_lines.h`: the debug lines of loading the stage and of the sync.

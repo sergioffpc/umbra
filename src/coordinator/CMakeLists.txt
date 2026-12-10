@@ -23,6 +23,7 @@ umbra_add_module(
   product_film.cc
   product_progress.cc
   products.cc
+  run.cc
   DEPENDS
   core
   cluster

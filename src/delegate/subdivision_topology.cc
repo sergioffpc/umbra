@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How a cage is described to OpenSubdiv's Far layer, which builds the
+// topology its faces' limit surfaces are evaluated from: see
+// src/delegate/subdivision_topology.h.
+//
+// CreateRefiner describes the cage to Far (faces, holes, creases,
+// corners, one face-varying channel per face-varying primvar) with the
+// scheme and options, and Far builds the base level of its topology.
+
+#include "subdivision_topology.h"
+
+#include <opensubdiv/far/topologyDescriptor.h>
+#include <opensubdiv/far/topologyRefiner.h>
+#include <opensubdiv/far/topologyRefinerFactory.h>
+#include <opensubdiv/sdc/options.h>
+#include <opensubdiv/sdc/types.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <limits>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "subdivision.h"
+#include "subdivision_stencil.h"
+
+namespace umbra::delegate::internal::subdivision {
+namespace {
+
+// OpenSubdiv's Sdc layer, which names the schemes and rules (see
+// src/delegate/subdivision_stencil.h for its other layers).
+namespace sdc = ::OpenSubdiv::Sdc;
+
+// OpenSubdiv's scheme for `scheme`.
+sdc::SchemeType SchemeOf(Scheme scheme) {
+  switch (scheme) {
+    case Scheme::kBilinear:
+      return sdc::SCHEME_BILINEAR;
+    case Scheme::kLoop:
+      return sdc::SCHEME_LOOP;
+    case Scheme::kCatmullClark:
+      break;
+  }
+  return sdc::SCHEME_CATMARK;
+}
+
+// OpenSubdiv's boundary rule for `boundary`.
+sdc::Options::VtxBoundaryInterpolation BoundaryOf(
+    BoundaryInterpolation boundary) {
+  switch (boundary) {
+    case BoundaryInterpolation::kNone:
+      return sdc::Options::VTX_BOUNDARY_NONE;
+    case BoundaryInterpolation::kEdgeOnly:
+      return sdc::Options::VTX_BOUNDARY_EDGE_ONLY;
+    case BoundaryInterpolation::kEdgeAndCorner:
+      break;
+  }
+  return sdc::Options::VTX_BOUNDARY_EDGE_AND_CORNER;
+}
+
+// OpenSubdiv's face-varying rule for `interpolation`.
+sdc::Options::FVarLinearInterpolation FaceVaryingOf(
+    FaceVaryingInterpolation interpolation) {
+  switch (interpolation) {
+    case FaceVaryingInterpolation::kNone:
+      return sdc::Options::FVAR_LINEAR_NONE;
+    case FaceVaryingInterpolation::kCornersOnly:
+      return sdc::Options::FVAR_LINEAR_CORNERS_ONLY;
+    case FaceVaryingInterpolation::kCornersPlus2:
+      return sdc::Options::FVAR_LINEAR_CORNERS_PLUS2;
+    case FaceVaryingInterpolation::kBoundaries:
+      return sdc::Options::FVAR_LINEAR_BOUNDARIES;
+    case FaceVaryingInterpolation::kAll:
+      return sdc::Options::FVAR_LINEAR_ALL;
+    case FaceVaryingInterpolation::kCornersPlus1:
+      break;
+  }
+  return sdc::Options::FVAR_LINEAR_CORNERS_PLUS1;
+}
+
+// The rules `cage` is refined by, as OpenSubdiv takes them: its boundary,
+// face-varying, creasing and triangle rules.
+sdc::Options OptionsOf(const Cage& cage) {
+  sdc::Options options;
+  options.SetVtxBoundaryInterpolation(BoundaryOf(cage.boundary));
+  options.SetFVarLinearInterpolation(FaceVaryingOf(cage.face_varying));
+  options.SetCreasingMethod(cage.creasing == Creasing::kChaikin
+                                ? sdc::Options::CREASE_CHAIKIN
+                                : sdc::Options::CREASE_UNIFORM);
+  options.SetTriangleSubdivision(cage.triangles == TriangleSubdivision::kSmooth
+                                     ? sdc::Options::TRI_SUB_SMOOTH
+                                     : sdc::Options::TRI_SUB_CATMARK);
+  return options;
+}
+
+// `values` as OpenSubdiv's signed indices. CreateRefiner has checked that
+// they fit in an int.
+std::vector<int> AsInts(std::span<const std::uint32_t> values) {
+  std::vector<int> ints;
+  ints.reserve(values.size());
+  for (const std::uint32_t value : values) {
+    ints.push_back(static_cast<int>(value));
+  }
+  return ints;
+}
+
+// The arrays a TopologyDescriptor points into, and the descriptor. The
+// descriptor holds raw pointers into the vectors, so they live together and
+// must not grow once described.
+struct Descriptor {
+  // The cage's face_vertex_counts, as ints.
+  std::vector<int> counts;
+  // The cage's face_vertex_indices, as ints.
+  std::vector<int> indices;
+  // The cage's holes, as ints.
+  std::vector<int> holes;
+  // Two point indices per crease, flattened.
+  std::vector<int> crease_points;
+  // The sharpness of each crease.
+  std::vector<float> crease_weights;
+  // The point index of each corner.
+  std::vector<int> corner_points;
+  // The sharpness of each corner.
+  std::vector<float> corner_weights;
+  // Per face-varying channel, the value index of each face-vertex.
+  std::vector<std::vector<int>> value_indices;
+  // One per face-varying channel, pointing into `value_indices`.
+  std::vector<far::TopologyDescriptor::FVarChannel> channels;
+  // What Far builds its topology from.
+  far::TopologyDescriptor descriptor;
+};
+
+// Fills `arrays` with the creases and corners of `cage`.
+void DescribeSharpness(const Cage& cage, Descriptor& arrays) {
+  for (const Crease& crease : cage.creases) {
+    arrays.crease_points.push_back(static_cast<int>(crease.from));
+    arrays.crease_points.push_back(static_cast<int>(crease.to));
+    arrays.crease_weights.push_back(crease.sharpness);
+  }
+  for (const Corner& corner : cage.corners) {
+    arrays.corner_points.push_back(static_cast<int>(corner.point));
+    arrays.corner_weights.push_back(corner.sharpness);
+  }
+  far::TopologyDescriptor& descriptor = arrays.descriptor;
+  descriptor.numCreases = static_cast<int>(cage.creases.size());
+  descriptor.creaseVertexIndexPairs = arrays.crease_points.data();
+  descriptor.creaseWeights = arrays.crease_weights.data();
+  descriptor.numCorners = static_cast<int>(cage.corners.size());
+  descriptor.cornerVertexIndices = arrays.corner_points.data();
+  descriptor.cornerWeights = arrays.corner_weights.data();
+}
+
+// Fills `arrays` with the face-varying channels of `surface`, one per
+// FaceVaryingValues: each a topology of its own over the same faces, whose
+// face-vertices index its distinct values.
+void DescribeFaceVarying(const Surface& surface, Descriptor& arrays) {
+  for (const FaceVaryingValues& values : surface.face_varying) {
+    arrays.value_indices.push_back(AsInts(values.indices));
+  }
+  // A second pass: the channels point into `value_indices`, which no longer
+  // grows and so no longer moves.
+  for (std::size_t channel = 0; channel < arrays.value_indices.size();
+       ++channel) {
+    const FaceVaryingValues& values = ElementOf(surface.face_varying, channel);
+    far::TopologyDescriptor::FVarChannel described;
+    described.numValues = static_cast<int>(values.values.size() /
+                                           std::max(values.components, 1U));
+    described.valueIndices = arrays.value_indices.at(channel).data();
+    arrays.channels.push_back(described);
+  }
+  arrays.descriptor.numFVarChannels = static_cast<int>(arrays.channels.size());
+  arrays.descriptor.fvarChannels = arrays.channels.data();
+}
+
+// Fills `arrays` with what OpenSubdiv refines `surface` from.
+void Describe(const Surface& surface, Descriptor& arrays) {
+  const Cage& cage = surface.cage;
+  arrays.counts = AsInts(cage.face_vertex_counts);
+  arrays.indices = AsInts(cage.face_vertex_indices);
+  arrays.holes = AsInts(cage.holes);
+  far::TopologyDescriptor& descriptor = arrays.descriptor;
+  descriptor.numVertices = static_cast<int>(cage.points.size());
+  descriptor.numFaces = static_cast<int>(arrays.counts.size());
+  descriptor.numVertsPerFace = arrays.counts.data();
+  descriptor.vertIndicesPerFace = arrays.indices.data();
+  descriptor.numHoles = static_cast<int>(arrays.holes.size());
+  descriptor.holeIndices = arrays.holes.data();
+  descriptor.isLeftHanded = cage.orientation == Orientation::kLeftHanded;
+  DescribeSharpness(cage, arrays);
+  DescribeFaceVarying(surface, arrays);
+}
+
+}  // namespace
+
+std::expected<std::unique_ptr<far::TopologyRefiner>, std::string> CreateRefiner(
+    const Surface& surface) {
+  const Cage& cage = surface.cage;
+  if (cage.scheme == Scheme::kLoop) {
+    const auto polygon =
+        std::ranges::find_if(cage.face_vertex_counts,
+                             [](std::uint32_t count) { return count != 3; });
+    if (polygon != cage.face_vertex_counts.end()) {
+      return std::unexpected(std::format(
+          "loop subdivision of a face of {} vertices, not a triangle",
+          *polygon));
+    }
+  }
+  if (cage.points.size() > std::numeric_limits<int>::max() ||
+      cage.face_vertex_indices.size() > std::numeric_limits<int>::max()) {
+    return std::unexpected(std::string("too large to subdivide"));
+  }
+  // Far copies what it needs, so `arrays` may go once the refiner exists.
+  Descriptor arrays;
+  Describe(surface, arrays);
+  using Factory = far::TopologyRefinerFactory<far::TopologyDescriptor>;
+  std::unique_ptr<far::TopologyRefiner> refiner(Factory::Create(
+      arrays.descriptor,
+      Factory::Options(SchemeOf(cage.scheme), OptionsOf(cage))));
+  if (refiner == nullptr) {
+    return std::unexpected(std::string("OpenSubdiv rejects its topology"));
+  }
+  return refiner;
+}
+
+}  // namespace umbra::delegate::internal::subdivision

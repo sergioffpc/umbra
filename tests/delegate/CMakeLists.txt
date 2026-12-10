@@ -20,6 +20,8 @@ umbra_add_test(
   "${PROJECT_SOURCE_DIR}/src/delegate/ies_tilt.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/motion_samples.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/subdivision.cc"
+  "${PROJECT_SOURCE_DIR}/src/delegate/subdivision_tessellation.cc"
+  "${PROJECT_SOURCE_DIR}/src/delegate/subdivision_topology.cc"
   DEPENDS
   device
   render)

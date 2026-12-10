@@ -69,6 +69,8 @@
 #include "mesh.h"
 #include "motion.h"
 #include "motion_samples.h"
+#include "primvar.h"
+#include "subdivided_mesh.h"
 #include "subdivision.h"
 #include "sync_counter.h"
 #include "umbra/core/log.h"
