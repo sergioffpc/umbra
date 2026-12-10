@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // One frame of a run, as the coordinator hands out its passes and folds
-// its partial films: steps 4 to 4c of coordinator.cc. What a pass, a
+// its partial films: steps 4 to 4c of run.cc. What a pass, a
 // block, a partial film and T are, and why the fold of the partial films
 // is the image of every pass rendered, is in
 // include/umbra/coordinator/coordinator.h.

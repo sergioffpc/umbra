@@ -112,6 +112,8 @@ from them and the resume of a product frame from one; `frame_run.h`,
 `FrameRun`, one frame of the run as the coordinator hands out its passes
 and folds its partial films, round by round; `frame_write.h`,
 `FrameWrite`, the denoise and write of a frame folded whole, on a thread
-of its own while the next frame renders. `coordinator.cc` holds the run
-itself, `Coordinate`, from the stage's opening to the run's end, frame
-after frame.
+of its own while the next frame renders; `run.h`, `Run`, the run once it
+is prepared, its frames one after another, each handed out, written while
+the next renders, then reported. `coordinator.cc` holds `Coordinate` and
+the run's preparation: the stage's opening and reading, the films'
+reservation and where the run starts.
