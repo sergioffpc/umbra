@@ -1747,6 +1747,11 @@ run it a flavor that an option selects, such as `check --all` or
 `bench --compare`. One table (`forge/commands.py`) holds the commands, their
 flavors and options; the command line, its help and the bash completion
 are written from it.
+`check --since BASE` runs only the tests a change can affect
+(`forge/test_selection.py`): the include graph that `lint --since` uses
+(`checks/affected.py`) leads from the changed files to the targets that
+compile them, and the target graph CMake writes to the test executables
+that depend on those; a narrowed run is never the gate.
 
 Every CMake preset compiles through ccache, which the toolchain image
 carries, when the build finds it, so a build recompiles only the files
