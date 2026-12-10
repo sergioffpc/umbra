@@ -56,7 +56,16 @@ Sources (`src/delegate/`):
   their host copies (`host_copy.h`). `mesh.h` converts a polygon mesh;
   `subdivided_mesh.h` converts a mesh that asks for subdivision, from its
   limit surface; `primvar.h` reads a primvar into numbers at a rate, for
-  meshes and instancers.
+  meshes and instancers. `material.h` translates a Hydra material network
+  into umbra's neutral material network; `material_prim.h` holds the
+  Material prim, which translates its network at each sync;
+  `own_materials.h` builds umbra's own materials, the fallback material
+  and the display color material.
+- `color_space.h`: the color space a stage authors a color or a texture
+  in, as the delegate reads it, for materials and lights: a color
+  converted into ACEScg, a texture given the name of its texels' color
+  space in the OCIO config. `asset.h`: an asset path, which Hydra hands
+  over resolved, read as the file on disk it names.
 - `gf.h`: Gf's vectors, quaternions and matrices as the numbers the host
   copies hold: their components, or Imath's types (`ImathOf`), which the
   delegate converts what Hydra hands over to and computes with past that
