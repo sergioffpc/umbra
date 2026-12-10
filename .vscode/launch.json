@@ -5,12 +5,12 @@
 // tasks.json). Breakpoints need the debug preset: release builds carry no
 // debug information, and are for running and profiling optimized code.
 //
-// Each launch asks for umbra's arguments, rendering the Cornell box by
-// default (`render examples/cornell_box.usda`). lldb-dap
-// takes "args" as a list only, so lldb splits the line instead, at spaces
-// outside quotes: `settings set -- target.run-args` (`--` keeps the
-// arguments that start with `-` for umbra). Empty, umbra gets no argument,
-// and lldb says in the debug console that `settings set` takes more.
+// Each launch asks for the scene to render, the Cornell box by default
+// (`render examples/cornell_box.usda`). It goes to umbra through "args":
+// umbra runs in the integrated terminal, launched there by
+// `lldb-dap --launch-target` with the arguments of "args" alone, and VS Code
+// quotes each one whole, so a single line of arguments would reach umbra as
+// one.
 //
 // umbra runs in the integrated terminal, not in the debug console: the
 // console is no terminal, and shows each redraw of the progress line, a
@@ -25,7 +25,7 @@
       "request": "launch",
       "preLaunchTask": "build: debug",
       "program": "${workspaceFolder}/build/debug/bin/umbra",
-      "preRunCommands": ["settings set -- target.run-args ${input:args}"],
+      "args": ["render", "${input:scene}"],
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal"
     },
@@ -35,17 +35,17 @@
       "request": "launch",
       "preLaunchTask": "build: release",
       "program": "${workspaceFolder}/build/release/bin/umbra",
-      "preRunCommands": ["settings set -- target.run-args ${input:args}"],
+      "args": ["render", "${input:scene}"],
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal"
     }
   ],
   "inputs": [
     {
-      "id": "args",
+      "id": "scene",
       "type": "promptString",
-      "description": "umbra's arguments, e.g. render --devices=cpu0",
-      "default": "render examples/cornell_box.usda"
+      "description": "the scene to render",
+      "default": "examples/cornell_box.usda"
     }
   ]
 }
