@@ -346,8 +346,8 @@ struct Light {
     // How the texture maps onto the sphere of directions.
     DomeTextureFormat format = DomeTextureFormat::kAutomatic;
     // The rotation from the dome's own frame, the frame its texture maps
-    // in, which is no space of its own, to the light's space.
-    math::Transformd<math::Light, math::Light> orientation;
+    // in, to the light's space.
+    math::Transformd<math::Dome, math::Light> orientation;
     // Its portals, by the ids the commit assigns.
     HostBuffer<device::LightId> portals;
   };

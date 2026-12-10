@@ -14,8 +14,8 @@ every module may depend on it.
 
 Public headers (`include/umbra/math/`):
 
-- `spaces.h`: the coordinate spaces, as tags: `World`, `Object`, `Camera`
-  and `Light`.
+- `spaces.h`: the coordinate spaces, as tags: `World`, `Object`, `Camera`,
+  `Light` and `Dome`.
 - `values.h`: `Point`, `Vector` and `Normal`, over a space and a scalar
   (`Pointf<World>`, `Vectord<Object>`), and their algebra: what adds to
   what, dot and cross products, lengths, and the points between two

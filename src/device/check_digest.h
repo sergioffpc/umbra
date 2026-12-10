@@ -13,8 +13,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -63,11 +61,6 @@ class Hasher {
   void Value(const T& value) {
     static_assert(std::is_trivially_copyable_v<T>);
     Raw(std::as_bytes(std::span<const T, 1>(&value, 1)));
-  }
-
-  // Hashes the elements of `matrix`, row by row.
-  void Value(const Imath::M44d& matrix) {
-    Value(math::imath::RowMajor<double>(matrix));
   }
 
   // Hashes the length of `text`, then its characters.
@@ -175,10 +168,6 @@ class Digester {
       Hash(value);
     }
   }
-
-  // A matrix, row by row: a dome light's orientation, from a frame that is
-  // none of umbra::math's spaces (include/umbra/device/light.h).
-  void Hash(const Imath::M44d& matrix) { hasher_.Value(matrix); }
 
   // A transform, as its matrix, row by row.
   template <typename From, typename To>

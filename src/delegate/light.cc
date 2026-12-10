@@ -337,7 +337,7 @@ host::Light::Dome Reader::Dome() {
   // up axis for "scene"; a DomeLight's pole is +Y.
   const pxr::VtValue offset = params_->Value(pxr::HdLightTokens->domeOffset);
   if (offset.IsHolding<pxr::GfMatrix4d>()) {
-    dome.orientation = TransformOf<math::Light, math::Light>(
+    dome.orientation = TransformOf<math::Dome, math::Light>(
         offset.UncheckedGet<pxr::GfMatrix4d>());
   }
   return dome;
