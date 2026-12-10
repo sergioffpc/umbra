@@ -53,7 +53,13 @@ those mistakes fail to compile.
    vector of unit length) and a `Normal` (by the inverse transpose). A
    `Transform<From, To>` applied to a value of space `From` gives one of
    space `To`; applied to anything else it does not compile. `Direction`
-   arrives with the functions that take a cosine.
+   arrives with the functions that take a cosine. It is made only by
+   normalizing a `Vector`, which gives the length it had as well, since
+   callers need it, or by a construction checked by `UMBRA_DEBUG_ASSERT`.
+   The cosine is a function of its own, which takes `Direction`s and
+   `Normal`s only. A transformed `Direction` is a `Vector`, since a scale
+   changes its length; a ray a device traces, whose distances are in units
+   of its direction, keeps a `Vector`.
 6. **A normal crosses a transform by the cofactor matrix** of its linear
    part, which is the inverse transpose times the determinant, and is
    renormalized: it divides by nothing and stays defined where the

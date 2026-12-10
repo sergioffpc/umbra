@@ -3,15 +3,16 @@
 //
 // The kinds of geometric value umbra computes with, each typed by its
 // coordinate space (include/umbra/math/spaces.h) and by its scalar, float
-// or double: a Point, a Vector and a Normal. They hold Imath's Vec3, and
-// every operation forwards to Imath's own
+// or double: a Point, a Vector and a Normal, and the Direction of
+// include/umbra/math/direction.h. They hold Imath's Vec3, and every
+// operation forwards to Imath's own
 // (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md);
 // single-source, so the devices' kernels compile them for the CPU and for
 // CUDA alike, and never allocating
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// The three are three triples of numbers that mean different things, and
-// so transform differently (see include/umbra/math/transform.h):
+// The four are triples of numbers that mean different things, and so
+// transform differently (see include/umbra/math/transform.h):
 //
 //   - A point is a position: where a ray leaves from, where it hits. It
 //     has no length, and the difference of two points is a vector.
@@ -19,6 +20,9 @@
 //     points, a ray's direction before it is normalized, a tangent of a
 //     surface. A point plus a vector is a point; two points do not add,
 //     since the sum would depend on where the origin is.
+//   - A direction is a vector of unit length, a type of its own so that a
+//     cosine is taken only where it is one (see
+//     include/umbra/math/direction.h).
 //   - A normal is the unit vector perpendicular to a surface at a point. It
 //     is not carried by a transform as a vector is, which is why it is a
 //     type of its own; it is of unit length by invariant, and a sum of
@@ -278,7 +282,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator*(
 }
 
 // The dot product of two vectors: their lengths times the cosine of the
-// angle between them.
+// angle between them. For the cosine itself, see
+// include/umbra/math/direction.h.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Dot(const Vector<Space, T>& left,
                                                 const Vector<Space, T>& right)
@@ -317,14 +322,6 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Length(
     const Vector<Space, T>& vector) UMBRA_NONBLOCKING {
   return vector.ToImath().length();
-}
-
-// `vector` scaled to unit length, as Imath's normalized does it; zero when
-// `vector` is.
-template <typename Space, typename T>
-UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> Normalized(
-    const Vector<Space, T>& vector) UMBRA_NONBLOCKING {
-  return Vector<Space, T>::FromImath(vector.ToImath().normalized());
 }
 
 namespace values_internal {

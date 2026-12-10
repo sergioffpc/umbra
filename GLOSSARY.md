@@ -526,7 +526,10 @@ points, or a ray's direction before it is normalized. A transform carries
 it without the translation.
 
 **Direction**:
-A vector of unit length.
+A vector of unit length: made by normalizing a vector, which gives its
+length too, or by a construction that checks it. A cosine is taken between
+directions and normals only. A transform carries it as a vector, and its
+image is a vector, since the transform may scale it.
 
 **Normal**:
 The unit vector perpendicular to a surface at a point. A transform carries
