@@ -52,11 +52,13 @@ umbra_add_module(
   mesh_prim.cc
   motion.cc
   motion_samples.cc
+  primvar.cc
   render_pass.cc
   render_settings_prim.cc
   render_task.cc
   scene_index.cc
   session.cc
+  subdivided_mesh.cc
   subdivision.cc
   sync_counter.cc
   sync_lines.cc

@@ -61,26 +61,21 @@
 #pragma once
 
 #include <Imath/ImathVec.h>
-#include <pxr/base/tf/token.h>
 #include <pxr/base/vt/types.h>
 #include <pxr/base/vt/value.h>
-#include <pxr/imaging/hd/enums.h>
 #include <pxr/imaging/hd/meshTopology.h>
-#include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/pxOsd/subdivTags.h>
 #include <pxr/pxr.h>
-#include <pxr/usd/sdf/path.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
-#include "dicing.h"
 #include "host_copy.h"
+#include "primvar.h"
 #include "subdivision.h"
 #include "umbra/core/safety.h"
 
@@ -89,22 +84,6 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
-
-// A primvar of a mesh, as Hydra gives it.
-struct SourcePrimvar {
-  // Its name without the `primvars:` namespace ("st", "displayColor").
-  pxr::TfToken name;
-  // Its interpolation, which RateOf maps to a rate.
-  pxr::HdInterpolation interpolation = pxr::HdInterpolationConstant;
-  // A scalar, vector or matrix, or an array of them; any other type is
-  // dropped.
-  pxr::VtValue value;
-  // The index of the value of each element, or none when it is not indexed.
-  pxr::VtIntArray indices;
-  // The number of values that make up each element: several per point,
-  // face or face-vertex. Only 1 is taken; larger ones are dropped.
-  int element_size = 1;
-};
 
 // A mesh, as Hydra gives it: its topology, its points and its primvars, the
 // normals among them when authored.
@@ -174,23 +153,6 @@ struct ConvertedMesh {
 [[nodiscard]] std::expected<ConvertedMesh, std::string> ConvertMesh(
     const SourceMesh& source, double meters_per_unit);
 
-// Converts `source`, a mesh that asks for subdivision, into its host copy,
-// with its lengths scaled by `meters_per_unit`: its limit surface, refined
-// through OpenSubdiv into triangles whose edges look shorter than the dicing
-// rate of `view` on the closest of `instances`, with its creases, corners,
-// holes and interpolation rules (subdivision::Refine). Its points are one
-// array per motion sample; its normals, at each corner of a face's
-// tessellation, are the limit surface's, at the frame; its vertex and
-// varying primvars are refined as its points are, smoothly and linearly,
-// its face-varying ones as faceVaryingLinearInterpolation says, and its
-// uniform and constant ones kept, per source face and whole. Its authored
-// normals are ignored, and its primvars of integers but uniform and
-// constant ones dropped with a debug message. Fails as ConvertMesh does,
-// and with the reason OpenSubdiv cannot refine it.
-[[nodiscard]] std::expected<ConvertedMesh, std::string> RefineMesh(
-    const SourceMesh& source, double meters_per_unit, const DicingView& view,
-    std::span<const host::Instance> instances);
-
 // The points of a mesh, with their lengths scaled by `meters_per_unit`, one
 // array per motion sample: those of `motion`, each as long as `points`,
 // when they move within the shutter, and `points`, at the frame, otherwise.
@@ -201,29 +163,34 @@ ConvertPoints(const pxr::VtValue& points,
               std::span<const std::vector<Imath::V3f>> motion,
               double meters_per_unit);
 
-// How ReadPrimvars gives an indexed primvar. A mesh keeps the indices,
-// which make face-varying seams; an instancer flattens them.
-enum class PrimvarIndices : std::uint8_t {
-  // Its values, and its indices.
-  kKept,
-  // Its values flattened through its indices, as Hydra's Get gives them.
-  kFlattened,
+// A polygon mesh's topology, checked.
+struct Polygons {
+  // The vertices of each face, 3 or more, adding up to `indices`.
+  host::HostBuffer<std::uint32_t> face_vertex_counts;
+  // The point of each face-vertex.
+  std::vector<std::uint32_t> indices;
 };
 
-// The primvars of the prim at `prim_id` of each of `interpolations`, in
-// their order, indexed ones as `indices` says, at the frame. Their values
-// are read as they are; nothing is checked here.
-[[nodiscard]] std::vector<SourcePrimvar> ReadPrimvars(
-    pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
-    std::span<const pxr::HdInterpolation> interpolations,
-    PrimvarIndices indices);
+// Checks the topology of a mesh of `point_count` points: its counts, a
+// count of face-vertices that fits the uint32 indices devices take, and
+// every face-vertex index a point.
+[[nodiscard]] std::expected<Polygons, std::string> CheckTopology(
+    const pxr::HdMeshTopology& topology, std::size_t point_count);
 
-// The elements of the value of `source`, a primvar of the prim at `path`
-// whose value is a numeric value or array, as a constant primvar holding
-// them all, one after another; none, with a debug message, for a value of
-// another type.
-[[nodiscard]] std::optional<host::Primvar> ConstantPrimvar(
-    const SourcePrimvar& source, std::string_view path);
+// The faces of a mesh of `face_count` faces that are holes: those of
+// `holes` in range, in their order. Indices out of range are ignored
+// rather than failing the mesh.
+[[nodiscard]] std::vector<std::uint32_t> HolesOf(const pxr::VtIntArray& holes,
+                                                 std::size_t face_count);
+
+// The points of a mesh at the frame, in meters. Fails unless they are
+// point3f[], the type UsdGeomMesh gives them.
+[[nodiscard]] std::expected<host::HostBuffer<host::Float3>, std::string>
+PointsInMeters(const pxr::VtValue& value, double meters_per_unit);
+
+// The motion samples of the points of a mesh, `motion`, each in meters.
+[[nodiscard]] std::vector<host::HostBuffer<host::Float3>> MotionInMeters(
+    std::span<const std::vector<Imath::V3f>> motion, double meters_per_unit);
 
 }  // namespace umbra::delegate::internal
 

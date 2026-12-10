@@ -53,7 +53,10 @@ Sources (`src/delegate/`):
   `unsupported_prim.h`: the RenderSettings, Camera and Mesh prims, and the
   rprims of the types umbra does not take, which are only counted.
 - `mesh.h`, `instancer.h`, `light.h`, `material.h`: the prims' sync into
-  their host copies (`host_copy.h`).
+  their host copies (`host_copy.h`). `mesh.h` converts a polygon mesh;
+  `subdivided_mesh.h` converts a mesh that asks for subdivision, from its
+  limit surface; `primvar.h` reads a primvar into numbers at a rate, for
+  meshes and instancers.
 - `gf.h`: Gf's vectors, quaternions and matrices as the numbers the host
   copies hold: their components, or Imath's types (`ImathOf`), which the
   delegate converts what Hydra hands over to and computes with past that
