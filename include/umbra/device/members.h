@@ -3,8 +3,9 @@
 //
 // Member lists: how the plain structs of the change set name their members
 // once, for the code that walks every member of a prim. This file owns the
-// concept; the lists themselves lie beside the structs, in
-// include/umbra/device/render_data.h and include/umbra/device/change_set.h.
+// concept; the lists themselves lie beside the structs, in the headers of
+// each kind of prim that include/umbra/device/render_data.h includes, and in
+// include/umbra/device/change_set.h.
 //
 // Code that walks a prim member by member does the same thing with each,
 // whatever the member is: the change set check hashes each prim member by

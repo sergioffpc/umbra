@@ -298,7 +298,7 @@ struct IesProfile {
 
 // A light, an emitter of one of six shapes or a portal, in meters: the host
 // copy behind device::Light, whose shapes and members say their axes and
-// units in full (include/umbra/device/render_data.h). How UsdLux's
+// units in full (include/umbra/device/light.h). How UsdLux's
 // intensity, exposure and normalize make its emission is in
 // src/delegate/light.h; how a ray meets each shape is in
 // include/umbra/device/light_shapes.h.

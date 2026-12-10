@@ -17,7 +17,7 @@
 // flux a ray carries per unit projected area and solid angle, in W/(m²·sr); see
 // src/delegate/light.h) becomes a pixel value. Its exposure f-stop is not the
 // lens's, so a pinhole is still exposed (see
-// include/umbra/device/render_data.h); the scale is carried to the devices,
+// include/umbra/device/camera.h); the scale is carried to the devices,
 // which do not apply it: the integrator is a placeholder.
 
 #pragma once

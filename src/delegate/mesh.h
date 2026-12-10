@@ -32,7 +32,7 @@
 // (texture coordinates, colors, normals) with an interpolation that says
 // how many values it has and how it varies between them. umbra takes
 // UsdGeom's five as the rates devices read (see
-// include/umbra/device/render_data.h):
+// include/umbra/device/primvar.h):
 //
 //   constant     one value for the whole mesh: kConstant;
 //   uniform      one per face, which each of its triangles takes: kPerFace;
