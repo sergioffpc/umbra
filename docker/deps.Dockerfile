@@ -113,31 +113,43 @@ RUN case "${TARGETARCH}" in \
 
 FROM ${TOOLCHAIN_IMAGE}@sha256:${TOOLCHAIN_SHA256} AS deps
 ARG DEBIAN_FRONTEND=noninteractive
-# hwloc: oneTBB's libtbbbind, for NUMA-aware task arenas. libdeflate and
-# zstd: OpenEXR's ZIP and ZSTD compression, libdeflate also Ptex's. expat,
-# zlib and minizip-ng: OpenColorIO's CLF/CTF files and .ocioz archives.
-# libjpeg-turbo, libpng, libwebp, giflib, OpenJPEG and FreeType: OpenImageIO's
-# JPEG, PNG, WebP, GIF and JPEG 2000 formats and its text rendering; libjpeg,
-# libwebp and zstd also libtiff's codecs. zlib and zstd: OpenVDB's grid
-# compression; their -dev packages too, since FindOpenVDB.cmake, through
-# which umbra finds OpenVDB, finds them for its own targets. The X11,
-# Wayland, xkbcommon and OpenGL libraries: tev's window, most of which its
-# GLFW loads at run time, and its clipboard; Mesa draws it where the NVIDIA
-# driver's OpenGL is not mounted. xauth: the Dev Containers extension
-# forwards the host's X11 display and copies its MIT-MAGIC-COOKIE into
-# ~/.Xauthority only when xauth is installed, and without the cookie the
-# host's X server refuses tev. xclip: the clipboard of the programs run in
-# the terminal, such as Claude Code, on that same display.
+# The libraries the deps load at run time, and tev's window, grouped by
+# what needs them.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-    libhwloc15 libdeflate0 libzstd1 libexpat1 zlib1g libminizip-ng4t64 \
+    # hwloc: oneTBB's libtbbbind, for NUMA-aware task arenas.
+    libhwloc15 \
+    # libdeflate and zstd: OpenEXR's ZIP and ZSTD compression, libdeflate
+    # also Ptex's. expat, zlib and minizip-ng: OpenColorIO's CLF/CTF files
+    # and .ocioz archives.
+    libdeflate0 libzstd1 libexpat1 zlib1g libminizip-ng4t64 \
+    # zlib and zstd: OpenVDB's grid compression; their -dev packages too,
+    # since FindOpenVDB.cmake, through which umbra finds OpenVDB, finds them
+    # for its own targets.
     zlib1g-dev libzstd-dev \
+    # libjpeg-turbo, libpng, libwebp, giflib, OpenJPEG and FreeType:
+    # OpenImageIO's JPEG, PNG, WebP, GIF and JPEG 2000 formats and its text
+    # rendering; libjpeg, libwebp and zstd also libtiff's codecs.
     libjpeg-turbo8 libpng16-16t64 libwebp7 libwebpdemux2 libwebpmux3 \
     libgif7 libopenjp2-7 libfreetype6 \
+    # The X11, Wayland, xkbcommon and OpenGL libraries: tev's window, most
+    # of which its GLFW loads at run time, and its clipboard.
     libx11-6 libx11-xcb1 libxcb1 libxrandr2 libxinerama1 libxcursor1 libxi6 \
     libxext6 libxrender1 libxkbcommon0 libwayland-client0 libwayland-cursor0 \
     libwayland-egl1 libgl1 libegl1 \
+    # Mesa: draws tev's window where the NVIDIA driver's OpenGL is not
+    # mounted.
     libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
+    # libdecor and its cairo plugin: the title bar of tev's window on
+    # Wayland, which a compositor such as GNOME's leaves to the window, and
+    # which GLFW draws through libdecor when it finds it. The DMZ cursor
+    # theme: the cursors tev's window asks for.
+    libdecor-0-0 libdecor-0-plugin-1-cairo dmz-cursor-theme \
+    # xauth: the Dev Containers extension forwards the host's X11 display
+    # and copies its MIT-MAGIC-COOKIE into ~/.Xauthority only when xauth is
+    # installed, and without the cookie the host's X server refuses tev.
+    # xclip: the clipboard of the programs run in the terminal, such as
+    # Claude Code, on that same display.
     xauth xclip \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/umbra/ /opt/umbra/

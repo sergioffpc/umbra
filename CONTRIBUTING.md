@@ -335,13 +335,19 @@ The image carries tev, an HDR image viewer built for comparing renders:
 b.exr` lets you diff the two. A program in the container can also stream
 images into a running tev over its TCP protocol (port 14158).
 
-tev opens a window on the host's display. On an X11 host, or a Wayland one
-with XWayland, VS Code's Dev Containers extension forwards the display on
-its own: it sets `DISPLAY` and copies the X server's cookie into
-`~/.Xauthority`, so tev opens with no further setup. The same display gives
-the terminal a clipboard, through `xclip`.
+tev opens a window on the host's display. On an X11 host, VS Code's Dev
+Containers extension forwards the display on its own: it sets `DISPLAY` and
+copies the X server's cookie into `~/.Xauthority`, so tev opens with no
+further setup. The same display gives the terminal a clipboard, through
+`xclip`.
 
-For a pure Wayland session, or X11 without the extension's forwarding, the
+On a Wayland session, give tev the Wayland display. The extension forwards
+XWayland's display too, but copies the cookie of `$DISPLAY` alone, and
+GNOME's XWayland writes its cookie with no display number, which that does
+not match: the container has no `~/.Xauthority`, and tev fails with
+"Authorization required" and "Could not initialize GLFW".
+
+For a Wayland session, or X11 without the extension's forwarding, the
 devcontainer does not mount the display: the mount would stop it from
 starting on a host without one. Give your rootless Podman containers your
 display in `~/.config/containers/containers.conf`, next to the GPU's
@@ -353,6 +359,10 @@ uid (`id -u`) and `wayland-0` with your `$WAYLAND_DISPLAY`:
 volumes = ["/run/user/1000/wayland-0:/run/user/1000/wayland-0"]
 env = ["XDG_RUNTIME_DIR=/run/user/1000", "WAYLAND_DISPLAY=wayland-0"]
 ```
+
+tev then warns that it cannot create its lock file, and that file dialogs
+will not work: the container's runtime directory holds the display's socket
+alone, and no portal answers there. Open images from the command line.
 
 For an X11 session, mount the X server's sockets and name the display
 (your `$DISPLAY`):
