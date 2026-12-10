@@ -44,6 +44,8 @@
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/stage_identity.h"
 #include "wire.h"
@@ -130,6 +132,19 @@ Imath::M44d GetMatrix(WireReader& wire) {
   return matrix;
 }
 
+// A transform: the sixteen doubles of its matrix, as PutMatrix writes them.
+template <typename From, typename To>
+void PutTransform(WireWriter& out,
+                  const math::Transformd<From, To>& transform) {
+  PutMatrix(out, transform.ToImath());
+}
+
+// A transform from `From` to `To`, read as PutTransform writes it.
+template <typename From, typename To>
+math::Transformd<From, To> GetTransform(WireReader& wire) {
+  return math::Transformd<From, To>::FromImath(GetMatrix(wire));
+}
+
 // `value`, read from `wire`, unless it failed or left bytes over: fails then
 // with kInvalidArgument, naming the message's `kind`.
 template <typename T>
@@ -209,7 +224,7 @@ std::expected<void, Error> Send(cluster::Connection& connection,
   }
   out.Put<std::uint64_t>(committed.views.size());
   for (const ProductView& view : committed.views) {
-    PutMatrix(out, view.world_to_camera);
+    PutTransform(out, view.world_to_camera);
     PutMatrix(out, view.world_to_ndc);
     out.Put(view.file_pixel_aspect_ratio);
   }
@@ -421,7 +436,7 @@ std::expected<CommittedFrame, Error> ReadCommitted(
   const std::uint64_t views = wire.GetCount(kViewBytes);
   for (std::uint64_t index = 0; index < views && !wire.HasFailed(); ++index) {
     ProductView& view = committed.views.emplace_back();
-    view.world_to_camera = GetMatrix(wire);
+    view.world_to_camera = GetTransform<math::World, math::Camera>(wire);
     view.world_to_ndc = GetMatrix(wire);
     view.file_pixel_aspect_ratio = wire.Get<float>();
   }

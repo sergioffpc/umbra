@@ -30,6 +30,8 @@
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/frame_statistics.h"
 
@@ -125,9 +127,11 @@ TEST(ProtocolTest, AFilmIsAuthorizedForItsProductFrame) {
 
 TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  Imath::M44d world_to_camera;
-  world_to_camera.setTranslation(Imath::V3d(0.0, 0.0, -4.0));
-  Imath::M44d world_to_ndc = world_to_camera;
+  Imath::M44d translation;
+  translation.setTranslation(Imath::V3d(0.0, 0.0, -4.0));
+  const auto world_to_camera =
+      math::Transformd<math::World, math::Camera>::FromImath(translation);
+  Imath::M44d world_to_ndc = translation;
   world_to_ndc.scale(Imath::V3d(2.5, 1.0, 1.0));
   const CommittedFrame sent{
       .frame = 2,
