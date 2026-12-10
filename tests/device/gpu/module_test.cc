@@ -46,6 +46,9 @@
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/embree.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -53,25 +56,42 @@ namespace {
 using device::Float3;
 using device::Triangle;
 
-// A translation by (x, y, z), for row vectors.
-Imath::M44d Translation(double x_offset, double y_offset, double z_offset) {
+// A translation by (x, y, z), from `Space` to the world, for row vectors.
+template <typename Space>
+math::Transformd<Space, math::World> Translation(double x_offset,
+                                                 double y_offset,
+                                                 double z_offset) {
   Imath::M44d matrix;
   matrix.setTranslation(Imath::V3d(x_offset, y_offset, z_offset));
-  return matrix;
+  return math::Transformd<Space, math::World>::FromImath(matrix);
 }
 
-// A rotation by `angle` radians about X, then a translation, for row
-// vectors.
-Imath::M44d RotationX(double angle, double x_offset, double y_offset,
-                      double z_offset) {
+// A rotation by `angle` radians about X, then a translation, from a light's
+// space to the world, for row vectors.
+math::Transformd<math::Light, math::World> RotationX(double angle,
+                                                     double x_offset,
+                                                     double y_offset,
+                                                     double z_offset) {
   const double cosine = std::cos(angle);
   const double sine = std::sin(angle);
-  return {
-      1.0,      0.0,      0.0,      0.0,  //
-      0.0,      cosine,   sine,     0.0,  //
-      0.0,      -sine,    cosine,   0.0,  //
-      x_offset, y_offset, z_offset, 1.0,
-  };
+  return math::Transformd<math::Light, math::World>::FromImath({
+      1.0,
+      0.0,
+      0.0,
+      0.0,  //
+      0.0,
+      cosine,
+      sine,
+      0.0,  //
+      0.0,
+      -sine,
+      cosine,
+      0.0,  //
+      x_offset,
+      y_offset,
+      z_offset,
+      1.0,
+  });
 }
 
 // A unit cube around the origin.
@@ -111,7 +131,7 @@ constexpr std::array<Triangle, 2> kGroundTriangles = {
 constexpr std::array<Float3, 8> Raised(float height) {
   std::array<Float3, 8> points = kCubePoints;
   for (Float3& point : points) {
-    point.value.y += height;
+    point.value = point.value + math::Vectorf<math::Object>(0.0F, height, 0.0F);
   }
   return points;
 }
@@ -183,30 +203,33 @@ class Scene {
  public:
   // The transforms and motion samples the change set's views point into.
   Scene() {
-    still_ = {Translation(1.0, 0.5, 1.0)};
-    other_ = {Translation(2.5, 0.5, -1.0)};
-    moving_ = {Translation(-2.0, 0.5, 0.0), Translation(-1.0, 0.8, 0.0)};
-    origin_ = {Translation(0.0, 0.0, 0.0)};
-    deforming_at_ = {Translation(0.0, 0.5, -2.0)};
-    sphere_at_ = {Translation(0.0, 3.0, 0.0)};
+    still_ = {Translation<math::Object>(1.0, 0.5, 1.0)};
+    other_ = {Translation<math::Object>(2.5, 0.5, -1.0)};
+    moving_ = {
+        Translation<math::Object>(-2.0, 0.5, 0.0),
+        Translation<math::Object>(-1.0, 0.8, 0.0),
+    };
+    origin_ = {Translation<math::Object>(0.0, 0.0, 0.0)};
+    deforming_at_ = {Translation<math::Object>(0.0, 0.5, -2.0)};
+    sphere_at_ = {Translation<math::Light>(0.0, 3.0, 0.0)};
     rect_at_ = {RotationX(-0.5, 3.0, 2.5, -2.0)};
-    camera_at_ = {Translation(0.0, 1.0, 8.0)};
+    camera_at_ = {Translation<math::Camera>(0.0, 1.0, 8.0)};
     cube_instances_ = {
-        device::Instance{.object_to_world = still_, .primvars = {}},
-        device::Instance{.object_to_world = other_, .primvars = {}},
-        device::Instance{.object_to_world = moving_, .primvars = {}},
+        device::Instance{.to_world = still_, .primvars = {}},
+        device::Instance{.to_world = other_, .primvars = {}},
+        device::Instance{.to_world = moving_, .primvars = {}},
     };
     ground_instances_ = {
-        device::Instance{.object_to_world = origin_, .primvars = {}},
+        device::Instance{.to_world = origin_, .primvars = {}},
     };
     deforming_instances_ = {
-        device::Instance{.object_to_world = deforming_at_, .primvars = {}},
+        device::Instance{.to_world = deforming_at_, .primvars = {}},
     };
     sphere_instances_ = {
-        device::Instance{.object_to_world = sphere_at_, .primvars = {}},
+        device::LightInstance{.to_world = sphere_at_, .primvars = {}},
     };
     rect_instances_ = {
-        device::Instance{.object_to_world = rect_at_, .primvars = {}},
+        device::LightInstance{.to_world = rect_at_, .primvars = {}},
     };
     cube_keys_ = {kCubePoints};
     ground_keys_ = {kGroundPoints};
@@ -271,7 +294,7 @@ class Scene {
   // A light `number` at `path`, of `shape`, with its instances.
   static device::Light Light(std::uint32_t number, std::string_view path,
                              const device::Light::Shape& shape,
-                             std::span<const device::Instance> instances) {
+                             std::span<const device::LightInstance> instances) {
     device::Light light;
     light.id = device::LightId{number};
     light.path = path;
@@ -280,13 +303,19 @@ class Scene {
     return light;
   }
 
-  // The object-to-world transforms of each instance, one per motion
-  // sample: `moving_` has two, so its instance moves within the shutter.
-  std::vector<Imath::M44d> still_, other_, moving_, origin_, deforming_at_,
-      sphere_at_, rect_at_, camera_at_;
-  // The instances of each prototype and light.
+  // The transforms of each prototype's instance, one per motion sample:
+  // `moving_` has two, so its instance moves within the shutter.
+  std::vector<math::Transformd<math::Object, math::World>> still_, other_,
+      moving_, origin_, deforming_at_;
+  // The transforms of each light's instance.
+  std::vector<math::Transformd<math::Light, math::World>> sphere_at_, rect_at_;
+  // The camera's transform.
+  std::vector<math::Transformd<math::Camera, math::World>> camera_at_;
+  // The instances of each prototype.
   std::vector<device::Instance> cube_instances_, ground_instances_,
-      deforming_instances_, sphere_instances_, rect_instances_;
+      deforming_instances_;
+  // The instances of each light.
+  std::vector<device::LightInstance> sphere_instances_, rect_instances_;
   // The points of each prototype, one span per motion sample: the
   // deforming cube has two.
   std::vector<std::span<const Float3>> cube_keys_, ground_keys_,

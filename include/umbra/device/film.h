@@ -87,6 +87,8 @@
 #include "umbra/device/image.h"
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/sampler.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -312,9 +314,10 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
 struct FirstHit {
   // Along the ray, in meters; kNoHit when it meets nothing.
   float distance = kNoHit;
-  // The geometric normal, in world space, of unit length, facing the ray:
-  // its dot product with the ray's direction is not positive.
-  Imath::V3f normal{0.0F};
+  // The geometric normal, facing the ray: its dot product with the ray's
+  // direction is not positive. 0 when it meets nothing.
+  math::Normalf<math::World> normal =
+      math::Normalf<math::World>::Along(math::Vectorf<math::World>());
   // The base color of what it meets, linear RGB in ACEScg: its material's,
   // or a light's own color; 0 when it meets nothing.
   Imath::V3f base_color{0.0F};
@@ -344,7 +347,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
     const PixelSampling& sampling, std::int32_t column, std::int32_t row,
     const Trace& trace) UMBRA_NONBLOCKING {
   Imath::V3f color(0.0F);
-  Imath::V3f normal(0.0F);
+  // A sum of normals, not one.
+  math::Vectorf<math::World> normal;
   float depth = 0.0F;
   for (std::uint32_t index = sampling.passes.first; index < sampling.passes.end;
        ++index) {
@@ -358,7 +362,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
     if (hit.distance != kNoHit) {
       color += hit.base_color;
       depth += hit.distance;
-      normal += hit.normal;
+      normal = normal + hit.normal.AsVector();
     } else {
       // Infinite from now on: a later finite distance added to it leaves
       // it infinite, and so does the mean.
@@ -372,7 +376,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
       .color = {scale * color.x, scale * color.y, scale * color.z, 1.0F},
       .albedo = {scale * color.x, scale * color.y, scale * color.z},
       .depth = scale * depth,
-      .normal = {scale * normal.x, scale * normal.y, scale * normal.z},
+      .normal = {scale * normal.x(), scale * normal.y(), scale * normal.z()},
   };
 }
 

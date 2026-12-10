@@ -21,6 +21,7 @@
 #include "check_result.h"
 #include "check_state.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
 
 namespace umbra::device::internal {
 namespace {
@@ -143,7 +144,7 @@ Checked CheckLight(const Light& light, const Textures& textures) {
       return held;
     }
   }
-  for (const Instance& instance : light.instances) {
+  for (const LightInstance& instance : light.instances) {
     if (!instance.primvars.empty()) {
       return Inconsistent(std::format("{}: an instance has primvars", owner));
     }
@@ -161,7 +162,7 @@ Checked CheckLight(const Light& light, const Textures& textures) {
       !aligned.has_value()) {
     return aligned;
   }
-  return CheckInstances(light.instances, owner);
+  return CheckInstances<math::Light>(light.instances, owner);
 }
 
 Checked CheckCamera(const Camera& camera) {

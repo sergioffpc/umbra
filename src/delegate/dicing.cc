@@ -35,6 +35,8 @@
 #include "host_copy.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::delegate::internal::subdivision {
 namespace {
@@ -44,7 +46,7 @@ namespace {
 Imath::Box3d BoundsOf(std::span<const device::Float3> points) {
   Imath::Box3d box;
   for (const device::Float3& point : points) {
-    box.extendBy(Imath::V3d(point.value));
+    box.extendBy(Imath::V3d(point.value.ToImath()));
   }
   return box;
 }
@@ -102,7 +104,9 @@ std::uint32_t EdgeRate(double pixels, double dicing_rate) {
 
 Viewpoint ClosestViewpoint(
     std::span<const device::Float3> points,
-    std::span<const std::span<const Imath::M44d>> instances,
+    std::span<
+        const std::span<const math::Transformd<math::Object, math::World>>>
+        instances,
     std::span<const Imath::V3d> eyes) {
   Viewpoint closest;
   if (eyes.empty()) {
@@ -113,10 +117,11 @@ Viewpoint ClosestViewpoint(
   // differs between them.
   const Imath::Box3d bounds = BoundsOf(points);
   double least = std::numeric_limits<double>::infinity();
-  for (const Imath::M44d& object_to_world : instances | std::views::join) {
+  for (const math::Transformd<math::Object, math::World>& object_to_world :
+       instances | std::views::join) {
     double squared = 0.0;
     const Viewpoint viewpoint =
-        ClosestEye(bounds, object_to_world, eyes, squared);
+        ClosestEye(bounds, object_to_world.ToImath(), eyes, squared);
     if (squared < least) {
       least = squared;
       closest = viewpoint;
@@ -179,8 +184,9 @@ DicingView DicingViewOf(const host::Camera& camera,
       .eyes = {},
       .rate = rate,
   };
-  for (const Imath::M44d& camera_to_world : camera.camera_to_world) {
-    view.eyes.push_back(camera_to_world.translation());
+  for (const math::Transformd<math::Camera, math::World>& camera_to_world :
+       camera.camera_to_world) {
+    view.eyes.push_back(camera_to_world.ToImath().translation());
   }
   return view;
 }

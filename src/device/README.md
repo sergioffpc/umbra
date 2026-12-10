@@ -11,20 +11,23 @@ on it and never the reverse: the CPU device is `umbra::device::cpu`
 (`src/device/cpu/`), and the GPU device `umbra::device::gpu`
 (`src/device/gpu/`).
 
-Its points, vectors, matrices and boxes are Imath's
-(`docs/adr/0019-imath-is-the-math-framework.md`): the single-source code
-calls Imath directly, whose functions nvcc compiles for the GPU too, and
-converts to a device's own layout, such as OptiX's `float3`, where it
-crosses to it.
+Its points, vectors, directions, normals and transforms are `umbra::math`'s,
+typed by their coordinate space
+(`docs/adr/0063-points-vectors-and-transforms-carry-their-space.md`); its
+colors, 2D vectors and boxes are still Imath's. The single-source code
+compiles both for the GPU too, and converts to a device's own layout, such
+as OptiX's `float3`, where it crosses to it.
 
 Public headers (`include/umbra/device/`):
 
 - `render_data.h`: the views of what a device builds its render data from:
   prototypes with their instances, lights, cameras, material networks and
   textures, each named by a dense id per kind. Each attribute is one array:
-  points are `Float3`, an Imath `V3f` padded to a 16-byte stride, one array
-  per motion sample, transforms are Imath's `M44d`, for row vectors, and
-  every numeric array is aligned to 16 bytes. Each struct lists its
+  points are `Float3`, an object-space point of `umbra::math` padded to a
+  16-byte stride, one array per motion sample, transforms are
+  `umbra::math`'s, in double, typed from the object's, the light's or the
+  camera's space to the world's, for row vectors, and every numeric array
+  is aligned to 16 bytes. Each struct lists its
   members beside its definition. It owns the units and conventions of
   render data, and includes the views of each kind from a header of its
   own:
@@ -33,7 +36,9 @@ Public headers (`include/umbra/device/`):
   - `color.h`: a color in ACEScg, with or without an alpha.
   - `primvar.h`: a primvar, values per point, per face, per corner or for
     the whole mesh, and the rates they map at.
-  - `instance.h`: an instance, a placement of a prototype or of a light.
+  - `instance.h`: an instance, a placement of a prototype or of a light,
+    its transforms typed from the object's or the light's space to the
+    world's.
   - `emission.h`: the light a mesh's surface emits, and whether an emission
     is normalized by its light's size.
   - `prototype.h`: a prototype, a triangle mesh with its instances, its
@@ -145,10 +150,6 @@ Public headers (`include/umbra/device/`):
   window, the pixels whose centers lie in its dataWindowNDC, the quantity
   each of its render vars holds (color, depth, normal and albedo), and how a
   camera's aperture conforms to it.
-- `transforms.h`: `TransformPoint`, a point's affine image, single-source,
-  and `RowMajor`, a transform's numbers row by row, which Embree's, OptiX's
-  and OpenEXR's layouts are built from, named for the code that still names
-  Imath's transforms; both are `umbra::math`'s (`src/math/README.md`).
 - `camera_rays.h`: the camera model a device makes once per product, its
   camera-to-world transforms typed from camera to world space, and
   `GenerateRay`, single-source, the ray through a pixel at its samples, a
@@ -163,7 +164,7 @@ Public headers (`include/umbra/device/`):
   once, in its own memory.
 - `light_shapes.h`: the shapes of the lights that rays meet (sphere, rect,
   disk and cylinder), in the light's own space: their bounds, and where a
-  ray first meets them. CPU and GPU devices intersect them with the same
+  ray first meets them, its point, vector and normal typed by that space. CPU and GPU devices intersect them with the same
   code.
 - `film.h`: the film every device renders a product into, single-source.
   `PlanFilm` lays out one float32 plane per render var, at most

@@ -56,7 +56,7 @@
 #include "subdivision_refiner.h"
 #include "subdivision_stencil.h"
 #include "umbra/device/render_data.h"
-#include "umbra/device/transforms.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::delegate::internal::subdivision {
 namespace {
@@ -421,9 +421,9 @@ double Refiner::LongestEdge(const FaceTessellation& tessellation) const {
     // viewpoint's transform.
     std::array<Imath::V3d, 3> world{};
     for (std::size_t vertex = 0; vertex < 3; ++vertex) {
-      world.at(vertex) = device::TransformPoint(
+      world.at(vertex) = math::imath::TransformPoint(
           dicing.viewpoint.object_to_world,
-          Imath::V3d(ElementOf(frame, triangle.at(vertex)).value));
+          Imath::V3d(ElementOf(frame, triangle.at(vertex)).value.ToImath()));
     }
     for (std::size_t edge = 0; edge < 3; ++edge) {
       longest = std::max(longest,

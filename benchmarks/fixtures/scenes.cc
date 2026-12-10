@@ -35,6 +35,9 @@
 
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 namespace umbra::fixtures {
 namespace {
@@ -87,8 +90,11 @@ std::pair<std::vector<device::Float3>, std::vector<device::Triangle>> CloudMesh(
     for (const Imath::V3d& corner : corners) {
       Imath::V3d turned;
       rotation.multDirMatrix(corner, turned);
-      points.push_back(device::Float3{.value = Imath::V3f(center + turned),
-                                      .padding = 0.0F});
+      points.push_back(device::Float3{
+          .value = math::Pointf<math::Object>::FromImath(
+              Imath::V3f(center + turned)),
+          .padding = 0.0F,
+      });
     }
     triangles.push_back(device::Triangle{first, first + 1, first + 2});
   }
@@ -104,15 +110,20 @@ Scene::Scene(std::vector<device::Float3> points,
       point_samples_{points_},
       triangles_(std::move(triangles)),
       source_faces_(triangles_.size()),
-      face_vertex_counts_(triangles_.size(), 3),
-      placements_(std::move(placements)) {
+      face_vertex_counts_(triangles_.size(), 3) {
   for (std::size_t face = 0; face < source_faces_.size(); ++face) {
     source_faces_.at(face) = static_cast<std::uint32_t>(face);
   }
+  placements_.reserve(placements.size());
+  for (const Imath::M44d& placement : placements) {
+    placements_.push_back(
+        math::Transformd<math::Object, math::World>::FromImath(placement));
+  }
   instances_.reserve(placements_.size());
-  for (const Imath::M44d& placement : placements_) {
+  for (const math::Transformd<math::Object, math::World>& placement :
+       placements_) {
     instances_.push_back(device::Instance{
-        .object_to_world = std::span<const Imath::M44d>(&placement, 1),
+        .to_world = std::span(&placement, 1),
         .primvars = {},
     });
   }
@@ -127,7 +138,10 @@ Scene::Scene(std::vector<device::Float3> points,
   prototype.sidedness = sidedness;
   prototype.instances = instances_;
 
-  camera_to_world_.at(0).setTranslation(Imath::V3d(0.0, 0.0, kCameraDistance));
+  Imath::M44d camera_to_world;
+  camera_to_world.setTranslation(Imath::V3d(0.0, 0.0, kCameraDistance));
+  camera_to_world_.at(0) =
+      math::Transformd<math::Camera, math::World>::FromImath(camera_to_world);
   cameras_.at(0) = device::Camera{
       .id = device::CameraId{0},
       .path = "/Bench/Camera",

@@ -22,6 +22,7 @@
 #include "check_state.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
 
 namespace umbra::device::internal {
 namespace {
@@ -148,11 +149,12 @@ Checked CheckPrimvars(std::span<const Primvar> primvars, const MeshShape& shape,
 
 // Checks an instance, named `name`: a transform per motion sample, aligned,
 // and constant primvars.
-Checked CheckInstance(const Instance& instance, std::string_view name) {
-  if (instance.object_to_world.empty()) {
+template <typename Space>
+Checked CheckInstance(const Placement<Space>& instance, std::string_view name) {
+  if (instance.to_world.empty()) {
     return Inconsistent(std::format("{}: no transform", name));
   }
-  if (auto aligned = CheckAligned(instance.object_to_world, name, "transforms");
+  if (auto aligned = CheckAligned(instance.to_world, name, "transforms");
       !aligned.has_value()) {
     return aligned;
   }
@@ -430,7 +432,7 @@ Checked CheckUpdatedValues(const UpdatedPrototype& updated,
         "{}: its triangles changed, and its materials did not", owner));
   }
   if (HasAny(updated.changes, ChangeFlags::kPlacement)) {
-    return CheckInstances(prototype.instances, owner);
+    return CheckInstances<math::Object>(prototype.instances, owner);
   }
   return {};
 }
@@ -442,13 +444,14 @@ std::string PrototypeName(const Prototype& prototype) {
                      prototype.path);
 }
 
-Checked CheckInstances(std::span<const Instance> instances,
+template <typename Space>
+Checked CheckInstances(std::span<const Placement<Space>> instances,
                        std::string_view owner) {
   if (instances.empty()) {
     return Inconsistent(std::format("{}: no instance", owner));
   }
   std::size_t index = 0;
-  for (const Instance& instance : instances) {
+  for (const Placement<Space>& instance : instances) {
     if (auto checked = CheckInstance(
             instance, std::format("{}, instance {}", owner, index++));
         !checked.has_value()) {
@@ -457,6 +460,13 @@ Checked CheckInstances(std::span<const Instance> instances,
   }
   return {};
 }
+
+// The placements checked: of prototypes and of lights.
+template Checked CheckInstances(std::span<const Instance> instances,
+                                std::string_view owner);
+// See the placements of prototypes.
+template Checked CheckInstances(std::span<const LightInstance> instances,
+                                std::string_view owner);
 
 Checked CheckPrototype(const Prototype& prototype, const Materials& materials) {
   const std::string owner = PrototypeName(prototype);
@@ -470,7 +480,9 @@ Checked CheckPrototype(const Prototype& prototype, const Materials& materials) {
       .and_then([&] {
         return CheckMaterials(prototype, shape.triangles, materials, owner);
       })
-      .and_then([&] { return CheckInstances(prototype.instances, owner); });
+      .and_then([&] {
+        return CheckInstances<math::Object>(prototype.instances, owner);
+      });
 }
 
 Checked CheckUpdate(const UpdatedPrototype& updated,

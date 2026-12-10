@@ -25,6 +25,8 @@
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/embree.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -91,10 +93,10 @@ class Mesh {
   // 3 for every source face.
   std::vector<std::uint32_t> face_vertex_counts_;
   // The one instance's object-to-world transform, the identity.
-  std::array<Imath::M44d, 1> placement_{};
+  std::array<math::Transformd<math::Object, math::World>, 1> placement_{};
   // The one instance, a view of placement_.
   std::array<Instance, 1> instances_{
-      Instance{.object_to_world = placement_, .primvars = {}}};
+      Instance{.to_world = placement_, .primvars = {}}};
   // Views of the members above.
   Prototype prototype_;
 };

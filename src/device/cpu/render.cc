@@ -53,6 +53,8 @@
 #include "umbra/device/host_film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/sampler.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -77,7 +79,7 @@ device::FirstHit TraceFirstHit(const Held& held, const device::CameraRay& ray)
   }
   return {
       .distance = hit->distance,
-      .normal = hit->normal,
+      .normal = math::Normalf<math::World>::FromImath(hit->normal),
       .base_color = BaseColorOf(held, *hit),
   };
 }

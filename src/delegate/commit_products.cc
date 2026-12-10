@@ -82,7 +82,7 @@ void ReportVars(const Tally& vars, std::string_view what,
 std::expected<void, Error> PlaceCamera(RenderProduct& product,
                                        const host::Camera& at_frame,
                                        std::string_view owner) {
-  const Imath::M44d& camera_to_world = at_frame.camera_to_world.at(0);
+  const Imath::M44d camera_to_world = at_frame.camera_to_world.at(0).ToImath();
   // A transform with no inverse maps the scene onto a plane or a point: no
   // world-to-camera transform exists to record.
   const double determinant = camera_to_world.determinant();

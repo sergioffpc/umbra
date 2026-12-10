@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "umbra/device/render_data.h"
+#include "umbra/math/values.h"
 
 namespace umbra::delegate::internal::subdivision {
 namespace {
@@ -213,7 +214,8 @@ std::vector<std::uint32_t> Bits(std::span<const device::Float3> points) {
   std::vector<float> values;
   values.reserve(points.size() * 3);
   for (const device::Float3& point : points) {
-    values.insert(values.end(), {point.value.x, point.value.y, point.value.z});
+    values.insert(values.end(),
+                  {point.value.x(), point.value.y(), point.value.z()});
   }
   return Bits(values);
 }

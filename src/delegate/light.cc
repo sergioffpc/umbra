@@ -75,6 +75,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
 #include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
@@ -681,8 +682,8 @@ void LightPrim::Place(const host::Shutter& shutter,
   motion_outcome_ = placement.outcome;
   instance_count_ = placement.instances.size();
   // A light's instances carry no primvars: nothing on a light reads them.
-  light_.instances =
-      HostInstances(placement.instances, meters_per_unit_, KeepPrimvars::kNo);
+  light_.instances = HostInstances<math::Light>(
+      placement.instances, meters_per_unit_, KeepPrimvars::kNo);
   light_.tilt_factors =
       TiltFactors(placement.instances, light_.ies_profile, shutter, up_axis_);
   if (light_.ies_profile.has_value() && light_.ies_profile->tilt.has_value()) {

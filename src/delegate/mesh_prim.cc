@@ -77,6 +77,7 @@
 #include "umbra/core/number_format.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/math/spaces.h"
 #include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
@@ -601,8 +602,8 @@ void MeshPrim::Place(pxr::HdSceneDelegate& delegate) {
   const Placement placement =
       PlaceInstances(delegate, GetId(), GetInstancerId(), shutter);
   placement_outcome_ = placement.outcome;
-  instances_ =
-      HostInstances(placement.instances, meters_per_unit_, KeepPrimvars::kYes);
+  instances_ = HostInstances<math::Object>(
+      placement.instances, meters_per_unit_, KeepPrimvars::kYes);
   instance_count_ = instances_.size();
 }
 

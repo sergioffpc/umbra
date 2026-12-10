@@ -238,12 +238,12 @@ std::string DescribeMotion(const device::ChangeSet& changes,
   for (const device::Prototype& prototype : changes.prototypes.added) {
     motion.Add(prototype.points.size());
     for (const device::Instance& instance : prototype.instances) {
-      motion.Add(instance.object_to_world.size());
+      motion.Add(instance.to_world.size());
     }
   }
   for (const device::Light& light : changes.lights.added) {
-    for (const device::Instance& instance : light.instances) {
-      motion.Add(instance.object_to_world.size());
+    for (const device::LightInstance& instance : light.instances) {
+      motion.Add(instance.to_world.size());
     }
   }
   for (const device::Camera& camera : changes.cameras.added) {

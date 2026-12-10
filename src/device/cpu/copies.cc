@@ -68,14 +68,15 @@ std::span<const device::Primvar> CopyPrimvars(
   });
 }
 
-// Copies of `instances`, each with its transforms, one per motion sample,
-// and its primvars, in `storage`.
-std::span<const device::Instance> CopyInstances(
-    std::span<const device::Instance> instances, Storage& storage) {
+// Copies of `instances`, of a prototype or of a light, each with its
+// transforms, one per motion sample, and its primvars, in `storage`.
+template <typename Space>
+std::span<const device::Placement<Space>> CopyInstances(
+    std::span<const device::Placement<Space>> instances, Storage& storage) {
   return storage.KeepEach(
-      instances, [&storage](const device::Instance& instance) {
-        return device::Instance{
-            .object_to_world = storage.Keep(instance.object_to_world),
+      instances, [&storage](const device::Placement<Space>& instance) {
+        return device::Placement<Space>{
+            .to_world = storage.Keep(instance.to_world),
             .primvars = CopyPrimvars(instance.primvars, storage),
         };
       });

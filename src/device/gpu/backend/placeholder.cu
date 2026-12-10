@@ -29,6 +29,8 @@
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/film.h"
 #include "umbra/device/light_shapes.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 // The launch's parameters, in constant memory, which OptiX fills from the
 // LaunchParams the host wrote before each launch; its name is the one the
@@ -72,12 +74,11 @@ __device__ device::FirstHit TraceRay(const device::CameraRay& ray) {
              distance, normal_x, normal_y, normal_z, red, green, blue);
   return {
       .distance = __uint_as_float(distance),
-      .normal =
-          {
-              __uint_as_float(normal_x),
-              __uint_as_float(normal_y),
-              __uint_as_float(normal_z),
-          },
+      .normal = math::Normalf<math::World>::FromImath({
+          __uint_as_float(normal_x),
+          __uint_as_float(normal_y),
+          __uint_as_float(normal_z),
+      }),
       .base_color =
           {
               __uint_as_float(red),
@@ -214,18 +215,20 @@ extern "C" __global__ void __intersection__light_shape() {
   const auto* const shapes =
       reinterpret_cast<const umbra::device::LightShape*>(params.light_shapes);
   const umbra::device::ShapeRay ray{
-      .origin = umbra::device::gpu::backend::V3fOf(optixGetObjectRayOrigin()),
-      .direction =
-          umbra::device::gpu::backend::V3fOf(optixGetObjectRayDirection()),
+      .origin = umbra::math::Pointf<umbra::math::Light>::FromImath(
+          umbra::device::gpu::backend::V3fOf(optixGetObjectRayOrigin())),
+      .direction = umbra::math::Vectorf<umbra::math::Light>::FromImath(
+          umbra::device::gpu::backend::V3fOf(optixGetObjectRayDirection())),
       .t_min = optixGetRayTmin(),
       .t_max = optixGetRayTmax(),
   };
   const umbra::device::ShapeHit hit =
       umbra::device::Intersect(shapes[optixGetInstanceId()], ray);
   if (umbra::device::IsHit(hit)) {
-    optixReportIntersection(hit.distance, 0, __float_as_uint(hit.normal.x),
-                            __float_as_uint(hit.normal.y),
-                            __float_as_uint(hit.normal.z));
+    const Imath::V3f normal = hit.normal.ToImath();
+    optixReportIntersection(hit.distance, 0, __float_as_uint(normal.x),
+                            __float_as_uint(normal.y),
+                            __float_as_uint(normal.z));
   }
 }
 

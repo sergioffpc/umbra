@@ -21,6 +21,9 @@
 #include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
+
 namespace umbra::device {
 namespace {
 
@@ -42,7 +45,8 @@ constexpr LightShape kCylinder{
 };
 
 // A ray from `origin` along `direction`, over every distance ahead.
-ShapeRay RayFrom(const Imath::V3f& origin, const Imath::V3f& direction) {
+ShapeRay RayFrom(const math::Pointf<math::Light>& origin,
+                 const math::Vectorf<math::Light>& direction) {
   return {
       .origin = origin,
       .direction = direction,
@@ -52,17 +56,17 @@ ShapeRay RayFrom(const Imath::V3f& origin, const Imath::V3f& direction) {
 }
 
 // Unit directions along the light's axes.
-constexpr Imath::V3f kAlongX{1.0F, 0.0F, 0.0F};
+constexpr math::Vectorf<math::Light> kAlongX{1.0F, 0.0F, 0.0F};
 // See kAlongX.
-constexpr Imath::V3f kAlongZ{0.0F, 0.0F, 1.0F};
+constexpr math::Vectorf<math::Light> kAlongZ{0.0F, 0.0F, 1.0F};
 // See kAlongX.
-constexpr Imath::V3f kAgainstZ{0.0F, 0.0F, -1.0F};
+constexpr math::Vectorf<math::Light> kAgainstZ{0.0F, 0.0F, -1.0F};
 
 // Expects the normal of `hit` to equal `normal` within float rounding.
 void ExpectNormal(const ShapeHit& hit, const Imath::V3f& normal) {
-  EXPECT_FLOAT_EQ(hit.normal.x, normal.x);
-  EXPECT_FLOAT_EQ(hit.normal.y, normal.y);
-  EXPECT_FLOAT_EQ(hit.normal.z, normal.z);
+  EXPECT_FLOAT_EQ(hit.normal.ToImath().x, normal.x);
+  EXPECT_FLOAT_EQ(hit.normal.ToImath().y, normal.y);
+  EXPECT_FLOAT_EQ(hit.normal.ToImath().z, normal.z);
 }
 
 TEST(IntersectSphereTest, MeetsItsNearSide) {
@@ -75,7 +79,8 @@ TEST(IntersectSphereTest, MeetsItsNearSide) {
 }
 
 TEST(IntersectSphereTest, MeetsItsFarSideFromInside) {
-  const ShapeHit hit = Intersect(kSphere, RayFrom(Imath::V3f(0.0F), kAlongZ));
+  const ShapeHit hit =
+      Intersect(kSphere, RayFrom(math::Pointf<math::Light>(), kAlongZ));
 
   ASSERT_TRUE(IsHit(hit));
   EXPECT_FLOAT_EQ(hit.distance, 1.0F);

@@ -39,6 +39,8 @@
 #include "umbra/core/log.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::device {
 namespace {
@@ -46,7 +48,7 @@ namespace {
 // One camera-to-world transform, the identity, aligned to kBufferAlignment
 // as every numeric array of a change set must be.
 struct alignas(kBufferAlignment) Transforms {
-  std::array<Imath::M44d, 1> matrices{};
+  std::array<math::Transformd<math::Camera, math::World>, 1> matrices{};
 };
 
 // The transforms every camera of these tests views.
@@ -228,10 +230,10 @@ MaterialNetwork MaterialAt(MaterialId id, std::string_view path,
 // prototype makes of them.
 struct Quad {
   alignas(kBufferAlignment) std::array<Float3, 4> points = {{
-      {.value = Imath::V3f(0.0F, 0.0F, 0.0F)},
-      {.value = Imath::V3f(1.0F, 0.0F, 0.0F)},
-      {.value = Imath::V3f(1.0F, 1.0F, 0.0F)},
-      {.value = Imath::V3f(0.0F, 1.0F, 0.0F)},
+      {.value = {0.0F, 0.0F, 0.0F}},
+      {.value = {1.0F, 0.0F, 0.0F}},
+      {.value = {1.0F, 1.0F, 0.0F}},
+      {.value = {0.0F, 1.0F, 0.0F}},
   }};
   // Three points: another number of points than the quad's.
   alignas(kBufferAlignment) std::array<Float3, 3> three_points{};
@@ -261,7 +263,8 @@ struct Quad {
   alignas(kBufferAlignment) std::array<std::uint32_t, 2> triangle_materials = {
       0, 0};
   // One transform, the identity.
-  alignas(kBufferAlignment) std::array<Imath::M44d, 1> transforms{};
+  alignas(kBufferAlignment)
+      std::array<math::Transformd<math::Object, math::World>, 1> transforms{};
   // The one motion sample of the points.
   std::array<std::span<const Float3>, 1> samples{};
   // Two motion samples, of four and of three points.
@@ -279,8 +282,7 @@ class PrimCheckTest : public ::testing::Test {
   void SetUp() override {
     quad_.samples = {quad_.points};
     quad_.uneven_samples = {quad_.points, quad_.three_points};
-    quad_.instances = {
-        Instance{.object_to_world = quad_.transforms, .primvars = {}}};
+    quad_.instances = {Instance{.to_world = quad_.transforms, .primvars = {}}};
     const std::array<MaterialNetwork, 1> materials = {
         MaterialAt(MaterialId{0}, "/Looks/grey")};
     ChangeSet changes;
@@ -534,7 +536,7 @@ TEST_F(PrimCheckTest, FailsAPrototypeWithoutInstance) {
 }
 
 TEST_F(PrimCheckTest, FailsAnInstanceWithoutTransform) {
-  quad_.instances.front().object_to_world = {};
+  quad_.instances.front().to_world = {};
   ExpectInconsistent(Add(QuadPrototype()),
                      "prototype 0 (/quad), instance 0: no transform");
 }
@@ -795,15 +797,16 @@ class LightCheckTest : public ::testing::Test {
   }
 
   // The one instance's transform, the identity.
-  alignas(kBufferAlignment) std::array<Imath::M44d, 1> transforms_{};
+  alignas(kBufferAlignment)
+      std::array<math::Transformd<math::Light, math::World>, 1> transforms_{};
   // Ones, for tilt factors, IES angles and candelas, and primvar values.
   alignas(kBufferAlignment) std::array<float, 4> numbers_ = {1.0F, 1.0F, 1.0F,
                                                              1.0F};
   // One tilt factor, for the one instance: no tilt.
   std::span<const float> tilt_factors_ = std::span(numbers_).first(1);
   // Where each light is placed: once, at the identity.
-  std::array<Instance, 1> instances_ = {
-      Instance{.object_to_world = transforms_, .primvars = {}}};
+  std::array<LightInstance, 1> instances_ = {
+      LightInstance{.to_world = transforms_, .primvars = {}}};
   // The check under test, which starts holding nothing.
   ChangeSetCheck check_;
 };
@@ -956,13 +959,18 @@ TEST_F(PrimCheckTest, LogsWhatItChecksAtTrace) {
   const std::array<Camera, 1> cameras = {
       Camera{.id = CameraId{0},
              .path = "/cam",
-             .camera_to_world = quad_.transforms,
+             .camera_to_world = kTransforms.matrices,
              .focal_length = 0.05}};
+  alignas(kBufferAlignment)
+      const std::array<math::Transformd<math::Light, math::World>, 1>
+          sun_at{};
+  const std::array<LightInstance, 1> sun_instances = {
+      LightInstance{.to_world = sun_at, .primvars = {}}};
   Light sun;
   sun.id = LightId{0};
   sun.path = "/sun";
   sun.shape = Light::Distant{.angle = 0.53};
-  sun.instances = quad_.instances;
+  sun.instances = sun_instances;
   sun.tilt_factors = std::span(quad_.floats).first(1);
   const std::array<Light, 1> lights = {sun};
   const std::array<MaterialNetwork, 1> materials = {

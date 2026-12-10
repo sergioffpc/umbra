@@ -213,15 +213,15 @@ CameraModel MakeCameraModel(const Camera& camera,
       .frame_time = FrameTime(frame.shutter),
   };
   SetLens(camera, frame.depth_of_field, model);
-  const std::span<const Imath::M44d> transforms = camera.camera_to_world.first(
-      std::min(camera.camera_to_world.size(), kMaxCameraSamples));
+  const std::span<const math::Transformd<math::Camera, math::World>>
+      transforms = camera.camera_to_world.first(
+          std::min(camera.camera_to_world.size(), kMaxCameraSamples));
   // The render data's transforms, in double, narrowed to the kernels'
   // float.
   std::ranges::transform(
       transforms, model.camera_to_world.begin(),
-      [](const Imath::M44d& transform) {
-        return math::Transformf<math::Camera, math::World>(
-            math::Transformd<math::Camera, math::World>::FromImath(transform));
+      [](const math::Transformd<math::Camera, math::World>& transform) {
+        return math::Transformf<math::Camera, math::World>(transform);
       });
   model.samples =
       static_cast<std::uint32_t>(std::max<std::size_t>(transforms.size(), 1));

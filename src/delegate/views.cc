@@ -40,6 +40,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -115,13 +116,14 @@ std::span<const device::Primvar> ChangeSetBuilder::PrimvarsOf(
   return Keep(std::move(views));
 }
 
-std::span<const device::Instance> ChangeSetBuilder::InstancesOf(
-    std::span<const host::Instance> instances) {
-  std::vector<device::Instance> views;
+template <typename Space>
+std::span<const device::Placement<Space>> ChangeSetBuilder::InstancesOf(
+    std::span<const host::Placement<Space>> instances) {
+  std::vector<device::Placement<Space>> views;
   views.reserve(instances.size());
-  for (const host::Instance& instance : instances) {
+  for (const host::Placement<Space>& instance : instances) {
     views.push_back({
-        .object_to_world = instance.object_to_world,
+        .to_world = instance.to_world,
         .primvars = PrimvarsOf(instance.primvars),
     });
   }
@@ -264,7 +266,7 @@ device::Light ChangeSetBuilder::LightOf(device::LightId prim_id,
       .color_temperature = light.color_temperature,
       .cone_angle = light.cone_angle,
       .ies_profile = IesProfileOf(light.ies_profile),
-      .instances = InstancesOf(light.instances),
+      .instances = InstancesOf<math::Light>(light.instances),
       .tilt_factors = light.tilt_factors,
   };
 }

@@ -33,6 +33,8 @@
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -139,20 +141,20 @@ struct CameraRecord {
   float focus_distance = 0.0F;
 };
 
-// A camera in a GPU's memory: its parameters and its camera-to-world keys,
+// A camera in a GPU's memory: its parameters and its transform's keys,
 // and the host's copy of them, which the camera model of each render
 // product is made from.
 struct GpuCamera {
   // Its CameraRecord.
   ext::cuda::DeviceBuffer record;
-  // Its camera-to-world keys, as one instance.
+  // Its transform's keys, as one instance.
   HeldPlacements placements;
   // The camera, without its path, its camera_to_world empty: those are
   // views into the change set, which ends with the commit.
   device::Camera parameters;
-  // Its camera-to-world transforms, one per motion sample, owned: what
+  // Its transforms, one per motion sample, owned: what
   // parameters' camera_to_world viewed.
-  std::vector<Imath::M44d> camera_to_world;
+  std::vector<math::Transformd<math::Camera, math::World>> camera_to_world;
 };
 
 // The camera `held` holds, as the host made it, its camera_to_world a view

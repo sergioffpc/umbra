@@ -9,8 +9,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-
 #include <array>
 #include <cstdint>
 #include <span>
@@ -19,6 +17,8 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/prim_id.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -44,9 +44,9 @@ struct Camera {
   std::string_view path;
   // How it projects the world onto its aperture.
   Projection projection = Projection::kPerspective;
-  // The camera-to-world transform, one per motion sample. The camera looks
-  // down its -Z axis, +Y up.
-  std::span<const Imath::M44d> camera_to_world;
+  // Its transform, one per motion sample. The camera looks down its -Z
+  // axis, +Y up.
+  std::span<const math::Transformd<math::Camera, math::World>> camera_to_world;
   // The distance from the lens to the film, in meters, for an object at
   // infinity: with the aperture, it sets the field of view of a perspective
   // camera. Unused by an orthographic one.

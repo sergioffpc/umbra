@@ -38,6 +38,8 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -105,14 +107,14 @@ class Scene {
   std::vector<std::uint32_t> source_faces_;
   // 3 for every source face.
   std::vector<std::uint32_t> face_vertex_counts_;
-  // The object-to-world transform of each instance, one motion sample.
-  std::vector<Imath::M44d> placements_;
+  // The transform of each instance, one motion sample.
+  std::vector<math::Transformd<math::Object, math::World>> placements_;
   // One per placement, each a view of its transform.
   std::vector<device::Instance> instances_;
   // The scene's one prototype, prototype 0.
   std::array<device::Prototype, 1> prototypes_;
-  // The camera's one camera-to-world transform.
-  std::array<Imath::M44d, 1> camera_to_world_;
+  // The camera's one transform.
+  std::array<math::Transformd<math::Camera, math::World>, 1> camera_to_world_;
   // The scene's one camera, camera 0.
   std::array<device::Camera, 1> cameras_;
   // Views of the members above.

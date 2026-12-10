@@ -33,25 +33,29 @@
 #include "umbra/device/render_data.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/math/values.h"
 
 namespace umbra::device {
 namespace {
 
+// A camera's transform, as render data holds it.
+using CameraToWorld = math::Transformd<math::Camera, math::World>;
+
 // The identity, translated by `x_offset` meters along X.
-constexpr Imath::M44d TranslatedX(double x_offset) {
+constexpr CameraToWorld TranslatedX(double x_offset) {
   Imath::M44d matrix;
   matrix.setTranslation(Imath::V3d(x_offset, 0.0, 0.0));
-  return matrix;
+  return CameraToWorld::FromImath(matrix);
 }
 
 // A camera that does not move: one motion sample, at the origin, unrotated.
-constexpr std::array<Imath::M44d, 1> kStill{};
+constexpr std::array<CameraToWorld, 1> kStill{};
 
 // A perspective camera at the origin, looking down -Z, with an aperture
 // twice as wide as it is high and a focal length of 1: its screen window,
 // at a distance of 1, spans 2 by 1.
-Camera PinholeCamera(std::span<const Imath::M44d> camera_to_world = kStill) {
+Camera PinholeCamera(std::span<const CameraToWorld> camera_to_world = kStill) {
   return {
       .id = CameraId{0},
       .path = "/cam",
@@ -353,7 +357,7 @@ TEST(GenerateRayTest, IsAPinholeWithoutDepthOfField) {
 
 // A camera that moves from x = 0 when the shutter opens to x = 2 when it
 // closes.
-constexpr std::array<Imath::M44d, 2> kMoving{
+constexpr std::array<CameraToWorld, 2> kMoving{
     TranslatedX(0.0),
     TranslatedX(2.0),
 };
@@ -396,7 +400,8 @@ TEST(GenerateRayTest, GivesWorldDirectionsOfUnitLength) {
   // A camera scaled twice: its clipping range is twice as far in the world.
   Imath::M44d scaled;
   scaled.setScale(2.0);
-  const std::array<Imath::M44d, 1> camera_to_world{scaled};
+  const std::array<CameraToWorld, 1> camera_to_world{
+      CameraToWorld::FromImath(scaled)};
   const FrameParameters frame =
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
 

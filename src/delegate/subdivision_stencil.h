@@ -20,6 +20,8 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -76,7 +78,11 @@ class Stencil {
   // points' space and units.
   [[nodiscard]] device::Float3 Position(
       std::span<const device::Float3> points) const {
-    return {.value = Weigh(position_, points), .padding = 0.0F};
+    return {
+        .value =
+            math::Pointf<math::Object>::FromImath(Weigh(position_, points)),
+        .padding = 0.0F,
+    };
   }
 
   // The unit normal, from the derivatives over `points`:
@@ -112,9 +118,9 @@ class Stencil {
     Imath::V3f sum(0.0F);
     for (std::size_t control = 0; control < controls_.size(); ++control) {
       const float weight = weights.at(control);
-      const Imath::V3f& point =
+      const Imath::V3f point =
           ElementOf(points, static_cast<std::size_t>(controls_.at(control)))
-              .value;
+              .value.ToImath();
       sum.x += weight * point.x;
       sum.y += weight * point.y;
       sum.z += weight * point.z;

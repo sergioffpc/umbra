@@ -11,8 +11,9 @@
 // vectors, lengths in the stage's units, polygons of any size, colors in
 // any color space. A prim's sync converts that once, on the host, into the
 // form every device renders from: triangles wound counterclockwise, lengths
-// in meters (src/delegate/meters.h), colors in ACEScg, transforms as
-// Imath's M44d for row vectors, one per motion sample. Nothing of OpenUSD
+// in meters (src/delegate/meters.h), colors in ACEScg, transforms typed by
+// the spaces they join (include/umbra/math/transform.h), for row vectors,
+// one per motion sample. Nothing of OpenUSD
 // is left in it, so that the devices, and the GPU module behind its ABI,
 // never see an OpenUSD type.
 //
@@ -61,6 +62,8 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -199,16 +202,23 @@ struct MaterialNetwork {
   NodeOutput surface;
 };
 
-// A placement of a mesh or of a light.
-struct Instance {
-  // The object-to-world transform, in meters, one per motion sample, for
-  // row vectors (include/umbra/math/transform.h): more than one only
-  // when it moves within the shutter (src/delegate/motion.h).
-  HostBuffer<Imath::M44d> object_to_world;
+// A placement in the world of what is defined in `Space`: of a mesh, in
+// its object space, or of a light, in its own.
+template <typename Space>
+struct Placement {
+  // Its transform, in meters, one per motion sample, for row vectors
+  // (include/umbra/math/transform.h): more than one only when it moves
+  // within the shutter (src/delegate/motion.h).
+  HostBuffer<math::Transformd<Space, math::World>> to_world;
   // Its own primvars, constant, one value each: they take the place of the
-  // mesh's of the same name.
+  // mesh's of the same name. A light's has none.
   std::vector<Primvar> primvars;
 };
+
+// A placement of a mesh.
+using Instance = Placement<math::Object>;
+// A placement of a light.
+using LightInstance = Placement<math::Light>;
 
 // A triangle mesh, in meters, in its object space, wound counterclockwise:
 // a mesh of any polygons, or the triangles diced from a limit surface,
@@ -370,8 +380,8 @@ struct Light {
   float cone_angle = 180.0F;
   // The candela distribution that shapes its emission, if any.
   std::optional<IesProfile> ies_profile;
-  // Its placements, light-to-world, without primvars.
-  std::vector<Instance> instances;
+  // Its placements, without primvars.
+  std::vector<LightInstance> instances;
   // The tilt factor of each instance, which scales its emission: 1 when its
   // IES profile has no TILT data.
   HostBuffer<float> tilt_factors;
@@ -385,8 +395,8 @@ struct Camera {
   std::string path;
   // Perspective or orthographic.
   Projection projection = Projection::kPerspective;
-  // The camera-to-world transform, one per motion sample.
-  HostBuffer<Imath::M44d> camera_to_world;
+  // Its transform, one per motion sample.
+  HostBuffer<math::Transformd<math::Camera, math::World>> camera_to_world;
   // The distance from the lens to the film, in meters.
   double focal_length = 0.0;
   // The film's size, in meters, horizontal then vertical.
@@ -411,6 +421,9 @@ void AddBytes(const Mesh& mesh, render::HostCopyStatistics& bytes);
 // Adds the bytes `instances` hold to `bytes`: their transforms, and the
 // values of their primvars.
 void AddBytes(std::span<const Instance> instances,
+              render::HostCopyStatistics& bytes);
+// See the instances of a mesh.
+void AddBytes(std::span<const LightInstance> instances,
               render::HostCopyStatistics& bytes);
 // Adds the bytes `light` holds to `bytes`: itself, its arrays and texture,
 // and its instances, as those of a mesh.

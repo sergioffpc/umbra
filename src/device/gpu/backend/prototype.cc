@@ -44,6 +44,7 @@
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
+#include "umbra/math/spaces.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -272,7 +273,7 @@ Result<void> UploadInstancePrimvars(
 // and waits for them.
 Result<void> UploadInstances(std::span<const device::Instance> instances,
                              GpuPrototype& held, const Gpu& gpu) {
-  const OrderedInstances ordered = Order(instances);
+  const OrderedInstances<math::Object> ordered = Order(instances);
   std::vector<const device::Instance*> all = ordered.still;
   all.insert(all.end(), ordered.moving.begin(), ordered.moving.end());
   const RecordKind kind{

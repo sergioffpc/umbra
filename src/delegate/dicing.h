@@ -61,6 +61,8 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -124,7 +126,9 @@ struct Viewpoint {
 // origin.
 [[nodiscard]] Viewpoint ClosestViewpoint(
     std::span<const device::Float3> points,
-    std::span<const std::span<const Imath::M44d>> instances,
+    std::span<
+        const std::span<const math::Transformd<math::Object, math::World>>>
+        instances,
     std::span<const Imath::V3d> eyes);
 
 }  // namespace umbra::delegate::internal::subdivision

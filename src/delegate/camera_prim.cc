@@ -34,6 +34,7 @@
 #include "motion.h"
 #include "sync_counter.h"
 #include "umbra/core/safety.h"
+#include "umbra/math/spaces.h"
 #include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
@@ -76,7 +77,8 @@ host::Camera CameraPrim::Converted(
       .projection = GetProjection() == pxr::HdCamera::Orthographic
                         ? host::Projection::kOrthographic
                         : host::Projection::kPerspective,
-      .camera_to_world = TransformsInMeters(camera_to_world, meters_per_unit_),
+      .camera_to_world =
+          TransformsInMeters<math::Camera>(camera_to_world, meters_per_unit_),
       .focal_length = meters(GetFocalLength()),
       .aperture =
           {

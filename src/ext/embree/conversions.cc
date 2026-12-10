@@ -6,13 +6,14 @@
 // device's use of them is in src/device/cpu/trace.h.
 //
 // How: each converts field by field. The matrix is umbra's row-major
-// numbers (device::RowMajor), and the lanes of a packet a span over
+// numbers (math::imath::RowMajor), and the lanes of a packet a span over
 // Embree's valid mask.
 
 #include "umbra/ext/embree/conversions.h"
 
 #include <Imath/ImathBox.h>
 #include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_geometry.h>
 #include <embree4/rtcore_ray.h>
@@ -22,12 +23,12 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/light_shapes.h"
-#include "umbra/device/transforms.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::ext::embree {
 
 std::array<float, 16> EmbreeMatrix(const Imath::M44d& matrix) {
-  return device::RowMajor<float>(matrix);
+  return math::imath::RowMajor<float>(matrix);
 }
 
 RTCBounds EmbreeBounds(const Imath::Box3f& bounds) {
@@ -64,9 +65,10 @@ RTCHit HitOf(const device::ShapeHit& shape_hit,
              const RTCIntersectFunctionNArguments& args)
     [[clang::nonblocking]] {
   RTCHit hit{};
-  hit.Ng_x = shape_hit.normal.x;
-  hit.Ng_y = shape_hit.normal.y;
-  hit.Ng_z = shape_hit.normal.z;
+  const Imath::V3f normal = shape_hit.normal.ToImath();
+  hit.Ng_x = normal.x;
+  hit.Ng_y = normal.y;
+  hit.Ng_z = normal.z;
   hit.primID = args.primID;
   hit.geomID = args.geomID;
   // The instance the ray is in, from Embree's instancing stack: one level

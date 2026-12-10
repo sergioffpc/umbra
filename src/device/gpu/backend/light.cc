@@ -38,6 +38,7 @@
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
+#include "umbra/math/spaces.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -168,7 +169,7 @@ Result<void> BuildShape(const device::Light& light, GpuLight& held,
   if (!held.shape.has_value()) {
     return {};
   }
-  const OrderedInstances ordered = Order(light.instances);
+  const OrderedInstances<math::Light> ordered = Order(light.instances);
   const RecordKind kind{
       .prim = std::to_underlying(light.id),
       .sbt_offset = kLightHitGroup,
@@ -201,7 +202,9 @@ Result<GpuLight> UploadLight(const device::Light& light, const Gpu& gpu) {
   held.color = Imath::V3f(light.color.rgb.at(0), light.color.rgb.at(1),
                           light.color.rgb.at(2));
   return Replace(held.record, std::span<const LightRecord>(records), gpu.stream)
-      .and_then([&] { return UploadPlacements(light.instances, gpu.stream); })
+      .and_then([&] {
+        return UploadPlacements<math::Light>(light.instances, gpu.stream);
+      })
       .and_then([&](HeldPlacements placements) {
         held.placements = std::move(placements);
         return Replace(held.tilt_factors, light.tilt_factors, gpu.stream);
@@ -239,8 +242,8 @@ Result<GpuCamera> UploadCamera(const device::Camera& camera,
       },
   };
   const std::array placement = {
-      device::Instance{
-          .object_to_world = camera.camera_to_world,
+      device::Placement<math::Camera>{
+          .to_world = camera.camera_to_world,
           .primvars = {},
       },
   };
@@ -251,7 +254,8 @@ Result<GpuCamera> UploadCamera(const device::Camera& camera,
   held.camera_to_world.assign(camera.camera_to_world.begin(),
                               camera.camera_to_world.end());
   return Replace(held.record, std::span<const CameraRecord>(records), stream)
-      .and_then([&] { return UploadPlacements(placement, stream); })
+      .and_then(
+          [&] { return UploadPlacements<math::Camera>(placement, stream); })
       .transform([&](HeldPlacements placements) {
         held.placements = std::move(placements);
         return std::move(held);

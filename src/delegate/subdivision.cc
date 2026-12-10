@@ -59,7 +59,7 @@
 #include "subdivision_stencil.h"
 #include "subdivision_topology.h"
 #include "umbra/device/render_data.h"
-#include "umbra/device/transforms.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::delegate::internal::subdivision {
 namespace {
@@ -130,10 +130,10 @@ double Refiner::EdgePixels(FaceWorkspace& workspace, int edge) const {
         edge, static_cast<float>(sample) / static_cast<float>(kEdgeSamples),
         parameter.data());
     workspace.vertex_stencil.At(workspace.vertex, parameter);
-    const Imath::V3d world = device::TransformPoint(
+    const Imath::V3d world = math::imath::TransformPoint(
         dicing.viewpoint.object_to_world,
-        Imath::V3d(
-            workspace.vertex_stencil.Position(surface_->cage.points).value));
+        Imath::V3d(workspace.vertex_stencil.Position(surface_->cage.points)
+                       .value.ToImath()));
     if (sample > 0) {
       pixels +=
           PixelLength(dicing.scale, dicing.viewpoint.eye, previous, world);

@@ -172,8 +172,8 @@ struct Light {
   float cone_angle = 180.0F;
   // The IES profile that shapes its emission, if any.
   std::optional<IesProfile> ies_profile;
-  // Its placements, light-to-world, without primvars: at least one.
-  std::span<const Instance> instances;
+  // Its placements, without primvars: at least one.
+  std::span<const LightInstance> instances;
   // The tilt factor of each instance, in the order of `instances`: how its
   // IES profile's TILT data scales its emission at the inclination it is
   // mounted at, applied whether or not the profile is normalized. 1 when it
