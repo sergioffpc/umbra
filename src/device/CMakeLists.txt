@@ -13,6 +13,9 @@ umbra_add_module(
   base_color.cc
   camera_rays.cc
   change_set_check.cc
+  check_prototype.cc
+  check_replaced_prims.cc
+  check_state.cc
   device.cc
   device_threads.cc
   film.cc

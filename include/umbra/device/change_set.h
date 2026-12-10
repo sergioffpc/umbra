@@ -143,7 +143,7 @@ struct UpdatedPrototype {
 // as UpdatedPrototype lists them, and every update gives the id and the
 // path. Whoever keeps a whole copy of a prototype that is updated in part
 // reads the flags of each member here, as the change set check does for
-// its record of each prototype (src/device/change_set_check.cc).
+// its record of each prototype (src/device/check_state.cc).
 inline constexpr auto kPrototypeMemberChanges = std::to_array<ChangeFlags>({
     kEveryChange,                                   // id
     kEveryChange,                                   // path
