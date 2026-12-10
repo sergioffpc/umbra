@@ -4,7 +4,8 @@
 
 The validators check SPDX headers, the NOLINT format, SAFETY comments,
 assume-nonnull headers, #pragma once in headers, namespaces matching their
-directory and the limits of lines of sources and headers. This module
+directory, the limits of lines of sources and headers and the size budget of
+the reference images. This module
 validates the given files, all tracked files when none is given, or with
 --staged the staged content of the staged files (the pre-commit hook). With
 --json FILE it also writes the failures as JSON records (see
@@ -21,6 +22,7 @@ from checks import file_length
 from checks import namespace
 from checks import nolint
 from checks import pragma_once
+from checks import reference_budget
 from checks import report
 from checks import safety_comment
 from checks import sources
@@ -54,7 +56,10 @@ def run(paths: Sequence[str], read: sources.Reader) -> int:
             paths, validator.applies_to, validator.validate, read
         )
         status = report.fail(subject, failures) or status
-    return status
+    # The budget reads the files' sizes, not their text: a reference image
+    # is binary.
+    budget = reference_budget.validate(paths, read is sources.read_staged)
+    return report.fail(reference_budget.SUBJECT, budget) or status
 
 
 def main(argv: Sequence[str] | None = None) -> int:

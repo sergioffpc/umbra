@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The branch name, title and commits of a pull request.
+"""The branch name, title, commits and reference images of a pull request.
 
 The pull request is that of the event, or on another event (a dispatched
 run) the open pull request whose head is the branch of the run; without one,
@@ -19,7 +19,12 @@ fails:
   and are not checked. A release or hotfix pull request into main checks
   only its commits that are not on develop: those on develop passed these
   checks in their own pull requests. GitHub lists at most MAX_COMMITS
-  commits of a pull request, so one with more fails.
+  commits of a pull request, so one with more fails;
+- every reference image it changes, adds or removes
+  (tests/references/*.exr) is named, by its path, in its description,
+  which says why it changed and shows the old image, the new one and their
+  difference (CONTRIBUTING.md, Pull requests). The ``edited`` event runs
+  the checks again when the description changes.
 
 Needs the GitHub Actions variables GITHUB_EVENT_NAME, GITHUB_EVENT_PATH,
 GITHUB_REF_NAME and GITHUB_REPOSITORY, and gh (authenticated by GH_TOKEN).
@@ -31,10 +36,12 @@ import argparse
 from collections.abc import Sequence
 import dataclasses
 import json
+import re
 from typing import Any
 
 from checks import branch_name
 from checks import commit_message
+from checks import reference_budget
 from checks import report
 from forge import github
 
@@ -53,6 +60,7 @@ class PullRequest:
         base: The branch it merges into.
         head: The branch it merges.
         author: The login of its author.
+        body: Its description; empty when it has none.
     """
 
     number: int
@@ -60,6 +68,7 @@ class PullRequest:
     base: str
     head: str
     author: str
+    body: str
 
 
 def lookup() -> PullRequest | None:
@@ -72,6 +81,7 @@ def lookup() -> PullRequest | None:
             pull["base"]["ref"],
             pull["head"]["ref"],
             pull["user"]["login"],
+            pull["body"] or "",
         )
     branch = github.variable("GITHUB_REF_NAME")
     found = json.loads(
@@ -87,7 +97,7 @@ def lookup() -> PullRequest | None:
             "--limit",
             "1",
             "--json",
-            "number,title,baseRefName,author",
+            "number,title,baseRefName,author,body",
         )
     )
     if not found:
@@ -99,6 +109,7 @@ def lookup() -> PullRequest | None:
         pull["baseRefName"],
         branch,
         pull["author"]["login"],
+        pull["body"] or "",
     )
 
 
@@ -185,6 +196,41 @@ def check_commits(pull: PullRequest) -> int:
     )
 
 
+def unnamed_references(files: Sequence[str], body: str) -> list[str]:
+    """Returns the reference images among the files that the description
+    does not name by their path, a path that a longer one merely contains
+    not counted."""
+    return [
+        path
+        for path in files
+        if reference_budget.applies_to(path)
+        and not re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w./-])", body)
+    ]
+
+
+def check_reference_names(pull: PullRequest) -> int:
+    """Validates that the description names every reference image the pull
+    request changes."""
+    repository = github.variable("GITHUB_REPOSITORY")
+    files = github.gh(
+        "api",
+        "--paginate",
+        f"repos/{repository}/pulls/{pull.number}/files",
+        "--jq",
+        ".[] | .filename, (.previous_filename // empty)",
+    ).splitlines()
+    failures = [
+        report.Failure(
+            "reference_names",
+            "changed, and the description does not name it: say why, with"
+            " the old image, the new one and their difference",
+            path,
+        )
+        for path in unnamed_references(files, pull.body)
+    ]
+    return report.fail("unreviewed reference images", failures)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Checks the pull request of the run, if any.
 
@@ -203,12 +249,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         branch = github.variable("GITHUB_REF_NAME")
         github.notice(
             f"{branch} has no open pull request:"
-            " the branch name, title and commit checks are skipped",
+            " the branch name, title, commit and reference checks are"
+            " skipped",
             title="No pull request",
         )
         return 0
     print(f"Pull request #{pull.number}: {pull.title}", flush=True)
-    for check in (check_branch_name, check_title, check_commits):
+    checks = (
+        check_branch_name,
+        check_title,
+        check_commits,
+        check_reference_names,
+    )
+    for check in checks:
         status = check(pull)
         if status:
             return status

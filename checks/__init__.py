@@ -4,9 +4,10 @@
 
 Validator modules (branch_name, commit_message, and the file validators spdx,
 nolint, safety_comment, assume_nonnull, pragma_once, namespace,
-file_description and file_length) expose a ``validate`` function and a
-``main`` entry point, so each can be run as ``python3 -m checks.<validator>``,
-with ``--json FILE`` to also write its failures as JSON records. A file
+file_description, file_length and reference_budget) expose a ``validate``
+function and a ``main`` entry point, so each can be run as ``python3 -m
+checks.<validator>``, with ``--json FILE`` to also write its failures as JSON
+records. A file
 validator's ``validate`` returns its failures (``report.Failure``: file,
 line, rule and message); branch_name's and commit_message's, about no file,
 return their messages. Each validator's rule, ``RULE``, is its module's

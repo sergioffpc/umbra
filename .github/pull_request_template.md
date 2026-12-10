@@ -27,4 +27,5 @@ Closes #
 - [ ] Every new source file carries the Apache-2.0 SPDX header
 - [ ] Every unsafe region and NOLINT is justified (`// SAFETY:` comment, named check with a reason)
 - [ ] Breaking changes are marked with `!` or a `BREAKING CHANGE:` footer
+- [ ] Every reference image changed (`tests/references/*.exr`) is named here by its path, with why, and the old image, the new one and their difference attached as PNG
 - [ ] Documentation is updated where needed: `docs/architecture.md` for modules, flows, boundaries or deployment; the README for what users see; `CONTRIBUTING.md` for how umbra is developed; module READMEs

@@ -115,6 +115,15 @@ OSS_FUZZ_DEPENDENCIES = {
     ),
 }
 
+# The program that rewrites the reference images of tests/references/, in
+# the build tree of the release preset, the one preset that renders them,
+# and the environment umbra requires, which it passes on to umbra.
+WRITE_REFERENCES = "umbra_write_references"
+REFERENCES_PROGRAM = (
+    BUILD_DIR / Preset.RELEASE / "tests" / "references" / WRITE_REFERENCES
+)
+UMBRA_ENV = {"USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY": "1"}
+
 # The CTest labels of the tests that the test presets leave out: those that
 # need a GPU.
 CTEST_LABELS = ("gpu",)
@@ -670,6 +679,32 @@ def check_summary(options: Options) -> list[Step]:
 def check_penumbra(options: Options) -> list[Step]:
     """Returns the step that runs penumbra's tests (forge.penumbra)."""
     return [Call("forge.penumbra", ["--verbose"] if options.verbose else [])]
+
+
+def check_references(options: Options) -> list[Step]:
+    """Returns the steps that rewrite the reference images.
+
+    The release preset is configured, umbra_write_references and umbra are
+    built, and umbra_write_references renders every scene of
+    tests/references/ on the CPU device and writes each as its reference
+    (tests/references/write_references.cc).
+    """
+    release = options.with_preset(Preset.RELEASE)
+    return [
+        configure(release),
+        Program(
+            [
+                "cmake",
+                "--build",
+                "--preset",
+                release.preset,
+                "--target",
+                WRITE_REFERENCES,
+                *release.build_flags(),
+            ]
+        ),
+        Program([str(REFERENCES_PROGRAM)], UMBRA_ENV),
+    ]
 
 
 def check_all(options: Options) -> list[Step]:
@@ -1618,6 +1653,23 @@ CHECK = Command(
             ),
         ),
         Flavor(
+            "Rewrite the reference images of tests/references/: render each"
+            " scene with the release preset's umbra, on the CPU device, and"
+            " write it as its reference.",
+            check_references,
+            "--references",
+            flag=switch("--references", "", "rewrite the reference images"),
+            args=(VERBOSE,),
+            details=(
+                "Builds umbra_write_references and umbra with the release"
+                " preset, then writes tests/references/<scene>.exr for each"
+                " <scene>.usda; the same commit on the same machine writes"
+                " the same bytes. Nothing else writes a reference: a pull"
+                " request that changes one names it in its description, with"
+                " the old image, the new one and their difference."
+            ),
+        ),
+        Flavor(
             "Run everything before a pull request: lint, the description"
             " check, check with each preset: "
             + ", ".join(CHECK_PRESETS)
@@ -2023,7 +2075,8 @@ CI = Command(
     (
         Flavor(
             "Check the branch name, title and commits of the run's pull"
-            " request.",
+            " request, and that its description names every reference image"
+            " it changes.",
             pull_request,
             "--pull-request",
             flag=switch("--pull-request", "", "check the pull request"),
