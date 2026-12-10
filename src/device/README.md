@@ -14,7 +14,7 @@ on it and never the reverse: the CPU device is `umbra::device::cpu`
 Its points, vectors, directions, normals and transforms are `umbra::math`'s,
 typed by their coordinate space
 (`docs/adr/0063-points-vectors-and-transforms-carry-their-space.md`); its
-colors, 2D vectors and boxes are still Imath's. The single-source code
+colors, 2D vectors and boxes are Imath's. The single-source code
 compiles both for the GPU too, and converts to a device's own layout, such
 as OptiX's `float3`, where it crosses to it.
 
@@ -26,11 +26,10 @@ Public headers (`include/umbra/device/`):
   points are `Float3`, an object-space point of `umbra::math` padded to a
   16-byte stride, one array per motion sample, transforms are
   `umbra::math`'s, in double, typed from the object's, the light's or the
-  camera's space to the world's, for row vectors, and every numeric array
-  is aligned to 16 bytes. Each struct lists its
-  members beside its definition. It owns the units and conventions of
-  render data, and includes the views of each kind from a header of its
-  own:
+  camera's space to the world's, for row vectors, and every numeric array is
+  aligned to 16 bytes. Each struct lists its members beside its definition.
+  It owns the units and conventions of render data, and includes the views
+  of each kind from a header of its own:
   - `prim_id.h`: the dense id of each kind of prim, and `PrimId`, any of
     them.
   - `color.h`: a color in ACEScg, with or without an alpha.
@@ -65,13 +64,12 @@ Public headers (`include/umbra/device/`):
   sits out the rest of the run.
   `DeviceName` names every device, `cpu<node>` and `gpu<ordinal>`.
   `Device::last_commit` hands back the figures a device counted of its last
-  commit. `Device::HasOwnFigures` says whether a frame's figures list the
-  device by its name, and `Device::CanCopyOnRequest`
-  whether a checkpoint waits for its copy of its film.
+  commit.
 - `frame_parameters.h`: the frame parameters a device receives for each
   product besides render data: its shutter, its camera, its image, its
   samples per pixel, the vars it renders and when it copies its film to the
-  host. The GPU module's ABI includes this header alone.
+  host. It is apart from `device.h` so that the GPU module's ABI includes it
+  without the `Device` interface.
 - `product_passes.h`: `ProductPasses`, where a frame's products take their
   passes and send their films when another machine hands the passes out,
   as on a render node, and `PartialFilms`, which merges the films a render
@@ -82,15 +80,16 @@ Public headers (`include/umbra/device/`):
   `PassCounter::ForEachBatch` is the loop every device takes its batches
   with, which counts each batch in the product's progress phase and, when
   the device's `BatchLog` records, keeps its first pass, passes and time
-  there. The counter takes no lock: a device that finds every pass taken
-  is done. `Stop` ends the product early, as a device's failure does. A
+  there. The counter takes no lock: a device that finds every pass taken is
+  done. `Stop` ends the product early, as a device's failure does. A
   `PassFeed` can stand between the counter and the devices: a counter made
   over one hands out the feed's passes instead of its own, which is how a
   render node feeds its devices the blocks of passes it receives
   (`include/umbra/remote/blocks.h`). A counter made from the passes a
-  checkpoint holds hands out only the others. A feed about to wait for passes first has the device
-  hand its film over (`FeedIdle`, `FilmHandOff::BeforeWait`), so that on
-  a render node the passes it rendered go while it waits.
+  checkpoint holds hands out only the others. A feed about to wait for
+  passes first has the device hand its film over (`FeedIdle`,
+  `FilmHandOff::BeforeWait`), so that on a render node the passes it
+  rendered go while it waits.
 - `pass_ranges.h`: `PassRanges`, the passes a film holds, as sorted,
   disjoint ranges, which a checkpoint keeps with each film.
 - `batch_log.h`: `BatchLog`, a device's record of the batches it renders
@@ -103,8 +102,8 @@ Public headers (`include/umbra/device/`):
   a count plane, each pixel the mean of their means weighted by their
   counts of it, each plane as its fold kind says (`FoldPixels`), in the
   devices' order, with the ranges of the passes merged
-  (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
-  docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+  (`docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md`,
+  `docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md`).
   `MergeFilm` merges one film into render buffers already holding a merge
   of others, the step `TakeFilms` repeats. On a render node, a
   `FilmSchedule` in the frame parameters makes the hand-off swap and zero:
@@ -119,7 +118,7 @@ Public headers (`include/umbra/device/`):
   commit: the bytes its allocations hold after it, those it copied, its
   bottom-level structures kept, refitted and rebuilt, its top level's
   instances, and the time of each part
-  (docs/adr/0023-phases-are-timed-and-reported.md). Plain data, which
+  (`docs/adr/0023-phases-are-timed-and-reported.md`). Plain data, which
   crosses the GPU module's ABI as it is.
 - `id_table.h`: header-only, for the GPU module too. `IdTable`, the prims
   of one kind a device holds by id, each at an address that stays put
@@ -153,9 +152,9 @@ Public headers (`include/umbra/device/`):
 - `camera_rays.h`: the camera model a device makes once per product, its
   camera-to-world transforms typed from camera to world space, and
   `GenerateRay`, single-source, the ray through a pixel at its samples, a
-  point and a vector in world space: the
-  pixel filter's offset, the point of a thin lens and the time within the
-  shutter. `CameraToNdc` gives OpenEXR's worldToNDC.
+  point and a vector in world space: the pixel filter's offset, the point of
+  a thin lens and the time within the shutter. `CameraToNdc` gives OpenEXR's
+  worldToNDC.
 - `pixel_filter.h`: the pixel filter, single-source: Blackman-Harris, 1.5
   pixels wide, sampled by filter importance sampling, so every sample
   weighs the same.
@@ -164,29 +163,29 @@ Public headers (`include/umbra/device/`):
   once, in its own memory.
 - `light_shapes.h`: the shapes of the lights that rays meet (sphere, rect,
   disk and cylinder), in the light's own space: their bounds, and where a
-  ray first meets them, its point, vector and normal typed by that space. CPU and GPU devices intersect them with the same
-  code.
+  ray first meets them, its point, vector and normal typed by that space.
+  CPU and GPU devices intersect them with the same code.
 - `film.h`: the film every device renders a product into, single-source.
-  `PlanFilm` lays out one float32 plane per render var, at most
-  `kMaxFilmPlanes`, each as its var's render buffer, into a `FilmLayout` of
-  fixed capacity, which a GPU reads as plain data. `PixelIndex` finds a
-  pixel in a plane and its render buffer. Each plane holds the running mean
-  of the device's samples: `UpdateMean` takes the mean of a batch of
-  passes into it, weighted by the batch's samples, and `AccumulatePixel`
-  does so for a pixel in each plane. `PlaceholderPixel`, a template over
-  the device's trace of a camera ray, is the placeholder integrator's
-  pixel over a `PassBatch`: the mean over the batch's samples, pass s
-  drawing sample s, of the base color of the first hit, black where a ray
-  meets nothing, as the color, with alpha 1, and as the albedo, the depth
-  of the first hit, +∞ where a ray meets nothing, and its geometric
-  normal.
+  `PlanFilm` lays out its count plane, each pixel's samples, then one
+  float32 plane per render var, at most `kMaxFilmPlanes`, each as its var's
+  render buffer, into a `FilmLayout` of fixed capacity, which a GPU reads as
+  plain data. `PixelIndex` finds a pixel in a plane and its render buffer.
+  Each var's plane holds the running mean of the device's samples:
+  `UpdateMean` takes the mean of a batch of passes into it, weighted by the
+  batch's samples, and `AccumulatePixel` does so for a pixel in each plane.
+  `PlaceholderPixel`, a template over the device's trace of a camera ray, is
+  the placeholder integrator's pixel over a `PassBatch`: the mean over the
+  batch's samples, pass s drawing sample s, of the base color of the first
+  hit, black where a ray meets nothing, as the color, with alpha 1, and as
+  the albedo, the depth of the first hit, +∞ where a ray meets nothing, and
+  its geometric normal.
 - `base_color.h`: `BaseColorOf`, the base color of a material network, its
   surface's color input times its weight, which the devices resolve for
   each material at each commit and the placeholder integrator gives each
   hit; the fallback material's 18% gray when it has no single value.
-- `single_source_check.cu` calls the single-source functions from a
-  kernel, for nvcc to compile them whenever the GPU module builds; nothing
-  runs it. What marks them is core's `single_source.h`.
+- `single_source_check.cu`, in `src/device/`, calls the single-source
+  functions from a kernel, for nvcc to compile them whenever the GPU module
+  builds; nothing runs it. What marks them is core's `single_source.h`.
 - `change_set_check.h`: `ChangeSetCheck`, which the render delegate's
   committer runs on each change set, before any device commits it, when the
   device component logs at debug level. It checks the change set against
@@ -196,3 +195,10 @@ Public headers (`include/umbra/device/`):
   alignment. It logs what it checked as the `device` component, at debug
   level, with a digest of what it holds that does not depend on the ids,
   which it computes by walking each prim's member lists.
+
+Private headers (`src/device/`), the parts of the change set check:
+`check_state.h`, the record it holds of each prim from the change sets
+before; `check_prototype.h`, the rules a prototype's content keeps, and
+`check_replaced_prims.h`, those of the kinds replaced whole, a material
+network, a light, a camera and a texture; `check_result.h`, what a rule
+gives; `check_digest.h`, the digest of a prim.

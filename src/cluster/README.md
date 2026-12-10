@@ -1,7 +1,8 @@
 # cluster
 
 The transport between a coordinator and its render nodes
-(`docs/adr/0022-remote-devices-are-reached-over-tcp.md`, ADR 0024,
+(`docs/adr/0022-remote-devices-are-reached-over-tcp.md`,
+`docs/adr/0024-workers-find-their-coordinator-by-mdns.md`,
 `docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`): the one
 connection a render node opens to its coordinator, the framing of every message
 on it, and the handshake that opens it and refuses a peer of another
@@ -26,27 +27,27 @@ Public headers (`include/umbra/cluster/`):
 - `frame.h`: the frame of a message, its payload's length and its kind,
   little-endian, and the reader that rebuilds messages from a stream of
   bytes.
-- `connection.h`: a render node's one connection, that sends and receives
+- `connection.h`: a render node's one connection, which sends and receives
   framed messages, from any thread, and counts the messages, bytes and time
   that cross it, the bytes sent as each leaves, so that a send blocked on
-  a peer that reads nothing shows; over TCP, it also gives the state of its link: the
-  segments sent and sent again, the round trip, and how far this machine
-  lets a connection's buffers grow.
+  a peer that reads nothing shows; over TCP, it also gives the state of its
+  link: the segments sent and sent again, the round trip, and how far this
+  machine lets a connection's buffers grow.
 - `transport.h`: the handshake, the `Build` of umbra each greeting
   carries, a render node's `Link` of one connection, and the interface of
   the coordinator's end, `Listener`.
 - `token.h`: the cluster token, how its text is checked and its bytes
   wiped, and the challenge-response with which both ends prove they hold
   it.
-- `tcp_transport.h`: the transport over TCP on IPv4, with the render
-  node's end, `TcpDialer`: `TCP_NODELAY`, and
-  socket buffers sized for the bandwidth times the round trip, for the
-  films.
+- `tcp_transport.h`: the transport over TCP on IPv4, the coordinator's
+  end, `TcpListener`, and the render node's, `TcpDialer`: their
+  connections set `TCP_NODELAY`, keepalive, and socket buffers sized for
+  the bandwidth times the round trip, for the films.
 
 Private headers (`src/cluster/`): `handshake.h`, the greetings and the
 token's challenge, answer and verdict both transports exchange, read and
 written with no cryptography, so that the fuzz target needs none;
 `authentication.h`, each end's steps of the token's exchange, its proofs
 computed and checked; `tcp_connection.h`, a connection over a socket and the
-socket options of each role; `bytes.h`, the protocol's little-endian
-integers.
+socket options of a render node's connection; `bytes.h`, the protocol's
+little-endian integers.

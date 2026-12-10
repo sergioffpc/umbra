@@ -208,10 +208,10 @@ own, and other operating systems or GPU vendors.
 │ render  for delegate and coordinator: render products and vars, the  │
 │         render buffers of a product, and what a frame becomes once   │
 │         its passes are rendered, with no OpenUSD and no Hydra: the   │
-│         denoise, the products' files, the frame's figures, its       │
-│         summary and the hints; the stage's identity, its layers' and │
-│         its OCIO config's digests; over device and the ext bridges   │
-│         oidn, oiio, ocio and json                                    │
+│         denoise, the products' files, the frame's figures and the    │
+│         hints; the stage's identity, its layers' and its OCIO        │
+│         config's digests; over device and the ext bridges oidn,      │
+│         oiio, ocio and json                                          │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
 │ movie  for `umbra encode` of apps/umbra: a product's frames into an  │
@@ -283,7 +283,7 @@ any of these rules, and on a cycle.
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 and arm64 alike. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
-| `math` | umbra's math types ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)): the coordinate spaces as tags, `World`, `Object`, `Camera`, `Light` and `Dome`; a `Point`, a `Vector`, a `Direction` (of unit length) and a `Normal` typed by their space and scalar, with the algebra that has a meaning and none that has not, so that a value in the wrong space, a normal transformed as a vector, or a cosine taken with a vector of any length, does not compile; and a `Transform<From, To>`, which carries each kind as it transforms, a normal by the cofactor matrix. Every operation forwards to Imath's; the types convert to and from Imath by name, where migrated code meets code that still names Imath's types. Header-only and single-source, compiled by clang and nvcc. The device's interface, its single-source code, the CPU and GPU devices and the render delegate use it today. | [src/math/README.md](../src/math/README.md) |
+| `math` | umbra's math types ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)): the coordinate spaces as tags, `World`, `Object`, `Camera`, `Light` and `Dome`; a `Point`, a `Vector`, a `Direction` (of unit length) and a `Normal` typed by their space and scalar, with the algebra that has a meaning and none that has not, so that a value in the wrong space, a normal transformed as a vector, or a cosine taken with a vector of any length, does not compile; and a `Transform<From, To>`, which carries each kind as it transforms, a normal by the cofactor matrix. Every operation forwards to Imath's; the types convert to and from Imath by name, where migrated code meets code that still names Imath's types. Header-only and single-source, compiled by clang and nvcc. Which code uses it, as the migration to it goes by stages, is in [Math](../CONTRIBUTING.md#math). | [src/math/README.md](../src/math/README.md) |
 | `cluster` | The transport between a coordinator and its render nodes: each render node's one connection, the framing of their messages by length and kind, and the handshake that refuses a peer of another build of umbra, naming both, then has each end prove it holds the cluster token, through `ext::sodium` ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)); over TCP. The tests run it in memory too, with no network, over a test double that lives with them (`tests/cluster/in_memory_transport.h`, the library `umbra_cluster_test_support`), which no production target links. A coordinator listens for its render nodes through its `TcpListener`, on the loopback too whatever other address it is given, and announces its port; `coordinator` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
 | `core` | The foundation: version and build information, errors, the log and the progress of each phase, timed once, which it reports to sinks the app installs and never writes itself ([0061](adr/0061-core-reports-diagnostics-the-app-presents-them.md)), the number formats the app shows them with, the IO figures of a phase and the system figures a run's hints read, CPU topology, NUMA memory policy, floating-point configuration and what every thread sets up first, the safety macros, and the macros that mark single-source code. | [src/core/README.md](../src/core/README.md) |
 
@@ -668,9 +668,9 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   frame's `stats.<frame>.json`, `render_nodes` holding every render
   node's raw figures, device by device; a lost render node's entry holds
   the coordinator's measures alone, with `lost: true`. The objects of the
-  frame statistics in that file are `include/umbra/render/report_json.h`'s,
-  which the local report writes too. Once the run ends, after the last
-  frame's summary, the coordinator logs the cluster map at info
+  frame statistics in that file are `include/umbra/render/report_json.h`'s.
+  Once the run ends, after the last frame's summary, the coordinator logs
+  the cluster map at info
   (`include/umbra/coordinator/cluster_map.h`), read from every frame's
   report: each render node's passes folded, its percentage of the render's
   and its rate, and under it each device's share, split as its figures

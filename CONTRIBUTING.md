@@ -813,8 +813,9 @@ Review checks these rules; no tool does.
   (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 - The migration is in stages: the device's interface (render data, the
   film, the light shapes, the camera rays), its single-source code, the
-  CPU and GPU devices and the render delegate use `umbra::math` today, and
-  the rest of the code still names Imath's types. Where migrated code meets
+  CPU and GPU devices, the render delegate and a product's camera transform
+  in `render` and `remote` use `umbra::math` today, and the rest of the
+  code still names Imath's types. Where migrated code meets
   code that is not, `FromImath` and `ToImath` mark the crossing. New code
   for points, vectors, directions, normals and transforms uses
   `umbra::math`; Imath's other types (2D vectors, 3×3 matrices, colors,
