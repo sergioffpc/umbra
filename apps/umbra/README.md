@@ -8,6 +8,28 @@ is in [penumbra's](../penumbra/README.md).
 `umbra help` lists the commands, and `umbra help <command>` every option of
 one. The sections below show the options each task needs.
 
+## Contents
+
+- [The environment umbra needs](#the-environment-umbra-needs)
+- [Completing commands in bash](#completing-commands-in-bash)
+- [Rendering a scene](#rendering-a-scene)
+- [Where a render writes](#where-a-render-writes)
+- [Choosing the devices](#choosing-the-devices)
+- [Rendering a range of frames](#rendering-a-range-of-frames)
+- [Checking a render without rendering it](#checking-a-render-without-rendering-it)
+- [Making a movie](#making-a-movie)
+- [Watching a render](#watching-a-render)
+- [Suspending and cancelling a render](#suspending-and-cancelling-a-render)
+- [Resuming a render](#resuming-a-render)
+- [Running umbra on a farm](#running-umbra-on-a-farm)
+- [Clusters](#clusters)
+- [Messages and logging](#messages-and-logging)
+- [Reporting a render's figures](#reporting-a-renders-figures)
+- [Hints at the end of a run](#hints-at-the-end-of-a-run)
+- [Exit status](#exit-status)
+- [When umbra crashes](#when-umbra-crashes)
+- [Where umbra is working](#where-umbra-is-working)
+
 ## The environment umbra needs
 
 umbra needs `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1` in its environment.
@@ -61,7 +83,7 @@ stage's render settings say (see [Preparing a scene](../../README.md#preparing-a
 and shows on stderr the devices it renders on and the progress of each phase.
 The repository's reference scene, the Cornell box, renders a 512×512 image
 with its color, albedo, normal, depth and denoised color into
-`renders/cornell_box/final/cornell_box.exr`:
+`renders/cornell_box/final/default/cornell_box.exr`:
 
 ```sh
 umbra render examples/cornell_box.usda
@@ -89,8 +111,8 @@ Every render writes into a run directory of its own,
 So a preview and a final render of one scene sit side by side, and so do
 the tasks of a render farm that each render frames of their own under one
 `--root` on a shared disk: each has its own run directory, checkpoint and
-report, and none refuses or deletes another's. In it, each render product
-is written where its `productName` says, relative to the run directory,
+report, and none refuses or deletes another's. In a run directory, each
+render product is written where its `productName` says, relative to it,
 the render writes one `stats.<frame>.json` per frame (see
 [Reporting a render's figures](#reporting-a-renders-figures)), and the
 render keeps its `checkpoint` while it runs (see
@@ -126,8 +148,8 @@ umbra render scene.usda --devices=cpu0,gpu0    # render on these only
 ```
 
 A device is a CPU NUMA node (`cpu0`, `cpu1`, …) or an NVIDIA GPU (`gpu0`,
-`gpu1`, …). `umbra devices` lists every CPU node and every GPU, and says
-which GPUs umbra can use. By default a render uses every CPU node and every
+`gpu1`, …). `umbra devices` lists every NUMA node and every GPU, and says
+which GPUs umbra can use. By default a render uses every NUMA node and every
 usable GPU, and they share each frame's work.
 
 `umbra render` renders as two processes: a coordinator, which reads the
@@ -148,9 +170,9 @@ umbra render scene.usda --frames=1..24 --step=2    # every other time code
 
 By default, a render covers the stage's start to end time codes. Put `$F4`
 in a product's name to write each frame to its own file. A render of several
-frames needs one in every product's name, or each frame would write over the
-last: without one, umbra refuses with a usage error before anything renders.
-A render of one frame may name its product without one.
+frames needs a frame token in every product's name, or each frame would
+write over the last: without one, umbra refuses with a usage error before
+anything renders. A render of one frame may name its product without one.
 
 Each file of a frame holds two OpenEXR attributes that place it in its
 sequence: `frame`, its time code, and `framesPerSecond`, the stage's
@@ -160,8 +182,8 @@ within 0.002 of an NTSC rate, written as a rounded decimal, is that rate's
 exact fraction (23.976 is `24000/1001`, 29.97 is `30000/1001`, and so are
 59.94, 47.952 and 119.88). Any other rate is the closest fraction with a
 denominator of at most 1000, exact for up to three decimals (12.5 is
-`25/2`). A render whose rate has no such fraction (0, negative, below 1/2000 or above a million) warns, and
-its files carry `frame` alone.
+`25/2`). A render whose rate has no such fraction (0, negative, below
+1/2000 or above a million) warns, and its files carry `frame` alone.
 
 ```sh
 oiiotool --info -v renders/scene/final/1-24/frame.0001.exr    # shows frame and framesPerSecond
@@ -188,11 +210,11 @@ what it resolved:
 {"schema":1,"scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final","frames":[1.0,3.0,5.0]}
 ```
 
-`schema` is the version of these fields, 1, under the stats file's rule
-(see [Reporting a render's figures](#reporting-a-renders-figures)): adding
-a field keeps it; renaming or removing one, or changing what it holds,
-bumps it. `directory` is `<root>/<scene>/<settings>`, absolute, the parent
-of the run directories (see [Where a render writes](#where-a-render-writes));
+`schema` is the version of these fields, 1, which changes as the stats
+file's does (see
+[Reporting a render's figures](#reporting-a-renders-figures)). `directory`
+is `<root>/<scene>/<settings>`, absolute, the parent of the run directories
+(see [Where a render writes](#where-a-render-writes));
 `frames` are the time codes the render would render, after `--step`, the
 stage's range without `--frames`, and `[null]` for a stage that renders its
 default time alone. A render farm checks a job this way before it queues it.
@@ -216,10 +238,10 @@ the stage's render settings, without loading its payloads, so the scene must
 still be there. For each product whose `productName` has a frame token, it
 gathers the product's frames from every run directory and writes the movie
 beside the run directories, named after the product's file name without its
-frame token and extension: `beauty.$F4.exr` makes `beauty.mp4`. A product without
-a frame token holds one image, which makes no movie: it is left out with a
-warning. Settings without products render `<scene>.<frame>.exr`, whose movie
-is `<scene>.mp4`.
+frame token and extension: `beauty.$F4.exr` makes `beauty.mp4`. A product
+without a frame token holds one image, which makes no movie: it is left out
+with a warning. Settings without products render `<scene>.<frame>.exr`,
+whose movie is `<scene>.mp4`.
 
 Before it encodes anything, `umbra encode` fails with a usage error (exit
 status 2) when:
@@ -289,8 +311,7 @@ coordinator gathers what a render node rendered, the mean of the samples
 gathered so far, until every sample is in: about once a second on one
 machine, and on a cluster as often as the render nodes send theirs, which
 the coordinator chooses (see [Clusters](#clusters)). A denoised var shows
-black until the frame is written. The OpenEXR files are
-written as usual.
+black until the frame is written. The OpenEXR files are written as usual.
 
 A tev that listens elsewhere is named by a URL, `--display=tev://<host>` or
 `--display=tev://<host>:<port>`, the port 14158 when it is left out. An
@@ -308,7 +329,7 @@ once and keeps rendering without showing the frames.
 ## Suspending and cancelling a render
 
 A render is running from its first frame until it completes, is suspended,
-is cancelled or fails. Each key has one meaning while it runs:
+is cancelled or fails. Each signal has one meaning while it runs:
 
 | Signal | The render is | What happens | Exit status |
 | --- | --- | --- | --- |
@@ -316,7 +337,7 @@ is cancelled or fails. Each key has one meaning while it runs:
 | A first SIGINT (Ctrl-C) | still running | Nothing is cancelled. For 5 seconds, the progress line ends with a countdown, `\| Ctrl-C again within 3 s to cancel`; when stderr is not a terminal, one log line says the same. After them, the progress line is as before, and a later Ctrl-C asks again. | |
 | A second SIGINT (Ctrl-C) within 5 seconds | cancelled | Nothing of the frame in progress is written, and the checkpoint is deleted. | 130 |
 | SIGINT, SIGTERM or SIGTSTP while it suspends or cancels | unchanged | Nothing: each says `already suspending; Ctrl-\ ends at once`, or `already cancelling; Ctrl-\ ends at once`. A Ctrl-C does not turn a suspend into a cancel. | |
-| SIGQUIT (Ctrl-\\) | ended at once | umbra writes its threads' stacks and dies (see [Where umbra is working](#where-umbra-is-working)), without waiting for the render nodes; the last checkpoint written every 15 minutes stays. | 131 |
+| SIGQUIT (Ctrl-\\) | ended at once | umbra writes its threads' stacks and dies (see [Where umbra is working](#where-umbra-is-working)), without waiting for the render nodes; the last periodic checkpoint stays. | 131 |
 
 The coordinator alone acts on these signals: the render node `umbra
 render` starts ignores them, though a terminal sends Ctrl-C and Ctrl-Z to
@@ -335,34 +356,33 @@ The checkpoint is one multipart OpenEXR file, without the `.exr` suffix so
 that a glob of the run's images leaves it out. It holds one part per render
 var of each product of the frame in progress, named `<product>/<var>` with
 the product's index in the render settings (`0/color`), as float32 means of
-the samples rendered so far. Each part's header says which: `umbra:frame`,
-`umbra:product`, `umbra:file`, `umbra:var`, `umbra:samplesPerPixel`, the
-samples per pixel of the product, `umbra:passes`, those rendered, and
-`umbra:passRanges`, which ones, as half-open ranges (`[0,36) [40,52)`). It
-also names the run, so that the checkpoint is known to belong to it:
-`umbra:version`, `umbra:commit`, `umbra:scene`, `umbra:settings`,
-`umbra:layers`, the SHA-1 of every layer of the stage, and `umbra:files`,
-the size and modification time of every texture the render reads.
+the samples rendered so far, and one part per product of each pixel's
+count of samples (`0/umbra:samples`). Each part's header says which:
+`umbra:frame`, `umbra:product`, `umbra:file`, `umbra:var`,
+`umbra:samplesPerPixel`, the samples per pixel of the product,
+`umbra:passes`, those rendered, and `umbra:passRanges`, which ones, as
+half-open ranges (`[0,36) [40,52)`). It also names the run, so that the
+checkpoint is known to belong to it: `umbra:version`, `umbra:commit`,
+`umbra:scene`, `umbra:settings` and `umbra:layers`, the SHA-1 of every
+layer of the stage.
 
 ```sh
-oiiotool --info -v renders/scene/final/checkpoint    # its parts and their headers
+oiiotool --info -v renders/scene/final/1-24/checkpoint    # its parts and their headers
 ```
 
 A checkpoint is written next to the last one and renamed over it once it is
 on the disk, so a crash while it writes leaves the last one whole. The
 coordinator writes it from the images it gathered, which lag the render by
 at most a second on one machine; no render node waits for it. A
-checkpoint that takes more than 5% of the interval is warned
-about: the run directory's disk is slow for the size of the frame. The run
-directory holds the checkpoint after a suspend or a failure, so the same
-command, run again, resumes the render.
+checkpoint that takes more than 5% of the interval is warned about: the run
+directory's disk is slow for the size of the frame. The run directory holds
+the checkpoint after a suspend or a failure, so the same command, run
+again, resumes the render (see [Resuming a render](#resuming-a-render)).
 
 On a cluster, the checkpoint holds what every render node has sent the
 coordinator, at most a minute behind the render (see
-[Clusters](#clusters)).
-When the render suspends, every render node finishes the samples it holds,
-sends the coordinator what it rendered, which goes into its checkpoint, and
-looks for the next coordinator, as at the end of any render.
+[Clusters](#clusters)). A render node whose render suspends then looks for
+the next coordinator, as at the end of any render.
 
 ## Resuming a render
 
@@ -401,11 +421,11 @@ of a render farm resumes on its own, in its own run directory.
 The checkpoint's samples are of the scene as it was, so umbra resumes only
 the same render: it refuses, with a usage error that names what changed,
 when umbra's version or commit, the scene's file, the render settings
-prim, a layer of the stage (its SHA-1), a texture (its size or
-modification time) or the frames (`--frames`, `--step`) are not the
-checkpoint's. The scene's file may be named by another path of the same
-file name: from another directory, by its absolute path or through a
-symlinked directory; a file of the same name elsewhere is another scene.
+prim, a layer of the stage (its SHA-1) or the frames (`--frames`,
+`--step`) are not the checkpoint's. The scene's file may be named by
+another path of the same file name: from another directory, by its
+absolute path or through a symlinked directory; a file of the same name
+elsewhere is another scene.
 Nothing overrides that, and umbra keeps the checkpoint: the error says to
 remove the run directory to render again.
 
@@ -416,17 +436,18 @@ it through its signals and its exit status. umbra has no time limit of its
 own: the scheduler decides how long a job may run, and ends it with
 SIGTERM.
 
-- **SIGTERM suspends.** umbra hands out no more samples, has its render
-  nodes send what they rendered, writes the frame in progress to the
-  checkpoint and the frames done to their files, and exits with 75.
+- **SIGTERM suspends.** umbra writes the frame in progress to the
+  checkpoint and exits with 75 (see
+  [Suspending and cancelling a render](#suspending-and-cancelling-a-render)).
   Running the same command again resumes it, on this machine or another
-  that sees the same `--root`.
+  that sees the same `--root` (see [Resuming a render](#resuming-a-render)).
 - **Give it a grace period.** Between SIGTERM and SIGKILL, leave the
-  render time to finish the batch of samples its devices are on, fold its
-  render nodes' films and write the checkpoint; the line that starts with
-  `Suspended:` says it is done. A render killed before then resumes from
-  its last periodic checkpoint, at most 15 minutes old.
-- **The exit status says what to do next**:
+  render time to finish the batch of samples its devices are on, gather
+  what its render nodes rendered and write the checkpoint; the line that
+  starts with `Suspended:` says it is done. A render killed before then
+  resumes from its last periodic checkpoint.
+- **The exit status says what to do next** (see
+  [Exit status](#exit-status) for every status):
 
   | Status | The job |
   | --- | --- |
@@ -440,7 +461,7 @@ SIGTERM.
   directory (see [Reporting a render's figures](#reporting-a-renders-figures)).
 
 penumbra, umbra's own render farm manager, runs umbra this way (see
-[penumbra, umbra's render farm](../penumbra/README.md)). Without a
+[its manual](../penumbra/README.md)). Without a
 scheduler, `timeout` gives a render a budget the same way;
 `--preserve-status` keeps umbra's exit status rather than its own 124:
 
@@ -453,8 +474,8 @@ umbra render scene.usda                                               # the rest
 
 A cluster is one coordinator, the `umbra render` that reads the scene's
 render settings and writes its images, and the render nodes that find it on
-the network and render it: `umbra join` on other machines, beside
-the render node `umbra render` starts on its own. Both name the cluster
+the network and render it: `umbra join` on other machines, beside the
+render node `umbra render` starts on its own. Both name the cluster
 with `--cluster=<name>`, which neither has by default, so a machine never
 joins a cluster nobody chose for it. Several clusters can share a network.
 
@@ -526,12 +547,11 @@ with 4 render nodes whose images cost 0.3 s each, each sends one every
 A shorter interval keeps tev and the checkpoint closer behind the render.
 Each frame's stats file reports each render node's, and a cluster whose
 images would need more than a minute ends with the `film-interval` hint
-(see [Hints at the end of a run](#hints-at-the-end-of-a-run)).
-The coordinator gathers each image from them, then denoises and writes it;
-the images are those one machine renders, up to the rounding of the last
-bits of a float. A render node
-started by hand on the coordinator's machine connects to it over the
-loopback, as the one `umbra render` starts does.
+(see [Hints at the end of a run](#hints-at-the-end-of-a-run)). The
+coordinator gathers each image from them, then denoises and writes it; the
+images are those one machine renders, up to the rounding of the last bits
+of a float. A render node started by hand on the coordinator's machine
+connects to it over the loopback, as the one `umbra render` starts does.
 
 With `--devices=none` the coordinator starts no render node of its own,
 and renders with the render nodes that join it alone; without `--cluster`
@@ -544,13 +564,14 @@ umbra render scene.usda --cluster=studio --devices=none
 The coordinator gives up on a render node that sends it nothing for 5 s,
 whose connection closes, or that holds samples and sends nothing it
 rendered for long, and the render goes on without it: the samples it held
-go to the others, so the image still gets every sample, and none twice. A
-render node whose coordinator is gone gives up on the run, frees its
-devices and searches again:
+go to the others, so the image still gets every sample, and none twice:
 
 ```text
 warning: Lost render node 2 (render-02): its connection closed
 ```
+
+A render node whose coordinator is gone gives up on the run, frees its
+devices and searches again.
 
 Without `--cluster`, a render that loses its last render node writes its
 checkpoint and fails, to be resumed by running it again; with it, the
@@ -580,9 +601,6 @@ place; the coordinator warns of each render node it refuses:
 ```text
 warning: Ignoring render-01 (192.168.1.7:41234): cannot join the coordinator at 192.168.1.7:41234: the coordinator is umbra 0.4.0 built from 8bf805a4c1e2d3f4a5b6c7d8e9f0a1b2c3d4e5f6 and this one is umbra 0.4.0 built from b3b881c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6; every machine of a cluster runs the same build of umbra
 ```
-
-A render node also ignores a coordinator of another version of umbra's
-protocol, with a warning, once per coordinator.
 
 Give a cluster a token, so that only your machines join it. Every machine
 of the cluster holds the same token, a secret of at least 16 printable
@@ -658,9 +676,10 @@ shares the mDNS port with `avahi-daemon` when one runs. The announcement
 is not authenticated: any machine can see it, or announce the cluster's
 name first.
 
-At the end of a distributed render, after the last frame's summary, the
-coordinator prints the cluster map: which render nodes, and which devices
-inside each, rendered most of the render's passes, and which are fastest.
+At the end of every render, on one machine or a cluster, after the last
+frame's summary, the coordinator prints the cluster map: which render
+nodes, and which devices inside each, rendered most of the render's passes,
+and which are fastest.
 
 ```text
 Cluster map: 4,096 passes on 2 render nodes
@@ -676,46 +695,58 @@ render's, its rate, in passes per second of the time it took part in the
 render, its mean sync and commit per frame, its peak memory and the most
 memory one of its devices held, its devices' time waiting for work, the
 frames in which one of its devices sat out, out of memory at a commit,
-after which it sits out every frame, and whether it was lost. A frame that every device of every render node
-sits out fails the render, naming the frame, since none of them would
-render it. Under it, each device's row gives its passes,
-their percentage of the render's and of its render node's, its rate, and
-its time waiting for work, in seconds and as a percentage of its time in
-the render. The render nodes' percentages add up to 100%, and each render
-node's devices' to its own. A render node lost keeps the passes of the
-films it sent before; they are split between its devices as the figures it
-sent of the frames before say. Much waiting means the passes came too few,
-or too slowly, to keep the device busy.
+after which it sits out every frame, and whether it was lost. A frame that
+every device of every render node sits out fails the render, naming the
+frame, since none of them would render it. Under it, each device's row
+gives its passes, their percentage of the render's and of its render
+node's, its rate, and its time waiting for work, in seconds and as a
+percentage of its time in the render. The render nodes' percentages add up
+to 100%, and each render node's devices' to its own. A render node lost
+keeps the passes of the films it sent before; they are split between its
+devices as the figures it sent of the frames before say. Much waiting means
+the passes came too few, or too slowly, to keep the device busy.
 
 ## Messages and logging
 
 umbra writes its messages to stderr, one line each, and nothing else to
-stdout but results, such as the listing of `umbra devices`. Errors, warnings
-and the progress of the render are always shown; `-q` (`--quiet`) shows
-errors only.
+stdout but results, such as the listing of `umbra devices`. Errors, warnings,
+umbra's own lines and the progress of the render are shown; `-q`
+(`--quiet`) shows errors only.
 
-Each phase of a render ends with its time and how much work it was, and
-each frame with a summary of its phases and the peak memory umbra held:
+`umbra render` shows the coordinator's phases, each product's render and
+denoise, which each end with their time and how much work they were, a line
+for each file written, and for each frame a summary: its passes, the render
+nodes and devices that rendered them, its render time, the slowest sync and
+commit and the largest peak memory among the render nodes, and the
+coordinator's own peak memory:
 
 ```text
-Loading stage: 100% (1/1 layers), 3 ms, 27 prims, done.
-Syncing scene: 100% (13/13 prims), 15 ms, 30 triangles, 4.6 KiB, done.
-Committing scene: 100% (2/2 devices), 4 ms, 62.7 KiB, done.
-Rendering renders/cornell_box/final/cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
-Denoising renders/cornell_box/final/cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
-Writing renders/cornell_box/final/cornell_box.exr: 100% (1/1 files), 267 ms, 411.1 KiB, done.
-Frame default: 2.62 s (sync 15 ms, commit 4 ms, render 1.70 s, denoise 104 ms, write 267 ms), peak RSS 668.7 MiB
+Rendering renders/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 1.70 s, done.
+Denoising renders/cornell_box/final/default/cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
+Wrote renders/cornell_box/final/default/cornell_box.exr
+Frame default: 256 passes on 1 render node, 2 devices in 1.70 s; slowest sync 15 ms, render node 1 (render-01); slowest commit 4 ms, render node 1 (render-01); peak RSS 668.7 MiB, render node 1 (render-01); coordinator's peak RSS 212.4 MiB
 ```
 
 A frame is named by its time code; the one frame of a stage without time
 codes, rendered at USD's default time, is named `Frame default`.
 
-A render of more than one frame ends with one more line: its whole time,
-from loading the stage to writing the last file, the time of loading the
-stage, and each other phase's mean per frame. A render that waited on
-something outside umbra, the disk, the network, or the limits of a
-container, then ends with hints that say which setting of the system would
-lift it (see [Hints at the end of a run](#hints-at-the-end-of-a-run)).
+A render node started with `umbra join` shows its own phases on its
+machine, loading the stage and each frame's sync, commit and render:
+
+```text
+Loading stage: 100% (1/1 layers), 3 ms, 27 prims, done.
+Syncing scene: 100% (13/13 prims), 15 ms, 30 triangles, 4.6 KiB, done.
+Committing scene: 100% (2/2 devices), 4 ms, 62.7 KiB, done.
+Rendering renders/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
+```
+
+The render node `umbra render` starts shows none, since its coordinator
+shows the render's progress on the same terminal.
+
+A render ends with its cluster map (see [Clusters](#clusters)), and one
+that waited on something outside umbra, the disk, the network, or the
+limits of a container, then with hints that say which setting of the system
+would lift it (see [Hints at the end of a run](#hints-at-the-end-of-a-run)).
 
 `UMBRA_LOG` adds the details of umbra's work, for diagnosing a problem. It
 is a comma-separated list of entries, each a level for every component or
@@ -757,21 +788,18 @@ debug: usd: host copies: 186.6 MiB: points 35.6 MiB, indices 124.3 MiB, primvars
 ```
 
 The `device` component breaks the commit and each product down per device
-at `debug`. The commit has one line per device: the bytes it holds after the commit, the
-bytes it copied into its memory, its acceleration structures kept, refitted
-and rebuilt, and its top level, each with its time. Each product's render
-gives each device's sample passes, its share of them and its time, and the
-write the file's vars, channels and
-compression, and the same IO figures as the load's. These are a render
-node's lines, which the render node `umbra render` starts writes beside the
-coordinator's:
+at `debug`. The commit has one line per device: the bytes it holds after the
+commit, the bytes it copied into its memory, its acceleration structures
+kept, refitted and rebuilt, and its top level, each with its time. Each
+product's render gives each device's sample passes, its share of them and
+its time. These and the `usd` component's are a render node's lines, which
+the render node `umbra render` starts writes beside the coordinator's:
 
 ```text
 debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; top level 8 instances in 0 ms
 debug: device: commit gpu0: 24.3 KiB held, 2.5 KiB copied in 1 ms; 0 structures kept, 0 refit, 8 rebuilt in 1 ms; top level 8 instances in 1 ms
-debug: device: render renders/cornell_box/final/cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
-debug: device: render renders/cornell_box/final/cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
-debug: oiio: write renders/cornell_box/final/cornell_box.exr: 5 vars, 15 channels, zip compression; blocked on IO 1 ms; 0 major faults, 0 B read, 412.0 KiB written
+debug: device: render renders/cornell_box/final/default/cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
+debug: device: render renders/cornell_box/final/default/cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
 ```
 
 At `debug`, the `device` component also checks each change set before any
@@ -819,10 +847,9 @@ It is written whole to `stats.<frame>.json.tmp`, then renamed, so a script
 never reads half a frame under its name, the files of the frames done
 survive a render that is interrupted, and they can be read while the render
 goes on. A render killed while it writes one leaves at most that `.tmp`
-file. A file that
-cannot be written is said on stderr, and the render goes on. The option
-changes nothing else on stderr, and writes nothing to stdout. A render of
-several frames has no file of totals: its frames' files add up to it.
+file. A file that cannot be written is said on stderr, and the render goes
+on. A render of several frames has no file of totals: its frames' files add
+up to it.
 
 Each file stands alone: it says which run it measured. Each render node
 sends the coordinator its own figures of each frame once the frame is
@@ -874,7 +901,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | The version of these fields: 3. Version 2 had the same fields, as one line per frame of a run's `stats.jsonl`; version 1, before every render went through a coordinator, had the local render's figures at the top of the line. |
+| `schema` | The version of these fields: 3. |
 | `run.umbra` | umbra's version. |
 | `run.commit` | The commit umbra was built from, ending in `-dirty` when its tree had changes; null when unknown. |
 | `run.scene` | The scene, as given on the command line. |
@@ -929,9 +956,9 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].sync.prim_types` | The syncs of each type of prim, `meshes`, `materials`, `lights`, `cameras`, `instancers`, `settings` (the RenderSettings prims) and `unsupported` (the rprims of the types umbra does not take): the `prims` synced, and their `work_seconds`, their times summed across the threads that sync in parallel, which can exceed `sync.seconds`. |
 | `render_nodes[].sync.dicing` | The subdivided meshes diced: their count, `meshes`; their `work_seconds`, summed as above; `seconds`, from the first dicing's start to the last one's end; `cpu_seconds`, the CPU time umbra used over those seconds, on every thread, which shows how many cores diced; and their `cage_triangles` before dicing and `triangles` after. |
 | `render_nodes[].commit_seconds` | Its commit of the frame: the change set's build, then its slowest device's. |
-| `render_nodes[].devices` | Each of its devices: its `name`, `kind` (`cpu` or `gpu`), whether the frame's data `fit` it or it `sat_out` the frame, its `commit`, below, the `passes` it rendered, its render of each product, in their order (`passes`, `seconds` and, of those, `waiting_seconds`), and its `waiting_seconds` over the frame: the time it had no pass to render while the frame was current, waiting for a block of passes or for a product to end, and, once it left the frame's last product, until the frame ended. The sync, the commit and a frame it sat out are no waits. |
+| `render_nodes[].devices` | Each of its devices: its `name`, `kind` (`cpu` or `gpu`), its `fit` (`fits` when the frame's data fit it, `sat_out` when it sat the frame out), its `commit`, below, the `passes` it rendered, its render of each product, in their order (`passes`, `seconds` and, of those, `waiting_seconds`), and its `waiting_seconds` over the frame: the time it had no pass to render while the frame was current, waiting for a block of passes or for a product to end, and, once it left the frame's last product, until the frame ended. The sync, the commit and a frame it sat out are no waits. |
 | `render_nodes[].devices[].commit` | The device's commit: its `name` and the `seconds` its commit took, then the parts of that time below. |
-| `render_nodes[].devices[].commit.held_bytes` | The bytes the device's own allocations hold after the commit: its copies of the scene, its acceleration structures and its image, those Embree or CUDA allocate for it included. |
+| `render_nodes[].devices[].commit.held_bytes` | The bytes the device's own allocations hold after the commit: its render data and its image, those Embree or CUDA allocate for it included. |
 | `render_nodes[].devices[].commit.copied_bytes` | The bytes the commit copied or uploaded into the device's memory: almost none for a scene that did not change. |
 | `render_nodes[].devices[].commit.copy_seconds` | The time of the rest of the commit: the copies or uploads, and the waits for them. |
 | `render_nodes[].devices[].commit.structures_kept` | The acceleration structures of meshes and lights the device kept as they were. |
@@ -960,18 +987,18 @@ wherever it runs.
 
 Adding a field keeps `schema` at its version; renaming or removing one, or
 changing what it holds, bumps it. A script that ignores the fields it does
-not know reads every line of the same `schema`.
+not know reads every file of the same `schema`.
 
 ## Hints at the end of a run
 
 A render that waited on something outside umbra ends with hints: each says
 what held the render back, the figures that show it, and which setting of
-the system would lift it. On a distributed render the coordinator reads them
-all: those of a machine once for itself and once for each render node, from
-the figures it sent, each then naming it, those of the network and `film-interval` once for
-each render node's connection, and `too-few-passes` once per frame. They come after the render's summary, and on a distributed render after the cluster map, at info,
-each once however many frames fired it, and each line starts with `hint:`,
-its remedy indented under it:
+the system would lift it. The coordinator reads them all: those of a
+machine once for itself and once for each render node, from the figures it
+sent, each then naming it, those of the network and `film-interval` once
+for each render node's connection, and `too-few-passes` once per frame.
+They come after the cluster map, at info, each once however many frames
+fired it, and each line starts with `hint:`, its remedy indented under it:
 
 ```text
 hint: the container's CPU limit, 4 CPUs, held umbra back 12.00 s of the frame's 40.00 s (30%); its threads may run on 32 CPUs.
@@ -1011,7 +1038,7 @@ the hints that frame fired, under `hints`.
 | 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see [The environment umbra needs](#the-environment-umbra-needs)), a run directory that holds files and no checkpoint (see [Where a render writes](#where-a-render-writes)), a checkpoint of a render that changed or cannot be read (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames or a movie `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
 | 75 | A render suspended by SIGTERM or SIGTSTP, its frame in progress in its checkpoint. |
 | 130 | A render cancelled by SIGINT, confirmed by a second within 5 seconds. |
-| 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](#when-umbra-crashes)); or, as 131, was ended by SIGQUIT (Ctrl+\\), after writing its threads' stacks (see [Where umbra is working](#where-umbra-is-working)). |
+| 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](#when-umbra-crashes)); or, as 131, was ended by SIGQUIT (Ctrl-\\), after writing its threads' stacks (see [Where umbra is working](#where-umbra-is-working)). |
 
 ## When umbra crashes
 
@@ -1038,10 +1065,10 @@ a library that keeps no symbols has no function, or only the one the
 library exports around it. Code built without call frame information, as
 some of the denoiser's is, ends the stack at its frame, as above. With the
 build ID and the offsets, umbra's developers find the file and line of
-each frame. Copy the whole report into a bug report. Then umbra dies of the signal as it would without the
-report: the shell says so (`Illegal instruction (core dumped)`), the exit
-status is 128 + the signal, and a render's run is left failed and
-resumable by running it again.
+each frame. Copy the whole report into a bug report. Then umbra dies of the
+signal as it would without the report: the shell says so
+(`Illegal instruction (core dumped)`), the exit status is 128 + the signal,
+and a render's run is left failed and resumable by running it again.
 
 ## Where umbra is working
 
@@ -1080,7 +1107,7 @@ in a crash report. A thread that does not answer within three seconds is
 listed with `no answer`. A snapshot is one moment: send SIGUSR1 again a
 little later to see whether the threads have moved.
 
-In the terminal, Ctrl+\ (SIGQUIT) writes the same report, then ends umbra:
+In the terminal, Ctrl-\ (SIGQUIT) writes the same report, then ends umbra:
 it dies of SIGQUIT, with a core dump, and the shell's exit status is 131.
-Ctrl+\ is the way to end a umbra that no longer answers Ctrl+C, and its
+Ctrl-\ is the way to end an umbra that no longer answers Ctrl-C, and its
 report tells where it hung; copy it into a bug report.

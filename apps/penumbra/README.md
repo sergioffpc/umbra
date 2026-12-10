@@ -6,20 +6,32 @@ hosts. This package is its command line, and the engine and the agent that
 the penumbra image runs. How to set up a farm and render on it follows; how
 to use umbra itself is in [umbra's README](../umbra/README.md).
 
-penumbra renders the frames of a scene across many machines. A **job** is
-a scene and the options of `umbra render` that choose its frames and where
-they go; penumbra splits it into **tasks** of a few consecutive frames
-each, and every task is one run of `umbra render --frames=a..b` in a run
-directory of its own. The **engine**, one per farm, holds the queue, first
-in, first out, by job then by frame. An **agent** on every **host** asks
-it for work and runs each task as a container of umbra's release image,
-one task per host at a time; each container it starts is an
-**invocation** of the task. The command line, `penumbra`, submits and
-follows jobs from the users' machines.
+A **job** is a scene and the options of `umbra render` that choose its
+frames and where they go; penumbra splits it into **tasks** of a few
+consecutive frames each, and every task is one run of
+`umbra render --frames=a..b` in a run directory of its own. The **engine**,
+one per farm, holds the queue, first in, first out, by job then by frame.
+An **agent** on every **host** asks it for work and runs each task, one
+task per host at a time; each container it starts is an **invocation** of
+the task. The command line, `penumbra`, submits and follows jobs from the
+users' machines.
 
 penumbra is released with umbra and has its version: the engine and the
 agents run the `ghcr.io/sergioffpc/penumbra:X.Y.Z` image, and the command
 line is a wheel among the assets of umbra's GitHub Release.
+
+## Contents
+
+- [What a farm needs](#what-a-farm-needs)
+- [Making the farm token](#making-the-farm-token)
+- [Starting the engine](#starting-the-engine)
+- [Starting an agent on each host](#starting-an-agent-on-each-host)
+- [Installing the command line](#installing-the-command-line)
+- [Rendering a job](#rendering-a-job)
+- [Following a job](#following-a-job)
+- [Stopping and resuming a job](#stopping-and-resuming-a-job)
+- [Taking a host out](#taking-a-host-out)
+- [Scripting the farm: the HTTP API](#scripting-the-farm-the-http-api)
 
 ## What a farm needs
 
@@ -69,6 +81,7 @@ default; a farm sets at least its image and its mounts:
 image = "ghcr.io/sergioffpc/umbra:X.Y.Z"   # the farm's current umbra image
 mounts = ["/mnt/renders", "/mnt/shots"]    # the farm's shared mounts
 # database = "sqlite:////var/lib/penumbra/penumbra.db"   # or PostgreSQL
+# data = "/var/lib/penumbra"   # the directory of the invocations' output
 # listen = "0.0.0.0:8740"
 # grace = 300        # seconds between SIGTERM and SIGKILL of a stopped task
 # heartbeat = 10     # H: seconds between two heartbeats of an agent
@@ -80,8 +93,9 @@ mounts = ["/mnt/renders", "/mnt/shots"]    # the farm's shared mounts
 ```
 
 L must be longer than F, H and the grace period together, so that a host cut
-off from the engine has stopped writing before its task runs elsewhere: the
-engine refuses a configuration where it is not. Then:
+off from the engine has stopped writing before its task runs elsewhere, and
+F longer than H: the engine refuses a configuration where either is not.
+Then:
 
 ```sh
 podman run -d --name penumbra-engine --restart=always -p 8740:8740 \
@@ -210,7 +224,7 @@ directories decide, and leaves out the tasks that completed.
 
 ```sh
 penumbra host                  # the hosts, their state, task and resources
-penumbra host disable gpu07    # takes no more tasks; the one it runs ends
+penumbra host disable gpu07    # takes no more tasks; the one it runs finishes
 penumbra host enable gpu07     # back in the farm, out of quarantine too
 ```
 
@@ -247,10 +261,10 @@ usage error, exit status 2.
 4. The time codes are split into tasks of consecutive frames, each named
    as umbra names its run directory, `<a>-<b>` or `<a>-<b>x<step>`, its
    `directory` that parent joined with its name.
-5. Each task's run directory is read: a task with no checkpoint and a
-   `stats.<frame>.json` for each of its frames completed, and is left out;
-   one with a checkpoint, or missing or empty, is submitted; one holding
-   anything else is not rendered until it is removed.
+5. Each task's run directory is read as `penumbra render` reads it (see
+   [Rendering a job](#rendering-a-job)): a task that completed is left out,
+   one that resumes or starts is submitted, and one whose run directory
+   holds anything else is not rendered until it is removed.
 
 **Render a resolved job.** The engine answers 201 with the job, its `id`
 among it:

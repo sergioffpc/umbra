@@ -22,6 +22,19 @@ linking, diffuse and specular multipliers, …) are ignored, with a warning.
 How umbra works inside is described in
 [docs/architecture.md](docs/architecture.md).
 
+## Contents
+
+- [About this project](#about-this-project)
+- [Status](#status)
+- [Install](#install)
+  - [With Podman](#with-podman)
+  - [Verify the image](#verify-the-image)
+- [Usage](#usage)
+- [penumbra, umbra's render farm](#penumbra-umbras-render-farm)
+- [Preparing a scene](#preparing-a-scene)
+- [Contributing](#contributing)
+- [License](#license)
+
 ## About this project
 
 Umbra's code is written entirely by artificial intelligence, with
@@ -56,15 +69,16 @@ machine's architecture:
 | `linux/amd64` | x86-64 with AVX2, FMA and BMI2 (`x86-64-v3`) | CPUs and NVIDIA GPUs |
 | `linux/arm64` | Armv8.2-A with FP16, DotProd and RCPC (`-march=armv8.2-a+fp16+dotprod+rcpc`): Apple M1 and later, Ampere Altra, AWS Graviton2 and later, NVIDIA Grace | CPUs and NVIDIA GPUs |
 
-The arm64 image needs Armv8.2-A with FP16, DotProd and RCPC, which the
-Neoverse N1 has: an older arm64 CPU, such as the Cortex-A72 of AWS Graviton and the Raspberry Pi 4,
-lacks some, and umbra stops on it with a fatal error that names what is
-missing. Both images carry the GPU module: an arm64 server or workstation
-with an NVIDIA GPU, such as an Ampere Altra with an RTX 50 series card,
-renders on it as an amd64 machine does. A Mac has no NVIDIA GPU, so there
-`umbra devices` lists CPU devices only. Both images run natively, never
-under emulation. The entrypoint is `umbra`, which runs as user and group
-65532 in `/work`, the directory to mount scenes and outputs on:
+The Neoverse N1 has every feature the arm64 image needs: an older arm64
+CPU, such as the Cortex-A72 of AWS Graviton and the Raspberry Pi 4, lacks
+some, and umbra stops on it with a fatal error that names what is
+missing. Both images carry the GPU module: an
+arm64 server or workstation with an NVIDIA GPU, such as an Ampere Altra with
+an RTX 50 series card, renders on it as an amd64 machine does. A Mac has no
+NVIDIA GPU, so there `umbra devices` lists CPU devices only. Both images run
+natively, never under emulation. The entrypoint is `umbra`, which runs as
+user and group 65532 in `/work`, the directory to mount scenes and outputs
+on:
 
 ```sh
 docker run --rm -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z devices
@@ -199,34 +213,17 @@ provenance (`umbra-X.Y.Z.intoto.jsonl`) and the signature
 
 `umbra help` lists the commands, and `umbra help <command>` every option of
 one. The repository's reference scene, the Cornell box, renders into
-`renders/cornell_box/final/cornell_box.exr`:
+`renders/cornell_box/final/default/cornell_box.exr`:
 
 ```sh
 umbra render examples/cornell_box.usda
 ```
 
 How to use umbra, task by task, is in
-[apps/umbra/README.md](apps/umbra/README.md):
-
-- [The environment umbra needs](apps/umbra/README.md#the-environment-umbra-needs)
-- [Completing commands in bash](apps/umbra/README.md#completing-commands-in-bash)
-- [Rendering a scene](apps/umbra/README.md#rendering-a-scene)
-- [Where a render writes](apps/umbra/README.md#where-a-render-writes)
-- [Choosing the devices](apps/umbra/README.md#choosing-the-devices)
-- [Rendering a range of frames](apps/umbra/README.md#rendering-a-range-of-frames)
-- [Checking a render without rendering it](apps/umbra/README.md#checking-a-render-without-rendering-it)
-- [Making a movie](apps/umbra/README.md#making-a-movie)
-- [Watching a render](apps/umbra/README.md#watching-a-render)
-- [Suspending and cancelling a render](apps/umbra/README.md#suspending-and-cancelling-a-render)
-- [Resuming a render](apps/umbra/README.md#resuming-a-render)
-- [Running umbra on a farm](apps/umbra/README.md#running-umbra-on-a-farm)
-- [Clusters](apps/umbra/README.md#clusters)
-- [Messages and logging](apps/umbra/README.md#messages-and-logging)
-- [Reporting a render's figures](apps/umbra/README.md#reporting-a-renders-figures)
-- [Hints at the end of a run](apps/umbra/README.md#hints-at-the-end-of-a-run)
-- [Exit status](apps/umbra/README.md#exit-status)
-- [When umbra crashes](apps/umbra/README.md#when-umbra-crashes)
-- [Where umbra is working](apps/umbra/README.md#where-umbra-is-working)
+[apps/umbra/README.md](apps/umbra/README.md), whose
+[contents](apps/umbra/README.md#contents) list the tasks: from rendering a
+scene, choosing its devices and its frames, to clusters, movies, reports
+and exit statuses.
 
 ## penumbra, umbra's render farm
 
@@ -234,18 +231,8 @@ penumbra renders the frames of a scene across many machines: it splits a
 job into tasks of a few consecutive frames, queues them, and runs each as a
 container of umbra's release image on the farm's hosts. It is released with
 umbra and has its version. How to set up a farm and render on it is in
-[apps/penumbra/README.md](apps/penumbra/README.md):
-
-- [What a farm needs](apps/penumbra/README.md#what-a-farm-needs)
-- [Making the farm token](apps/penumbra/README.md#making-the-farm-token)
-- [Starting the engine](apps/penumbra/README.md#starting-the-engine)
-- [Starting an agent on each host](apps/penumbra/README.md#starting-an-agent-on-each-host)
-- [Installing the command line](apps/penumbra/README.md#installing-the-command-line)
-- [Rendering a job](apps/penumbra/README.md#rendering-a-job)
-- [Following a job](apps/penumbra/README.md#following-a-job)
-- [Stopping and resuming a job](apps/penumbra/README.md#stopping-and-resuming-a-job)
-- [Taking a host out](apps/penumbra/README.md#taking-a-host-out)
-- [Scripting the farm: the HTTP API](apps/penumbra/README.md#scripting-the-farm-the-http-api)
+[apps/penumbra/README.md](apps/penumbra/README.md), whose
+[contents](apps/penumbra/README.md#contents) list the steps.
 
 ## Preparing a scene
 
@@ -276,7 +263,7 @@ Umbra renders a stage through its `UsdRender` settings:
 
 - **Render settings**: the prim given with `--settings`, or else the one the
   stage's `renderSettingsPrimPath` names. They must name a camera.
-  `disableMotionBlur` and `disableDepthOfField` are honoured.
+  `disableMotionBlur` and `disableDepthOfField` are honored.
 - **Render products**: each is written as the OpenEXR file its
   `productName` names (`.exr` only), relative to the run directory (see
   [Where a render writes](apps/umbra/README.md#where-a-render-writes))
