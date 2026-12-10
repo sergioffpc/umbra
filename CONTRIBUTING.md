@@ -360,10 +360,9 @@ volumes = ["/run/user/1000/wayland-0:/run/user/1000/wayland-0"]
 env = ["XDG_RUNTIME_DIR=/run/user/1000", "WAYLAND_DISPLAY=wayland-0"]
 ```
 
-tev then warns that it cannot create its lock file and its cursors, and
-that file dialogs will not work: the container's runtime directory holds
-the display's socket alone, and the image has no cursor theme. Open images
-from the command line.
+tev then warns that it cannot create its lock file, and that file dialogs
+will not work: the container's runtime directory holds the display's socket
+alone, and no portal answers there. Open images from the command line.
 
 For an X11 session, mount the X server's sockets and name the display
 (your `$DISPLAY`):
