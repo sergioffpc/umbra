@@ -124,6 +124,16 @@ TEST(SpacesTest, ComputesTheAlgebraOfPointsAndVectors) {
             WorldVector(0.6F, 0.8F, 0.0F));
 }
 
+// A point between two others is an affine combination of them, whose ends
+// are the points themselves.
+TEST(SpacesTest, InterpolatesBetweenPoints) {
+  const WorldPoint from(1.0F, 2.0F, 3.0F);
+  const WorldPoint to(5.0F, 6.0F, -1.0F);
+  EXPECT_EQ(Lerp(from, to, 0.0F), from);
+  EXPECT_EQ(Lerp(from, to, 1.0F), to);
+  EXPECT_EQ(Lerp(from, to, 0.25F), WorldPoint(2.0F, 3.0F, 2.0F));
+}
+
 TEST(SpacesTest, KeepsANormalOfUnitLength) {
   const WorldNormal normal = WorldNormal::Along(WorldVector(0.0F, 3.0F, 4.0F));
   EXPECT_FLOAT_EQ(Length(normal.AsVector()), 1.0F);
