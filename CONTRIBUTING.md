@@ -646,6 +646,17 @@ clang-query, the hooks and CI.
   `Is`, `Has`, `Can`, `Should`, `Contains` or `Equals`.
 - Implicit conversions to `bool` are errors: compare explicitly.
 
+#### Shadowed names
+
+- A name that shadows another is a compile error (`-Wshadow`): a local that
+  hides a parameter, an outer local, a field or a global. In device code
+  nvcc's front end makes a local that hides a local or a parameter an
+  error, and its host compiler takes `-Wshadow`.
+- Fix a shadow by renaming, never with a `#pragma clang diagnostic` or a
+  `NOLINT`. An init-capture that moves a variable into a lambda under the
+  same name (`[frame = std::move(frame)]`) keeps that name: `-Wshadow`
+  does not report it.
+
 #### Floating point
 
 - `-ffast-math` is never applied globally. Fast-math is allowed only in local
