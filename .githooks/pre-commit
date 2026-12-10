@@ -7,8 +7,8 @@ Only staged files, and the translation units they affect, are analysed:
 
 - formatting of the staged changes: git-clang-format for C++, pyink and
   isort for Python;
-- the shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, namespaces)
-  on the staged content;
+- the shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, #pragma once,
+  namespaces, the limits of lines) on the staged content;
 - clang-tidy (in parallel, through run-clang-tidy) and the clang-query rules
   on the affected translation units, pylint on the staged Python files,
   actionlint and the embedded Python checks on the staged workflows. These
