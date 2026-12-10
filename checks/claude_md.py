@@ -1,0 +1,355 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+"""The copies in CLAUDE.md match what they copy.
+
+CLAUDE.md, the agents' page for the daily work, is written by hand and owns
+none of what it says: it copies the function limits from ``.clang-tidy``,
+cites forge's command lines, and indexes the ADRs of ``docs/adr/`` by module
+(CONTRIBUTING.md, Pull requests). This validator fails when a copy has
+drifted from its owner:
+
+- a function limit, on the line that names ``readability-function-size``,
+  differs from the number ``.clang-tidy`` sets, or is missing;
+- a ``python3 -m forge`` command line is one forge refuses: a command, a
+  flavor or an option it does not have;
+- a path ``docs/adr/<file>.md`` names no ADR;
+- an entry ``NNNN *Title*`` of the index, under the heading
+  ``## ADRs by module``, names no ADR, or not by its title;
+- an ADR is in no entry of the index.
+
+The rules in prose are not checked: each names its owner in CONTRIBUTING.md.
+
+Usage: python3 -m checks.claude_md [--staged]
+"""
+
+import argparse
+from collections.abc import Iterator, Sequence
+import contextlib
+import io
+import re
+import shlex
+import sys
+from typing import NamedTuple
+
+from checks import git
+from checks import report
+from checks import sources
+from forge import cli
+
+CLAUDE_MD = "CLAUDE.md"
+CLANG_TIDY = ".clang-tidy"
+ADR_DIR = "docs/adr/"
+INDEX_HEADING = "## ADRs by module"
+
+# An ADR's file: its number, a dash and a slug.
+ADR_FILE = re.compile(r"^docs/adr/(\d{4})-[\w.-]+\.md$")
+# A path to an ADR cited anywhere in CLAUDE.md.
+ADR_PATH = re.compile(r"docs/adr/[\w.-]+\.md")
+# An entry of the index: an ADR's number and its title in italics.
+INDEX_ENTRY = re.compile(r"\b(\d{4}) \*([^*]+)\*")
+# A forge command line, in an inline code span or on a line of a code block.
+FORGE_SPAN = re.compile(r"`python3 -m forge\b([^`]*)`")
+FORGE_LINE = re.compile(r"^\s*python3 -m forge\b(.*)$")
+# The options of .clang-tidy that hold a number, by name.
+CLANG_TIDY_OPTION = re.compile(r"^\s*(readability-[\w.-]+):\s*(\d+)\s*$")
+
+
+class Limit(NamedTuple):
+    """A function limit, as CLAUDE.md words it and .clang-tidy sets it.
+
+    Attributes:
+        name: What it limits, for the messages.
+        wording: Finds its number in CLAUDE.md, as the first group.
+        option: The option of .clang-tidy that sets it.
+    """
+
+    name: str
+    wording: re.Pattern[str]
+    option: str
+
+
+FUNCTION_SIZE = "readability-function-size."
+# What the line of CLAUDE.md that copies the function limits names, so that
+# a number of lines or parameters elsewhere in it is not taken for a limit.
+LIMITS_RULE = "readability-function-size"
+LIMITS = (
+    Limit(
+        "lines", re.compile(r"\b(\d+) lines\b"), FUNCTION_SIZE + "LineThreshold"
+    ),
+    Limit(
+        "statements",
+        re.compile(r"\b(\d+) statements\b"),
+        FUNCTION_SIZE + "StatementThreshold",
+    ),
+    Limit(
+        "branches",
+        re.compile(r"\b(\d+) branches\b"),
+        FUNCTION_SIZE + "BranchThreshold",
+    ),
+    Limit(
+        "nesting depth",
+        re.compile(r"\bnesting depth (\d+)\b"),
+        FUNCTION_SIZE + "NestingThreshold",
+    ),
+    Limit(
+        "parameters",
+        re.compile(r"\b(\d+) parameters\b"),
+        FUNCTION_SIZE + "ParameterThreshold",
+    ),
+    Limit(
+        "variables",
+        re.compile(r"\b(\d+) variables\b"),
+        FUNCTION_SIZE + "VariableThreshold",
+    ),
+    Limit(
+        "cognitive complexity",
+        re.compile(r"\bcognitive complexity (\d+)\b"),
+        "readability-function-cognitive-complexity.Threshold",
+    ),
+)
+
+
+def numbered_lines(text: str) -> Iterator[tuple[int, str]]:
+    """Yields each line of a text with its number, from 1."""
+    yield from enumerate(text.splitlines(), 1)
+
+
+def limit_errors(claude: str, clang_tidy: str) -> list[str]:
+    """Returns where CLAUDE.md's function limits differ from .clang-tidy's.
+
+    Args:
+        claude: The content of CLAUDE.md.
+        clang_tidy: The content of .clang-tidy.
+
+    Returns:
+        An error for each limit CLAUDE.md misses or numbers otherwise.
+    """
+    options = {}
+    for line in clang_tidy.splitlines():
+        found = CLANG_TIDY_OPTION.match(line)
+        if found:
+            options[found.group(1)] = found.group(2)
+    errors = []
+    for limit in LIMITS:
+        expected = options.get(limit.option)
+        cited = [
+            (number, found)
+            for number, line in numbered_lines(claude)
+            if LIMITS_RULE in line
+            for found in limit.wording.finditer(line)
+        ]
+        if not cited:
+            errors.append(
+                f"{CLAUDE_MD}: its line that names {LIMITS_RULE} gives no"
+                f" limit of {limit.name}; {CLANG_TIDY}"
+                f" sets {limit.option} to {expected}"
+            )
+        errors.extend(
+            f"{CLAUDE_MD}:{number}: '{found.group(0)}', but {CLANG_TIDY}"
+            f" sets {limit.option} to {expected}"
+            for number, found in cited
+            if found.group(1) != expected
+        )
+    return errors
+
+
+def forge_command_lines(claude: str) -> list[tuple[int, list[str]]]:
+    """Returns the forge command lines CLAUDE.md cites.
+
+    Args:
+        claude: The content of CLAUDE.md.
+
+    Returns:
+        Each command line's line number and its arguments after
+        ``python3 -m forge``, split as the shell splits them, a code block's
+        comment left out.
+    """
+    found = []
+    in_block = False
+    for number, line in numbered_lines(claude):
+        if line.lstrip().startswith("```"):
+            in_block = not in_block
+            continue
+        if in_block:
+            command = FORGE_LINE.match(line)
+            if command:
+                found.append(
+                    (number, shlex.split(command.group(1), comments=True))
+                )
+            continue
+        found.extend(
+            (number, shlex.split(span, comments=True))
+            for span in FORGE_SPAN.findall(line)
+        )
+    return found
+
+
+def forge_refusal(argv: list[str]) -> str | None:
+    """Returns why forge refuses a command line, or None if it takes it.
+
+    forge's own command line parses it, flavors and options checked, with
+    an execute that runs nothing. Only a usage error refuses it: a flavor
+    only CI runs, whose variables are not set here, is still a command
+    forge has.
+
+    Args:
+        argv: The arguments after ``python3 -m forge``.
+    """
+    errors = io.StringIO()
+    with contextlib.redirect_stderr(errors):
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                cli.main(argv, execute=lambda _: 0)
+            except SystemExit as status:
+                if status.code:
+                    lines = errors.getvalue().strip().splitlines()
+                    return lines[-1] if lines else "a usage error"
+    return None
+
+
+def forge_errors(claude: str) -> list[str]:
+    """Returns the forge command lines of CLAUDE.md that forge refuses."""
+    errors = []
+    for number, argv in forge_command_lines(claude):
+        refusal = forge_refusal(argv)
+        if refusal is not None:
+            cited = shlex.join(["python3", "-m", "forge", *argv])
+            errors.append(f"{CLAUDE_MD}:{number}: '{cited}': {refusal}")
+    return errors
+
+
+def adr_titles(
+    paths: Sequence[str], read: sources.Reader
+) -> dict[str, tuple[str, str]]:
+    """Returns the ADRs, by path.
+
+    Args:
+        paths: The files of docs/adr/, relative to the repository root.
+        read: Reads the content of a file.
+
+    Returns:
+        Each ADR's number and title (its first line without the ``#``).
+    """
+    titles = {}
+    for path in paths:
+        found = ADR_FILE.match(path)
+        if found:
+            first = next(iter(read(path).splitlines()), "")
+            titles[path] = (found.group(1), first.lstrip("#").strip())
+    return titles
+
+
+def index_section(claude: str) -> list[tuple[int, str]]:
+    """Returns the numbered lines of the index of the ADRs by module."""
+    lines = []
+    inside = False
+    for number, line in numbered_lines(claude):
+        if line.startswith("## "):
+            inside = line.strip() == INDEX_HEADING
+            continue
+        if inside:
+            lines.append((number, line))
+    return lines
+
+
+def adr_errors(claude: str, titles: dict[str, tuple[str, str]]) -> list[str]:
+    """Returns the ADRs CLAUDE.md cites wrongly or leaves out of the index.
+
+    Args:
+        claude: The content of CLAUDE.md.
+        titles: Each ADR's number and title, by path.
+
+    Returns:
+        An error for each path that names no ADR, each index entry that
+        names no ADR by its number and title, and each ADR in no entry.
+    """
+    errors = [
+        f"{CLAUDE_MD}:{number}: {path} is no ADR"
+        for number, line in numbered_lines(claude)
+        for path in ADR_PATH.findall(line)
+        if path not in titles
+    ]
+    section = index_section(claude)
+    if not section:
+        errors.append(f"{CLAUDE_MD}: has no section '{INDEX_HEADING}'")
+    known = set(titles.values())
+    indexed = set()
+    for number, line in section:
+        for entry in INDEX_ENTRY.finditer(line):
+            cited = (entry.group(1), entry.group(2).strip())
+            indexed.add(cited)
+            if cited not in known:
+                errors.append(
+                    f"{CLAUDE_MD}:{number}: ADR {cited[0]} *{cited[1]}* names"
+                    f" no ADR of {ADR_DIR} by its number and title"
+                )
+    errors.extend(
+        f"{path}: ADR {adr[0]} *{adr[1]}* is in no entry of the index of"
+        f" {CLAUDE_MD} ('{INDEX_HEADING}')"
+        for path, adr in sorted(titles.items())
+        if adr not in indexed
+    )
+    return errors
+
+
+def adr_paths(staged: bool) -> list[str]:
+    """Returns the files of docs/adr/ in the index, or in the working tree.
+
+    Args:
+        staged: Whether to list the index's files; otherwise the tracked
+            files that are in the working tree.
+    """
+    listed = [
+        path
+        for path in git.run("ls-files", "-z", "--", ADR_DIR).split("\0")
+        if path
+    ]
+    if staged:
+        return listed
+    return [path for path in listed if (git.REPO_ROOT / path).is_file()]
+
+
+def run(read: sources.Reader, paths: Sequence[str]) -> int:
+    """Checks CLAUDE.md against what it copies.
+
+    Args:
+        read: Reads the content of a file.
+        paths: The files of docs/adr/.
+
+    Returns:
+        The process exit status: 0 when every copy is true, 1 otherwise.
+    """
+    claude = read(CLAUDE_MD)
+    errors = [
+        *limit_errors(claude, read(CLANG_TIDY)),
+        *forge_errors(claude),
+        *adr_errors(claude, adr_titles(paths, read)),
+    ]
+    return report.fail(f"{CLAUDE_MD} differs from what it copies", errors)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Checks CLAUDE.md, in the working tree or with --staged in the index.
+
+    Args:
+        argv: The arguments without the program name; ``sys.argv[1:]`` when
+            None.
+
+    Returns:
+        The process exit status: 0 when every copy is true, 1 otherwise.
+    """
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="check the staged content of CLAUDE.md and what it copies",
+    )
+    args = parser.parse_args(argv)
+    read: sources.Reader = (
+        sources.read_staged if args.staged else sources.read_working_tree
+    )
+    return run(read, adr_paths(args.staged))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

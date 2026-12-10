@@ -8,7 +8,8 @@ Only staged files, and the translation units they affect, are analysed:
 - formatting of the staged changes: git-clang-format for C++, pyink and
   isort for Python;
 - the shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, #pragma once,
-  namespaces, the limits of lines) on the staged content;
+  namespaces, the limits of lines) on the staged content, and the staged
+  CLAUDE.md against what it copies;
 - clang-tidy (in parallel, through run-clang-tidy) and the clang-query rules
   on the affected translation units, pylint on the staged Python files,
   actionlint and the embedded Python checks on the staged workflows. These
@@ -33,6 +34,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 # pylint: disable=wrong-import-position
 from checks import affected
+from checks import claude_md
 from checks import conventions
 from checks import formatting
 from checks import lint
@@ -63,6 +65,10 @@ def main() -> int:
     status = formatting.check_staged_cpp()
     status = formatting.check_staged_python(staged) or status
     status = conventions.run(staged, sources.read_staged) or status
+    status = (
+        claude_md.run(sources.read_staged, claude_md.adr_paths(staged=True))
+        or status
+    )
     return lint.run(staged, affected.DEFAULT_BUILD_DIR) or status
 
 
