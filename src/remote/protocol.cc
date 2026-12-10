@@ -16,11 +16,8 @@
 //    others between two chunks.
 // 3. A reader fails the whole message as soon as one field does not read,
 //    or when bytes are left over.
-// 4. A render node's figures go struct by struct, member by member, in the
-//    order of include/umbra/remote/render_node_figures.h and of the frame
-//    statistics' structs they hold: an optional is a byte, 1 when it holds
-//    a value, then the value; a time is its seconds as a double. kLeave
-//    carries them after its message, as an optional.
+// 4. A render node's figures are laid out as src/remote/figures_wire.cc
+//    says. kLeave carries them after its message, as an optional.
 
 #include "umbra/remote/protocol.h"
 
@@ -33,31 +30,29 @@
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "figures_wire.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
-#include "umbra/core/io_wait.h"
-#include "umbra/core/system_figures.h"
-#include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/remote/render_node_figures.h"
-#include "umbra/render/frame_statistics.h"
 #include "umbra/render/stage_identity.h"
 #include "wire.h"
 
 namespace umbra::remote {
 namespace {
 
+using internal::GetFigures;
+using internal::PutFigures;
 using internal::WireReader;
 using internal::WireWriter;
 using ::umbra::cluster::MessageKind;
@@ -81,12 +76,6 @@ constexpr std::uint64_t kCommitBytes = 1 + 8;
 constexpr std::uint64_t kViewBytes = (2 * 16 * 8) + 4;
 // Of a count of passes.
 constexpr std::uint64_t kCountBytes = 8;
-// Of a device's figures: its name's length, its fit, its commit's nine
-// numbers, its products' count and its waiting, at least.
-constexpr std::uint64_t kDeviceFiguresBytes =
-    std::uint64_t{8} + 1 + (std::uint64_t{9} * 8) + 8 + 8;
-// Of a device's render of a product: its passes and two times.
-constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{3} * 8;
 
 // Sends `payload` as a message of `kind` on `connection`.
 std::expected<void, Error> SendWritten(cluster::Connection& connection,
@@ -139,265 +128,6 @@ Imath::M44d GetMatrix(WireReader& wire) {
     }
   }
   return matrix;
-}
-
-// A time of the figures: its seconds.
-void PutTime(WireWriter& out, std::chrono::duration<double> time) {
-  out.Put(time.count());
-}
-
-std::chrono::duration<double> GetTime(WireReader& wire) {
-  return std::chrono::duration<double>(wire.Get<double>());
-}
-
-// An optional value of a number type: a byte, 1 when it holds one, then
-// the value.
-template <typename T>
-void PutOptional(WireWriter& out, const std::optional<T>& value) {
-  out.Put<std::uint8_t>(value.has_value() ? 1 : 0);
-  if (value.has_value()) {
-    out.Put(*value);
-  }
-}
-
-template <typename T>
-std::optional<T> GetOptional(WireReader& wire) {
-  const auto has = wire.Get<std::uint8_t>();
-  if (has > 1) {
-    wire.Fail();
-    return std::nullopt;
-  }
-  return has == 1 ? std::optional(wire.Get<T>()) : std::nullopt;
-}
-
-// An optional time.
-void PutOptionalTime(WireWriter& out,
-                     const std::optional<std::chrono::duration<double>>& time) {
-  PutOptional(out, time.has_value() ? std::optional(time->count())
-                                    : std::optional<double>());
-}
-
-std::optional<std::chrono::duration<double>> GetOptionalTime(WireReader& wire) {
-  const std::optional<double> seconds = GetOptional<double>(wire);
-  return seconds.has_value()
-             ? std::optional(std::chrono::duration<double>(*seconds))
-             : std::nullopt;
-}
-
-void PutIo(WireWriter& out, const core::IoFigures& figures) {
-  PutOptionalTime(out, figures.blocked);
-  out.Put(figures.major_faults);
-  out.Put(figures.read_bytes);
-  out.Put(figures.written_bytes);
-}
-
-core::IoFigures GetIo(WireReader& wire) {
-  core::IoFigures figures;
-  figures.blocked = GetOptionalTime(wire);
-  figures.major_faults = wire.Get<std::uint64_t>();
-  figures.read_bytes = wire.Get<std::uint64_t>();
-  figures.written_bytes = wire.Get<std::uint64_t>();
-  return figures;
-}
-
-void PutLoad(WireWriter& out, const render::LoadStatistics& load) {
-  PutTime(out, load.time);
-  out.Put(load.layers);
-  out.Put(load.prims);
-  out.Put(load.layer_bytes);
-  out.Put(load.fileless_layers);
-  PutIo(out, load.io);
-}
-
-render::LoadStatistics GetLoad(WireReader& wire) {
-  render::LoadStatistics load;
-  load.time = GetTime(wire);
-  load.layers = wire.Get<std::uint64_t>();
-  load.prims = wire.Get<std::uint64_t>();
-  load.layer_bytes = wire.Get<std::uint64_t>();
-  load.fileless_layers = wire.Get<std::uint64_t>();
-  load.io = GetIo(wire);
-  return load;
-}
-
-void PutSync(WireWriter& out, const render::SyncStatistics& sync) {
-  PutTime(out, sync.time);
-  out.Put(sync.prims);
-  out.Put(sync.triangles);
-  out.Put(sync.host_copy_bytes);
-  const render::HostCopyStatistics& copies = sync.host_copies;
-  for (const std::uint64_t bytes : {
-           copies.points,
-           copies.indices,
-           copies.primvars,
-           copies.instances,
-           copies.materials,
-           copies.lights,
-           copies.cameras,
-       }) {
-    out.Put(bytes);
-  }
-  for (const render::PrimSyncStatistics& type : sync.prim_types) {
-    out.Put(type.prims);
-    PutTime(out, type.work);
-  }
-  const render::DicingStatistics& dicing = sync.dicing;
-  out.Put(dicing.meshes);
-  PutTime(out, dicing.work);
-  PutTime(out, dicing.wall);
-  PutTime(out, dicing.cpu);
-  out.Put(dicing.cage_triangles);
-  out.Put(dicing.triangles);
-}
-
-render::SyncStatistics GetSync(WireReader& wire) {
-  render::SyncStatistics sync;
-  sync.time = GetTime(wire);
-  sync.prims = wire.Get<std::uint64_t>();
-  sync.triangles = wire.Get<std::uint64_t>();
-  sync.host_copy_bytes = wire.Get<std::uint64_t>();
-  render::HostCopyStatistics& copies = sync.host_copies;
-  for (std::uint64_t* const bytes : {
-           &copies.points,
-           &copies.indices,
-           &copies.primvars,
-           &copies.instances,
-           &copies.materials,
-           &copies.lights,
-           &copies.cameras,
-       }) {
-    *bytes = wire.Get<std::uint64_t>();
-  }
-  for (render::PrimSyncStatistics& type : sync.prim_types) {
-    type.prims = wire.Get<std::uint64_t>();
-    type.work = GetTime(wire);
-  }
-  render::DicingStatistics& dicing = sync.dicing;
-  dicing.meshes = wire.Get<std::uint64_t>();
-  dicing.work = GetTime(wire);
-  dicing.wall = GetTime(wire);
-  dicing.cpu = GetTime(wire);
-  dicing.cage_triangles = wire.Get<std::uint64_t>();
-  dicing.triangles = wire.Get<std::uint64_t>();
-  return sync;
-}
-
-void PutCommit(WireWriter& out, const device::CommitFigures& commit) {
-  out.Put(commit.held_bytes);
-  out.Put(commit.copied_bytes);
-  PutTime(out, commit.copy_time);
-  out.Put(commit.structures_kept);
-  out.Put(commit.structures_refit);
-  out.Put(commit.structures_rebuilt);
-  PutTime(out, commit.structures_time);
-  out.Put(commit.top_level_instances);
-  PutTime(out, commit.top_level_time);
-}
-
-device::CommitFigures GetCommit(WireReader& wire) {
-  device::CommitFigures commit;
-  commit.held_bytes = wire.Get<std::uint64_t>();
-  commit.copied_bytes = wire.Get<std::uint64_t>();
-  commit.copy_time = GetTime(wire);
-  commit.structures_kept = wire.Get<std::uint64_t>();
-  commit.structures_refit = wire.Get<std::uint64_t>();
-  commit.structures_rebuilt = wire.Get<std::uint64_t>();
-  commit.structures_time = GetTime(wire);
-  commit.top_level_instances = wire.Get<std::uint64_t>();
-  commit.top_level_time = GetTime(wire);
-  return commit;
-}
-
-void PutSystem(WireWriter& out, const core::SystemFigures& system) {
-  out.Put(system.major_faults);
-  PutOptionalTime(out, system.memory_stalled);
-  PutOptional(out, system.memory_limit);
-  out.Put(system.memory_limit_reached);
-  PutOptional(out, system.cpu_limit);
-  PutTime(out, system.throttled);
-  out.Put(system.cpus);
-}
-
-core::SystemFigures GetSystem(WireReader& wire) {
-  core::SystemFigures system;
-  system.major_faults = wire.Get<std::uint64_t>();
-  system.memory_stalled = GetOptionalTime(wire);
-  system.memory_limit = GetOptional<std::uint64_t>(wire);
-  system.memory_limit_reached = wire.Get<std::uint64_t>();
-  system.cpu_limit = GetOptional<double>(wire);
-  system.throttled = GetTime(wire);
-  system.cpus = wire.Get<std::uint64_t>();
-  return system;
-}
-
-void PutFigures(WireWriter& out, const RenderNodeFigures& figures) {
-  out.Put(figures.frame);
-  out.Put<std::uint8_t>(figures.load.has_value() ? 1 : 0);
-  if (figures.load.has_value()) {
-    PutLoad(out, *figures.load);
-  }
-  PutSync(out, figures.sync);
-  PutTime(out, figures.commit);
-  out.Put<std::uint64_t>(figures.devices.size());
-  for (const DeviceFigures& device : figures.devices) {
-    out.PutString(device.name);
-    out.Put(device.fit);
-    PutCommit(out, device.commit);
-    out.Put<std::uint64_t>(device.products.size());
-    for (const DeviceProductFigures& product : device.products) {
-      out.Put(product.passes);
-      PutTime(out, product.time);
-      PutTime(out, product.waiting);
-    }
-    PutTime(out, device.waiting);
-  }
-  PutTime(out, figures.film_wait);
-  PutOptional(out, figures.send_buffer_ceiling);
-  PutTime(out, figures.time);
-  out.Put(figures.peak_rss_bytes);
-  PutSystem(out, figures.system);
-  out.PutString(figures.scene_file_system);
-}
-
-DeviceFigures GetDevice(WireReader& wire) {
-  DeviceFigures device;
-  device.name = wire.GetString();
-  device.fit = wire.GetEnum(render::CommitFit::kSatOut);
-  device.commit = GetCommit(wire);
-  const std::uint64_t products = wire.GetCount(kProductFiguresBytes);
-  for (std::uint64_t product = 0; product < products && !wire.HasFailed();
-       ++product) {
-    DeviceProductFigures& rendered = device.products.emplace_back();
-    rendered.passes = wire.Get<std::uint64_t>();
-    rendered.time = GetTime(wire);
-    rendered.waiting = GetTime(wire);
-  }
-  device.waiting = GetTime(wire);
-  return device;
-}
-
-RenderNodeFigures GetFigures(WireReader& wire) {
-  RenderNodeFigures figures;
-  figures.frame = wire.Get<std::uint32_t>();
-  const auto has_load = wire.Get<std::uint8_t>();
-  if (has_load > 1) {
-    wire.Fail();
-  } else if (has_load == 1) {
-    figures.load = GetLoad(wire);
-  }
-  figures.sync = GetSync(wire);
-  figures.commit = GetTime(wire);
-  const std::uint64_t devices = wire.GetCount(kDeviceFiguresBytes);
-  for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
-    figures.devices.push_back(GetDevice(wire));
-  }
-  figures.film_wait = GetTime(wire);
-  figures.send_buffer_ceiling = GetOptional<std::uint64_t>(wire);
-  figures.time = GetTime(wire);
-  figures.peak_rss_bytes = wire.Get<std::uint64_t>();
-  figures.system = GetSystem(wire);
-  figures.scene_file_system = wire.GetString();
-  return figures;
 }
 
 // `value`, read from `wire`, unless it failed or left bytes over: fails then
