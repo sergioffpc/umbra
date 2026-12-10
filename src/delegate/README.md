@@ -31,6 +31,10 @@ Sources (`src/delegate/`):
 
 - `session.cc`: the session: the stage, the scene indices from it to the
   render index, and the render index on the delegate.
+- `render_plan.cc`: the render plan, `ReadRenderPlan`, read from the
+  stage's layers before the stage is loaded and without Hydra.
+- `settings_path.h`: the RenderSettings prim a render uses, chosen the
+  same way by a session and by a render plan.
 - `edge.h`: the delegate's edge, where every public function that reaches
   OpenUSD turns what it throws into an error.
 - `device_lines.h`: the debug lines that break a phase down by device: each
