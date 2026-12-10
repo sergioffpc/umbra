@@ -80,6 +80,7 @@
 #include "umbra/device/product_passes.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/ext/usd/scene.h"
+#include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
@@ -463,6 +464,13 @@ std::vector<float> MatrixOf(const ext::oiio::ExrReadPart& part,
 // The floats of `matrix`, row after row, as a file records it.
 std::vector<float> FloatsOf(const Imath::M44d& matrix) {
   const auto numbers = math::imath::RowMajor<float>(matrix);
+  return {numbers.begin(), numbers.end()};
+}
+
+// The floats of `transform`'s matrix, row after row, as a file records it.
+std::vector<float> FloatsOf(
+    const math::Transformd<math::World, math::Camera>& transform) {
+  const auto numbers = math::RowMajor<float>(transform);
   return {numbers.begin(), numbers.end()};
 }
 

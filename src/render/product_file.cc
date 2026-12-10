@@ -5,8 +5,8 @@
 //
 // 1. Make one OpenEXR layer per render var, in the product's order, viewing
 //    the var's pixels in place: no copy is made.
-// 2. Convert the camera's Imath matrices to the row-major float arrays the
-//    file's worldToCamera and worldToNDC attributes hold.
+// 2. Convert the camera's transform and projection to the row-major float
+//    arrays the file's worldToCamera and worldToNDC attributes hold.
 // 3. Give the file the stage's time codes per second as its frame rate,
 //    an exact fraction, whenever it has a frame, so that a sequence of
 //    files tells how fast it plays.
@@ -71,7 +71,7 @@ std::expected<ext::oiio::ExrWritten, core::Error> WriteProduct(
       .data_origin = {product.window.x_min, product.window.y_min},
       .data_size = {product.window.width(), product.window.height()},
       .layers = layers,
-      .world_to_camera = math::imath::RowMajor<float>(product.world_to_camera),
+      .world_to_camera = math::RowMajor<float>(product.world_to_camera),
       .world_to_ndc = math::imath::RowMajor<float>(product.world_to_ndc),
       .pixel_aspect_ratio = product.file_pixel_aspect_ratio,
       .software = software,

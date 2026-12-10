@@ -45,6 +45,8 @@
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/render/render_vars.h"
 #include "umbra/render/settings_products.h"
 #include "views.h"
@@ -98,7 +100,8 @@ std::expected<void, Error> PlaceCamera(RenderProduct& product,
   const device::Camera view =
       ChangeSetBuilder::CameraOf(device::CameraId{}, at_frame);
   const Imath::M44d world_to_camera = camera_to_world.inverse();
-  product.world_to_camera = world_to_camera;
+  product.world_to_camera =
+      math::Transformd<math::World, math::Camera>::FromImath(world_to_camera);
   // Row vectors: world-to-camera applies first, then the projection.
   product.world_to_ndc =
       world_to_camera * device::CameraToNdc(view, render::ImageOf(product));

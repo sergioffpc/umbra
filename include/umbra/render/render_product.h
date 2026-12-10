@@ -29,6 +29,8 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -142,7 +144,7 @@ struct RenderProduct {
   // space, and to the NDC of its screen window, (0, 0) at the top left and
   // (1, 1) at the bottom right once divided by w. Written into the file's
   // header, so that a later step can project world points into the image.
-  Imath::M44d world_to_camera;
+  math::Transformd<math::World, math::Camera> world_to_camera;
   Imath::M44d world_to_ndc;
   // The pixel aspect ratio of its file: pixel_aspect_ratio, or that which
   // the conform policy kAdjustPixelAspectRatio gives.

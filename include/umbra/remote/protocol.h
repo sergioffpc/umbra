@@ -90,6 +90,8 @@
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/stage_identity.h"
 
@@ -195,8 +197,8 @@ struct DeviceCommit {
 // (include/umbra/render/product_file.h). The coordinator has no camera
 // model and holds no scene, so it writes these as a render node gives them.
 struct ProductView {
-  // From world space to the camera's, for row vectors.
-  Imath::M44d world_to_camera;
+  // What the file records as its worldToCamera.
+  math::Transformd<math::World, math::Camera> world_to_camera;
   // From world space to the image's NDC, for row vectors
   // (device::CameraToNdc).
   Imath::M44d world_to_ndc;
