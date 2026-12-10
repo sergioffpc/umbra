@@ -25,6 +25,12 @@ Pixar's projects, which has no SPDX identifier: the Apache License 2.0 with a
 different section 6 (Trademarks). `LicenseRef-Ptex` is the license of Disney's
 Ptex, which has no SPDX identifier: the BSD 3-Clause License with a
 disclaimer that also disclaims the warranties of non-infringement and title.
+`LicenseRef-FuzzTest` is the license of Google's FuzzTest, which has no
+SPDX identifier: the Apache License 2.0 for the whole, the BSD 3-Clause
+License for its generated ANTLR parser, which umbra does not build, and,
+for the two files of its UTF-8 decoder (`fuzztest/internal/domains/rune.*`),
+a notice of Lucent Technologies that permits any use, copy, modification
+and distribution with the notice kept, without warranty.
 
 | Name | Path | Tag | Commit | License |
 |---|---|---|---|---|
@@ -46,6 +52,7 @@ disclaimer that also disclaims the warranties of non-infringement and title.
 | nlohmann/json | `third_party/json` | `v3.12.0` | `55f93686c01528224f448c19128836e7df245f72` | `MIT` |
 | mjansson/mdns | `third_party/mdns` | `1.4.3` | `1727be0602941a714cb6048a737f0584b1cebf3c` | `Unlicense` |
 | Abseil | `third_party/abseil-cpp` | `20260817.0` | `2065f4ded0558c6f89fee67c8e5228feb4eb960e` | `Apache-2.0` |
+| RE2 | `third_party/re2` | `2025-11-05` | `927f5d53caf8111721e734cf24724686bb745f55` | `BSD-3-Clause` |
 | libtiff | `third_party/libtiff` | `v4.7.2` | `d01a94be176f5f6a87f7ee1c0b32e65416aa2b4d` | `libtiff` |
 | pugixml | `third_party/pugixml` | `v1.16` | `c8033ce9d039e7f9d134877c363397b3cfe20816` | `MIT` |
 | Ptex | `third_party/ptex` | `v2.5.4` | `42787491dbea182e339074d305b782b14f1ca2be` | `LicenseRef-Ptex` |
@@ -58,6 +65,11 @@ disclaimer that also disclaims the warranties of non-infringement and title.
 | libaom | `third_party/libaom` | `v3.15.3` | `b141d9c45db236335351c8a4b2a14b3ade27c937` | `BSD-2-Clause` |
 | FFmpeg | `third_party/FFmpeg` | `n9.1` | `74e4393595cf2b5857f0da925c4e0dd74ea306e5` | `LGPL-2.1-or-later` |
 | libsodium | `third_party/libsodium` | `1.0.22-RELEASE` | `77e1ce5d6dee871c49ef211222ba18ef0c486bda` | `ISC` |
+| FuzzTest | `third_party/fuzztest` | `2026-06-29` | `704efb341c23011cab2a750efcdd16ad04882c80` | `LicenseRef-FuzzTest` |
+
+FuzzTest and RE2, which only FuzzTest links, are test-only dependencies:
+only umbra's tests link them, for their property tests, and nothing that
+umbra installs or a release carries does.
 
 libaom carries, besides its license, the Alliance for Open Media Patent
 License 1.0 (`PATENTS`), which the install ships with it. FFmpeg is the one

@@ -118,3 +118,11 @@
 	path = third_party/libsodium
 	url = https://github.com/jedisct1/libsodium.git
 	shallow = true
+[submodule "third_party/re2"]
+	path = third_party/re2
+	url = https://github.com/google/re2.git
+	shallow = true
+[submodule "third_party/fuzztest"]
+	path = third_party/fuzztest
+	url = https://github.com/google/fuzztest.git
+	shallow = true

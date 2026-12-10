@@ -39,6 +39,7 @@ LICENSES = frozenset(
         "Unlicense",
         "LicenseRef-TOST-1.0",
         "LicenseRef-Ptex",
+        "LicenseRef-FuzzTest",
         "libtiff",
     }
 )
