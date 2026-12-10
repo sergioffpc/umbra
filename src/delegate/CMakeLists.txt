@@ -60,6 +60,8 @@ umbra_add_module(
   session.cc
   subdivided_mesh.cc
   subdivision.cc
+  subdivision_tessellation.cc
+  subdivision_topology.cc
   sync_counter.cc
   sync_lines.cc
   unsupported_prim.cc
