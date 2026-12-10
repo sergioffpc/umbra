@@ -91,10 +91,10 @@ device::Primvar ChangeSetBuilder::PrimvarOf(const host::Primvar& primvar) {
       .integers = {},
       .indices = primvar.indices,
   };
-  if (const auto* floats =
+  if (const auto* const floats =
           std::get_if<host::HostBuffer<float>>(&primvar.values)) {
     view.floats = *floats;
-  } else if (const auto* integers =
+  } else if (const auto* const integers =
                  std::get_if<host::HostBuffer<std::int32_t>>(&primvar.values)) {
     view.integers = *integers;
   }

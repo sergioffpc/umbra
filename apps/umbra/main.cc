@@ -96,9 +96,9 @@ using ::umbra::core::LogLevel;
 using ::umbra::diagnostics::LogSettings;
 
 // The value of an environment variable, or empty when it is unset.
-std::string_view Environment(const char* name) {
+std::string_view Environment(const char* const name) {
   // NOLINTNEXTLINE(concurrency-mt-unsafe): read at startup, before threads.
-  const char* value = std::getenv(name);
+  const char* const value = std::getenv(name);
   return value == nullptr ? std::string_view() : std::string_view(value);
 }
 
@@ -228,7 +228,7 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** const argv) {
   // The main thread's floating point and crash stack, before it computes
   // anything.
   umbra::core::ConfigureThread();

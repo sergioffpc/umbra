@@ -307,7 +307,7 @@ device::Light CopyOf(const device::Light& light, Storage& storage) {
   copy.path = storage.Keep(light.path);
   copy.instances = CopyInstances(light.instances, storage);
   copy.tilt_factors = storage.Keep(light.tilt_factors);
-  if (auto* dome = std::get_if<device::Light::Dome>(&copy.shape)) {
+  if (auto* const dome = std::get_if<device::Light::Dome>(&copy.shape)) {
     dome->portals = storage.Keep(dome->portals);
   }
   if (copy.ies_profile.has_value()) {

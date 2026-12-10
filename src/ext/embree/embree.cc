@@ -47,7 +47,7 @@ core::HandleOwner<RTCDevice, rtcReleaseDevice>& OwnedDevice() {
 }
 
 // The device's error function: every error Embree reports.
-void LogError(void* /*user*/, RTCError code, const char* message) {
+void LogError(void* /*user*/, RTCError code, const char* const message) {
   if (code == RTC_ERROR_NONE) {
     return;
   }
@@ -64,7 +64,8 @@ std::expected<void, Error> Initialize() {
   if (device.get() != nullptr) {
     return {};
   }
-  RTCDevice created = rtcNewDevice(nullptr);
+  // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
+  const RTCDevice created = rtcNewDevice(nullptr);
   if (created == nullptr) {
     return std::unexpected(
         Error(ErrorCode::kUnavailable,
@@ -105,7 +106,8 @@ std::expected<void, Error> CheckBuild(RTCDevice device, std::string_view what) {
 }
 
 std::string_view NativeIsa() {
-  RTCDevice device = OwnedDevice().get();
+  // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
+  const RTCDevice device = OwnedDevice().get();
   if (device == nullptr) {
     return "none";
   }

@@ -148,7 +148,7 @@ void FreePacket(AVPacket* packet) { av_packet_free(&packet); }
 
 // Closes the file of an output, if it is open, and frees the output with
 // its streams.
-void FreeFormat(AVFormatContext* format) {
+void FreeFormat(AVFormatContext* const format) {
   avio_closep(&format->pb);
   avformat_free_context(format);
 }
@@ -279,7 +279,7 @@ std::expected<void, Error> CheckMetadata(const MovieSpec& spec) {
 int AddMasteringDisplay(AVCodecParameters& parameters,
                         const MasteringDisplay& display) {
   std::size_t size = 0;
-  AVMasteringDisplayMetadata* metadata =
+  AVMasteringDisplayMetadata* const metadata =
       av_mastering_display_metadata_alloc_size(&size);
   if (metadata == nullptr) {
     return AVERROR(ENOMEM);
@@ -319,7 +319,8 @@ int AddMasteringDisplay(AVCodecParameters& parameters,
 int AddContentLightLevel(AVCodecParameters& parameters,
                          const ContentLightLevel& light) {
   std::size_t size = 0;
-  AVContentLightMetadata* metadata = av_content_light_metadata_alloc(&size);
+  AVContentLightMetadata* const metadata =
+      av_content_light_metadata_alloc(&size);
   if (metadata == nullptr) {
     return AVERROR(ENOMEM);
   }
@@ -439,7 +440,7 @@ std::expected<void, Error> Movie::Encoder::CreateOutput() {
 std::expected<void, Error> Movie::Encoder::OpenCodec(const AVCodec& av1,
                                                      const MovieSpec& spec) {
   codec.reset(avcodec_alloc_context3(&av1));
-  AVCodecContext* context = codec.get();
+  AVCodecContext* const context = codec.get();
   if (context == nullptr) {
     return std::unexpected(
         FfmpegError(file, "cannot create the encoder", AVERROR(ENOMEM)));
@@ -491,7 +492,7 @@ std::expected<void, Error> Movie::Encoder::DescribeStream(
 }
 
 std::expected<void, Error> Movie::Encoder::WriteHeader() {
-  AVFormatContext* output = format.get();
+  AVFormatContext* const output = format.get();
   int result = avio_open(&output->pb, temporary.c_str(), AVIO_FLAG_WRITE);
   if (result < 0) {
     return std::unexpected(FfmpegError(file, "cannot open it", result));
@@ -529,7 +530,7 @@ std::expected<void, Error> Movie::Encoder::Encode(
 }
 
 std::expected<void, Error> Movie::Encoder::WritePackets() const {
-  AVPacket* received = packet.get();
+  AVPacket* const received = packet.get();
   while (true) {
     int result = avcodec_receive_packet(codec.get(), received);
     if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) {
@@ -549,7 +550,7 @@ std::expected<void, Error> Movie::Encoder::WritePackets() const {
 }
 
 std::expected<MovieWritten, Error> Movie::Encoder::Close() {
-  AVFormatContext* output = format.get();
+  AVFormatContext* const output = format.get();
   int result = av_write_trailer(output);
   if (result < 0) {
     return std::unexpected(

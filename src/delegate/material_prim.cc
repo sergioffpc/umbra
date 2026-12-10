@@ -83,7 +83,8 @@ void MaterialPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
   }
   changed_ = Changed::kYes;
   counter_->Add(1);
-  if (const host::MaterialNetwork* synced = network(); synced != nullptr) {
+  if (const host::MaterialNetwork* const synced = network();
+      synced != nullptr) {
     const std::size_t nodes = synced->nodes.size();
     UMBRA_LOG_TRACE(kUsd, "synced {} ({} node{})", GetId().GetString(), nodes,
                     nodes == 1 ? "" : "s");

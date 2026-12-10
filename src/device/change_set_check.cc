@@ -443,7 +443,7 @@ template <typename Id, typename Record>
 void LogRemoved(std::string_view kind, std::span<const Id> removed,
                 const IdTable<Record, Id>& held) {
   for (const Id removed_id : removed) {
-    const Record* record = held.Find(removed_id);
+    const Record* const record = held.Find(removed_id);
     UMBRA_LOG_DEBUG(kDevice, "change set check: removed {} {} ({})", kind,
                     std::to_underlying(removed_id),
                     record == nullptr ? std::string_view() : NameOf(*record));

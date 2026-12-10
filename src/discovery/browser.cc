@@ -71,7 +71,7 @@ bool IsGoodbye(const Message& message, std::string_view instance) {
     if (record.ttl != 0) {
       return false;
     }
-    if (const auto* ptr = std::get_if<PtrData>(&record.data)) {
+    if (const auto* const ptr = std::get_if<PtrData>(&record.data)) {
       return EqualsIgnoringCase(ptr->target, instance);
     }
     return EqualsIgnoringCase(record.name, instance);
@@ -93,7 +93,7 @@ InstanceRecords RecordsOf(const Message& message, std::string_view instance) {
     if (!EqualsIgnoringCase(record.name, instance)) {
       continue;
     }
-    if (const auto* srv = std::get_if<SrvData>(&record.data)) {
+    if (const auto* const srv = std::get_if<SrvData>(&record.data)) {
       found.srv = *srv;
       found.srv_ttl = record.ttl;
     }

@@ -628,8 +628,11 @@ clang-query, the hooks and CI.
   macros of the safety header, **immediately preceded by a `// SAFETY:` comment** that
   explains why the access is sound. The hooks and CI verify the comment.
 - No raw `new`/`delete`/`malloc`/`free`, no C arrays. Follow the rule of
-  five, make locals `const` by default, initialize everything, and mark
-  single-argument constructors `explicit`. Use-after-move is detected.
+  five, make locals `const` by default, a pointer that is never made to
+  point elsewhere included (`T* const`), initialize everything, and mark
+  single-argument constructors `explicit`. Use-after-move is detected. An
+  opaque handle of a C library, a typedef of a pointer that is never
+  reseated, is `const` too, with a `NOLINT(misc-misplaced-const)` saying so.
 
 #### Lifetimes
 

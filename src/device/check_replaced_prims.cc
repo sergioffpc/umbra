@@ -76,10 +76,10 @@ Checked CheckNode(const MaterialNode& node, std::size_t nodes,
 
 // The texture of a light's shape, if any: only a rect and a dome have one.
 std::optional<TextureId> TextureOf(const Light::Shape& shape) {
-  if (const auto* rect = std::get_if<Light::Rect>(&shape)) {
+  if (const auto* const rect = std::get_if<Light::Rect>(&shape)) {
     return rect->texture;
   }
-  if (const auto* dome = std::get_if<Light::Dome>(&shape)) {
+  if (const auto* const dome = std::get_if<Light::Dome>(&shape)) {
     return dome->texture;
   }
   return std::nullopt;

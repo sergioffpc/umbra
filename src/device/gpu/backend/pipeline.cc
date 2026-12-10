@@ -110,7 +110,8 @@ Result<ext::optix::Module> CreateModule(OptixDeviceContext context) {
 // `intersection` leaves the intersection to OptiX: the triangles' hit
 // group. No hit group has an any-hit program; every candidate hit is
 // accepted.
-OptixProgramGroupDesc HitGroup(OptixModule module, const char* closest_hit,
+OptixProgramGroupDesc HitGroup(OptixModule module,
+                               const char* const closest_hit,
                                const char* UMBRA_NULLABLE intersection) {
   return {
       .kind = OPTIX_PROGRAM_GROUP_KIND_HITGROUP,

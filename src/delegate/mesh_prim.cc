@@ -85,7 +85,7 @@ namespace {
 // Gives `bits` kDirtyEmission when `locators` hold a mesh's light data
 // source, which MeshLightAPI authors.
 void EmissionBitsOf(const pxr::HdDataSourceLocatorSet& locators,
-                    pxr::HdDirtyBits* bits) {
+                    pxr::HdDirtyBits* const bits) {
   if (locators.Intersects(pxr::HdLightSchema::GetDefaultLocator())) {
     *bits |= kDirtyEmission;
   }
@@ -94,7 +94,7 @@ void EmissionBitsOf(const pxr::HdDataSourceLocatorSet& locators,
 // Gives `locators` a mesh's light data source when `bits` hold
 // kDirtyEmission.
 void EmissionLocatorsOf(pxr::HdDirtyBits bits,
-                        pxr::HdDataSourceLocatorSet* locators) {
+                        pxr::HdDataSourceLocatorSet* const locators) {
   if ((bits & kDirtyEmission) != 0U) {
     locators->append(pxr::HdLightSchema::GetDefaultLocator());
   }

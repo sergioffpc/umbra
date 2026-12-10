@@ -181,10 +181,10 @@ std::expected<std::optional<IesTilt>, std::string> ReadTilt(
   if (!line.has_value()) {
     return Failure(std::move(line.error()));
   }
-  if (auto* included = std::get_if<IesTilt>(&*line)) {
+  if (auto* const included = std::get_if<IesTilt>(&*line)) {
     return std::move(*included);
   }
-  if (const auto* file = std::get_if<IesTiltFile>(&*line)) {
+  if (const auto* const file = std::get_if<IesTiltFile>(&*line)) {
     return ReadTiltFile(file->name, resolved);
   }
   return std::nullopt;

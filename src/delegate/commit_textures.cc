@@ -39,7 +39,7 @@ void Textures::Read(const std::vector<host::Texture>& textures) {
 
 void Textures::Unread(const std::vector<host::Texture>& textures) {
   for (const host::Texture& texture : textures) {
-    HeldTexture* held = held_->Find(texture);
+    HeldTexture* const held = held_->Find(texture);
     if (held == nullptr || --held->readers > 0) {
       continue;
     }

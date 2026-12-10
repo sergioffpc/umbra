@@ -158,7 +158,7 @@ void CheckOptix(GpuInventory& inventory) {
 // Fills `inventory` with every GPU, up to kMaxGpus, usable or not, with
 // the driver's and OptiX's versions. Fails only when the runtime cannot
 // count the GPUs.
-ModuleStatus DescribeDevices(GpuInventory* inventory) {
+ModuleStatus DescribeDevices(GpuInventory* const inventory) {
   *inventory = {};
   const auto counted = ext::cuda::DeviceCount("no device");
   if (!counted.has_value()) {
@@ -187,7 +187,7 @@ ModuleStatus DescribeDevices(GpuInventory* inventory) {
 // A device on the GPU of `ordinal`, owned by the caller until
 // DestroyDevice; null, with the reason in `status`, when it cannot be made.
 ModuleDevice* UMBRA_NULLABLE CreateDevice(std::int32_t ordinal,
-                                          ModuleStatus* status) {
+                                          ModuleStatus* const status) {
   auto made = ModuleDevice::Create(ordinal);
   if (!made.has_value()) {
     *status = FailedStatus(made.error());
@@ -198,7 +198,7 @@ ModuleDevice* UMBRA_NULLABLE CreateDevice(std::int32_t ordinal,
 }
 
 // Destroys a device CreateDevice made.
-void DestroyDevice(ModuleDevice* destroyed) {
+void DestroyDevice(ModuleDevice* const destroyed) {
   const std::unique_ptr<ModuleDevice> owned(destroyed);
 }
 
@@ -213,7 +213,8 @@ ModuleStatus FailedStatusOf(std::string_view message) {
 
 // Commits `changes` to `gpu`; see ModuleDevice::Commit. Only a commit tells
 // out of memory apart: the device then sits out the rest of the run.
-ModuleStatus Commit(ModuleDevice* gpu, const device::ChangeSet* changes) {
+ModuleStatus Commit(ModuleDevice* const gpu,
+                    const device::ChangeSet* const changes) {
   if (auto committed = gpu->Commit(*changes); !committed.has_value()) {
     return FailedStatusOf(committed.error());
   }
@@ -226,24 +227,25 @@ ModuleStatus StatusOf(const Result<void>& result) {
 }
 
 // See ModuleDevice::PrepareRender.
-ModuleStatus PrepareRender(ModuleDevice* gpu,
-                           const device::FrameParameters* frame) {
+ModuleStatus PrepareRender(ModuleDevice* const gpu,
+                           const device::FrameParameters* const frame) {
   return StatusOf(gpu->PrepareRender(*frame));
 }
 
 // See ModuleDevice::RenderPasses.
-ModuleStatus RenderPasses(ModuleDevice* gpu, device::PassBatch batch,
+ModuleStatus RenderPasses(ModuleDevice* const gpu, device::PassBatch batch,
                           std::uint64_t rendered) {
   return StatusOf(gpu->RenderPasses(batch, rendered));
 }
 
 // See ModuleDevice::CopyFilm.
-ModuleStatus CopyFilm(ModuleDevice* gpu, std::span<float> film) {
+ModuleStatus CopyFilm(ModuleDevice* const gpu, std::span<float> film) {
   return StatusOf(gpu->CopyFilm(film));
 }
 
 // See ModuleDevice::last_commit.
-void LastCommit(const ModuleDevice* gpu, device::CommitFigures* figures) {
+void LastCommit(const ModuleDevice* const gpu,
+                device::CommitFigures* const figures) {
   *figures = gpu->last_commit();
 }
 

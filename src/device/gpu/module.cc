@@ -69,7 +69,7 @@ using ::umbra::core::ErrorCode;
 // The last dlopen or dlsym error, or "unknown error" when there is none.
 std::string DlError() {
   // NOLINTNEXTLINE(concurrency-mt-unsafe): glibc keeps it per thread.
-  const char* error = dlerror();
+  const char* const error = dlerror();
   return error == nullptr ? std::string("unknown error") : std::string(error);
 }
 
@@ -257,13 +257,13 @@ std::expected<Module, Error> Module::Load(const std::filesystem::path& path) {
   }
   // Every symbol resolved now, so a module that cannot link fails here; its
   // symbols stay out of the global namespace.
-  void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+  void* const handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (handle == nullptr) {
     return std::unexpected(
         Error(ErrorCode::kUnavailable,
               std::format("cannot load {}: {}", path.string(), DlError())));
   }
-  void* symbol = dlsym(handle, kModuleEntryPoint);
+  void* const symbol = dlsym(handle, kModuleEntryPoint);
   if (symbol == nullptr) {
     dlclose(handle);
     return std::unexpected(
@@ -273,7 +273,7 @@ std::expected<Module, Error> Module::Load(const std::filesystem::path& path) {
   }
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): dlsym API.
   const auto entry_point = reinterpret_cast<ModuleEntryPoint>(symbol);
-  const ModuleApi* api = entry_point();
+  const ModuleApi* const api = entry_point();
   // Read before dlclose, which unmaps the table.
   const std::uint32_t abi_version = api == nullptr ? 0 : api->abi_version;
   if (abi_version != kModuleAbiVersion) {
@@ -338,7 +338,8 @@ std::expected<std::unique_ptr<device::Device>, Error> Module::CreateDevice(
   ModuleStatus status;
   // A failed status and a null device both mean no device; either is
   // reported.
-  ModuleDevice* UMBRA_NULLABLE held = api_->create_device(ordinal, &status);
+  ModuleDevice* UMBRA_NULLABLE const held =
+      api_->create_device(ordinal, &status);
   if (auto created = ResultOf(status); !created.has_value()) {
     return std::unexpected(created.error());
   }
