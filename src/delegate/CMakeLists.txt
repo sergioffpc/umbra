@@ -58,6 +58,7 @@ umbra_add_module(
   own_materials.cc
   primvar.cc
   render_pass.cc
+  render_plan.cc
   render_settings_prim.cc
   render_task.cc
   scene_index.cc
