@@ -171,6 +171,32 @@ def reached(pairs: Iterable[tuple[str, str]], root: str) -> set[str]:
     return seen
 
 
+def dependents(
+    pairs: Iterable[tuple[str, str]], roots: Iterable[str]
+) -> set[str]:
+    """Returns the targets that depend on any of the roots, with them.
+
+    Args:
+        pairs: The edges, from a target to a target it depends on.
+        roots: The targets whose dependents to follow.
+
+    Returns:
+        The roots and every target that depends on one, directly or through
+        others.
+    """
+    predecessors: dict[str, list[str]] = {}
+    for source, target in pairs:
+        predecessors.setdefault(target, []).append(source)
+    found = set(roots)
+    pending = list(found)
+    while pending:
+        for source in predecessors.get(pending.pop(), ()):
+            if source not in found:
+                found.add(source)
+                pending.append(source)
+    return found
+
+
 def crossing(targets: Iterable[str], apart: Iterable[str]) -> list[str]:
     """Returns the targets a module reaches but must stay apart from.
 

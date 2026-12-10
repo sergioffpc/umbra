@@ -8,8 +8,8 @@ flag selects, such as ``check --all`` or ``bench --compare``. The table,
 COMMANDS, holds each command's flavors with their options, help and an
 example; the command line, its help and the shell completion are written from
 it (forge.cli, forge.completion). The options select the steps too: ``check
---preset asan --label gpu`` runs the labelled tests under compute-sanitizer
-(see check).
+--preset asan --label gpu`` runs the labelled tests under compute-sanitizer,
+and ``check --since BASE`` only the tests a change needs (see check).
 
 A flavor's command line is a list of steps, run in order until the first
 that fails. A step is a program run as a subprocess from the repository root
@@ -134,11 +134,14 @@ class Options:
         label: A regular expression. When given, check runs only the tests
             with a matching CTest label, from the build tree; otherwise the
             test preset runs, which leaves out the tests of CTEST_LABELS.
+        test_filter: A regular expression. When given, check runs only the
+            tests whose CTest name matches.
         verbose: Whether the tools print as much as they can: the
             configure's messages down to TRACE, every command the build
             runs, and the full output of every test.
         since: The commit lint compares HEAD with, linting only what changed
-            since; None to lint every file.
+            since; None to lint every file. For check, the commit since which
+            the changes select the tests to run; None for every test.
         only: The one check of lint that runs, descriptions or modules; None
             for every check.
         check: Whether format only checks, failing when it would change a
@@ -231,6 +234,7 @@ class Options:
 
     preset: Preset = Preset.DEBUG
     label: str | None = None
+    test_filter: str | None = None
     verbose: bool = False
     since: str | None = None
     only: str | None = None
@@ -444,26 +448,35 @@ GPU_SANITIZER_RUNS = {
 MATCHES_NO_LABEL = "a^"
 
 
-def ctest_args(options: Options) -> list[str]:
+def ctest_args(
+    options: Options, tests: pathlib.Path | None = None
+) -> list[str]:
     """Returns the ctest command line that runs the tests of a preset.
 
     The test preset gives the timeout and the output on failure; with a
-    label, the labelled tests run instead of the preset's selection.
+    label, the labelled tests run instead of the preset's selection; with a
+    filter, only the tests whose name matches; with a file of tests, only
+    those it names.
 
     Args:
-        options: The preset, the label that selects the tests, and the
-            verbosity.
+        options: The preset, the label and the filter that select the tests,
+            and the verbosity.
+        tests: The file of the names of the tests to run, one per line.
     """
     labels = (
         []
         if options.label is None
         else ["-L", options.label, "-LE", MATCHES_NO_LABEL]
     )
+    names = [] if options.test_filter is None else ["-R", options.test_filter]
+    listed = [] if tests is None else ["--tests-from-file", str(tests)]
     return [
         "ctest",
         "--preset",
         options.preset,
         *labels,
+        *names,
+        *listed,
         *options.test_flags(),
     ]
 
@@ -491,6 +504,53 @@ def build(options: Options) -> list[Step]:
     ]
 
 
+def target_graph(preset: Preset) -> pathlib.Path:
+    """Returns the Graphviz file of the target graph that the configure of
+    a narrowed check writes."""
+    return BUILD_DIR / preset / "graph" / "umbra.dot"
+
+
+def selected_tests(preset: Preset) -> pathlib.Path:
+    """Returns the file of the names of the tests that a narrowed check
+    runs, one per line, which forge.test_selection writes."""
+    return BUILD_DIR / preset / "selected-tests.txt"
+
+
+def narrowed_build(options: Options) -> list[Step]:
+    """Returns the steps that configure a preset, writing its target graph,
+    and build only the test executables that a narrowed check runs
+    (forge.test_selection), listing the tests to run."""
+    flags = {
+        "--preset": options.preset,
+        "--label": options.label,
+        "--filter": options.test_filter,
+        "--since": options.since,
+    }
+    return [
+        Program(
+            [
+                "cmake",
+                "--preset",
+                options.preset,
+                f"--graphviz={relative(target_graph(options.preset))}",
+                *options.configure_flags(),
+            ]
+        ),
+        Call(
+            "forge.test_selection",
+            [
+                *(
+                    part
+                    for flag, value in flags.items()
+                    if value is not None
+                    for part in (flag, value)
+                ),
+                *(["--verbose"] if options.verbose else []),
+            ],
+        ),
+    ]
+
+
 def check(options: Options = Options()) -> list[Step]:
     """Returns the steps that build a preset and run its tests.
 
@@ -498,14 +558,21 @@ def check(options: Options = Options()) -> list[Step]:
     that ctest matches against each test's labels: a label, with a sanitizer
     preset of GPU_SANITIZER_RUNS, runs the labelled tests under each of its
     compute-sanitizer runs; otherwise ctest runs the labelled tests, or the
-    test preset.
+    test preset. A filter or a commit to compare with narrows the run: only
+    the test executables it needs are built, and only the tests that
+    forge.test_selection lists run.
     """
-    tests = ctest_args(options)
+    if options.test_filter is None and options.since is None:
+        steps = build(options)
+        tests = ctest_args(options)
+    else:
+        steps = narrowed_build(options)
+        tests = ctest_args(options, selected_tests(options.preset))
     gpu_runs = GPU_SANITIZER_RUNS.get(options.preset, ())
     if options.label is None or not gpu_runs:
-        return [*build(options), Program(tests)]
+        return [*steps, Program(tests)]
     return [
-        *build(options),
+        *steps,
         *(
             Program([*GPU_SANITIZER, *run.tool, *tests], run.env)
             for run in gpu_runs
@@ -1334,9 +1401,10 @@ CHECK = Command(
     (
         Flavor(
             "Build a preset and run its tests; with --label, only the"
-            " tests with a matching CTest label.",
+            " tests with a matching CTest label; with --filter or --since,"
+            " only the tests a change needs.",
             check,
-            "--preset asan --label gpu",
+            "--since develop --filter PixelFilter",
             args=(
                 preset_arg(
                     CHECK_PRESETS,
@@ -1353,12 +1421,36 @@ CHECK = Command(
                     metavar="REGEX",
                     completions=CTEST_LABELS,
                 ),
+                value(
+                    "--filter",
+                    "test_filter",
+                    "run only the tests whose CTest name matches REGEX, e.g."
+                    " PixelFilter",
+                    "REGEX",
+                ),
+                value(
+                    "--since",
+                    "since",
+                    "run only the tests that the files changed since the"
+                    " commit BASE can affect",
+                    "BASE",
+                ),
                 VERBOSE,
             ),
             details=(
                 "With --preset asan or tsan, --label runs the labelled tests"
                 " under compute-sanitizer: memcheck and initcheck for asan,"
                 " racecheck and synccheck for tsan."
+                " --filter and --since narrow the run, each further, and build"
+                " only the test executables it runs. --since BASE counts the"
+                " working tree's changes, committed or not, and selects the"
+                " test executables that link or are built after a target"
+                " compiling a changed file or one that includes it; every one"
+                " when the change reaches them all (the build configuration,"
+                " the image, a file no graph places), none when it reaches no"
+                " test. A filter that matches no test fails. A narrowed run is"
+                " the fast loop while writing, never the gate: the git hooks"
+                " and CI run every test."
             ),
         ),
         Flavor(

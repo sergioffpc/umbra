@@ -382,6 +382,8 @@ GPU host, the NVIDIA driver's OpenGL hangs creating tev's window.
 python3 -m forge build                # debug build
 python3 -m forge check                # build and run the tests
 python3 -m forge check --label gpu    # the tests that need a GPU
+python3 -m forge check --filter PixelFilter   # the tests whose name matches
+python3 -m forge check --since develop        # the tests a change needs
 python3 -m forge build --preset release
 python3 -m forge check --preset asan  # the tests under ASan + UBSan
 python3 -m forge fuzz                 # fuzz the network parsers, 60 s each
@@ -398,6 +400,19 @@ the ASan preset, `bench --compare` compares two runs instead of running the
 benchmarks, `clean --all` removes the build trees instead of cleaning them.
 Two flavors, or a flavor with an option it does not take, such as
 `check --all --preset asan`, are a usage error, which exits 2.
+
+`check --filter REGEX` and `check --since BASE` narrow a run, with any
+preset and label and with each other, and build only the test executables
+they run. `--filter` runs the tests whose CTest name matches, and fails when
+none does. `--since` runs the tests that the files changed since the commit
+`BASE`, in the working tree, can affect: through the includes, the targets
+that compile a changed file, and the targets that link them or are built
+after them (`forge/test_selection.py`). A change to the build configuration,
+the image or a file the graphs cannot place, such as a scene a test reads,
+runs every test; one that reaches no test runs none, and says so. A narrowed
+run is the fast loop while writing, never the gate: the git hooks and CI run
+every test.
+
 `python3 -m forge help` (or `--help`, or no command at all) lists the
 commands, each with its flavors, those only CI runs marked `(CI)`, and
 `python3 -m forge help <command>` (or `<command> --help`) says what each

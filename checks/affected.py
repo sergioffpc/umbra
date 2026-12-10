@@ -5,13 +5,19 @@
 A translation unit of the compilation database is affected when it changed,
 or when it includes a changed file directly or through other project headers.
 Project includes are quoted, either relative to the including file or as
-"umbra/<module>/<header>.h" from include/. A change to a .clang-tidy file
-affects every translation unit below its directory.
+"umbra/<module>/<header>.h" from include/; a test also includes the headers
+of the test-support libraries under tests/ by name. A change to a .clang-tidy
+file affects every translation unit below its directory.
 
 Only tracked sources of the repository count: generated sources in the build
 tree are not analysed. Only umbra's own code is linted: the translation units
 of apps/umbra/ and src/, and through them the headers of include/; the tests
 and benchmarks are left out, as is apps/penumbra/, which is Python.
+
+The same graph selects the tests that a change needs (forge.test_selection):
+there every tracked translation unit counts, the tests' among them, and each
+leads to the CMake targets that compile it, which the compilation database
+names in the path of each object file.
 
 Usage: python3 -m checks.affected [-p BUILD_DIR] [PATH...]
 """
@@ -30,8 +36,12 @@ from checks import sources
 DEFAULT_BUILD_DIR = git.REPO_ROOT / "build" / "debug"
 # The directories whose translation units are linted.
 LINTED_DIRS = ("apps/umbra/", "src/")
+# The directory of a target's object files in the build tree:
+# CMakeFiles/<target>.dir/.
+OBJECT_DIR = re.compile(r"(?:^|/)CMakeFiles/(?P<target>[^/]+)\.dir/")
 QUOTED_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 PUBLIC_INCLUDE_DIR = "include"
+TESTS_DIR = "tests/"
 TIDY_CONFIG = ".clang-tidy"
 
 
@@ -66,12 +76,48 @@ def database_sources(build_dir: pathlib.Path) -> list[str]:
     return found
 
 
-def includes(path: str, tracked: set[str]) -> set[str]:
+def database_targets(build_dir: pathlib.Path) -> dict[str, set[str]]:
+    """Returns the targets that compile each tracked source.
+
+    Args:
+        build_dir: The build tree holding compile_commands.json.
+
+    Returns:
+        For each tracked file of the repository that the compilation database
+        compiles, relative to its root, device code and the tests included,
+        the CMake targets whose object files it compiles to. A source that
+        several targets compile is in each of them.
+    """
+    database = json.loads(
+        (build_dir / "compile_commands.json").read_text(encoding="utf-8")
+    )
+    tracked = set(sources.tracked())
+    found: dict[str, set[str]] = {}
+    for entry in database:
+        path = pathlib.Path(entry["directory"], entry["file"]).resolve()
+        match = OBJECT_DIR.search(entry.get("output", ""))
+        if match is None or not path.is_relative_to(git.REPO_ROOT):
+            continue
+        relative = path.relative_to(git.REPO_ROOT).as_posix()
+        if relative in tracked:
+            found.setdefault(relative, set()).add(match["target"])
+    return found
+
+
+def includes(
+    path: str, tracked: set[str], test_headers: dict[str, list[str]]
+) -> set[str]:
     """Returns the tracked files a C++ file includes with quotes.
+
+    A name is looked up relative to the including file, then in include/.
+    A test sees the headers of the test-support libraries it links by name,
+    from their directories under tests/: a name that neither lookup finds,
+    in a file under tests/, stands for each header of tests/ so named.
 
     Args:
         path: The including file, relative to the repository root.
         tracked: The tracked files.
+        test_headers: The tracked files under tests/, by file name.
 
     Returns:
         The included project files, relative to the repository root.
@@ -86,7 +132,54 @@ def includes(path: str, tracked: set[str]) -> set[str]:
             if candidate in tracked:
                 found.add(candidate)
                 break
+        else:
+            if path.startswith(TESTS_DIR):
+                found.update(test_headers.get(name, ()))
     return found
+
+
+def included_by(tracked: set[str]) -> dict[str, set[str]]:
+    """Returns the C++ files that include each tracked file directly.
+
+    Args:
+        tracked: The tracked files.
+
+    Returns:
+        For each included file, the files that include it with quotes.
+    """
+    test_headers: dict[str, list[str]] = {}
+    for path in tracked:
+        if path.startswith(TESTS_DIR):
+            test_headers.setdefault(posixpath.basename(path), []).append(path)
+    found: dict[str, set[str]] = {}
+    for path in filter(sources.is_cpp, tracked):
+        for header in includes(path, tracked, test_headers):
+            found.setdefault(header, set()).add(path)
+    return found
+
+
+def including(
+    changed: Iterable[str], includers: dict[str, set[str]]
+) -> set[str]:
+    """Returns the changed files and every C++ file that includes one.
+
+    Args:
+        changed: The changed files, relative to the repository root.
+        includers: The files that include each file directly
+            (included_by).
+
+    Returns:
+        The changed files and the C++ files that include them, directly or
+        through other headers.
+    """
+    affected = set(changed)
+    pending = list(affected)
+    while pending:
+        for includer in includers.get(pending.pop(), ()):
+            if includer not in affected:
+                affected.add(includer)
+                pending.append(includer)
+    return affected
 
 
 def affected_files(changed: Iterable[str], tracked: set[str]) -> set[str]:
@@ -100,18 +193,7 @@ def affected_files(changed: Iterable[str], tracked: set[str]) -> set[str]:
         The changed files and the C++ files that include them, directly or
         through other headers.
     """
-    included_by: dict[str, set[str]] = {}
-    for path in filter(sources.is_cpp, tracked):
-        for header in includes(path, tracked):
-            included_by.setdefault(header, set()).add(path)
-    affected = set(changed)
-    pending = list(affected)
-    while pending:
-        for includer in included_by.get(pending.pop(), ()):
-            if includer not in affected:
-                affected.add(includer)
-                pending.append(includer)
-    return affected
+    return including(changed, included_by(tracked))
 
 
 def translation_units(
