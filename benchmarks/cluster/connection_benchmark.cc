@@ -21,8 +21,8 @@
 // also crosses the kernel's socket buffers. On the loopback ("loopback" in the
 // cases' names and labels) no packet leaves the machine, so its numbers are
 // those of the kernel's TCP path alone, an upper bound of a real link's
-// throughput and a lower bound of its round trip; CONTRIBUTING.md tells how
-// to measure two machines.
+// throughput and a lower bound of its round trip; benchmarks/README.md
+// tells how to measure two machines.
 //
 // Each throughput iteration sends a batch of messages of at least
 // kBatchBytes, or one message when one is larger, and ends once the peer has

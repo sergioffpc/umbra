@@ -1852,11 +1852,13 @@ between runs, and the lint job clang-tidy's results
 reanalyzes little more than that file. Every test and every CI job has a
 time limit, so that a hang ends it. The coverage, the benchmarks of
 `benchmarks/` and the weekly scan for known vulnerabilities inform, and
-gate nothing. The commands, the jobs, their caches and their limits are in
-CONTRIBUTING.md: [Daily commands](../CONTRIBUTING.md#daily-commands),
-[Testing policy](../CONTRIBUTING.md#testing-policy),
-[Benchmarks](../CONTRIBUTING.md#benchmarks) and
-[Third-party dependencies](../CONTRIBUTING.md#third-party-dependencies).
+gate nothing. The commands and the tests' limits are in CONTRIBUTING.md
+([Daily commands](../CONTRIBUTING.md#daily-commands),
+[Testing policy](../CONTRIBUTING.md#testing-policy)), the jobs, their caches
+and the dependencies in maintaining.md
+([Continuous integration](maintaining.md#continuous-integration),
+[Third-party dependencies](maintaining.md#third-party-dependencies)), and
+the benchmarks in [benchmarks/README.md](../benchmarks/README.md).
 
 ### Code that teaches
 
