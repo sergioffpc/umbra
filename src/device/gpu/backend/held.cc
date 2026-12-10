@@ -13,7 +13,6 @@
 
 #include "held.h"
 
-#include <Imath/ImathMatrix.h>
 #include <driver_types.h>
 
 #include <array>
@@ -51,10 +50,9 @@ Result<HeldPrimvar> UploadPrimvar(const device::Primvar& primvar,
       .transform([&] { return std::move(held); });
 }
 
-std::array<float, 12> RowsOf(const Imath::M44d& matrix) {
+std::array<float, 12> RowsOf(const std::array<float, 16>& numbers) {
   // Its first three columns, transposed: row `row` of the result is column
   // `row` of the matrix, whose fourth entry is the translation's component.
-  const std::array<float, 16> numbers = math::imath::RowMajor<float>(matrix);
   std::array<float, 12> rows{};
   for (std::size_t row = 0; row < 3; ++row) {
     for (std::size_t column = 0; column < 4; ++column) {
@@ -77,7 +75,7 @@ Result<HeldPlacements> UploadPlacements(
     });
     for (const math::Transformd<Space, math::World>& transform :
          instance.to_world) {
-      keys.push_back(RowsOf(transform.ToImath()));
+      keys.push_back(RowsOf(transform));
     }
   }
   HeldPlacements held{

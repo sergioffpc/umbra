@@ -42,14 +42,20 @@ __constant__ umbra::device::gpu::backend::LaunchParams params;
 namespace umbra::device::gpu::backend {
 namespace {
 
-// `vector` as CUDA's float3, which OptiX's intrinsics take.
-__device__ float3 Float3Of(const Imath::V3f& vector) {
-  return make_float3(vector.x, vector.y, vector.z);
+// The components of `value`, a point, a vector or a direction, as CUDA's
+// float3, which OptiX's intrinsics take: where a value leaves its type for
+// OptiX.
+template <typename Value>
+__device__ float3 Float3Of(const Value& value) {
+  return make_float3(value.x(), value.y(), value.z());
 }
 
-// `vector`, from OptiX's intrinsics, as Imath's vector.
-__device__ Imath::V3f V3fOf(float3 vector) {
-  return {vector.x, vector.y, vector.z};
+// `numbers`, from OptiX's intrinsics, as the point or the vector Value of
+// the space OptiX gives them in: where a value comes back from OptiX into
+// its type.
+template <typename Value>
+__device__ Value ValueOf(float3 numbers) {
+  return Value(numbers.x, numbers.y, numbers.z);
 }
 
 // The first hit of `ray` in the IAS: its distance, kNoHit when it meets
@@ -68,13 +74,13 @@ __device__ device::FirstHit TraceRay(const device::CameraRay& ray) {
   unsigned int red = 0;
   unsigned int green = 0;
   unsigned int blue = 0;
-  optixTrace(params.top, Float3Of(ray.origin.ToImath()),
-             Float3Of(ray.direction.ToImath()), ray.t_min, ray.t_max, ray.time,
-             OptixVisibilityMask(0xFF), OPTIX_RAY_FLAG_DISABLE_ANYHIT, 0, 1, 0,
-             distance, normal_x, normal_y, normal_z, red, green, blue);
+  optixTrace(params.top, Float3Of(ray.origin), Float3Of(ray.direction),
+             ray.t_min, ray.t_max, ray.time, OptixVisibilityMask(0xFF),
+             OPTIX_RAY_FLAG_DISABLE_ANYHIT, 0, 1, 0, distance, normal_x,
+             normal_y, normal_z, red, green, blue);
   return {
       .distance = __uint_as_float(distance),
-      .normal = math::Normalf<math::World>::FromImath({
+      .normal = math::Normalf<math::World>::Along({
           __uint_as_float(normal_x),
           __uint_as_float(normal_y),
           __uint_as_float(normal_z),
@@ -125,24 +131,29 @@ __device__ Imath::V3f TriangleBaseColor() {
              : fallback;
 }
 
-// Reports the hit at the current distance, whose normal in object space is
-// `normal`, into the payload: in world space, of unit length, facing the
-// ray. optixGetRayTmax is the accepted hit's t, the same in every space and
-// a distance in meters, since camera rays have a unit direction in world
-// space. The normal reaches world space by the inverse transpose of the
+// Reports the hit at the current distance, whose normal is along `normal`
+// in OptiX's object space, the space of the prim of the instance hit (an
+// object's or a light's), into the payload: in world space, of unit length,
+// facing the ray. optixGetRayTmax is the accepted hit's t, the same in every
+// space and a distance in meters, since camera rays have a unit direction in
+// world space. The normal reaches world space by the inverse transpose of the
 // instance's transform at the ray's time
 // (include/umbra/math/transform.h), and is flipped when it points along
 // the ray, so the geometric normal faces the viewer whichever way the
 // triangle winds. `color` is the base color of what it hit.
 __device__ void ReportHit(float3 normal, const Imath::V3f& color) {
-  const Imath::V3f world =
-      V3fOf(optixTransformNormalFromObjectToWorldSpace(normal)).normalized();
-  const Imath::V3f faced =
-      world.dot(V3fOf(optixGetWorldRayDirection())) > 0.0F ? -world : world;
+  const auto world =
+      math::Normalf<math::World>::Along(ValueOf<math::Vectorf<math::World>>(
+          optixTransformNormalFromObjectToWorldSpace(normal)));
+  const auto direction =
+      ValueOf<math::Vectorf<math::World>>(optixGetWorldRayDirection());
+  // Handed over as its components, which the payload carries.
+  const math::Vectorf<math::World> faced =
+      (math::Dot(world, direction) > 0.0F ? -world : world).AsVector();
   optixSetPayload_0(__float_as_uint(optixGetRayTmax()));
-  optixSetPayload_1(__float_as_uint(faced.x));
-  optixSetPayload_2(__float_as_uint(faced.y));
-  optixSetPayload_3(__float_as_uint(faced.z));
+  optixSetPayload_1(__float_as_uint(faced.x()));
+  optixSetPayload_2(__float_as_uint(faced.y()));
+  optixSetPayload_3(__float_as_uint(faced.z()));
   optixSetPayload_4(__float_as_uint(color.x));
   optixSetPayload_5(__float_as_uint(color.y));
   optixSetPayload_6(__float_as_uint(color.z));
@@ -194,14 +205,16 @@ extern "C" __global__ void __miss__placeholder() {}
 extern "C" __global__ void __closesthit__triangle() {
   float3 vertices[3];
   optixGetTriangleVertexData(vertices);
-  const Imath::V3f first(vertices[1].x - vertices[0].x,
-                         vertices[1].y - vertices[0].y,
-                         vertices[1].z - vertices[0].z);
-  const Imath::V3f second(vertices[2].x - vertices[0].x,
-                          vertices[2].y - vertices[0].y,
-                          vertices[2].z - vertices[0].z);
+  using ObjectPoint = umbra::math::Pointf<umbra::math::Object>;
+  const auto first =
+      umbra::device::gpu::backend::ValueOf<ObjectPoint>(vertices[0]);
+  const auto second =
+      umbra::device::gpu::backend::ValueOf<ObjectPoint>(vertices[1]);
+  const auto third =
+      umbra::device::gpu::backend::ValueOf<ObjectPoint>(vertices[2]);
   umbra::device::gpu::backend::ReportHit(
-      umbra::device::gpu::backend::Float3Of(first.cross(second)),
+      umbra::device::gpu::backend::Float3Of(
+          umbra::math::Cross(second - first, third - first)),
       umbra::device::gpu::backend::TriangleBaseColor());
 }
 
@@ -215,20 +228,23 @@ extern "C" __global__ void __intersection__light_shape() {
   const auto* const shapes =
       reinterpret_cast<const umbra::device::LightShape*>(params.light_shapes);
   const umbra::device::ShapeRay ray{
-      .origin = umbra::math::Pointf<umbra::math::Light>::FromImath(
-          umbra::device::gpu::backend::V3fOf(optixGetObjectRayOrigin())),
-      .direction = umbra::math::Vectorf<umbra::math::Light>::FromImath(
-          umbra::device::gpu::backend::V3fOf(optixGetObjectRayDirection())),
+      .origin = umbra::device::gpu::backend::ValueOf<
+          umbra::math::Pointf<umbra::math::Light>>(optixGetObjectRayOrigin()),
+      .direction = umbra::device::gpu::backend::ValueOf<
+          umbra::math::Vectorf<umbra::math::Light>>(
+          optixGetObjectRayDirection()),
       .t_min = optixGetRayTmin(),
       .t_max = optixGetRayTmax(),
   };
   const umbra::device::ShapeHit hit =
       umbra::device::Intersect(shapes[optixGetInstanceId()], ray);
   if (umbra::device::IsHit(hit)) {
-    const Imath::V3f normal = hit.normal.ToImath();
-    optixReportIntersection(hit.distance, 0, __float_as_uint(normal.x),
-                            __float_as_uint(normal.y),
-                            __float_as_uint(normal.z));
+    // Handed over as its components, which OptiX's attributes carry.
+    const umbra::math::Vectorf<umbra::math::Light> normal =
+        hit.normal.AsVector();
+    optixReportIntersection(hit.distance, 0, __float_as_uint(normal.x()),
+                            __float_as_uint(normal.y()),
+                            __float_as_uint(normal.z()));
   }
 }
 

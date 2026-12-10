@@ -39,6 +39,7 @@
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
 #include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -87,7 +88,10 @@ class ShapeVisitor {
   void operator()(const device::Light::Dome& dome) const {
     record_->texture = TextureOf(dome.texture);
     record_->dome_format = dome.format;
-    record_->orientation = RowsOf(dome.orientation);
+    // The orientation joins the dome's own frame, which is not a space of
+    // umbra::math, to the light's space: it crosses as Imath's numbers.
+    record_->orientation =
+        RowsOf(math::imath::RowMajor<float>(dome.orientation));
   }
   void operator()(const device::Light::Portal& portal) const {
     Size(portal.width, portal.height);

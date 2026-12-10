@@ -23,8 +23,6 @@
 
 #include "umbra/device/gpu/module.h"
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -61,9 +59,24 @@ template <typename Space>
 math::Transformd<Space, math::World> Translation(double x_offset,
                                                  double y_offset,
                                                  double z_offset) {
-  Imath::M44d matrix;
-  matrix.setTranslation(Imath::V3d(x_offset, y_offset, z_offset));
-  return math::Transformd<Space, math::World>::FromImath(matrix);
+  return math::Transformd<Space, math::World>::FromImath({
+      1.0,
+      0.0,
+      0.0,
+      0.0,  //
+      0.0,
+      1.0,
+      0.0,
+      0.0,  //
+      0.0,
+      0.0,
+      1.0,
+      0.0,  //
+      x_offset,
+      y_offset,
+      z_offset,
+      1.0,
+  });
 }
 
 // A rotation by `angle` radians about X, then a translation, from a light's

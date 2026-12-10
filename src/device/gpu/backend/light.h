@@ -15,7 +15,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
 #include <driver_types.h>
 
