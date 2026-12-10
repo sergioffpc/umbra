@@ -244,18 +244,26 @@ function(umbra_add_test name)
   # (Determinism in docs/architecture.md), without the banner OpenUSD prints
   # for a setting the environment overrides.
   set(properties TIMEOUT_SIGNAL_NAME ${UMBRA_TEST_TIMEOUT_SIGNAL}
-                 TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS}
-                 ENVIRONMENT "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1;TF_ENV_SETTING_ALERTS_ENABLED=0")
+                 TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS})
   if(arg_TIMEOUT)
     list(APPEND properties TIMEOUT ${arg_TIMEOUT})
   endif()
-  # The labels stay one argument, a list, as LABELS takes them.
+  # The environment is a list whose ';' are escaped and which is passed as
+  # one quoted argument: gtest_discover_tests writes each element of a list
+  # that reaches it otherwise as a property of its own, and the test would
+  # get the first variable alone, and lose every property after it, its
+  # labels included. The labels stay one argument, a list, as LABELS takes
+  # them.
+  set(environment
+      "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1\;TF_ENV_SETTING_ALERTS_ENABLED=0")
   if(arg_LABELS)
     gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST
-                         PROPERTIES ${properties} LABELS "${arg_LABELS}")
+                         PROPERTIES ${properties} ENVIRONMENT "${environment}"
+                                    LABELS "${arg_LABELS}")
   else()
     gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST
-                         PROPERTIES ${properties})
+                         PROPERTIES ${properties}
+                                    ENVIRONMENT "${environment}")
   endif()
   umbra_add_coverage_object(${name})
 endfunction()
