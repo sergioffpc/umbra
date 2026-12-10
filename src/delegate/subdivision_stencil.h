@@ -85,12 +85,15 @@ class Stencil {
 
   // The unit normal, from the derivatives over `points`:
   // ∂S/∂u × ∂S/∂v normalized, on the front side for counterclockwise
-  // (u, v). Not finite where the surface is degenerate, both derivatives
-  // parallel or zero.
-  [[nodiscard]] math::Normalf<math::Object> Normal(
+  // (u, v); a vector, since it is the zero vector where the surface is
+  // degenerate, both derivatives parallel or zero, and has no normal.
+  [[nodiscard]] math::Vectorf<math::Object> Normal(
       std::span<const device::Float3> points) const {
-    return math::Normalf<math::Object>::Along(
-        Cross(Weigh(du_, points), Weigh(dv_, points)));
+    const math::Vectorf<math::Object> cross =
+        Cross(Weigh(du_, points), Weigh(dv_, points));
+    return cross == math::Vectorf<math::Object>()
+               ? cross
+               : math::Normalf<math::Object>::Along(cross).AsVector();
   }
 
   // The weighted sum of `values`, `components` numbers per control point,

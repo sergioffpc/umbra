@@ -135,9 +135,11 @@ struct Normalization {
   // `vector` normalized: divided by its length, as Imath's normalized
   // divides it, but with the length it divided by kept, where normalized
   // discards it and a second length() would take its square root again.
-  // Zero, and of length 0, when `vector` is: the one direction not of unit
-  // length, which a caller that may meet the zero vector tells by its
-  // length.
+  // Zero, and of length 0, when `vector` is: the one exception to the rule
+  // that a value of unit length is of unit length always, allowed because
+  // the result carries the evidence beside it, its length of 0, which a
+  // caller that may meet the zero vector tells it by
+  // (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
   UMBRA_HOST_DEVICE constexpr explicit Normalization(
       const Vector<Space, T>& vector) UMBRA_NONBLOCKING
       : Normalization(vector.ToImath(), vector.ToImath().length()) {}

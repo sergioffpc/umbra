@@ -71,7 +71,15 @@ those mistakes fail to compile.
    renormalized: it divides by nothing and stays defined where the
    transform has no inverse. That is the only function that takes a normal
    to another space. A `Normal` is of unit length by invariant; a sum of
-   normals not yet normalized is a `Vector`.
+   normals not yet normalized is a `Vector`. The rule for both unit types,
+   `Normal` and `Direction`: **a unit type is of unit length, always;
+   where a zero can occur, the result carries the evidence beside it.** A
+   `Normal` made from the zero vector, which has no direction, is asserted
+   by `UMBRA_DEBUG_ASSERT`, as `Direction`'s checked construction is. A
+   miss has no normal and is told by its distance, so the normal of a miss
+   is a fixed unit placeholder that nothing reads. A `Normalization` of
+   the zero vector keeps a zero direction, the one exception, since the
+   length of 0 beside it tells it.
 7. **Templates over the scalar, as Imath's are**, with Imath's suffixes:
    `Pointf<World>`, `Vectorf<Object>`, `Normalf<World>`,
    `Transformd<Object, World>`. The host computes in `double`, the kernels
@@ -123,6 +131,12 @@ those mistakes fail to compile.
   twice the size, in arrays the devices copy, and with two matrices to
   keep in agreement. The cofactor matrix gives a normal's transform without
   an inverse.
+- **An absent normal: an `std::optional`, or a hit-or-miss type.** A
+  miss's normal would be no value instead of a placeholder, but the
+  distance already tells a miss, and the only code that reads a normal
+  reads a hit's; an optional costs space in the hits the hot path copies,
+  and is not safe in the devices' kernels. Nor is the invariant relaxed to
+  let a `Normal` be zero: then every reader would have to test it.
 - **Everything in `float`.** The host's render data is in `double`, so that
   large worlds keep their precision until a device narrows them; one
   scalar would lose that or double the devices' memory.

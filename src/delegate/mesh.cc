@@ -269,8 +269,12 @@ host::Primvar SmoothNormals(const HostBuffer<host::Float3>& points,
   HostBuffer<float> numbers;
   numbers.reserve(sums.size() * 3);
   for (const math::Vectorf<math::Object>& sum : sums) {
+    // A point on no triangle, or on degenerate ones only, sums to zero,
+    // which has no normal: it keeps the zero vector.
     const math::Vectorf<math::Object> normal =
-        math::Normalf<math::Object>::Along(sum).AsVector();
+        sum == math::Vectorf<math::Object>()
+            ? sum
+            : math::Normalf<math::Object>::Along(sum).AsVector();
     numbers.insert(numbers.end(), {normal.x(), normal.y(), normal.z()});
   }
   return {

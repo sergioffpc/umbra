@@ -336,7 +336,7 @@ void Refiner::EvaluateCorner(FaceWorkspace& workspace, std::uint32_t corner,
   // average of the triangles': it is smooth where the surface is, and
   // differs on either side of a crease since each face evaluates its own.
   const math::Vectorf<math::Object> normal =
-      workspace.vertex_stencil.Normal(surface_->cage.points).AsVector();
+      workspace.vertex_stencil.Normal(surface_->cage.points);
   std::ranges::copy(std::array{normal.x(), normal.y(), normal.z()},
                     std::span(out_.normals)
                         .subspan(static_cast<std::size_t>(corner) * 3, 3)

@@ -8,10 +8,12 @@
 // a change of precision that is not asked for. Each check asks whether an
 // expression compiles, so that a forbidden operation that started to
 // compile fails the build. It then checks at run time the operations that
-// do compile, on values worked by hand.
+// do compile, on values worked by hand, and that a normal is never made
+// from the zero vector, which has no direction: a debug build aborts.
 
 #include "umbra/math/spaces.h"
 
+#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include "umbra/math/direction.h"
@@ -156,6 +158,20 @@ TEST(SpacesTest, ChangesPrecisionOnlyWhenAsked) {
   EXPECT_EQ(Vectord<World>(WorldVector(1.0F, 2.0F, 3.0F)),
             Vectord<World>(1.0, 2.0, 3.0));
 }
+
+#ifndef NDEBUG
+
+// The zero vector has no direction, so no normal is along it: a normal is
+// of unit length by invariant, and a debug build aborts on the attempt.
+TEST(SpacesDeathTest, AbortsOnANormalAlongTheZeroVector) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_DEATH(static_cast<void>(WorldNormal::Along(WorldVector())),
+               "fatal: invariant broken: .*not zero");
+  EXPECT_DEATH(static_cast<void>(WorldNormal::FromImath(Imath::V3f(0.0F))),
+               "fatal: invariant broken: .*not zero");
+}
+
+#endif
 
 }  // namespace
 }  // namespace umbra::math
