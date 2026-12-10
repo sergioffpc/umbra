@@ -60,10 +60,10 @@
 
 #include "gf.h"
 #include "host_copy.h"
-#include "material.h"
 #include "meters.h"
 #include "motion.h"
 #include "motion_samples.h"
+#include "own_materials.h"
 #include "primvar.h"
 #include "sync_counter.h"
 #include "umbra/core/log.h"

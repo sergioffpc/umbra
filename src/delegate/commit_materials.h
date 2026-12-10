@@ -21,7 +21,7 @@
 #include "host_copy.h"
 #include "hydra.h"
 #include "ledger.h"
-#include "material.h"
+#include "material_prim.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/render_data.h"
