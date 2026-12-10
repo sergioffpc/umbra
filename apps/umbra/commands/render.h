@@ -148,8 +148,8 @@ inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
 // ClassifyRunDirectory, ParseClusterOptions).
 inline constexpr std::array<cli::OptionSpec, 12> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
-                     "the devices of its own render node, or none for the "
-                     "render nodes of --cluster alone (default: all)"),
+                     "the devices of its own render node, all, or none for "
+                     "the render nodes of --cluster alone (default: all)"),
     cli::ValueOption('\0', "settings", "prim", {},
                      "the RenderSettings prim to render with "
                      "(default: the stage's)"),

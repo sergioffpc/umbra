@@ -9,9 +9,10 @@
 //    alike (docs/adr/0062-gpu-devices-on-both-architectures.md).
 // 2. RenderDevices names a device for every CPU node, then for every GPU
 //    the module calls usable, in CUDA ordinal order.
-// 3. ResolveDevices takes "none" for no device, or splits --devices at
-//    commas and looks each name up, keeping the order given and rejecting
-//    empty, unknown or repeated names.
+// 3. ResolveDevices takes "all", or no value, for every device and "none"
+//    for no device, or splits --devices at commas and looks each name up,
+//    keeping the order given and rejecting empty, unknown or repeated
+//    names.
 // 4. CreateDevices makes a CPU device per chosen node and a GPU device per
 //    chosen GPU, loading the GPU module on the first GPU only.
 
@@ -151,7 +152,7 @@ std::vector<RenderDevice> RenderDevices(const Hardware& hardware) {
 
 std::expected<std::vector<RenderDevice>, Error> ResolveDevices(
     std::string_view spec, std::span<const RenderDevice> devices) {
-  if (spec.empty()) {
+  if (spec.empty() || spec == "all") {
     return std::vector<RenderDevice>(devices.begin(), devices.end());
   }
   if (spec == "none") {

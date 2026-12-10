@@ -97,8 +97,8 @@ struct RenderRequest {
   std::optional<umbra::FrameRange> frames;
   // The time codes between two frames, of --step: above 0.
   double step = 1.0;
-  // The devices of --devices, for its render node, or empty for all of
-  // them; "none" for no render node of its own.
+  // The devices of --devices, for its render node, "all" or empty for all
+  // of them; "none" for no render node of its own.
   std::string_view devices;
   // The tev of --display, if any.
   std::optional<umbra::TevAddress> display;
