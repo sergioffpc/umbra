@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra render` plans, starts, coordinates and ends its run. See
+// How `umbra render` starts, coordinates and ends its run. See
 // apps/umbra/commands/render.h for its steps.
 //
 // The fork comes first, before anything starts a thread: a child of a
@@ -38,7 +38,6 @@
 #include <chrono>
 #include <csignal>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -55,9 +54,10 @@
 #include "command_line.h"
 #include "commands/command.h"
 #include "commands/join.h"
+#include "commands/render_request.h"
+#include "commands/run_plan.h"
 #include "device_listing.h"
 #include "devices.h"
-#include "frames.h"
 #include "stats_report.h"
 #include "tev.h"
 #include "umbra/cluster/tcp_transport.h"
@@ -70,9 +70,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/thread_setup.h"
 #include "umbra/core/version.h"
-#include "umbra/delegate/session.h"
 #include "umbra/discovery/announcer.h"
-#include "umbra/ext/json/json.h"
 #include "umbra/ext/mdns/socket.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/render/checkpoint.h"
@@ -84,131 +82,6 @@ namespace {
 
 using core::Error;
 using core::ErrorCode;
-using resume::kDefaultRoot;
-
-// What `umbra render` renders: its scene, how to load it, its frames, the
-// devices of its render node, and the display it shows them on.
-struct RenderRequest {
-  // The path of the USD file to render, as given; viewing argv.
-  std::string_view scene;
-  // The RenderSettings prim of --settings, or empty for the stage's.
-  std::string settings;
-  // The frames of --frames, or none for the stage's.
-  std::optional<umbra::FrameRange> frames;
-  // The time codes between two frames, of --step: above 0.
-  double step = 1.0;
-  // The devices of --devices, for its render node, "all" or empty for all
-  // of them; "none" for no render node of its own.
-  std::string_view devices;
-  // The tev of --display, if any.
-  std::optional<umbra::TevAddress> display;
-  // The root of the run directories, of --root, or kDefaultRoot; viewing
-  // argv or static.
-  std::string_view root = kDefaultRoot;
-  // The cluster it coordinates, if any.
-  ClusterOptions cluster;
-};
-
-// Whether `request` forks a render node of its own: unless --devices=none.
-bool HasOwnRenderNode(const RenderRequest& request) {
-  return request.devices != "none";
-}
-
-// The tev of `render`'s --display, if it has one.
-std::expected<std::optional<umbra::TevAddress>, Error> DisplayOf(
-    const cli::ParsedCommand& render) {
-  if (render.Count("display") == 0) {
-    return std::nullopt;
-  }
-  return umbra::ParseDisplay(render.Value("display"));
-}
-
-// Reads `render`'s --frames and --step into `request`. Fails when either is
-// malformed, or they give more frames than one process renders.
-std::expected<void, Error> ParseFrameOptions(const cli::ParsedCommand& render,
-                                             RenderRequest& request) {
-  if (render.Count("frames") > 0) {
-    const auto frames = umbra::ParseFrames(render.Value("frames"));
-    if (!frames.has_value()) {
-      return std::unexpected(frames.error());
-    }
-    request.frames = *frames;
-  }
-  if (render.Count("step") > 0) {
-    const auto step = umbra::ParseStep(render.Value("step"));
-    if (!step.has_value()) {
-      return std::unexpected(step.error());
-    }
-    request.step = *step;
-  }
-  // A requested range is checked now, so that too many frames is a usage
-  // error; the stage's range is known only once the scene is open.
-  if (!request.frames.has_value()) {
-    return {};
-  }
-  return umbra::Frames::Of(*request.frames, request.step)
-      .transform([](const umbra::Frames&) {});
-}
-
-// Checks `request`'s run directory root. Fails when it is empty.
-std::expected<void, Error> CheckRoot(const RenderRequest& request) {
-  if (request.root.empty()) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument, "render: --root needs a directory"));
-  }
-  return {};
-}
-
-// Checks `request`'s --devices against its --cluster: without devices of
-// its own, the coordinator renders only with the render nodes that join
-// it, which need a cluster to find it. Fails when --devices=none comes
-// without --cluster.
-std::expected<void, Error> ParseRenderNodeOptions(
-    const RenderRequest& request) {
-  if (!HasOwnRenderNode(request) && !request.cluster.cluster.has_value()) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              "render: --devices=none needs --cluster: without devices of "
-              "its own, the coordinator renders only with render nodes that "
-              "join it"));
-  }
-  return {};
-}
-
-// The scene and options of `umbra render`: exactly one scene.
-std::expected<RenderRequest, Error> ParseRender(
-    const cli::ParsedCommand& render) {
-  const auto scene = SceneOf(render);
-  if (!scene.has_value()) {
-    return std::unexpected(scene.error());
-  }
-  auto display = DisplayOf(render);
-  if (!display.has_value()) {
-    return std::unexpected(display.error());
-  }
-  const auto cluster = ParseClusterOptions(render);
-  if (!cluster.has_value()) {
-    return std::unexpected(cluster.error());
-  }
-  RenderRequest request{
-      .scene = *scene,
-      .settings = std::string(render.Value("settings")),
-      .frames = std::nullopt,
-      .step = 1.0,
-      .devices = render.Value("devices"),
-      .display = std::move(*display),
-      .root = render.Count("root") > 0 ? render.Value("root") : kDefaultRoot,
-      .cluster = *cluster,
-  };
-  const auto parsed =
-      CheckRoot(request)
-          .and_then([&] { return ParseFrameOptions(render, request); })
-          .and_then([&] { return ParseRenderNodeOptions(request); });
-  if (!parsed.has_value()) {
-    return std::unexpected(parsed.error());
-  }
-  return request;
-}
 
 // Where the coordinator listens for render nodes: its TCP sockets, and,
 // with --cluster, the mDNS sockets its announcement goes out on.
@@ -348,188 +221,6 @@ BuildIdentity ThisBuildIdentity() {
       .version = std::string(core::Version()),
       .commit = ShortCommit(core::GetBuildInfo().commit),
   };
-}
-
-// What a run of a request renders, as its plan resolves it from the
-// scene's layers before anything is created: its frames and where they go.
-struct ResolvedRun {
-  // The settings' directory, <root>/<scene>/<settings>, the parent of the
-  // run directories of the scene's render settings.
-  std::filesystem::path settings_directory;
-  // The run directory, in the settings' directory, named after the frames.
-  std::filesystem::path directory;
-  // The name of its render settings prim: "final".
-  std::string settings;
-  // The path of its render settings prim: "/Render/final".
-  std::string settings_path;
-  // The frames it renders.
-  umbra::Frames frames;
-};
-
-// The run of `request`: reads the scene's render settings, its products'
-// names and its time codes from its layers, without their payloads, works
-// out its frames and names its run directory, which it does not look at.
-// Reports its error and gives its exit code when it fails: a usage error
-// when it renders several frames and a product's name has no frame token;
-// a failure when the scene cannot be read or its frames are invalid.
-std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
-  auto read = delegate::ReadRenderPlan(request.scene, request.settings);
-  if (!read.has_value()) {
-    return std::unexpected(Failure(read.error()));
-  }
-  auto frames = umbra::FramesOf(request.frames, read->time_codes, request.step);
-  if (!frames.has_value()) {
-    return std::unexpected(Failure(frames.error()));
-  }
-  if (auto checked = resume::CheckFrameTokens(read->products, frames->count());
-      !checked.has_value()) {
-    return std::unexpected(UsageError(checked.error()));
-  }
-  const std::optional<umbra::FrameRange> range = frames->range();
-  return ResolvedRun{
-      .settings_directory = resume::SettingsDirectory(
-          request.root, request.scene, read->settings),
-      .directory = resume::RunDirectory(
-          request.root, request.scene, read->settings,
-          range.has_value() ? std::optional(resume::RunFrames{
-                                  .first = range->start,
-                                  .last = range->end,
-                                  .step = frames->step(),
-                              })
-                            : std::nullopt),
-      .settings = std::move(read->settings),
-      .settings_path = std::move(read->settings_path),
-      .frames = *frames,
-  };
-}
-
-// What a run does, as its plan decides before it starts: its run directory,
-// whether it resumes, and its frames.
-struct RunPlan {
-  // The run directory, which the products' relative files resolve against.
-  std::string directory;
-  // Whether it resumes from the checkpoint its run directory holds, or
-  // starts anew, the directory missing or empty.
-  coordinator::RunStart start = coordinator::RunStart::kNew;
-  // The frames it renders.
-  umbra::Frames frames;
-  // The path of its render settings prim.
-  std::string settings_path;
-  // The scene's file, absolute and normal, as the render nodes open it.
-  std::string scene;
-};
-
-// The file `scene`, absolute and normal. Fails with kUnavailable when the
-// working directory cannot be read, as when it was removed.
-std::expected<std::string, Error> AbsoluteScene(std::string_view scene) {
-  std::error_code error;
-  const std::filesystem::path absolute =
-      std::filesystem::absolute(scene, error);
-  if (error) {
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("cannot resolve the scene '{}': {}", scene,
-                          error.message())));
-  }
-  return absolute.lexically_normal().string();
-}
-
-// The plan of `request`: resolves its run (ResolveRun), then classifies its
-// run directory, which it leaves as it is: StartRun creates it. Reports its
-// error and gives its exit code when it fails: as ResolveRun does, or a
-// usage error when the run directory holds files and no checkpoint, a
-// failure when it or the scene's absolute path cannot be used.
-std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
-  auto run = ResolveRun(request);
-  if (!run.has_value()) {
-    return std::unexpected(run.error());
-  }
-  auto scene = AbsoluteScene(request.scene);
-  if (!scene.has_value()) {
-    return std::unexpected(Failure(scene.error()));
-  }
-  const auto state = resume::ClassifyRunDirectory(run->directory);
-  if (!state.has_value()) {
-    return std::unexpected(state.error().code() == ErrorCode::kInvalidArgument
-                               ? UsageError(state.error())
-                               : Failure(state.error()));
-  }
-  return RunPlan{
-      .directory = run->directory.string(),
-      .start = *state == resume::RunDirectoryState::kResumable
-                   ? coordinator::RunStart::kResume
-                   : coordinator::RunStart::kNew,
-      .frames = run->frames,
-      .settings_path = std::move(run->settings_path),
-      .scene = *std::move(scene),
-  };
-}
-
-// The time code of each of `frames`, in their order: one none for the
-// default time.
-std::vector<std::optional<double>> TimeCodesOf(const umbra::Frames& frames) {
-  std::vector<std::optional<double>> time_codes;
-  time_codes.reserve(frames.count());
-  for (std::uint64_t index = 0; index < frames.count(); ++index) {
-    time_codes.push_back(frames.At(index));
-  }
-  return time_codes;
-}
-
-// The version of the fields of the line `umbra render --dry-run` prints,
-// which the README documents and penumbra checks: a format that outlives a
-// build, since penumbra reads the line of whichever build a job's image
-// holds (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
-constexpr int kDryRunSchema = 1;
-
-// The line `umbra render --dry-run` prints for `run` of `request`: the
-// version of its fields, the scene's name, the settings' name, the
-// settings' directory, absolute, and the time codes it would render, null
-// for the default time.
-ext::json::Value DryRunLine(const RenderRequest& request,
-                            const ResolvedRun& run) {
-  ext::json::Array frames;
-  for (const std::optional<double> time_code : TimeCodesOf(run.frames)) {
-    frames.push_back(time_code.has_value() ? ext::json::Value(*time_code)
-                                           : ext::json::Value(nullptr));
-  }
-  std::error_code error;
-  std::filesystem::path directory =
-      std::filesystem::absolute(run.settings_directory, error);
-  if (error) {
-    directory = run.settings_directory;
-  }
-  std::string scene = std::filesystem::path(request.scene).stem().string();
-  return ext::json::Object{
-      {.name = "schema", .value = kDryRunSchema},
-      {.name = "scene", .value = std::move(scene)},
-      {.name = "settings", .value = run.settings},
-      {.name = "directory", .value = directory.lexically_normal().string()},
-      {.name = "frames", .value = std::move(frames)},
-  };
-}
-
-// `umbra render --dry-run` of `request`: resolves its run as a render does
-// before it renders, and prints DryRunLine on stdout. Writes nothing,
-// creates no directory and does not look at the run directory, which is
-// the business of whatever runs the render; starts no render node and
-// claims no cluster, and leaves --devices to the machine that renders.
-// Gives 0 when the render would start, and 2, its error reported, when it
-// would not.
-int DryRun(const RenderRequest& request) {
-  if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
-    return Failure(initialized.error());
-  }
-  const auto run = ResolveRun(request);
-  if (!run.has_value()) {
-    return kExitUsage;
-  }
-  const auto line = ext::json::Serialize(DryRunLine(request, *run));
-  if (!line.has_value()) {
-    return Failure(line.error());
-  }
-  std::print(stdout, "{}\n", *line);
-  return kExitSuccess;
 }
 
 // Starts the run of `plan` in its run directory, once nothing but its
