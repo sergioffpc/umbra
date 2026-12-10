@@ -56,7 +56,7 @@ inline constexpr std::array<cli::OptionSpec, 5> kJoinOptions = {
     cli::ValueOption('\0', "cluster", "name", {},
                      "the cluster to join (required)"),
     cli::ValueOption('\0', "devices", "list", {},
-                     "the devices to render on (default: all)"),
+                     "the devices to render on, or all (default: all)"),
     kInterfaceOption,
     kClusterTokenFileOption,
     kHelpOption,
