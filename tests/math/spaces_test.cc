@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include "umbra/math/direction.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
 
@@ -119,7 +120,8 @@ TEST(SpacesTest, ComputesTheAlgebraOfPointsAndVectors) {
   EXPECT_FLOAT_EQ(Dot(offset, WorldVector(1.0F, 1.0F, 1.0F)), 7.0F);
   EXPECT_EQ(Cross(WorldVector(1.0F, 0.0F, 0.0F), WorldVector(0.0F, 1.0F, 0.0F)),
             WorldVector(0.0F, 0.0F, 1.0F));
-  EXPECT_EQ(Normalized(offset), WorldVector(0.6F, 0.8F, 0.0F));
+  EXPECT_EQ(Normalized(offset).direction.AsVector(),
+            WorldVector(0.6F, 0.8F, 0.0F));
 }
 
 TEST(SpacesTest, KeepsANormalOfUnitLength) {

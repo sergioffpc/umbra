@@ -201,11 +201,20 @@ UMBRA_ASSUME_NONNULL_END
 // Checks `condition`, an invariant no type expresses, in every build;
 // `why`, a string literal, says why it always holds. Not on the hot path:
 // use UMBRA_DEBUG_ASSERT there.
+//
+// In single-source code compiled for a GPU
+// (include/umbra/core/single_source.h), nvcc's device pass, a kernel has
+// neither stderr nor abort(): a broken assertion traps, which ends the kernel
+// with an error its launch returns to the host, without its line.
+#ifdef __CUDA_ARCH__
+#define UMBRA_ASSERT(condition, why) ((condition) ? void() : __trap())
+#else
 #define UMBRA_ASSERT(condition, why)                        \
   ((condition) ? void()                                     \
                : ::umbra::core::safety_internal::Abort(     \
                      "invariant broken: ", why, #condition, \
                      std::source_location::current()))
+#endif
 
 // UMBRA_ASSERT for the hot path, whose cost a Release build cannot pay
 // (docs/adr/0003-no-allocations-on-the-hot-path.md): in Release, its

@@ -3,9 +3,9 @@
 //
 // Transforms between coordinate spaces (include/umbra/math/spaces.h): an
 // affine transform typed by the space it starts from and the space it
-// gives, which carries a point, a vector or a normal of the one into the
-// other (include/umbra/math/values.h). It holds Imath's Matrix44, and
-// forwards to Imath's operations; single-source, and never allocating
+// gives, which carries a point, a vector, a direction or a normal of the
+// one into the other (include/umbra/math/values.h). It holds Imath's Matrix44,
+// and forwards to Imath's operations; single-source, and never allocating
 // (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns the
 // theory of affine transforms and of normals.
 //
@@ -26,10 +26,13 @@
 //
 // A vector v (a direction, or the difference of two points) is the row
 // [v 0]: its w of 0 drops the translation, which Imath's multDirMatrix
-// computes. Since the matrix multiplies on the right, transforms compose
-// left to right: p·M₁·M₂ applies M₁ first, so an object-to-world transform
-// is the object's local transform times its parent's, and a
-// Transform<A, B> times a Transform<B, C> is a Transform<A, C>.
+// computes. A direction, a vector of unit length, transforms as a vector,
+// and its image v·A is a vector of any length: A may scale it, so the
+// image is of unit length only where A keeps lengths. Since the matrix
+// multiplies on the right, transforms compose left to right: p·M₁·M₂ applies M₁
+// first, so an object-to-world transform is the object's local transform times
+// its parent's, and a Transform<A, B> times a Transform<B, C> is a Transform<A,
+// C>.
 //
 // A normal n is not a vector of that kind. It is defined by being
 // perpendicular to every tangent v of its surface, n·vᵀ = 0, and that must
@@ -70,6 +73,7 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
+#include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -195,6 +199,13 @@ class Transform {
     Imath::Vec3<T> image(T{0});
     ToImath().multDirMatrix(vector.ToImath(), image);
     return Vector<To, T>::FromImath(image);
+  }
+  // The image of `direction`: v·A, a vector, not a direction, since A may
+  // scale it. Normalized again (see Normalized), it gives back a direction
+  // and the length A gave it, by which distances along a ray grow.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<To, T> operator()(
+      const Direction<From, T>& direction) const UMBRA_NONBLOCKING {
+    return (*this)(direction.AsVector());
   }
   // The image of `normal`: by the cofactor matrix of the linear part,
   // renormalized.

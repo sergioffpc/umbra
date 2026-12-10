@@ -685,7 +685,8 @@ Review checks these rules; no tool does
   state silently, gets an `UMBRA_ASSERT(condition, "why it always holds")`
   from the safety header, where it lives: the sentence says why the
   condition holds, not what it is. A broken one writes its line on stderr
-  and aborts, in every build, so that the crash report shows it.
+  and aborts, in every build, so that the crash report shows it; in a GPU
+  kernel, which has no stderr, it traps.
 - In practice that means:
   1. invariants between structures: the passes a ledger holds and the
      render nodes that hold them, a film and the write or send that reads
@@ -701,7 +702,7 @@ Review checks these rules; no tool does
   an assertion would restate the signature.
 - The hot path uses `UMBRA_DEBUG_ASSERT`, compiled out of Release builds
   ([0003](docs/adr/0003-no-allocations-on-the-hot-path.md)); it may stand
-  in a nonblocking function.
+  in a nonblocking function, and in single-source code.
 - An exhaustive `switch` ends with `UMBRA_UNREACHABLE("why")` rather than
   a return no value reaches.
 
@@ -832,9 +833,12 @@ clang-tidy families and the function limits below) or different
 Review checks these rules; no tool does yet.
 
 - umbra's code names umbra's math types, `umbra::math`
-  (`include/umbra/math/`): a `Point`, a `Vector` and a `Normal` typed by
-  their coordinate space and scalar (`Pointf<World>`, `Vectord<Object>`),
-  and a `Transform<From, To>` between two spaces. A value of the wrong
+  (`include/umbra/math/`): a `Point`, a `Vector`, a `Direction` and a
+  `Normal` typed by their coordinate space and scalar (`Pointf<World>`,
+  `Vectord<Object>`), and a `Transform<From, To>` between two spaces. A
+  `Direction` is of unit length: made by `Normalized`, which gives the
+  length too, or by the checked `FromUnit`; a cosine is `Cosine`, between
+  directions and normals, never a `Dot` of vectors. A value of the wrong
   space, or of the wrong kind, does not compile; never escape that with a
   conversion to Imath and back. Imath is the framework underneath, named
   only in `umbra::math` and in the bridges
@@ -842,7 +846,8 @@ Review checks these rules; no tool does yet.
 - The migration is in stages: the camera rays use `umbra::math` today, and
   the rest of the code still names Imath's types. Where migrated code meets
   code that is not, `FromImath` and `ToImath` mark the crossing. New code
-  for points, vectors, normals and transforms uses `umbra::math`; Imath's
+  for points, vectors, directions, normals and transforms uses
+  `umbra::math`; Imath's
   other types (2D vectors, 3×3 matrices, colors, boxes, quaternions) stay
   until the last stage.
 - Never write a math function or type that Imath already has: dot and

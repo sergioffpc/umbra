@@ -87,7 +87,8 @@
 // camera that translates; for one that turns, the interpolated matrix is
 // not a rotation and the ray's origin follows the chord rather than the
 // arc, an error that falls as the motion samples grow closer. The ray's
-// direction is renormalized, so it stays of unit length. Without motion
+// direction is normalized again in the world (see
+// include/umbra/math/direction.h). Without motion
 // blur, every ray is cast at the frame's own time within the shutter.
 //
 // The camera's exposure (Camera::exposure_scale) scales the radiance
@@ -123,6 +124,7 @@
 #include "umbra/device/image.h"
 #include "umbra/device/pixel_filter.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
@@ -211,13 +213,14 @@ struct CameraSamples {
   float time = 0.0F;
 };
 
-// A ray in world space, in meters, with a direction of unit length.
+// A ray in world space, in meters.
 struct CameraRay {
   // Where it leaves the camera: the lens point, the lens's center for a
   // pinhole, or the screen point for an orthographic camera.
   math::Pointf<math::World> origin;
-  // Its direction, of unit length.
-  math::Vectorf<math::World> direction;
+  // Its direction, which makes distances along it, t_min and t_max among
+  // them, distances in meters (see include/umbra/math/direction.h).
+  math::Directionf<math::World> direction;
   // The distances along it, in meters, at which it crosses the near and
   // the far clipping planes: it sees only what lies from t_min to t_max.
   float t_min = 0.0F;
@@ -347,24 +350,25 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
   const LocalRay local = CameraSpaceRay(
       model, ScreenPoint(model, column, row, samples.filter), samples.lens);
   // Normalized in camera space, so that its z gives the clipping distances.
-  const math::Vectorf<math::Camera> direction =
-      math::Normalized(local.direction);
+  const math::Directionf<math::Camera> direction =
+      math::Normalized(local.direction).direction;
   const float time = model.motion_blur == MotionBlur::kEnabled
                          ? samples.time
                          : model.frame_time;
   const math::Transformf<math::Camera, math::World> camera_to_world =
       CameraToWorld(model, time);
-  const math::Vectorf<math::World> world_direction = camera_to_world(direction);
-  // How much the transform lengthens a unit vector along the ray: distances
-  // along it grow by as much in the world.
-  const float scale = math::Length(world_direction);
+  // Normalized again in the world, its length there is how much the
+  // transform lengthens a unit vector along the ray: distances along it
+  // grow by as much in the world.
+  const math::Normalization<math::World, float> in_world =
+      math::Normalized(camera_to_world(direction));
   // The clipping planes are across the camera's axis, from its origin.
   const float axial = -direction.z();
   return {
       .origin = camera_to_world(local.origin),
-      .direction = (1.0F / scale) * world_direction,
-      .t_min = scale * model.near / axial,
-      .t_max = scale * model.far / axial,
+      .direction = in_world.direction,
+      .t_min = in_world.length * model.near / axial,
+      .t_max = in_world.length * model.far / axial,
       .time = time,
   };
 }

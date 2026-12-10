@@ -2,7 +2,8 @@
 // Copyright The Umbra Authors
 //
 // A kernel that calls the single-source code, for nvcc to compile it: camera
-// rays, the pixel filter, the sampler, the light shapes and the film.
+// rays, the pixel filter, the sampler, the light shapes, the film, and the
+// directions of umbra::math that no other entry point calls.
 // Nothing runs it. Single-source code is written once and compiled by clang
 // for the CPU devices and by nvcc for the GPU devices (see
 // include/umbra/core/single_source.h); a function that only the CPU
@@ -18,14 +19,16 @@
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/pixel_filter.h"
 #include "umbra/device/sampler.h"
+#include "umbra/math/direction.h"
+#include "umbra/math/spaces.h"
 
 namespace umbra::device {
 
 // Calls every single-source entry point once per thread: a camera ray from
 // the sampler's samples, its intersection with a light's shape, the pixel
-// filter's sampling, and a placeholder pixel of one pass taken
-// into a film of 32 × 1 pixels at `out`, whose running means it then
-// updates.
+// filter's sampling, the cosine of the ray's direction with the checked
+// construction's, and a placeholder pixel of one pass taken into a film of
+// 32 × 1 pixels at `out`, whose running means it then updates.
 __global__ void CallSingleSource(const CameraModel* model, const void* cache,
                                  const LightShape* shape,
                                  const FilmLayout* layout, float* out) {
@@ -40,7 +43,10 @@ __global__ void CallSingleSource(const CameraModel* model, const void* cache,
       .t_max = ray.t_max,
   };
   const ShapeHit hit = Intersect(*shape, local);
-  out[threadIdx.x] = hit.distance + SamplePixelFilter(ray.time, ray.time).x;
+  const auto down =
+      math::Directionf<math::World>::FromUnit({0.0F, 0.0F, -1.0F});
+  out[threadIdx.x] = hit.distance + SamplePixelFilter(ray.time, ray.time).x +
+                     math::Cosine(ray.direction, -down);
   const PixelSampling sampling{
       .camera = model,
       .sampler_cache = cache,

@@ -31,6 +31,7 @@
 #include "umbra/device/device.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -123,8 +124,8 @@ void ExpectVector(const math::Pointf<math::World>& actual,
   ExpectVector(actual.ToImath(), expected);
 }
 
-// See the vector overload: the components of a world vector.
-void ExpectVector(const math::Vectorf<math::World>& actual,
+// See the vector overload: the components of a world direction.
+void ExpectVector(const math::Directionf<math::World>& actual,
                   const Imath::V3f& expected) {
   ExpectVector(actual.ToImath(), expected);
 }
