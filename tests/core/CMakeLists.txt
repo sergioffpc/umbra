@@ -5,10 +5,11 @@
 # report with, since core writes nothing without one.
 umbra_add_test_support(core SOURCES diagnostics_capture.cc DEPENDS core)
 
-umbra_add_test(umbra_core_tests SOURCES apportion_test.cc
+# FUZZTEST: the wrapping multiply is checked as a property test.
+umbra_add_test(umbra_core_tests FUZZTEST SOURCES apportion_test.cc
                cpu_topology_test.cc
                lazy_format_test.cc log_test.cc progress_test.cc
-               safety_test.cc version_test.cc
+               safety_test.cc version_test.cc wrapping_test.cc
                DEPENDS core)
 target_link_libraries(umbra_core_tests PRIVATE umbra_core_test_support)
 target_compile_definitions(umbra_core_tests PRIVATE

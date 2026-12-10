@@ -9,7 +9,8 @@ checks that no module reaches a target it must stay apart from: APART holds
 the rules that docs/architecture.md (Level 1) states and explains, such as no
 OpenUSD below the render delegate and no bridge under `device`. And it checks
 that only tests and benchmarks reach a test-support library
-(umbra_add_test_support): no code umbra ships exists only for the tests
+(umbra_add_test_support), FuzzTest, the framework of the property tests,
+or RE2, which FuzzTest links: no code umbra ships exists only for the tests
 (Testing policy in CONTRIBUTING.md).
 
 Usage: python3 -m forge lint --only modules
@@ -95,11 +96,19 @@ APART: dict[str, tuple[str, ...]] = {
 }
 
 
-# The test-support libraries of tests/<module>/ (umbra_add_test_support), and
-# the targets that may reach them: the tests, the benchmarks and their own
-# support.
+# The test-support libraries of tests/<module>/ (umbra_add_test_support),
+# FuzzTest's libraries and RE2, which umbra_add_test's FUZZTEST links, and the
+# targets that may reach them: the tests, their main() objects, the
+# benchmarks and the test-only libraries themselves.
 TEST_SUPPORT = "umbra_*_test_support"
-TEST_TARGETS = ("*_tests", "*_benchmarks", "umbra_benchmark_*", TEST_SUPPORT)
+TEST_ONLY = (TEST_SUPPORT, "fuzztest::*", "re2::*")
+TEST_TARGETS = (
+    "*_tests",
+    "umbra_test_main*",
+    "*_benchmarks",
+    "umbra_benchmark_*",
+    *TEST_ONLY,
+)
 
 
 def edges(dot: str) -> list[tuple[str, str]]:
@@ -215,23 +224,24 @@ def crossing(targets: Iterable[str], apart: Iterable[str]) -> list[str]:
     )
 
 
-def reaching_test_support(
+def reaching_test_only(
     pairs: Sequence[tuple[str, str]],
 ) -> dict[str, list[str]]:
-    """Returns the targets other than tests that reach test-support code.
+    """Returns the targets other than tests that reach test-only code.
 
     Args:
         pairs: The edges, from a target to a target it depends on.
 
     Returns:
         Each target that is not a test, a benchmark or their support, and
-        reaches a test-support library, with the libraries it reaches.
+        reaches a test-support library, FuzzTest or RE2, with the libraries
+        it reaches.
     """
     found = {}
     for target in sorted({source for source, _ in pairs}):
         if any(fnmatch.fnmatchcase(target, test) for test in TEST_TARGETS):
             continue
-        crossed = crossing(reached(pairs, target), (TEST_SUPPORT,))
+        crossed = crossing(reached(pairs, target), TEST_ONLY)
         if crossed:
             found[target] = crossed
     return found
@@ -246,7 +256,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         The process exit status: 0 when the graph is acyclic and every module
         stays apart from what APART says and no target but a test or a
-        benchmark reaches test-support code, the configure's status when it
+        benchmark reaches test-only code, the configure's status when it
         fails, and 1 on a cycle or a target that reaches what it must not.
     """
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
@@ -279,12 +289,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 title="Module boundary",
             )
             status = 1
-    for target, crossed in reaching_test_support(pairs).items():
+    for target, crossed in reaching_test_only(pairs).items():
         libraries = " ".join(crossed)
         github.error(
-            f"{target} reaches {libraries}, test-support code that only"
+            f"{target} reaches {libraries}, test-only code that only"
             " tests and benchmarks link",
-            title="Test support",
+            title="Test-only code",
         )
         status = 1
     return status
