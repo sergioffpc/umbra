@@ -59,10 +59,11 @@
 // within the instanced scene (geomID, always 0 here: one geometry per
 // bottom-level scene), the primitive within it (primID, the triangle's
 // index; always 0 for a light's one primitive), and the geometric normal Ng
-// in the instance's object space, not normalized. The CPU device maps the
-// instance id through a table of Placement, filled as the top level is
-// built, to the prototype or light and which of its instances it is, and
-// carries the normal into world space with M's inverse transpose.
+// in the space of the instanced scene, an object's or a light's, not
+// normalized. The CPU device maps the instance id through a table of
+// Placement, filled as the top level is built, to the prototype or light
+// and which of its instances it is, and carries the normal into world
+// space with M's inverse transpose.
 //
 // Sources:
 // - Ingo Wald, Sven Woop, Carsten Benthin, Gregory S. Johnson and Manfred
@@ -93,8 +94,8 @@ namespace umbra::device::cpu::internal {
 // instance id; none when it meets nothing, or when there is no top level
 // (before the first commit, or after one failed). `placements` must hold an
 // entry for every instance id of `top`, as TopLevel::Build returns them.
-// The hit's distance is in units of the ray's direction and its normal in
-// world space, of unit length, facing the ray. Never allocates or locks;
+// The hit's distance is in units of the ray's direction, and its normal
+// faces the ray. Never allocates or locks;
 // threads may call it at once on the same top level.
 [[nodiscard]] std::optional<Hit> Intersect(
     RTCScene UMBRA_NULLABLE top, std::span<const Placement> placements,

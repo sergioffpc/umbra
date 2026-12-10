@@ -289,7 +289,7 @@ void TopLevel::Add(const Scene& bvh, const device::Placement<Space>& instance,
        instance.to_world) {
     // umbra's row-vector matrix, row by row, is Embree's column-major
     // matrix for column vectors: the same numbers, transposed meaning.
-    const std::array<float, 16> floats = EmbreeMatrix(transform.ToImath());
+    const std::array<float, 16> floats = EmbreeMatrix(transform);
     rtcSetGeometryTransform(geometry, step, RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR,
                             floats.data());
     ++step;

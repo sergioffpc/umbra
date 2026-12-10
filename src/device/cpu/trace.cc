@@ -19,9 +19,9 @@
 // 4. A geometry id still invalid is a miss.
 // 5. The instance id of the hit indexes the placements, which name the
 //    prototype or light and which of its instances was hit.
-// 6. The geometric normal Embree gives, in the instance's object space, is
-//    carried to world space by the cofactors of the instance's transform at
-//    the ray's time, normalized, and turned to face the ray.
+// 6. The geometric normal Embree gives, in the space of the instance's
+//    BVH, an object's or a light's, is carried to world space by the
+//    instance's transform at the ray's time, and turned to face the ray.
 //
 // BaseColorOf looks the hit up by id in the colors the commit resolved,
 // checking the id against their count.
@@ -47,6 +47,9 @@
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/nonblocking.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -57,12 +60,12 @@ namespace {
 // which is how Embree reports a miss.
 RTCRayHit RayHitOf(const Ray& ray) [[clang::nonblocking]] {
   RTCRayHit ray_hit{};
-  ray_hit.ray.org_x = ray.origin.x;
-  ray_hit.ray.org_y = ray.origin.y;
-  ray_hit.ray.org_z = ray.origin.z;
-  ray_hit.ray.dir_x = ray.direction.x;
-  ray_hit.ray.dir_y = ray.direction.y;
-  ray_hit.ray.dir_z = ray.direction.z;
+  ray_hit.ray.org_x = ray.origin.x();
+  ray_hit.ray.org_y = ray.origin.y();
+  ray_hit.ray.org_z = ray.origin.z();
+  ray_hit.ray.dir_x = ray.direction.x();
+  ray_hit.ray.dir_y = ray.direction.y();
+  ray_hit.ray.dir_z = ray.direction.z();
   ray_hit.ray.tnear = ray.t_min;
   ray_hit.ray.tfar = ray.t_max;
   ray_hit.ray.time = ray.time;
@@ -72,46 +75,27 @@ RTCRayHit RayHitOf(const Ray& ray) [[clang::nonblocking]] {
   return ray_hit;
 }
 
-// A transform as Embree gives it in RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR: 12
-// floats, the columns one after another. For column vectors, p' = A·p + b:
-// the first three columns are A's, the images of the object's X, Y and Z
-// axes in world space, unitless, and the last is b, the translation, in
-// meters.
-struct Columns {
-  Imath::V3f x_axis{0.0F};
-  Imath::V3f y_axis{0.0F};
-  Imath::V3f z_axis{0.0F};
-  Imath::V3f translation{0.0F};
-};
-static_assert(sizeof(Columns) == 12 * sizeof(float));
-
-// The geometric normal `normal`, in the object space of the instance a ray
-// met at `time` in `top`, in world space, of unit length, facing
-// `direction`, so that a two-sided surface shows the side the ray came
-// from. `normal` need not be of unit length: Embree's is not.
-Imath::V3f WorldNormal(RTCScene top, unsigned int instance, float time,
-                       const Imath::V3f& normal, const Imath::V3f& direction)
-    [[clang::nonblocking]] {
-  // The instance's object-to-world transform, column-major for column
-  // vectors: its columns are the images of the X, Y and Z axes.
-  Columns columns;
-  rtcGetGeometryTransformFromScene(top, instance, time,
-                                   RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR, &columns);
-  const Imath::V3f& x_axis = columns.x_axis;
-  const Imath::V3f& y_axis = columns.y_axis;
-  const Imath::V3f& z_axis = columns.z_axis;
-  // Normals transform by the cofactor matrix of the linear part A, its
-  // inverse transpose times det A (see include/umbra/math/transform.h).
-  // For A with columns a, b and c, the cofactor matrix's columns are b×c,
-  // c×a and a×b, so the normal is n_x·(b×c) + n_y·(c×a) + n_z·(a×b): three
-  // cross products and no division on the hot path. det A's scale, and its
-  // sign when A mirrors, are lost as the normal is normalized and faces the
-  // ray.
-  const Imath::V3f world =
-      ((normal.x * y_axis.cross(z_axis)) + (normal.y * z_axis.cross(x_axis)) +
-       (normal.z * x_axis.cross(y_axis)))
-          .normalized();
-  return world.dot(direction) > 0.0F ? -world : world;
+// The geometric normal of `ray_hit`, in `Space`, the space of the BVH the
+// instance it met places, carried to world space by that instance's
+// transform at the ray's time, and turned to face the ray, so that a
+// two-sided surface shows the side the ray came from. Embree's normal is
+// not of unit length, and is normalized as it becomes a normal; the
+// transform carries it by its cofactor matrix (see
+// include/umbra/math/transform.h), which flips it when the transform
+// mirrors, a flip that turning it to face the ray undoes.
+template <typename Space>
+math::Normalf<math::World> WorldNormal(RTCScene top, const RTCRayHit& ray_hit,
+                                       const Ray& ray) [[clang::nonblocking]] {
+  const auto normal = math::Normalf<Space>::Along(
+      {ray_hit.hit.Ng_x, ray_hit.hit.Ng_y, ray_hit.hit.Ng_z});
+  // Embree's column-major 4×4 matrix for column vectors is, number for
+  // number, umbra's row-vector matrix row by row, which a Transform holds
+  // as its bytes (include/umbra/math/transform.h).
+  math::Transformf<Space, math::World> to_world;
+  rtcGetGeometryTransformFromScene(top, ray_hit.hit.instID[0], ray.time,
+                                   RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, &to_world);
+  const math::Normalf<math::World> world = to_world(normal);
+  return math::Dot(world, ray.direction) > 0.0F ? -world : world;
 }
 
 // The material of the triangle `primitive` of the prototype `placement`
@@ -163,11 +147,9 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
       // Embree shortened tfar to the hit, in units of the ray's direction,
       // the same in object and in world space.
       .distance = ray_hit.ray.tfar,
-      // At the ray's time: the transform of an instance that moves.
-      .normal =
-          WorldNormal(top, ray_hit.hit.instID[0], ray.time,
-                      {ray_hit.hit.Ng_x, ray_hit.hit.Ng_y, ray_hit.hit.Ng_z},
-                      ray.direction),
+      // In the object's space for a prototype, the light's for a light.
+      .normal = prototype ? WorldNormal<math::Object>(top, ray_hit, ray)
+                          : WorldNormal<math::Light>(top, ray_hit, ray),
       .material =
           prototype ? MaterialOf(placement, ray_hit.hit.primID) : std::nullopt,
   };

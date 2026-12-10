@@ -14,7 +14,6 @@
 #pragma once
 
 #include <Imath/ImathBox.h>
-#include <Imath/ImathMatrix.h>
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_geometry.h>
 #include <embree4/rtcore_ray.h>
@@ -24,17 +23,23 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/light_shapes.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::embree {
 
-// `matrix`, for row vectors, as the floats of Embree's column-major matrix
-// for column vectors: the same numbers in order, row by row. A row-vector
-// matrix M maps p·M; its transpose Mᵀ maps the column vector Mᵀ·p to the
-// same point, and Mᵀ stored by columns is M stored by rows. Narrowed to
-// float, Embree's precision; see include/umbra/math/transform.h.
-[[nodiscard]] std::array<float, 16> EmbreeMatrix(const Imath::M44d& matrix);
+// `transform`'s matrix, for row vectors, as the floats of Embree's
+// column-major matrix for column vectors: the same numbers in order, row by
+// row. A row-vector matrix M maps p·M; its transpose Mᵀ maps the column
+// vector Mᵀ·p to the same point, and Mᵀ stored by columns is M stored by
+// rows. Narrowed to float, Embree's precision; see
+// include/umbra/math/transform.h.
+template <typename From, typename To>
+[[nodiscard]] std::array<float, 16> EmbreeMatrix(
+    const math::Transformd<From, To>& transform) {
+  return math::RowMajor<float>(transform);
+}
 
 // `bounds` as Embree's, min and max corners, in the same space; Embree's
 // padding fields are 0.
