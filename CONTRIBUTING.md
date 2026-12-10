@@ -12,6 +12,36 @@ which explains how umbra works and how it is built, and
 All code, comments, documentation, commit messages, issues and pull requests
 are written in English.
 
+## Contents
+
+- [Your first contribution](#your-first-contribution)
+- [Repository layout](#repository-layout)
+- [Environment](#environment)
+  - [GPU hosts](#gpu-hosts)
+  - [Apple silicon](#apple-silicon)
+  - [Viewing images](#viewing-images)
+- [Daily commands](#daily-commands)
+- [Writing code](#writing-code)
+  - [Safety rules](#safety-rules)
+  - [Math](#math)
+  - [Documentation](#documentation)
+  - [Testing policy](#testing-policy)
+- [Third-party dependencies](#third-party-dependencies)
+- [Proposing changes](#proposing-changes)
+  - [Git flow](#git-flow)
+  - [Commit messages](#commit-messages)
+  - [Signed commits and tags](#signed-commits-and-tags)
+  - [Developer Certificate of Origin](#developer-certificate-of-origin)
+  - [Git hooks](#git-hooks)
+  - [Claude Code settings](#claude-code-settings)
+  - [Pull requests](#pull-requests)
+- [Releases](#releases)
+  - [Compatibility policy](#compatibility-policy)
+  - [Versioning and releases](#versioning-and-releases)
+  - [Symbolizing a crash report or the thread stacks](#symbolizing-a-crash-report-or-the-thread-stacks)
+- [Reporting issues](#reporting-issues)
+- [License](#license)
+
 ## Your first contribution
 
 These steps work on any Linux x86-64 host, and on a Mac with Apple M1 or
@@ -118,7 +148,7 @@ of the repository:
 
 | Path | Contents |
 | --- | --- |
-| `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, `render` with its request (`render_request`) and its plan (`run_plan`) beside it, and beside them the parts the commands share (devices, frames, intervals, report, tev, movies, the render node's stage); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
+| `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, `render` with its request (`render_request`) and its plan (`run_plan`) beside it, and beside them the parts the commands share (devices, frames, report, tev, movies, the render node's stage); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
 | `apps/penumbra/` | penumbra, umbra's render farm manager: a Python project (`pyproject.toml`), its package `penumbra/`, its dependencies pinned by hash (`requirements.txt`) and its tests (`tests/`, unittest modules `*_test.py`). CMake does not configure it, and the C++ checks leave it out |
 | `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`, and the test doubles and helpers they share, which never live in `src/`, `include/` or `apps/` (see [Testing policy](#testing-policy)). Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/`. `tests/references/` holds the reference scenes, their reference images and the tests that compare them |
 | `examples/` | Example USD scenes to render |
@@ -130,11 +160,14 @@ of the repository:
 | `sanitizers/` | Sanitizer suppressions and default options |
 | `third_party/` | Submodules, dependency build, patches and the versions manifest |
 | `docker/` | Container image definitions |
-| `docs/` | The architecture, the ADRs (`docs/adr/`), the security requirements and assurance case (`docs/security.md`), the rendering references and the agents' instructions (`docs/agents/`) |
+| `docs/` | The architecture, the ADRs (`docs/adr/`), the security requirements and assurance case (`docs/security.md`), the rendering references, the research notes (`docs/research/`), the architecture review (`docs/reviews/`) and the agents' instructions (`docs/agents/`) |
 | `.devcontainer/` | Devcontainer configuration |
 | `.githooks/` | Python git hooks |
 | `.clusterfuzzlite/` | The ClusterFuzzLite build of the fuzz targets |
 | `.github/` | Workflows, issue forms and repository metadata |
+| `.claude/` | Claude Code's project settings and the architecture review's skill (see [Claude Code settings](#claude-code-settings)) |
+| `.vscode/` | VS Code's settings, tasks and launch configurations |
+| `.out-of-scope/` | The requests decided against, one file each, with the reason |
 
 ## Environment
 
@@ -488,11 +521,12 @@ cache instead of compiled again, so switching branches or presets rebuilds
 only what differs. `ccache --show-stats` shows its hits and size.
 
 CI runs through forge too: every step of the workflows that runs a command
-is one forge command, apart from trusting the checkout, pushing an image,
-reporting a read-only token and the scans of the vulnerabilities workflow,
-which the scanners' own actions run. A step that checks an image runs the forge
-command inside it, with `docker run` on a read-only mount of the checkout and
-`python3 -B`, so that nothing is written there. The build jobs run
+is one forge command, apart from trusting the checkout, zeroing and showing
+ccache's statistics, pushing an image, reporting a read-only token and the
+scans of the vulnerabilities workflow, which the scanners' own actions run.
+A step that checks an image runs the forge command inside it, with
+`docker run` on a read-only mount of the checkout and `python3 -B`, so that
+nothing is written there. The build jobs run
 `check --preset` with `debug`, `release`, `asan`, `tsan` and `rtsan`, with
 `--junit`, then `audit` on their build tree, and when the tests fail,
 `check --summary` and the JUnit report as an artifact; `coverage` runs
@@ -513,13 +547,17 @@ arm64 runner (`ubuntu-26.04-arm`), each in the deps image of its
 architecture, natively
 ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)): each is
 named after its job and its architecture, such as `build-debug (amd64)`
-and `build-debug (arm64)`. A pull request runs them on amd64 only, and
-`build-release` not at all; every push to `develop`, and every dispatched
-run, runs them all on both architectures. A failure only arm64 or the
-release build catches shows on `develop` and is fixed with a `bugfix/` pull
-request. The architecture-dependent code is written and tested once, so
-such failures grow rarer, and the pre-push hook builds and tests the debug
-preset on the developer's machine, which is arm64 for the maintainer.
+and `build-debug (arm64)`. A pull request runs the build and sanitizer jobs
+and `lint` on amd64 only, and `build-release` not at all; every push to
+`develop`, and every dispatched run, runs them all on both architectures.
+`release-image` runs only for a release or hotfix branch, on its pull
+request into `main` and on a run dispatched on it, always on both
+architectures (see [Versioning and releases](#versioning-and-releases)). A
+failure only arm64 or the release build catches shows on `develop` and is
+fixed with a `bugfix/` pull request. The architecture-dependent code is
+written and tested once, so such failures grow rarer, and the pre-push hook
+builds and tests the debug preset on the developer's machine, which is
+arm64 for the maintainer.
 `audit` checks the GPU module on both
 architectures. `lint` runs on both, on `develop`, so that the code only arm64
 compiles, such as its CPU check, is linted too; each architecture keeps its
@@ -530,7 +568,8 @@ Every job of the workflows sets `timeout-minutes`, its usual duration (a
 cold compiler cache included) with margin, so that a hang ends the job
 instead of holding the runner for GitHub's default of six hours; a hung
 test ends sooner, at its own time limit (see [Testing
-policy](#testing-policy)).
+policy](#testing-policy)). A job that calls a reusable workflow cannot set
+one: the OSV-Scanner job of the vulnerabilities workflow is the exception.
 
 The rulesets of `develop` and `main` require `gate` in place of those
 jobs and of lint: a matrix job that a pull request does not need is reported
@@ -581,8 +620,6 @@ changes (`forge/changes.py`):
 | penumbra: `apps/penumbra/` and `forge/penumbra.py` | `lint` and `penumbra` |
 | Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread`, `sanitize-realtime` and `lint`, on amd64 |
 
-`build-release`, and every job on arm64, run on every push to `develop` and
-on dispatched runs, not on pull requests.
 `sanitize-realtime`, the RTSan build, runs on pull requests too, and `gate`
 needs it: a C++ change may make a nonblocking function block at run time,
 which only this build sees. `coverage` is not a required check: it runs on
@@ -590,12 +627,11 @@ every push to `develop` and on dispatched runs, never on pull requests,
 and fails only when the build or a test does: it writes the coverage per
 module to the job's summary and keeps the HTML report as the
 `coverage-report` artifact of the run. Nor is `bench`, which runs on the
-same events (see [Benchmarks](#benchmarks)). A pull request that changes a network parser, its fuzz targets or their build also
-runs the `fuzz` workflow, which fuzzes its targets for two minutes in all
-under ASan and two under UBSan; the daily run on `develop` fuzzes them for an
-hour.
+same events (see [Benchmarks](#benchmarks)). A pull request that changes a
+network parser, its fuzz targets or their build also runs the `fuzz`
+workflow (see [Fuzz targets](#fuzz-targets)).
 
-On a pull request, `lint` analyses only what it changes: clang-tidy and the
+On a pull request, `lint` analyzes only what it changes: clang-tidy and the
 clang-query rules the translation units its files affect, pylint every
 Python file when it changes one, actionlint every workflow when it changes
 one. It lints every file when the pull request changes what they all depend
@@ -636,8 +672,9 @@ clang-query, the hooks and CI.
 
 - `-Wunsafe-buffer-usage` is an error: no pointer arithmetic or raw indexing.
   Unsafe buffer access is allowed only between the unsafe-buffer begin/end
-  macros of the safety header, **immediately preceded by a `// SAFETY:` comment** that
-  explains why the access is sound. The hooks and CI verify the comment.
+  macros of the safety header (`include/umbra/core/safety.h`),
+  **immediately preceded by a `// SAFETY:` comment** that explains why the
+  access is sound. The hooks and CI verify the comment.
 - No raw `new`/`delete`/`malloc`/`free`, no C arrays. Follow the rule of
   five, make locals `const` by default, a pointer that is never made to
   point elsewhere included (`T* const`), initialize everything, and mark
@@ -689,7 +726,7 @@ clang-query, the hooks and CI.
   `std::optional<bool>`, `std::vector<bool>` and `std::bitset` used as flags).
   Use an `enum class` with an explicit underlying type.
 - `bool` is allowed only as a predicate return type, a local variable, or
-  `std::atomic<bool>` for inter-thread signalling. Predicates start with
+  `std::atomic<bool>` for inter-thread signaling. Predicates start with
   `Is`, `Has`, `Can`, `Should`, `Contains` or `Equals`.
 - Implicit conversions to `bool` are errors: compare explicitly.
 
@@ -765,7 +802,7 @@ clang-tidy families and the function limits below) or different
 
 - Formatting is clang-format with Google style; pointers bind to the type
   (`int* p`), as in Google style.
-- clang-tidy and the clang-query rules analyse umbra's own code: the
+- clang-tidy and the clang-query rules analyze umbra's own code: the
   translation units of `apps/` and `src/`, and through them the headers of
   `include/`. Tests and benchmarks are not linted; they are still formatted
   and checked by the shared validators.
@@ -802,7 +839,7 @@ clang-tidy families and the function limits below) or different
 - Every `NOLINT` names the check and gives a reason, for example
   `// NOLINT(bugprone-narrowing-conversions): <reason>`. The clang-query
   rules (`checks/queries/`: `umbra-bool-parameter`, `umbra-bool-field`,
-  `umbra-predicate-name`) honour `NOLINT(umbra-<rule>)` on the line, or
+  `umbra-predicate-name`) honor `NOLINT(umbra-<rule>)` on the line, or
   `NOLINTNEXTLINE(umbra-<rule>)` on the line above, only when it carries a
   reason.
 - The namespace matches the directory: `umbra::<module>` in
@@ -877,7 +914,7 @@ clang-tidy families and the function limits below) or different
 
 ### Math
 
-Review checks these rules; no tool does yet.
+Review checks these rules; no tool does.
 
 - umbra's code names umbra's math types, `umbra::math`
   (`include/umbra/math/`): a `Point`, a `Vector`, a `Direction` and a
@@ -891,21 +928,22 @@ Review checks these rules; no tool does yet.
   only in `umbra::math` and in the bridges
   (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 - The migration is in stages: the device's interface (render data, the
-  film, the light shapes, the camera rays), its single-source code and the
-  CPU and GPU devices use `umbra::math` today, and the rest of the code
-  still names Imath's types. Where migrated code meets code that is not,
-  `FromImath` and `ToImath` mark the crossing. New code for points,
-  vectors, directions, normals and transforms uses `umbra::math`; Imath's
-  other types (2D vectors, 3×3 matrices, colors, boxes, quaternions) stay
-  until the last stage.
+  film, the light shapes, the camera rays), its single-source code, the
+  CPU and GPU devices and the render delegate use `umbra::math` today, and
+  the rest of the code still names Imath's types. Where migrated code meets
+  code that is not, `FromImath` and `ToImath` mark the crossing. New code
+  for points, vectors, directions, normals and transforms uses
+  `umbra::math`; Imath's other types (2D vectors, 3×3 matrices, colors,
+  boxes, quaternions) stay until the last stage.
 - Never write a math function or type that Imath already has: dot and
   cross products, normalization, `Imath::lerp`, `Imath::clamp`, transforms
   of points and vectors, inverses, bounds. Every operation of
   `umbra::math` forwards to Imath's; a helper Imath lacks is built on
   Imath's types, in `umbra::math`.
 - OpenUSD's Gf types stay at the Hydra boundary: the render delegate
-  converts them to Imath where it reads them from Hydra, and computes only
-  with Imath past that read.
+  converts them to umbra's math types where it reads them from Hydra, a
+  quaternion to Imath's, and computes only with those past that read
+  (`src/delegate/gf.h`).
 - Imath's throwing parts are not used: `Frustum` and the `exc`/`singExc`
   variants of the matrix functions. umbra checks degenerate input itself and
   returns `std::expected`.
@@ -929,8 +967,8 @@ the `descriptions` job checks only that every file has a description block.
 - **The theory lives in the code.** A file's description holds the full
   theory of what it implements; there is no separate theory document.
 - **Owner file.** A concept several files share (the camera model, the
-  units of light, the colour spaces, ...) has one owner file, usually where
-  it is implemented, which explains it in full. Every other file summarises
+  units of light, the color spaces, ...) has one owner file, usually where
+  it is implemented, which explains it in full. Every other file summarizes
   it in one or two sentences and points at the owner by path
   (`See include/umbra/device/camera_rays.h.`).
 - **Header and source.** The `.h` says *what and why*: the theory, the
@@ -948,7 +986,7 @@ the `descriptions` job checks only that every file has a description block.
   classes, structs, enums and each enumerator, functions and methods
   (public, private and in anonymous namespaces), fields, type aliases,
   constants, macros and concepts. Exempt: local variables, overrides that
-  only fulfil the base's contract (say which base when it is not obvious),
+  only fulfill the base's contract (say which base when it is not obvious),
   and special members that do nothing special (`= default`). Inside a
   function, every step of the algorithm that is not obvious is commented.
 - **Tests, benchmarks, apps.** The same bar. A test's description says which
@@ -960,7 +998,7 @@ the `descriptions` job checks only that every file has a description block.
   loses nothing the name and type do not already say, rewrite it. A comment
   adds at least one of: units and coordinate space (meters? world or object
   space? radiance or irradiance?), valid range and invariants, ownership and
-  lifetime, physical or mathematical meaning, behaviour at the edges, or why
+  lifetime, physical or mathematical meaning, behavior at the edges, or why
   it exists. An accessor's field carries the full documentation; the
   accessor says what the field does not (whether it may change during a
   render, whether it is cheap), or else points at the field
@@ -1039,7 +1077,7 @@ double focus_distance = 0.0;
   called by production code, or deleted with its tests. When production
   computes something another way than such a function, production calls
   the function if it duplicates it, and otherwise the tests check the way
-  production computes it; production never changes its behaviour only to
+  production computes it; production never changes its behavior only to
   give a function a caller.
   Test support that the tests of several modules or the benchmarks share is
   a static library of `tests/<module>/`, `umbra_<module>_test_support`
@@ -1053,8 +1091,8 @@ double focus_distance = 0.0;
   automated suite, in the same pull request, whatever the module: rendering,
   the network, the command line or files. A smaller change adds tests when
   the maintainers ask for them. Third-party dependencies are never tested.
-- There is no one-test-per-source rule and no coverage gate: coverage
-  informs, with no minimum to meet. The coverage preset
+- No rule asks for a test of every source file, and there is no coverage
+  gate: coverage informs, with no minimum to meet. The coverage preset
   (`python3 -m forge coverage`: clang source-based coverage, merged with
   llvm-profdata) writes llvm-cov reports of every source file of `src/` to
   `build/coverage/report/`
@@ -1065,7 +1103,9 @@ double focus_distance = 0.0;
   coverage per module. CI's `coverage` job runs both on every push to
   `develop`, for information only.
 - A tested source file gets one test file under `tests/<module>/`, mirroring
-  the module tree.
+  the module tree. A module's tests build into one executable,
+  `build/<preset>/tests/<module>/umbra_<module>_tests`; run one test of it
+  with `--gtest_filter=<Suite>.<Test>`.
 - A property test states once what holds for every input of a domain, such
   as "`WrappingMul` is the product modulo 2ᴺ" (`tests/core/wrapping_test.cc`),
   and checks it on inputs that FuzzTest generates: a `FUZZ_TEST` in a test
@@ -1082,8 +1122,9 @@ double focus_distance = 0.0;
   it links, are libraries of the deps image that only tests link:
   `python3 -m forge lint --only modules` fails when any other target
   reaches either.
-- Test bodies follow the same lint rules, except the function-size limit and
-  cognitive complexity.
+- Tests are not linted, so the function limits do not bind a test's body;
+  they are formatted and checked by the shared validators (see
+  [Style and lint](#style-and-lint)).
 - Tests cover the libraries of `src/`. The umbra program of `apps/umbra/`
   mostly glues what they offer together, so it has no benchmarks of its own
   parts, and unit tests only of the parts it owns beyond the glue: how it
@@ -1109,34 +1150,35 @@ double focus_distance = 0.0;
 - The reference image tests, `tests/references/` (`umbra_reference_tests`),
   are end-to-end tests too: each scene there, `<scene>.usda`, is rendered
   by the built `umbra` on the CPU device and compared, pixel by pixel, with
-  its reference, `<scene>.exr` beside it, which the repository keeps. A
+  its reference image, `<scene>.exr` beside it, which the repository keeps. A
   pixel fails when, in any channel, |rendered − reference| > absolute
   tolerance + relative tolerance × |reference|, and the test fails when any
   pixel does, or when the two differ in a channel, the resolution or the
   data window. The tolerances are stated once, in
   `tests/references/reference_image.h`, with the measurement that justifies
   them; they cover the rounding that another architecture or preset
-  changes, not a change of what is rendered. The references are rendered
-  by the release preset, on the CPU, and one reference serves amd64 and
-  arm64 and every preset; the GPU is compared with the CPU, not with a
-  reference. A failure says how many pixels failed, the greatest error and
-  its pixel, and writes the render, the reference and their difference
-  under the build tree, `build/<preset>/reference-failures/<scene>/`
+  changes, not a change of what is rendered. The reference images are
+  rendered by the release preset, on the CPU, and one reference image
+  serves amd64 and arm64 and every preset; the GPU is compared with the
+  CPU, not with a reference image. A failure says how many pixels failed,
+  the greatest error and its pixel, and writes the render, the reference
+  image and their difference under the build tree,
+  `build/<preset>/reference-failures/<scene>/`
   (`rendered.exr`, `reference.exr`, and `difference.exr` when the two have
   the same channels and windows): open them with
   `tev` (see [Viewing images](#viewing-images)). In CI they are an artifact
   of the job, `reference-failures-<preset>-<arch>`.
   `python3 -m forge check --references` renders every scene again with the
-  release preset and rewrites its reference; nothing else writes one, no
+  release preset and rewrites its reference image; nothing else writes one, no
   test and no hook, and the same commit on the same machine writes the same
   bytes. A scene renders one frame of one product, small, about 64×64
   pixels, and with one sample per pixel: a frame of several sample passes
   folds them as running means in films whose passes depend on the run's
-  timing, so its last bits vary from run to run, and its reference would
-  change at every rewrite. A feature that
-  moves pixels adds a scene of its own, with its reference. The
-  references' budget, which `checks/reference_budget.py` validates among
-  the shared validators, is 64 KiB a file and 1 MiB in all.
+  timing, so its last bits vary from run to run, and its reference image
+  would change at every rewrite. A feature that moves pixels adds a scene
+  of its own, with its reference image. The reference images' budget, which
+  `checks/reference_budget.py` validates among the shared validators, is
+  64 KiB a file and 1 MiB in all.
 - penumbra (`apps/penumbra/`) is an application of its own, in Python, and
   has tests of its own: unittest modules `*_test.py` in
   `apps/penumbra/tests/`, which `python3 -m forge check --penumbra` runs
@@ -1149,7 +1191,7 @@ double focus_distance = 0.0;
   it, `checks/<validator>_test.py`, and `python3 -m forge lint` runs every
   such module.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
-  locally and in CI, but for the labelled ones below.
+  locally and in CI, but for the labeled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...
   LABELS gpu)`). CI runners have no GPU, so the test presets leave them out
   (`ctest -LE gpu`); run them on a GPU host with
@@ -1330,7 +1372,7 @@ need a GPU never run in CI.
 The cluster's transfers are timed in one process, in memory and over TCP on
 the loopback: `umbra_cluster_benchmarks` times a connection's throughput and
 round trip for messages of 64 B to 1 MiB, the largest a message carries.
-Its loopback cases are named and labelled `loopback`: no packet leaves the
+Its loopback cases are named and labeled `loopback`: no packet leaves the
 machine, so they time the kernel's TCP path, not a network. To measure a
 real link, render on two machines with umbra itself:
 
@@ -1361,7 +1403,8 @@ point even where that is a private header of its module
 target is added, and no other parser gets unit tests. `fuzz/fuzz.h` explains
 what a target checks. A `FUZZ_TEST` of the tests is not a fuzz target: it is
 a property test, run in FuzzTest's unit-test mode from a fixed seed (see
-Testing policy), never fuzzed, and these rules do not limit it.
+[Testing policy](#testing-policy)), never fuzzed, and these rules do not
+limit it.
 
 - They build only in the `fuzz` preset (`UMBRA_FUZZ`, with the asan
   preset's sanitizers), which builds nothing else; the other presets and
@@ -1375,10 +1418,11 @@ Testing policy), never fuzzed, and these rules do not limit it.
 - The seed corpora are written by the encoders the parsers answer: when an
   encoder changes, rewrite them with
   `cmake --build --preset fuzz-seeds` and commit them.
-- ClusterFuzzLite runs them in CI (`.github/workflows/fuzz.yml`): five
-  minutes under ASan and under UBSan on a pull request that changes a
-  parser or its targets, an hour every day on `develop`, which keeps the
-  corpus the pull requests start from, and a weekly pruning of that corpus.
+- ClusterFuzzLite runs them in CI (`.github/workflows/fuzz.yml`): two
+  minutes in all under ASan and two under UBSan on a pull request that
+  changes a parser, its targets or their build, an hour every day on
+  `develop`, under ASan, which keeps the corpus the pull requests start
+  from, and a weekly pruning of that corpus.
   It builds them in its own image, `.clusterfuzzlite/Dockerfile`, on
   OSS-Fuzz's builder rather than umbra's toolchain image: it runs them in
   OSS-Fuzz's runner image, whose C library is older than the toolchain
@@ -1419,19 +1463,20 @@ Testing policy), never fuzzed, and these rules do not limit it.
   it is compiled into umbra except the CUDA runtime, linked statically into
   `libumbra-gpu.so` as its license allows.
 - The images the Dockerfiles build on are pinned by digest. The Ubuntu
-  image is named once, in the `base` stage of `docker/toolchain.Dockerfile`,
-  as `ubuntu:<release>@sha256:<digest>`, the digest of its multi-platform
+  image is named in the `base` stage of `docker/toolchain.Dockerfile`, as
+  `ubuntu:<release>@sha256:<digest>`, the digest of its multi-platform
   image index; the other stages, and the helper image of
-  `python3 -m forge image --buildkit-cache`, start from it. The deps and release Dockerfiles take the
-  image they build on as two build arguments, its content-hash tag and the
-  digest of its manifest (`TOOLCHAIN_IMAGE` and `TOOLCHAIN_SHA256`,
-  `DEPS_IMAGE` and `DEPS_SHA256`), and pull it by the digest. The workflows
-  resolve the digest from the registry: `python3 -m forge image --published`
-  for the toolchain image, `python3 -m forge image --resolve` for the deps
-  image the
+  `python3 -m forge image --buildkit-cache`, start from it.
+  `docker/penumbra.Dockerfile` names the same image, by the same digest.
+  The deps and release Dockerfiles take the image they build on as two
+  build arguments, its content-hash tag and the digest of its manifest
+  (`TOOLCHAIN_IMAGE` and `TOOLCHAIN_SHA256`, `DEPS_IMAGE` and
+  `DEPS_SHA256`), and pull it by the digest. The workflows resolve the
+  digest from the registry: `python3 -m forge image --published` for the
+  toolchain image, `python3 -m forge image --resolve` for the deps image the
   devcontainer pins by its tag.
 - Updates arrive as weekly pull requests titled `build(deps): bump ...` and
-  labelled `dependencies`, one per dependency:
+  labeled `dependencies`, one per dependency:
   - GitHub Actions are updated by Dependabot.
   - The digest of the Ubuntu image is updated by Dependabot when Docker Hub
     republishes its tag. A new digest changes the toolchain image's inputs:
@@ -1452,7 +1497,7 @@ Testing policy), never fuzzed, and these rules do not limit it.
     version from its Dockerfile `ARG` and compares it with the newest stable
     release upstream: GitHub releases (tags for ctcache), and for CUDA the
     newest `redistrib_<version>.json` of NVIDIA's redist site. It keeps one
-    issue, "Newer toolchain downloads available", labelled `dependencies`:
+    issue, "Newer toolchain downloads available", labeled `dependencies`:
     opened when a download is behind, updated in place, closed once all are
     current. It lists each download's pinned and newest versions with the
     release notes, and the minimum driver of OptiX, or a link to CUDA's. Run
@@ -1472,12 +1517,12 @@ Testing policy), never fuzzed, and these rules do not limit it.
   every week and on demand; a pull request that changes what it ignores
   runs only the check of the ignores. OSV-Scanner checks each
   submodule's pinned commit against OSV.dev, and Grype the SBOM of the latest
-  release's image of each architecture, its Ubuntu packages among it (there
-  is none before the first release). The NVIDIA downloads are in no open
-  database and are not scanned. A run does not fail on a finding: each is a
-  code scanning alert in the Security tab, which closes once a run no longer
-  reports it. Fix it by moving the dependency, or, once you have verified
-  that umbra is not affected, ignore it in the scanner's configuration in
+  release's image of each architecture, its Ubuntu packages among it. The
+  NVIDIA downloads are in no open database and are not scanned. A run does
+  not fail on a finding: each is a code scanning alert in the Security tab,
+  which closes once a run no longer reports it. Fix it by moving the
+  dependency, or, once you have verified that umbra is not affected, ignore
+  it in the scanner's configuration in
   `.github/vulnerabilities/` (`osv-scanner.toml`, or `grype.yaml`, written
   as JSON) with a reason that starts with the date of the check,
   `YYYY-MM-DD: `, and says why, and for OSV-Scanner an `ignoreUntil` when it
@@ -1609,7 +1654,10 @@ Every commit and release tag must be cryptographically signed.
 
 - Signing uses SSH (`gpg.format ssh`) with your existing signing key, kept in
   the host's ssh-agent. The devcontainer forwards the agent and your host git
-  configuration, so private keys never enter the container.
+  configuration, so signing needs no key of its own in the container. It
+  also mounts the host's `~/.ssh` read-only, for ssh's configuration and
+  known hosts: the private key files there are readable inside the
+  container (`.devcontainer/devcontainer.json`).
 - The pre-push hook rejects pushes that contain unsigned commits.
 - CI requires every pull request commit to be reported as verified by GitHub,
   and the release job verifies that release tags are signed. Add your signing
@@ -1690,9 +1738,9 @@ After each edit by the `Write` or `Edit` tool, a hook runs
   the devcontainer, the agent is told once in a session and the file is left
   as it is;
 - it runs the shared file validators (SPDX, `NOLINT`, `SAFETY`,
-  assume-nonnull, `#pragma once`, namespaces and the description block) on
-  the file, and hands their messages to the agent unchanged. They rewrite
-  nothing: the fix is the agent's.
+  assume-nonnull, `#pragma once`, namespaces, the limits of lines and the
+  description block) on the file, and hands their messages to the agent
+  unchanged. They rewrite nothing: the fix is the agent's.
 
 A file no formatter or validator covers, a file outside the checkout, in a
 submodule or ignored by git passes untouched; a file of another checkout,
@@ -1724,7 +1772,7 @@ their own `.claude/settings.local.json`, which is never committed.
 3. Keep commits small, themed and signed. Major new functionality comes
    with its tests; see [Testing policy](#testing-policy).
 4. Run `python3 -m forge check --all` inside the devcontainer: lint, the
-   description check and every test preset.
+   description check, every test preset and penumbra's tests.
 5. Open the pull request against `develop` and fill in the template. Its title
    must be a Conventional Commit.
 
@@ -1756,17 +1804,18 @@ A pull request keeps the documents in step with the code it changes:
   [Testing policy](#testing-policy)), its description names each one by its
   path and says why it changed, with the old image, the new one and their
   difference attached as PNG, since GitHub shows no EXR: rewrite the
-  references with `python3 -m forge check --references`, and look at each
-  before committing it. CI's `conventions` job fails a pull request that
-  changes a reference its description does not name; editing the
-  description runs it again.
+  reference images with `python3 -m forge check --references`, and look at
+  each before committing it. CI's `conventions` job fails a pull request
+  that changes a reference image its description does not name; editing
+  the description runs it again.
 
 Every pull request must pass the checks the rulesets require:
 conventions, image, third-party and `gate`, which passes only when lint
-(which checks the formatting and the target graph too) and the build and
-sanitizer jobs the pull request needs passed or were skipped (see
-[Daily commands](#daily-commands)). Release and hotfix pull requests into
-`main` must also pass release and release-image on both architectures.
+(which checks the formatting and the target graph too), penumbra's tests
+and the build and sanitizer jobs the pull request needs passed or were
+skipped (see [Daily commands](#daily-commands)). Release and hotfix pull
+requests into `main` must also pass release and release-image on both
+architectures.
 
 ## Releases
 
@@ -1818,7 +1867,6 @@ Performance and Reverted.
 To cut a release:
 
 1. Run `git cliff --bumped-version` to compute the next version, `vX.Y.Z`.
-   The first release is 0.1.0.
 2. Create `release/X.Y.Z` from `develop`.
 3. Set the CMake project version to `X.Y.Z`
    (`project(umbra VERSION X.Y.Z ...)`), and penumbra's, which is umbra's
