@@ -3,12 +3,13 @@
 """Checks shared by the git hooks in .githooks/, forge and CI.
 
 Validator modules (branch_name, commit_message, and the file validators spdx,
-nolint, safety_comment, assume_nonnull, pragma_once and namespace) expose a
-``validate`` function that returns a list of human-readable error strings
-(empty when the input is valid) and a ``main`` entry point, so each can be
-run as ``python3 -m checks.<validator>``. ``conventions`` runs every file
-validator. A validator's tests, where it has them, are the unittest module
-beside it, ``<validator>_test.py``, which ``forge lint`` runs.
+nolint, safety_comment, assume_nonnull, pragma_once, namespace and
+file_length) expose a ``validate`` function that returns a list of
+human-readable error strings (empty when the input is valid) and a ``main``
+entry point, so each can be run as ``python3 -m checks.<validator>``.
+``conventions`` runs every file validator. A validator's tests, where it has
+them, are the unittest module beside it, ``<validator>_test.py``, which
+``forge lint`` runs.
 
 Driver modules run the tools: ``formatting`` (clang-format, pyink, isort),
 ``lint`` (clang-tidy, the clang-query rules of ``clang_query``, pylint,

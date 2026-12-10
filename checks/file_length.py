@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+"""Source files within their limit of lines.
+
+A file a reader cannot take in whole is read in pieces, and the invariants
+in the part not read are lost; a limit names the files that grew past what
+one reading holds (CONTRIBUTING.md, Style and lint):
+
+- a ``.cc`` or ``.cu`` of src/ and apps/umbra/, or the ``.cc.in`` a
+  build configures into one: 800 lines;
+- a header of include/ and src/ (``.h``, ``.cuh``, or the ``.h.in`` a
+  build configures into one): 500 lines;
+- tests/, benchmarks/, fuzz/ and every other tree: no limit.
+
+Every line counts, comments and blank lines included, since the reader takes
+them in too; the count is that of ``wc -l``, the line feeds, plus a last line
+left without one. A file that is one concept and cannot be cut cleanly is
+listed in ``EXCEPTIONS`` with the reason it cannot be split; any other file
+over its limit is split along clean boundaries.
+
+Usage: python3 -m checks.file_length [--staged] [PATH...]
+"""
+
+from collections.abc import Sequence
+import sys
+
+from checks import sources
+
+IMPLEMENTATION_SUFFIXES = (".cc", ".cc.in", ".cu")
+SOURCE_TREES = ("src/", "apps/umbra/")
+SOURCE_LIMIT = 800
+HEADER_TREES = ("include/", "src/")
+HEADER_LIMIT = 500
+# The files allowed over their limit, each mapped to why it cannot be split.
+EXCEPTIONS: dict[str, str] = {}
+
+
+def limit_of(path: str) -> int | None:
+    """Returns the most lines a file may have.
+
+    Args:
+        path: The file, relative to the repository root.
+
+    Returns:
+        The file's limit; None when it has none or is an exception.
+    """
+    if path in EXCEPTIONS:
+        return None
+    if path.endswith(IMPLEMENTATION_SUFFIXES) and path.startswith(SOURCE_TREES):
+        return SOURCE_LIMIT
+    if sources.is_header(path) and path.startswith(HEADER_TREES):
+        return HEADER_LIMIT
+    return None
+
+
+def applies_to(path: str) -> bool:
+    """Returns whether the file has a limit and is not an exception."""
+    return limit_of(path) is not None
+
+
+def validate(path: str, text: str) -> list[str]:
+    """Validates that a file is within its limit of lines.
+
+    Args:
+        path: The file, relative to the repository root.
+        text: The content of the file.
+
+    Returns:
+        The human-readable errors; empty when the file is within its limit.
+    """
+    limit = limit_of(path)
+    lines = text.count("\n") + (bool(text) and not text.endswith("\n"))
+    if limit is None or lines <= limit:
+        return []
+    return [
+        f"{path}:{limit + 1}: {lines} lines, over the limit of {limit}; "
+        "split it along clean boundaries (CONTRIBUTING.md, Style and lint)"
+    ]
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Validates the lengths of the given files.
+
+    Args:
+        argv: The arguments without the program name; ``sys.argv[1:]`` when
+            None.
+
+    Returns:
+        The process exit status: 0 when every file is within its limit, 1
+        otherwise.
+    """
+    return sources.validator_main(
+        "file over its limit of lines", applies_to, validate, argv
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

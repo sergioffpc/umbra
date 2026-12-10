@@ -715,6 +715,16 @@ clang-tidy families and the function limits below) or different
   `portability-avoid-pragma-once` is off.
 - Functions are limited to 40 lines, 30 statements, 8 branches, nesting depth
   3, 5 parameters, 12 variables and cognitive complexity 15.
+- Files are limited too: 800 lines for a `.cc` or `.cu` of `src/` and
+  `apps/umbra/`, 500 lines for a header of `include/` and `src/` (a `.in`
+  template counts as the file a build configures from it), and no
+  limit in `tests/`, `benchmarks/` and `fuzz/`. Every line counts, comments
+  and blank lines included, since a reader takes them all in; a file read in
+  pieces loses the invariants of the pieces not read. A file over its limit
+  is split along clean boundaries, one concept per file, never cut at a line
+  count. A file that is one concept and cannot be cut cleanly, such as a
+  table of data, is an exception, listed with its reason in `EXCEPTIONS` of
+  `checks/file_length.py`, the validator that enforces the limits.
 - Every `NOLINT` names the check and gives a reason, for example
   `// NOLINT(bugprone-narrowing-conversions): <reason>`. The clang-query
   rules (`checks/queries/`: `umbra-bool-parameter`, `umbra-bool-field`,
