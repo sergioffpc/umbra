@@ -2,6 +2,17 @@
 
 Umbra is a physically based path tracer. This glossary fixes the language of its domain.
 
+## Contents
+
+- [Devices](#devices)
+- [Distributed renders](#distributed-renders)
+- [The render farm](#the-render-farm)
+- [What umbra renders](#what-umbra-renders)
+- [Rendering](#rendering)
+- [Geometry](#geometry)
+- [Color](#color)
+- [Acronyms](#acronyms)
+
 ## Devices
 
 **Device**:
@@ -12,7 +23,7 @@ docs/adr/0013-devices-render-from-their-own-memory.md).
 
 **Render data**:
 What a device builds and renders from: its acceleration structures, and
-the buffers its kernels shade from, in its own memory
+the buffers it shades from, in its own memory
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 _Avoid:_ scene
 
@@ -89,8 +100,9 @@ and what it does between two batches, is not on it
 
 **Wavefront path tracer**:
 umbra's integrator: a path tracer split into wavefront stages joined by
-path queues, each stage processing a whole queue at a time, on every
-device (docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md).
+path queues, each wavefront stage processing a whole path queue at a time,
+on every device
+(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md).
 _Avoid:_ megakernel, which runs a path's every step in one function
 
 **Wavefront stage**:
@@ -141,7 +153,7 @@ the coordinator's folded film after each fold: tev, with `--display`
 **Cluster**:
 One coordinator and the render nodes that render for it, named by a string
 that both take with `--cluster`
-(ADR 0024,
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). Its
 machines are one resource, as the literature's cluster is (Pfister, *In
 Search of Clusters*): they share each frame's sample passes, so that each
@@ -172,10 +184,7 @@ the same build, and a run is resumed by the build that suspended it
 **Coordinator**:
 What orchestrates a render, `umbra render`: it reads the render settings,
 hands out blocks of sample passes, folds the films, denoises and writes. It
-has no devices and runs no sync; it opens the stage only to read the render
-settings of every frame and digest its layers, and closes it before the run
-begins, so it holds no scene while the run renders; with `--cluster` it
-announces its cluster by mDNS
+has no devices, runs no sync and holds no scene while the run renders
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 
@@ -405,13 +414,9 @@ _Avoid:_ job, render for the whole run
 
 **Run directory**:
 The directory that holds every file a run writes: its render products, its
-checkpoint and its report, at `<root>/<scene>/<settings>/<frames>/`, where
-`<frames>` is the run's range and step, `1-24` or `1-24x2`, so that the
-tasks of a render farm sharing a root each have their own. The movies of
-`umbra encode`, which join the frames of every run directory of a scene and
-settings, go beside them, in `<root>/<scene>/<settings>/`. What it holds
-decides what a run does: missing or empty, the run starts; holding a
-checkpoint, it resumes; holding other files, it is refused
+checkpoint and its report, at `<root>/<scene>/<settings>/<frames>/`, so
+that the tasks of a render farm sharing a root each have their own. What it
+holds decides whether a run starts, resumes or is refused
 (docs/adr/0030-a-run-writes-into-its-own-directory.md,
 docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
 _Avoid:_ output directory, render folder
@@ -498,8 +503,9 @@ beside the reference color space
 
 **Coordinate space**:
 A frame, an origin and three right-handed axes in meters, in which a
-point, a vector or a normal is given by its coordinates. umbra has five:
-world, object, camera, light and shading (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
+point, a vector or a normal is given by its coordinates. umbra has six:
+world, object, camera, light, dome and shading
+(docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 _Avoid:_ coordinate system, frame of reference, basis
 
 **World space**:
@@ -553,7 +559,8 @@ perpendicular to the surface, not as it carries a vector.
 **Transform**:
 An affine map from one coordinate space to another, for row vectors, which
 carries the points, vectors and normals of the one into the other; two
-compose left to right (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
+compose left to right
+(docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 _Avoid:_ matrix, for this
 
 ## Color
@@ -708,7 +715,7 @@ contributor signs off on each commit, with `git commit -s`.
 DNS-based service discovery (RFC 6763): finding the instances of a service
 through their PTR, SRV and TXT records. Over mDNS, a render node finds its
 coordinator by it
-(ADR 0024).
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 **DOI**:
 Digital object identifier: the persistent identifier of a paper, resolved
@@ -765,6 +772,12 @@ The HDR video format of a movie: 10-bit PQ on BT.2020 primaries, with the
 static metadata of SMPTE ST 2086 and CTA-861.3
 (include/umbra/movie/hdr10.h).
 
+**HMAC**:
+Hash-based message authentication code (RFC 2104): a tag computed from a
+secret key and a message, through a hash. A coordinator and a render node
+prove that they hold the cluster token by the HMAC-SHA-256 of each other's
+challenge (include/umbra/cluster/token.h).
+
 **HPG**:
 High-Performance Graphics: the yearly conference on the performance of
 graphics systems and algorithms.
@@ -818,6 +831,11 @@ The IES standard file format for photometric data (ANSI/IES LM-63-19), in
 which an IES profile is written; LM names the IES's series of lighting
 measurement documents (src/delegate/ies_profile.h).
 
+**LPE**:
+Light path expression: a regular expression over the events of a light
+path, the source of a render var whose `sourceType` is `lpe`
+(include/umbra/render/render_vars.h).
+
 **LTO**:
 Link-time optimization: optimizing across translation units when the
 program is linked; the release preset uses it.
@@ -830,7 +848,7 @@ of its frames, in cd/m², which an HDR10 player reads to tone-map it.
 **mDNS**:
 Multicast DNS (RFC 6762): DNS questions and answers sent to every host on
 the local link, with no DNS server. A coordinator announces its cluster by
-it (ADR 0024).
+it (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 **MIS**:
 Multiple importance sampling: combining samples drawn from several
@@ -988,6 +1006,10 @@ its data, from which a ray's hit picks the program that shades it
 **SDR**:
 Standard dynamic range: images and displays of a conventional range of
 luminance, up to a paper white of about 100 cd/m².
+
+**SHA-1**:
+Secure Hash Algorithm 1, with a 160-bit digest: the hash of each layer in
+a stage identity (include/umbra/render/stage_identity.h).
 
 **SHA-256**:
 Secure Hash Algorithm 2 with a 256-bit digest: the hash that pins a
