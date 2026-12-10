@@ -118,7 +118,7 @@ of the repository:
 
 | Path | Contents |
 | --- | --- |
-| `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, intervals, report, tev, movies, the render node's stage); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
+| `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, `render` with its request (`render_request`) and its plan (`run_plan`) beside it, and beside them the parts the commands share (devices, frames, intervals, report, tev, movies, the render node's stage); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
 | `apps/penumbra/` | penumbra, umbra's render farm manager: a Python project (`pyproject.toml`), its package `penumbra/`, its dependencies pinned by hash (`requirements.txt`) and its tests (`tests/`, unittest modules `*_test.py`). CMake does not configure it, and the C++ checks leave it out |
 | `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`, and the test doubles and helpers they share, which never live in `src/`, `include/` or `apps/` (see [Testing policy](#testing-policy)). Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/` |
 | `examples/` | Example USD scenes to render |

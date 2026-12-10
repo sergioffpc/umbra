@@ -1732,7 +1732,7 @@ to one is a decision of its own:
 | The mDNS service type, `_umbra._tcp`, and its TXT key, `umbra` | Every build that browses the link | `include/umbra/discovery/cluster.h` | One-way: a render node no longer finds a coordinator of an earlier build |
 | The run directory's file names: `checkpoint`, `stats.<frame>.json`, and the directory's own, `<a>-<b>` or `<a>-<b>x<step>` | penumbra, which reads a task's run directory ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)) | `src/resume/`, `apps/umbra/stats_report.cc`, `apps/penumbra/penumbra/commands/run_directory.py` | Two-way: penumbra is released with umbra |
 | The stats file's schema, its `schema` field | Scripts, run after run | `apps/umbra/stats_report.cc`, [apps/umbra/README.md](../apps/umbra/README.md) | Two-way: `schema` is bumped |
-| The dry-run line, `umbra render --dry-run`'s JSON, its `schema` field | penumbra, from whichever release a job's image holds | `apps/umbra/commands/render.cc`, `apps/penumbra/penumbra/commands/render.py` | Two-way: `schema` is bumped, and penumbra refuses one it does not read |
+| The dry-run line, `umbra render --dry-run`'s JSON, its `schema` field | penumbra, from whichever release a job's image holds | `apps/umbra/commands/run_plan.cc`, `apps/penumbra/penumbra/commands/render.py` | Two-way: `schema` is bumped, and penumbra refuses one it does not read |
 
 A checkpoint is not among them: a resume demands the build that wrote it
 ([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)), and penumbra pins

@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How `umbra render` reads its request from its options and checks it,
+// before anything is started: it runs before the fork, so nothing here may
+// start a thread or initialize a library (see
+// apps/umbra/commands/render.cc, which owns that rule).
+
+#include "commands/render_request.h"
+
+#include <expected>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "command_line.h"
+#include "commands/command.h"
+#include "frames.h"
+#include "tev.h"
+#include "umbra/core/error.h"
+#include "umbra/resume/run_directory.h"
+
+namespace umbra::commands {
+namespace {
+
+using core::Error;
+using core::ErrorCode;
+using resume::kDefaultRoot;
+
+// The tev of `render`'s --display, if it has one.
+std::expected<std::optional<umbra::TevAddress>, Error> DisplayOf(
+    const cli::ParsedCommand& render) {
+  if (render.Count("display") == 0) {
+    return std::nullopt;
+  }
+  return umbra::ParseDisplay(render.Value("display"));
+}
+
+// Reads `render`'s --frames and --step into `request`. Fails when either is
+// malformed, or they give more frames than one process renders.
+std::expected<void, Error> ParseFrameOptions(const cli::ParsedCommand& render,
+                                             RenderRequest& request) {
+  if (render.Count("frames") > 0) {
+    const auto frames = umbra::ParseFrames(render.Value("frames"));
+    if (!frames.has_value()) {
+      return std::unexpected(frames.error());
+    }
+    request.frames = *frames;
+  }
+  if (render.Count("step") > 0) {
+    const auto step = umbra::ParseStep(render.Value("step"));
+    if (!step.has_value()) {
+      return std::unexpected(step.error());
+    }
+    request.step = *step;
+  }
+  // A requested range is checked now, so that too many frames is a usage
+  // error; the stage's range is known only once the scene is open.
+  if (!request.frames.has_value()) {
+    return {};
+  }
+  return umbra::Frames::Of(*request.frames, request.step)
+      .transform([](const umbra::Frames&) {});
+}
+
+// Checks `request`'s run directory root. Fails when it is empty.
+std::expected<void, Error> CheckRoot(const RenderRequest& request) {
+  if (request.root.empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument, "render: --root needs a directory"));
+  }
+  return {};
+}
+
+// Checks `request`'s --devices against its --cluster: without devices of
+// its own, the coordinator renders only with the render nodes that join
+// it, which need a cluster to find it. Fails when --devices=none comes
+// without --cluster.
+std::expected<void, Error> ParseRenderNodeOptions(
+    const RenderRequest& request) {
+  if (!HasOwnRenderNode(request) && !request.cluster.cluster.has_value()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              "render: --devices=none needs --cluster: without devices of "
+              "its own, the coordinator renders only with render nodes that "
+              "join it"));
+  }
+  return {};
+}
+
+}  // namespace
+
+bool HasOwnRenderNode(const RenderRequest& request) {
+  return request.devices != "none";
+}
+
+std::expected<RenderRequest, Error> ParseRender(
+    const cli::ParsedCommand& render) {
+  const auto scene = SceneOf(render);
+  if (!scene.has_value()) {
+    return std::unexpected(scene.error());
+  }
+  auto display = DisplayOf(render);
+  if (!display.has_value()) {
+    return std::unexpected(display.error());
+  }
+  const auto cluster = ParseClusterOptions(render);
+  if (!cluster.has_value()) {
+    return std::unexpected(cluster.error());
+  }
+  RenderRequest request{
+      .scene = *scene,
+      .settings = std::string(render.Value("settings")),
+      .frames = std::nullopt,
+      .step = 1.0,
+      .devices = render.Value("devices"),
+      .display = std::move(*display),
+      .root = render.Count("root") > 0 ? render.Value("root") : kDefaultRoot,
+      .cluster = *cluster,
+  };
+  const auto parsed =
+      CheckRoot(request)
+          .and_then([&] { return ParseFrameOptions(render, request); })
+          .and_then([&] { return ParseRenderNodeOptions(request); });
+  if (!parsed.has_value()) {
+    return std::unexpected(parsed.error());
+  }
+  return request;
+}
+
+}  // namespace umbra::commands
