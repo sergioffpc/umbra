@@ -5,7 +5,7 @@ docs/adr/0062-gpu-devices-on-both-architectures.md, under which the GPU
 module is built on arm64 as on amd64.
 
 This decision supersedes
-docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md, under which
+docs/adr/0065-linux-arm64-is-tuned-to-the-apple-m1.md, under which
 `linux/arm64` is built with `-mcpu=apple-m1` and needs the features of
 Armv8.4-A and most of Armv8.5-A. The arm64 hosts that take an NVIDIA GPU,
 servers with PCIe slots such as Ampere Altra and AWS Graviton2, have

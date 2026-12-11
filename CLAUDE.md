@@ -49,7 +49,7 @@ Before changing a module, read its `README.md` (`src/<module>/README.md`, `apps/
 - `ext`: 0017 *ext/ is a thin layer over each dependency*; 0028 *Movies are encoded by FFmpeg with libaom, as HDR10 AV1 in MP4*.
 - `apps/umbra`: 0002 *Diagnostics go to stderr, one line each; debug and trace on demand*; 0004 *Render devices are CPU NUMA nodes and GPUs, chosen per render*; 0007 *umbra renders spectrally from ACEScg inputs*; 0012 *umbra is a Hydra renderer: prims sync into each device's render data*; 0026 *A run is suspended to a checkpoint, resumed from it, or cancelled*; 0033 *Diagnostic signals are handled in-process*; 0034 *Stack reports name their functions*; 0037 *Render nodes are reached over one TCP connection, local or remote, and `umbra render` forks its own*; 0039 *A run directory's contents decide what a run does*; 0053 *The scheduler limits a run's time, through SIGTERM*; 0061 *Core reports diagnostics; the app presents them*.
 - `apps/penumbra`: 0053 *The scheduler limits a run's time, through SIGTERM*; 0054 *penumbra is umbra's render farm manager*; 0055 *Hosts run umbra in containers an agent starts*; 0056 *A task's run directory decides its state*.
-- Superseded: 0006 *Scenes enter through Hydra, which only syncs them into umbra's Scene*, by 0012; 0009 *Every light lights everything: no light or shadow linking*, by 0041; 0014 *A frame is rendered in tiles that devices take from one counter*, by 0021; 0015 *Tiles reach the render buffers as they finish*, by 0021; 0027 *A device that runs out of passes of a frame starts the next one*, by 0036; 0042 *A time limit suspends the run*, by 0053; 0057 *linux/arm64 is tuned to the Apple M1*, by 0060.
+- Superseded: 0006 *Scenes enter through Hydra, which only syncs them into umbra's Scene*, by 0012; 0009 *Every light lights everything: no light or shadow linking*, by 0041; 0014 *A frame is rendered in tiles that devices take from one counter*, by 0021; 0015 *Tiles reach the render buffers as they finish*, by 0021; 0027 *A device that runs out of passes of a frame starts the next one*, by 0036; 0042 *A time limit suspends the run*, by 0053; 0065 *linux/arm64 is tuned to the Apple M1*, by 0060.
 
 ## Agent skills
 
@@ -73,7 +73,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, and the arch
 
 ## Documents by audience
 
-`README.md` is for users (how to use umbra), `CONTRIBUTING.md` for developers (how to develop it), `docs/architecture.md` for how umbra works and is built. A PR that changes modules, flows, boundaries or deployment updates `docs/architecture.md` in the same PR. See **Pull requests** in `CONTRIBUTING.md`.
+`README.md` is for users (how to use umbra), with the manuals `apps/umbra/README.md`, `apps/umbra/diagnostics.md` and `apps/penumbra/README.md`; `CONTRIBUTING.md` is for developers (how to develop it), with `docs/maintaining.md` for CI, the dependencies and the releases, and `benchmarks/README.md` for the benchmarks; `docs/architecture.md` is for how umbra works and is built. A PR that changes modules, flows, boundaries or deployment updates `docs/architecture.md` in the same PR. See **Pull requests** in `CONTRIBUTING.md`.
 
 ## Math
 
