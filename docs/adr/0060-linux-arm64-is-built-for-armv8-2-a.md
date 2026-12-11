@@ -5,7 +5,7 @@ docs/adr/0062-gpu-devices-on-both-architectures.md, under which the GPU
 module is built on arm64 as on amd64.
 
 This decision supersedes
-docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md, under which
+docs/adr/0065-linux-arm64-is-tuned-to-the-apple-m1.md, under which
 `linux/arm64` is built with `-mcpu=apple-m1` and needs the features of
 Armv8.4-A and most of Armv8.5-A. The arm64 hosts that take an NVIDIA GPU,
 servers with PCIe slots such as Ampere Altra and AWS Graviton2, have
@@ -62,7 +62,7 @@ the Armv8.3-A to 8.5-A extensions.
   Neoverse N1 host, the arm64 servers that take a GPU.
 - **`-mcpu=neoverse-n1`.** The same features plus the crypto extensions, but
   tuned to the N1, which is not the core most arm64 users run: generic
-  tuning favours none.
+  tuning favors none.
 - **`-march=armv8-a`, with function multiversioning on the hot paths.** It
   reaches every arm64 core, but umbra's SIMD is in the dependencies, which
   would all lose FP16 and DotProd, and no host umbra targets lacks

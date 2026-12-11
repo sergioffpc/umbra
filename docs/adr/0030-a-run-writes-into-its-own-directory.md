@@ -97,7 +97,7 @@ is 3.
 
 The checkpoint's content stays a multipart OpenEXR file, as ADR 0026
 decides. Its name has no `.exr` suffix, so a glob of the run's images
-(`*.exr`) never takes it for a frame. Tools that read OpenEXR recognise it by
+(`*.exr`) never takes it for a frame. Tools that read OpenEXR recognize it by
 its contents: `tev checkpoint` opens it.
 
 The options change accordingly:

@@ -58,7 +58,7 @@ when every device has copied its tiles.
 The pixel filter is sampled, not splatted: each sample's position within its
 pixel follows the filter's distribution, and the sample counts with weight 1
 for that pixel only. A pixel's value is the mean of its samples. No sample
-writes to a neighbouring pixel, so no tile writes to another's pixels, and
+writes to a neighboring pixel, so no tile writes to another's pixels, and
 a tile's pixels are final when the device has rendered it.
 
 ## Considered options
@@ -80,7 +80,7 @@ a tile's pixels are final when the device has rendered it.
   more than one counter needs.
 - **A splatted pixel filter**, each sample weighted into the pixels within
   the filter's radius. Each tile would need a margin that overlaps its
-  neighbours', and the merge would add the margins instead of copying.
+  neighbors', and the merge would add the margins instead of copying.
 
 ## Consequences
 

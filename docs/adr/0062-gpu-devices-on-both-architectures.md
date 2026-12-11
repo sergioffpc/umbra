@@ -8,7 +8,9 @@ workstations with PCIe slots, such as Ampere Altra and AmpereOne, take the
 same cards as amd64 ones, and NVIDIA builds CUDA for them. Once umbra runs
 on their Neoverse N1 cores
 (docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md), the build is all
-that keeps their GPUs out. Everything else ADR 0029 decides stands.
+that keeps their GPUs out. Everything else ADR 0029 decides stands. This
+decision also revises docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md,
+which left the devices on arm64 as CPUs only.
 
 ## The GPU module does not depend on the CPU
 

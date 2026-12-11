@@ -3,7 +3,11 @@
 This decision revises docs/adr/0012-umbra-is-a-hydra-renderer.md: in a
 distributed render, only the render node is a Hydra renderer. It revises
 docs/adr/0013-devices-render-from-their-own-memory.md: the coordinator has
-no devices, and a render node's devices commit from its own sync.
+no devices, and a render node's devices commit from its own sync. It also
+revises docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
+docs/adr/0025-a-run-ends-with-measured-hints.md,
+docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md and
+docs/adr/0032-a-bridge-is-not-a-gateway.md, each as its own opening says.
 
 A distributed render has two roles. The **render node** renders: it opens
 the stage itself, from the same file by the same path as every other render

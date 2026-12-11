@@ -17,7 +17,7 @@ node, decided from the samples it happened to hold, the pixels that stop,
 and when, would depend on which machine rendered which pass and how fast:
 two runs of the same stage would stop different pixels at different passes,
 and their images would differ by more than rounding. That would break what
-sample passes give umbra: a frame rendered again matches its neighbours of
+sample passes give umbra: a frame rendered again matches its neighbors of
 the sequence, a region rendered again matches the frame it is patched into,
 a resumed run matches one that ran through, and the tests compare images.
 

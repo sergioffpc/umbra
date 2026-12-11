@@ -3,7 +3,9 @@
 This decision revises docs/adr/0002-cli-diagnostics-on-stderr.md: its rules
 for what the user sees on stderr stay as they are, and are now the rules of
 `apps/umbra`, not of `core`. ADR 0023's single measurement of each phase's
-time (docs/adr/0023-phases-are-timed-and-reported.md) stays in `core`.
+time (docs/adr/0023-phases-are-timed-and-reported.md) stays in `core`. It
+revises ADR 0023 on what writes each phase's line: the app's sink, not
+`ProgressPhase`.
 
 `core` is the bottom layer of umbra's libraries, yet it also owned how the
 command line presents its diagnostics. `ProgressPhase` counted and timed

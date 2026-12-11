@@ -11,7 +11,9 @@ commit and the merge of their films: besides those, they share one counter
 while a render product renders. It is revised by
 docs/adr/0027-devices-run-one-frame-ahead.md, under which a device that
 runs out of passes of a frame starts the next one, and each render product
-has a counter of its own. It is revised by
+has a counter of its own. ADR 0027 is superseded by
+docs/adr/0036-frames-render-one-after-another.md, under which frame N+1
+starts only once frame N is folded. It is revised by
 docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md, under which a product
 resumed from a checkpoint has a counter that hands out only the passes the
 checkpoint does not hold, rather than starting at zero, and a device hands
@@ -140,7 +142,7 @@ rendered.
 The pixel filter is sampled, not splatted: each sample's position within its
 pixel follows the filter's distribution, and the sample counts with weight 1
 for that pixel only. A pixel's value is the mean of its samples. No sample
-writes to a neighbouring pixel, so a batch updates each pixel's mean on its
+writes to a neighboring pixel, so a batch updates each pixel's mean on its
 own and the merge needs only the counts as weights.
 
 ## Adaptive sampling, later

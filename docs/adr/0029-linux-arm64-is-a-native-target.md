@@ -1,6 +1,6 @@
 # linux/arm64 is a native target, tuned to the Apple M2
 
-This decision is revised by docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md,
+This decision is revised by docs/adr/0065-linux-arm64-is-tuned-to-the-apple-m1.md,
 under which `linux/arm64` is built with `-mcpu=apple-m1` and the Apple M1 is
 supported, and its baseline in turn by
 docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md, under which it is
@@ -140,7 +140,7 @@ as well.
   tree, kept in the GitHub Actions cache, holds one tree per architecture
   within the same size limit, so its entries are evicted sooner.
 - Every test runs on both architectures. A test that relies on x86-64
-  behaviour, such as an instruction set or the rounding of an intrinsic,
+  behavior, such as an instruction set or the rounding of an intrinsic,
   must hold on both, or say why it does not.
 - The README's platform, the platform row of `docs/architecture.md` and the
   CPU check's messages change when the arm64 build lands, not before.

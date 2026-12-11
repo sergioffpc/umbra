@@ -23,8 +23,8 @@ A budget inside umbra as well would be a second place that decides the
 same thing, which the scheduler would have to keep in step with its own.
 What umbra would add, a line naming the limit and a clock that starts with
 the coordinator, is not worth that. The contract a scheduler relies on is
-in the README, under "Running umbra on a farm", and the decision in
-docs/adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md, which
+in apps/umbra/README.md, under "Running umbra on a farm", and the decision
+in docs/adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md, which
 supersedes ADR 0042.
 
 ## Prior requests

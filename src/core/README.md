@@ -65,15 +65,15 @@ Public headers (`include/umbra/core/`):
   once for the CPU and the GPU: clang compiles them for the CPU devices, and
   nvcc for the GPU devices. `UMBRA_NONBLOCKING` declares those of the hot
   path `[[clang::nonblocking]]` for clang, and nothing for nvcc. It is
-  core's so that `umbra::math`, which depends on core alone, marks its
-  functions with it too.
+  core's so that `umbra::math`, which depends on Imath and core alone,
+  marks its functions with it too.
 - `wrapping.h`: wrapping multiply, the only intentional overflow.
 - `floating_point.h`: the per-thread FTZ/DAZ (FZ on arm64) configuration.
 - `signal_stack.h`: each thread's alternate signal stack, on which the
   crash report of `apps/umbra` runs, so that a stack overflow is reported.
-- `thread_setup.h`: what every thread umbra starts, and every oneTBB pool thread
-  entering an arena of umbra's, does first: its floating point and its
-  alternate signal stack.
+- `thread_setup.h`: what every thread umbra starts, and every oneTBB pool
+  thread entering an arena of umbra's, does first: its floating point, its
+  alternate signal stack and its name.
 - `safety.h`: the `UMBRA_` annotation macros for lifetimes, nullability,
   thread safety and unsafe buffer regions, and the assertions of the
   invariants no type expresses, which abort with their message

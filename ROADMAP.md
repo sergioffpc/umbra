@@ -3,9 +3,10 @@
 What umbra intends to do, and not to do, from December 2026 through
 December 2027. Each item is a GitHub issue, where its detail and its state
 live, and each release is a GitHub milestone holding its issues; this file
-gives the direction and the order. The maintainer reviews it when a release
-ships, and at least once a year (see [GOVERNANCE.md](GOVERNANCE.md)). Until
-1.0.0, any release may break compatibility (see *Compatibility policy* in
+gives the direction and the order. The maintainer (see
+[GOVERNANCE.md](GOVERNANCE.md)) reviews it when a release ships, and at
+least once a year. Until 1.0.0, any release may break compatibility (see
+*Compatibility policy* in
 [CONTRIBUTING.md](CONTRIBUTING.md#compatibility-policy)).
 
 ## Where umbra is
@@ -17,18 +18,19 @@ writes its render products as OpenEXR files, denoised, with checkpoints to
 suspend and resume a run. What it does not have yet is an integrator that
 shades light: `color` holds the unlit base color of what each camera ray
 meets first (see the README's *Status*). penumbra, its render farm
-manager, queues jobs of frames across hosts and runs each chunk of frames
-as a container of umbra's release image (see the README's *penumbra*).
+manager, queues jobs across hosts and runs each task of a job as a
+container of umbra's release image (see the README's *penumbra, umbra's
+render farm*).
 
 ## Releases
 
 0.1.0 laid umbra's foundations, 0.2.0 settled the command line, and 0.3.0
 gave umbra a render farm manager. The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer
-whose stage kernels are written once and compiled for the CPU and for CUDA.
+whose wavefront stages are written once and compiled for the CPU and for CUDA.
 0.4.0 lays the ground it is written on, so that its mistakes are caught by
-the build rather than by review. Its tasks open the three releases after
-that; each later release builds on what the one before it renders. Within a
-release, the order below is the order of the work.
+the build rather than by review. The integrator's issues open the three
+releases after that; each later release builds on what the one before it
+renders. Within a release, the order below is the order of the work.
 
 ### [0.1.0: the foundations](https://github.com/sergioffpc/umbra/milestone/10)
 
@@ -55,8 +57,8 @@ confirmed and Ctrl-Z explained ([#568](https://github.com/sergioffpc/umbra/issue
 
 **Released on 2026-12-09.**
 
-Jobs split into chunks of frames, queued first in, first out, and run as
-containers of umbra's release image by an agent on each host
+Jobs split into tasks, queued first in, first out, and run as containers
+of umbra's release image by an agent on each host
 ([ADR 0054](docs/adr/0054-penumbra-is-umbras-render-farm-manager.md),
 [ADR 0055](docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md),
 [ADR 0056](docs/adr/0056-a-tasks-run-directory-decides-its-state.md)).
@@ -84,7 +86,7 @@ integrator's decision is recorded already ([#101](https://github.com/sergioffpc/
    ([#724](https://github.com/sergioffpc/umbra/issues/724)), a harness for the integrator's physical properties ([#725](https://github.com/sergioffpc/umbra/issues/725)),
    and reference image tests ([#726](https://github.com/sergioffpc/umbra/issues/726)).
 3. Documents for agents: a `CLAUDE.md` that stands on its own for the daily
-   work ([#727](https://github.com/sergioffpc/umbra/issues/727)), and a short one in each module of `src/` ([#728](https://github.com/sergioffpc/umbra/issues/728)).
+   work ([#727](https://github.com/sergioffpc/umbra/issues/727)).
 4. The feedback loop: `forge check` runs only the tests a change needs
    ([#729](https://github.com/sergioffpc/umbra/issues/729)), and Claude Code's hooks and permissions are set for the
    repository ([#730](https://github.com/sergioffpc/umbra/issues/730)).
@@ -202,6 +204,6 @@ given in place of RGB ([#614](https://github.com/sergioffpc/umbra/issues/614), [
 - Light controls with no physical counterpart, such as light filters, a
   light's per-lobe weights or colored shadows
   ([ADR 0010](docs/adr/0010-lights-are-physical.md)), or per-object
-  caustics; the features judged
-  not sensible for umbra in
+  caustics.
+- The features judged not sensible for umbra in
   [docs/research/production-renderers.md](docs/research/production-renderers.md).

@@ -80,9 +80,9 @@ LGPL, as shared libraries, and the install ships its corresponding source.
 Open Image Denoise has nested submodules of its own, pinned by its commit:
 `weights`, the trained weights of its filters, whose files are in Git LFS
 (`Apache-2.0`), and `external/cutlass`, NVIDIA's CUTLASS, which its CUDA
-device compiles in (`BSD-3-Clause`). `forge checkout-submodules` checks out
-these two and pulls the weights; it leaves out `external/composable_kernel`,
-which only the HIP device uses.
+device compiles in (`BSD-3-Clause`). `forge deps --checkout-submodules`
+checks out these two and pulls the weights; it leaves out
+`external/composable_kernel`, which only the HIP device uses.
 
 ## Ubuntu packages
 

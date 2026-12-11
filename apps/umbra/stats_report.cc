@@ -81,7 +81,8 @@ using ::umbra::ext::json::Member;
 using ::umbra::ext::json::Object;
 using ::umbra::ext::json::Value;
 
-// The version of the schema the lines follow, which the README documents.
+// The version of the schema the lines follow, which
+// apps/umbra/diagnostics.md documents.
 constexpr int kSchema = 3;
 
 // The error of a report file that cannot be written, for the errno

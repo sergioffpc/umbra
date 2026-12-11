@@ -16,7 +16,9 @@ Extended by docs/adr/0024-workers-find-their-coordinator-by-mdns.md, on how
 a worker finds its coordinator, joins a render that has started, leaves
 it, or fails. Revised by docs/adr/0027-devices-run-one-frame-ahead.md: a
 worker's devices commit each frame as they move to it, and render the
-products of up to two frames at once.
+products of up to two frames at once. ADR 0027 is superseded by
+docs/adr/0036-frames-render-one-after-another.md, under which no device
+ever holds two frames.
 
 This decision settles how a render reaches devices on other machines, which
 docs/adr/0004-render-devices.md and
@@ -84,7 +86,7 @@ buffers this final merge fills, as it does on one machine. No worker
 denoises its own film. A worker's film holds only part of the samples, so
 it is noisier and its denoise smooths away more detail. The denoiser is not
 linear, so a mean of denoised films is not the denoise of their mean. And
-each denoised pixel depends on a wide neighbourhood, so the denoiser needs
+each denoised pixel depends on a wide neighborhood, so the denoiser needs
 the whole converged image.
 
 ## A trusted network

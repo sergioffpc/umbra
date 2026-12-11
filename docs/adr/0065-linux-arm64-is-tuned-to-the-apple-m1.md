@@ -5,6 +5,10 @@ docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md: `linux/arm64` is
 built with `-march=armv8.2-a+fp16+dotprod+rcpc` and generic tuning, so
 that it also runs on the Neoverse N1 hosts that take an NVIDIA GPU.
 
+This record carried the number 0057, which
+docs/adr/0057-the-protocol-has-no-version-of-its-own.md took too; it is
+0065 so that a number names one decision.
+
 This decision revises docs/adr/0029-linux-arm64-is-a-native-target.md, under
 which `linux/arm64` is built with `-mcpu=apple-m2` and the Apple M1 is not
 supported. The use case of the arm64 image is the release image running in

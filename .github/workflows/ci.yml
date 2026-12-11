@@ -16,12 +16,13 @@ permissions:
   contents: read
 
 # The compiler cache of the build and sanitizer jobs, kept between runs by
-# actions/cache, one per preset, architecture and ref (see CONTRIBUTING.md,
-# Daily commands), and the coverage job's, on amd64. Each run saves a new
-# one: after a successful build, trimmed to the entries the build used, the
-# size of one build; the caches job then deletes the ones it supersedes, and
-# a closed pull request's go with it (caches.yml), so that develop's and
-# the open pull requests' fit in the repository's cache quota.
+# actions/cache, one per preset, architecture and ref (see
+# docs/maintaining.md, Continuous integration), and the coverage job's, on
+# amd64. Each run saves a new one: after a successful build, trimmed to the
+# entries the build used, the size of one build; the caches job then deletes
+# the ones it supersedes, and a closed pull request's go with it
+# (caches.yml), so that develop's and the open pull requests' fit in the
+# repository's cache quota.
 # CCACHE_MAXSIZE is only a ceiling. A checkout gives every file a new
 # modification time, which ccache would otherwise take as a header changed
 # during the compile, and look up each file through its preprocessed source,

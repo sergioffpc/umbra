@@ -41,10 +41,10 @@ Sources (`src/delegate/`):
   device's commit.
 - `hydra.h`: the render delegate, which creates the prims, chooses the
   shutter and the dicing view, places the lights, and commits.
-- `render_task.h`: the task that runs in HdEngine::Execute: it syncs, then
+- `render_task.h`: the task that runs in `HdEngine::Execute`: it syncs, then
   gives the frame in progress what the commit gave, has each product's
-  render pass prepare it, into the render buffers it creates for the
-  frame, and holds the frame for the devices.
+  render pass prepare it, into the render buffers it creates for the frame,
+  and holds the frame for the devices.
 - `frames_in_progress.h`: the frames in progress, two at most, the one the
   devices render and the one synced ahead, and the one owner of each from
   its sync to its finish: its change set and the host copies it views,
@@ -72,10 +72,10 @@ Sources (`src/delegate/`):
   over resolved, read as the file on disk it names.
 - `gf.h`: Gf's vectors, quaternions and matrices as the values the host
   copies hold: their components, or umbra's points, vectors and transforms
-  in the space Hydra gives each in (`PointOf`, `VectorOf`, `TransformOf`),
-  which the delegate converts what Hydra hands over to and computes with
-  past that read
-  (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
+  in the space Hydra gives each in (`PointOf`, `VectorOf`, `TransformOf`):
+  the delegate converts what Hydra hands over to them, and computes with
+  them past that read
+  (`docs/adr/0063-points-vectors-and-transforms-carry-their-space.md`).
 - `meters.h`: lengths in the stage's units in meters, as the host copies
   hold them.
 - `scene_index.h`: a prim's data source in the terminal scene index, for
@@ -100,10 +100,10 @@ Sources (`src/delegate/`):
   devices' films taken as partial films, which its render buffers hold as
   each is merged.
 - `frame_render.h`: the render of a frame's products on every device at
-  once, each device moving to the next product as it finds no pass left,
-  and going back to one it left that is given passes later,
-  frames one after another, and each product finished in order on the
-  host; a device that fails halts the render.
+  once, each device moving to the next product as it finds no pass left, and
+  going back to one it left that is given passes later, frames one after
+  another, and each product finished in order on the host; a device that
+  fails halts the render.
 - `ies_profile.h`, `ies_tilt.h`: IES profiles and their TILT data.
 - `motion.h`, `motion_samples.h`: motion within the shutter.
 - `subdivision.h`, `dicing.h`: the refinement of subdivision surfaces

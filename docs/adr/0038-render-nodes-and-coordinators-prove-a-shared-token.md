@@ -4,6 +4,8 @@ Revised by docs/adr/0057-the-protocol-has-no-version-of-its-own.md: the
 protocol has no version, so the exchange no longer makes it 3, and the
 coordinator checks the build alone.
 
+The command `umbra render-node` this ADR names is now `umbra join`.
+
 This decision revises docs/adr/0022-remote-devices-are-reached-over-tcp.md,
 under which the connections carry no authentication of their own and an
 untrusted network is the operator's tunnel to cross. It revises
@@ -103,8 +105,8 @@ submodule, as every dependency is.
 - The traffic after the handshake is neither encrypted nor authenticated
   per message: a peer that can alter packets in flight can relay a
   handshake and then change what follows. A cluster on a network its
-  machines do not trust runs inside a private network or a VPN, as the
-  README says.
+  machines do not trust runs inside a private network or a VPN, as
+  `apps/umbra/README.md` says.
 - mDNS stays unauthenticated: a peer can still see a coordinator, or
   announce a cluster's name first and keep the real coordinator from
   claiming it; it can no longer have a render node render for it.

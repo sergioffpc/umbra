@@ -22,6 +22,18 @@ linking, diffuse and specular multipliers, …) are ignored, with a warning.
 How umbra works inside is described in
 [docs/architecture.md](docs/architecture.md).
 
+## Contents
+
+- [About this project](#about-this-project)
+- [Status](#status)
+- [Install](#install)
+  - [With Podman](#with-podman)
+  - [Verify the image](#verify-the-image)
+- [Usage](#usage)
+- [penumbra, umbra's render farm](#penumbra-umbras-render-farm)
+- [Contributing](#contributing)
+- [License](#license)
+
 ## About this project
 
 Umbra's code is written entirely by artificial intelligence, with
@@ -56,15 +68,16 @@ machine's architecture:
 | `linux/amd64` | x86-64 with AVX2, FMA and BMI2 (`x86-64-v3`) | CPUs and NVIDIA GPUs |
 | `linux/arm64` | Armv8.2-A with FP16, DotProd and RCPC (`-march=armv8.2-a+fp16+dotprod+rcpc`): Apple M1 and later, Ampere Altra, AWS Graviton2 and later, NVIDIA Grace | CPUs and NVIDIA GPUs |
 
-The arm64 image needs Armv8.2-A with FP16, DotProd and RCPC, which the
-Neoverse N1 has: an older arm64 CPU, such as the Cortex-A72 of AWS Graviton and the Raspberry Pi 4,
-lacks some, and umbra stops on it with a fatal error that names what is
-missing. Both images carry the GPU module: an arm64 server or workstation
-with an NVIDIA GPU, such as an Ampere Altra with an RTX 50 series card,
-renders on it as an amd64 machine does. A Mac has no NVIDIA GPU, so there
-`umbra devices` lists CPU devices only. Both images run natively, never
-under emulation. The entrypoint is `umbra`, which runs as user and group
-65532 in `/work`, the directory to mount scenes and outputs on:
+The Neoverse N1 has every feature the arm64 image needs: an older arm64
+CPU, such as the Cortex-A72 of AWS Graviton and the Raspberry Pi 4, lacks
+some, and umbra stops on it with a fatal error that names what is
+missing. Both images carry the GPU module: an
+arm64 server or workstation with an NVIDIA GPU, such as an Ampere Altra with
+an RTX 50 series card, renders on it as an amd64 machine does. A Mac has no
+NVIDIA GPU, so there `umbra devices` lists CPU devices only. Both images run
+natively, never under emulation. The entrypoint is `umbra`, which runs as
+user and group 65532 in `/work`, the directory to mount scenes and outputs
+on:
 
 ```sh
 docker run --rm -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z devices
@@ -199,34 +212,19 @@ provenance (`umbra-X.Y.Z.intoto.jsonl`) and the signature
 
 `umbra help` lists the commands, and `umbra help <command>` every option of
 one. The repository's reference scene, the Cornell box, renders into
-`renders/cornell_box/final/cornell_box.exr`:
+`renders/cornell_box/final/default/cornell_box.exr`:
 
 ```sh
 umbra render examples/cornell_box.usda
 ```
 
 How to use umbra, task by task, is in
-[apps/umbra/README.md](apps/umbra/README.md):
-
-- [The environment umbra needs](apps/umbra/README.md#the-environment-umbra-needs)
-- [Completing commands in bash](apps/umbra/README.md#completing-commands-in-bash)
-- [Rendering a scene](apps/umbra/README.md#rendering-a-scene)
-- [Where a render writes](apps/umbra/README.md#where-a-render-writes)
-- [Choosing the devices](apps/umbra/README.md#choosing-the-devices)
-- [Rendering a range of frames](apps/umbra/README.md#rendering-a-range-of-frames)
-- [Checking a render without rendering it](apps/umbra/README.md#checking-a-render-without-rendering-it)
-- [Making a movie](apps/umbra/README.md#making-a-movie)
-- [Watching a render](apps/umbra/README.md#watching-a-render)
-- [Suspending and cancelling a render](apps/umbra/README.md#suspending-and-cancelling-a-render)
-- [Resuming a render](apps/umbra/README.md#resuming-a-render)
-- [Running umbra on a farm](apps/umbra/README.md#running-umbra-on-a-farm)
-- [Clusters](apps/umbra/README.md#clusters)
-- [Messages and logging](apps/umbra/README.md#messages-and-logging)
-- [Reporting a render's figures](apps/umbra/README.md#reporting-a-renders-figures)
-- [Hints at the end of a run](apps/umbra/README.md#hints-at-the-end-of-a-run)
-- [Exit status](apps/umbra/README.md#exit-status)
-- [When umbra crashes](apps/umbra/README.md#when-umbra-crashes)
-- [Where umbra is working](apps/umbra/README.md#where-umbra-is-working)
+[apps/umbra/README.md](apps/umbra/README.md), whose
+[contents](apps/umbra/README.md#contents) list the tasks: from rendering a
+scene, choosing its devices and its frames, to clusters, movies, reports
+and exit statuses.
+What umbra renders of a USD stage, and what it ignores, is in the manual's
+[Preparing a scene](apps/umbra/README.md#preparing-a-scene).
 
 ## penumbra, umbra's render farm
 
@@ -234,91 +232,8 @@ penumbra renders the frames of a scene across many machines: it splits a
 job into tasks of a few consecutive frames, queues them, and runs each as a
 container of umbra's release image on the farm's hosts. It is released with
 umbra and has its version. How to set up a farm and render on it is in
-[apps/penumbra/README.md](apps/penumbra/README.md):
-
-- [What a farm needs](apps/penumbra/README.md#what-a-farm-needs)
-- [Making the farm token](apps/penumbra/README.md#making-the-farm-token)
-- [Starting the engine](apps/penumbra/README.md#starting-the-engine)
-- [Starting an agent on each host](apps/penumbra/README.md#starting-an-agent-on-each-host)
-- [Installing the command line](apps/penumbra/README.md#installing-the-command-line)
-- [Rendering a job](apps/penumbra/README.md#rendering-a-job)
-- [Following a job](apps/penumbra/README.md#following-a-job)
-- [Stopping and resuming a job](apps/penumbra/README.md#stopping-and-resuming-a-job)
-- [Taking a host out](apps/penumbra/README.md#taking-a-host-out)
-- [Scripting the farm: the HTTP API](apps/penumbra/README.md#scripting-the-farm-the-http-api)
-
-## Preparing a scene
-
-A stage, and every layer it sublayers, references or payloads, is a USD
-file (`.usd`, `.usda`, `.usdc` or `.usdz`) or an Alembic file (`.abc`),
-whose transforms, geometry and cameras OpenUSD reads as prims, animated
-over the archive's time samples at 24 time codes per second. Umbra reads
-Alembic's Ogawa archives, its format since Alembic 1.5, not the legacy HDF5
-ones. An Alembic file holds no render settings, so a stage that is one
-opens but does not render: reference or sublayer it from a `.usda` that
-authors them.
-
-```usda
-#usda 1.0
-(
-    renderSettingsPrimPath = "/Render/final"
-)
-
-def "shot" (references = @shot010.abc@) {}
-
-def Scope "Render"
-{
-    # The RenderSettings "final", a camera, its products and vars.
-}
-```
-
-Umbra renders a stage through its `UsdRender` settings:
-
-- **Render settings**: the prim given with `--settings`, or else the one the
-  stage's `renderSettingsPrimPath` names. They must name a camera.
-  `disableMotionBlur` and `disableDepthOfField` are honoured.
-- **Render products**: each is written as the OpenEXR file its
-  `productName` names (`.exr` only), relative to the run directory (see
-  [Where a render writes](apps/umbra/README.md#where-a-render-writes))
-  unless absolute, its directories created. `$F`, `$F4` and `$FF` in the
-  name expand to the frame, whole, zero-padded to 4 digits, or exact.
-  Settings with no product render one, `<scene>.<frame>.exr` (`<scene>.exr`
-  at the default time), with its color.
-- **Render vars**: the raw sources `color`, `albedo`, `normal`, `depth` and
-  `denoised`, the source name defaulting to the var's name. Channels are
-  half, or float when the var's `dataType` is a float type. `lpe` and
-  `primvar` vars are written as 0, with a warning, and a `primvar` var has
-  as many channels as its `dataType` has components; one whose `dataType`
-  has more than 4 components (`matrix3d`, `matrix4d`, `frame4d`) is left
-  out, as are other vars, with a warning.
-- **`umbra:samplesPerPixel`**: the samples per pixel, on the render product
-  or else the render settings; 64 by default.
-- **`umbra:dicingRate`**: on the render settings, the longest a triangle's
-  edge of a subdivision surface may look from the camera, in pixels; 1 by
-  default.
-
-What umbra renders:
-
-- **Meshes**, subdivision surfaces included (Catmull-Clark, Loop and
-  bilinear), with their holes and numeric primvars, skinned by UsdSkel, and
-  instanced natively or by point instancers. Implicit surfaces (sphere,
-  cube, cylinder, cone, capsule, plane) render as meshes. Curves, points and
-  volumes are left out, with a warning.
-- **Lights**: UsdLux sphere, rect, disk, cylinder, distant and dome lights,
-  dome portals, emissive meshes (MeshLightAPI), light textures, color
-  temperature and IES profiles with their TILT data. Light filters, light
-  linking, shadow controls, `diffuse` and `specular`, `shaping:focus`,
-  `shaping:cone:softness` and `shaping:ies:angleScale` are ignored, with a
-  warning.
-- **Materials**: MaterialX and UsdPreviewSurface networks, and OSL shaders
-  (`.oso`), with their textures read in their color space. A mesh with no
-  material renders with its `displayColor`, or as 18% gray; so does a
-  material that umbra cannot translate, with a warning.
-- **Cameras**: perspective and orthographic, with their lens (focal length,
-  aperture, f-stop and focus distance), physical exposure and shutter; prims
-  that move within the shutter are sampled over it.
-- **Frames**: `--frames` and `--step` choose the time codes; by default, the
-  stage's start to end time codes.
+[apps/penumbra/README.md](apps/penumbra/README.md), whose
+[contents](apps/penumbra/README.md#contents) list the steps.
 
 ## Contributing
 
