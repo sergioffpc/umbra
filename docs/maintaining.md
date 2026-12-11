@@ -258,7 +258,7 @@ starting at 0.1.0. The version is declared in the CMake project.
 | `feat` | minor | minor |
 | `fix` | patch | patch |
 
-The move to 1.0.0 is a deliberate, manual decision by the maintainers
+The move to 1.0.0 is a deliberate, manual decision by the maintainer
 (`git cliff --bump major`); git-cliff never makes it on its own.
 
 git-cliff (configured in `cliff.toml`, installed in the devcontainer) computes

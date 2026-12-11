@@ -24,6 +24,19 @@ Some pages still describe the 2.0 packaging and disagree with newer ones;
 where they do, both are given and the disagreement is named. "Not
 documented" means no page of the space says it, not that Tractor lacks it.
 
+## Contents
+
+- [1. Architecture](#1-architecture)
+- [2. Job model](#2-job-model)
+- [3. Scheduling](#3-scheduling)
+- [4. Failure handling](#4-failure-handling)
+- [5. Progress and output](#5-progress-and-output)
+- [6. Job lifecycle at a glance](#6-job-lifecycle-at-a-glance)
+- [7. Interfaces](#7-interfaces)
+- [8. Operations](#8-operations)
+- [9. Relevance to umbra](#9-relevance-to-umbra)
+- [10. What the sources leave open](#10-what-the-sources-leave-open)
+
 ## 1. Architecture
 
 **Components.** Tractor is a central job queue, the *engine*, and an
@@ -98,7 +111,7 @@ a command:
   profile name ([Job Scripting][t-script]). Expressions combine keys with
   `&&` (or a comma), `||`, `!`, parentheses and quoted glob patterns, and
   test blade metrics: `@.disk` and `@.mem` (free GB), `@.nCPUs`, `@.cpu`
-  (load normalised by CPUs), `@.sa` (free slots) ([Job Scripting][t-script]).
+  (load normalized by CPUs), `@.sa` (free slots) ([Job Scripting][t-script]).
   Release 2.2 added a key for installed, not free, RAM ([Release
   Notes][t-rn]). Annotations in `Provides` make a key counted per blade
   (`Key(max:2)`), advertised only once another key is used up
@@ -108,7 +121,7 @@ a command:
 
 **Capacity.** A profile's `Capacity` sets when a blade stops asking for
 work: `MaxSlots` (concurrent commands; 0 means one per CPU), `MaxLoad`
-(normalised load average), `MinRAM` and `MinDisk` (free GB, optionally on a
+(normalized load average), `MinRAM` and `MinDisk` (free GB, optionally on a
 named disk). `UDI`, a site-defined *desirability*, makes some blades get
 work first, but only when blades are idle ([Server Profiles][t-profiles]).
 The page's own example sets `MaxSlots` to 1 while its text calls 0 the
@@ -244,12 +257,12 @@ then by the tier's **scheduling mode** ([Scheduling Modes][t-sched]):
 
 - **P+FIFO**, the default: the earliest-spooled job of the highest priority
   takes every blade it can use, then the next job.
-- **P+RR**: round-robin among jobs of equal priority; it favours jobs with
+- **P+RR**: round-robin among jobs of equal priority; it favors jobs with
   long tasks, and the page says it is rarely used in production.
 - **P+ATCL**, *active task count leveling*: the job with the fewest active
-  tasks gets the next blade; favours older jobs.
+  tasks gets the next blade; favors older jobs.
 - **P+ATCL+RR**: as ATCL, with a round-robin that spreads blades over time
-  across all jobs of a priority; favours the jobs that have waited longest
+  across all jobs of a priority; favors the jobs that have waited longest
   for a blade.
 - **P+CHKPT**: for checkpointing jobs (§4): FIFO, but each job is held once
   every active task has reached a checkpoint, and the top job resumes when
@@ -274,7 +287,7 @@ counter is at its maximum ([Limits Configuration][t-limits]). Each limit has:
   hosts, whatever the job.
 
 `-1` means unlimited ([Limits Configuration][t-limits]). The usual use is
-licence seats ([Job Scripting Operators][t-ops]). Current tallies are
+license seats ([Job Scripting Operators][t-ops]). Current tallies are
 queried with `/Tractor/queue?q=limits` ([Tractor URL API][t-url]).
 
 **Shares.** A limit with a `Shares` dictionary attributes its count to the
@@ -450,7 +463,7 @@ rendering ([Checkpoint-Resume and Incremental Processing][t-chk]).
 **Progress.** The blade scans each command's **stdout** for `TR_PROGRESS
 nnn%` or `ALF_PROGRESS nnn%`, an integer from 0 to 100, and sends it to the
 engine over UDP to draw the task's progress bar ([Job Scripting][t-script],
-[Configuration][t-config]). It also recognises RenderMan's own progress
+[Configuration][t-config]). It also recognizes RenderMan's own progress
 messages, Katana's wrapping of them, and Nuke's `Frame 42 (7 of 9)`
 ([Task Graph Pane][t-graph], [Release Notes][t-rn]); the RenderMan format
 is not spelled out in the pages. `--progresslimit` throttles the updates
@@ -565,7 +578,7 @@ clients. No webhook or outbound event hook on the engine is documented.
 The documented callbacks are on the blade: `TractorSiteStatusFilter` methods
 called on each command's launch, launch failure, end and output line, and
 on each request for work, which can add health tests such as a reachable
-licence server ([Site Status Filter][t-ssf]).
+license server ([Site Status Filter][t-ssf]).
 
 **Email.** `SiteSMTPServer` and `SiteDefaultMailDomain` let the engine mail
 administrators "important messages" or complete an account creation
@@ -631,38 +644,38 @@ use, to rebuild limit counts after a restart ([Glossary][t-glossary]).
 **Multiple engines.** The engine runs on one host ([System
 Requirements][t-sysreq]). Clients pick an engine by `--engine` or
 `TRACTOR_ENGINE`, and `MaxConcurrentDispatch` keeps a test engine from
-taking every licence seat of a shared licence server ([tractor-spool][t-spool],
+taking every license seat of a shared license server ([tractor-spool][t-spool],
 [Engine][t-engine]). No federation of engines, failover or shared queue
 between engines is documented.
 
-**Licensing.** The engine needs licences to dispatch, not to start: the
+**Licensing.** The engine needs licenses to dispatch, not to start: the
 seat count it acquires is the most commands it runs at once across the
 farm. Idle blades and the Dashboard use none
-([Getting Started][t-start], [Installation][t-install]). Licences come from
-a `pixar.license` file or a licence server ([Engine][t-engine]).
-RenderMan for Maya and RenderMan for Solaris include a Tractor licence
+([Getting Started][t-start], [Installation][t-install]). Licenses come from
+a `pixar.license` file or a license server ([Engine][t-engine]).
+RenderMan for Maya and RenderMan for Solaris include a Tractor license
 ([product page][t-product]).
 
 ## 9. Relevance to umbra
 
-This section maps Tractor's documented behaviour onto umbra's contract, as
-the README's *Running umbra on a farm*, [ADR 0053][adr53], [ADR 0026][adr26]
-and [ADR 0025][adr25] state it. It records what meets what; it decides
+This section maps Tractor's documented behavior onto umbra's contract, as
+*Running umbra on a farm* in [apps/umbra/README.md][farm],
+[ADR 0053][adr53], [ADR 0026][adr26] and [ADR 0025][adr25] state it. It records what meets what; it decides
 nothing.
 
 | umbra | Tractor | What the documentation says of the pair |
 |---|---|---|
-| SIGTERM suspends: the run writes its checkpoint and exits 75 ([ADR 0053][adr53]) | The blade interrupts with SIGINT, then SIGTERM, then SIGKILL, `--killdelay` apart; `--no-sigint` starts at SIGTERM ([tractor-blade][t-blade]) | Under the default, umbra's first signal is SIGINT, which cancels nothing and starts its 5-second confirmation (README); SIGTERM follows after the kill delay. Whether the escalation ever sends a second SIGINT is not documented. |
+| SIGTERM suspends: the run writes its checkpoint and exits 75 ([ADR 0053][adr53]) | The blade interrupts with SIGINT, then SIGTERM, then SIGKILL, `--killdelay` apart; `--no-sigint` starts at SIGTERM ([tractor-blade][t-blade]) | Under the default, umbra's first signal is SIGINT, which cancels nothing and starts its 5-second confirmation (`apps/umbra/README.md`); SIGTERM follows after the kill delay. Whether the escalation ever sends a second SIGINT is not documented. |
 | A grace period between SIGTERM and SIGKILL ([ADR 0053][adr53]) | `--killdelay` per blade ([tractor-blade][t-blade]) | The delay is a blade setting, not a job or command attribute; its default is not documented. |
 | Exit 75: suspended, requeue with the same command | Non-zero is an error; `-retryrc {75}` resets the command to Ready ([ops][t-ops]); `-resumewhile {exitcode 75}` relaunches it while it exits 75 ([chk][t-chk]) | Either names 75 per command. `CmdRetryrcRetryAttempts` caps the first, default 1 ([Engine][t-engine]); the pages state no cap on the second. |
 | Exit 1: failed, may be retried | `CmdAutoRetryAttempts`, default 0 ([Engine][t-engine]) | Auto-retry applies to every non-zero code not in `CmdAutoRetryStopCodes`. |
 | Exit 2: a usage error that a retry repeats | `CmdAutoRetryStopCodes` ([Release Notes][t-rn]) | 2 is not in the default stop list. |
 | Exit 130: cancelled, by a confirmed SIGINT | Signal deaths are reported negative, and exits by SIGINT are not retried ([Job Scripting][t-script], [Engine][t-engine]) | umbra exits with status 130 rather than dying of SIGINT, so Tractor would see 130, not -2; 130 is not in the default stop list. |
 | Exit 131 on SIGQUIT, after writing its stacks | Signal deaths are reported as the negative signal ([Job Scripting][t-script]) | umbra dies of SIGQUIT, so Tractor would see -3. |
-| The checkpoint is `checkpoint` in the run directory, a multipart OpenEXR; a run resumes whenever it is there, without a flag ([ADR 0026][adr26] as revised by ADR 0039) | `%r` for a recover flag; `-resumewhile {testcheckpoint exr FILE}` reads an EXR for checkpoint data ([chk][t-chk], [ops][t-ops]) | umbra takes no recover flag. Which EXR data `testcheckpoint` reads is not documented, so whether it would recognise umbra's checkpoint is unknown. |
-| A run resumes on any machine that sees the same `--root` (README) | `-resumepin 0`, the default, lets a resume run on any matching blade ([ops][t-ops]) | Same freedom; `-resumepin 1` would pin it. |
+| The checkpoint is `checkpoint` in the run directory, a multipart OpenEXR; a run resumes whenever it is there, without a flag ([ADR 0026][adr26] as revised by ADR 0039) | `%r` for a recover flag; `-resumewhile {testcheckpoint exr FILE}` reads an EXR for checkpoint data ([chk][t-chk], [ops][t-ops]) | umbra takes no recover flag. Which EXR data `testcheckpoint` reads is not documented, so whether it would recognize umbra's checkpoint is unknown. |
+| A run resumes on any machine that sees the same `--root` (`apps/umbra/README.md`) | `-resumepin 0`, the default, lets a resume run on any matching blade ([ops][t-ops]) | Same freedom; `-resumepin 1` would pin it. |
 | No time limit in umbra; the scheduler ends a run with SIGTERM ([ADR 0053][adr53]) | `-maxrunsecs` kills a command and records 10110 or 10111, which are in the default stop list ([ops][t-ops], [Release Notes][t-rn]) | The signal used by `-maxrunsecs` is not documented, nor is it said to go through the SIGINT/SIGTERM/SIGKILL escalation. |
-| Progress and messages on stderr; stdout holds results only (README) | Progress is scanned on stdout (`TR_PROGRESS nnn%`), logs capture both ([Job Scripting][t-script], [Logging][t-logging]) | umbra's progress line would reach the log but not the progress bar. |
+| Progress and messages on stderr; stdout holds results only (`apps/umbra/diagnostics.md`) | Progress is scanned on stdout (`TR_PROGRESS nnn%`), logs capture both ([Job Scripting][t-script], [Logging][t-logging]) | umbra's progress line would reach the log but not the progress bar. |
 | Hints, lines starting `hint:` on stderr ([ADR 0025][adr25]) | `FilterSubprocessOutputLine()` sees every output line ([Site Status Filter][t-ssf]) | A site filter could act on them; Tractor has no built-in meaning for them. |
 | `stats.<frame>.json` in the run directory ([ADR 0053][adr53]) | Per-invocation rusage, times and exit code in the database; free-text `metadata` on job, task and command ([Glossary][t-glossary]) | Tractor documents no ingestion of a command's own figures file. |
 
@@ -733,6 +746,7 @@ nothing.
 [t-dbctl]: https://rmanwiki-27.pixar.com/space/TRA/22184286/tractor-dbctl
 [t-start]: https://rmanwiki-27.pixar.com/space/TRA/22184334/Getting+Started
 [t-install]: https://rmanwiki-27.pixar.com/space/TRA/22184336/Installation
+[farm]: ../../apps/umbra/README.md#running-umbra-on-a-farm
 [adr25]: ../adr/0025-a-run-ends-with-measured-hints.md
 [adr26]: ../adr/0026-a-run-is-suspended-to-a-checkpoint.md
 [adr53]: ../adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md

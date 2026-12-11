@@ -975,7 +975,7 @@ double focus_distance = 0.0;
 - A pull request that adds major new functionality adds tests of it to the
   automated suite, in the same pull request, whatever the module: rendering,
   the network, the command line or files. A smaller change adds tests when
-  the maintainers ask for them. Third-party dependencies are never tested.
+  the maintainer asks for them. Third-party dependencies are never tested.
 - No rule asks for a test of every source file, and there is no coverage
   gate: coverage informs, with no minimum to meet. The coverage preset
   (`python3 -m forge coverage`: clang source-based coverage, merged with

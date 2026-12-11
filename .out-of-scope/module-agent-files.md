@@ -31,7 +31,7 @@ a `CLAUDE.md` in the first is not loaded for a header in the second. Covering
 all three takes either three files per module or a rule under
 `.claude/rules/`, a third thing of `.claude/` to commit.
 
-The price is eleven files that each repeat a README, a section of
+The price is twelve files that each repeat a README, a section of
 `docs/architecture.md` and a table of forge, with a validator to keep the
 copies from drifting. umbra keeps one owner for each fact and points at it;
 the root `CLAUDE.md` tells an agent to read a module's `README.md` before
