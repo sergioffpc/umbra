@@ -22,8 +22,8 @@ that starts with the coordinator, is not worth a second source of truth.
 
 - **umbra has no time limit of its own.** A run's time is limited from
   outside, by SIGTERM or SIGTSTP, which suspend it.
-- **The interface with a scheduler is the process's**, which the README
-  documents under "Running umbra on a farm":
+- **The interface with a scheduler is the process's**, which
+  `apps/umbra/README.md` documents under "Running umbra on a farm":
   - **SIGTERM suspends**: the coordinator hands out no more passes, folds
     what its render nodes rendered, writes the checkpoint and the frames
     done, and exits with 75. A scheduler requeues a job that exits with 75,

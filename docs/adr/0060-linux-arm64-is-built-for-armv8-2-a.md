@@ -62,7 +62,7 @@ the Armv8.3-A to 8.5-A extensions.
   Neoverse N1 host, the arm64 servers that take a GPU.
 - **`-mcpu=neoverse-n1`.** The same features plus the crypto extensions, but
   tuned to the N1, which is not the core most arm64 users run: generic
-  tuning favours none.
+  tuning favors none.
 - **`-march=armv8-a`, with function multiversioning on the hot paths.** It
   reaches every arm64 core, but umbra's SIMD is in the dependencies, which
   would all lose FP16 and DotProd, and no host umbra targets lacks
