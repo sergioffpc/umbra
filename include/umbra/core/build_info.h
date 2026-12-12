@@ -3,8 +3,8 @@
 //
 // How the running binary was built: the commit, build type, target
 // architecture and compiler, which `umbra version` shows and a bug report
-// quotes. The values are written into src/core/build_info.cc.in on every
-// build.
+// quotes. cmake/GenerateBuildInfo.cmake writes the values into a copy of
+// src/core/build_info.cc.in on every build.
 
 #pragma once
 

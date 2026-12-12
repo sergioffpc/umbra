@@ -7,11 +7,11 @@
 //
 // An IEEE 754 binary32 float with sign s, 8-bit exponent field e and 23-bit
 // fraction f is normal when 1 ≤ e ≤ 254, with value (−1)ˢ · 1.f · 2⁽ᵉ⁻¹²⁷⁾,
-// the smallest being 2^−126 ≈ 1.18 · 10^−38. With e = 0 and f ≠ 0 it is
+// the smallest being 2⁻¹²⁶ ≈ 1.18 · 10⁻³⁸. With e = 0 and f ≠ 0 it is
 // subnormal (denormal), with value (−1)ˢ · 0.f · 2⁻¹²⁶, down to
-// 2^−149 ≈ 1.4 · 10^−45: the subnormals fill the gap between the smallest
+// 2⁻¹⁴⁹ ≈ 1.4 · 10⁻⁴⁵: the subnormals fill the gap between the smallest
 // normal and zero evenly, which is gradual underflow, and keep x − y = 0
-// exactly when x = y. Below 2^−126 they lose one bit of precision per halving.
+// exactly when x = y. Below 2⁻¹²⁶ they lose one bit of precision per halving.
 //
 // On many x86 cores an SSE or AVX operation whose input or result is
 // subnormal leaves the fast path for a microcode assist that costs on the
@@ -20,14 +20,14 @@
 // one factor f · cos θ / p per bounce, often well below one, with f the BSDF
 // in 1/sr (see src/delegate/material.h), θ the angle between the sampled
 // direction and the surface normal, and p that direction's PDF in 1/sr (see
-// include/umbra/device/sampler.h). The tails of exponentials sink towards
+// include/umbra/device/sampler.h). The tails of exponentials sink toward
 // zero too: a microfacet distribution far from its peak, or the
 // transmittance exp(−σt) of a path through a medium, with σ the extinction
 // coefficient in 1/m and t the distance in m. (umbra's integrator is a
 // placeholder; every thread flushes subnormals all the same.) A value
-// below 2^−126 contributes nothing a pixel can show next to radiance (the flux
+// below 2⁻¹²⁶ contributes nothing a pixel can show next to radiance (the flux
 // a ray carries per unit projected area and solid angle, in W/(m²·sr); see
-// src/delegate/light.h) of order one, whose float32 spacing is 2^−23, yet a few
+// src/delegate/light.h) of order one, whose float32 spacing is 2⁻²³, yet a few
 // of them in a hot loop can slow a whole batch many times over.
 //
 // So umbra sets two bits of the thread's MXCSR register, which controls its

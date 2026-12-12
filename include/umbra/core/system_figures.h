@@ -66,8 +66,8 @@ struct SystemFigures {
   std::optional<std::uint64_t> memory_limit;
   // The times the cgroup's memory reached that limit.
   std::uint64_t memory_limit_reached = 0;
-  // The cgroup's CPU limit, in CPUs (2.5 for half of a third); none when
-  // it has none or it cannot be read.
+  // The cgroup's CPU limit, in CPUs (2.5 for a quota of 250 ms in each
+  // period of 100 ms); none when it has none or it cannot be read.
   std::optional<double> cpu_limit;
   // The wall time during which that limit held umbra's threads back.
   std::chrono::duration<double> throttled{0};
