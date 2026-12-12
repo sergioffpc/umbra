@@ -388,7 +388,7 @@ TEST_F(EncodeTest, WritesOnePicturePerFrame) {
   EXPECT_FALSE(Holds("beauty.mp4.tmp"));
 }
 
-// The light levels follow the frames' light: frames of one grey everywhere
+// The light levels follow the frames' light: frames of one gray everywhere
 // have a MaxFALL equal to their MaxCLL, every pixel being the brightest,
 // and frames four times as bright measure brighter, the view's tone curve
 // being increasing.
