@@ -32,7 +32,7 @@ namespace umbra::render {
 // `frame` is none (the default time), the file also holds the frame, its time
 // code, as `frame`, and the stage's rate, `time_codes_per_second`, as OpenEXR's
 // standard `framesPerSecond`, a rational (24/1, or 24000/1001 for 23.976), or
-// left out when FrameRateOf finds none: see FrameRateOf in frame_rate.h. The
+// left out when there is none: see FrameRateOf in frame_rate.h. The
 // rate counts the stage's time codes, not the files: a sequence rendered with
 // --step=2 holds frames 2 time codes apart, so it has half as many files per
 // second. Gives the file's bytes on disk and its channels. Fails with
