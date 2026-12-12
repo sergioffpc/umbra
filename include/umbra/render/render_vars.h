@@ -56,10 +56,9 @@
 //
 // - color: the radiance L reaching the camera through the pixel, the flux
 //   a ray carries per unit projected area and solid angle (see
-//   src/delegate/light.h), in W·sr⁻¹·m⁻² per channel of the reference
-//   color space, ACEScg, and its alpha, the pixel's
-//   coverage, in [0, 1]. The integrator is a
-//   placeholder, whose color is not radiance (see
+//   src/delegate/light.h), in W/(m²·sr) per channel of the reference color
+//   space, ACEScg, and its alpha, the pixel's coverage, in [0, 1]. The
+//   integrator is a placeholder, whose color is not radiance (see
 //   include/umbra/device/film.h).
 // - denoised: the color, denoised from the color, the albedo and the
 //   normal once the whole image is rendered, with the color's alpha (see
