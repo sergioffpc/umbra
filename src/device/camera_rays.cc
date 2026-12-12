@@ -216,8 +216,8 @@ CameraModel MakeCameraModel(const Camera& camera,
   const std::span<const math::Transformd<math::Camera, math::World>>
       transforms = camera.camera_to_world.first(
           std::min(camera.camera_to_world.size(), kMaxCameraSamples));
-  // The render data's transforms, in double, narrowed to the kernels'
-  // float.
+  // The render data's transforms, in double, narrowed to the device
+  // code's float.
   std::ranges::transform(
       transforms, model.camera_to_world.begin(),
       [](const math::Transformd<math::Camera, math::World>& transform) {

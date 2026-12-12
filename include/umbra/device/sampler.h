@@ -14,10 +14,11 @@
 // src/delegate/light.h) reaching the film, over the pixel filter's footprint,
 // the lens and the shutter, and, once light is transported, over every path
 // light can take. Such an integral I = ∫_Ω g(x) dx over a domain Ω of d
-// dimensions has no closed form, so the renderer estimates it from N samples X₁
-// ... X_N drawn with a probability density function (PDF) p, a density over Ω,
-// p ≥ 0, ∫_Ω p(x) dx = 1, in units of one over the measure of Ω (per pixel² for
-// the filter, per m² for a lens, per second for a shutter):
+// dimensions has no closed form, so the renderer estimates it from N
+// samples X₁ … X_N drawn with a probability density function (PDF) p, a
+// density over Ω, p ≥ 0, ∫_Ω p(x) dx = 1, in units of one over the measure
+// of Ω (per pixel² for the filter, per m² for a lens, per second for a
+// shutter):
 //
 //   ⟨I⟩ = (1/N) Σᵢ g(Xᵢ) / p(Xᵢ)
 //

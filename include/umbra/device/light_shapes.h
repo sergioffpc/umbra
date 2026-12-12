@@ -12,14 +12,14 @@
 // src/device/cpu/trace.h and src/device/gpu/backend/pipeline.h).
 //
 // Every light is seen by camera rays, as no prim yet chooses the rays that see
-// it (docs/adr/0041-lights-link-and-prims-choose-their-rays.md), so a ray can
-// hit one. Each shape is defined in the light's own space, in meters, centered
-// on its origin, as UsdLux defines it: a sphere of radius R; a rect of width W
+// it (see include/umbra/device/light.h for light linking), so a ray can hit
+// one. Each shape is defined in the light's own space, in meters, centered on
+// its origin, as UsdLux defines it: a sphere of radius R; a rect of width W
 // along X and height H along Y in the XY plane; a disk of radius R in the XY
 // plane; a cylinder of radius R and length ℓ along X, without caps. A rect and
-// a disk emit from their -Z side only; a sphere and a cylinder
-// from all their surface. A distant light and a dome are infinitely far,
-// and a portal emits nothing: none has a shape a ray meets.
+// a disk emit from their -Z side only; a sphere and a cylinder from all their
+// surface. A distant light and a dome are infinitely far, and a portal emits
+// nothing: none has a shape a ray meets.
 //
 // Rays in the light's space. A device intersects a shape with the ray carried
 // into the light's space by the inverse of the light's transform, o + t·d with
@@ -108,7 +108,7 @@ enum class LightShapeKind : std::uint8_t {
 // A light's shape, in meters: a sphere, a disk or a cylinder has a radius,
 // a rect a width along X and a height along Y, and a cylinder a length
 // along X. The sizes a shape does not have are 0. Plain data in float, as a
-// device holds it for its kernels.
+// device holds it for its single-source code.
 struct LightShape {
   // Which shape it is, and so which of the sizes it reads.
   LightShapeKind kind = LightShapeKind::kSphere;
