@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Lights and cameras as a GPU holds them. A light with a shape (sphere,
-// rect, disk, cylinder) has a GAS of its own, of one custom primitive that
-// bounds the shape in the light's space, which the IAS holds once per
-// instance of the light, as it holds a prototype's. OptiX enters the box
-// and runs the intersection program, which meets the exact shape
-// (see include/umbra/device/light_shapes.h for the shapes and their
-// intersection, and pipeline.h for custom primitives). A light's emission
-// is its luminance L = intensity · 2ᴱ, in nits, E its exposure in stops, times
-// its color (see src/delegate/light.h for the units of light). A GPU holds it;
-// the placeholder integrator does not shade with it, and shows only its
-// color where a ray meets its shape.
+// Lights and cameras as a GPU holds them. A light with a shape (sphere, rect,
+// disk, cylinder) has a GAS of its own, of one custom primitive that bounds the
+// shape in the light's space, which the IAS holds once per instance of the
+// light, as it holds a prototype's. OptiX enters the box and runs the
+// intersection program, which meets the exact shape (see
+// include/umbra/device/light_shapes.h for the shapes and their intersection,
+// and pipeline.h for custom primitives). A light's emission is its luminance
+// L = intensity · 2ᴱ, in nits, E its exposure in stops, times its color (see
+// src/delegate/light.h for the units of light). A GPU holds it; the placeholder
+// integrator does not shade with it, and shows only its color where a ray meets
+// its shape.
 
 #pragma once
 
@@ -151,8 +151,8 @@ struct GpuCamera {
   // The camera, without its path, its camera_to_world empty: those are
   // views into the change set, which ends with the commit.
   device::Camera parameters;
-  // Its transforms, one per motion sample, owned: what
-  // parameters' camera_to_world viewed.
+  // Its transforms, one per motion sample, owned: what parameters'
+  // camera_to_world viewed.
   std::vector<math::Transformd<math::Camera, math::World>> camera_to_world;
 };
 

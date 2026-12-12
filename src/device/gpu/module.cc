@@ -182,13 +182,12 @@ class ModuleBackedDevice final : public device::Device {
     return last_commit_;
   }
 
-  // Takes batches of kPassesPerLaunch passes, renders each in one launch
-  // and waits for it before it takes the next, then has the module copy
-  // the film into `film`, as a FilmHandOff decides: after the batch that
-  // follows a copy request, and once after the last when no copy holds it
-  // yet. The loop runs here, on the host thread
-  // that drives the GPU, so each batch is recorded into `batches` on this
-  // side of the module, and no record crosses it.
+  // Takes batches of kPassesPerLaunch passes, renders each in one launch and
+  // waits for it before it takes the next, then has the module copy the film
+  // into `film`, as a FilmHandOff decides: after the batch that follows a copy
+  // request, and once after the last when no copy holds it yet. The loop runs
+  // here, on the host thread that drives the GPU, so each batch is recorded
+  // into `batches` on this side of the module, and no record crosses it.
   [[nodiscard]] std::expected<void, Error> Render(
       const device::FrameParameters& frame, device::PassCounter& passes,
       device::HostFilm& film, device::BatchLog& batches) override {

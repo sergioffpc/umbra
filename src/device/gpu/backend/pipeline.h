@@ -8,22 +8,21 @@
 // file explains how a GPU traces a ray.
 //
 // OptiX's model. A ray tracing pipeline is a handful of programs that the
-// driver compiles together with its own traversal code. A launch runs a
-// grid of W × H × D threads; each runs the ray generation program, which
-// builds a ray (origin o and direction d in world space, an interval
-// [t_min, t_max] of the parameter t along it, and a time) and calls
-// optixTrace. OptiX then walks the traversable graph and finds every
-// primitive the ray meets at o + t·d with t in the interval: the RT cores
-// intersect triangles in hardware, and an intersection program, written by
-// umbra, intersects each custom primitive whose box the ray enters. Each
-// candidate narrows t_max, so the hit kept is the nearest. When traversal
-// ends, the closest-hit program of the nearest hit runs, or the miss
-// program when there is none. The any-hit program, which could reject a
-// candidate (alpha cut-outs), is disabled: every candidate is accepted.
-// Results return to the caller of optixTrace in payload registers, here
-// four 32-bit values (the distance t and the normal's x, y, z); an
-// intersection program hands values to the closest-hit program in
-// attribute registers, here three (the shape's normal).
+// driver compiles together with its own traversal code. A launch runs a grid of
+// W × H × D threads; each runs the ray generation program, which builds a ray
+// (origin o and direction d in world space, an interval [t_min, t_max] of the
+// parameter t along it, and a time) and calls optixTrace. OptiX then walks the
+// traversable graph and finds every primitive the ray meets at o + t·d with t
+// in the interval: the RT cores intersect triangles in hardware, and an
+// intersection program, written by umbra, intersects each custom primitive
+// whose box the ray enters. Each candidate narrows t_max, so the hit kept is
+// the nearest. When traversal ends, the closest-hit program of the nearest hit
+// runs, or the miss program when there is none. The any-hit program, which
+// could reject a candidate (alpha cut-outs), is disabled: every candidate is
+// accepted. Results return to the caller of optixTrace in payload registers,
+// here seven 32-bit values (the distance t, the normal's x, y, z and the base
+// color's three components); an intersection program hands values to the
+// closest-hit program in attribute registers, here three (the shape's normal).
 //
 // The traversable graph is made of acceleration structures, each a BVH
 // over bounding boxes, and of transforms; many instances share one GAS

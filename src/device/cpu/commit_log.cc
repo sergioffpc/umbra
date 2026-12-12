@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The debug log of a CPU device's commits. See src/device/cpu/commit_log.h
+// The trace log of a CPU device's commits. See src/device/cpu/commit_log.h
 // for what it says.
 //
 // How:
