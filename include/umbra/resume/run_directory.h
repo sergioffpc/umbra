@@ -21,7 +21,7 @@
 // other frames has a run directory of its own, and never finds another run's
 // checkpoint. So the tasks of a render farm that each render frames of their
 // own of one scene and settings, under one root on a shared disk, each get a
-// run directory, a checkpoint and a report of their own, and never refuse each
+// run directory, a checkpoint and a report of their own, and never find each
 // other's. The name follows from the command line, and from the stage for a run
 // without --frames, so that running the command again and `umbra encode` find
 // the directory again.

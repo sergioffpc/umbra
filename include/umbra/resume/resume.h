@@ -22,15 +22,12 @@
 // read again from the disk.
 //
 // The frames a run renders are not part of the identity its checkpoint holds:
-// --frames and --step choose which frames are rendered, not what a frame looks
-// like. They name the run directory instead
-// (include/umbra/resume/run_directory.h), so a run of other frames finds no
-// checkpoint to resume. The checkpoint's frame in progress must still be among
-// them, or the resumed run would have no frame to take it up in. The frames
-// before it were written, and are skipped. What the resumed run then does with
-// the frame in progress is the coordinator's
-// (include/umbra/coordinator/coordinator.h, RunCheckpoints).
-
+// they name its run directory instead (include/umbra/resume/run_directory.h).
+// The checkpoint's frame in progress must be among them, or the resumed run
+// would have no frame to take it up in; it is checked all the same, since a run
+// directory may be copied or renamed. The frames before it were written, and
+// are skipped. What the resumed run then does with the frame in progress is the
+// coordinator's (include/umbra/coordinator/coordinator.h, RunCheckpoints).
 #pragma once
 
 #include <cstdint>
