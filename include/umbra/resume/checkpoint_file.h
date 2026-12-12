@@ -8,19 +8,18 @@
 // layout. What a checkpoint holds, and why, is in
 // include/umbra/render/checkpoint.h.
 //
-// The file has, for each product of the frame in progress, one frame,
-// since frames render one after another
-// (docs/adr/0036-frames-render-one-after-another.md), one part of its count
-// plane, each pixel's samples, then one part per render var, named
-// "<product>/<var>", the product by its index in the render settings
-// ("0/color", and "0/umbra:samples" for the counts: kSamplesVar), each a
-// float32 image of the var's channels, or of the one channel of the
-// counts, over the
-// product's data window, compressed with ZIP. OpenEXR requires the parts of
-// one file to share their display window, and the products may each have a
-// resolution of their own: every part's display window is the widest width
-// and the tallest height among the products, and its product's resolution
-// is an attribute. Every part's header carries:
+// The file holds one frame, the frame in progress, since frames render one
+// after another (docs/adr/0036-frames-render-one-after-another.md). For each
+// product of that frame it has one part of its count plane, each pixel's
+// samples, then one part per render var, named "<product>/<var>", the product
+// by its index in the render settings ("0/color", and "0/umbra:samples" for the
+// counts: kSamplesVar). Each part is a float32 image of the var's channels, or
+// of the one channel of the counts, over the product's data window, compressed
+// with ZIP. OpenEXR requires the parts of one file to share their display
+// window, and the products may each have a resolution of their own: every
+// part's display window is the widest width and the tallest height among the
+// products, and its product's resolution is an attribute. Every part's header
+// carries:
 //
 //   umbra:frame             the frame's time code (absent at the default
 //                           time)

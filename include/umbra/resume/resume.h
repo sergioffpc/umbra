@@ -5,10 +5,10 @@
 // run directory holds one
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
 // docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md): the
-// checkpoint read
-// back from its file, whose format include/umbra/resume/checkpoint_file.h
-// owns, the check that the run it belongs to is the run the command starts
-// now, and where among the frames to render the resumed run starts.
+// checkpoint read back from its file, whose format
+// include/umbra/resume/checkpoint_file.h owns, the check that the run it
+// belongs to is the run the command starts now, and where among the frames
+// to render the resumed run starts.
 //
 // A resumed run must render the images the run would have rendered had it
 // not stopped: its checkpoint's films hold samples of the scene as it was,
@@ -21,12 +21,14 @@
 // size and modification time of every texture the devices held, which are
 // read again from the disk.
 //
-// The frames a run renders are not part of its identity: --frames and
-// --step choose which frames are rendered, not what a frame looks like. The
-// checkpoint's frame in progress must still be among them, or the resumed
-// run would have no frame to take it up in. The frames before it were
-// written, and are skipped. What the resumed run then does with the frame
-// in progress is the coordinator's
+// The frames a run renders are not part of the identity its checkpoint holds:
+// --frames and --step choose which frames are rendered, not what a frame looks
+// like. They name the run directory instead
+// (include/umbra/resume/run_directory.h), so a run of other frames finds no
+// checkpoint to resume. The checkpoint's frame in progress must still be among
+// them, or the resumed run would have no frame to take it up in. The frames
+// before it were written, and are skipped. What the resumed run then does with
+// the frame in progress is the coordinator's
 // (include/umbra/coordinator/coordinator.h, RunCheckpoints).
 
 #pragma once

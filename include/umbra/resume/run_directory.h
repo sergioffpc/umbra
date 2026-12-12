@@ -16,14 +16,15 @@
 // directory, `<root>/<scene>/<settings>/`, since it joins the frames of
 // every run directory there.
 //
-// The frames are part of a run's identity, as its checkpoint already says:
-// a run refuses to resume a checkpoint of other frames. In the path too,
-// the tasks of a render farm that each render frames of their own of one
-// scene and settings, under one root on a shared disk, each get a run
-// directory, a checkpoint and a report of their own, and never refuse each
-// other's. The name follows from the command line, and from the stage for
-// a run without --frames, so that running the command again and
-// `umbra encode` find the directory again.
+// The frames are part of a run's identity through its path, since its
+// checkpoint does not record them (include/umbra/resume/resume.h): a run of
+// other frames has a run directory of its own, and never finds another run's
+// checkpoint. So the tasks of a render farm that each render frames of their
+// own of one scene and settings, under one root on a shared disk, each get a
+// run directory, a checkpoint and a report of their own, and never refuse each
+// other's. The name follows from the command line, and from the stage for a run
+// without --frames, so that running the command again and `umbra encode` find
+// the directory again.
 //
 // A run directory's contents decide what a run does
 // (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md):
