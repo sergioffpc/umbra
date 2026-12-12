@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The frame parameters: what a device renders a render product with,
-// besides its render data. They are everything that may change from one
-// product to the next while the render data stays committed: the shutter,
-// the camera, the image, whether motion blur and depth of field are on, the
-// samples per pixel, the render vars to fill and what asks the device for
-// copies of its film. See
+// The frame parameters: what a device renders a render product with, besides
+// its render data. They are everything that may change from one product to the
+// next while the render data stays committed: the shutter, the camera, the
+// image, whether motion blur and depth of field are on, the samples per pixel,
+// the render vars to fill and what asks the device for copies of its film. See
 // include/umbra/device/device.h for devices and frames, and
-// include/umbra/device/pass_counter.h for the sample passes a product
-// renders in.
+// include/umbra/device/pass_counter.h for the sample passes a product renders
+// in.
 //
 // A device reads them only during its render of the product, so they
 // cross the boundary of the GPU module as views
@@ -94,9 +93,9 @@ struct FrameParameters {
   std::uint32_t samples_per_pixel = 1;
   // The render vars it renders, each a plane of its film.
   std::span<const FilmVar> vars;
-  // What asks it for its film between two batches, a render node's
-  // partial films (CopyRequest); null when nothing does, and it copies its film
-  // once, after its last batch, for the merge. It outlives the render.
+  // What asks it for its film between two batches, a render node's partial
+  // films (CopyRequest); null when nothing does, and it copies its film once,
+  // after its last batch, for the merge. It outlives the render.
   const CopyRequest* UMBRA_NULLABLE copies = nullptr;
   // On a render node, what each device asks after each batch whether a
   // partial film of the product is due, which raises `copies` when it is;

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The change set: what the render delegate hands every device at a commit,
-// the prims added, updated and removed since the last one, by id
+// The change set: what the render delegate hands every device at a commit, the
+// prims added, updated and removed since the last one, by id
 // (docs/adr/0013-devices-render-from-their-own-memory.md). It is a view: its
-// spans point into the host copies, which live until every device has
-// committed it.
-// This file and include/umbra/device/id_table.h own the theory of change
+// spans point into the host copies, which live until every device has committed
+// it. This file and include/umbra/device/id_table.h own the theory of change
 // sets and of how they apply by id.
 //
 // An interactive render, or an animation, changes a few prims from one

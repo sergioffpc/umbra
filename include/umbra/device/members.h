@@ -9,10 +9,10 @@
 //
 // Code that walks a prim member by member does the same thing with each,
 // whatever the member is: the change set check hashes each prim member by
-// member into a digest (include/umbra/device/change_set_check.h). C++23
-// cannot enumerate the
-// members of a struct, so each struct T lists them by hand, in the order
-// they are declared, as a function found by argument-dependent lookup:
+// member into a digest (include/umbra/device/change_set_check.h). C++23 cannot
+// enumerate the members of a struct, so each struct T lists them by hand, in
+// the order they are declared, as a function found by argument-dependent
+// lookup:
 //
 //   Members(const T& value)  the members of `value`, as a std::tuple of
 //                            references to them, in declaration order.

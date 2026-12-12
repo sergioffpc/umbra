@@ -9,14 +9,14 @@
 // passes it renders and the counter it takes them from, and
 // include/umbra/device/host_film.h for the film it hands the host.
 //
-// A device is what a render runs on: the cores of one NUMA node, or one
-// GPU. Reading memory across sockets, or over the PCIe bus, is slower than
-// reading local memory, and a path tracer reads its geometry and textures
-// at random, billions of times a frame. So every device
-// renders as if it were a machine of its own: while it renders, its hot
-// path reads only its own memory, its own copy of the render data, built
-// from what it was given at the commit. A machine with two NUMA nodes and a
-// GPU holds the render data three times, once in each device's memory.
+// A device is what a render runs on: the cores of one NUMA node, or one GPU.
+// Reading memory across sockets, or over the PCIe bus, is slower than reading
+// local memory, and a path tracer reads its geometry and textures at random,
+// billions of times a frame. So every device renders as if it were a machine of
+// its own: while it renders, its hot path reads only its own memory, its own
+// copy of the render data, built from what it was given at the commit. A
+// machine with two NUMA nodes and a GPU holds the render data three times, once
+// in each device's memory.
 //
 // A render goes through two phases each frame. At the commit, the render
 // delegate hands every device the change set, the prims added, updated and
@@ -120,18 +120,17 @@ class Device {
   // nothing.
   [[nodiscard]] virtual CommitFigures last_commit() const;
 
-  // Renders the render product `frame` describes, from what it committed:
-  // takes batches of passes from `passes` until none is left and renders
-  // each into its own film, as a running mean over the passes it renders,
-  // then writes its film, each pixel's count included, and the ranges of
-  // its passes into `film`, once after
-  // its last batch and, whenever `frame`'s copy request asks, after the
-  // batch it is rendering
-  // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
-  // Other devices take the other passes at the same time. A device that
-  // takes no pass leaves `film` with none. Each batch it renders goes into
-  // `batches`, when it records, as PassCounter::ForEachBatch records it.
-  // Fails with the cause when it cannot: the render then stops.
+  // Renders the render product `frame` describes, from what it committed: takes
+  // batches of passes from `passes` until none is left and renders each into
+  // its own film, as a running mean over the passes it renders, then writes its
+  // film, each pixel's count included, and the ranges of its passes into
+  // `film`, once after its last batch and, whenever `frame`'s copy request
+  // asks, after the batch it is rendering
+  // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). Other
+  // devices take the other passes at the same time. A device that takes no pass
+  // leaves `film` with none. Each batch it renders goes into `batches`, when it
+  // records, as PassCounter::ForEachBatch records it. Fails with the cause when
+  // it cannot: the render then stops.
   [[nodiscard]] virtual std::expected<void, core::Error> Render(
       const FrameParameters& frame, PassCounter& passes, HostFilm& film,
       BatchLog& batches) = 0;

@@ -278,7 +278,7 @@ IdStatus CheckUpdated(std::span<const View> updated, std::uint32_t count,
     }
     ids.push_back(index);
   }
-  // Sorted, two updates of one id are neighbours.
+  // Sorted, two updates of one id are neighbors.
   std::ranges::sort(ids);
   if (const auto twice = std::ranges::adjacent_find(ids); twice != ids.end()) {
     return std::unexpected(

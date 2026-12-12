@@ -23,17 +23,16 @@
 // of the devices' films into them (include/umbra/device/host_film.h) reads
 // and writes the same index in both, with no conversion.
 //
-// Counts. The count plane holds, for each pixel, n, the number of samples
-// its means average, one float per pixel: every fold and merge of two films
-// weighs each pixel by its own n, not by one count for the whole film, so
-// that a pixel that took fewer samples than its neighbours, as adaptive
-// sampling will have
-// (docs/adr/0044-adaptive-sampling-decides-at-pass-boundaries.md), weighs
-// what it holds. A count is a whole number held in a float32, exact up to
-// 2²⁴ (kMostSamplesCounted), which bounds the samples per pixel a film
-// counts. A film that holds no pass has a count of 0 in every pixel,
-// whatever its count plane holds, so that a film need not be cleared
-// between products or after a hand-over.
+// Counts. The count plane holds, for each pixel, n, the number of samples its
+// means average, one float per pixel: every fold and merge of two films weighs
+// each pixel by its own n, not by one count for the whole film, so that a pixel
+// that took fewer samples than its neighbors, as adaptive sampling will have
+// (docs/adr/0044-adaptive-sampling-decides-at-pass-boundaries.md), weighs what
+// it holds. A count is a whole number held in a float32, exact up to 2²⁴
+// (kMostSamplesCounted), which bounds the samples per pixel a film counts. A
+// film that holds no pass has a count of 0 in every pixel, whatever its count
+// plane holds, so that a film need not be cleared between products or after a
+// hand-over.
 //
 // Fold kinds. Each plane says how it folds (FoldKind): as running means,
 // as every var a device renders does today, or as ranked entries, the K
@@ -61,14 +60,14 @@
 // merges the films of several devices, each film a batch of the passes its
 // device rendered.
 //
-// The integrator is a placeholder: it traces each camera ray to its first
-// hit and takes, rather than radiance (the flux a ray carries per unit
-// projected area and solid angle, in W/(m²·sr); see src/delegate/light.h), the
-// base color of what the ray meets, unlit: the base color of the material of
-// the triangle it meets (include/umbra/device/base_color.h), or the color of
-// the light whose shape it meets, and black where it meets nothing. It also
-// takes that base color as the albedo, the distance to the first hit and the
-// hit's geometric normal.
+// The integrator is a placeholder: it traces each camera ray to its first hit
+// and takes, rather than radiance (the flux a ray carries per unit projected
+// area and solid angle, in W/(m²·sr); see src/delegate/light.h), the base color
+// of what the ray meets, unlit: the base color of the material of the triangle
+// it meets (include/umbra/device/base_color.h), or the color of the light whose
+// shape it meets, and black where it meets nothing. It also takes that base
+// color as the albedo, the distance to the first hit and the hit's geometric
+// normal.
 
 #pragma once
 

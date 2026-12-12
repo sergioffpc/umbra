@@ -43,7 +43,7 @@ struct Primvar {
   std::string_view name;
   // How its values map onto the triangles.
   PrimvarRate rate = PrimvarRate::kConstant;
-  // The components of each value: 1, 2, 3, 4, or 16 for a 4x4 matrix,
+  // The components of each value: 1, 2, 3, 4, or 16 for a 4 × 4 matrix,
   // row-major.
   std::uint32_t components = 1;
   // The values, `components` numbers each, one after another: in `floats`,

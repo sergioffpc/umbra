@@ -73,10 +73,12 @@ struct IesProfile {
 }
 
 // A light, an emitter of one of six shapes or a portal, placed by its
-// instances. Every light lights every instance and is seen by camera rays
-// (docs/adr/0009-lights-light-everything.md); it has no artistic control
-// without a physical counterpart (docs/adr/0010-lights-are-physical.md). A
-// portal keeps the default emission.
+// instances. Every light lights every instance and is seen by camera rays:
+// light and shadow linking are decided
+// (docs/adr/0041-lights-link-and-prims-choose-their-rays.md) and not built, so
+// the render delegate warns of them and ignores them. It has no artistic
+// control without a physical counterpart
+// (docs/adr/0010-lights-are-physical.md). A portal keeps the default emission.
 struct Light {
   // A sphere, around its origin, that emits outwards from its whole
   // surface (see include/umbra/device/light_shapes.h for how rays meet the
@@ -85,7 +87,7 @@ struct Light {
     // In meters.
     double radius = 0.0;
   };
-  // A rectangle in its XY plane, centered on its origin, that emits towards
+  // A rectangle in its XY plane, centered on its origin, that emits toward
   // its -Z axis, with the texture that colors it, if any.
   struct Rect {
     // Along X, in meters.
@@ -96,7 +98,7 @@ struct Light {
     // uniform color.
     std::optional<TextureId> texture;
   };
-  // A disk in its XY plane, centered on its origin, that emits towards its
+  // A disk in its XY plane, centered on its origin, that emits toward its
   // -Z axis.
   struct Disk {
     // In meters.
@@ -110,7 +112,7 @@ struct Light {
     // In meters.
     double radius = 0.0;
   };
-  // A light infinitely far away, towards its +Z axis, that shines towards
+  // A light infinitely far away, toward its +Z axis, that shines toward
   // -Z, such as the sun.
   struct Distant {
     // The diameter of the disk it subtends, in degrees: 0.53 for the sun
@@ -134,7 +136,7 @@ struct Light {
   };
   // An opening, such as a window, through which the domes whose portals
   // hold it shine: a rectangle in its XY plane, centered on its origin,
-  // that transmits towards its -Z axis. It only guides their sampling, and
+  // that transmits toward its -Z axis. It only guides their sampling, and
   // emits nothing.
   struct Portal {
     // Along X, in meters.
