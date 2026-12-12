@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the error a CPU device fails a commit with when an id of the
-// change set does not apply (include/umbra/device/id_table.h). It is right
-// when each change set of tests/device/faulty_change_sets.h fails with
-// kInternal and the message written out there, the one a GPU device words
-// the fault with too (include/umbra/device/held_prims.h): the ids of every
-// kind, textures included, are applied, and the fault is named by its kind, its
-// id and the rule it breaks.
+// Tests of the error a CPU device fails a commit with when an id of the change
+// set does not apply (include/umbra/device/id_table.h). It is right when each
+// change set of tests/device/faulty_change_sets.h fails with kInternal and the
+// message written out there, the one a GPU device words the fault with too
+// (include/umbra/device/held_prims.h): the ids of every kind, textures
+// included, are applied, and the fault is named by its kind, its id and the
+// rule it breaks.
 
 #include <gtest/gtest.h>
 

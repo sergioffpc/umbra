@@ -1,37 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of device names, of what each device answers the render that drives
-// it, of the pass counter devices share and of the merge of their films (see
+// Tests of device names, of what each device answers the render that drives it,
+// of the pass counter devices share and of the merge of their films (see
 // include/umbra/device/device.h, include/umbra/device/pass_counter.h and
 // include/umbra/device/host_film.h). A device's answers are right when the
-// render counts only work it did and waits only for copies it makes: a
-// device renders unless it only checks the commits, its figures are its own
-// unless it stands for remote render nodes, and it answers a copy request when
-// it hands its film off between batches. The counter balances
-// devices only if every pass is taken exactly once, in batches, whatever the
-// batch size, and a product renders exactly its samples per pixel only if
-// the last batch is cut there; the render stops at the first failure. The
-// merge is right when each value is the mean of the films' means weighted
-// by their counts of its pixel, which is the mean of every sample of the
-// pixel, and each count the sum of theirs, when a device that
-// rendered nothing is left out, and when the films are taken in a fixed
-// order, so the same counts give the same bits. Taken while the devices
-// render, from the copies of their films, the ranges of passes a take
-// gives are right when they are exactly the passes its means average.
-// A product a resumed run takes up from its checkpoint
+// render counts only work it did and waits only for copies it makes: a device
+// renders unless it only checks the commits, its figures are its own unless it
+// stands for remote render nodes, and it answers a copy request when it hands
+// its film off between batches. The counter balances devices only if every pass
+// is taken exactly once, in batches, whatever the batch size, and a product
+// renders exactly its samples per pixel only if the last batch is cut there;
+// the render stops at the first failure. The merge is right when each value is
+// the mean of the films' means weighted by their counts of its pixel, which is
+// the mean of every sample of the pixel, and each count the sum of theirs, when
+// a device that rendered nothing is left out, and when the films are taken in a
+// fixed order, so the same counts give the same bits. Taken while the devices
+// render, from the copies of their films, the ranges of passes a take gives are
+// right when they are exactly the passes its means average. A product a resumed
+// run takes up from its checkpoint
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md) is right when every
-// pass reaches the merge exactly once, those its checkpoint's film holds
-// and those its devices render after, so that the merged image is the
-// mean of every sample, as a run that never stopped gives it, up to the
-// rounding of the merge. A device's hand-off of its film is right when its
-// memory follows the ranges of passes its film gains, never the samples
-// per pixel asked for, which may be more than a machine holds, and when it
-// answers each copy request once. On a render node, the devices swap and zero:
-// the partial films taken while they render are right when each holds the mean
-// of exactly the passes of its ranges, and folding them all, in the order they
-// come, gives the count-weighted mean of every pass, each pass in one film
-// only.
+// pass reaches the merge exactly once, those its checkpoint's film holds and
+// those its devices render after, so that the merged image is the mean of every
+// sample, as a run that never stopped gives it, up to the rounding of the
+// merge. A device's hand-off of its film is right when its memory follows the
+// ranges of passes its film gains, never the samples per pixel asked for, which
+// may be more than a machine holds, and when it answers each copy request once.
+// On a render node, the devices swap and zero: the partial films taken while
+// they render are right when each holds the mean of exactly the passes of its
+// ranges, and folding them all, in the order they come, gives the
+// count-weighted mean of every pass, each pass in one film only.
 
 #include "umbra/device/device.h"
 

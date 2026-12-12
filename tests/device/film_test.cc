@@ -285,7 +285,7 @@ TEST(PlaceholderPixelTest, HasNoNormalWhereEveryRayMeetsNothing) {
 
 // Every sample weighs 1: with hits alternating at 1 and 3 m, on red and
 // blue, the depth is 2, the normals average to (0.5, 0.5, 0) and the color
-// and the albedo to (0.5, 0, 0.5); every ray looks towards -Z.
+// and the albedo to (0.5, 0, 0.5); every ray looks toward -Z.
 TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   const CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
