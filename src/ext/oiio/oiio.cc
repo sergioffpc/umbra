@@ -38,7 +38,7 @@
 //   1. Open the file; each part is a subimage OpenImageIO seeks to in turn,
 //      until it finds none.
 //   2. Take each part's name, windows, channel names and the attributes of
-//      its header that are strings, integers or doubles.
+//      its header that are strings, integers, doubles or made of floats.
 //   3. Read every channel of the part as floats, interleaved as they were
 //      written.
 

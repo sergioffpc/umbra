@@ -47,9 +47,9 @@ using ::umbra::core::ErrorCode;
 using ::umbra::core::LogComponent;
 using ::umbra::core::LogLevel;
 
-// The built-in config umbra uses when $OCIO is not set: the CG config (see
-// ocio.h) that docs/adr/0007-spectral-rendering-from-acescg.md names. Named
-// explicitly, so that the config does not depend on what ocio://default
+// The built-in config umbra uses when $OCIO is unset or empty: the CG config
+// (see ocio.h) that docs/adr/0007-spectral-rendering-from-acescg.md names.
+// Named explicitly, so that the config does not depend on what ocio://default
 // resolves to.
 constexpr const char* kDefaultConfig = "ocio://cg-config-latest";
 

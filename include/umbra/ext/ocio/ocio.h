@@ -104,11 +104,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::ocio {
 
-// Initializes OpenColorIO for the process: routes its messages into umbra's
-// log at the ocio component's threshold, loads and validates the config, and
-// logs the versions at debug. Call it once at startup, after
-// core::SetLogSink. Fails with kUnavailable when the config cannot be
-// loaded or is invalid.
+// Initializes OpenColorIO for the process: routes its messages into umbra's log
+// at the ocio component's threshold, loads and validates the config, and logs
+// its version and the config's name at debug. Call it once at startup, after
+// core::SetLogSink. Fails with kUnavailable when the config cannot be loaded or
+// is invalid.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
 // The current config, as two processes compare it.

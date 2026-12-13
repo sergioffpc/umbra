@@ -9,10 +9,10 @@
 //   1. List the interfaces with getifaddrs(3) and keep, per interface name,
 //      the first IPv4 address of one that is up, has multicast and is not
 //      loopback, or of the one interface asked for.
-//   2. For each, create a UDP socket, and set SO_REUSEADDR, SO_REUSEPORT
-//      and IP_MULTICAST_ALL, checking each: the library sets the first two
-//      too, but without checking, and a socket that cannot share the port
-//      must fail here, not bind alone.
+//   2. For each, create a UDP socket, set SO_REUSEADDR and SO_REUSEPORT
+//      and clear IP_MULTICAST_ALL, checking each: the library sets the
+//      first two too, but without checking, and a socket that cannot
+//      share the port must fail here, not bind alone.
 //   3. Let the library join the group on the interface's address, send by
 //      it (IP_MULTICAST_IF), bind port 5353 of every address and make the
 //      socket non-blocking.

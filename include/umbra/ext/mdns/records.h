@@ -3,11 +3,11 @@
 //
 // The bridge to mjansson/mdns, the half that works on bytes: it encodes the
 // messages by which a machine probes for, announces and withdraws a DNS-SD
-// service instance, and the query by which a machine looks for the
-// instances of a service type, and decodes any mDNS message into umbra's
-// plain types. The service type is the caller's. Nothing
-// here touches the network; include/umbra/ext/mdns/socket.h sends and
-// receives the bytes. This file owns umbra's account of mDNS and DNS-SD.
+// service instance, and the query by which a machine looks for the instances of
+// a service type, and decodes any mDNS message into umbra's plain types. The
+// service type is the caller's. Nothing here touches the network;
+// include/umbra/ext/mdns/socket.h sends and receives the bytes. This file owns
+// umbra's account of mDNS and DNS-SD.
 //
 // DNS, multicast. A DNS message is a header, then questions, each a name and
 // a record type, then resource records in three sections, answers,

@@ -4,7 +4,7 @@
 // The bridge to OpenSubdiv, which refines umbra's subdivision surfaces: its
 // errors and warnings go to umbra's log as the osd component.
 //
-// OpenSubdiv refines a mesh's cage towards its limit surface and evaluates
+// OpenSubdiv refines a mesh's cage toward its limit surface and evaluates
 // that surface; the render delegate drives it in a mesh's sync. See
 // src/delegate/subdivision.h. This bridge only connects OpenSubdiv's
 // process-wide diagnostics to umbra's log
