@@ -56,7 +56,6 @@
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/host_film.h"
-#include "umbra/device/id_table.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
