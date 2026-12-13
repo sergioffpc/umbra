@@ -19,9 +19,10 @@
 // render node ignores them, so that its coordinator alone decides; one that
 // did not would be lost to its coordinator, which says so.
 //
-// These are the only tests of apps/umbra, which glues the modules together
-// and has no tests of its own (CONTRIBUTING.md, Testing): they test the
-// glue, the fork, the signals and the command line, against the binary.
+// apps/umbra glues the modules together; tests/umbra/ and tests/cpu_check/ test
+// the parts it owns beyond the glue, and these test the glue itself, the fork,
+// the signals and the command line, against the binary (CONTRIBUTING.md,
+// Testing policy).
 // Its path comes from the build, as UMBRA_EXECUTABLE, and every process
 // inherits the environment umbra requires, which CTest sets.
 
@@ -88,7 +89,7 @@ constexpr std::chrono::milliseconds kPoll{20};
 // camera, each pixel's samples different, at the sphere's edges above all,
 // so that every pass counts. The sphere moves over the frames, which the
 // product's file names, so that each frame is an image of its own.
-// `{resolution}` and `{samples}` are filled in by StageOf.
+// `{frames}`, `{resolution}` and `{samples}` are filled in by StageOf.
 constexpr std::string_view kStage = R"(#usda 1.0
 (
     defaultPrim = "World"

@@ -3,7 +3,8 @@
 #
 # The umbra executable as a user runs it, in processes of its own: the
 # tests of apps/umbra, which glues the modules together, but for how it
-# presents the diagnostics, which tests/umbra/ checks. The tests take
+# presents the diagnostics (tests/umbra/) and its CPU check
+# (tests/cpu_check/). The tests take
 # the executable's path from UMBRA_EXECUTABLE, and build it first.
 
 umbra_add_test(

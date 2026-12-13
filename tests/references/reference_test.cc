@@ -11,15 +11,15 @@
 // of two samples. The tests that check a property of a render say it is
 // right in what they check; this says that nothing else changed.
 //
-// A failure says how many pixels failed, the greatest error and where it
-// is, and writes three files under the build tree's reference-failures/
-// directory, <scene>/rendered.exr, reference.exr and difference.exr, which
-// tev opens side by side (no difference when the two differ in channels,
-// resolution or data window, which leave no pixel to subtract); CI keeps
-// them as an artifact of the job. A pass
-// removes the files of an earlier failure. When the change is intended, the
-// references are rewritten with `python3 -m forge check --references` and
-// reviewed in the pull request (CONTRIBUTING.md, Testing policy).
+// A failure says how many pixels failed, the greatest error and where it is,
+// and writes three files under the build tree's reference-failures/ directory,
+// <scene>/rendered.exr, reference.exr and difference.exr, which tev opens side
+// by side (no difference when the two differ in channels, resolution or data
+// window, which leave no pixel to subtract); CI keeps them as an artifact of
+// the job. A pass removes the files of an earlier failure. When the change is
+// intended, the references are rewritten with
+// `python3 -m forge check --references` and reviewed in the pull request
+// (CONTRIBUTING.md, Testing policy).
 
 #include <gtest/gtest.h>
 #include <unistd.h>

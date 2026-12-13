@@ -3,7 +3,7 @@
 //
 // The micro defaults of benchmarks/micro.h.
 //
-// 1. Quantile and Iqr sort a copy of the values, x₍₁₎ ≤ … ≤ x₍ₙ₎.
+// 1. Quantile and Iqr sort a copy of the values, x₍₀₎ ≤ … ≤ x₍ₙ₋₁₎.
 // 2. The quantile p lies at the fractional position h = (n − 1)·p, counted
 //    from 0, and is x₍⌊h⌋₎ + (h − ⌊h⌋)·(x₍⌊h⌋+1₎ − x₍⌊h⌋₎): the definition
 //    7 of Hyndman and Fan, which R, NumPy and spreadsheets use by default,

@@ -14,10 +14,9 @@
 # with the encoders (the fuzz-seeds target runs it).
 #
 # Each target compiles its parser's sources itself, so that the parsers need
-# only Imath, mjansson/mdns and, for the run's messages, whose films include
-# the sampler's headers, the header-only OpenQMC, not the dependencies of a
-# render. Two builds
-# configure it:
+# only Imath, mjansson/mdns and, for the run's messages, whose films include the
+# sampler's headers, the header-only OpenQMC, not the dependencies of a render.
+# Two builds configure it:
 #
 #   the fuzz preset           umbra's toolchain and settings, with the
 #                             sanitizers of the asan preset (UMBRA_SANITIZER
