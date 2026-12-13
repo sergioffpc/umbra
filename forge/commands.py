@@ -8,7 +8,7 @@ flag selects, such as ``check --all`` or ``bench --compare``. The table,
 COMMANDS, holds each command's flavors with their options, help and an
 example; the command line, its help and the shell completion are written from
 it (forge.cli, forge.completion). The options select the steps too: ``check
---preset asan --label gpu`` runs the labelled tests under compute-sanitizer,
+--preset asan --label gpu`` runs the labeled tests under compute-sanitizer,
 and ``check --since BASE`` only the tests a change needs (see check).
 
 A flavor's command line is a list of steps, run in order until the first
@@ -509,7 +509,7 @@ GPU_SANITIZER = (
 # the CUDA driver maps device memory, so that cudaMalloc would fail with out
 # of memory: protect_shadow_gap=0 lets the driver map it.
 ASAN_GPU_ENV = {"ASAN_OPTIONS": "protect_shadow_gap=0"}
-# The compute-sanitizer runs of the labelled tests of each sanitizer preset,
+# The compute-sanitizer runs of the labeled tests of each sanitizer preset,
 # which check the kernels the tests launch. ASan + UBSan: memcheck, for
 # out-of-bounds and misaligned device accesses and device memory leaks, and
 # initcheck, for reads of uninitialized device memory. TSan + UBSan:
@@ -540,7 +540,7 @@ def ctest_args(
     """Returns the ctest command line that runs the tests of a preset.
 
     The test preset gives the timeout and the output on failure; with a
-    label, the labelled tests run instead of the preset's selection; with a
+    label, the labeled tests run instead of the preset's selection; with a
     filter, only the tests whose name matches; with a file of tests, only
     those it names. With a JUnit file, ctest writes its report there: one
     result per test, with the test's output, a test that timed out or
@@ -646,8 +646,8 @@ def check(options: Options = Options()) -> list[Step]:
 
     What runs follows from the preset and the label, a regular expression
     that ctest matches against each test's labels: a label, with a sanitizer
-    preset of GPU_SANITIZER_RUNS, runs the labelled tests under each of its
-    compute-sanitizer runs; otherwise ctest runs the labelled tests, or the
+    preset of GPU_SANITIZER_RUNS, runs the labeled tests under each of its
+    compute-sanitizer runs; otherwise ctest runs the labeled tests, or the
     test preset. A filter or a commit to compare with narrows the run: only
     the test executables it needs are built, and only the tests that
     forge.test_selection lists run.

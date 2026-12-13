@@ -7,13 +7,14 @@ nolint, safety_comment, assume_nonnull, pragma_once, namespace,
 file_description, file_length and reference_budget) expose a ``validate``
 function and a ``main`` entry point, so each can be run as ``python3 -m
 checks.<validator>``, with ``--json FILE`` to also write its failures as JSON
-records. A file
-validator's ``validate`` returns its failures (``report.Failure``: file,
-line, rule and message); branch_name's and commit_message's, about no file,
-return their messages. Each validator's rule, ``RULE``, is its module's
-name. ``conventions`` runs every file validator. A validator's tests, where
-it has them, are the unittest module beside it, ``<validator>_test.py``,
-which ``forge lint`` runs.
+records. A file validator's ``validate`` returns its failures
+(``report.Failure``: file, line, rule and message); branch_name's and
+commit_message's, about no file, return their messages. Each validator's rule,
+``RULE``, is its module's name. ``conventions`` runs every file validator but
+file_description, which ``forge lint --only descriptions`` runs; ``claude_md``
+has a ``main`` and no ``validate``. A validator's tests, where it has them, are
+the unittest module beside it, ``<validator>_test.py``, which ``forge lint``
+runs.
 
 Driver modules run the tools: ``formatting`` (clang-format, pyink, isort),
 ``lint`` (clang-tidy, the clang-query rules of ``clang_query``, pylint,

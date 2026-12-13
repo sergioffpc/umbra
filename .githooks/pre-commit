@@ -3,7 +3,7 @@
 # Copyright The Umbra Authors
 """Check the staged files: formatting, validators and lint.
 
-Only staged files, and the translation units they affect, are analysed:
+Only staged files, and the translation units they affect, are analyzed:
 
 - formatting of the staged changes: git-clang-format for C++, pyink and
   isort for Python;

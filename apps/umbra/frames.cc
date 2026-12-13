@@ -99,7 +99,7 @@ std::expected<double, Error> ParseStep(std::string_view text) {
 
 std::expected<Frames, Error> Frames::Of(const FrameRange& range, double step) {
   // The most frames a range gives: its frame indices stay exact.
-  constexpr double kMaxCount = 9007199254740992.0;  // 2^53
+  constexpr double kMaxCount = 9007199254740992.0;  // 2⁵³
   // A step that does not divide the range exactly still reaches its end
   // when it misses it by rounding alone.
   constexpr double kTolerance = 1e-9;

@@ -11,14 +11,14 @@ formatting and linted with pylint too.
 
 When the image provides ctcache, clang-tidy runs through it, by way of
 ``checks/clang_tidy_cache.py``: a translation unit whose inputs match those
-of an earlier clean run is not analysed again. The inputs are the
+of an earlier clean run is not analyzed again. The inputs are the
 preprocessed translation unit, with its comments (so a NOLINT counts) and
 its #define and #include directives, clang-tidy's arguments and its
 configuration (``--dump-config``). The cache lives under
 ``$XDG_CACHE_HOME/umbra/clang-tidy`` (``~/.cache`` by default), in a
 directory per clang-tidy binary, so that another clang-tidy starts from an
 empty cache; the directories of other binaries are removed. Only clean runs
-are cached: a translation unit with findings is always analysed again.
+are cached: a translation unit with findings is always analyzed again.
 
 With --since BASE, the files are those changed between BASE and HEAD,
 renames counted by both names, as a pull request's CI lints them against its

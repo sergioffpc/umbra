@@ -50,9 +50,9 @@ ARG TOOLCHAIN_SHA256
 # The dependencies of the dependencies are Ubuntu packages, not submodules:
 # their -dev packages are installed here, their runtime packages in the final
 # stage (see third_party/versions.md). So are the tools of the builds that are
-# not CMake's: make runs FFmpeg's and libsodium's, nasm assembles the SIMD kernels of libaom
-# and FFmpeg, and pkgconf finds libaom for FFmpeg's configure. They stay in
-# this stage only.
+# not CMake's: make runs FFmpeg's and libsodium's, nasm assembles the SIMD
+# kernels of libaom and FFmpeg, and pkgconf finds libaom for FFmpeg's configure.
+# They stay in this stage only.
 #
 # Every compiler runs through ccache, whose cache is the BuildKit cache mount
 # below: the deps workflow loads it before the build and saves it after, so a

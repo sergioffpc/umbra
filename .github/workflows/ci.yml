@@ -40,7 +40,7 @@ concurrency:
 # runner for GitHub's default of six hours.
 jobs:
   # Runs directly on the runner: it needs only Python 3 and the GitHub API,
-  # not the toolchain image. On a dispatched run (after the deps workflow pins
+  # not the deps image. On a dispatched run (after the deps workflow pins
   # the image) it checks the open pull request of the branch, if any.
   conventions:
     if: >-
@@ -119,9 +119,10 @@ jobs:
 
   # On release and hotfix pull requests into main: the version in the branch
   # name must equal the CMake project version and git-cliff's bumped version,
-  # and CHANGELOG.md must have a dated section for it; every release tag must
-  # be signed. The same branch's pull request into develop is merged after
-  # the tag, which these checks would refuse as released already. git-cliff comes from the pinned deps image.
+  # and CHANGELOG.md must have a dated section for it; every release tag must be
+  # signed. The same branch's pull request into develop is merged after the tag,
+  # which these checks would refuse as released already. git-cliff comes from
+  # the pinned deps image.
   release:
     if: >-
       ((github.event_name == 'pull_request' && github.base_ref == 'main')
@@ -156,12 +157,9 @@ jobs:
       - name: Versions, changelog and tags
         run: python3 -m forge release --branch
 
-  # Which jobs a pull request needs, by the kinds of files it changes (see
-  # forge/changes.py): `code` when it changes more than documentation, which
-  # the image job and the jobs that need only the image (format, lint) run
-  # on; `cpp` when it changes the C++ code or what builds it, which the
-  # build, sanitizer and module jobs run on. GitHub counts a skipped required
-  # check as passed. Pushes and dispatched runs run every job.
+  # Which jobs a pull request needs, by the kinds of files it changes
+  # (forge/changes.py, which owns the rules). GitHub counts a skipped
+  # required check as passed. Pushes and dispatched runs run every job.
   changes:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -872,10 +870,11 @@ jobs:
   # architecture it ran on, it deletes the older ccaches of its preset on
   # the ref, of any image, once this run's is saved (see forge/ci_caches.py).
   # A job that failed or was cancelled saved its cache untrimmed, and the one
-  # before stays until a successful run. It runs on the runner, where gh is, and is the only job of the
-  # workflow that can delete caches. A fork's or Dependabot's pull request
-  # gets a read-only token, so it is skipped there; its caches go when it
-  # closes, or when GitHub evicts them after a week unused.
+  # before stays until a successful run. It runs on the runner, where gh is, and
+  # is the only job of the workflow that can delete caches. A fork's or
+  # Dependabot's pull request gets a read-only token, so it is skipped there;
+  # its caches go when it closes, or when GitHub evicts them after a week
+  # unused.
   caches:
     needs:
       - changes
@@ -910,7 +909,7 @@ jobs:
 
   # The one check the rulesets of develop and main require for the build and
   # sanitizer jobs, whichever architectures the event runs; it needs lint's
-  # too. A matrix job that its if skips is
+  # and penumbra's too. A matrix job that its if skips is
   # reported under its unexpanded name, never as build-debug (amd64), so the
   # rulesets cannot name those jobs: a pull request that changes no C++ would
   # wait on them forever. It runs whatever they did, and passes when each
@@ -944,14 +943,14 @@ jobs:
         run: python3 -m forge ci --gate
 
   # The shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, namespaces),
-  # the formatting, then clang-tidy, the clang-query rules, pylint, actionlint and the checks
-  # of the Python embedded in the workflows. On a pull request, the static
-  # analysis covers only the files it changes and what they affect: the
-  # checkout is the merge of the pull request into its base, whose first
+  # the formatting, then clang-tidy, the clang-query rules, pylint, actionlint
+  # and the checks of the Python embedded in the workflows. On a pull request,
+  # the static analysis covers only the files it changes and what they affect:
+  # the checkout is the merge of the pull request into its base, whose first
   # parent is the base (see checks/lint.py). A push lints every file, which
-  # keeps the cache warm for the pull requests. clang-tidy's cache is
-  # restored from the latest one of the image, on the branch or else its
-  # base branch, and saved even when the job fails. Then the target graph.
+  # keeps the cache warm for the pull requests. clang-tidy's cache is restored
+  # from the latest one of the image, on the branch or else its base branch, and
+  # saved even when the job fails. Then the target graph.
   # On a push or a dispatched run it runs on both architectures, so that the
   # code only arm64 compiles is linted too, each with its own clang-tidy
   # cache: the image ref names one manifest list for both.
@@ -1056,16 +1055,16 @@ jobs:
       - name: penumbra's tests
         run: python3 -m forge check --penumbra --verbose
 
-  # The benchmarks, for information: every case once (smoke), which catches
-  # a case that crashes, then the quick suite, whose results are kept as the
-  # bench-results artifact of the run for 90 days, the history of the
-  # numbers. The job's summary compares them with those of the last
-  # successful develop run, on the same machine where one of the last runs
-  # was. It fails only when a case or the build does, never on a slower number, and leaves out the cases that need
-  # a GPU. Not a required check: it runs on pushes to develop and on
-  # dispatched runs, not on pull requests. Its macro cases render one scene
-  # on a cluster of render nodes on the runner, in a network namespace of its
-  # own (forge/cluster_network.py), so the container has CAP_SYS_ADMIN and
+  # The benchmarks, for information: every case once (smoke), which catches a
+  # case that crashes, then the quick suite, whose results are kept as the
+  # bench-results artifact of the run for 90 days, the history of the numbers.
+  # The job's summary compares them with those of the last successful develop
+  # run, on the same machine where one of the last runs was. It fails only when
+  # a case or the build does, never on a slower number, and leaves out the cases
+  # that need a GPU. Not a required check: it runs on pushes to develop and on
+  # dispatched runs, not on pull requests. Its macro cases render one scene on a
+  # cluster of render nodes on the runner, in a network namespace of its own
+  # (forge/cluster_network.py), so the container has CAP_SYS_ADMIN and
   # CAP_NET_ADMIN.
   bench:
     needs: [changes, image]

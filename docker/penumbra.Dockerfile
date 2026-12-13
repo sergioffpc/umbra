@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 #
-# The penumbra image (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md):
-# the engine, `penumbra engine`, and the agent, `penumbra agent`, of umbra's
-# render farm manager, released with umbra and tagged as its release is. On
-# Ubuntu, with its Python and the podman client the agent drives the host's
-# podman socket with:
+# The penumbra image
+# (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md): the engine,
+# `penumbra engine`, and the agent, `penumbra agent`, of umbra's render farm
+# manager, released with umbra and tagged as its release is. On Ubuntu, with its
+# Python and the podman client the agent drives the host's podman socket with:
 #
 #   /opt/penumbra/                a virtual environment of penumbra, from
 #                                 the release's wheel, and of its
@@ -20,7 +20,8 @@
 #
 # It runs as penumbra, UID and GID 65532. The engine is started with its
 # configuration and the farm token mounted, the agent with the podman
-# socket of the host's farm user (README.md, "A render farm").
+# socket of the host's farm user (apps/penumbra/README.md, "Starting the
+# engine" and "Starting an agent on each host").
 #
 # Build from the repository root, with the wheel that python3 -m forge
 # release --wheel wrote into DIR as the build context `wheel`:
