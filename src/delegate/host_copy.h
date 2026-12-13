@@ -6,16 +6,15 @@
 // hands every device views of
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
-// A host copy is a staging buffer between Hydra and the devices. Hydra
-// hands a prim its data in OpenUSD's types and units: VtArrays of Gf
-// vectors, lengths in the stage's units, polygons of any size, colors in
-// any color space. A prim's sync converts that once, on the host, into the
-// form every device renders from: triangles wound counterclockwise, lengths
-// in meters (src/delegate/meters.h), colors in ACEScg, transforms typed by
-// the spaces they join (include/umbra/math/transform.h), for row vectors,
-// one per motion sample. Nothing of OpenUSD
-// is left in it, so that the devices, and the GPU module behind its ABI,
-// never see an OpenUSD type.
+// A host copy is a staging buffer between Hydra and the devices. Hydra hands a
+// prim its data in OpenUSD's types and units: VtArrays of Gf vectors, lengths
+// in the stage's units, polygons of any size, colors in any color space. A
+// prim's sync converts that once, on the host, into the form every device
+// renders from: triangles wound counterclockwise, lengths in meters
+// (src/delegate/meters.h), colors in ACEScg, transforms typed by the spaces
+// they join (include/umbra/math/transform.h), for row vectors, one per motion
+// sample. Nothing of OpenUSD is left in it, so that the devices, and the GPU
+// module behind its ABI, never see an OpenUSD type.
 //
 // Its layout is the devices' own (include/umbra/device/render_data.h owns
 // it): each attribute of a prim is one array (its points one array of
@@ -25,24 +24,23 @@
 // buffers, so a device copies them into its own memory with no conversion.
 //
 // Devices get views of a host copy, not a copy of it: the change set
-// (include/umbra/device/change_set.h) is spans and string_views that point
-// into the host copies, with ids and flags, and owns nothing. Each device
-// copies what a view gives into its own memory during the commit, a CPU
-// device into its NUMA node's and a GPU by upload, and from then on reads
-// only that. A view is therefore cheap to make, crosses the GPU module's
-// ABI as plain data, and cannot let a device keep or free the delegate's
-// memory. The price is a lifetime rule: a prim owns its host copy alone
-// from its sync until every device has committed the frame, when the frame
-// in progress frees it (src/delegate/frames_in_progress.h); the views are
-// valid only until then, and no device reads a host copy outside its own
-// commit. Nothing keeps a host copy beside the devices' copies once every
-// device has made its own, so a machine with one NUMA node and no GPU holds
-// its geometry once while it renders. How Hydra's
-// sync and the delegate's commit split that work is in src/delegate/hydra.h;
-// how a host copy becomes its views is in src/delegate/views.h. The bytes a
-// host copy holds, by kind, go in the frame's statistics
-// (include/umbra/render/frame_statistics.h), counted by AddBytes as the
-// commit starts.
+// (include/umbra/device/change_set.h) is spans and string_views that point into
+// the host copies, with ids and flags, and owns nothing. Each device copies
+// what a view gives into its own memory during the commit, a CPU device into
+// its NUMA node's and a GPU by upload, and from then on reads only that. A view
+// is therefore cheap to make, crosses the GPU module's ABI as plain data, and
+// cannot let a device keep or free the delegate's memory. The price is a
+// lifetime rule: a prim owns its host copy alone from its sync until every
+// device has committed the frame, when the frame in progress frees it
+// (src/delegate/frames_in_progress.h); the views are valid only until then, and
+// no device reads a host copy outside its own commit. Nothing keeps a host copy
+// beside the devices' copies once every device has made its own, so a machine
+// with one NUMA node and no GPU holds its geometry once while it renders. How
+// Hydra's sync and the delegate's commit split that work is in
+// src/delegate/hydra.h; how a host copy becomes its views is in
+// src/delegate/views.h. The bytes a host copy holds, by kind, go in the frame's
+// statistics (include/umbra/render/frame_statistics.h), counted by AddBytes as
+// the commit starts.
 
 #pragma once
 
@@ -106,7 +104,7 @@ struct Primvar {
   std::string name;
   // How many values it has and which element of the mesh each belongs to.
   PrimvarRate rate = PrimvarRate::kConstant;
-  // The components of each value: 1, 2, 3, 4, or 16 for a 4x4 matrix,
+  // The components of each value: 1, 2, 3, 4, or 16 for a 4 × 4 matrix,
   // row-major.
   std::uint32_t components = 1;
   // The values, `components` numbers each, one after another.
@@ -136,7 +134,7 @@ struct Texture {
 };
 
 // The value of a parameter of a material node, as the network authored it:
-// a vector or a point of N components is an std::array of N, a 3x3 or 4x4
+// a vector or a point of N components is an std::array of N, a 3 × 3 or 4 × 4
 // matrix one of 9 or 16, row-major. A color is in ACEScg; a texture is its
 // file, which the view replaces with the texture's id.
 using ParameterValue =
@@ -315,7 +313,7 @@ struct Light {
   struct Sphere {
     double radius = 0.0;
   };
-  // A rectangle in its XY plane, centered on its origin, emitting towards
+  // A rectangle in its XY plane, centered on its origin, emitting toward
   // -Z; its sides in meters, along X then Y.
   struct Rect {
     double width = 0.0;
@@ -323,7 +321,7 @@ struct Light {
     // The texture that colors it, if any.
     std::optional<Texture> texture;
   };
-  // A disk in its XY plane, centered on its origin, emitting towards -Z;
+  // A disk in its XY plane, centered on its origin, emitting toward -Z;
   // its radius in meters.
   struct Disk {
     double radius = 0.0;
@@ -334,7 +332,7 @@ struct Light {
     double length = 0.0;
     double radius = 0.0;
   };
-  // A light infinitely far away, shining towards -Z; `angle` is the
+  // A light infinitely far away, shining toward -Z; `angle` is the
   // diameter it subtends, in degrees, 0 for parallel light.
   struct Distant {
     double angle = 0.0;

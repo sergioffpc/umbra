@@ -76,24 +76,21 @@ struct CommitInputs {
 // texture is committed while a material or a light reads it, once.
 //
 // Fails with kInvalidArgument when one of the materials reads a texture or
-// shader inside a package, or a light a texture; and with kInternal,
-// naming the first inconsistency, when the ledger's change set check finds
-// the change set inconsistent with those before it (see
-// include/umbra/device/change_set_check.h); the ledger then holds ids no
-// device has, and the render stops. One warning each reports
-// the materials that do not translate, the textures that do not resolve,
-// the materials that connect each terminal but the surface, the invalid
-// meshes, the rprims of each
-// type not supported, the lights of each type not supported, the
-// PortalLights no dome light targets, the dome lights that target a prim
-// that is not a PortalLight as a portal, each issue of the lights and of
-// the mesh lights (LightIssue), the lights that synced that link geometry,
-// the prims whose topology changes within the shutter and those resampled
-// down to
-// kMaxMotionSamples, with their count and the first; a warning a commit
-// logged before is not logged again. The frame's shutter is that the prims
-// were sampled over. The change set is Committed::changes, which no device
-// has committed yet.
+// shader inside a package, or a light a texture; and with kInternal, naming the
+// first inconsistency, when the ledger's change set check finds the change set
+// inconsistent with those before it (see
+// include/umbra/device/change_set_check.h); the ledger then holds ids no device
+// has, and the render stops. One warning each reports the materials that do not
+// translate, the textures that do not resolve, the materials that connect each
+// terminal but the surface, the invalid meshes, the rprims of each type not
+// supported, the lights of each type not supported, the PortalLights no dome
+// light targets, the dome lights that target a prim that is not a PortalLight
+// as a portal, each issue of the lights and of the mesh lights (LightIssue),
+// the lights that synced that link geometry, the prims whose topology changes
+// within the shutter and those resampled down to kMaxMotionSamples, with their
+// count and the first; a warning a commit logged before is not logged again.
+// The frame's shutter is that the prims were sampled over. The change set is
+// Committed::changes, which no device has committed yet.
 [[nodiscard]] std::expected<Committed, core::Error> Commit(
     const CommitInputs& inputs, SyncedPrims& prims, Ledger& ledger);
 

@@ -55,7 +55,7 @@ struct Values {
   // count × components numbers, element after element: int32 for integer
   // primvars, float for every other.
   host::Numbers numbers;
-  // 1 for a scalar, 2 to 4 for a vector, 16 for a 4x4 matrix.
+  // 1 for a scalar, 2 to 4 for a vector, 16 for a 4 × 4 matrix.
   std::uint32_t components = 1;
   // The elements: 1 for a value that is not an array.
   std::size_t count = 0;

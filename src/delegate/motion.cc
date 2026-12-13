@@ -70,7 +70,7 @@ struct Decomposed {
 };
 
 // The linear part of the transform whose numbers, row-major, are
-// `numbers`: its upper 3x3, which holds its rotation, scale and shear,
+// `numbers`: its upper 3 × 3, which holds its rotation, scale and shear,
 // without the translation of its last row.
 Imath::M33d LinearPart(const std::array<double, 16>& numbers) {
   return {
@@ -104,7 +104,7 @@ std::optional<Decomposed<To>> Decompose(
   Imath::jacobiSVD(linear, left, singular, right);
   // linear = U Σ Vᵀ, so U Vᵀ is the orthogonal matrix closest to it.
   Imath::M33d proper = left * right.transposed();
-  // A mirror (determinant −1) is no rotation: negating a 3×3 flips its
+  // A mirror (determinant −1) is no rotation: negating a 3 × 3 flips its
   // determinant's sign, and the stretch below then takes the −1.
   if (proper.determinant() < 0.0) {
     proper *= -1.0;

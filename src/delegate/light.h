@@ -182,7 +182,8 @@ enum class LightIssue : std::uint8_t {
 
 // Whether a light links geometry: whether hdsi gave its lightLink or its
 // shadowLink a category, as it does to any collection but the default one of
-// every prim (docs/adr/0009-lights-light-everything.md).
+// every prim. umbra does not build linking yet
+// (docs/adr/0041-lights-link-and-prims-choose-their-rays.md).
 enum class LightLinking : std::uint8_t {
   // Neither collection has a category: the light lights, and casts shadows
   // from, every instance, as umbra renders it.

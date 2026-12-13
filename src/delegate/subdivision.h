@@ -12,7 +12,7 @@
 // can be the control cage of a smooth surface, its limit surface. A
 // subdivision scheme refines the cage step by step, each step splitting
 // every face and placing every point, old and new, at a weighted average of
-// its neighbours; the refined meshes converge to the limit surface. The
+// its neighbors; the refined meshes converge to the limit surface. The
 // weights are chosen so that the limit is smooth, and so that, where the
 // cage is regular, it is a known spline surface.
 //
@@ -34,7 +34,7 @@
 // Loop, for triangles only. One step splits each triangle into four. An
 // edge point is 3/8 (a + b) + 1/8 (c + d), a and b the edge's ends and c, d
 // the opposite points of its two triangles; a vertex point is
-// (1 − n β) P + β Σ Qᵢ over its n neighbours Qᵢ, with
+// (1 − n β) P + β Σ Qᵢ over its n neighbors Qᵢ, with
 // β = (1/n) (5/8 − (3/8 + 1/4 cos(2π / n))²). Where every valence is 6 the
 // limit is a quartic box spline, C²; elsewhere C¹.
 //
@@ -159,7 +159,7 @@ enum class TriangleSubdivision : std::uint8_t {
 enum class Creasing : std::uint8_t {
   // Each step lowers every sharpness by 1.
   kUniform,
-  // Each step averages a crease edge's sharpness with its neighbours' along
+  // Each step averages a crease edge's sharpness with its neighbors' along
   // the crease, so that a crease of varying sharpness fades smoothly.
   kChaikin,
 };
@@ -242,7 +242,7 @@ enum class Smoothness : std::uint8_t {
 struct PointValues {
   // components × the cage's point count numbers, point by point.
   std::span<const float> values;
-  // From 1 (a float) to 16 (a 4x4 matrix).
+  // From 1 (a float) to 16 (a 4 × 4 matrix).
   std::uint32_t components = 1;
   // Whether they are subdivided as the points or linearly.
   Smoothness smoothness = Smoothness::kSmooth;

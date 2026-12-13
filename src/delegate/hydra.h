@@ -198,12 +198,12 @@ struct StageConventions {
 // down direction of its up axis, and the meshes bound to their materials for
 // the full purpose, and counts the rprims and lights of the types umbra does
 // not take; its prims count their syncs into the counter. The render settings
-// read from `stage`, the stage Hydra syncs, only which render vars author
-// their dataType, which Hydra does not tell. Its ext computations, which the
-// meshes run for their points, are Hydra's own, neither counted nor
-// committed. Hydra creates and destroys its prims on one
-// thread. The prims live for the whole render: each HdEngine::Execute syncs
-// those that changed since the last, and commits them.
+// read from `stage`, the stage Hydra syncs, only which render vars author their
+// dataType, which Hydra does not tell. Its ext computations, which the meshes
+// run for their points, are Hydra's own, neither counted nor committed. Hydra
+// creates and destroys its prims on one thread. The prims live for the whole
+// render: each HdEngine::Execute syncs those that changed since the last, and
+// commits them.
 class RenderDelegate final : public pxr::HdRenderDelegate {
  public:
   RenderDelegate(SyncCounter& counter UMBRA_LIFETIMEBOUND,

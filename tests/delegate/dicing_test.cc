@@ -134,7 +134,7 @@ TEST(ClosestViewpointTest, IsTheInstanceClosestToTheEye) {
 // Every motion sample of the instance is paired with every eye, not
 // sample i with sample i.
 TEST(ClosestViewpointTest, IsTheClosestPairOfSamplesOverTheShutter) {
-  // The instance moves towards x, the camera towards -x: they are closest
+  // The instance moves toward x, the camera toward -x: they are closest
   // at the instance's first sample and the camera's first.
   const std::array<ObjectToWorld, 2> moving{
       Translation(2.0, 0.0, 0.0),
@@ -150,10 +150,10 @@ TEST(ClosestViewpointTest, IsTheClosestPairOfSamplesOverTheShutter) {
   EXPECT_EQ(viewpoint.eye, eyes.at(0));
 }
 
-// The distance is to the bounds, not to the centre: a long box near the eye
-// at one end wins over a small box with a nearer centre.
+// The distance is to the bounds, not to the center: a long box near the eye
+// at one end wins over a small box with a nearer center.
 TEST(ClosestViewpointTest, MeasuresToTheBoundsOfTheInstance) {
-  // A long box whose centre is farther than a small one's, but whose end
+  // A long box whose center is farther than a small one's, but whose end
   // is closer.
   const std::vector<device::Float3> long_box{
       {.value = {-5.0F, -0.5F, -0.5F}},

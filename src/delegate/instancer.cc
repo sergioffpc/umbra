@@ -97,7 +97,7 @@ std::vector<WorldToWorld> Matrices(const pxr::VtValue& value,
 // The hydra:instance* primvars that place the instances, in the order they
 // apply: transform, scale, rotation, then translation.
 enum class Part : std::uint8_t {
-  // hydra:instanceTransforms: a full 4x4 matrix per instance.
+  // hydra:instanceTransforms: a full 4 × 4 matrix per instance.
   kTransforms,
   // hydra:instanceScales: a scale per axis, unitless.
   kScales,
@@ -143,7 +143,7 @@ const pxr::TfToken& NameOf(Part part) {
 // Imath's toMatrix44 builds, with diagonal terms such as 1 − 2(y² + z²),
 // takes w² + x² + y² + z² = 1 to drop w² from them, so it is that rotation
 // only for |q| = 1. For q = s·u, with u a unit quaternion and s = |q|, its
-// upper 3×3 is (1 − s²)·I + s²·R(u), a blend of the identity and the
+// upper 3 × 3 is (1 − s²)·I + s²·R(u), a blend of the identity and the
 // rotation R(u) that scales and shears as well as rotates. USD asks for
 // unit quaternions, yet an authored one need not be, and a GfQuath's
 // half-precision components rarely give exactly 1. Dividing q by |q| first

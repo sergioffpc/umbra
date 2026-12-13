@@ -12,7 +12,7 @@
 // A material says how a surface scatters the light that reaches it. Its
 // core is the bidirectional scattering distribution function (BSDF)
 // f(x, ωi, ωo), in 1/sr: the ratio of the radiance scattered out of the
-// point x towards ωo to the irradiance that arrives at x from ωi
+// point x toward ωo to the irradiance that arrives at x from ωi
 // (radiance and irradiance are defined in src/delegate/light.h). The
 // radiance leaving x is then given by the rendering equation,
 //   Lo(x, ωo) = Le(x, ωo) + ∫ f(x, ωi, ωo) Li(x, ωi) |cos θi| dωi,
