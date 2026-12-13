@@ -181,10 +181,15 @@ own, and other operating systems or GPU vendors.
 ┌────────────────────┐   ┌─────────────────────────────────────────────┐
 │ delegate           │   │ device            interface, render data    │
 │ Hydra render       │──►│                   views, change sets,       │
-│ delegate: sync,    │   │                   single-source render code │
-│ commit, render     │   │  ┌───────────────┐   ┌────────────────────┐ │
-│ passes             │   │  │ device/cpu    │   │ device/gpu         │ │
-└──────┬─────────────┘   │  │ one per NUMA  │   │ loader ─ dlopen ─► │ │
+│ delegate: sync,    │   │                   film layout, passes       │
+│ commit, render     │   │  ┌───────────────────────────────────────┐  │
+│ passes             │   │  │ sampling, camera, film, light,        │  │
+└──────┬─────────────┘   │  │ material ─► integrator: the           │  │
+       │                 │  │ single-source rendering code          │  │
+       │                 │  └───────────────────────────────────────┘  │
+       │                 │  ┌───────────────┐   ┌────────────────────┐ │
+       │                 │  │ device/cpu    │   │ device/gpu         │ │
+       │                 │  │ one per NUMA  │   │ loader ─ dlopen ─► │ │
        │                 │  │ node, Embree, │   │ libumbra-gpu.so    │ │
        │                 │  │ oneTBB        │   │ CUDA, OptiX        │ │
        │                 │  └───────────────┘   └────────────────────┘ │
@@ -248,10 +253,16 @@ theirs, so it sees, through them, the headers of their dependencies too:
 `delegate` sees `ext::json`'s through `render`. What a module may include
 is what it depends on, and review checks it; the graph itself is checked by
 `forge lint --only modules` (`forge/modules.py`). A device module depends
-on `device`, never the reverse. The bridges depend on `core`, and
-`ext::embree` on `device` too, for the light shapes it converts into
-Embree's user geometry; `device` itself depends on no bridge,
-so `device/cpu`, which depends on both, closes no cycle. `math` is
+on `device`, never the reverse. Between them lie the single-source
+rendering modules, `sampling`, `camera`, `film`, `light`, `material` and
+`integrator`, which depend on `device` and which the devices' backends
+depend on: `device` reaches none of them, nor do `render`, the coordinator
+and `math`, and they reach no bridge and no backend
+([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)).
+The bridges depend on `core`, and `ext::embree` on `device` and `light`
+too, for the light shapes it converts into Embree's user geometry;
+`device` itself depends on no bridge, so `device/cpu`, which depends on
+both, closes no cycle. `math` is
 header-only, an interface library that compiles nothing of its own: it
 depends on Imath and `core` alone, reaches no bridge and no other module,
 and every module may depend on it
@@ -279,7 +290,13 @@ any of these rules, and on a cycle.
 | `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim of every frame through UsdRender and digest the stage's layers, and closes it before the run begins; it accepts the render nodes whose stage is its own, hands out each product frame's passes to them in blocks, folds their partial films, and denoises and writes each frame's products through `render` while the next frame renders ([Level 2: a coordinator and its render nodes](#level-2-a-coordinator-and-its-render-nodes)); and it checkpoints, suspends, cancels and resumes its run through `resume` ([Suspending, cancelling and checkpoints](#suspending-cancelling-and-checkpoints), [Resuming a run](#resuming-a-run)). `umbra render` runs every render through it, with the render node of its fork and those of its cluster. | [src/coordinator/README.md](../src/coordinator/README.md) |
 | `render` | What a render product and its render vars are, and what a render does with a frame once its sample passes are rendered, and what it measures of it, with no OpenUSD and no Hydra, so that the render delegate and a coordinator that holds no scene can share it: the render vars table and how a RenderVar prim's source, channels and channel type are read, the one conversion of a described RenderSettings prim into render products, its defaults and checks, the render buffers a product renders into, the writing of a product's OpenEXR file, the denoise of a product's color through `ext::oidn` and the GPU it runs on, the names of the products' files and the check that they can be written, the frame statistics and their JSON in the report, the host's peak RSS, the hints, and the identity of a stage, a digest of each of its layers and of the OpenColorIO config through `ext::ocio`, which a checkpoint records and a coordinator compares with each render node's; and a run's stop requests and what its checkpoint holds. | [src/render/README.md](../src/render/README.md) |
 | `remote` | The render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, its service of a coordinator, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins with the stage's identity, renders each frame announced from the blocks of passes it asks for, through one `BlockFeed` per product frame, sends a partial film of each product frame every T and its figures of each frame (`render_node_figures.h`), and leaves cleanly when it is asked to stop or a device fails ([Level 2: a coordinator and its render nodes](#level-2-a-coordinator-and-its-render-nodes)); and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
-| `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
+| `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the film's layout and running mean, and the hand-off and merge of the devices' films. | [src/device/README.md](../src/device/README.md) |
+| `sampling` | The sampler every device draws its samples from, OpenQMC's PMJ02 with blue noise, and where umbra explains Monte Carlo estimation. Header-only, single-source ([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)). | [src/sampling/README.md](../src/sampling/README.md) |
+| `camera` | The camera model of a render product and the rays it casts through its pixels: pinhole, thin lens, orthographic. Single-source. | [src/camera/README.md](../src/camera/README.md) |
+| `film` | The pixel filter, and how a device takes a batch of a pixel's samples into each plane of its film. Header-only, single-source. | [src/film/README.md](../src/film/README.md) |
+| `light` | The shapes of the lights rays meet, their bounds and intersections, which Embree and OptiX both call. Header-only, single-source. | [src/light/README.md](../src/light/README.md) |
+| `material` | What the devices make of a material network: its base color, resolved at each commit. | [src/material/README.md](../src/material/README.md) |
+| `integrator` | The light transport, today the placeholder integrator, a template over each backend's trace of a ray, and the samples of a camera ray. Header-only, single-source; over every other rendering module. | [src/integrator/README.md](../src/integrator/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 and arm64 alike. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
@@ -1706,10 +1723,14 @@ The rules are in [CONTRIBUTING.md](../CONTRIBUTING.md#math).
 
 ### Single-source code
 
-The code every device runs (camera rays, pixel filter, sampler, film, light
-shapes) is written once, marked `UMBRA_HOST_DEVICE`, and compiled by clang
-for the CPU devices and by nvcc for the GPU module, so the CPU and GPU
-devices render the same image. The path tracer will be written so too, as
+The code every device runs (the sampler, camera rays, the pixel filter and
+the film's accumulation, light shapes, the placeholder integrator) is
+written once, marked `UMBRA_HOST_DEVICE`, and compiled by clang for the CPU
+devices and by nvcc for the GPU module, so the CPU and GPU devices render
+the same image. It lives in modules of its own, `sampling`, `camera`,
+`film`, `light`, `material` and `integrator`, between `device` and the
+devices' backends; each backend supplies only the trace of a ray
+([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)). The path tracer will be written so too, as
 wavefront stages joined by path queues, with intersection and OSL shading
 the only stages each backend implements apart
 ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)).
