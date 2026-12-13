@@ -244,7 +244,7 @@ class LightPrim final : public pxr::HdLight {
 
   // See state_.
   [[nodiscard]] LightState state() const { return state_; }
-  // The UsdLux type of a light umbra does not take ("PortalLight").
+  // The UsdLux type of a light umbra does not take ("PluginLight").
   [[nodiscard]] const std::string& unsupported_type() const
       UMBRA_LIFETIMEBOUND {
     return unsupported_type_;

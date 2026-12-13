@@ -12,7 +12,7 @@
 // camera model, its depth of field and its rays are explained in
 // include/umbra/device/camera_rays.h. Its exposure is the linear scale
 // Hydra computes from the exposure attributes, responsivity ·
-// (time · ISO / 100 · 2ᴱ) / N², E the exposure in stops and N its f-stop, 1
+// (time · ISO / 100 · 2ᴱ) / F², E the exposure in stops and F its f-stop, 1
 // with their defaults: the factor by which the radiance reaching the film (the
 // flux a ray carries per unit projected area and solid angle, in W/(m²·sr); see
 // src/delegate/light.h) becomes a pixel value. Its exposure f-stop is not the
@@ -91,11 +91,11 @@ class CameraPrim final : public pxr::HdCamera {
   enum class Changed : std::uint8_t { kNo, kYes };
 
   // Its transform at the frame, as Hydra gives it: from the camera's space
-  // to the world, in scene units.
+  // to the world, in the stage's units.
   [[nodiscard]] math::Transformd<math::Camera, math::World> CameraToWorld()
       const;
   // It, in meters, with the motion samples of its transform
-  // `camera_to_world`, in scene units.
+  // `camera_to_world`, in the stage's units.
   [[nodiscard]] host::Camera Converted(
       std::span<const math::Transformd<math::Camera, math::World>>
           camera_to_world) const;
@@ -106,8 +106,8 @@ class CameraPrim final : public pxr::HdCamera {
   double meters_per_unit_;
   // See Changed.
   Changed changed_ = Changed::kNo;
-  // The samples of its transform over its own shutter, in scene units: its
-  // transform at the frame alone when that shutter spans no interval.
+  // The samples of its transform over its own shutter, in the stage's units:
+  // its transform at the frame alone when that shutter spans no interval.
   TimedSamples<math::Transformd<math::Camera, math::World>> transform_samples_;
   // See motion_outcome().
   MotionOutcome motion_outcome_ = MotionOutcome::kSampled;

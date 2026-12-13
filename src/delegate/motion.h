@@ -131,7 +131,7 @@ template <typename From, typename To>
 template <typename From, typename To>
 using TransformMotion = std::vector<math::Transformd<From, To>>;
 
-// `inner` placed by `outer`, sample by sample: inner × outer, since row
+// `inner` placed by `outer`, sample by sample: inner · outer, since row
 // vectors apply the inner transform first. Both span the same shutter; the
 // one with fewer samples is first resampled to the count of the other by
 // BlendTransforms, so that sample i of each is at the same time. A nested

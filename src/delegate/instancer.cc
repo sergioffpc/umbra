@@ -103,7 +103,7 @@ enum class Part : std::uint8_t {
   kScales,
   // hydra:instanceRotations: a quaternion per instance.
   kRotations,
-  // hydra:instanceTranslations: in scene units.
+  // hydra:instanceTranslations: in the stage's units.
   kTranslations,
 };
 // Every part, in the order they apply, which is also their index.

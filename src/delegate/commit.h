@@ -89,7 +89,7 @@ struct CommitInputs {
 // the lights that synced that link geometry, the prims whose topology changes
 // within the shutter and those resampled down to kMaxMotionSamples, with their
 // count and the first; a warning a commit logged before is not logged again.
-// The frame's shutter is that the prims were sampled over. The change set is
+// The frame's shutter is the one the prims were sampled over. The change set is
 // Committed::changes, which no device has committed yet.
 [[nodiscard]] std::expected<Committed, core::Error> Commit(
     const CommitInputs& inputs, SyncedPrims& prims, Ledger& ledger);

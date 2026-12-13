@@ -2,11 +2,11 @@
 // Copyright The Umbra Authors
 //
 // umbra's side of Hydra (docs/adr/0012-umbra-is-a-hydra-renderer.md): the
-// render delegate, created directly rather than as a plugin, which creates
-// the prims, each in a file of its own, that convert what they sync into
-// their host copies. Hydra syncs rprims in parallel, each into its own prim.
-// The delegate's CommitResources builds the change set the devices commit
-// from the host copies, which are freed once every device has committed it
+// render delegate, created directly rather than as a plugin, which creates the
+// prims, each in a file of its own, that convert what they sync into their host
+// copies. Hydra syncs rprims in parallel, each into its own host copy. The
+// delegate's CommitResources builds the change set the devices commit from the
+// host copies, which are freed once every device has committed it
 // (docs/adr/0013-devices-render-from-their-own-memory.md); the frame in
 // progress that owns the change set frees them
 // (src/delegate/frames_in_progress.h).
@@ -129,7 +129,8 @@ namespace pxr = PXR_NS;
 // adds a prim as Hydra creates it and forgets it as Hydra destroys it.
 struct SyncedPrims {
   // The shutter the motion of this frame is sampled over, relative to the
-  // frame; empty when there is no motion blur (see ChooseShutter).
+  // frame; the instant [0, 0] when there is no motion blur (see
+  // ChooseShutter).
   host::Shutter shutter;
   // The view the limit surfaces are diced for (see ChooseDicing).
   DicingView dicing;
@@ -226,11 +227,12 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   [[nodiscard]] pxr::TfTokenVector RenderTags(
       const pxr::SdfPath& settings) const;
 
-  // Chooses the shutter the rprims are sampled over, once the settings and
-  // the cameras are synced: that of the settings' camera, or none when the
-  // settings disable motion blur, the camera is not synced or its shutter
-  // spans no interval. The lights that synced before it are placed over it,
-  // and the rprims and the instancers that sync after it are sampled over it.
+  // Chooses the shutter the rprims are sampled over, once the settings and the
+  // cameras are synced: that of the settings' camera, or the instant [0, 0]
+  // when the settings disable motion blur, the camera is not synced or its
+  // shutter spans no interval. The lights that synced before it are placed over
+  // it, and the rprims and the instancers that sync after it are sampled over
+  // it.
   void ChooseShutter(const pxr::SdfPath& settings);
 
   // Chooses the view the subdivided meshes are diced for, once the shutter

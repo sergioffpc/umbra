@@ -145,7 +145,7 @@ using ParameterValue =
                  HostBuffer<float>, std::vector<std::string>>;
 
 // The value a node gives one of its inputs, when the input is not
-// connected. A material network is summarised here; see
+// connected. A material network is summarized here; see
 // src/delegate/material.h.
 struct Parameter {
   // The input's name, as the node's MaterialX nodedef or .oso shader
@@ -186,9 +186,10 @@ struct NodeOutput {
   std::string name;
 };
 
-// A material, as a network of nodes, with no shader code: the host compiles
-// it for each kind of device at the commit
-// (docs/adr/0008-materials-cross-as-neutral-networks.md).
+// A material, as a network of nodes, with no shader code: the host is to
+// compile it for each kind of device at the commit
+// (docs/adr/0008-materials-cross-as-neutral-networks.md); nothing compiles
+// it yet.
 struct MaterialNetwork {
   // The path of its prim, or the name of a material of umbra's.
   std::string path;
@@ -292,7 +293,8 @@ struct IesProfile {
   // angles for each horizontal angle, one horizontal angle after another.
   HostBuffer<float> candelas;
   // Its mean intensity, in candelas, over the sphere, or the hemisphere for
-  // a profile of about 90 degrees or less.
+  // a profile whose vertical angles end by about 95.7°
+  // (src/delegate/ies_profile.h).
   float power = 0.0F;
   // kNormalized: what it gives is divided by `power`, so that it shapes the
   // light without changing its power (shaping:ies:normalize).
