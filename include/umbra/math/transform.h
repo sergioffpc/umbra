@@ -29,10 +29,10 @@
 // computes. A direction, a vector of unit length, transforms as a vector,
 // and its image v·A is a vector of any length: A may scale it, so the
 // image is of unit length only where A keeps lengths. Since the matrix
-// multiplies on the right, transforms compose left to right: p·M₁·M₂ applies M₁
-// first, so an object-to-world transform is the object's local transform times
-// its parent's, and a Transform<A, B> times a Transform<B, C> is a Transform<A,
-// C>.
+// multiplies on the right, transforms compose left to right: p·M₁·M₂
+// applies M₁ first, so an object-to-world transform is the object's own
+// transform times its parent's, and a Transform<A, B> times a
+// Transform<B, C> is a Transform<A, C>.
 //
 // A normal n is not a vector of that kind. It is defined by being
 // perpendicular to every tangent v of its surface, n·vᵀ = 0, and that must

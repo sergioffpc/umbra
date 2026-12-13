@@ -13,7 +13,7 @@
 // Monte Carlo in include/umbra/device/sampler.h). The estimate is unbiased, but
 // its standard deviation falls only as σ/√N, with σ the standard deviation of
 // one sample: halving the noise takes four times the samples. At the
-// samples per pixel a render can afford, neighbouring pixels that should
+// samples per pixel a render can afford, neighboring pixels that should
 // be alike differ by that random error, which the eye sees as grain.
 //
 // What a denoiser does. It estimates, from the noisy image, the image the
@@ -131,14 +131,13 @@ struct DenoiseImages {
   std::span<float> output;
 };
 
-// A denoiser: an OIDN device and its filters, created once and reused for
-// every denoise, since creating the device and its filters is costly. Each
-// denoise prefilters the albedo and the normal through an RT filter each,
-// then filters the color through an RT filter for HDR images, at high
-// quality, with those clean auxiliary images. Its buffers,
-// in the device's memory, are reallocated only when the size of the images
-// changes. One denoise runs at a time. Its errors are returned, never
-// printed.
+// A denoiser: an OIDN device and its filters, created once and reused for every
+// denoise, since creating the device and its filters is costly. Each denoise
+// prefilters the albedo and the normal through an RT filter each, then filters
+// the color through an RT filter for HDR images, at high quality, with those
+// clean auxiliary images. Its buffers, in the device's memory, are reallocated
+// only when the size of the images changes. One denoise runs at a time. Its
+// errors are returned, never printed.
 class Denoiser {
  public:
   // A denoiser on `device`. Fails with kUnavailable when OIDN cannot create

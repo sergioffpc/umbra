@@ -4,10 +4,10 @@
 // The JSON of the frame statistics (include/umbra/render/frame_statistics.h)
 // and of the hints (include/umbra/render/hints.h), struct by struct, as the
 // report of a render, `stats.<frame>.json`, writes them: one owner for each
-// object, so that the coordinator's own figures and its `render_nodes`,
-// each render node's raw figures in the same objects, cannot disagree. The
-// README documents the report's schema; the line that holds these objects is
-// its writer's (apps/umbra/stats_report.h,
+// object, so that the coordinator's own figures and its `render_nodes`, each
+// render node's raw figures in the same objects, cannot disagree.
+// apps/umbra/diagnostics.md documents the report's schema; the line that holds
+// these objects is its writer's (apps/umbra/stats_report.h,
 // include/umbra/coordinator/frame_report.h).
 //
 // Sizes and counts are integers and times are seconds as numbers; a

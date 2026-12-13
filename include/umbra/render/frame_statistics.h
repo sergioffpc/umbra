@@ -6,20 +6,19 @@
 // (docs/adr/0023-phases-are-timed-and-reported.md).
 //
 // The phases of a render (GLOSSARY.md) are loading the stage, once, then for
-// each frame the sync, the commit, and for each render product its render,
-// its denoise and its write. Each phase is
-// timed once, by the core::ProgressPhase that writes its line
-// (include/umbra/core/progress.h), and its time and sizes are kept here as
-// the phase ends: the render delegate's session keeps the load, the sync and
-// the commit, its render pass each product's render, and
-// the caller that writes the products their write. No device touches anything
-// here: a device's figures of a product are read once its render of the product
-// has returned, while it may render the next. The coordinator, which
-// denoises and writes the products of a distributed render and its
-// checkpoints, keeps their figures in its own report of the frame
-// (include/umbra/coordinator/frame_report.h), with these structs; the
-// summary line, the report and the hints all read these figures, so they
-// cannot disagree.
+// each frame the sync, the commit, and for each render product its render, its
+// denoise and its write. Each phase is timed once, by the core::ProgressPhase
+// that writes its line (include/umbra/core/progress.h), and its time and sizes
+// are kept here as the phase ends: the render delegate's session keeps the
+// load, the sync and the commit, its render pass each product's render, and the
+// caller that writes the products their write. No device touches anything here:
+// a device's figures of a product are read once its render of the product has
+// returned, while it may render the next. The coordinator, which denoises and
+// writes the products of a distributed render and its checkpoints, keeps their
+// figures in its own report of the frame
+// (include/umbra/coordinator/frame_report.h), with these structs; the summary
+// line, the report and the hints all read these figures, so they cannot
+// disagree.
 //
 //   LoadStatistics       layers, prims, layer bytes,  once per render
 //                        IO
@@ -262,8 +261,6 @@ struct SyncStatistics {
   }
 };
 
-// The commit of one device, as the device counted it: what each figure
-// means is in include/umbra/device/commit_figures.h.
 // Whether a frame's render data fit a device's memory.
 enum class CommitFit : std::uint8_t {
   // It fit: the device renders the frame.
@@ -274,6 +271,8 @@ enum class CommitFit : std::uint8_t {
   kSatOut,
 };
 
+// The commit of one device, as the device counted it: what each figure
+// means is in include/umbra/device/commit_figures.h.
 struct DeviceCommitStatistics {
   // The device's name ("cpu0", "gpu0").
   std::string name;

@@ -341,9 +341,9 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
             "--frames=A..B.");
 }
 
-// Films whose time went mostly to folding them say so; a run of one frame
-// is told how many render nodes keep the films within the budget: 4 × 60 s
-// / 80 s, 3 of them.
+// Films whose time went mostly to folding them say so; a run of one frame is
+// told how many render nodes keep the films within the budget: 4 × 60 s / 80 s,
+// 3 of them.
 TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheFold) {
   const std::optional<Hint> hint = FilmIntervalHint({
       .render_node = "render-02",

@@ -93,10 +93,10 @@ class RunControl {
     requested_.compare_exchange_strong(none, stop, std::memory_order_relaxed);
   }
 
-  // Takes `signal`: an interrupt is counted and a suspend requested, while
-  // the run renders on; once it stops, suspending or cancelling, a signal
-  // changes nothing, and a suspend never becomes a cancel. Async-signal-
-  // safe: lock-free atomic operations only.
+  // Takes `signal`: an interrupt is counted and a suspend requested, while the
+  // run renders on; once it stops, suspending or cancelling, a signal changes
+  // nothing, and a suspend never becomes a cancel. Async-signal-safe: lock-free
+  // atomic operations only.
   SignalTaken Signal(StopSignal signal) {
     if (requested() != RunStop::kNone) {
       return SignalTaken::kIgnored;

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A render product as a render writes it: its file, its framing, its
-// samples per pixel and its render vars; and a product rendered, its vars'
-// pixels. The render delegate converts them from the stage's UsdRender
-// prims through Hydra, and the coordinator of a distributed render, which
-// holds no scene, from the same prims read without Hydra; both write them
-// as render/product_file.h says.
+// A render product as a render writes it: its file, its framing, its samples
+// per pixel and its render vars; and a product rendered, its vars' pixels. The
+// render delegate converts them from the stage's UsdRender prims through Hydra,
+// and the coordinator of a distributed render, which holds no scene, from the
+// same prims read without Hydra; both write them as
+// include/umbra/render/product_file.h says.
 //
 // A render writes render products, image files, each holding render vars,
 // one quantity per pixel of its data window each (the color, the depth, the

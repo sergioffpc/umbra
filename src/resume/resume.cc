@@ -204,8 +204,8 @@ render::CheckpointProduct& ProductAt(render::CheckpointFrame& frame,
 }
 
 // Adds `part`, one var of one product or its counts, to `frame`, the
-// product's figures
-// with it. Gives why it cannot, when the part lacks one of them.
+// product's figures with it. Gives why it cannot, when the part lacks one
+// of them.
 std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
                                          render::CheckpointFrame& frame) {
   const auto index = AttributeOf<std::int32_t>(part, "umbra:product");
