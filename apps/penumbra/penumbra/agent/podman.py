@@ -4,7 +4,7 @@
 
 The agent runs in a container of its own, with the rootless podman socket
 of a user of the host's own; ``podman --url`` reaches it. Each invocation is
-a container named ``penumbra-<invocation>`` and labelled with its
+a container named ``penumbra-<invocation>`` and labeled with its
 invocation, job and task, so that an agent that restarts finds its
 invocations again. A container keeps its exit status until it is removed,
 which the agent does only once the engine acknowledged it.
