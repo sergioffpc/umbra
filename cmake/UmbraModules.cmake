@@ -12,12 +12,12 @@
 #
 # Adds the static library umbra_<module> (alias umbra::<module>) from the
 # sources in src/<module>/; a module without SOURCES is header-only, an
-# interface library that compiles nothing of its own. Its public headers are include/umbra/<module>/,
-# included as "umbra/<module>/<header>.h". A module sees its own headers and
-# those of the modules in DEPENDS, which it links publicly, since its public
-# headers include theirs: so it sees their dependencies' headers too, and
-# includes only those of DEPENDS by review. LINK names other (third-party)
-# targets.
+# interface library that compiles nothing of its own. Its public headers are
+# include/umbra/<module>/, included as "umbra/<module>/<header>.h". A module
+# sees its own headers and those of the modules in DEPENDS, which it links
+# publicly, since its public headers include theirs: so it sees their
+# dependencies' headers too, and includes only those of DEPENDS by review. LINK
+# names other (third-party) targets.
 # A module nested in another is named by its path, as device/cpu: its target
 # is umbra_device_cpu and its alias umbra::device::cpu, and the modules that
 # see its parent's headers see its own too, since they lie under them.
@@ -63,10 +63,10 @@
 # tests link FuzzTest. Tests that
 # need a GPU carry the label "gpu": the test presets leave them out, and
 # `python3 -m forge check --label gpu` runs only them (see CMakePresets.json).
-# Each test has the time limit of its test preset, or TIMEOUT seconds when
-# its tests legitimately need more, with a comment saying why; one that
-# passes it gets UMBRA_TEST_TIMEOUT_SIGNAL, on which main() prints the stacks of its threads,
-# and is killed UMBRA_TEST_STACKS_SECONDS later.
+# Each test has the time limit of its test preset, or TIMEOUT seconds when its
+# tests legitimately need more, with a comment saying why; one that runs past it
+# gets UMBRA_TEST_TIMEOUT_SIGNAL, on which main() prints the stacks of its
+# threads, and is killed UMBRA_TEST_STACKS_SECONDS later.
 #
 #   umbra_add_test_support(<module> SOURCES <file>... [DEPENDS <module>...])
 #
@@ -166,8 +166,8 @@ function(umbra_add_module module)
   endif()
 endfunction()
 
-# Lets `target` see the public headers of `scope` the modules after it,
-# without linking them.
+# Lets `target` see, in `scope`, the public headers of the modules after
+# it, without linking them.
 function(umbra_see_headers target scope)
   foreach(module IN LISTS ARGN)
     string(REPLACE "/" "_" name "${module}")
@@ -225,14 +225,14 @@ endfunction()
 # The signal CTest sends a test that passes its timeout, on which its main()
 # (tests/main.cc) prints the stacks of its threads.
 set(UMBRA_TEST_TIMEOUT_SIGNAL SIGUSR1)
-# The seconds that a test passed its timeout has to print the stacks of its
-# threads with lldb before CTest kills it; CTest takes less than 60.
+# The seconds a test that ran past its timeout has to print the stacks of
+# its threads with lldb before CTest kills it; CTest accepts less than 60.
 set(UMBRA_TEST_STACKS_SECONDS 50)
 
 # The seed of every property test's inputs, FuzzTest's encoding of the bytes
 # "umbra property tests": a fixed seed, so that a property test draws the
-# same sequence of inputs on every run of the same build, a slower run
-# checking less of it in its second, and a failure is never a flake.
+# same sequence of inputs on every run of the same build (a slower run
+# only checks fewer of them), and a failure is never a flake.
 set(UMBRA_TEST_FUZZTEST_SEED dW1icmEgcHJvcGVydHkgdGVzdHM)
 
 # Defines the object library of a test executable's main(): umbra_test_main,

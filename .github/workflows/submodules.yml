@@ -21,7 +21,7 @@
 # SHA-256 (CUDA, its components, OptiX, ISPC and the prebuilt tools) with its
 # newest stable release upstream, with python3 -m forge deps
 # --check-downloads (forge/check_downloads.py). It only reports, in one issue
-# labelled dependencies, opened when a download is behind, updated on later
+# labeled dependencies, opened when a download is behind, updated on later
 # runs and closed once all are current: a newer CUDA or OptiX raises the
 # minimum driver of every GPU host, and CI has no GPU to prove it works, so
 # each is bumped by hand.

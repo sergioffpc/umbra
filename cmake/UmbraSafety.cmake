@@ -20,15 +20,15 @@
 #     (narrowing, sign, 64-to-32, integer to float, float to integer) and
 #     every implicit float-to-double promotion.
 #   - Initialization: reads of possibly uninitialized variables.
-#   - Hot path: a function declared [[clang::nonallocating]] or
-#     [[clang::nonblocking]] that may allocate, or block too
+#   - Hot path: a function declared [[clang::nonallocating]] that may
+#     allocate, or [[clang::nonblocking]] that may allocate or block
 #     (docs/adr/0003-no-allocations-on-the-hot-path.md).
 #
 # UMBRA_EXPERIMENTAL_SAFETY (ON by default) adds the analyses clang still
 # labels experimental or beta: the lifetime safety analysis and the beta
 # thread safety checks. Each flag is probed first and added only when the
-# compiler accepts it, so a compiler without it builds and a compiler release
-# that makes them noisy can be switched off with one option.
+# compiler accepts it, so a compiler without it builds, and one option
+# switches them off when a compiler release makes them noisy.
 #
 # The settings apply through umbra_apply_safety(<target>), called by the
 # helpers in UmbraModules.cmake.

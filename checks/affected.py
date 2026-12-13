@@ -10,7 +10,7 @@ of the test-support libraries under tests/ by name. A change to a .clang-tidy
 file affects every translation unit below its directory.
 
 Only tracked sources of the repository count: generated sources in the build
-tree are not analysed. Only umbra's own code is linted: the translation units
+tree are not analyzed. Only umbra's own code is linted: the translation units
 of apps/umbra/ and src/, and through them the headers of include/; the tests
 and benchmarks are left out, as is apps/penumbra/, which is Python.
 
