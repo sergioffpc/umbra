@@ -10,7 +10,7 @@
 // and HDR10 with its static metadata are.
 //
 // AV1. A movie is pictures shown one after another at a frame rate.
-// Neighbouring pictures, and neighbouring blocks of one picture, are much
+// Neighboring pictures, and neighboring blocks of one picture, are much
 // alike, and a codec stores what they share once. AV1 splits each
 // picture into blocks, predicts each block from blocks already decoded, in
 // the same picture (intra prediction) or in pictures before or after it
@@ -269,9 +269,9 @@ struct MovieWritten {
 class UMBRA_OWNER Movie {
  public:
   // Opens the movie `spec` describes, and writes its header. Fails with
-  // kInvalidArgument on a size, a ratio or an encoding outside their
-  // ranges, and with kUnavailable when FFmpeg has no libaom AV1 encoder or
-  // MP4 muxer, or cannot open or write the file, with FFmpeg's reason.
+  // kInvalidArgument on a size, a ratio, an encoding or static metadata outside
+  // their ranges, and with kUnavailable when FFmpeg has no libaom AV1 encoder
+  // or MP4 muxer, or cannot open or write the file, with FFmpeg's reason.
   [[nodiscard]] static std::expected<Movie, core::Error> Open(
       const MovieSpec& spec);
 

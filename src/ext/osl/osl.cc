@@ -3,7 +3,7 @@
 //
 // The OSL bridge: the error handler of its shading systems and the
 // measure of its batch width. What a shader and a closure are is
-// summarised in include/umbra/ext/osl/osl.h.
+// summarized in include/umbra/ext/osl/osl.h.
 //
 // How the batch width is measured:
 //   1. Create a shading system on OSL's base renderer services, reporting

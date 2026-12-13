@@ -25,10 +25,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::embree {
 
-// The error of a build of `what` that failed with `code`: kUnavailable,
-// or kResourceExhausted for RTC_ERROR_OUT_OF_MEMORY, "Embree cannot build
-// <what>: <Embree's text for code>". `what` names the
-// prototype's path, "a light" or "the top level".
+// The error of a build of `what` that failed with `code`: kUnavailable, or
+// kResourceExhausted for RTC_ERROR_OUT_OF_MEMORY, "Embree cannot build <what>:
+// <Embree's text for code>". `what` names the prototype's path, "a light" or
+// "the top level".
 [[nodiscard]] core::Error BuildError(RTCError code, std::string_view what);
 
 // Embree's error on the calling thread, which reading clears, as the error

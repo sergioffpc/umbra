@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // Owners of Open Image Denoise's handles: its devices, the buffers in their
-// memory and the filters that run on them, with the calls the render
-// delegate's denoise makes through them. OIDN reports the errors of a
+// memory and the filters that run on them, with the calls umbra::render's
+// denoiser makes through them. OIDN reports the errors of a
 // device and of what it made through the device: Device::Check returns
 // them.
 //

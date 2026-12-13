@@ -2,8 +2,8 @@
 # Copyright The Umbra Authors
 #
 # The OpenUSD bridge's tests, on stages built in memory and on the files of
-# data/: they link OpenUSD's Sdf, Usd and UsdGeom, whose headers need RTTI,
-# and so are built as the bridge is. The clip layers' tests also build the
+# data/: they link OpenUSD's Sdf, Usd, UsdGeom and Work, whose headers need
+# RTTI, and so are built as the bridge is. The clip layers' tests also build the
 # stage's identity on them, through render.
 
 find_package(pxr CONFIG REQUIRED)
