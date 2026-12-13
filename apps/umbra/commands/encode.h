@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra encode [--settings=<prim>] [--root=<dir>] [--layer=<name>]
-// <scene>` reads the scene's render settings, finds the
-// frames of each product in every completed run directory of frames of the
-// scene and settings (include/umbra/resume/run_directory.h), the `1-24/` and
-// `25-48/` of two render farm tasks alike, and encodes them into one HDR10
-// AV1 movie per product, `<product>.mp4` in the settings' directory beside
-// the run directories (apps/umbra/movies.h, include/umbra/movie/encode.h).
+// `umbra encode [--settings=<prim>] [--root=<dir>] [--layer=<name>] <scene>`
+// reads the scene's render settings, finds the frames of each product in every
+// completed run directory of frames of the scene and settings
+// (include/umbra/resume/run_directory.h), the `1-24/` and `25-48/` of two
+// render farm tasks alike, and encodes them into one HDR10 AV1 movie per
+// product, `<product>.mp4` in the settings' directory beside the run
+// directories (apps/umbra/movies.h, include/umbra/movie/encode.h).
 //
 // 1. Check its options, then initialize the libraries.
 // 2. Read the render settings from the scene's layers and check, before
-//    encoding anything, its run directories, none of them or one holding a
-//    checkpoint, the frames of every product, none found in two run
-//    directories and none missing, and that no movie's file exists.
+//    encoding anything, that no run directory holds a checkpoint, that
+//    every product has its frames, none in two run directories and none
+//    missing, and that no movie's file exists.
 // 3. Encode each movie in two passes, each ending with its summary line.
 
 #pragma once

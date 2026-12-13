@@ -71,9 +71,9 @@ inline constexpr cli::CommandSpec kJoinCommand = {
     .argument_choices = {},
 };
 
-// Runs `command`, `umbra join`, with `global`,
-// umbra's global options, whose -q hides the devices it shows, until
-// SIGINT or SIGTERM, or a failure. Gives umbra's exit status.
+// Runs `command`, `umbra join`, with `global`, umbra's global options, whose -q
+// hides the devices it shows, until SIGINT or SIGTERM, or a failure. Gives
+// umbra's exit status.
 int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command);
 
 // Runs the render node of `umbra render` in the child of its fork, on the
