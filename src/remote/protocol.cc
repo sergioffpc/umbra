@@ -74,7 +74,7 @@ constexpr std::uint64_t kTimeCodeBytes = 1;
 constexpr std::uint64_t kLayerBytes = 2 * kStringBytes;
 // Of a device's commit: its fit and its bytes held.
 constexpr std::uint64_t kCommitBytes = 1 + 8;
-// Of a product's view: two 4x4 matrices of doubles and a float.
+// Of a product's view: two 4 × 4 matrices of doubles and a float.
 constexpr std::uint64_t kViewBytes = (2 * 16 * 8) + 4;
 // Of a count of passes.
 constexpr std::uint64_t kCountBytes = 8;
@@ -113,7 +113,7 @@ ProductFrame GetProduct(WireReader& wire) {
   return product;
 }
 
-// A 4x4 matrix: its sixteen doubles, row after row.
+// A 4 × 4 matrix: its sixteen doubles, row after row.
 void PutMatrix(WireWriter& out, const Imath::M44d& matrix) {
   for (const auto& row : std::span(matrix.x)) {
     for (const double value : std::span(row)) {

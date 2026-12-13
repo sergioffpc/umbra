@@ -4,10 +4,9 @@
 // Tests of the blocks of passes a distributed render hands out (see
 // include/umbra/remote/blocks.h). A distributed render renders exactly its
 // samples per pixel only if every pass of the product's counter goes to
-// exactly one device of one machine: the coordinator's devices take
-// batches straight from the counter, while each render node's devices take
-// theirs from the blocks it asks the coordinator for, cut from the same
-// counter, which its feed holds.
+// exactly one device of one render node: each render node's devices take
+// their batches from the blocks it asks the coordinator for, cut from the
+// product frame's one counter, which its feed holds.
 
 #include "umbra/remote/blocks.h"
 

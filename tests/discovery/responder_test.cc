@@ -16,9 +16,8 @@
 // to a shared question after 20 to 120 ms, to a unique one at once, never
 // two within a second, or 250 ms when defending against a probe (sections 6
 // and 6.2); and no answer to a query that already knows it (section 7.1).
-// That a coordinator whose name is taken refuses to start, rather than
-// take another name, is ADR 0024's
-// decision.
+// That a coordinator whose name is taken refuses to start, rather than take
+// another name, is ADR 0024's decision.
 
 #include "umbra/discovery/responder.h"
 

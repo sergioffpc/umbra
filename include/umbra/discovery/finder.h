@@ -12,8 +12,7 @@
 // A render node's life is a loop around Next: it finds a coordinator, connects
 // to it and joins it, or fails and backs off, or is refused, as of another
 // build, and ignores it; when it leaves, it searches again, for the next
-// coordinator of its cluster
-// (ADR 0024).
+// coordinator of its cluster (ADR 0024).
 
 #pragma once
 
@@ -60,10 +59,10 @@ class Finder {
   // a new coordinator is announced first.
   void Failed();
 
-  // Records that the coordinator Next returned refused the render node at the
-  // handshake, as one of another build of umbra: Next does not return it
-  // again until it withdraws its announcement or its records expire, or
-  // another coordinator of the cluster is announced.
+  // Records that the coordinator Next returned refused the render node: at the
+  // handshake, as of another build or cluster token, or at its join. Next does
+  // not return it again until it withdraws its announcement or its records
+  // expire, or another coordinator of the cluster is announced.
   void Refused();
 
   // Records that the render node joined `coordinator`, which Next returned:

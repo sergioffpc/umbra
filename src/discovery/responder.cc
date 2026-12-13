@@ -20,7 +20,7 @@
 //      record's strings, each after its length. The bridge decodes the
 //      records into their fields, so the bytes are rebuilt from those: the
 //      priority and weight of an SRV record, which it drops, are taken as 0,
-//      as every responder of one server writes them, and a TXT string with
+//      as umbra's responder writes them, and a TXT string with
 //      no value is rebuilt without its `=`.
 //   2. Sort each side's records by type, then data; all are of class IN.
 //   3. Compare the two sorted lists lexicographically, record by record.
