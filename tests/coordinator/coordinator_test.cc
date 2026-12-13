@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of a distributed render's two sides against each other, in one
-// process: a coordinator (include/umbra/coordinator/coordinator.h), which
-// reads the render settings, hands out the passes and folds the films, and
-// one render node (include/umbra/remote/render_node.h), which opens the same
-// stage through the render delegate, renders the passes it is handed on its
-// device and sends back its films, over an InMemoryNetwork, with the clock
-// the test steps. The coordinator's clock stands still, so that no render
-// node is lost for being slow on a loaded machine, and render nodes that
-// must all take part meet before any renders a pass: what is checked does
-// not hang on how fast each runs.
+// Tests of a distributed render's two sides against each other, in one process:
+// a coordinator (include/umbra/coordinator/coordinator.h), which reads the
+// render settings, hands out the passes and folds the films, and one render
+// node (include/umbra/remote/render_node.h), which opens the same stage through
+// the render delegate, renders the passes it is handed on its device and sends
+// back its films, over an InMemoryNetwork, the render node on a clock the test
+// steps. The coordinator's clock stands still, so that no render node is lost
+// for being slow on a loaded machine, and render nodes that must all take part
+// meet before any renders a pass: what is checked does not hang on how fast
+// each runs.
 //
-// A pass computes the same whichever device renders it, and a film is a
-// running mean weighted by its counts, so the images the coordinator writes
-// must be those a local render of the same stage gives, up to the rounding
-// of the merge, and every pass of every product must be folded once and
-// only once: a pass folded twice, or lost, would still give a plausible
-// image, so the figures of the fold are checked apart from the pixels. The
-// test's clock moves a second at each read, past T between two batches, so
-// the render node sends partial films as it renders, by swap and zero, and
-// the image is a fold of those films.
+// A pass computes the same whichever device renders it, and a film is a running
+// mean weighted by its counts, so the images the coordinator writes must be
+// those a local render of the same stage gives, up to the rounding of the
+// merge, and every pass of every product must be folded once and only once: a
+// pass folded twice, or lost, would still give a plausible image, so the
+// figures of the fold are checked apart from the pixels. The render node's
+// clock moves a second at each read, past T between two batches, so the render
+// node sends partial films as it renders, by swap and zero, and the image is a
+// fold of those films.
 //
 // A render node scripted by the test, which renders nothing, shows how the
 // coordinator lets films go: one film of a product frame at a time, the

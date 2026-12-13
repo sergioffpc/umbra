@@ -105,8 +105,8 @@ struct RenderNodeFrame {
   // Its own figures of the frame, as it sent them; none when it was lost
   // before it could, or sent none.
   std::optional<remote::RenderNodeFigures> figures;
-  // Whether it was lost during the frame, its connection closed or silent,
-  // rather than leaving.
+  // Whether it was lost during the frame, its connection closed, silent or at
+  // fault, rather than leaving.
   enum class Lost : std::uint8_t { kNo, kYes };
   Lost lost = Lost::kNo;
   // Why it took no part in the rest of the run, lost or left; empty when it

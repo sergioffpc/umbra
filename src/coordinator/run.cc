@@ -6,27 +6,27 @@
 // src/coordinator/coordinator.cc.
 //
 // 4. For each frame (FrameRun, frame_run.h, which owns 4 to 4c): take the
-//    products read of it in 1, and give each a film, a ledger of passes and
-//    a progress line. Announce the frame with its
-//    products' paths to every render node, and to each as it is accepted,
-//    then answer each block request, whichever render node's, from the oldest
-//    product with passes to hand out, returned passes first, a block sized by
-//    the render node's rate on the product and its T, which the block carries,
-//    or of one pass per device that fit the frame (kCommitted) without a rate;
-//    a request the frame has none left for waits. Let each film due go once its
-//    product's films are free (kFilmReady, kFilmSend), and fold it chunk by
-//    chunk as it arrives, timing the folds; once whole, its passes are no more
-//    its render node's to hold, and the rate is measured from it, and its cost,
-//    from its grant to now, with the time its folds took. Once a product holds
-//    every pass, send every render node an empty block of it, which ends that
-//    product alone, and one that joined later as it asks, and answer the
-//    requests that waited. Until every product holds every pass. Rates carry
-//    from frame to frame. A product's films start on the frame only once the
-//    frame before's write has freed them (FilmRelease): until then its films
-//    due wait, and the loop looks again at each round. Count each heartbeat's
-//    finished passes and each film folded into the product frame's progress,
-//    and show the oldest product frame not yet whole: its line and, on the
-//    display, its film, copied after each fold.
+//    products read of it in 1, and give each a film, a ledger of passes and a
+//    progress line. Announce the frame with its products' paths to every render
+//    node, and to each as it is accepted, then answer each block request,
+//    whichever render node's, from the oldest product with passes to hand out,
+//    returned passes first, a block sized by the render node's rate on the
+//    product and its T, which the block carries, or of one pass per device that
+//    fit the frame (kCommitted) without a rate; a request the frame has none
+//    left for waits. Let each film due go once its product's films are free
+//    (kFilmReady, kFilmSend), and fold it chunk by chunk as it arrives, timing
+//    the folds; once whole, its passes are no more its render node's to hold,
+//    and the rate is measured from it, and its cost, from its grant to now,
+//    with the time its folds took. Once a product holds every pass, send every
+//    render node an empty block of it, which ends that product alone, and one
+//    that joined later as it asks, and answer the requests that waited. Repeat
+//    until every product holds every pass. Rates carry from frame to frame. A
+//    product's films start on the frame only once the frame before's write has
+//    freed them (FilmRelease): until then its films due wait, and the loop
+//    looks again at each round. Count each heartbeat's finished passes and each
+//    film folded into the product frame's progress, and show the oldest product
+//    frame not yet whole: its line and, on the display, its film, copied after
+//    each fold.
 // 4a. Choose each render node's T (film_interval.h) as one of its films
 //    changes its cost, and every render node's as one joins or leaves the
 //    run; log at debug each T that changes.

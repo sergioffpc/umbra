@@ -33,7 +33,7 @@
 // The deadline is checked before the new interrupts, so that a second
 // Ctrl-C the coordinator first sees after the window has closed asks again
 // rather than cancels. The coordinator looks every millisecond or so
-// (include/umbra/coordinator/members.h), so the window is the user's 5
+// (src/coordinator/members.h), so the window is the user's 5
 // seconds to within that. Once the run stops, suspending or cancelling,
 // nothing is pending: a suspend is never turned into a cancel, and the
 // handler itself says that the run already stops.
