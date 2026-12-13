@@ -205,7 +205,7 @@ std::size_t Refiner::CutFurther() {
     }
     // Scale every edge of the face by L / r: n segments whose triangles
     // reached L pixels become ⌈n L / r⌉, which brings them to about r. The
-    // edges are shared, so the neighbouring faces get finer too.
+    // edges are shared, so the neighboring faces get finer too.
     for (const Index edge : base_->GetFaceEdges(face)) {
       std::uint32_t& edge_rate = edge_rates_.at(static_cast<std::size_t>(edge));
       const std::uint32_t finer =

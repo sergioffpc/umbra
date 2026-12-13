@@ -108,7 +108,7 @@ math::Transformd<From, To> TransformOfRows(
       numbers.at(14), numbers.at(15)));
 }
 
-// A 4x4 Gf matrix (GfMatrix4f, GfMatrix4d) as the transform from `From` to
+// A 4 × 4 Gf matrix (GfMatrix4f, GfMatrix4d) as the transform from `From` to
 // `To` that Hydra gives it as, in double: a transform for row vectors, as
 // Gf's is, element for element and not transposed. Its translation stays in
 // the stage's units; see src/delegate/meters.h.

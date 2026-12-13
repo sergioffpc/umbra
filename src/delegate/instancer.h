@@ -91,7 +91,7 @@ using WorldToWorld = math::Transformd<math::World, math::World>;
 // the prim's own space once its transform P is composed in.
 template <typename From>
 struct FlatInstance {
-  // In scene units, one per motion sample: those of the instancers,
+  // In the stage's units, one per motion sample: those of the instancers,
   // composed.
   TransformMotion<From, math::World> transforms{
       math::Transformd<From, math::World>(),
@@ -163,10 +163,10 @@ class InstancerPrim final : public pxr::HdInstancer {
   // See motion_outcome().
   MotionOutcome motion_outcome_ = MotionOutcome::kSampled;
   // I: its own transform, which places its instances in its parent's
-  // instances or in the world, in scene units, one per motion sample.
+  // instances or in the world, in the stage's units, one per motion sample.
   TransformMotion<math::World, math::World> transform_{WorldToWorld()};
   // Mᵢ: the transform of each instance, by index, one per motion sample, in
-  // scene units.
+  // the stage's units.
   std::vector<TransformMotion<math::World, math::World>> instance_transforms_;
   // The primvars given per instance, every instance's value in each, by
   // instance index; the placement primvars are not among them.
@@ -177,7 +177,7 @@ class InstancerPrim final : public pxr::HdInstancer {
 // with its own transform.
 template <typename Space>
 struct Placement {
-  // In scene units; one when not instanced.
+  // In the stage's units; one when not instanced.
   std::vector<FlatInstance<Space>> instances;
   // What sampling the prim's own transform P did.
   MotionOutcome outcome = MotionOutcome::kSampled;

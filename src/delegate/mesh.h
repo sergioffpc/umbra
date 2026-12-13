@@ -20,7 +20,7 @@
 // its source face, the index of the face it was cut from.
 //
 // Winding. The order of a triangle's points fixes which way it faces: its
-// geometric normal is Ng = (p₁ − p₀) × (p₂ − p₀), which points towards an
+// geometric normal is Ng = (p₁ − p₀) × (p₂ − p₀), which points toward an
 // eye that sees p₀, p₁, p₂ counterclockwise (the right-hand rule). USD's
 // orientation says whether a face's points go counterclockwise
 // (rightHanded, the default) or clockwise (leftHanded) seen from its front.

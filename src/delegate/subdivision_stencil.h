@@ -44,7 +44,7 @@ template <typename T>
 const T& ElementOf(std::span<const T> values, std::size_t index) {
   return values.subspan(index, 1).front();
 }
-// A value of a primvar: at most 16 numbers, those of a 4x4 matrix.
+// A value of a primvar: at most 16 numbers, those of a 4 × 4 matrix.
 using Value = std::array<float, 16>;
 
 // The limit stencil of a point of a face's surface: the weight of each of

@@ -73,7 +73,7 @@ struct ScalarOf<pxr::GfMatrix4d> {
 };
 
 // The components of a primvar element: its dimension for a Gf vector, 16
-// for a 4x4 matrix, 1 for a scalar.
+// for a 4 × 4 matrix, 1 for a scalar.
 template <typename T>
 constexpr std::uint32_t ComponentsOf() {
   if constexpr (pxr::GfIsGfVec<T>::value) {
@@ -142,7 +142,7 @@ std::optional<Values> ValuesAsAny(const pxr::VtValue& value) {
 }
 
 // The values of a numeric primvar, or none for another type: the scalar,
-// vector and 4x4 matrix types of float, double, half and int that USD
+// vector and 4 × 4 matrix types of float, double, half and int that USD
 // primvars take. Strings, tokens, bools and asset paths are not numbers.
 std::optional<Values> NumericValues(const pxr::VtValue& value) {
   return ValuesAsAny<float, double, pxr::GfHalf, int, pxr::GfVec2f,

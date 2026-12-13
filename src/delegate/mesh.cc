@@ -12,7 +12,7 @@
 //    triangles, holes skipped, leftHanded fans flipped. Each triangle
 //    corner remembers its face-vertex, for faceVarying primvars.
 // 3. Each primvar is classified: its rate from its interpolation, its
-//    numbers from its type (scalars, vectors and 4x4 matrices of float,
+//    numbers from its type (scalars, vectors and 4 × 4 matrices of float,
 //    double, half or int; ints stay ints, the rest become float). A
 //    primvar umbra cannot take is dropped with a debug message; one whose
 //    count does not match its rate fails the mesh.

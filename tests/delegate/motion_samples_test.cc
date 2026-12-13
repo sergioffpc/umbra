@@ -100,7 +100,7 @@ TEST(CountMotionSamplesTest, ResamplesDownMoreTimesWithinTheShutter) {
 constexpr auto kLerp = Imath::lerp<double, double>;
 
 // Over the shutter [−0.25, 0.25], the ends fall a quarter of the way from
-// the frame's key to its neighbours, 0.75 by linear blend, and the middle
+// the frame's key to its neighbors, 0.75 by linear blend, and the middle
 // sample is the authored peak itself, 1.
 TEST(MotionOfTest, HasTheValueAtTheFrameAmongItsSamples) {
   // A value authored on whole frames that peaks at the frame.

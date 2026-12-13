@@ -30,28 +30,26 @@
 // How n is chosen and how a value is read at tᵢ: see
 // src/delegate/motion_samples.h.
 //
-// Interpolating transforms. Points move along straight lines between
-// samples, so they blend linearly. A transform does not: blending two
-// rotation matrices element by element gives a matrix that is no longer a
-// rotation, and a spinning object shrinks halfway through its turn (the
-// average of the rotations by 0 and by π about z is diag(0, 0, 1), which
-// flattens the object onto the axis). umbra therefore
-// splits each affine transform M (for row vectors, see
-// include/umbra/math/transform.h) into its parts,
+// Interpolating transforms. Points move along straight lines between samples,
+// so they blend linearly. A transform does not: blending two rotation matrices
+// element by element gives a matrix that is no longer a rotation, and a
+// spinning object shrinks halfway through its turn (the average of the
+// rotations by 0 and by π about z is diag(0, 0, 1), which flattens the object
+// onto the axis). umbra therefore splits each affine transform M (for row
+// vectors, see include/umbra/math/transform.h) into its parts,
 //
 //   M = [ S R  0 ]
 //       [  t   1 ],
 //
-// with S a symmetric 3×3 stretch (scale and shear, unitless), R a rotation
+// with S a symmetric 3 × 3 stretch (scale and shear, unitless), R a rotation
 // and t the translation, a length (see src/delegate/meters.h):
 // a point p maps to p S R + t, stretched, then rotated, then moved. The
-// factoring M₃ = S R of the 3×3 linear part is its polar decomposition,
-// which picks the orthogonal matrix closest to M₃: a rotation when
-// det M₃ > 0, but a reflection (determinant −1) when det M₃ < 0, a
-// transform that mirrors. umbra then negates that matrix, which makes it a
-// rotation, and S = M₃ Rᵀ takes the −1: the mirror is blended as part of
-// the stretch. Between two transforms, at a
-// weight w ∈ [0, 1] from the first, umbra blends S and t linearly and R by
+// factoring M₃ = S R of the 3 × 3 linear part is its polar decomposition, which
+// picks the orthogonal matrix closest to M₃: a rotation when det M₃ > 0, but a
+// reflection (determinant −1) when det M₃ < 0, a transform that mirrors. umbra
+// then negates that matrix, which makes it a rotation, and S = M₃ Rᵀ takes the
+// −1: the mirror is blended as part of the stretch. Between two transforms, at
+// a weight w ∈ [0, 1] from the first, umbra blends S and t linearly and R by
 // spherical linear interpolation (slerp) of its unit quaternion q:
 //
 //   slerp(q₀, q₁; w) = (sin((1 − w) Ω) q₀ + sin(w Ω) q₁) / sin Ω,
@@ -133,7 +131,7 @@ template <typename From, typename To>
 template <typename From, typename To>
 using TransformMotion = std::vector<math::Transformd<From, To>>;
 
-// `inner` placed by `outer`, sample by sample: inner × outer, since row
+// `inner` placed by `outer`, sample by sample: inner · outer, since row
 // vectors apply the inner transform first. Both span the same shutter; the
 // one with fewer samples is first resampled to the count of the other by
 // BlendTransforms, so that sample i of each is at the same time. A nested

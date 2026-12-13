@@ -13,7 +13,7 @@
 //    last one ends the phase, at the time the change set was built plus the
 //    slowest device's commit, as if every device had committed at once.
 //    The device that ends it then frees the host copies, under the frame's
-//    lock of them, so that Begin's frees, on the calling thread, never
+//    lock, so that Begin's frees, on the calling thread, never
 //    overlap it.
 // 2a. A device whose commit fails with kResourceExhausted ran out of
 //    memory: the frames retire it, under a lock of their own, and every

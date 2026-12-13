@@ -107,9 +107,10 @@ class Lights {
 };
 
 // "warning: usd: 3 lights link geometry, which umbra does not: every light
-// lights everything (first /World/rim)"
-// (docs/adr/0009-lights-light-everything.md): of the lights that synced
-// since the last commit.
+// lights everything (first /World/rim)": of the lights that synced since the
+// last commit. Linking is decided
+// (docs/adr/0041-lights-link-and-prims-choose-their-rays.md) and not built
+// yet.
 void ReportLightLinking(const SyncedPrims& prims, Warnings& warnings);
 
 }  // namespace umbra::delegate::internal

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of a render end to end (include/umbra/delegate/session.h): a USD
-// stage, written as text, opened in a Session on cpu0, synced through
-// Hydra, committed to the device, its geometry, material and camera among
-// it, and rendered by the render task, its every pass handed out at once
-// and its film kept whole (tests/delegate/stage_render.h). Each test of one
-// frame compares the
-// buffers with a value derived from the scene alone, by geometry or by
-// symmetry, never with an image a render once gave.
+// Tests of a render end to end (include/umbra/delegate/session.h): a USD stage,
+// written as text, opened in a Session on cpu0, synced through Hydra, committed
+// to the device, its geometry, material and camera among it, and rendered by
+// the render task, its every pass handed out at once and its film kept whole
+// (tests/delegate/stage_render.h). Each test of one frame compares the buffers
+// with a value derived from the scene alone, by geometry or by symmetry, never
+// with an image a render once gave.
 //
 // The tests of an edit render a frame, edit the stage, and render the next:
 // the session syncs only what the edit changed, and the device applies it,
@@ -357,7 +356,7 @@ TEST(SessionTest, EdgeThroughPixelCentersCoversHalfOfEachPixel) {
 
 // A plane that fills a pinhole camera's view: a ray leaving the lens at an
 // angle θ to the axis meets the plane at distance d away along the axis
-// after d / cos θ = d·√(1 + tan²θ) along the ray, so depth grows towards
+// after d / cos θ = d·√(1 + tan²θ) along the ray, so depth grows toward
 // the image's corners. A sample at screen offset (s_x, s_y) from the axis,
 // on the plane z = -1 (include/umbra/device/camera_rays.h), has tan²θ =
 // s_x² + s_y². A pixel spans a / (F·R) of the screen, a the aperture, F the
@@ -1209,14 +1208,13 @@ constexpr std::string_view kEveryKindOfPrim = R"(
         )
     })";
 
-// With the USD component's debug lines on, a render of a stage that holds
-// every kind of prim breaks down its load, its sync and its commit, in the
-// lines docs/adr/0023-phases-are-timed-and-reported.md fixes: the prims of
-// each type that synced, the dicing, the host copies, and what the commit
-// added, its lights counted by shape, its materials by kind and the mesh of
-// no material on its displayColor. A stage whose every prim is valid, its
-// IES profile, subsets and indexed texture coordinates among them, syncs
-// with no warning. The plane
+// With the USD component's debug lines on, a render of a stage that holds every
+// kind of prim breaks down its load, its sync and its commit, in the lines
+// docs/adr/0023-phases-are-timed-and-reported.md fixes: the prims of each type
+// that synced, the dicing, the host copies, and what the commit added, its
+// lights counted by shape, its materials by kind and the mesh of no material on
+// its displayColor. A stage whose every prim is valid, its IES profile, subsets
+// and indexed texture coordinates among them, syncs with no warning. The plane
 // across the view still shows its albedo: the rest lies out of view.
 TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
   auto render = StageRender::Open(OrthographicStageWith(kEveryKindOfPrim));

@@ -15,7 +15,7 @@
 //           412,800 → 18.4M triangles   (one line)
 //   host copies: 1.2 GiB: points 410.2 MiB, indices 520.0 MiB, ...
 //
-// The sync's work is summed across Hydra's threads, so it is labelled as
+// The sync's work is summed across Hydra's threads, so it is labeled as
 // work: a sum of syncs that ran at once, not a span of the wall clock. The
 // dicing's line sets its work beside its wall time, from the first dicing's
 // start to the last one's end: work about equal to it on a machine of many

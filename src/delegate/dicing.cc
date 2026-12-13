@@ -64,7 +64,7 @@ double SquaredDistance(const math::Pointd<math::World>& point,
 // closest to `bounds` through `object_to_world`, with that transform. Sets
 // `least` to its squared distance. The box carried to world space is the
 // bounds of the transformed box's corners, so it may be larger than the
-// transformed points' bounds: the distance errs short, towards finer
+// transformed points' bounds: the distance errs short, toward finer
 // dicing.
 Viewpoint ClosestEye(
     const Imath::Box3d& bounds,
