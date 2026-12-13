@@ -16,10 +16,10 @@
 // along an axis.
 //
 // The transforms are invertible by construction, rather than filtered from
-// arbitrary matrices, so that their condition number, the factor by which
-// they can magnify a rounding error, is bounded: a scale of at most 8 and
-// at least 1/8 along each axis gives at most 64, and the properties state
-// their tolerances in its terms.
+// arbitrary matrices, so that their condition number, the factor by which they
+// can magnify a rounding error, is bounded: a scale of at most 8 and at least
+// 1/8 along each axis gives at most 64 in the 2-norm, 192 in ConditionNumber's,
+// and the properties state their tolerances in its terms.
 
 #pragma once
 
@@ -118,8 +118,8 @@ fuzztest::Domain<Direction<Space, T>> Directions() {
 // axis drawn from Scales, then a rotation by an angle from Angles about a
 // direction from Directions, then a translation by coordinates from
 // Coordinates, for row vectors. Its condition number is at most the ratio
-// of the largest scale to the smallest, kLargestScale², whatever the
-// rotation.
+// of the largest scale to the smallest, kLargestScale², in the 2-norm, and
+// 3·kLargestScale² in ConditionNumber's, where a rotation's norm reaches √3.
 template <typename From, typename To, typename T = double>
 fuzztest::Domain<Transform<From, To, T>> InvertibleTransforms() {
   return fuzztest::Map(

@@ -9,7 +9,7 @@
 //
 // A test that hangs fails with the stacks of its threads. CTest gives each
 // test a time limit (the timeout of its test preset, or the TIMEOUT that
-// umbra_add_test sets), and when a test passes it CTest sends the test
+// umbra_add_test sets), and when a test runs past it, CTest sends the test
 // process kTimeoutSignal, waits a grace period, then kills it. The signal
 // is blocked on every thread but one, which waits for it and then has lldb
 // attach to the process and print the backtrace of every thread before the
