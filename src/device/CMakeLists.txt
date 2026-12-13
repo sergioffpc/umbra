@@ -2,8 +2,9 @@
 # Copyright The Umbra Authors
 
 find_package(OpenQMC CONFIG REQUIRED)
-# Imath, the math framework, called directly by every module
-# (docs/adr/0019-imath-is-the-math-framework.md).
+# Imath, which this module still names directly until the migration to
+# umbra::math reaches it
+# (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 find_package(Imath 3.2 CONFIG REQUIRED)
 
 umbra_add_module(

@@ -10,10 +10,10 @@
 // Finding what a ray meets first means testing it against the scene's
 // triangles. Testing every one of n triangles costs O(n) per ray, and a
 // render traces billions of rays through millions of triangles. An
-// acceleration structure organises the triangles so that a ray tests only
+// acceleration structure organizes the triangles so that a ray tests only
 // the few it may meet. umbra's devices use a bounding volume hierarchy
 // (BVH): a tree whose every node holds an axis-aligned bounding box (AABB,
-// the box [x0, x1] × [y0, y1] × [z0, z1], in the space of the triangles it
+// the box [x₀, x₁] × [y₀, y₁] × [z₀, z₁], in the space of the triangles it
 // holds) that encloses everything below it, and whose leaves hold a few
 // triangles each. A ray first tests a node's box (a slab test: three pairs
 // of plane distances); when it misses the box, it cannot meet anything
@@ -21,42 +21,39 @@
 // descends into the node's children, nearest first, and once it has a hit
 // at distance t it skips every box that starts beyond t.
 //
-// Each level of a balanced tree splits the triangles below a node among
-// its k children (k = 2 in a binary tree; Embree's nodes are wider), so a
-// tree over n triangles has about log_k n levels. A ray skips every subtree
-// whose box it misses, so with tight boxes it visits about one path from
-// the root to a leaf: its cost grows as O(log n) box tests and a handful of
-// triangle tests rather than O(n).
-// This is the typical cost, not a bound: sibling boxes may overlap, a ray
-// that crosses an overlap descends into both, and a poorly built tree can
+// Each level of a balanced tree splits the triangles below a node among its k
+// children (k = 2 in a binary tree; Embree's nodes are wider), so a tree over n
+// triangles has about logₖ n levels. A ray skips every subtree whose box it
+// misses, so with tight boxes it visits about one path from the root to a leaf:
+// its cost grows as O(log n) box tests and a handful of triangle tests rather
+// than O(n). This is the typical cost, not a bound: sibling boxes may overlap,
+// a ray that crosses an overlap descends into both, and a poorly built tree can
 // make a ray visit many nodes.
 //
-// How good a tree is depends on how the builder splits the triangles at
-// each node. Embree's builders choose splits by the surface area heuristic
-// (SAH), the standard measure of a tree's quality; OptiX does not document
-// how its builder splits. For rays spread uniformly over directions and
-// positions, the probability that a ray that hits a convex box P also hits
-// a convex box C inside it is SA(C) / SA(P), the ratio of their surface
-// areas. The expected cost of a node with
-// children A and B is then
+// How good a tree is depends on how the builder splits the triangles at each
+// node. Embree's builders choose splits by the surface area heuristic (SAH),
+// the standard measure of a tree's quality; OptiX does not document how its
+// builder splits. For rays spread uniformly over directions and positions, the
+// probability that a ray that hits a convex box P also hits a convex box C
+// inside it is SA(C) / SA(P), the ratio of their surface areas. The expected
+// cost of a node with children A and B is then
 //
 //   cost = C_t + (SA(A) / SA(P)) · N_A · C_i + (SA(B) / SA(P)) · N_B · C_i,
 //
 // with C_t the cost of a traversal step, C_i the cost of a triangle test,
 // and N_A, N_B the triangles in each child; the builder picks the split
-// that minimises it. Small, tight boxes with few triangles each make a
+// that minimizes it. Small, tight boxes with few triangles each make a
 // cheap tree.
 //
 // Each device holds two levels
-// (docs/adr/0013-devices-render-from-their-own-memory.md): one structure
-// per prototype, in the prototype's object space, built over its
-// triangles; and a top level whose leaves are the instances, each a
-// prototype's structure under the instance's transform.
-// A ray that reaches an instance's leaf is moved into the prototype's
-// object space and traced through its structure. This file decides only
-// for a prototype's structure; the device rebuilds the top level at every
-// commit that changes an instance. When a prototype's points move over the
-// shutter, its structure is built over all its motion samples: each box
+// (docs/adr/0013-devices-render-from-their-own-memory.md): one structure per
+// prototype, in the prototype's object space, built over its triangles; and a
+// top level whose leaves are the instances, each a prototype's structure under
+// the instance's transform. A ray that reaches an instance's leaf is moved into
+// the prototype's object space and traced through its structure. This file
+// decides only for a prototype's structure; the device rebuilds the top level
+// at every commit that changes an instance. When a prototype's points move over
+// the shutter, its structure is built over all its motion samples: each box
 // bounds its triangles at each sample, and a ray at time t uses the boxes
 // interpolated to t.
 //

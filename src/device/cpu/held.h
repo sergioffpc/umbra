@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a CPU device holds of the prims committed to it, in the tables by id
-// of umbra/device/id_table.h, in its node's memory: its copies of the
+// What a CPU device holds of the prims committed to it, in the tables by id of
+// include/umbra/device/id_table.h, in its node's memory: its copies of the
 // prims, the BVHs built from them, and the top level that instances them
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
@@ -56,8 +56,8 @@ struct PrototypeRecord {
 struct LightRecord {
   // The device's own copy of the light.
   Copy<device::Light> copy;
-  // Its shape in its own space, in meters; none for a distant or dome
-  // light, which no ray meets at a distance.
+  // Its shape in its own space, in meters; none for a distant light, a
+  // dome or a portal, which no ray meets.
   std::optional<device::LightShape> shape;
   // The bottom-level BVH of its one user primitive; null without a shape.
   ext::embree::Scene bvh;

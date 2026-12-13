@@ -50,10 +50,10 @@ class ArenaObserver final : public tbb::task_scheduler_observer {
   ~ArenaObserver() override;
 
   // Configures the entering thread as every umbra thread is (see
-  // include/umbra/core/thread_setup.h), its memory bound to the node,
-  // saving the policy it had, and its Embree allocations charged to the
-  // device. Warns once, as the device, when the policy
-  // cannot be bound; the pages then lie where the kernel places them.
+  // include/umbra/core/thread_setup.h), its memory bound to the node, saving
+  // the policy it had, and its Embree allocations charged to the device. Warns
+  // once, as the device, when the policy cannot be bound; the pages then lie
+  // where the kernel places them.
   // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
   void on_scheduler_entry(bool is_worker) override;
 

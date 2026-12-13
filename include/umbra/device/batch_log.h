@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The trace of the batches of passes one device renders of a render
-// product: where each began and how long it took, recorded in the device's
-// own memory while it renders, and read by the host once the device has
-// returned, for the trace the render pass writes and the time of the render
+// The trace of the batches of passes one device renders of a render product:
+// where each began and how long it took, recorded in the device's own memory
+// while it renders, and read by the host once the device has returned, for the
+// trace the render pass writes and the time of the render
 // (docs/adr/0023-phases-are-timed-and-reported.md). Traced or not, it also
-// counts the passes the device rendered and the time it waited for passes
-// its feed did not have yet, which a render node reports to its
-// coordinator for each device (include/umbra/remote/render_node_figures.h). See
-// include/umbra/device/pass_counter.h for sample passes and the batches
-// devices take them in.
+// counts the passes the device rendered and the time it waited for passes its
+// feed did not have yet, which a render node reports to its coordinator for
+// each device (include/umbra/remote/render_node_figures.h). See
+// include/umbra/device/pass_counter.h for sample passes and the batches devices
+// take them in.
 
 #pragma once
 
@@ -39,21 +39,21 @@ struct BatchRecord {
   std::chrono::steady_clock::duration time{};
 };
 
-// The batches one device renders of a product, recorded into records
-// allocated before its first batch, in the device's own memory: a device
-// renders at most one batch per pass, since a batch holds at least one, so
-// a log as large as the product's samples per pixel never fills. The host
-// sizes the log; the device allocates its records, as PassCounter::
-// ForEachBatch starts, on the thread that drives it, which on a CPU device
-// runs in its arena, so the records lie on its NUMA node
-// (docs/adr/0013-devices-render-from-their-own-memory.md). Recording a
-// batch is two reads of the clock and a store into those records, which the
-// host reads once the device has returned
+// The batches one device renders of a product, recorded into records allocated
+// before its first batch, in the device's own memory: a device renders at most
+// one batch per pass, since a batch holds at least one, so a log as large as
+// the product's samples per pixel never fills. The host sizes the log; the
+// device allocates its records, as PassCounter::ForEachBatch starts, on the
+// thread that drives it, which on a CPU device runs in its arena, so the
+// records lie on its NUMA node
+// (docs/adr/0013-devices-render-from-their-own-memory.md). Recording a batch is
+// two reads of the clock and a store into those records, which the host reads
+// once the device has returned
 // (docs/adr/0023-phases-are-timed-and-reported.md); a log of no capacity
-// records nothing and reads no clock, for a render nobody traces. A log
-// smaller than that keeps the first batches, and still sums the time of
-// every batch: what a host that needs only the render's time sizes, when the
-// samples per pixel are not its own to trust.
+// records nothing and reads no clock, for a render nobody traces. A log smaller
+// than that keeps the first batches, and still sums the time of every batch:
+// what a host that needs only the render's time sizes, when the samples per
+// pixel are not its own to trust.
 class BatchLog {
  public:
   // A log that records nothing.

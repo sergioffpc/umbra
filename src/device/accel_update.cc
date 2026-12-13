@@ -27,7 +27,8 @@
 namespace umbra::device {
 
 AccelPoints AccelPointsOf(const Prototype& prototype) {
-  // Every motion sample has as many points as the first (prototype.h).
+  // Every motion sample has as many points as the first
+  // (include/umbra/device/prototype.h).
   return {
       .motion_samples = prototype.points.size(),
       .count = prototype.points.empty() ? 0 : prototype.points.front().size(),

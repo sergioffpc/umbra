@@ -6,7 +6,7 @@
 // how OptiX traces a ray and picks a record of the SBT.
 //
 // 1. Compile the PTX of placeholder.cu into a module, with the pipeline's
-//    compile options: motion blur on, any traversable graph, four payload
+//    compile options: motion blur on, any traversable graph, seven payload
 //    values and three attribute values, triangles and custom primitives.
 // 2. Create a program group per entry point: the ray generation, the miss,
 //    the hit group of triangles (a closest-hit program; the RT cores

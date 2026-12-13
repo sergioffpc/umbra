@@ -25,7 +25,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device {
 
 // The value of a parameter: a vector or a point of N components is an
-// std::array of N, a 3x3 or 4x4 matrix one of 9 or 16, row-major.
+// std::array of N, a 3 × 3 or 4 × 4 matrix one of 9 or 16, row-major.
 using ParameterValue =
     std::variant<bool, std::int32_t, float, std::array<float, 2>,
                  std::array<float, 3>, std::array<float, 4>,

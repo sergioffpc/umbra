@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of kPrototypeMemberChanges (include/umbra/device/change_set.h),
-// the flags that give each member of an updated prototype, which the change
-// set check reads to apply an update in part: applied by it, an update
-// gives the members its flags name, and the prototype held keeps every
-// other member. A member taken that no flag names
-// would replace what a device holds with the update's empty value, and a member
-// a flag names but not taken would leave a device rendering the old geometry;
-// either way the device would render another stage than the render delegate
-// holds.
+// Tests of kPrototypeMemberChanges (include/umbra/device/change_set.h), the
+// flags that give each member of an updated prototype, which the change set
+// check reads to apply an update in part: applied by it, an update gives the
+// members its flags name, and the prototype held keeps every other member. A
+// member taken that no flag names would replace what a device holds with the
+// update's empty value, and a member a flag names but not taken would leave a
+// device rendering the old geometry; either way the device would render another
+// stage than the render delegate holds.
 //
 // Each test updates a prototype whose every member is told apart from the
 // update's (arrays by where their elements lie, the rest by value) with one

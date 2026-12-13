@@ -11,24 +11,23 @@
 // with BoundsOf for its box and Intersect for its hits (see
 // src/device/cpu/trace.h and src/device/gpu/backend/pipeline.h).
 //
-// Every light is seen by camera rays
-// (docs/adr/0009-lights-light-everything.md), so a ray can hit one. Each
-// shape is defined in the light's own space, in meters, centered on its
-// origin, as UsdLux defines it: a sphere of radius R; a rect of width W
-// along X and height H along Y in the XY plane; a disk of radius R in the
-// XY plane; a cylinder of radius R and length ℓ along X, without caps. A
-// rect and a disk emit from their -Z side only; a sphere and a cylinder
-// from all their surface. A distant light and a dome are infinitely far,
-// and a portal emits nothing: none has a shape a ray meets.
+// Every light is seen by camera rays, as no prim yet chooses the rays that see
+// it (see include/umbra/device/light.h for light linking), so a ray can hit
+// one. Each shape is defined in the light's own space, in meters, centered on
+// its origin, as UsdLux defines it: a sphere of radius R; a rect of width W
+// along X and height H along Y in the XY plane; a disk of radius R in the XY
+// plane; a cylinder of radius R and length ℓ along X, without caps. A rect and
+// a disk emit from their -Z side only; a sphere and a cylinder from all their
+// surface. A distant light and a dome are infinitely far, and a portal emits
+// nothing: none has a shape a ray meets.
 //
-// Rays in the light's space. A device intersects a shape with the ray
-// carried into the light's space by the inverse of the light's transform,
-// o + t·d with o its origin and d its direction. An affine map keeps
-// ratios along a line, so the hit at t in the light's space is the hit at
-// the same t in the world, as long as d is not renormalized (see
-// include/umbra/math/transform.h). That is why d may have any length
-// and t is in units of d: a unit world direction gives world distances in
-// meters, even through a scaled light.
+// Rays in the light's space. A device intersects a shape with the ray carried
+// into the light's space by the inverse of the light's transform, o + t·d with
+// o its origin and d its direction. An affine map keeps ratios along a line, so
+// the hit at t in the light's space is the hit at the same t in the world, as
+// long as d is not renormalized (see include/umbra/math/transform.h). That is
+// why d may have any length and t is in units of d: a unit world direction
+// gives world distances in meters, even through a scaled light.
 //
 // The sphere. The points of the ray at distance R from the center satisfy
 // |o + t·d|² = R², a quadratic in t,
@@ -109,7 +108,7 @@ enum class LightShapeKind : std::uint8_t {
 // A light's shape, in meters: a sphere, a disk or a cylinder has a radius,
 // a rect a width along X and a height along Y, and a cylinder a length
 // along X. The sizes a shape does not have are 0. Plain data in float, as a
-// device holds it for its kernels.
+// device holds it for its single-source code.
 struct LightShape {
   // Which shape it is, and so which of the sizes it reads.
   LightShapeKind kind = LightShapeKind::kSphere;
@@ -177,7 +176,7 @@ inline constexpr float kNoHit = __builtin_huge_valf();
 
 // Where a ray first meets a shape: the distance along it, kNoHit when it
 // meets nothing, and the shape's unit normal there, which points out of a
-// sphere or a cylinder, and towards -Z, the side it emits from, on a rect
+// sphere or a cylinder, and toward -Z, the side it emits from, on a rect
 // or a disk, whichever side the ray comes from.
 struct ShapeHit {
   // t, in units of the ray's direction; kNoHit for a miss.

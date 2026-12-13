@@ -9,15 +9,16 @@
 // sample, single-source, neither allocates nor locks
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// Monte Carlo estimation. A pixel's value is an integral: of the radiance
-// (the flux a ray carries per unit projected area and solid angle, in
-// W/(m²·sr); see src/delegate/light.h) reaching the film, over the pixel
-// filter's footprint, the lens and the shutter, and, once light is transported,
-// over every path light can take. Such an integral I = ∫_Ω g(x) dx over a
-// domain Ω of d dimensions has no closed form, so the renderer estimates it
-// from N samples X₁ ... X_N drawn with a probability density function (PDF) p,
-// a density over Ω, p ≥ 0, ∫_Ω p(x) dx = 1, in units of one over the measure of
-// Ω (per pixel² for the filter, per m² for a lens, per second for a shutter):
+// Monte Carlo estimation. A pixel's value is an integral: of the radiance (the
+// flux a ray carries per unit projected area and solid angle, in W/(m²·sr); see
+// src/delegate/light.h) reaching the film, over the pixel filter's footprint,
+// the lens and the shutter, and, once light is transported, over every path
+// light can take. Such an integral I = ∫_Ω g(x) dx over a domain Ω of d
+// dimensions has no closed form, so the renderer estimates it from N
+// samples X₁ … X_N drawn with a probability density function (PDF) p, a
+// density over Ω, p ≥ 0, ∫_Ω p(x) dx = 1, in units of one over the measure
+// of Ω (per pixel² for the filter, per m² for a lens, per second for a
+// shutter):
 //
 //   ⟨I⟩ = (1/N) Σᵢ g(Xᵢ) / p(Xᵢ)
 //
@@ -32,8 +33,7 @@
 // such as the inverse of a cumulative distribution, turns into a sample of
 // p. How those uniform points are chosen sets the error:
 //
-// - Independent random points clump and leave gaps; the error is
-//   O(N^−½).
+// - Independent random points clump and leave gaps; the error is O(1/√N).
 // - Stratified points split [0, 1)ᵈ into N cells of equal volume and put
 //   one point in each, at a random place within it (jittering): no clumps,
 //   and a lower variance for every integrand, much lower for a smooth one.
@@ -80,7 +80,7 @@
 // pixels' randomizations were independent, their errors would be white
 // noise, with as much energy at low spatial frequencies as at high ones,
 // which reads as blotches. The blue-noise variant takes each pixel's key
-// and index rank from two 256×256 tables, tiled over the image and shifted
+// and index rank from two 256 × 256 tables, tiled over the image and shifted
 // per domain, optimized offline (after Belcour and Heitz) so that
 // neighboring pixels' errors are anticorrelated: the error between pixels
 // is blue noise, its energy at high frequencies only. It does not lower
@@ -127,7 +127,7 @@ namespace umbra::device {
 using Sampler = oqmc::PmjBnSampler;
 
 // The size, in bytes, of a sampler's cache: the PMJ02 pattern, 2¹⁶ indices
-// of 4 dimensions of 32 bits, and the two blue-noise tables of 256×256
+// of 4 dimensions of 32 bits, and the two blue-noise tables of 256 × 256
 // 32-bit entries, 1.5 MiB in all.
 inline constexpr std::size_t kSamplerCacheSize = Sampler::cacheSize;
 

@@ -1,23 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The placeholder integrator's OptiX programs, compiled by nvcc to PTX and
-// by the driver's OptiX when a device first renders. The integrator is a
-// placeholder: it shades no light, and writes for each pixel the base color
-// of what its camera rays first meet, and the first hit's depth and normal,
-// as the CPU devices do (include/umbra/device/film.h). A triangle's base
-// color is its material's, which the closest-hit program finds through the
-// prototype's materials and the base colors of the materials, uploaded by
-// id at each commit (include/umbra/device/base_color.h); a light's shape's
-// is the light's color. The ray generation program
-// renders each pixel's samples of a batch of passes with the single-source
-// placeholder pixel and takes their mean into the film's running mean with
-// the single-source film
-// (see include/umbra/core/single_source.h for code that compiles for the
-// CPU and CUDA alike). The other programs find the first hit: a triangle's,
-// or a light shape's, which an intersection program meets in the light's
-// own space. See pipeline.h for how OptiX runs these programs and traverses
-// the IAS, and include/umbra/device/camera_rays.h for the rays.
+// The placeholder integrator's OptiX programs, compiled by nvcc to PTX and by
+// the driver's OptiX when a device first renders. The integrator is a
+// placeholder: it shades no light, and writes for each pixel the base color of
+// what its camera rays first meet, and the first hit's depth and normal, as the
+// CPU devices do (include/umbra/device/film.h). A triangle's base color is its
+// material's, which the closest-hit program finds through the prototype's
+// materials and the base colors of the materials, uploaded by id at each commit
+// (include/umbra/device/base_color.h); a light's shape's is the light's color.
+// The ray generation program renders each pixel's samples of a batch of passes
+// with the single-source placeholder pixel and takes their mean into the film's
+// running mean with the single-source film (see
+// include/umbra/core/single_source.h for code that compiles for the CPU and
+// CUDA alike). The other programs find the first hit: a triangle's, or a light
+// shape's, which an intersection program meets in the light's own space. See
+// pipeline.h for how OptiX runs these programs and traverses the IAS, and
+// include/umbra/device/camera_rays.h for the rays.
 
 #include <Imath/ImathVec.h>
 #include <optix.h>
@@ -59,9 +58,9 @@ __device__ Value ValueOf(float3 numbers) {
 }
 
 // The first hit of `ray` in the IAS: its distance, kNoHit when it meets
-// nothing, its normal in world space, facing the ray, and its base color.
-// The payload starts as a miss, with FirstHit's placeholder normal +Z, of
-// unit length as every normal is; the miss program leaves it alone, and a
+// nothing, its normal in world space, facing the ray, and its base color. The
+// payload starts as a miss, with FirstHit's placeholder normal +Z, of unit
+// length as every normal is; the miss program leaves it alone, and a
 // closest-hit program overwrites it through ReportHit. The ray carries its
 // time, so a moving instance or a deforming GAS is met where it is at that
 // time; it sees every instance (mask 0xFF), skips any-hit programs, and uses

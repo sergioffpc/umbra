@@ -137,8 +137,8 @@ double DepthOf(const ScreenDepth& window) {
 }
 
 // The projection to NDC of an orthographic camera: NDC's y runs down from
-// its top. x' = (x - min_x) / width, y' = (min_y + height - y) / height,
-// z' = (-z - near) / depth, w = 1.
+// its top. x' = (x − min_x) / width, y' = (min_y + height − y) / height,
+// z' = (−z − near) / depth, w = 1.
 Imath::M44d OrthographicToNdc(const ScreenDepth& window) {
   const double depth = DepthOf(window);
   return {
@@ -162,7 +162,7 @@ Imath::M44d OrthographicToNdc(const ScreenDepth& window) {
 }
 
 // The projection to NDC of a perspective camera, on the plane at a distance
-// of 1: x / -z, y / -z; w = -z, and z' / w runs from 0 at the near plane to
+// of 1: x / −z, y / −z; w = −z, and z' / w runs from 0 at the near plane to
 // 1 at the far one. With q = −z the distance along the axis:
 // x' / w = (x / q − min_x) / width, y' / w = (min_y + height − y / q) /
 // height, and z' / w = far (q − near) / ((far − near) q), which is 0 at
@@ -216,8 +216,8 @@ CameraModel MakeCameraModel(const Camera& camera,
   const std::span<const math::Transformd<math::Camera, math::World>>
       transforms = camera.camera_to_world.first(
           std::min(camera.camera_to_world.size(), kMaxCameraSamples));
-  // The render data's transforms, in double, narrowed to the kernels'
-  // float.
+  // The render data's transforms, in double, narrowed to the device
+  // code's float.
   std::ranges::transform(
       transforms, model.camera_to_world.begin(),
       [](const math::Transformd<math::Camera, math::World>& transform) {

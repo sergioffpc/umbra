@@ -451,10 +451,9 @@ std::size_t CountMismatches(std::span<const float> cpu,
   return mismatches;
 }
 
-// The pixels that may differ: those that some samples see across an edge,
-// where Embree and OptiX may split a sample between two triangles, or hit
-// and miss a silhouette, differently.
-// Half a percent of them.
+// The pixels that may differ: those that some samples see across an edge, where
+// Embree and OptiX may split a sample between two triangles, or hit and miss a
+// silhouette, differently. Half a percent of them.
 constexpr std::size_t kMostMismatches = kPixels / 200;
 // The relative difference allowed elsewhere: float32 rounding in two
 // different intersection tests and transform paths.

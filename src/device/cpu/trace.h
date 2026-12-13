@@ -93,10 +93,10 @@ namespace umbra::device::cpu::internal {
 // What `ray` meets first in `top`, whose instances place `placements`, by
 // instance id; none when it meets nothing, or when there is no top level
 // (before the first commit, or after one failed). `placements` must hold an
-// entry for every instance id of `top`, as TopLevel::Build returns them.
-// The hit's distance is in units of the ray's direction, and its normal
-// faces the ray. Never allocates or locks;
-// threads may call it at once on the same top level.
+// entry for every instance id of `top`, as TopLevel::Build returns them. The
+// hit's distance is in units of the ray's direction, and its normal faces the
+// ray. Never allocates or locks; threads may call it at once on the same top
+// level.
 [[nodiscard]] std::optional<Hit> Intersect(
     RTCScene UMBRA_NULLABLE top, std::span<const Placement> placements,
     const Ray& ray) [[clang::nonblocking]];

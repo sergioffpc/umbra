@@ -7,27 +7,25 @@
 // file owns the theory of sample passes; see include/umbra/device/device.h
 // for devices and frames.
 //
-// The devices that render the same product work on different samples of
-// every pixel. A sample pass is one sample of every
-// pixel of the data window, and pass s draws sample s of each pixel's
-// sequence (see include/umbra/device/sampler.h), so a pass computes the
-// same whichever device renders it. The devices take passes from one shared
-// atomic counter, the next pass to render: a device takes a batch of
-// consecutive passes with one fetch_add of the batch's size, renders them,
-// and comes back for more until the counter reaches the product's samples
-// per pixel; the last batch is cut there, so the product renders exactly
-// the samples it asks for. This balances the load without measuring
-// anything: a device twice as fast comes back twice as often, and so renders
-// twice the passes, and the devices finish within about one batch of each
-// other. A batch amortises the one atomic operation over every pixel of
-// several passes, so the counter is touched once per batch, outside the hot
-// path. So is everything else the devices share while a product renders:
-// the counter's stop flag, the product's progress, a checkpoint's copy
-// request and the host's film a copy writes, each between two batches.
-// Within a batch, a device reads only its own memory
-// (docs/adr/0013-devices-render-from-their-own-memory.md).
-// Each kind of device takes batches of its own size, large enough to fill
-// its hardware.
+// The devices that render the same product work on different samples of every
+// pixel. A sample pass is one sample of every pixel of the data window, and
+// pass s draws sample s of each pixel's sequence (see
+// include/umbra/device/sampler.h), so a pass computes the same whichever device
+// renders it. The devices take passes from one shared atomic counter, the next
+// pass to render: a device takes a batch of consecutive passes with one
+// fetch_add of the batch's size, renders them, and comes back for more until
+// the counter reaches the product's samples per pixel; the last batch is cut
+// there, so the product renders exactly the samples it asks for. This balances
+// the load without measuring anything: a device twice as fast comes back twice
+// as often, and so renders twice the passes, and the devices finish within
+// about one batch of each other. A batch amortizes the one atomic operation
+// over every pixel of several passes, so the counter is touched once per batch,
+// outside the hot path. So is everything else the devices share while a product
+// renders: the counter's stop flag, the product's progress, a checkpoint's copy
+// request and the host's film a copy writes, each between two batches. Within a
+// batch, a device reads only its own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md). Each kind of device
+// takes batches of its own size, large enough to fill its hardware.
 //
 // The loop every device renders a product with, PassCounter::ForEachBatch,
 // takes the batches from the counter, records each into the device's

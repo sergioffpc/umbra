@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a CPU device's Embree account outlives it on the threads
-// that charged it (src/device/cpu/embree_memory.h). oneTBB tells an arena's
-// observer of a thread leaving the arena only while the observer is alive:
-// the pool threads still in a CPU device's arena as the device goes stay
-// charged to its account. Their next Embree allocation, in another arena
-// or none, must charge no account, not write into the gone device's.
-// AddressSanitizer catches the write into freed memory; without it, the
-// write corrupts the heap, which aborts later. Pool threads linger in an arena
-// longest on a loaded machine, where the test catches the write on every
-// run; idle, they often leave in time.
+// Tests of how a CPU device's Embree account outlives it on the threads that
+// charged it (src/device/cpu/embree_memory.h). oneTBB tells an arena's observer
+// of a thread leaving the arena only while the observer is alive: the pool
+// threads still in a CPU device's arena as the device goes stay charged to its
+// account. Their next Embree allocation, in another arena or none, must charge
+// no account, not write into the gone device's. AddressSanitizer catches the
+// write into freed memory; without it, the write corrupts the heap, which
+// aborts later. Pool threads linger in an arena longest on a loaded machine,
+// where the test catches the write on every run; idle, they often leave in
+// time.
 
 #include <embree4/rtcore.h>
 #include <gtest/gtest.h>

@@ -12,7 +12,7 @@
 // bits for speed: rounding in its triangle test and in its box tests can
 // put the crossing point just outside both triangles, and the ray slips
 // through a closed mesh as if through a crack. A robust scene gives up the
-// optimisations that reduce arithmetic accuracy and traverses its BVH
+// optimizations that reduce arithmetic accuracy and traverses its BVH
 // robustly, so such rays hit the mesh. It costs some speed, and makes a
 // diced mesh, whose faces share their edges exactly, closed to rays.
 //
@@ -22,7 +22,7 @@
 //    place, one vertex buffer per motion sample (Embree's time steps), and
 //    its triangles as the index buffer. A refittable one asks Embree for
 //    refit quality on the geometry, with a low-quality, dynamic scene, the
-//    only setting at which Embree honours a geometry's own quality.
+//    only setting at which Embree honors a geometry's own quality.
 //    Committing the scene builds its BVH.
 // 2. A refit: the same geometry is given the new points and committed
 //    again; Embree recomputes the boxes of the tree it has.

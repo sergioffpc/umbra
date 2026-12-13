@@ -185,7 +185,7 @@ void ExpectCorners(std::array<std::int32_t, 2> resolution,
 // The image's center sees along the axis: the screen window is centered on
 // it, and the pixel to NDC mapping is not shifted by half a pixel.
 TEST(GenerateRayTest, LooksDownTheAxisAtTheCenter) {
-  // The center of a 4x4 image is the corner between pixels 1 and 2.
+  // The center of a 4 × 4 image is the corner between pixels 1 and 2.
   const FrameParameters frame =
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
 
@@ -241,7 +241,7 @@ TEST(GenerateRayTest, KeepsTheApertureWhenThePixelsAdjust) {
 }
 
 TEST(ConformApertureTest, AdjustsThePixelAspectRatio) {
-  // An aperture of aspect 2 over 8x2 pixels: each pixel is half as wide as
+  // An aperture of aspect 2 over 8 × 2 pixels: each pixel is half as wide as
   // it is high.
   const ConformedAperture conformed =
       ConformAperture({2.0, 1.0}, {8, 2}, 1.0,
@@ -251,7 +251,7 @@ TEST(ConformApertureTest, AdjustsThePixelAspectRatio) {
 }
 
 TEST(GenerateRayTest, TakesThePixelAspectRatio) {
-  // Pixels twice as wide as high make a 4x4 image twice as wide: expanded,
+  // Pixels twice as wide as high make a 4 × 4 image twice as wide: expanded,
   // the aperture stays 2 by 1.
   Image image = ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture);
   image.pixel_aspect_ratio = 2.0F;

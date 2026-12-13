@@ -46,10 +46,10 @@
 // thin lens of that radius in the plane z = 0 focuses every ray from one
 // point of the plane in focus, z = −d with d the focus distance in meters,
 // onto one point of the film. So the rays of a film point are those from
-// every point of the lens towards the point where its pinhole ray meets
+// every point of the lens toward the point where its pinhole ray meets
 // the plane in focus, P = d·(s_x, s_y, −1). GenerateRay picks a point of
 // the lens, (r ξ_x, r ξ_y, 0) with ξ a uniform point of the unit disk, and
-// casts the ray from it towards P. A point at distance z from the lens,
+// casts the ray from it toward P. A point at distance z from the lens,
 // off that plane, spreads over a circle of confusion of diameter
 // D·|z − d| / z on the plane in focus: what lies near d is sharp, what lies
 // far from it blurs, and the blur grows with the opening, as N falls.
@@ -76,20 +76,19 @@
 // the world are those in camera space times the length the transform gives
 // ω.
 //
-// Time. Each ray is cast at a time τ from 0, when the shutter opens, to 1,
-// when it closes (see src/delegate/motion.h for the shutter and motion
-// samples). With motion blur, τ is the ray's time sample, uniform over the
-// shutter, so that a pixel averages what it sees over the whole shutter.
-// The camera's transform at τ interpolates its K motion samples, equally
-// spaced over the shutter: between samples k and k + 1, with k = ⌊τ (K − 1)⌋
-// kept below K − 1, it is the linear interpolation of their 16 numbers,
-// M = (1 − λ) M_k + λ M_{k+1}, λ = τ (K − 1) − k. That is exact for a
-// camera that translates; for one that turns, the interpolated matrix is
-// not a rotation and the ray's origin follows the chord rather than the
-// arc, an error that falls as the motion samples grow closer. The ray's
-// direction is normalized again in the world (see
-// include/umbra/math/direction.h). Without motion
-// blur, every ray is cast at the frame's own time within the shutter.
+// Time. Each ray is cast at a time τ from 0, when the shutter opens, to 1, when
+// it closes (see src/delegate/motion.h for the shutter and motion samples).
+// With motion blur, τ is the ray's time sample, uniform over the shutter, so
+// that a pixel averages what it sees over the whole shutter. The camera's
+// transform at τ interpolates its K motion samples, equally spaced over the
+// shutter: between samples k and k + 1, with k = ⌊τ (K − 1)⌋ kept below K − 1,
+// it is the linear interpolation of their 16 numbers, M = (1 − λ) Mₖ + λ Mₖ₊₁,
+// λ = τ (K − 1) − k. That is exact for a camera that translates; for one that
+// turns, the interpolated matrix is not a rotation and the ray's origin follows
+// the chord rather than the arc, an error that falls as the motion samples grow
+// closer. The ray's direction is normalized again in the world (see
+// include/umbra/math/direction.h). Without motion blur, every ray is cast at
+// the frame's own time within the shutter.
 //
 // The camera's exposure (Camera::exposure_scale) scales the radiance
 // (the flux a ray carries per unit projected area and solid angle, in
@@ -299,7 +298,7 @@ UMBRA_HOST_DEVICE inline Imath::V2f ScreenPoint(
 struct LocalRay {
   // On the plane z = 0, in meters.
   math::Pointf<math::Camera> origin;
-  // Towards -Z, not normalized: GenerateRay normalizes it once.
+  // Toward -Z, not normalized: GenerateRay normalizes it once.
   math::Vectorf<math::Camera> direction;
 };
 
@@ -323,7 +322,7 @@ UMBRA_HOST_DEVICE inline LocalRay CameraSpaceRay(
   const Imath::V2f disk = ConcentricDisk(lens);
   const math::Pointf<math::Camera> origin(model.lens_radius * disk.x,
                                           model.lens_radius * disk.y, 0.0F);
-  // Towards where the pinhole ray meets the plane in focus, P = d·pinhole,
+  // Toward where the pinhole ray meets the plane in focus, P = d·pinhole,
   // on the plane z = −d.
   const math::Pointf<math::Camera> in_focus =
       math::Pointf<math::Camera>() + (model.focus_distance * pinhole);
@@ -337,7 +336,7 @@ UMBRA_HOST_DEVICE inline LocalRay CameraSpaceRay(
 
 // The ray `model` casts through the pixel at `column` and `row` of its image,
 // with `samples`: through the point the filter offsets from the pixel's
-// center, from the point of the lens the lens samples give towards the plane
+// center, from the point of the lens the lens samples give toward the plane
 // in focus, at the time within the shutter the time sample gives, or at the
 // frame's without motion blur. Any column and row, overscan included.
 UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(

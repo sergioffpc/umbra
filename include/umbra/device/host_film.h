@@ -26,17 +26,17 @@
 //
 // On a render node of a distributed render, the devices' films go to the
 // coordinator as partial films, each of the passes rendered since the one
-// before, every T (include/umbra/remote/render_node.h). A copy of a film
-// that keeps its passes would send them again in the next one, and
-// subtracting the passes sent from a running mean would lose precision, so
-// a render node's devices swap and zero instead: when a partial film is
-// due (FilmSchedule), each device hands its film over after the batch it
-// renders and restarts its film at zero passes, which the running mean
-// needs no clear for (UpdateMean with n = 0 is the batch's own mean). The
-// host adds each hand-over to what it holds of the device, each pixel
-// weighted by its counts (HostFilm::Add), and the partial film takes what every
-// device handed over and empties it (TakeFilms): every pass reaches
-// exactly one partial film, whole, and nothing is ever subtracted.
+// before, every T (include/umbra/remote/render_node.h). A copy of a film that
+// keeps its passes would send them again in the next one, and subtracting the
+// passes sent from a running mean would lose precision, so a render node's
+// devices swap and zero instead: when a partial film is due (FilmSchedule),
+// each device hands its film over after the batch it renders and restarts its
+// film at zero passes, which the running mean needs no clear for (UpdateMean
+// with n = 0 is the batch's own mean). The host adds each hand-over to what it
+// holds of the device, each pixel weighted by its counts (HostFilm::Add), and
+// the partial film takes what every device handed over and empties it
+// (TakeFilms): every pass reaches exactly one partial film, whole, and nothing
+// is ever subtracted.
 
 #pragma once
 
@@ -177,11 +177,11 @@ struct FilmView {
   const PassRanges* UMBRA_NULLABLE ranges = nullptr;
 };
 
-// A device's film in host memory, which the device writes from its own
-// thread and the render pass, or a render node's films' thread, reads: a GPU's
-// through a device-to-host copy. A lock guards it, which a device takes
-// once per copy of its film, outside the hot path, so a reader never sees
-// half a copy. One serves one device for one render product.
+// A device's film in host memory, which the device writes from its own thread
+// and the render pass, or a render node's films' thread, reads: a GPU's through
+// a device-to-host copy. A lock guards it, which a device takes once per copy
+// of its film, outside the hot path, so a reader never sees half a copy. One
+// serves one device for one render product.
 class HostFilm {
  public:
   // Replaces what it holds with a film laid out as `layout` averaging the
@@ -284,10 +284,10 @@ class HostFilm {
 //   });
 //   hand_off.AtTheEnd(copy);
 //
-// where `copy`, callable as std::expected<void, core::Error>(std::span<
-// float>), copies the device's film into the span it is given. Each copy
-// carries the ranges of the passes it holds, so a copy taken at any moment
-// says exactly which passes its means average.
+// where `copy`, callable as std::expected<void, core::Error>(std::span<float>),
+// copies the device's film into the span it is given. Each copy carries the
+// ranges of the passes it holds, so a copy taken at any moment says exactly
+// which passes its means average.
 class FilmHandOff {
  public:
   // Hands `host`, which outlives it, the film of a product rendered with
