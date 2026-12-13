@@ -36,8 +36,8 @@
 // handshake tells builds apart (include/umbra/cluster/transport.h,
 // docs/adr/0057-the-protocol-has-no-version-of-its-own.md). A coordinator
 // that refuses the render node there, as one of another build, would refuse it
-// on every try: the render node does not try it again while it is known, and so
-// says so once per coordinator. One that withdraws or expires, or another
+// on every try: the render node does not try it again while it is known, and
+// warns of it once per coordinator. One that withdraws or expires, or another
 // that takes its place, is tried afresh.
 //
 // Connecting. A coordinator is ready to be connected to as soon as it is
@@ -132,10 +132,10 @@ class Browser {
   // ready again after the current wait, which doubles, up to 30 s.
   void Failed(Clock::time_point now);
 
-  // Records that the ready coordinator refused the render node at the
-  // handshake, as one of another build of umbra: it is not ready again
-  // until it is forgotten, by a goodbye or by its records expiring, or
-  // another coordinator takes its place.
+  // Records that the ready coordinator refused the render node: at the
+  // handshake, as of another build or cluster token, or at its join. It is not
+  // ready again until it is forgotten, by a goodbye or by its records expiring,
+  // or another coordinator takes its place.
   void Refused();
 
   // Records that the render node joined `coordinator`, the one Ready gave: it

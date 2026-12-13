@@ -5,8 +5,7 @@
 // node opens to its coordinator, how it opens, and the interfaces of the
 // transports that open it, over TCP (include/umbra/cluster/tcp_transport.h)
 // or, in the tests, in memory (tests/cluster/in_memory_transport.h)
-// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md, ADR
-// 0024).
+// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 //
 // One connection. A render node holds one connection to its coordinator,
 // which carries framed messages (include/umbra/cluster/frame.h): small
@@ -73,8 +72,7 @@ namespace umbra::cluster {
 // network a render runs on, shorter than a person waits to see an error.
 inline constexpr std::chrono::milliseconds kHandshakeTimeout{5000};
 
-// An IPv4 address and a TCP port; IPv4 only
-// (ADR 0024).
+// An IPv4 address and a TCP port; IPv4 only (ADR 0024).
 struct Endpoint {
   // The address's four bytes in the order they are written, 10.0.0.5 as
   // {10, 0, 0, 5}; 0.0.0.0, for a listener, is every address of the
@@ -148,12 +146,12 @@ class Listener {
   Listener& operator=(Listener&&) = delete;
   virtual ~Listener() = default;
 
-  // Waits for a render node to open its connection, and gives its Link;
-  // none when no render node finished within `timeout`. A handshake under way
-  // when the timeout passes may finish first, so over TCP a call may last up
-  // to kHandshakeTimeout longer. A render node whose
-  // handshake fails, such as one of another build or without the
-  // cluster's token, is refused with a warning, and the wait goes on.
+  // Waits for a render node to open its connection, and gives its Link; none
+  // when no render node finished within `timeout`. A handshake under way when
+  // the timeout passes may finish first, so over TCP a call may last up to
+  // kHandshakeTimeout longer. A render node whose handshake fails, such as one
+  // of another build or without the cluster's token, is refused with a warning,
+  // and the wait goes on.
   // Fails with kUnavailable only when the listener itself fails. Called
   // from one thread at a time.
   [[nodiscard]] virtual std::expected<std::optional<Link>, core::Error> Accept(

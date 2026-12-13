@@ -13,13 +13,12 @@
 // waiting for room in the socket's buffer included, and the time Receive
 // spent reading a message from its first byte to its last. The time Receive
 // waits for a message to begin is idle, not transfer, and is not counted.
-// The counts are relaxed atomics, read at any time from any thread, and cost
-// a few additions and two reads of the clock per message. The bytes sent are
-// counted as each leaves, in the middle of a message too, so that a send
-// that blocks shows whether it still moves: one whose count stands still
-// has a peer that reads nothing. A transport with a
-// link under it also gives the link's state, as its kernel keeps it, which
-// a run's hints read once per phase
+// The counts are relaxed atomics, read at any time from any thread, and cost a
+// few additions and two reads of the clock per message. The bytes sent are
+// counted as each leaves, in the middle of a message too, so that a send that
+// blocks shows whether it still moves: one whose count stands still has a peer
+// that reads nothing. A transport with a link under it also gives the link's
+// state, as its kernel keeps it, which a run's hints read once per phase
 // (docs/adr/0025-a-run-ends-with-measured-hints.md).
 
 #pragma once

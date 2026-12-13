@@ -65,24 +65,22 @@
 // the render node that the product has no pass left at all, every pass of
 // it folded, and it finishes the product.
 //
-// A partial film of a product frame holds the passes its devices rendered
-// since the last one, whole passes only, made by swap and zero
-// (include/umbra/device/host_film.h). It is due once T, the film interval
-// the last block received gave (kBlock; kFirstFilmInterval before the
-// first), which the coordinator chooses
-// (include/umbra/coordinator/film_interval.h), has passed since the last
-// one, or since the product
-// frame started, and a pass has finished since: the first device to
-// finish a batch after T asks every device to hand its film over after
-// the batch it renders, and once it has, the film is said due. When the
-// coordinator lets it go, what the devices handed over by then goes, while
-// they render on, and T runs again from then, while it goes; a film due
-// meanwhile is said due once it is out. So a render node whose
-// batches take longer than T sends one film per batch, a slow link
-// stretches the interval by itself, and the coordinator measures from the
-// films how fast the render node renders. Once every device has left a
-// product frame, what they handed over since goes at once, as its last
-// film, so that the coordinator can close it.
+// A partial film of a product frame holds the passes its devices rendered since
+// the last one, whole passes only, made by swap and zero
+// (include/umbra/device/host_film.h). It is due once T, the film interval the
+// last block received gave (kBlock; kFirstFilmInterval before the first), which
+// the coordinator chooses (include/umbra/coordinator/film_interval.h), has
+// passed since the last one, or since the product frame started, and a pass has
+// finished since: the first device to finish a batch after T asks every device
+// to hand its film over after the batch it renders, and once it has, the film
+// is said due. When the coordinator lets it go, what the devices handed over by
+// then goes, while they render on, and T runs again from then, while it goes; a
+// film due meanwhile is said due once it is out. So a render node whose batches
+// take longer than T sends one film per batch, a slow link stretches the
+// interval by itself, and the coordinator measures from the films how fast the
+// render node renders. Once every device has left a product frame, what they
+// handed over since goes at once, as its last film, so that the coordinator can
+// close it.
 //
 // Leaving. A render node leaves the run cleanly when the coordinator asks
 // it to (kStop), when it is itself asked to stop, or when a device fails
@@ -242,14 +240,13 @@ enum class RunEnd : std::uint8_t {
   kLeft,
 };
 
-// Serves the coordinator of `link`, whose greetings are done, until its
-// run ends: opens the stage with `open`, renders every frame it is given
-// on `node`'s devices, and sends back the films. `clock` times the load,
-// the partial films' interval and the heartbeats; `silence` the
-// coordinator's silence, a clock of its own, since a test steps the first
-// past T at will. Leaves the run cleanly,
-// as kStop does, once `leave` is requested, as SIGINT or SIGTERM on
-// `umbra join` request it.
+// Serves the coordinator of `link`, whose greetings are done, until its run
+// ends: opens the stage with `open`, renders every frame it is given on
+// `node`'s devices, and sends back the films. `clock` times the load, the
+// partial films' interval and the heartbeats; `silence` the coordinator's
+// silence, a clock of its own, since a test steps the first past T at will.
+// Leaves the run cleanly, as kStop does, once `leave` is requested, as SIGINT
+// or SIGTERM on `umbra join` request it.
 // Logs at info as it joins and leaves, and at warning why it ends early.
 // Called on the thread that receives; it renders on threads of its own,
 // joined before it returns.

@@ -88,15 +88,15 @@ class InMemoryNetwork final : public Listener {
   // whatever the coordinator's; see ConnectAs.
   [[nodiscard]] std::expected<Link, core::Error> ConnectHolding(
       const Endpoint& coordinator, const std::optional<ClusterToken>& token);
-  // A render node of `build` connects to the
-  // network's coordinator, whatever `coordinator` says, which becomes its
-  // Link's peer: its one connection opens, and the coordinator's end of its
-  // Link waits for Accept. The coordinator's end has
-  // the peer 127.0.0.1, or the address SetPeerAddress set, with the count of
-  // render nodes that tried to connect, this one included, as the port. It
-  // holds `token`, or none. Fails as TcpDialer::Connect, when the builds
-  // differ, naming both, or the cluster tokens do not prove each other,
-  // saying why, and the coordinator warns as Listener::Accept does.
+  // A render node of `build` connects to the network's coordinator, whatever
+  // `coordinator` says, which becomes its Link's peer: its one connection
+  // opens, and the coordinator's end of its Link waits for Accept. The
+  // coordinator's end has the peer 127.0.0.1, or the address SetPeerAddress
+  // set, with the count of render nodes that tried to connect, this one
+  // included, as the port. It holds `token`, or none. Fails as
+  // TcpDialer::Connect, when the builds differ, naming both, or the cluster
+  // tokens do not prove each other, saying why, and the coordinator warns as
+  // Listener::Accept does.
   [[nodiscard]] std::expected<Link, core::Error> ConnectAs(
       const Endpoint& coordinator, const Build& build,
       const std::optional<ClusterToken>& token = std::nullopt);
