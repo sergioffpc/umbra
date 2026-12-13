@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the pixel filter (see include/umbra/device/pixel_filter.h): the
+// Tests of the pixel filter (see include/umbra/film/pixel_filter.h): the
 // sampling of offsets from its density.
 //
 // Filter importance sampling gives each sample a weight of 1 only if the
@@ -21,7 +21,7 @@
 // Inversion draws from the density only if all three hold for every
 // uniform, not only for those a hand picks.
 
-#include "umbra/device/pixel_filter.h"
+#include "umbra/film/pixel_filter.h"
 
 #include <Imath/ImathVec.h>
 #include <fuzztest/fuzztest.h>
@@ -33,7 +33,7 @@
 
 #include "property_domains.h"
 
-namespace umbra::device {
+namespace umbra::film {
 namespace {
 
 // The density of the filter's distribution along one axis, per pixel, at
@@ -177,4 +177,4 @@ FUZZ_TEST(SamplePixelFilterTest, InvertsTheCumulative)
     .WithDomains(math::testing::Uniforms());
 
 }  // namespace
-}  // namespace umbra::device
+}  // namespace umbra::film

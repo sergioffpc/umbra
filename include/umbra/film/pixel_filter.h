@@ -41,7 +41,7 @@
 // pixel within the filter's reach (splatting), each sample's offset from
 // its pixel's center is drawn with a density proportional to the filter,
 // p(x) = f(x) / ∫ f, the filter normalized. The Monte Carlo estimator of I
-// (see include/umbra/device/sampler.h) is then (1/N) Σᵢ f(Xᵢ) L(Xᵢ) /
+// (see include/umbra/sampling/sampler.h) is then (1/N) Σᵢ f(Xᵢ) L(Xᵢ) /
 // (p(Xᵢ) ∫ f) = (1/N) Σᵢ L(Xᵢ): every sample weighs 1, and counts for its
 // own pixel alone. A pixel's value is the plain mean of its samples, so
 // devices render the passes of a pixel's samples independently and their
@@ -86,7 +86,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::device {
+namespace umbra::film {
 
 // The width W of the filter, in pixels: it reaches W/2 on each side of a
 // pixel's center, so that a sample may land up to a quarter of a pixel
@@ -209,6 +209,6 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::V2f SamplePixelFilter(
   return {SamplePixelFilter(uniform_x), SamplePixelFilter(uniform_y)};
 }
 
-}  // namespace umbra::device
+}  // namespace umbra::film
 
 UMBRA_ASSUME_NONNULL_END

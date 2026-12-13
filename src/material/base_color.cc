@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The base color of a material network. See include/umbra/device/base_color.h
+// The base color of a material network. See include/umbra/material/base_color.h
 // for what it is and which shading nodes give it.
 //
 // How:
@@ -13,7 +13,7 @@
 // 3. Read each input's value from the node's parameters, or take its
 //    default; give up on an input connected to another node.
 
-#include "umbra/device/base_color.h"
+#include "umbra/material/base_color.h"
 
 #include <Imath/ImathVec.h>
 
@@ -28,7 +28,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/render_data.h"
 
-namespace umbra::device {
+namespace umbra::material {
 namespace {
 
 // What a shading node calls its base color and its weight, and their
@@ -100,8 +100,8 @@ constexpr std::string_view kSurfaceBsdf = "bsdf";
 const Imath::V3f kFallback(kFallbackBaseColor);
 
 // The node of `material` at `index`; none when the index is out of range.
-const MaterialNode* UMBRA_NULLABLE NodeAt(const MaterialNetwork& material,
-                                          std::uint32_t index) {
+const device::MaterialNode* UMBRA_NULLABLE
+NodeAt(const device::MaterialNetwork& material, std::uint32_t index) {
   return index < material.nodes.size()
              ? &material.nodes.subspan(index, 1).front()
              : nullptr;
@@ -109,45 +109,47 @@ const MaterialNode* UMBRA_NULLABLE NodeAt(const MaterialNetwork& material,
 
 // The node that holds the base color of `material`: its surface, or the
 // BSDF that an ND_surface surface connects to; none when there is none.
-const MaterialNode* UMBRA_NULLABLE
-ShadingNodeOf(const MaterialNetwork& material) {
-  const MaterialNode* UMBRA_NULLABLE const surface =
+const device::MaterialNode* UMBRA_NULLABLE
+ShadingNodeOf(const device::MaterialNetwork& material) {
+  const device::MaterialNode* UMBRA_NULLABLE const surface =
       NodeAt(material, material.surface.node);
-  if (surface == nullptr || surface->kind != ShaderKind::kMaterialX ||
+  if (surface == nullptr || surface->kind != device::ShaderKind::kMaterialX ||
       surface->shader != kSurface) {
     return surface;
   }
-  const auto bsdf =
-      std::ranges::find(surface->connections, kSurfaceBsdf, &Connection::input);
+  const auto bsdf = std::ranges::find(surface->connections, kSurfaceBsdf,
+                                      &device::Connection::input);
   return bsdf == surface->connections.end() ? nullptr
                                             : NodeAt(material, bsdf->node);
 }
 
 // Whether `node` connects its input `input` to another node.
-bool IsConnected(const MaterialNode& node, std::string_view input) {
-  return std::ranges::contains(node.connections, input, &Connection::input);
+bool IsConnected(const device::MaterialNode& node, std::string_view input) {
+  return std::ranges::contains(node.connections, input,
+                               &device::Connection::input);
 }
 
 // The value `node` gives its input `input`; none when it gives none.
-const ParameterValue* UMBRA_NULLABLE ValueOf(const MaterialNode& node,
-                                             std::string_view input) {
+const device::ParameterValue* UMBRA_NULLABLE
+ValueOf(const device::MaterialNode& node, std::string_view input) {
   const auto parameter =
-      std::ranges::find(node.parameters, input, &Parameter::name);
+      std::ranges::find(node.parameters, input, &device::Parameter::name);
   return parameter == node.parameters.end() ? nullptr : &parameter->value;
 }
 
 // The color `node` gives `input`, its default `fallback` in each channel
 // when it gives none; none when it is connected or not a color.
-std::optional<Imath::V3f> ColorInput(const MaterialNode& node,
+std::optional<Imath::V3f> ColorInput(const device::MaterialNode& node,
                                      std::string_view input, float fallback) {
   if (IsConnected(node, input)) {
     return std::nullopt;
   }
-  const ParameterValue* UMBRA_NULLABLE const value = ValueOf(node, input);
+  const device::ParameterValue* UMBRA_NULLABLE const value =
+      ValueOf(node, input);
   if (value == nullptr) {
     return Imath::V3f(fallback);
   }
-  if (const auto* const color = std::get_if<Color>(value)) {
+  if (const auto* const color = std::get_if<device::Color>(value)) {
     return Imath::V3f(color->rgb.at(0), color->rgb.at(1), color->rgb.at(2));
   }
   if (const auto* const rgb = std::get_if<std::array<float, 3>>(value)) {
@@ -158,7 +160,7 @@ std::optional<Imath::V3f> ColorInput(const MaterialNode& node,
 
 // The weight `node` gives `input`, `fallback` when it gives none or has no
 // weight input (`input` empty); none when it is connected or not a float.
-std::optional<float> WeightInput(const MaterialNode& node,
+std::optional<float> WeightInput(const device::MaterialNode& node,
                                  std::string_view input, float fallback) {
   if (input.empty()) {
     return fallback;
@@ -166,7 +168,8 @@ std::optional<float> WeightInput(const MaterialNode& node,
   if (IsConnected(node, input)) {
     return std::nullopt;
   }
-  const ParameterValue* UMBRA_NULLABLE const value = ValueOf(node, input);
+  const device::ParameterValue* UMBRA_NULLABLE const value =
+      ValueOf(node, input);
   if (value == nullptr) {
     return fallback;
   }
@@ -176,9 +179,10 @@ std::optional<float> WeightInput(const MaterialNode& node,
 
 }  // namespace
 
-Imath::V3f BaseColorOf(const MaterialNetwork& material) {
-  const MaterialNode* UMBRA_NULLABLE const node = ShadingNodeOf(material);
-  if (node == nullptr || node->kind != ShaderKind::kMaterialX) {
+Imath::V3f BaseColorOf(const device::MaterialNetwork& material) {
+  const device::MaterialNode* UMBRA_NULLABLE const node =
+      ShadingNodeOf(material);
+  if (node == nullptr || node->kind != device::ShaderKind::kMaterialX) {
     return kFallback;
   }
   const auto* const inputs =
@@ -196,4 +200,4 @@ Imath::V3f BaseColorOf(const MaterialNetwork& material) {
   return *color * *weight;
 }
 
-}  // namespace umbra::device
+}  // namespace umbra::material

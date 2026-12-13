@@ -7,7 +7,7 @@
 // A user geometry is how the CPU device's lights with a shape enter
 // Embree's BVHs: Embree asks it for its primitive's bounds, and calls it
 // with packets of rays, in the light's own space, to intersect them with
-// the analytic shapes of include/umbra/device/light_shapes.h. See
+// the analytic shapes of include/umbra/light/light_shapes.h. See
 // src/device/cpu/trace.h for how a ray is traced. Every function here is a
 // conversion of layout; none computes.
 
@@ -22,7 +22,7 @@
 #include <span>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/light_shapes.h"
+#include "umbra/light/light_shapes.h"
 #include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -56,14 +56,14 @@ template <typename From, typename To>
 // its direction may not be of unit length, and its [tnear, tfar], in units
 // of that direction, is the interval still open, tfar the nearest hit so
 // far.
-[[nodiscard]] device::ShapeRay ShapeRayOf(const RTCRay& ray)
+[[nodiscard]] light::ShapeRay ShapeRayOf(const RTCRay& ray)
     [[clang::nonblocking]];
 
 // The hit of `shape_hit` on the user primitive `args` intersects, for Embree
 // to record: the shape's normal as the geometric normal, in the light's own
 // space, and the primitive, geometry and instance ids of `args`. The hit's
 // distance goes to the ray's tfar, which this does not set.
-[[nodiscard]] RTCHit HitOf(const device::ShapeHit& shape_hit,
+[[nodiscard]] RTCHit HitOf(const light::ShapeHit& shape_hit,
                            const RTCIntersectFunctionNArguments& args)
     [[clang::nonblocking]];
 

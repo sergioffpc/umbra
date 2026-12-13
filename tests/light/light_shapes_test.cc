@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // Tests of the light shapes' ray intersection (see
-// include/umbra/device/light_shapes.h).
+// include/umbra/light/light_shapes.h).
 //
 // An intersection is right when it returns the nearest root within the
 // ray's range, includes every boundary, and keeps its precision. So the
@@ -18,7 +18,7 @@
 // normal is; and a shape of radius 0, which has no surface, is never met,
 // not even by a ray through its center, where its normal would be zero.
 
-#include "umbra/device/light_shapes.h"
+#include "umbra/light/light_shapes.h"
 
 #include <Imath/ImathBox.h>
 #include <Imath/ImathVec.h>
@@ -27,7 +27,7 @@
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
-namespace umbra::device {
+namespace umbra::light {
 namespace {
 
 // A sphere of radius 1 m.
@@ -277,4 +277,4 @@ TEST(BoundsOfTest, BoundsEachShape) {
 }
 
 }  // namespace
-}  // namespace umbra::device
+}  // namespace umbra::light

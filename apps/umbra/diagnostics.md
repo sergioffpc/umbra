@@ -355,7 +355,7 @@ objects:
 The first lines name the signal and its reason, and where it struck; then
 come umbra's version and build, and the stack, innermost first, each frame
 with the file it lies in, its offset there and the function, with the
-frame's offset in it: `umbra::device::SamplePixelFilter()+0x3e`. Function
+frame's offset in it: `umbra::film::SamplePixelFilter()+0x3e`. Function
 names leave out their parameters and template arguments (`<>`). A frame of
 a library that keeps no symbols has no function, or only the one the
 library exports around it. Code built without call frame information, as

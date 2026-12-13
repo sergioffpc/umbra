@@ -27,7 +27,7 @@
 // its error, the standard deviation, falls as 1/√N whatever d: four times
 // the samples halve the noise. Importance sampling picks p close in shape
 // to g, so that g/p varies little and the variance is small: the pixel
-// filter does so exactly (see include/umbra/device/pixel_filter.h).
+// filter does so exactly (see include/umbra/film/pixel_filter.h).
 //
 // Every sample is made from uniform numbers in [0, 1)ᵈ, which a mapping,
 // such as the inverse of a cumulative distribution, turns into a sample of
@@ -107,18 +107,15 @@
 
 #include <oqmc/pmjbn.h>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 
 #include "umbra/core/safety.h"
-#include "umbra/core/single_source.h"
-#include "umbra/device/camera_rays.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::device {
+namespace umbra::sampling {
 
 // The sampler of one sample of one pixel, made from the pixel's column and
 // row, a frame index and the sample's index within the pixel, from 0 up,
@@ -151,29 +148,6 @@ enum class SampleDomain : std::uint8_t {
   kTime,
 };
 
-// The samples of a camera ray from `sampler`, that of one sample of a
-// pixel: the first one or two dimensions of each of its domains, the best
-// stratified, with the filter's uniforms already mapped to an offset by
-// filter importance sampling. The lens and time stay uniform in [0, 1):
-// GenerateRay maps them (see include/umbra/device/camera_rays.h).
-UMBRA_HOST_DEVICE [[nodiscard]] inline CameraSamples DrawCameraSamples(
-    const Sampler& sampler) UMBRA_NONBLOCKING {
-  std::array<float, 2> filter{};
-  std::array<float, 2> lens{};
-  std::array<float, 1> time{};
-  sampler.newDomain(static_cast<int>(SampleDomain::kPixelFilter))
-      .drawSample<2>(filter.data());
-  sampler.newDomain(static_cast<int>(SampleDomain::kLens))
-      .drawSample<2>(lens.data());
-  sampler.newDomain(static_cast<int>(SampleDomain::kTime))
-      .drawSample<1>(time.data());
-  return {
-      .filter = SamplePixelFilter(filter.front(), filter.back()),
-      .lens = {lens.front(), lens.back()},
-      .time = time.front(),
-  };
-}
-
-}  // namespace umbra::device
+}  // namespace umbra::sampling
 
 UMBRA_ASSUME_NONNULL_END

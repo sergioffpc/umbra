@@ -55,7 +55,7 @@ A sample pass is one sample of every pixel of a product's data window. The
 passes of a product are numbered from zero to its samples per pixel, and
 the number of a pass is the index of the sample it draws in every pixel:
 pixel `p` in pass `s` draws sample `s` of `p`'s sequence
-(include/umbra/device/sampler.h). Which device renders a pass therefore
+(include/umbra/sampling/sampler.h). Which device renders a pass therefore
 does not change what the pass computes.
 
 Every device of the render takes passes from one atomic counter, the next

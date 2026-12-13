@@ -53,7 +53,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/image.h"
 #include "umbra/device/product_passes.h"
 

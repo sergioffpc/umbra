@@ -67,11 +67,25 @@ BELOW_DELEGATE = OPENUSD + ("umbra_delegate",)
 DEVICE_BACKENDS = ("umbra_device_cpu", "umbra_device_gpu")
 # Every bridge module, as an fnmatch pattern.
 BRIDGES = ("umbra_ext_*",)
+# The single-source rendering modules, which lie between `device` and the
+# devices' backends
+# (docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md).
+RENDERING = (
+    "umbra_camera",
+    "umbra_film",
+    "umbra_integrator",
+    "umbra_light",
+    "umbra_material",
+    "umbra_sampling",
+)
 
 # The targets each module must not reach, directly or through others, by
 # name or fnmatch pattern.
 APART: dict[str, tuple[str, ...]] = {
-    "umbra_coordinator": HYDRA + ("umbra_delegate",) + DEVICE_BACKENDS,
+    "umbra_coordinator": HYDRA
+    + ("umbra_delegate",)
+    + DEVICE_BACKENDS
+    + RENDERING,
     "umbra_delegate": ("umbra_remote",),
     "umbra_remote": HYDRA + ("umbra_delegate",),
     "umbra_resume": HYDRA + ("umbra_delegate",),
@@ -88,9 +102,16 @@ APART: dict[str, tuple[str, ...]] = {
         "umbra_remote",
         "umbra_render",
         "umbra_resume",
-    ),
-    "umbra_render": BELOW_DELEGATE,
-    "umbra_device": BELOW_DELEGATE + BRIDGES,
+    )
+    + RENDERING,
+    "umbra_render": BELOW_DELEGATE + RENDERING,
+    "umbra_device": BELOW_DELEGATE + BRIDGES + RENDERING,
+    # Below the devices' backends, and over no bridge: code clang and nvcc
+    # both compile.
+    **{
+        module: BELOW_DELEGATE + BRIDGES + DEVICE_BACKENDS
+        for module in RENDERING
+    },
     "umbra_device_cpu": BELOW_DELEGATE,
     "umbra_device_gpu": BELOW_DELEGATE,
 }

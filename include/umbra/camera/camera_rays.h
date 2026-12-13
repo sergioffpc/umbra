@@ -3,10 +3,10 @@
 //
 // The rays a camera casts through the pixels of a render product. The host
 // makes a camera model once per product, from the camera and the frame
-// parameters; GenerateRay, single-source, turns a pixel and its samples into
-// a ray in world space, on the hot path, without allocating
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). Every path a render
-// traces starts with one of these rays.
+// parameters (include/umbra/camera/frame_camera.h); GenerateRay, single-source,
+// turns a pixel and its samples into a ray in world space, on the hot path,
+// without allocating (docs/adr/0003-no-allocations-on-the-hot-path.md). Every
+// path a render traces starts with one of these rays.
 //
 // Camera space. A camera has its own right-handed frame, in meters: its
 // origin is the center of its lens, it looks down its -Z axis, +X is to
@@ -28,7 +28,7 @@
 //
 // From pixel to screen. A sample of the pixel at column i and row j, its
 // offset (δ_x, δ_y) from the pixel's center drawn from the pixel filter
-// (see include/umbra/device/pixel_filter.h), lies at the continuous pixel
+// (see include/umbra/film/pixel_filter.h), lies at the continuous pixel
 // coordinates (i + 1/2 + δ_x, j + 1/2 + δ_y), whose NDC, y up, is
 //
 //   u = (i + 1/2 + δ_x) / R_w,   v = 1 − (j + 1/2 + δ_y) / R_h
@@ -121,7 +121,6 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/device/image.h"
-#include "umbra/device/pixel_filter.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
@@ -130,12 +129,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::device {
-
-// The frame parameters of a render product, declared in
-// include/umbra/device/frame_parameters.h, which is host code only and
-// which this single-source header cannot include.
-struct FrameParameters;
+namespace umbra::camera {
 
 // The most motion samples of a camera's transform a camera model holds: it
 // is plain data of a fixed size, which a GPU reads as the host writes it.
@@ -146,7 +140,7 @@ inline constexpr std::size_t kMaxCameraSamples = 16;
 // host, so that each ray costs only its own arithmetic.
 struct CameraModel {
   // Whether rays fan out from the lens or run parallel to the axis.
-  Projection projection = Projection::kPerspective;
+  device::Projection projection = device::Projection::kPerspective;
   // The camera-to-world transform, for row vectors, one per motion sample,
   // equally spaced over the shutter: `samples` of them.
   std::array<math::Transformf<math::Camera, math::World>, kMaxCameraSamples>
@@ -174,19 +168,11 @@ struct CameraModel {
   // The far clipping distance f, in meters along the camera's -Z axis.
   float far = 0.0F;
   // Whether rays take their time from their samples or the frame's.
-  MotionBlur motion_blur = MotionBlur::kEnabled;
+  device::MotionBlur motion_blur = device::MotionBlur::kEnabled;
   // When the frame is, from 0 when the shutter opens to 1 when it closes:
   // the time of every ray without motion blur.
   float frame_time = 0.0F;
 };
-
-// The camera model of `camera` for the product `frame` renders: its aperture
-// conformed to the image, and its lens a pinhole without depth of field,
-// for an orthographic camera, or with an f-number or a focus distance of
-// 0. It keeps the first kMaxCameraSamples motion samples. Host code, once
-// per product.
-[[nodiscard]] CameraModel MakeCameraModel(const Camera& camera,
-                                          const FrameParameters& frame);
 
 // The projection of `camera`, its aperture conformed to `image`, from its
 // own space to the NDC of OpenEXR's worldToNDC: the screen window from
@@ -198,9 +184,10 @@ struct CameraModel {
 // and z / w rises from 0 at the near plane to 1 at the far one, not
 // linearly in distance; for an orthographic one, w = 1 and z rises
 // linearly. The lens plays no part: NDC is the pinhole's.
-[[nodiscard]] Imath::M44d CameraToNdc(const Camera& camera, const Image& image);
+[[nodiscard]] Imath::M44d CameraToNdc(const device::Camera& camera,
+                                      const device::Image& image);
 
-// The samples a camera ray takes (see include/umbra/device/sampler.h).
+// The samples a camera ray takes (see include/umbra/sampling/sampler.h).
 struct CameraSamples {
   // Its offset (δ_x, δ_y) from its pixel's center, in pixels, x to the
   // right and y down, already drawn from the pixel filter: within ±0.75.
@@ -308,7 +295,7 @@ struct LocalRay {
 UMBRA_HOST_DEVICE inline LocalRay CameraSpaceRay(
     const CameraModel& model, const Imath::V2f& screen,
     const Imath::V2f& lens) UMBRA_NONBLOCKING {
-  if (model.projection == Projection::kOrthographic) {
+  if (model.projection == device::Projection::kOrthographic) {
     return {
         .origin = {screen.x, screen.y, 0.0F},
         .direction = {0.0F, 0.0F, -1.0F},
@@ -351,7 +338,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
   // Normalized in camera space, so that its z gives the clipping distances.
   const math::Directionf<math::Camera> direction =
       math::Normalized(local.direction).direction;
-  const float time = model.motion_blur == MotionBlur::kEnabled
+  const float time = model.motion_blur == device::MotionBlur::kEnabled
                          ? samples.time
                          : model.frame_time;
   const math::Transformf<math::Camera, math::World> camera_to_world =
@@ -372,6 +359,6 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
   };
 }
 
-}  // namespace umbra::device
+}  // namespace umbra::camera
 
 UMBRA_ASSUME_NONNULL_END

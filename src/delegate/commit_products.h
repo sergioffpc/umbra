@@ -11,7 +11,7 @@
 // conform policy fit the camera's aperture to the image. See
 // include/umbra/device/image.h. Its worldToCamera and worldToNDC, which
 // the file records, come from the camera model; see
-// include/umbra/device/camera_rays.h. What each render var holds is in
+// include/umbra/camera/camera_rays.h. What each render var holds is in
 // include/umbra/render/render_vars.h.
 
 #pragma once

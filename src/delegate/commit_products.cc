@@ -39,10 +39,10 @@
 #include "host_copy.h"
 #include "hydra.h"
 #include "render_settings_prim.h"
+#include "umbra/camera/camera_rays.h"
 #include "umbra/core/error.h"
 #include "umbra/core/plural.h"
 #include "umbra/delegate/render_settings.h"
-#include "umbra/device/camera_rays.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/spaces.h"
@@ -105,7 +105,7 @@ std::expected<void, Error> PlaceCamera(RenderProduct& product,
   product.world_to_camera = world_to_camera;
   // Row vectors: world-to-camera applies first, then the projection.
   product.world_to_ndc = world_to_camera.ToImath() *
-                         device::CameraToNdc(view, render::ImageOf(product));
+                         camera::CameraToNdc(view, render::ImageOf(product));
   // The aperture, conformed to the image, may squeeze the pixels: the file
   // records the pixel aspect ratio that results.
   product.file_pixel_aspect_ratio = static_cast<float>(

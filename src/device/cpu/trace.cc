@@ -43,10 +43,10 @@
 #include "bvh.h"
 #include "held.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/base_color.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/nonblocking.h"
+#include "umbra/material/base_color.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
@@ -162,7 +162,7 @@ Imath::V3f BaseColorOf(const Held& held, const Hit& hit)
                ? std::span(held.light_colors).subspan(hit.id, 1).front()
                : Imath::V3f(0.0F);
   }
-  const auto fallback = Imath::V3f(device::kFallbackBaseColor);
+  const auto fallback = Imath::V3f(material::kFallbackBaseColor);
   if (!hit.material.has_value()) {
     return fallback;
   }

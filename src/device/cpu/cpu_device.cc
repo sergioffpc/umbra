@@ -46,14 +46,15 @@
 #include "embree_memory.h"
 #include "held.h"
 #include "render.h"
+#include "umbra/camera/camera_rays.h"
+#include "umbra/camera/frame_camera.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
-#include "umbra/device/camera_rays.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/pass_counter.h"
@@ -157,7 +158,7 @@ std::expected<void, Error> CpuDevice::Render(
     device::HostFilm& film, device::BatchLog& batches) {
   State& state = *state_;
   internal::RenderState& render = *state.render;
-  const std::optional<device::CameraModel> camera = device::FrameCameraModel(
+  const std::optional<camera::CameraModel> camera = camera::FrameCameraModel(
       render.held.cameras, frame,
       [](const internal::Copy<device::Camera>& held) { return held.view; });
   if (!camera.has_value()) {

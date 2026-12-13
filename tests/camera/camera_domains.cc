@@ -15,15 +15,15 @@
 #include <cstdint>
 
 #include "property_domains.h"
+#include "umbra/camera/camera_rays.h"
 #include "umbra/device/camera.h"
-#include "umbra/device/camera_rays.h"
 #include "umbra/device/image.h"
-#include "umbra/device/pixel_filter.h"
+#include "umbra/film/pixel_filter.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
 
-namespace umbra::device::testing {
+namespace umbra::camera::testing {
 namespace {
 
 using math::testing::Uniforms;
@@ -31,7 +31,7 @@ using math::testing::Uniforms;
 // How the camera projects, and its lens.
 struct OpticalSetup {
   // Perspective or orthographic.
-  Projection projection = Projection::kPerspective;
+  device::Projection projection = device::Projection::kPerspective;
   // In meters: 0, a pinhole, among them.
   float lens_radius = 0.0F;
   // In meters.
@@ -68,7 +68,7 @@ struct Motion {
 // Whether the rays take their time from their samples, and the frame's.
 struct Shutter {
   // Enabled or disabled.
-  MotionBlur motion_blur = MotionBlur::kEnabled;
+  device::MotionBlur motion_blur = device::MotionBlur::kEnabled;
   // A uniform.
   float frame_time = 0.0F;
 };
@@ -77,8 +77,8 @@ struct Shutter {
 // focus from 10 cm to 100 m.
 fuzztest::Domain<OpticalSetup> OpticalSetups() {
   return fuzztest::StructOf<OpticalSetup>(
-      fuzztest::ElementOf(
-          {Projection::kPerspective, Projection::kOrthographic}),
+      fuzztest::ElementOf({device::Projection::kPerspective,
+                           device::Projection::kOrthographic}),
       fuzztest::OneOf(fuzztest::Just(0.0F), fuzztest::InRange(0.0F, 0.1F)),
       fuzztest::InRange(0.1F, 100.0F));
 }
@@ -145,7 +145,8 @@ fuzztest::Domain<Motion> Motions() {
 // Motion blur on or off, and a frame time drawn as a uniform.
 fuzztest::Domain<Shutter> Shutters() {
   return fuzztest::StructOf<Shutter>(
-      fuzztest::ElementOf({MotionBlur::kEnabled, MotionBlur::kDisabled}),
+      fuzztest::ElementOf(
+          {device::MotionBlur::kEnabled, device::MotionBlur::kDisabled}),
       Uniforms());
 }
 
@@ -179,7 +180,7 @@ fuzztest::Domain<CameraSamples> CameraSampleSets() {
       [](float filter_x, float filter_y, float lens_x, float lens_y,
          float time) {
         return CameraSamples{
-            .filter = SamplePixelFilter(filter_x, filter_y),
+            .filter = film::SamplePixelFilter(filter_x, filter_y),
             .lens = {lens_x, lens_y},
             .time = time,
         };
@@ -191,4 +192,4 @@ fuzztest::Domain<std::int32_t> PixelIndices() {
   return fuzztest::InRange(-64, 4096 + 64);
 }
 
-}  // namespace umbra::device::testing
+}  // namespace umbra::camera::testing

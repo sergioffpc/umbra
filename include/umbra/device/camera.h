@@ -25,7 +25,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device {
 
 // How a camera projects the world onto its aperture (see
-// include/umbra/device/camera_rays.h for the camera model).
+// include/umbra/camera/camera_rays.h for the camera model).
 enum class Projection : std::uint8_t {
   // Through a center: rays fan out from the lens, and farther things look
   // smaller.
@@ -36,7 +36,7 @@ enum class Projection : std::uint8_t {
 };
 
 // A camera, as the stage's Camera prim describes it, every length in meters
-// (see include/umbra/device/camera_rays.h for the camera model).
+// (see include/umbra/camera/camera_rays.h for the camera model).
 struct Camera {
   // Its id among the cameras.
   CameraId id{};

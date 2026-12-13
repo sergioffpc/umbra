@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The base color of a material network: the color the placeholder
-// integrator gives a surface (include/umbra/device/film.h), and the albedo
-// the denoiser reads. Host code, once per material at each commit; the
+// integrator gives a surface (include/umbra/integrator/placeholder.h), and the
+// albedo the denoiser reads. Host code, once per material at each commit; the
 // devices look the result up by material id as they render.
 //
 // A surface's base color is the reflectance of its diffuse lobe, ρ, the
@@ -39,7 +39,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::device {
+namespace umbra::material {
 
 // The base color of the fallback material, Lambert's BRDF of albedo 0.18:
 // the mean reflectance photographers assume of a scene.
@@ -48,8 +48,8 @@ inline constexpr float kFallbackBaseColor = 0.18F;
 // The base color of `material`, linear RGB in ACEScg: its surface's color
 // input times its weight, or kFallbackBaseColor in each channel when its
 // surface is not one of the nodes above or either input is connected.
-[[nodiscard]] Imath::V3f BaseColorOf(const MaterialNetwork& material);
+[[nodiscard]] Imath::V3f BaseColorOf(const device::MaterialNetwork& material);
 
-}  // namespace umbra::device
+}  // namespace umbra::material
 
 UMBRA_ASSUME_NONNULL_END

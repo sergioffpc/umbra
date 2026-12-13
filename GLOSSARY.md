@@ -869,7 +869,7 @@ and its FTZ and DAZ modes (include/umbra/core/floating_point.h).
 **NDC**:
 Normalized device coordinates: positions on an image or a screen window,
 scaled so the window spans 0 to 1 on each axis
-(include/umbra/device/camera_rays.h). Not a coordinate space: the camera's
+(include/umbra/camera/camera_rays.h). Not a coordinate space: the camera's
 projection onto its image is not affine.
 
 **NEON**:
@@ -929,12 +929,12 @@ a GPU to its host's CPU and memory.
 **PDF**:
 Probability density function: in a Monte Carlo estimator, the density with
 which a sample is drawn, by which its contribution is divided
-(include/umbra/device/sampler.h).
+(include/umbra/sampling/sampler.h).
 
 **PMJ02**:
 Progressive multi-jittered (0, 2) sequence: the sequence a pixel's samples
 are drawn from, well spread at every prefix
-(include/umbra/device/sampler.h).
+(include/umbra/sampling/sampler.h).
 
 **PQ**:
 Perceptual quantizer (SMPTE ST 2084): the transfer function of HDR10, which

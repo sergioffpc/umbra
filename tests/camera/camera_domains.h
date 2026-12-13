@@ -3,7 +3,7 @@
 //
 // The input domains of a camera, for the property tests (FUZZ_TEST, see
 // tests/main.cc): the camera models GenerateRay reads and the samples a
-// camera ray takes (include/umbra/device/camera_rays.h), built from the
+// camera ray takes (include/umbra/camera/camera_rays.h), built from the
 // domains of the math types (tests/math/property_domains.h).
 //
 // A camera model is drawn whole, as plain data, rather than made from a
@@ -26,12 +26,12 @@
 
 #include <cstdint>
 
+#include "umbra/camera/camera_rays.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/camera_rays.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::device::testing {
+namespace umbra::camera::testing {
 
 // A camera model, as GenerateRay reads it.
 fuzztest::Domain<CameraModel> CameraModels();
@@ -45,6 +45,6 @@ fuzztest::Domain<CameraSamples> CameraSampleSets();
 // overscan around it, 64 pixels deep.
 fuzztest::Domain<std::int32_t> PixelIndices();
 
-}  // namespace umbra::device::testing
+}  // namespace umbra::camera::testing
 
 UMBRA_ASSUME_NONNULL_END

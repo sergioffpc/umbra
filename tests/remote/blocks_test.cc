@@ -24,7 +24,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 
 namespace umbra::remote {
 namespace {

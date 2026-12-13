@@ -10,6 +10,7 @@
 # with the executable and compares each with a reference image the
 # repository keeps.
 
+add_subdirectory(camera)
 add_subdirectory(cluster)
 add_subdirectory(coordinator)
 add_subdirectory(core)
@@ -19,6 +20,10 @@ add_subdirectory(device)
 add_subdirectory(discovery)
 add_subdirectory(end_to_end)
 add_subdirectory(ext)
+add_subdirectory(film)
+add_subdirectory(integrator)
+add_subdirectory(light)
+add_subdirectory(material)
 add_subdirectory(math)
 add_subdirectory(movie)
 add_subdirectory(references)

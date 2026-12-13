@@ -68,7 +68,7 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/image.h"

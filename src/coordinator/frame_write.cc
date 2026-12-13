@@ -37,7 +37,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/thread_setup.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/render/buffer_layout.h"
 #include "umbra/render/checkpoint.h"

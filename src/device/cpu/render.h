@@ -8,10 +8,11 @@
 //
 // The integrator is a placeholder: each sample of a pixel is one camera
 // ray, traced to its first hit, and each batch's mean is taken into the
-// pixel's running mean, as include/umbra/device/film.h gives it. See
+// pixel's running mean, as include/umbra/integrator/placeholder.h and
+// include/umbra/film/accumulation.h give it. See
 // include/umbra/device/pass_counter.h for sample passes and the counter devices
-// share, include/umbra/device/camera_rays.h for the camera rays,
-// include/umbra/device/sampler.h for the sampler and src/device/cpu/trace.h
+// share, include/umbra/camera/camera_rays.h for the camera rays,
+// include/umbra/sampling/sampler.h for the sampler and src/device/cpu/trace.h
 // for how a ray is traced. A batch is a few passes spread over every pixel,
 // so that each of the arena's threads renders whole rows of pixels; within
 // a batch the render neither allocates nor locks
@@ -30,12 +31,12 @@
 #include <vector>
 
 #include "held.h"
+#include "umbra/camera/camera_rays.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
-#include "umbra/device/camera_rays.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/image.h"
@@ -69,7 +70,7 @@ struct Film {
 // batch's, between two batches; the rows only read it.
 struct BatchInputs {
   // A copy of the product's camera model, fixed while the product renders.
-  device::CameraModel camera;
+  camera::CameraModel camera;
   // Where each var's plane lies in the film, and its channels; fixed while
   // the product renders.
   device::FilmLayout layout;
@@ -105,7 +106,7 @@ struct RenderState {
 // sampler's cache the first time, grows the film when it is too small, and
 // copies the three into its inputs. Logs, as the device `name` at debug
 // level, the NUMA node of what it allocates.
-void StartProduct(RenderState& state, const device::CameraModel& camera,
+void StartProduct(RenderState& state, const camera::CameraModel& camera,
                   const device::FilmLayout& layout,
                   const device::PixelWindow& window, std::string_view name);
 

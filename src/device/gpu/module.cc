@@ -55,7 +55,7 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"

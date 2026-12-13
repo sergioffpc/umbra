@@ -109,16 +109,17 @@ struct Hit {
 // It renders a product with a placeholder integrator: a few sample passes in
 // each batch it takes, spread over every pixel across the threads of its arena,
 // each sample of a pixel a primary ray, cast against its BVHs, and its pixels
-// the running mean of their samples, as the single-source placeholder pixel and
-// film of include/umbra/device/film.h give them: the base color of what the ray
-// meets first (src/device/cpu/trace.h), black where it meets nothing, with an
-// alpha of 1, and the same base color as the albedo; the depth of the first
-// hit, in meters, +∞ where there is none; and its geometric normal in world
-// space, facing the ray, 0 where there is none. At each commit it resolves the
-// base color of every material network it holds
-// (include/umbra/device/base_color.h), so a render looks it up by id. Its film,
-// in its node's memory, holds at most kMaxFilmPlanes vars and grows to the
-// largest product it renders, and its sampler's cache is initialized at its
+// the running mean of their samples, as the single-source placeholder pixel
+// (include/umbra/integrator/placeholder.h) and film
+// (include/umbra/film/accumulation.h) give them: the base color of what
+// the ray meets first (src/device/cpu/trace.h), black where it meets nothing,
+// with an alpha of 1, and the same base color as the albedo; the depth of the
+// first hit, in meters, +∞ where there is none; and its geometric normal in
+// world space, facing the ray, 0 where there is none. At each commit it
+// resolves the base color of every material network it holds
+// (include/umbra/material/base_color.h), so a render looks it up by id. Its
+// film, in its node's memory, holds at most kMaxFilmPlanes vars and grows to
+// the largest product it renders, and its sampler's cache is initialized at its
 // first render.
 //
 // kTopology rebuilds a prototype's BVH. kPoints refits it, but rebuilds it

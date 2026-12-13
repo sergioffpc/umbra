@@ -7,8 +7,8 @@
 //
 // A partial film holds, per pixel, the count of the samples its means
 // average, then, per var, the running mean of those samples
-// (include/umbra/device/film.h), so folding a pixel of it, of mean x over
-// m samples, into a film whose pixel holds the mean μ of n samples gives
+// (include/umbra/device/film_layout.h), so folding a pixel of it, of mean x
+// over m samples, into a film whose pixel holds the mean μ of n samples gives
 // μ + (x − μ)·m / (n + m), the mean of all n + m, and a count of n + m:
 // the mean of the films weighted by their counts, pixel by pixel, exact up
 // to float rounding, in whatever order they arrive. Each pixel of a film
@@ -61,7 +61,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/pass_ranges.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN

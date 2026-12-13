@@ -10,7 +10,7 @@
 // thin lens of f-number N = f / D, with D the diameter of its opening,
 // focused at a distance; N = 0 is a pinhole, with everything in focus. The
 // camera model, its depth of field and its rays are explained in
-// include/umbra/device/camera_rays.h. Its exposure is the linear scale
+// include/umbra/camera/camera_rays.h. Its exposure is the linear scale
 // Hydra computes from the exposure attributes, responsivity ·
 // (time · ISO / 100 · 2ᴱ) / F², E the exposure in stops and F its f-stop, 1
 // with their defaults: the factor by which the radiance reaching the film (the

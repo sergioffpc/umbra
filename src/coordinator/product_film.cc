@@ -36,7 +36,7 @@
 
 #include "umbra/coordinator/pass_ledger.h"
 #include "umbra/core/error.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/render/buffer_layout.h"
 #include "umbra/render/checkpoint.h"

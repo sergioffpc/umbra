@@ -57,7 +57,7 @@
 // from a' to b'. So a ray o + t·d maps to o' + t·d' with the same t: a hit
 // found at distance t in an object's or a light's space is the hit at the
 // same t in the world, provided the direction is not renormalized in
-// between (see include/umbra/device/light_shapes.h).
+// between (see include/umbra/light/light_shapes.h).
 
 #pragma once
 

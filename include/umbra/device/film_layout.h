@@ -5,10 +5,12 @@
 // (docs/adr/0013-devices-render-from-their-own-memory.md): one plane per
 // render var, float32, each laid out as the var's render buffer, holding the
 // running mean of the samples the device has rendered of each pixel
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). The
-// film's layout, the running mean and the placeholder integrator's pixel are
-// single-source, and never allocate
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). This
+// file owns the film's layout and the running mean, which the devices, the
+// host's merge and the coordinator's fold all read; both are single-source,
+// and never allocate (docs/adr/0003-no-allocations-on-the-hot-path.md). How
+// a device takes a pixel's samples into its film is the film module's
+// (include/umbra/film/accumulation.h).
 //
 // The film covers the product's data window, w × h pixels (see
 // include/umbra/device/image.h), and holds first its count plane, then one
@@ -44,8 +46,8 @@
 // a pixel of a plane.
 //
 // Accumulation. A pixel's value is the Monte Carlo estimate of the image
-// filtered by the pixel filter (see include/umbra/device/sampler.h and
-// include/umbra/device/pixel_filter.h): since the filter is importance
+// filtered by the pixel filter (see include/umbra/sampling/sampler.h and
+// include/umbra/film/pixel_filter.h): since the filter is importance
 // sampled, every sample weighs 1, and the estimate is the plain mean of
 // the pixel's N samples, (1/N) Σᵢ Lᵢ. A device renders a pixel's samples in
 // batches of sample passes: the integrator sums the m samples of a batch in
@@ -59,35 +61,19 @@
 // lose the low bits of every sample added to a large total. The same update
 // merges the films of several devices, each film a batch of the passes its
 // device rendered.
-//
-// The integrator is a placeholder: it traces each camera ray to its first hit
-// and takes, rather than radiance (the flux a ray carries per unit projected
-// area and solid angle, in W/(m²·sr); see src/delegate/light.h), the base color
-// of what the ray meets, unlit: the base color of the material of the triangle
-// it meets (include/umbra/device/base_color.h), or the color of the light whose
-// shape it meets, and black where it meets nothing. It also takes that base
-// color as the albedo, the distance to the first hit and the hit's geometric
-// normal.
 
 #pragma once
 
 #include <Imath/ImathFun.h>
-#include <Imath/ImathVec.h>
 
 #include <array>
 #include <cstdint>
-#include <iterator>
 #include <optional>
 #include <span>
 
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
-#include "umbra/device/camera_rays.h"
 #include "umbra/device/image.h"
-#include "umbra/device/light_shapes.h"
-#include "umbra/device/sampler.h"
-#include "umbra/math/spaces.h"
-#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -169,7 +155,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t PixelIndex(
 
 // A batch of sample passes: the half-open range [first, end) of pass
 // numbers. Pass s draws sample s of every pixel's sequence (see
-// PlaceholderPixel), so a batch is the same work on any device.
+// include/umbra/integrator/placeholder.h), so a batch is the same work on
+// any device.
 struct PassBatch {
   // The number of its first pass.
   std::uint32_t first;
@@ -228,157 +215,6 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float UpdateMean(
   const float weight = static_cast<float>(counts.batch) /
                        static_cast<float>(counts.before + counts.batch);
   return mean + ((batch - mean) * weight);
-}
-
-// The values of a pixel the placeholder integrator renders over a batch,
-// each the mean of the batch's samples.
-struct PixelValue {
-  // The mean of the base colors of the samples' first hits, 0 for a sample
-  // whose ray meets nothing, linear RGB in ACEScg, then an alpha of 1.
-  std::array<float, 4> color{};
-  // The same mean, as the albedo the denoiser reads: RGB alone.
-  std::array<float, 3> albedo{};
-  // The mean distance to the first hit, in meters along the ray; kNoHit,
-  // infinite, when any sample's ray meets nothing.
-  float depth = 0.0F;
-  // The sum of the hits' geometric normals, in world space, each facing its
-  // ray, over the number of samples: not renormalized, so shorter than 1
-  // where the normals differ or some rays miss, and 0 where all miss.
-  std::array<float, 3> normal{};
-};
-
-// The channels a pixel's value gives a var of `source`, viewing `value`.
-UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<const float> ChannelsOf(
-    const PixelValue& value, VarSource source) UMBRA_NONBLOCKING {
-  switch (source) {
-    case VarSource::kColor:
-      return value.color;
-    case VarSource::kDepth:
-      return {&value.depth, 1};
-    case VarSource::kNormal:
-      return value.normal;
-    case VarSource::kAlbedo:
-      return value.albedo;
-  }
-  return {};
-}
-
-// Takes `value`, the mean of a batch of the pixel of index `pixel` in the
-// data window (see PixelIndex), into each plane of `layout` in `film`, as
-// UpdateMean does: the first channels of its source, as many as the plane
-// takes, and 0 in those it has beyond them, so that RGB drops the alpha of
-// a color and a 2-channel depth holds 0 in its second. `counts` gives the
-// passes the whole film holds before the batch and the batch's, m: the
-// pixel's own n is its count's, or 0 when the film holds no pass, and its
-// count becomes n + m.
-UMBRA_HOST_DEVICE inline void AccumulatePixel(
-    const PixelValue& value, const PassCounts& counts, std::uint64_t pixel,
-    const FilmLayout& layout, std::span<float> film) UMBRA_NONBLOCKING {
-  // The count plane starts the film: the pixel's count is its index.
-  float& count = film.subspan(pixel, 1).front();
-  const PassCounts own{
-      .before = counts.before == 0 ? 0U : SamplesOf(count),
-      .batch = counts.batch,
-  };
-  // By index up to `count`: on a GPU, `layout` lies in the launch
-  // parameters, in constant memory (src/device/gpu/backend/placeholder.cu),
-  // and OptiX miscompiles a loop over them that ends when a pointer into
-  // `layout` reaches the end of its planes, as a range-for over Planes()
-  // does. The PTX nvcc emits for such a loop runs over every plane, but the
-  // program OptiX makes from it stops after the first, and leaves every
-  // other var at zero. A loop that ends on a count compiles correctly.
-  for (std::uint32_t index = 0; index < layout.count; ++index) {
-    // Device code has no at(); the index stays below `count`, which is at
-    // most kMaxFilmPlanes, the size of storage.
-    const FilmPlane& plane = *std::next(layout.storage.begin(), index);
-    const std::span<float> out =
-        film.subspan(plane.offset + (pixel * plane.channels), plane.channels);
-    const std::span<const float> given = ChannelsOf(value, plane.source);
-    // Every plane a device renders holds means: PlanFilm refuses one of
-    // ranked entries.
-    auto next = out.begin();
-    for (const float channel :
-         given.first(given.size() < out.size() ? given.size() : out.size())) {
-      *next = UpdateMean(*next, channel, own);
-      ++next;
-    }
-    for (; next != out.end(); ++next) {
-      *next = UpdateMean(*next, 0.0F, own);
-    }
-  }
-  count = static_cast<float>(own.before + own.batch);
-}
-
-// The first hit of a camera ray, as a device's trace finds it.
-struct FirstHit {
-  // Along the ray, in meters; kNoHit when it meets nothing.
-  float distance = kNoHit;
-  // The geometric normal, facing the ray: its dot product with the ray's
-  // direction is not positive. When it meets nothing, which the distance
-  // tells, a placeholder nothing reads: +Z, of unit length as every normal
-  // is.
-  math::Normalf<math::World> normal =
-      math::Normalf<math::World>::Along({0.0F, 0.0F, 1.0F});
-  // The base color of what it meets, linear RGB in ACEScg: its material's,
-  // or a light's own color; 0 when it meets nothing.
-  Imath::V3f base_color{0.0F};
-};
-
-// What the pixels of a batch are sampled with. It points into the device's
-// own memory, and lives for the batch's render.
-struct PixelSampling {
-  // The product's camera model.
-  const CameraModel* camera;
-  // The device's sampler cache, initialized (see
-  // include/umbra/device/sampler.h).
-  const void* sampler_cache;
-  // The passes of the batch: each pixel draws one sample per pass.
-  PassBatch passes;
-};
-
-// The placeholder integrator's value of the pixel at `column` and `row` over
-// the passes of `sampling`, whose camera rays `trace`, callable as
-// FirstHit(const CameraRay&), finds the first hits of: the mean of the
-// batch's samples, summed in registers. Pass s draws from the sampler of
-// (column, row, frame 0, index s), so a pixel gets the same samples on
-// every device, whichever renders the pass. An empty batch gives zeros,
-// which UpdateMean then ignores.
-template <typename Trace>
-UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
-    const PixelSampling& sampling, std::int32_t column, std::int32_t row,
-    const Trace& trace) UMBRA_NONBLOCKING {
-  Imath::V3f color(0.0F);
-  // A sum of normals, not one.
-  math::Vectorf<math::World> normal;
-  float depth = 0.0F;
-  for (std::uint32_t index = sampling.passes.first; index < sampling.passes.end;
-       ++index) {
-    // The sampler of sample `index` of this pixel: the PMJ02 sequence's
-    // index-th point, randomized for this pixel.
-    const Sampler sampler(column, row, 0, static_cast<int>(index),
-                          sampling.sampler_cache);
-    const CameraRay ray =
-        GenerateRay(*sampling.camera, column, row, DrawCameraSamples(sampler));
-    const FirstHit hit = trace(ray);
-    if (hit.distance != kNoHit) {
-      color += hit.base_color;
-      depth += hit.distance;
-      normal = normal + hit.normal.AsVector();
-    } else {
-      // Infinite from now on: a later finite distance added to it leaves
-      // it infinite, and so does the mean.
-      depth = kNoHit;
-    }
-  }
-  // Every sample weighs 1 (filter importance sampling): the mean.
-  const std::uint32_t samples = sampling.passes.size();
-  const float scale = samples > 0 ? 1.0F / static_cast<float>(samples) : 0.0F;
-  return {
-      .color = {scale * color.x, scale * color.y, scale * color.z, 1.0F},
-      .albedo = {scale * color.x, scale * color.y, scale * color.z},
-      .depth = scale * depth,
-      .normal = {scale * normal.x(), scale * normal.y(), scale * normal.z()},
-  };
 }
 
 }  // namespace umbra::device

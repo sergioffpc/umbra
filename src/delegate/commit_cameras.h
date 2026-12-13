@@ -8,7 +8,7 @@
 // the frame's shutter (src/delegate/motion_samples.h), so a camera must be
 // placed again when it syncs and also when the shutter changes, though
 // nothing on it did. The camera model the devices build from it is in
-// include/umbra/device/camera_rays.h.
+// include/umbra/camera/camera_rays.h.
 
 #pragma once
 

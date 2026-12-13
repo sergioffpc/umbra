@@ -3,8 +3,8 @@
 //
 // The film's layout, planned on the host once per render product.
 //
-// The film, its planes and how pixels accumulate are explained in
-// include/umbra/device/film.h.
+// The film, its planes and its running mean are explained in
+// include/umbra/device/film_layout.h.
 //
 // 1. Refuse a product with more vars than a FilmLayout holds planes, with a
 //    var of ranked entries, which no fold takes yet, or with more samples
@@ -15,7 +15,7 @@
 //    starting where the one before ends and taking w·h·c floats; their
 //    total is the film's size.
 
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 
 #include <algorithm>
 #include <cstdint>

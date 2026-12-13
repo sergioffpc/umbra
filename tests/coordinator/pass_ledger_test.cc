@@ -15,7 +15,7 @@
 #include <cstdint>
 #include <utility>
 
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/pass_ranges.h"
 
 namespace umbra::coordinator {

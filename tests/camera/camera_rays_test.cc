@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // Tests of the camera model: that GenerateRay casts the rays the camera's
-// geometry predicts (see include/umbra/device/camera_rays.h).
+// geometry predicts (see include/umbra/camera/camera_rays.h).
 //
 // A camera is right when its rays are. The tests use a camera whose
 // numbers make the answers exact: a focal length of 1, so that its screen
@@ -17,7 +17,7 @@
 // position at a time; and the world transform by unit directions with
 // distances scaled as the transform scales lengths.
 //
-// And, as property tests over the domains of tests/device/camera_domains.h
+// And, as property tests over the domains of tests/camera/camera_domains.h
 // and tests/math/property_domains.h, what must hold for every input, not
 // only for the cameras above:
 //
@@ -35,7 +35,7 @@
 //   axis, the point at t_max at the far one. That is what clipping range
 //   means, for a lens ray as for a pinhole's, whatever the transform scales.
 
-#include "umbra/device/camera_rays.h"
+#include "umbra/camera/camera_rays.h"
 
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
@@ -52,6 +52,7 @@
 
 #include "camera_domains.h"
 #include "property_domains.h"
+#include "umbra/camera/frame_camera.h"
 #include "umbra/device/device.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
@@ -60,7 +61,7 @@
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
 
-namespace umbra::device {
+namespace umbra::camera {
 namespace {
 
 // A camera's transform, as render data holds it.
@@ -79,11 +80,12 @@ constexpr std::array<CameraToWorld, 1> kStill{};
 // A perspective camera at the origin, looking down -Z, with an aperture
 // twice as wide as it is high and a focal length of 1: its screen window,
 // at a distance of 1, spans 2 by 1.
-Camera PinholeCamera(std::span<const CameraToWorld> camera_to_world = kStill) {
+device::Camera PinholeCamera(
+    std::span<const CameraToWorld> camera_to_world = kStill) {
   return {
-      .id = CameraId{0},
+      .id = device::CameraId{0},
       .path = "/cam",
-      .projection = Projection::kPerspective,
+      .projection = device::Projection::kPerspective,
       .camera_to_world = camera_to_world,
       .focal_length = 1.0,
       .aperture = {2.0, 1.0},
@@ -96,8 +98,8 @@ Camera PinholeCamera(std::span<const CameraToWorld> camera_to_world = kStill) {
 }
 
 // An image of `resolution`, every pixel in its data window.
-Image ImageOf(std::array<std::int32_t, 2> resolution,
-              AspectRatioConformPolicy policy) {
+device::Image ImageOf(std::array<std::int32_t, 2> resolution,
+                      device::AspectRatioConformPolicy policy) {
   return {
       .resolution = resolution,
       .window =
@@ -113,13 +115,13 @@ Image ImageOf(std::array<std::int32_t, 2> resolution,
 }
 
 // The frame parameters of `image`, with motion blur and depth of field.
-FrameParameters FrameOf(const Image& image) {
+device::FrameParameters FrameOf(const device::Image& image) {
   return {
       .shutter = {},
-      .camera = CameraId{0},
+      .camera = device::CameraId{0},
       .image = image,
-      .motion_blur = MotionBlur::kEnabled,
-      .depth_of_field = DepthOfField::kEnabled,
+      .motion_blur = device::MotionBlur::kEnabled,
+      .depth_of_field = device::DepthOfField::kEnabled,
       .samples_per_pixel = 1,
       .vars = {},
   };
@@ -159,17 +161,18 @@ void ExpectVector(const math::Directionf<math::World>& actual,
 }
 
 // The ray of `samples` at pixel (`column`, `row`) of `frame`.
-CameraRay RayAt(const Camera& camera, const FrameParameters& frame,
-                std::int32_t column, std::int32_t row,
-                const CameraSamples& samples) {
+CameraRay RayAt(const device::Camera& camera,
+                const device::FrameParameters& frame, std::int32_t column,
+                std::int32_t row, const CameraSamples& samples) {
   return GenerateRay(MakeCameraModel(camera, frame), column, row, samples);
 }
 
 // The corners of an image of `resolution` conformed by `policy` meet the
 // corners of a screen window `width` by `height`.
 void ExpectCorners(std::array<std::int32_t, 2> resolution,
-                   AspectRatioConformPolicy policy, float width, float height) {
-  const FrameParameters frame = FrameOf(ImageOf(resolution, policy));
+                   device::AspectRatioConformPolicy policy, float width,
+                   float height) {
+  const device::FrameParameters frame = FrameOf(ImageOf(resolution, policy));
   const CameraRay top_left = RayAt(PinholeCamera(), frame, 0, 0, kTopLeft);
   const CameraRay bottom_right =
       RayAt(PinholeCamera(), frame, resolution.at(0) - 1, resolution.at(1) - 1,
@@ -186,8 +189,8 @@ void ExpectCorners(std::array<std::int32_t, 2> resolution,
 // it, and the pixel to NDC mapping is not shifted by half a pixel.
 TEST(GenerateRayTest, LooksDownTheAxisAtTheCenter) {
   // The center of a 4 × 4 image is the corner between pixels 1 and 2.
-  const FrameParameters frame =
-      FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
 
   const CameraRay ray = RayAt(PinholeCamera(), frame, 1, 1, kBottomRight);
 
@@ -197,55 +200,60 @@ TEST(GenerateRayTest, LooksDownTheAxisAtTheCenter) {
 
 TEST(GenerateRayTest, ExpandsTheApertureToATallerImage) {
   // A square image: the aperture grows to 2 by 2.
-  ExpectCorners({4, 4}, AspectRatioConformPolicy::kExpandAperture, 2.0F, 2.0F);
+  ExpectCorners({4, 4}, device::AspectRatioConformPolicy::kExpandAperture, 2.0F,
+                2.0F);
 }
 
 TEST(GenerateRayTest, ExpandsTheApertureToAWiderImage) {
   // An image 4 times as wide as high: the aperture grows to 4 by 1.
-  ExpectCorners({8, 2}, AspectRatioConformPolicy::kExpandAperture, 4.0F, 1.0F);
+  ExpectCorners({8, 2}, device::AspectRatioConformPolicy::kExpandAperture, 4.0F,
+                1.0F);
 }
 
 // A square image: the aperture shrinks to 1 by 1.
 TEST(GenerateRayTest, CropsTheApertureToATallerImage) {
-  ExpectCorners({4, 4}, AspectRatioConformPolicy::kCropAperture, 1.0F, 1.0F);
+  ExpectCorners({4, 4}, device::AspectRatioConformPolicy::kCropAperture, 1.0F,
+                1.0F);
 }
 
 // An image 4 times as wide as high: the aperture shrinks to 2 by 0.5.
 TEST(GenerateRayTest, CropsTheApertureToAWiderImage) {
-  ExpectCorners({8, 2}, AspectRatioConformPolicy::kCropAperture, 2.0F, 0.5F);
+  ExpectCorners({8, 2}, device::AspectRatioConformPolicy::kCropAperture, 2.0F,
+                0.5F);
 }
 
 // The width follows the image whether that grows or shrinks it; the
 // height stays 1.
 TEST(GenerateRayTest, AdjustsTheAperturesWidth) {
-  ExpectCorners({8, 2}, AspectRatioConformPolicy::kAdjustApertureWidth, 4.0F,
-                1.0F);
-  ExpectCorners({4, 4}, AspectRatioConformPolicy::kAdjustApertureWidth, 1.0F,
-                1.0F);
+  ExpectCorners({8, 2}, device::AspectRatioConformPolicy::kAdjustApertureWidth,
+                4.0F, 1.0F);
+  ExpectCorners({4, 4}, device::AspectRatioConformPolicy::kAdjustApertureWidth,
+                1.0F, 1.0F);
 }
 
 // The height follows the image whether that grows or shrinks it; the
 // width stays 2.
 TEST(GenerateRayTest, AdjustsTheAperturesHeight) {
-  ExpectCorners({8, 2}, AspectRatioConformPolicy::kAdjustApertureHeight, 2.0F,
-                0.5F);
-  ExpectCorners({4, 4}, AspectRatioConformPolicy::kAdjustApertureHeight, 2.0F,
-                2.0F);
+  ExpectCorners({8, 2}, device::AspectRatioConformPolicy::kAdjustApertureHeight,
+                2.0F, 0.5F);
+  ExpectCorners({4, 4}, device::AspectRatioConformPolicy::kAdjustApertureHeight,
+                2.0F, 2.0F);
 }
 
 // With the pixels taking up the difference, the image's corners see the
 // aperture's own corners.
 TEST(GenerateRayTest, KeepsTheApertureWhenThePixelsAdjust) {
-  ExpectCorners({8, 2}, AspectRatioConformPolicy::kAdjustPixelAspectRatio, 2.0F,
+  ExpectCorners({8, 2},
+                device::AspectRatioConformPolicy::kAdjustPixelAspectRatio, 2.0F,
                 1.0F);
 }
 
 TEST(ConformApertureTest, AdjustsThePixelAspectRatio) {
   // An aperture of aspect 2 over 8 × 2 pixels: each pixel is half as wide as
   // it is high.
-  const ConformedAperture conformed =
-      ConformAperture({2.0, 1.0}, {8, 2}, 1.0,
-                      AspectRatioConformPolicy::kAdjustPixelAspectRatio);
+  const device::ConformedAperture conformed = ConformAperture(
+      {2.0, 1.0}, {8, 2}, 1.0,
+      device::AspectRatioConformPolicy::kAdjustPixelAspectRatio);
 
   EXPECT_DOUBLE_EQ(conformed.pixel_aspect_ratio, 0.5);
 }
@@ -253,7 +261,8 @@ TEST(ConformApertureTest, AdjustsThePixelAspectRatio) {
 TEST(GenerateRayTest, TakesThePixelAspectRatio) {
   // Pixels twice as wide as high make a 4 × 4 image twice as wide: expanded,
   // the aperture stays 2 by 1.
-  Image image = ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture);
+  device::Image image =
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture);
   image.pixel_aspect_ratio = 2.0F;
 
   const CameraRay ray = RayAt(PinholeCamera(), FrameOf(image), 0, 0, kTopLeft);
@@ -265,10 +274,10 @@ TEST(GenerateRayTest, TakesThePixelAspectRatio) {
 // image's center, the bottom right of pixel (3, 0) of 8×2, looks at the
 // offset itself.
 TEST(GenerateRayTest, ShiftsByTheApertureOffset) {
-  Camera camera = PinholeCamera();
+  device::Camera camera = PinholeCamera();
   camera.aperture_offset = {0.5, 0.25};
-  const FrameParameters frame = FrameOf(
-      ImageOf({8, 2}, AspectRatioConformPolicy::kAdjustPixelAspectRatio));
+  const device::FrameParameters frame = FrameOf(ImageOf(
+      {8, 2}, device::AspectRatioConformPolicy::kAdjustPixelAspectRatio));
 
   const CameraRay ray = RayAt(camera, frame, 3, 0, kBottomRight);
 
@@ -278,8 +287,8 @@ TEST(GenerateRayTest, ShiftsByTheApertureOffset) {
 // The clipping planes lie across the axis, so an oblique ray reaches them
 // farther along it, by 1 / cos of its angle to the axis.
 TEST(GenerateRayTest, ClipsToTheClippingRange) {
-  const FrameParameters frame =
-      FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
 
   const CameraRay center = RayAt(PinholeCamera(), frame, 1, 1, kBottomRight);
   const CameraRay corner = RayAt(PinholeCamera(), frame, 0, 0, kTopLeft);
@@ -296,10 +305,10 @@ TEST(GenerateRayTest, ClipsToTheClippingRange) {
 // the axis: the corner of a 4 by 1 window, expanded from 2 by 1 to the 8×2
 // image.
 TEST(GenerateRayTest, ProjectsOrthographically) {
-  Camera camera = PinholeCamera();
-  camera.projection = Projection::kOrthographic;
-  const FrameParameters frame =
-      FrameOf(ImageOf({8, 2}, AspectRatioConformPolicy::kExpandAperture));
+  device::Camera camera = PinholeCamera();
+  camera.projection = device::Projection::kOrthographic;
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({8, 2}, device::AspectRatioConformPolicy::kExpandAperture));
 
   const CameraRay ray = RayAt(camera, frame, 0, 0, kTopLeft);
 
@@ -310,8 +319,8 @@ TEST(GenerateRayTest, ProjectsOrthographically) {
 
 // A camera whose lens, of f-number 1 and focal length 1, is 0.5 in radius,
 // focused at 10.
-Camera LensCamera() {
-  Camera camera = PinholeCamera();
+device::Camera LensCamera() {
+  device::Camera camera = PinholeCamera();
   camera.f_stop = 1.0;
   camera.focus_distance = 10.0;
   return camera;
@@ -320,8 +329,8 @@ Camera LensCamera() {
 // A ray from the lens's edge leaves at r = F / (2N) = 0.5 from the center
 // and aims at the axis's point in focus, 10 m away.
 TEST(GenerateRayTest, LeavesTheLensForThePointInFocus) {
-  const FrameParameters frame =
-      FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
   // The lens's edge on +X.
   const CameraSamples samples{
       .filter = {0.5F, 0.5F},
@@ -339,8 +348,8 @@ TEST(GenerateRayTest, LeavesTheLensForThePointInFocus) {
 // leaves from, it meets the plane in focus at one point, that of the
 // pinhole ray, so what lies there is sharp.
 TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
-  const FrameParameters frame =
-      FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
 
   for (const Imath::V2f& lens : {
            Imath::V2f(0.1F, 0.2F),
@@ -364,9 +373,9 @@ TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
 // With depth of field disabled, the lens sample is ignored: the ray leaves
 // from the lens's center.
 TEST(GenerateRayTest, IsAPinholeWithoutDepthOfField) {
-  FrameParameters frame =
-      FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
-  frame.depth_of_field = DepthOfField::kDisabled;
+  device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
+  frame.depth_of_field = device::DepthOfField::kDisabled;
   const CameraSamples samples{
       .filter = {0.5F, 0.5F},
       .lens = {1.0F, 0.5F},
@@ -389,8 +398,8 @@ constexpr std::array<CameraToWorld, 2> kMoving{
 // A quarter of the way through the shutter, the camera is a quarter of the
 // way from its first motion sample to its second.
 TEST(GenerateRayTest, MovesWithTheCameraOverTheShutter) {
-  FrameParameters frame =
-      FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
+  device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
   frame.shutter = {.open = -0.5, .close = 0.5};
   CameraSamples samples = kBottomRight;
   samples.time = 0.25F;
@@ -404,11 +413,11 @@ TEST(GenerateRayTest, MovesWithTheCameraOverTheShutter) {
 // Without motion blur, the time sample is ignored and every ray is cast at
 // the frame's own time within the shutter.
 TEST(GenerateRayTest, StaysAtTheFrameWithoutMotionBlur) {
-  FrameParameters frame =
-      FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
+  device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
   // The frame is a quarter of the way into the shutter.
   frame.shutter = {.open = -0.25, .close = 0.75};
-  frame.motion_blur = MotionBlur::kDisabled;
+  frame.motion_blur = device::MotionBlur::kDisabled;
   CameraSamples samples = kBottomRight;
   samples.time = 0.9F;
 
@@ -426,8 +435,8 @@ TEST(GenerateRayTest, GivesWorldDirectionsOfUnitLength) {
   scaled.setScale(2.0);
   const std::array<CameraToWorld, 1> camera_to_world{
       CameraToWorld::FromImath(scaled)};
-  const FrameParameters frame =
-      FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
 
   const CameraRay ray =
       RayAt(PinholeCamera(camera_to_world), frame, 1, 1, kBottomRight);
@@ -585,4 +594,4 @@ FUZZ_TEST(GenerateRayTest, ClipsAtTheNearAndFarPlanes)
                  testing::PixelIndices(), testing::CameraSampleSets());
 
 }  // namespace
-}  // namespace umbra::device
+}  // namespace umbra::camera

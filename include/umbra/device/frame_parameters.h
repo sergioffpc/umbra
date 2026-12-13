@@ -63,10 +63,10 @@ struct FilmVar {
   std::span<float> pixels;
   // The values per pixel of the render buffer, at least 1: its channels in
   // the render product's file, which may be fewer or more than the var's
-  // quantity has (see include/umbra/device/film.h).
+  // quantity has (see include/umbra/device/film_layout.h).
   std::uint32_t channels = 1;
   // How its plane folds, as the product's layout gives it (see FoldKind in
-  // include/umbra/device/film.h).
+  // include/umbra/device/film_layout.h).
   FoldKind fold = FoldKind::kMean;
 };
 
@@ -77,7 +77,7 @@ struct FrameParameters {
   // The interval the product integrates.
   Shutter shutter;
   // The camera it sees through: a camera the devices hold from the commits
-  // (see include/umbra/device/camera_rays.h).
+  // (see include/umbra/camera/camera_rays.h).
   CameraId camera{};
   // Its resolution, data window and how the aperture conforms to it (see
   // include/umbra/device/image.h).
@@ -89,7 +89,7 @@ struct FrameParameters {
   DepthOfField depth_of_field = DepthOfField::kEnabled;
   // The samples each pixel takes, at least 1: the number of camera rays
   // whose Monte Carlo estimate is the pixel's value (see
-  // include/umbra/device/sampler.h).
+  // include/umbra/sampling/sampler.h).
   std::uint32_t samples_per_pixel = 1;
   // The render vars it renders, each a plane of its film.
   std::span<const FilmVar> vars;

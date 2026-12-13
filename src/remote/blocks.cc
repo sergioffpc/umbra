@@ -29,7 +29,7 @@
 #include <vector>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/pass_counter.h"
 
 namespace umbra::remote {
