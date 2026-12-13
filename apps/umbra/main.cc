@@ -5,20 +5,19 @@
 //
 //   umbra [--version] [-h | --help] [-q | --quiet] <command> [<args>]
 //
-// Each command has a file of its own in apps/umbra/commands/, with its
-// options, its help and its run: `umbra devices` lists the devices it can
-// render on (list_devices.h); `umbra render` renders a scene on them,
-// as the coordinator of its own render node and of a cluster's
-// (render.h); `umbra join` joins a cluster and renders for its coordinator
-// (join.h); `umbra encode`
-// encodes the frames of a run into movies (encode.h); `umbra version`, or
-// `umbra --version`, shows the version (version.h); and `umbra help
-// [<command>]`, or -h before or after a command, the help (help.h); and
-// `umbra completion bash` the script that completes umbra in bash
+// Each command has a file of its own in apps/umbra/commands/, with its options,
+// its help and its run: `umbra devices` lists the devices it can render on
+// (list_devices.h); `umbra render` renders a scene on them, as the coordinator
+// of its own render node and of a cluster's (render.h); `umbra join` joins a
+// cluster and renders for its coordinator (join.h); `umbra encode` encodes the
+// frames of a run into movies (encode.h); `umbra version`, or
+// `umbra --version`, shows the version (version.h); and
+// `umbra help [<command>]`, or -h before or after a command, the help (help.h);
+// and `umbra completion bash` the script that completes umbra in bash
 // (completion.h). What they share, the exit statuses included, is in
-// commands/command.h, their tables gathered in program.h, and the parser
-// of the command line in command_line.h. Without a command, umbra shows
-// its help and fails; -q silences it.
+// commands/command.h, their tables gathered in program.h, and the parser of the
+// command line in command_line.h. Without a command, umbra shows its help and
+// fails; -q silences it.
 //
 // Diagnostics go to stderr (docs/adr/0002-cli-diagnostics-on-stderr.md):
 // errors, warnings and info are shown, -q shows errors only, and the
@@ -42,7 +41,7 @@
 //    that a fatal signal in any command writes the signal and the stack on
 //    stderr before it ends umbra as it would have; and the thread stacks
 //    (thread_stacks.h), so that SIGUSR1 writes where every thread is and
-//    umbra carries on, and SIGQUIT (Ctrl+\) writes the same and ends it.
+//    umbra carries on, and SIGQUIT (Ctrl-\) writes the same and ends it.
 // 5. Answer --help, --version, `help`, `version`, `completion` and a
 //    command's -h without touching the hardware or the libraries.
 // 6. For a command that does work, check that the environment holds

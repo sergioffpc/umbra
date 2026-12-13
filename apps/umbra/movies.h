@@ -15,15 +15,15 @@
 // a movie is encoded).
 //
 // The stage names the products, so a product renamed since the run, or never
-// rendered, is told apart from one whose frames are missing: its frames are
-// the files whose names its productName gives for some frame, with $F, $F4
-// and $FF matching any frame number (see ExpandFrame in
+// rendered, is told apart from one whose frames are missing: its frames are the
+// files whose names its productName gives for some frame, with $F, $F4 and $FF
+// matching any frame number (see ExpandFrame in
 // include/umbra/render/outputs.h). The movie's name is the product's file name
-// without its frame token, its extension and the separators the token
-// leaves: `beauty.$F4.exr` makes `beauty.mp4`, in the directory where the
-// product's name stops being fixed, resolved against the settings'
-// directory. Settings without products render an
-// implicit product, `<scene>.<frame>.exr`, whose movie is `<scene>.mp4`.
+// without its frame token, its extension and the separators the token leaves:
+// `beauty.$F4.exr` makes `beauty.mp4`, in the directory where the product's
+// name stops being fixed, resolved against the settings' directory. Settings
+// without products render an implicit product, `<scene>.<frame>.exr`, whose
+// movie is `<scene>.mp4`.
 //
 // A movie shows one layer of its frames: by default the product's first
 // var whose source is the denoised color (sourceName denoised), else

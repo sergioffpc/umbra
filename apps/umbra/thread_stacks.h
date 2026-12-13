@@ -37,12 +37,12 @@
 // ends.
 //
 // On SIGUSR1, umbra then carries on as if nothing had happened. On SIGQUIT
-// (Ctrl+\ in the terminal), it then dies of SIGQUIT as it would have
-// without the report, with a core dump and the exit status 128 + 3, as a Go
-// program does: Ctrl+\ ends a umbra that no longer answers Ctrl+C, and
-// tells where it hung. While a report is being written, another SIGUSR1 is
-// ignored, a SIGQUIT ends the process once the report is done, and a crash
-// ends it at once with its own report (crash_report.h).
+// (Ctrl-\ in the terminal), it then dies of SIGQUIT as it would have without
+// the report, with a core dump and the exit status 128 + 3. Like a Go program's
+// SIGQUIT, Ctrl-\ ends an umbra that no longer answers Ctrl-C, and tells where
+// it hung. While a report is being written, another SIGUSR1 is ignored, a
+// SIGQUIT ends the process once the report is done, and a crash ends it at once
+// with its own report (crash_report.h).
 //
 // The report uses only calls that are safe in a signal handler, but those
 // the crash report makes too (stack_trace.h); thread_stacks.cc says how.

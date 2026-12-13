@@ -53,10 +53,10 @@ struct TevAddress {
 // default port, or a URL, "tev://<host>[:<port>]", whose host and port
 // parse as a URL's authority does (RFC 3986, section 3.2), an IPv6 host in
 // brackets, "tev://[::1]:14158", and its scheme in any case, as a URL's is.
-// Fails with kInvalidArgument, naming both
-// forms, for another display or scheme, a host after "tev:" without "//",
-// a URL with a user, path, query or fragment, a missing host, an IPv6 host
-// without brackets, or a port that is not a number from 1 to 65535.
+// Fails with kInvalidArgument, naming both forms, for another display or
+// scheme, a host after "tev:" without "//", a URL with a user, path, query or
+// fragment, a missing host, an IPv6 host without brackets, or a port that is
+// not a number from 1 to 65535.
 [[nodiscard]] std::expected<TevAddress, core::Error> ParseDisplay(
     std::string_view text);
 

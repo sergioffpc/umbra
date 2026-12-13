@@ -4,18 +4,17 @@
 // `umbra render [--devices=cpu0,gpu0 | --devices=none] [--settings=<prim>]
 // [--frames=<start>..<end>] [--step=<step>] [--display=tev[://host[:port]]]
 // [--root=<dir>] [--cluster=<name> [--interface=<name>] [--port=<port>]
-// [--cluster-token-file=<path>]] [--dry-run] <scene>` renders
-// each frame of the scene (apps/umbra/frames.h) into its run directory
-// (include/umbra/resume/run_directory.h), as the coordinator of a
-// distributed render (include/umbra/coordinator/coordinator.h), on one
-// machine and on a cluster alike: it reads the render settings without
-// Hydra, hands out the sample passes of each product frame to its render
-// nodes, folds the partial films they send back, denoises the products
-// that ask for it through Open Image Denoise, on the CPU, and writes them
-// as OpenEXR files (include/umbra/render/product_file.h), and each frame's
-// figures to a JSON file of its own (apps/umbra/stats_report.h) in the run
-// directory. With --display, it
-// also shows the frames in tev as they render (apps/umbra/tev.h).
+// [--cluster-token-file=<path>]] [--dry-run] <scene>` renders each frame of the
+// scene (apps/umbra/frames.h) into its run directory
+// (include/umbra/resume/run_directory.h), as the coordinator of a distributed
+// render (include/umbra/coordinator/coordinator.h), on one machine and on a
+// cluster alike: it reads the render settings without Hydra, hands out the
+// sample passes of each product frame to its render nodes, folds the partial
+// films they send back, denoises the products that ask for it through Open
+// Image Denoise, on the CPU, and writes them as OpenEXR files
+// (include/umbra/render/product_file.h), and each frame's figures to a JSON
+// file of its own (apps/umbra/stats_report.h) in the run directory. With
+// --display, it also shows the frames in tev as they render (apps/umbra/tev.h).
 //
 // The render nodes render. `umbra render` forks one of its own, on the
 // devices --devices names (apps/umbra/devices.h), all by default, which
@@ -80,7 +79,7 @@
 // render's plan as step 4 below does, from the scene's layers without their
 // payloads, makes every check a render makes before it reads its run
 // directory, and prints on stdout one line of JSON with what it resolved:
-//   {"scene":"shot010","settings":"final",
+//   {"schema":1,"scene":"shot010","settings":"final",
 //    "directory":"/mnt/renders/shot010/final","frames":[1.0,2.0,3.0]}
 // `directory` is the settings' directory, absolute, the parent of the run
 // directories; `frames` are the time codes the run would render, after
@@ -112,7 +111,7 @@
 // 5. Only then, create the run directory, if it is missing, and the
 //    report in it. From then on, SIGTERM and SIGTSTP ask the run to
 //    suspend, and SIGINT to cancel, which a second SIGINT confirms.
-// 6. Coordinate the run, frame after frame, each frame's line of the report
+// 6. Coordinate the run, frame after frame, each frame's stats file
 //    written as its report is made; the coordinator logs each frame's
 //    summary line, and the cluster map at the end
 //    (docs/adr/0023-phases-are-timed-and-reported.md). A run that completes

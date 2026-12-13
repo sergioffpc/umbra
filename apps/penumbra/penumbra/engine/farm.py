@@ -11,16 +11,16 @@ docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
   priorities and no preemption. A host runs one task at a time.
 - **The exit status alone decides** what happens to a task: 0 completed;
   75 suspended, queued again first of its job, unless it was stopped; 1, a
-  signal or any other status, failed, queued again up to ``retries`` times,
-  then failed; 2 failed at once, since a retry repeats a usage error; 130
+  signal or any other status: queued again up to ``retries`` times, then
+  failed; 2 failed at once, since a retry repeats a usage error; 130
   cancelled, by someone on its host. A task that fails leaves the rest of
   its job running.
 - **A lost task**, whose host sent no heartbeat for L seconds, is queued
   again first of its job, without counting a retry: its agent has fenced
   itself by then, and stopped writing to the run directory.
-- **A host quarantines itself** after K faults of its own in a row, an
-  image it could not pull or a container it could not start: it takes no
-  work until it is enabled again. Its faults use none of the task's
+- **A host is quarantined** by the engine after K faults of its own in a
+  row, an image it could not pull or a container it could not start: it
+  takes no work until it is enabled again. Its faults use none of the task's
   retries.
 - **A stopped task** is taken out of the queue, or, running, is suspended
   by its agent, which the next heartbeat's answer orders; its exit then
