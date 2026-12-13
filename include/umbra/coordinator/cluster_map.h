@@ -108,7 +108,7 @@ struct RenderNodeRow {
   // The time code of each frame in which one of its devices sat out, the
   // frame's render data too large for it; none for the default time.
   std::vector<std::optional<double>> sat_out;
-  // Whether it was lost, its connection closed or silent, rather than
+  // Whether it was lost, its connection closed, silent or at fault, rather than
   // leaving or staying to the end.
   enum class Lost : std::uint8_t { kNo, kYes };
   Lost lost = Lost::kNo;

@@ -7,12 +7,12 @@
 // (tests/coordinator/fake_render_node.h).
 //
 // A block holds the passes the render node renders in T at the rate the
-// coordinator measured from its partial films: the passes of each film
-// over the time since the last, or since the first block. So the test
-// sends films of known passes at known times of the clock, and expects
-// each block to be rate × T passes, at least 1, at most those left; a
-// render node with no rate yet gets one pass per device; and a product
-// frame starts from the rate of the same product at the frame before.
+// coordinator measured from its partial films: the passes of each film over the
+// time since the last, or since the first block. So the test sends films of
+// known passes at known times of the clock, and expects each block to be
+// rate × T passes, at least 1, at most those left; a render node with no rate
+// yet gets one pass per device that fit the frame; and a product frame starts
+// from the rate of the same product at the frame before.
 //
 // Several render nodes: whichever asks while the frame has passes gets a
 // block, of the oldest product that has passes to hand out, none kept for

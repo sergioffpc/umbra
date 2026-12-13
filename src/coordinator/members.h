@@ -18,15 +18,14 @@
 // node accepted lost once it has heard nothing from it for kSilence, judged
 // when its connection has nothing waiting. A thread of its own (`heartbeat`)
 // sends every render node in the run a heartbeat every kHeartbeatInterval,
-// whatever the coordinator's thread is doing: joining the last frame's
-// write, which may take longer than kSilence to denoise and write, it
-// would otherwise beat for no one, and every render node would hold the
-// coordinator lost. The two threads take turns to send, one whole message
-// at a time, so that no two sends to a connection interleave and at most
-// one send is under way at a time: a watchdog thread looks at it, and
-// closes the connection of one that has made no progress for kSilence,
-// which ends the send, and loses the render node, so that a render node
-// that stopped reading holds up no other.
+// whatever the coordinator's thread is doing. That thread may be joining the
+// last frame's write, longer than kSilence: without the heartbeat thread, every
+// render node would then hold the coordinator lost. The two threads take turns
+// to send, one whole message at a time, so that no two sends to a connection
+// interleave and at most one send is under way at a time: a watchdog thread
+// looks at it, and closes the connection of one that has made no progress for
+// kSilence, which ends the send, and loses the render node, so that a render
+// node that stopped reading holds up no other.
 
 #pragma once
 

@@ -81,11 +81,10 @@ enum class Force : std::uint8_t { kNo, kYes };
 // and its figures are in; and its checkpoints.
 class Run {
  public:
-  // The run of `request`, of what `read` holds of its stage, rendered by
-  // the render nodes of `members`, its films' rates
-  // timed by `clock`; all outlive it. The films of the products are
-  // `folds`, reserved for the run. It starts at `from`, and writes its
-  // checkpoints with `checkpoints`, if any.
+  // The run of `request`, of what `read` holds of its stage, rendered by the
+  // render nodes of `members`, its films' rates timed by `clock`; all outlive
+  // it. The films of the products are `folds`, reserved for the run. It starts
+  // at `from`, and writes its checkpoints with `checkpoints`, if any.
   // NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
   Run(const RunRequest& request UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const StageRead& read UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -210,8 +209,8 @@ class Run {
   [[nodiscard]] std::expected<void, core::Error> SettleReport(Force force);
 
   // Whether every render node of `report` still in the run has sent its
-  // figures of the frame: those lost or gone send none, but for a clean
-  // leave's, sent with it.
+  // figures of the frame: one lost or gone sends none, unless it left
+  // cleanly, which sends them with its leave.
   [[nodiscard]] bool HasAllFigures(const FrameReport& report) const;
 
   // Logs what the run's end says at info: the cluster map, then the

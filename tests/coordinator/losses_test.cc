@@ -6,17 +6,16 @@
 // nodes the test plays by hand over an InMemoryNetwork, with a clock the
 // test steps (tests/coordinator/fake_render_node.h).
 //
-// A render node lost takes with it only the passes it held, handed to it
-// and in no film folded: they go to the next block asked for, before any
-// new pass, whether it was lost in the middle of a film, of a block, or
-// between two films, so that every pass is folded exactly once and the run
-// ends on the others. One that leaves sends its films first, and returns
-// only what no film holds. One that is silent for 5 s is lost; one that
-// is heard is waited for, however long it goes without a film. One whose
-// message does not decode, or whose film does not fit, is lost as one
-// whose connection closes, and the run goes on. Once the
-// last render node is gone, the run waits for another with a cluster, and
-// fails without.
+// A render node lost takes with it only the passes it held, handed to it and in
+// no film folded: they go to the next block asked for, before any new pass,
+// whether it was lost in the middle of a film, of a block, or between two
+// films, so that every pass is folded exactly once and the run ends on the
+// others. One that leaves sends its films first, and returns only what no film
+// holds. One that is silent for 5 s is lost; one that is heard is waited for,
+// however long it goes without a film. One whose message does not decode, or
+// whose film does not fit, is lost as one whose connection closes, and the run
+// goes on. Once the last render node is gone, the run waits for another with a
+// cluster, and fails without.
 
 #include <gtest/gtest.h>
 

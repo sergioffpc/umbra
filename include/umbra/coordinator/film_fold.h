@@ -18,18 +18,17 @@
 // is known before any of its means, and each chunk ends on a pixel, so
 // that no pixel's floats are split between two folds.
 //
-// Two films, double-buffered. Each chunk folds from the current film into
-// the second, at the same floats: μ and n from the current, x from the
-// chunk, the result in the second. The chunks of the count plane write n +
-// m into the second film, so that a pixel's m is the second's count less
-// the current's when its means fold, and no third buffer holds it. Once
-// the film's last chunk has folded, the second holds the new film
-// everywhere and the two swap. Until then the current
-// film is untouched: a film whose connection drops halfway is discarded
-// with the second film, the current one still holds every pass folded, and
-// the interrupted film's passes go back to be rendered again, so that no
-// pass is counted twice or lost. Both films are reserved once, at the start
-// of the run, sized for the product's largest frame, so that the memory a
+// Two films, double-buffered. Each chunk folds from the current film into the
+// second, at the same floats: μ and n from the current, x from the chunk, the
+// result in the second. The chunks of the count plane write n + m into the
+// second film, so that a pixel's m is the second's count less the current's
+// when its means fold, and no third buffer holds it. Once the film's last chunk
+// has folded, the second holds the new film everywhere and the two swap. Until
+// then the current film is untouched: a film whose connection drops halfway is
+// discarded with the second film, the current one still holds every pass
+// folded, and the interrupted film's passes go back to be rendered again, so
+// that no pass is counted twice or lost. Both films are reserved once, at the
+// start of the run, sized for the product's largest frame, so that the memory a
 // run needs is known, and refused, before any render node renders.
 //
 //   current ──┐

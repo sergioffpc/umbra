@@ -55,7 +55,7 @@ class FramePasses {
  public:
   // The passes of frame `frame` of `films`, handed to the render nodes of
   // `members`, its products' films given from `folds` as `previous`, the
-  // frame before's write, frees each, its blocks sized by `pace`, its
+  // write of the frame before, frees them, its blocks sized by `pace`, its
   // hand-out stopped as `control`, if any, asks, shown on `display`, if
   // any, and measured into `measures`; all outlive it.
   // NOLINTNEXTLINE(readability-function-size): the frame's inputs.

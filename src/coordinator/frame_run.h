@@ -88,15 +88,13 @@ class FrameBook {
 // the write's error.
 using Settle = std::function<std::expected<void, core::Error>()>;
 
-// What a frame shares with its run: the two films of each product, by
-// index, reserved for the run, which of them the frame before's write
-// still holds, what sizes the blocks from frame to frame, whether render
-// nodes may join from a cluster, which the run then waits for once it has
-// none, and whether the one it counts on without a cluster may still join,
-// what asks the run to stop, if anything, and what confirms its
-// cancel, its checkpoints, if any,
-// where the render nodes' figures go, and what the run does between two
-// rounds.
+// What a frame shares with its run: the two films of each product, by index,
+// reserved for the run, which of them the frame before's write still holds,
+// what sizes the blocks from frame to frame, whether render nodes may join from
+// a cluster, which the run then waits for once it has none, and whether the one
+// it counts on without a cluster may still join, what asks the run to stop, if
+// anything, and what confirms its cancel, its checkpoints, if any, where the
+// render nodes' figures go, and what the run does between two rounds.
 struct FrameShares {
   std::vector<FilmFold>* folds;
   const FilmRelease* previous;
@@ -177,10 +175,10 @@ class FrameRun {
   [[nodiscard]] std::vector<RenderNodeFrame> Result();
 
  private:
-  // One round of Run: does what the run does between two rounds, starts
-  // what it can, ends the frame when it is done
-  // or stops, and acts on the next event among the render nodes. Gives how
-  // the frame ended, when it did; none while it goes on.
+  // One round of Run: does what the run does between two rounds, starts what it
+  // can, ends the frame when it is done or stops, and acts on the next event
+  // among the render nodes. Gives how the frame ended, when it did; none while
+  // it goes on.
   [[nodiscard]] std::expected<std::optional<FrameEnd>, core::Error> Round();
 
   // Fails with kResourceExhausted, naming the frame, once every live render

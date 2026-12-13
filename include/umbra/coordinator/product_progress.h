@@ -6,13 +6,13 @@
 // line shows them. This file owns how a distributed render counts its
 // progress.
 //
-// A pass reaches the coordinator in a partial film, at most one every T
-// per render node (include/umbra/remote/render_node.h): 30 s apart on a
-// network. Counted from the films alone, the progress would stand still
-// for T, then jump. So each render node also says, in its heartbeat, every
-// second, how many passes of each product frame its devices have finished
-// so far, sent or not (include/umbra/remote/protocol.h), and the progress
-// counts
+// A pass reaches the coordinator in a partial film, at most one every T per
+// render node (include/umbra/remote/render_node.h): up to 60 s apart
+// (include/umbra/coordinator/film_interval.h). Counted from the films alone,
+// the progress would stand still for T, then jump. So each render node also
+// says, in its heartbeat, every second, how many passes of each product frame
+// its devices have finished so far, sent or not
+// (include/umbra/remote/protocol.h), and the progress counts
 //
 //   folded + Σ over render nodes r of max(0, finished(r) − folded(r))
 //

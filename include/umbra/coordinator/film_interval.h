@@ -38,15 +38,15 @@
 //   N·C / T ≤ f   ⇒   T = N·C / f
 //
 // the shortest T within budget, clamped to [kShortestFilmInterval,
-// kLongestFilmInterval]. Below 1 s the display and the checkpoint gain
-// nothing worth the films. Above 60 s a frame's tail, the display and the
-// checkpoint fall too far behind the render, so the 60 s maximum prevails
-// over the budget: the films then take more than f, and the run ends with
-// the film-interval hint (include/umbra/render/hints.h), whose remedy is
-// fewer render nodes per coordinator. A render node of 0.3 s films among 4
-// takes T = 4 × 0.3 s / 0.1 = 12 s; one of a few milliseconds stays at
-// 1 s. The rule takes every render node's C as its own, rather than
-// summing the others': each is charged its share as if all sent alike.
+// kLongestFilmInterval]. Below 1 s the display and the checkpoint gain nothing
+// worth the films. Above 60 s a frame's tail, the display and the checkpoint
+// fall too far behind the render, so the 60 s maximum prevails over the budget:
+// the films then take more than f, and the run ends with the film-interval hint
+// (include/umbra/render/hints.h), whose remedy is a render farm for a run of
+// several frames, and fewer render nodes for one. A render node of 0.3 s films
+// among 4 takes T = 4 × 0.3 s / 0.1 = 12 s; one of a few milliseconds stays at
+// 1 s. The rule takes every render node's C as its own, rather than summing the
+// others': each is charged its share as if all sent alike.
 //
 // When. A render node starts at kShortestFilmInterval, the T of its first
 // block (remote::kFirstFilmInterval): it has sent no film to measure yet.

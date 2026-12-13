@@ -5,7 +5,7 @@
 // product_film.h.
 //
 // 1. A product's film lays out, after its count plane, which holds each
-//    pixel's passes, one plane per render buffer a device renders
+//    pixel's count of samples, one plane per render buffer a device renders
 //    (render::LayoutOf), in the order of its slots; the denoise's buffers
 //    have none, made on the host once the frame is whole.
 // 2. A checkpoint copies the count plane and each var's plane of the
