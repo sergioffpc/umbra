@@ -82,8 +82,10 @@ std::uint16_t Code(float code) {
 // The color differences Cb and Cr of a pixel of R′G′B′ `rgb` and luma
 // `luma`.
 ColorDifferences DifferencesOf(const std::array<float, 3>& rgb, float luma) {
-  return {.cb = (rgb.at(2) - luma) / (2.0F * (1.0F - kKb)),
-          .cr = (rgb.at(0) - luma) / (2.0F * (1.0F - kKr))};
+  return {
+      .cb = (rgb.at(2) - luma) / (2.0F * (1.0F - kKb)),
+      .cr = (rgb.at(0) - luma) / (2.0F * (1.0F - kKr)),
+  };
 }
 
 // Codes pixel `index` of `signal` into its Y′ sample in `luma`, and gives

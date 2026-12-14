@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 #include "umbra/camera/camera_rays.h"
@@ -94,10 +95,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
         *sampling.camera, column, row, DrawCameraSamples(sampler));
     const FirstHit hit = trace(ray);
     if (hit.distance != light::kNoHit) {
-      // Device code has no at(); a color has three channels.
-      red += hit.base_color.rgb[0];
-      green += hit.base_color.rgb[1];
-      blue += hit.base_color.rgb[2];
+      red += std::get<0>(hit.base_color.rgb);
+      green += std::get<1>(hit.base_color.rgb);
+      blue += std::get<2>(hit.base_color.rgb);
       depth += hit.distance;
       normal = normal + hit.normal.AsVector();
     } else {

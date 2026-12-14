@@ -197,7 +197,8 @@ device::Color BaseColorOf(const device::MaterialNetwork& material) {
   // Channel by channel: the weight scales the color's light.
   const std::array<float, 3>& rgb = color->rgb;
   return device::Color{
-      .rgb = {rgb.at(0) * *weight, rgb.at(1) * *weight, rgb.at(2) * *weight}};
+      .rgb = {rgb.at(0) * *weight, rgb.at(1) * *weight, rgb.at(2) * *weight},
+  };
 }
 
 }  // namespace umbra::material

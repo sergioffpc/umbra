@@ -76,8 +76,10 @@ class Box {
   // The box `box` is.
   UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Box FromImath(
       const Imath::Box<Imath::Vec3<T>>& box) {
-    return {imath_internal::FromImath<Point<Space, T>>(box.min),
-            imath_internal::FromImath<Point<Space, T>>(box.max)};
+    return {
+        imath_internal::FromImath<Point<Space, T>>(box.min),
+        imath_internal::FromImath<Point<Space, T>>(box.max),
+    };
   }
   // Its corners, as Imath holds them.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Box<Imath::Vec3<T>> ToImath()

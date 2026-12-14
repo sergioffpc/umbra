@@ -91,8 +91,11 @@ ScreenWindow ScreenWindowOf(const device::Camera& camera,
   const double width = conformed.aperture.at(0);
   const double height = conformed.aperture.at(1);
   return {
-      .min = {scaled(camera.aperture_offset.at(0) - (0.5 * width)),
-              scaled(camera.aperture_offset.at(1) - (0.5 * height))},
+      .min =
+          {
+              scaled(camera.aperture_offset.at(0) - (0.5 * width)),
+              scaled(camera.aperture_offset.at(1) - (0.5 * height)),
+          },
       .size = {scaled(width), scaled(height)},
   };
 }

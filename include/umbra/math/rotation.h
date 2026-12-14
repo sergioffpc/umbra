@@ -60,12 +60,13 @@ class Rotation {
   // The identity's quaternion, 1 + 0: no turn at all.
   constexpr Rotation() = default;
 
-  // The rotation of the quaternion `real` + (`i`, `j`, `k`), normalized
+  // The rotation of the quaternion `real` + (`i_part`, `j_part`, `k_part`),
+  // its real part and the three numbers of its imaginary vector, normalized
   // first as Imath's normalized does it: q and q/|q| are the same
   // rotation. The zero quaternion, no rotation at all, gives the identity.
   UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Rotation OfQuaternion(
-      T real, T i, T j, T k) UMBRA_NONBLOCKING {
-    return FromImath(Imath::Quat<T>(real, i, j, k).normalized());
+      T real, T i_part, T j_part, T k_part) UMBRA_NONBLOCKING {
+    return FromImath(Imath::Quat<T>(real, i_part, j_part, k_part).normalized());
   }
 
   // The rotation by `angle`, in radians, about `axis`, counterclockwise

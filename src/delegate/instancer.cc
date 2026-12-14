@@ -67,7 +67,6 @@
 #include "umbra/core/number_format.h"
 #include "umbra/core/plural.h"
 #include "umbra/core/safety.h"
-#include "umbra/math/rotation.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/render/frame_statistics.h"

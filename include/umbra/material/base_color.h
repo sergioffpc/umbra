@@ -47,7 +47,8 @@ inline constexpr float kFallbackBaseColor = 0.18F;
 // The base color of the fallback material: kFallbackBaseColor in each
 // channel.
 inline constexpr device::Color kFallbackColor{
-    .rgb = {kFallbackBaseColor, kFallbackBaseColor, kFallbackBaseColor}};
+    .rgb = {kFallbackBaseColor, kFallbackBaseColor, kFallbackBaseColor},
+};
 
 // The base color of `material`, linear RGB in ACEScg: its surface's color
 // input times its weight, or kFallbackBaseColor in each channel when its

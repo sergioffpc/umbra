@@ -425,8 +425,11 @@ void CopyRow(std::span<const float> source,
              std::span<std::array<float, 3>> target) {
   for (std::size_t pixel = 0; pixel < target.size(); ++pixel) {
     const std::span<const float> rgb = source.subspan(pixel * 3, 3);
-    target.subspan(pixel, 1).front() = {rgb.front(), rgb.subspan(1, 1).front(),
-                                        rgb.back()};
+    target.subspan(pixel, 1).front() = {
+        rgb.front(),
+        rgb.subspan(1, 1).front(),
+        rgb.back(),
+    };
   }
 }
 
