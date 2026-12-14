@@ -29,7 +29,8 @@
 // From pixel to screen. A sample of the pixel at column i and row j, its
 // offset (δ_x, δ_y) from the pixel's center drawn from the pixel filter
 // (see include/umbra/film/pixel_filter.h), lies at the continuous pixel
-// coordinates (i + 1/2 + δ_x, j + 1/2 + δ_y), whose NDC, y up, is
+// coordinates (i + 1/2 + δ_x, j + 1/2 + δ_y), whose fractions of the
+// image, y up (unlike the Ndc of include/umbra/math/spaces.h), are
 //
 //   u = (i + 1/2 + δ_x) / R_w,   v = 1 − (j + 1/2 + δ_y) / R_h
 //
@@ -265,18 +266,19 @@ CameraToWorld(const CameraModel& model, float time) UMBRA_NONBLOCKING {
 
 // The point of the screen window, in camera space, that the sample of
 // `filter` at the pixel at `column` and `row` sees: s = s_min + (u S_w,
-// v S_h), with (u, v) the sample's NDC.
+// v S_h), with (u, v) the sample's fractions of the image.
 UMBRA_HOST_DEVICE inline math::Point2f<math::Screen> ScreenPoint(
     const CameraModel& model, std::int32_t column, std::int32_t row,
     const math::Vector2f<math::Raster>& filter) UMBRA_NONBLOCKING {
-  // The sample's NDC: y up from the bottom.
-  const float ndc_x =
+  // The sample's fractions of the image: y up from the bottom.
+  const float fraction_x =
       (static_cast<float>(column) + 0.5F + filter.x()) / model.resolution.x();
-  const float ndc_y = 1.0F - ((static_cast<float>(row) + 0.5F + filter.y()) /
-                              model.resolution.y());
+  const float fraction_y =
+      1.0F -
+      ((static_cast<float>(row) + 0.5F + filter.y()) / model.resolution.y());
   return {
-      model.screen_min.x() + (ndc_x * model.screen_size.x()),
-      model.screen_min.y() + (ndc_y * model.screen_size.y()),
+      model.screen_min.x() + (fraction_x * model.screen_size.x()),
+      model.screen_min.y() + (fraction_y * model.screen_size.y()),
   };
 }
 

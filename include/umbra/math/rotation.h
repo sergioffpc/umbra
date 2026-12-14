@@ -16,10 +16,24 @@
 // is the 3×3 whose diagonal holds terms such as 1 − 2(j² + k²): it drops r²
 // from them by taking |q| = 1, so a quaternion of another length gives a
 // matrix that scales and shears as well as turns. A Rotation is of unit
-// length by construction, normalized as it is made. Rotations are
-// interpolated by slerp, along the great arc between two unit quaternions,
-// rather than number by number: see src/delegate/motion.h, which blends
-// transforms so.
+// length by construction, normalized as it is made.
+//
+// Rotations are interpolated by spherical linear interpolation (slerp)
+// rather than number by number, which would leave the unit sphere: at a
+// weight w ∈ [0, 1] from q₀,
+//
+//   slerp(q₀, q₁; w) = (sin((1 − w) Ω) q₀ + sin(w Ω) q₁) / sin Ω,
+//   cos Ω = q₀ · q₁,
+//
+// which turns at a constant angular rate along the great arc between them.
+// q and −q are the same rotation, so q₁ is negated first when q₀ · q₁ < 0,
+// for the shorter of the two arcs. src/delegate/motion.h blends transforms
+// so.
+//
+// Sources:
+// - Ken Shoemake, "Animating Rotation with Quaternion Curves", Computer
+//   Graphics 19(3) (Proceedings of SIGGRAPH 85), 1985,
+//   doi:10.1145/325165.325242; slerp.
 
 #pragma once
 

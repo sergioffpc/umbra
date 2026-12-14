@@ -173,9 +173,9 @@ struct ColorDescription {
 // its luminance, each coordinate in [0, 1]. Not a point of space: a
 // plain pair, as the mastering display's metadata carries it.
 struct Chromaticity {
-  // Its x coordinate.
+  // The share of the tristimulus X in X + Y + Z.
   double x = 0.0;
-  // Its y coordinate.
+  // The share of the tristimulus Y in X + Y + Z.
   double y = 0.0;
 };
 

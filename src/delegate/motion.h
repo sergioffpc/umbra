@@ -35,39 +35,17 @@
 // element by element gives a matrix that is no longer a rotation, and a
 // spinning object shrinks halfway through its turn (the average of the
 // rotations by 0 and by π about z is diag(0, 0, 1), which flattens the object
-// onto the axis). umbra therefore splits each affine transform M (for row
-// vectors, see include/umbra/math/transform.h) into its parts,
-//
-//   M = [ S R  0 ]
-//       [  t   1 ],
-//
-// with S a symmetric 3 × 3 stretch (scale and shear, unitless), R a rotation
-// and t the translation, a length (see src/delegate/meters.h):
-// a point p maps to p S R + t, stretched, then rotated, then moved. The
-// factoring M₃ = S R of the 3 × 3 linear part is its polar decomposition, which
-// picks the orthogonal matrix closest to M₃: a rotation when det M₃ > 0, but a
-// reflection (determinant −1) when det M₃ < 0, a transform that mirrors. umbra
-// then negates that matrix, which makes it a rotation, and S = M₃ Rᵀ takes the
-// −1: the mirror is blended as part of the stretch. Between two transforms, at
-// a weight w ∈ [0, 1] from the first, umbra blends S and t linearly and R by
-// spherical linear interpolation (slerp) of its unit quaternion q:
-//
-//   slerp(q₀, q₁; w) = (sin((1 − w) Ω) q₀ + sin(w Ω) q₁) / sin Ω,
-//   cos Ω = q₀ · q₁,
-//
-// which turns at a constant angular rate along the great arc between them.
-// q and −q are the same rotation, so q₁ is negated first when q₀ · q₁ < 0,
-// for the shorter of the two arcs. A transform whose linear part is
-// singular (determinant near 0, a scale of zero along some axis) has no
-// polar decomposition; it blends element by element.
-//
-// Sources:
-// - Ken Shoemake, "Animating Rotation with Quaternion Curves", Computer
-//   Graphics 19(3) (Proceedings of SIGGRAPH 85), 1985,
-//   doi:10.1145/325165.325242; slerp.
-// - Ken Shoemake and Tom Duff, "Matrix Animation and Polar Decomposition",
-//   Graphics Interface, 1992; interpolating the polar decomposition's
-//   stretch and rotation apart.
+// onto the axis). umbra therefore splits each affine transform into its
+// polar decomposition, a symmetric stretch S (scale and shear, unitless), a
+// rotation R and a translation t, a length (see src/delegate/meters.h), and
+// handles a mirror and a singular transform as
+// include/umbra/math/decomposition.h, which owns the decomposition, says.
+// Between two transforms, at a weight w ∈ [0, 1] from the first, umbra
+// blends S and t linearly and R by spherical linear interpolation (slerp,
+// see include/umbra/math/rotation.h), which turns at a constant angular
+// rate along the shorter great arc between the two rotations. Blending the
+// stretch and the rotation apart is Shoemake and Duff's method, which
+// include/umbra/math/decomposition.h cites.
 
 #pragma once
 

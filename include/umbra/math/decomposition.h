@@ -7,9 +7,24 @@
 // space it acts in, and back. For row vectors a point p goes to
 // p S R + t: the stretch S acts in the space the transform starts from,
 // the rotation R carries that space into the one it gives, and the
-// translation t is in the latter. What the decomposition is, how a mirror
-// and a singular transform are handled, and why motion blur blends
-// transforms by it: see src/delegate/motion.h, which blends them.
+// translation t is in the latter. This file owns the decomposition; why
+// motion blur blends transforms by it: see src/delegate/motion.h.
+//
+// For row vectors (see include/umbra/math/transform.h) an affine transform
+// is
+//
+//   M = [ S R  0 ]
+//       [  t   1 ],
+//
+// with S a symmetric 3 × 3 stretch (scale and shear), R a rotation and t
+// the translation. The factoring M₃ = S R of the 3 × 3 linear part is its
+// polar decomposition, which picks the orthogonal matrix closest to M₃: a
+// rotation when det M₃ > 0, but a reflection (determinant −1) when
+// det M₃ < 0, a transform that mirrors. umbra then negates that matrix,
+// which makes it a rotation, and S = M₃ Rᵀ takes the −1: a mirror is
+// carried by the stretch. A transform whose linear part is singular
+// (determinant near 0, a scale of zero along some axis) has no polar
+// decomposition, and Decompose gives none.
 //
 // It computes with Imath's Matrix33, its singular value decomposition
 // A = U Σ Vᵀ of the linear part A, from which R = U Vᵀ and S = A Rᵀ, and
@@ -19,6 +34,11 @@
 // decomposition of its own: extractSHRT and extractAndRemoveScalingAndShear
 // orthogonalize the axes in turn (Gram-Schmidt), whose rotation differs
 // from the polar one under shear or non-uniform scale. Host code.
+//
+// Sources:
+// - Ken Shoemake and Tom Duff, "Matrix Animation and Polar Decomposition",
+//   Graphics Interface, 1992; interpolating the polar decomposition's
+//   stretch and rotation apart.
 
 #pragma once
 

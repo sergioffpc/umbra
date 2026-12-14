@@ -102,8 +102,8 @@ class Projection {
   };
 };
 
-// The projections in single precision and in double precision, which the
-// host computes in.
+// The projections in single precision, and in double precision, which
+// the host computes in.
 template <typename From>
 using Projectionf = Projection<From, float>;
 // See Projectionf.
