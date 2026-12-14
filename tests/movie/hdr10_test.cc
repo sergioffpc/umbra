@@ -14,7 +14,6 @@
 
 #include "umbra/movie/hdr10.h"
 
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -26,6 +25,9 @@
 
 namespace umbra::movie {
 namespace {
+
+// A pixel of R′G′B′ signal.
+using Rgb = std::array<float, 3>;
 
 // The PQ signals of 100 and 1000 cd/m² on SMPTE ST 2084's curve, to six
 // places.
@@ -46,8 +48,8 @@ struct Codes {
   std::uint16_t cr;
 };
 
-Codes CodesOf(const Imath::V3f& signal) {
-  const std::array<Imath::V3f, 4> picture{signal, signal, signal, signal};
+Codes CodesOf(const Rgb& signal) {
+  const std::array<Rgb, 4> picture{signal, signal, signal, signal};
   YCbCrPicture planes;
   ToYCbCr420(picture, {2, 2}, planes);
   EXPECT_EQ(planes.y.size(), 4U);
@@ -95,9 +97,9 @@ TEST(YCbCrTest, ClampsSignalsOutsideTheRangeAndNotANumber) {
 // differences: Cb = (2 · −0.13963 + 2 · 0.5) / 4 = 0.18019, so 673.4; Cr =
 // (2 · 0.5 + 2 · −0.040214) / 4 = 0.22989, so 718.0. Luma stays per pixel.
 TEST(YCbCrTest, AveragesTheColorDifferencesOfEachBlock) {
-  const Imath::V3f red(1.0F, 0.0F, 0.0F);
-  const Imath::V3f blue(0.0F, 0.0F, 1.0F);
-  const std::array<Imath::V3f, 4> picture{red, blue, blue, red};
+  const Rgb red{1.0F, 0.0F, 0.0F};
+  const Rgb blue{0.0F, 0.0F, 1.0F};
+  const std::array<Rgb, 4> picture{red, blue, blue, red};
   YCbCrPicture planes;
   ToYCbCr420(picture, {2, 2}, planes);
   EXPECT_EQ(planes.y, (std::vector<std::uint16_t>{294, 116, 116, 294}));
@@ -107,9 +109,9 @@ TEST(YCbCrTest, AveragesTheColorDifferencesOfEachBlock) {
 
 // A 4 × 2 picture has two blocks, side by side.
 TEST(YCbCrTest, SubsamplesChromaToHalfTheWidthAndHeight) {
-  const Imath::V3f white(1.0F, 1.0F, 1.0F);
-  const Imath::V3f red(1.0F, 0.0F, 0.0F);
-  const std::array<Imath::V3f, 8> picture{
+  const Rgb white{1.0F, 1.0F, 1.0F};
+  const Rgb red{1.0F, 0.0F, 0.0F};
+  const std::array<Rgb, 8> picture{
       white, white, red, red, white, white, red, red,
   };
   YCbCrPicture planes;
@@ -124,14 +126,14 @@ TEST(YCbCrTest, SubsamplesChromaToHalfTheWidthAndHeight) {
 // cd/m² after them leaves both levels as they were.
 TEST(LightLevelsTest, MeasuresTheBrightestPixelAndPictureAverage) {
   LightLevels levels;
-  const std::array<Imath::V3f, 2> first{
-      Imath::V3f(kPq1000, 0.0F, 0.0F),
-      Imath::V3f(kPq100, kPq100, kPq100),
+  const std::array<Rgb, 2> first{
+      Rgb{kPq1000, 0.0F, 0.0F},
+      Rgb{kPq100, kPq100, kPq100},
   };
   levels.Add(first);
-  const std::array<Imath::V3f, 2> second{
-      Imath::V3f(kPq100, kPq100, kPq100),
-      Imath::V3f(kPq100, kPq100, kPq100),
+  const std::array<Rgb, 2> second{
+      Rgb{kPq100, kPq100, kPq100},
+      Rgb{kPq100, kPq100, kPq100},
   };
   levels.Add(second);
   const ext::ffmpeg::ContentLightLevel measured = levels.Measured();
@@ -142,7 +144,7 @@ TEST(LightLevelsTest, MeasuresTheBrightestPixelAndPictureAverage) {
 TEST(LightLevelsTest, IsZeroForBlackOrNoPictures) {
   LightLevels levels;
   EXPECT_EQ(levels.Measured().max_content_light_level, 0);
-  const std::array<Imath::V3f, 1> black{Imath::V3f(0.0F, 0.0F, 0.0F)};
+  const std::array<Rgb, 1> black{Rgb{0.0F, 0.0F, 0.0F}};
   levels.Add(black);
   EXPECT_EQ(levels.Measured().max_content_light_level, 0);
   EXPECT_EQ(levels.Measured().max_frame_average_light_level, 0);

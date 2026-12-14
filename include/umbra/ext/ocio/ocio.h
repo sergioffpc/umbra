@@ -90,8 +90,7 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
+#include <array>
 #include <expected>
 #include <span>
 #include <string>
@@ -149,7 +148,7 @@ struct ConfigText {
 // of it, naming both, and with kInvalidArgument when the config cannot convert.
 [[nodiscard]] std::expected<void, core::Error> ConvertToDisplay(
     std::string_view display, std::string_view view,
-    std::span<Imath::V3f> pixels);
+    std::span<std::array<float, 3>> pixels);
 
 }  // namespace umbra::ext::ocio
 
