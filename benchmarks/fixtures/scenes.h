@@ -22,13 +22,11 @@
 // view. Nothing has a material, so every triangle shows the fallback
 // material (see include/umbra/material/base_color.h).
 //
-// The randomness comes from Imath's Rand48, seeded: the same seed gives the
+// The randomness comes from math::Random48, seeded: the same seed gives the
 // same scene on every machine and build, so that two runs time the same
 // work.
 
 #pragma once
-
-#include <Imath/ImathMatrix.h>
 
 #include <array>
 #include <cstdint>
@@ -95,7 +93,7 @@ class Scene {
   // object-to-world transforms, with the camera.
   Scene(std::vector<device::Float3> points,
         std::vector<device::Triangle> triangles, device::Sidedness sidedness,
-        std::vector<Imath::M44d> placements);
+        std::vector<math::Transformd<math::Object, math::World>> placements);
 
   // The prototype's points, one motion sample.
   std::vector<device::Float3> points_;
