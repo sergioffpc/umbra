@@ -23,8 +23,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
 #include <fuzztest/fuzztest.h>
 
 #include <algorithm>
@@ -34,6 +32,7 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/math/direction.h"
+#include "umbra/math/rotation.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
 
@@ -126,14 +125,13 @@ fuzztest::Domain<Transform<From, To, T>> InvertibleTransforms() {
       [](double scale_x, double scale_y, double scale_z,
          const Direction<From, double>& axis, double angle,
          const Point<To, double>& offset) {
-        Imath::M44d scale;
-        scale.setScale(Imath::V3d(scale_x, scale_y, scale_z));
-        Imath::M44d rotation;
-        rotation.setAxisAngle(axis.AsVector().ToImath(), angle);
-        Imath::M44d translation;
-        translation.setTranslation(offset.ToImath());
-        return Transform<From, To, T>(Transform<From, To, double>::FromImath(
-            scale * rotation * translation));
+        const auto scale =
+            Transform<From, From, double>::Scaling(scale_x, scale_y, scale_z);
+        const Transform<From, To, double> rotation =
+            Rotation<From, To, double>::AboutAxis(axis, angle).AsTransform();
+        const auto translation = Transform<To, To, double>::Translation(
+            offset.x(), offset.y(), offset.z());
+        return Transform<From, To, T>(scale * rotation * translation);
       },
       Scales(), Scales(), Scales(), Directions<From>(), Angles(), Points<To>());
 }

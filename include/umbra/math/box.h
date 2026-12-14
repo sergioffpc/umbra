@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Axis-aligned boxes, typed as points are by their coordinate space
+// (include/umbra/math/spaces.h) and their scalar: the bounds of a shape or
+// of a mesh, which an acceleration structure holds, and which a transform
+// carries into another space (include/umbra/math/transform.h). It holds
+// Imath's Box3 and forwards to Imath's operations
+// (docs/adr/0067-the-rest-of-imath-carries-its-space.md); single-source,
+// and never allocating (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+// A box is the set of points whose coordinates lie, each, between those of
+// its two corners: min ≤ p ≤ max, axis by axis. Its sides are parallel to
+// its space's axes, so it holds only those two points. It belongs to the
+// space its corners are in: in another space the same region is no longer
+// axis-aligned once the transform turns it, and the box that bounds it
+// there is larger (see Transform's image of a box). The empty box, which
+// holds no point, has its min above its max, at the largest and the
+// lowest finite numbers, so that extending it by a point gives the box of
+// that point alone.
+
+#pragma once
+
+#include <Imath/ImathBox.h>
+#include <Imath/ImathBoxAlgo.h>
+#include <Imath/ImathVec.h>
+
+#include "umbra/core/safety.h"
+#include "umbra/core/single_source.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::math {
+
+// An axis-aligned box of `Space`, in meters, of scalar T.
+template <typename Space, typename T>
+class Box {
+ public:
+  // The empty box, which holds no point: see the file's description.
+  UMBRA_HOST_DEVICE constexpr Box()
+      : Box(imath_internal::FromImath<Point<Space, T>>(
+                Imath::Vec3<T>(Imath::Vec3<T>::baseTypeMax())),
+            imath_internal::FromImath<Point<Space, T>>(
+                Imath::Vec3<T>(Imath::Vec3<T>::baseTypeLowest()))) {}
+  // The box from `min_corner` to `max_corner`, its opposite corners, the
+  // first not above the second on any axis.
+  UMBRA_HOST_DEVICE constexpr Box(const Point<Space, T>& min_corner,
+                                  const Point<Space, T>& max_corner)
+      : min_(min_corner), max_(max_corner) {}
+
+  // Its corner of the least coordinates.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr const Point<Space, T>& Min() const {
+    return min_;
+  }
+  // Its corner of the greatest coordinates.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr const Point<Space, T>& Max() const {
+    return max_;
+  }
+
+  // Grows it, as little as it must, to hold `point`, by Imath's extendBy.
+  UMBRA_HOST_DEVICE constexpr void ExtendBy(const Point<Space, T>& point)
+      UMBRA_NONBLOCKING {
+    Imath::Box<Imath::Vec3<T>> box = ToImath();
+    box.extendBy(imath_internal::ToImath(point));
+    *this = FromImath(box);
+  }
+
+  // Whether the two are the same box, corner for corner.
+  friend constexpr bool operator==(const Box&, const Box&) = default;
+
+ private:
+  friend struct imath_internal::Access;
+
+  // The box `box` is.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Box FromImath(
+      const Imath::Box<Imath::Vec3<T>>& box) {
+    return {imath_internal::FromImath<Point<Space, T>>(box.min),
+            imath_internal::FromImath<Point<Space, T>>(box.max)};
+  }
+  // Its corners, as Imath holds them.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Box<Imath::Vec3<T>> ToImath()
+      const {
+    return {imath_internal::ToImath(min_), imath_internal::ToImath(max_)};
+  }
+
+  // Its two corners, as Imath's Box3 lays them out.
+  Point<Space, T> min_;
+  // See min_.
+  Point<Space, T> max_;
+};
+
+// The boxes in single precision, which the kernels compute in, and in
+// double precision, which the host computes in.
+template <typename Space>
+using Boxf = Box<Space, float>;
+// See Boxf.
+template <typename Space>
+using Boxd = Box<Space, double>;
+
+// The point of `box` closest to `point`: `point` itself when the box holds
+// it, otherwise its coordinates clamped to the box's, axis by axis, by
+// Imath's closestPointInBox.
+template <typename Space, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Point<Space, T> ClosestPoint(
+    const Box<Space, T>& box, const Point<Space, T>& point) UMBRA_NONBLOCKING {
+  return imath_internal::FromImath<Point<Space, T>>(Imath::closestPointInBox(
+      imath_internal::ToImath(point), imath_internal::ToImath(box)));
+}
+
+static_assert(values_internal::kLaysOutAs<Boxf<World>, Imath::Box3f>);
+static_assert(values_internal::kLaysOutAs<Boxd<World>, Imath::Box3d>);
+
+}  // namespace umbra::math
+
+UMBRA_ASSUME_NONNULL_END

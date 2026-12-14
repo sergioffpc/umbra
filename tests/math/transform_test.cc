@@ -6,7 +6,10 @@
 // stays perpendicular to its surface under a non-uniform scale, where the
 // same numbers carried as a vector would tilt off it, and stays defined
 // under a transform that flattens space onto a plane; transforms compose
-// left to right; the inverse undoes; the numbers come out row by row.
+// left to right; the inverse undoes; the numbers come out row by row, and
+// go in that way; a translation, a scale and Euler angles build the
+// matrices they name; the determinant is its linear part's; and the image
+// of a box bounds the images of its corners.
 //
 // And, as a property test over every invertible transform and point of the
 // domains of tests/math/property_domains.h, that the inverse undoes within
@@ -18,8 +21,6 @@
 
 #include "umbra/math/transform.h"
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
 #include <fuzztest/fuzztest.h>
 #include <gtest/gtest.h>
 
@@ -27,8 +28,10 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 #include "property_domains.h"
+#include "umbra/math/box.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -38,23 +41,24 @@ namespace {
 using ObjectToWorld = Transformd<Object, World>;
 
 // The transform that scales by `scale`, then translates by `offset`.
-ObjectToWorld ScaleThenTranslate(const Imath::V3d& scale,
-                                 const Imath::V3d& offset) {
-  Imath::M44d matrix;
-  matrix.setScale(scale);
-  matrix.x[3][0] = offset.x;
-  matrix.x[3][1] = offset.y;
-  matrix.x[3][2] = offset.z;
-  return ObjectToWorld::FromImath(matrix);
+ObjectToWorld ScaleThenTranslate(const std::array<double, 3>& scale,
+                                 const std::array<double, 3>& offset) {
+  const std::array<double, 16> numbers{
+      scale.at(0),  0.0,          0.0,          0.0,  //
+      0.0,          scale.at(1),  0.0,          0.0,  //
+      0.0,          0.0,          scale.at(2),  0.0,  //
+      offset.at(0), offset.at(1), offset.at(2), 1.0,
+  };
+  return ObjectToWorld::FromRows(numbers);
 }
 
-// Expects `actual` to equal `expected` within double rounding.
+// Expects the numbers of `actual` to equal `expected` within double
+// rounding.
 template <typename Value>
-void ExpectNear(const Value& actual, const Imath::V3d& expected) {
-  const Imath::V3d numbers = actual.ToImath();
-  EXPECT_NEAR(numbers.x, expected.x, 1e-12);
-  EXPECT_NEAR(numbers.y, expected.y, 1e-12);
-  EXPECT_NEAR(numbers.z, expected.z, 1e-12);
+void ExpectNear(const Value& actual, const std::array<double, 3>& expected) {
+  EXPECT_NEAR(actual.x(), expected.at(0), 1e-12);
+  EXPECT_NEAR(actual.y(), expected.at(1), 1e-12);
+  EXPECT_NEAR(actual.z(), expected.at(2), 1e-12);
 }
 
 TEST(TransformTest, TranslatesAPointAndNotAVector) {
@@ -84,16 +88,15 @@ TEST(TransformTest, GivesTheNormalOfAPlaneThatSpaceIsFlattenedOnto) {
   // normal is still defined.
   const ObjectToWorld transform =
       ScaleThenTranslate({2.0, 3.0, 0.0}, {0.0, 0.0, 0.0});
-  ExpectNear(transform(Normald<Object>::Along({0.0, 0.0, 1.0})),
+  ExpectNear(transform(Normald<Object>::Along({0.0, 0.0, 1.0})).AsVector(),
              {0.0, 0.0, 1.0});
 }
 
 TEST(TransformTest, ComposesLeftToRight) {
   const ObjectToWorld object_to_world =
       ScaleThenTranslate({2.0, 2.0, 2.0}, {1.0, 0.0, 0.0});
-  Imath::M44d translate;
-  translate.setTranslation(Imath::V3d(0.0, 0.0, -5.0));
-  const auto world_to_camera = Transformd<World, Camera>::FromImath(translate);
+  const auto world_to_camera =
+      Transformd<World, Camera>::Translation(0.0, 0.0, -5.0);
   const Transformd<Object, Camera> object_to_camera =
       object_to_world * world_to_camera;
   const Pointd<Object> point(1.0, 1.0, 1.0);
@@ -106,7 +109,7 @@ TEST(TransformTest, InvertsBackToTheSpaceItStartsFrom) {
       ScaleThenTranslate({2.0, 4.0, 8.0}, {1.0, 2.0, 3.0});
   const Transformd<World, Object> inverse = Inverse(transform);
   const Pointd<Object> point(0.5, -1.0, 2.0);
-  ExpectNear(inverse(transform(point)), point.ToImath());
+  ExpectNear(inverse(transform(point)), {point.x(), point.y(), point.z()});
 }
 
 TEST(TransformTest, InterpolatesItsNumbers) {
@@ -129,9 +132,59 @@ TEST(TransformTest, GivesItsNumbersRowByRow) {
 
 TEST(TransformTest, IsTheIdentityByDefault) {
   const Transformf<World, World> identity;
-  EXPECT_EQ(identity.ToImath(), Imath::M44f());
+  const std::array<float, 16> numbers{
+      1.0F, 0.0F, 0.0F, 0.0F,  //
+      0.0F, 1.0F, 0.0F, 0.0F,  //
+      0.0F, 0.0F, 1.0F, 0.0F,  //
+      0.0F, 0.0F, 0.0F, 1.0F,
+  };
+  EXPECT_EQ(identity.Rows(), numbers);
   const Transformf<Object, World> narrowed{ObjectToWorld()};
-  EXPECT_EQ(narrowed.ToImath(), Imath::M44f());
+  EXPECT_EQ(narrowed.Rows(), numbers);
+}
+
+TEST(TransformTest, IsTheNumbersItIsMadeFromRowByRow) {
+  const std::array<double, 16> numbers{
+      2.0, 0.0, 0.0, 0.0,  //
+      0.0, 3.0, 0.0, 0.0,  //
+      0.0, 0.0, 4.0, 0.0,  //
+      5.0, 6.0, 7.0, 1.0,
+  };
+  const ObjectToWorld transform = ObjectToWorld::FromRows(numbers);
+  EXPECT_EQ(transform.Rows(), numbers);
+  EXPECT_EQ(transform, ScaleThenTranslate({2.0, 3.0, 4.0}, {5.0, 6.0, 7.0}));
+}
+
+TEST(TransformTest, TranslatesScalesAndTurns) {
+  ExpectNear(ObjectToWorld::Translation(1.0, 2.0, 3.0)(Pointd<Object>()),
+             {1.0, 2.0, 3.0});
+  ExpectNear(
+      ObjectToWorld::Scaling(2.0, 3.0, 4.0)(Vectord<Object>(1.0, 1.0, 1.0)),
+      {2.0, 3.0, 4.0});
+  // A quarter turn about Z carries +X to +Y, for row vectors.
+  ExpectNear(ObjectToWorld::EulerRotation(0.0, 0.0, 0.5 * std::numbers::pi)(
+                 Vectord<Object>(1.0, 0.0, 0.0)),
+             {0.0, 1.0, 0.0});
+}
+
+TEST(TransformTest, GivesTheDeterminantOfItsLinearPart) {
+  EXPECT_DOUBLE_EQ(
+      Determinant(ScaleThenTranslate({2.0, 3.0, 4.0}, {5.0, 6.0, 7.0})), 24.0);
+  EXPECT_DOUBLE_EQ(
+      Determinant(ScaleThenTranslate({-1.0, 1.0, 1.0}, {0.0, 0.0, 0.0})), -1.0);
+}
+
+TEST(TransformTest, BoundsTheImageOfABox) {
+  const Boxd<Object> box({0.0, 0.0, 0.0}, {1.0, 2.0, 3.0});
+  const Boxd<World> moved =
+      ScaleThenTranslate({2.0, 2.0, 2.0}, {1.0, 0.0, 0.0})(box);
+  EXPECT_EQ(moved.Min(), Pointd<World>(1.0, 0.0, 0.0));
+  EXPECT_EQ(moved.Max(), Pointd<World>(3.0, 4.0, 6.0));
+  // A quarter turn about Z: the box of the turned corners.
+  const Boxd<World> turned =
+      ObjectToWorld::EulerRotation(0.0, 0.0, 0.5 * std::numbers::pi)(box);
+  EXPECT_NEAR(turned.Min().x(), -2.0, 1e-12);
+  EXPECT_NEAR(turned.Max().y(), 1.0, 1e-12);
 }
 
 // The bound, in ulps of the largest coordinate a round trip passes through

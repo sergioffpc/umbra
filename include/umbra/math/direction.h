@@ -65,21 +65,18 @@ class Direction {
   UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Direction FromUnit(
       const Vector<Space, T>& unit) UMBRA_NONBLOCKING {
     UMBRA_DEBUG_ASSERT(
-        Imath::equalWithAbsError(unit.ToImath().length2(), T{1}, kTolerance),
+        Imath::equalWithAbsError(imath_internal::ToImath(unit).length2(), T{1},
+                                 kTolerance),
         "a direction is made from a vector of unit length");
-    return Direction(unit.ToImath());
+    return Direction(imath_internal::ToImath(unit));
   }
   // The direction `other` is, in the precision of T: an explicit
   // conversion, which keeps the space.
   template <typename U>
   UMBRA_HOST_DEVICE constexpr explicit Direction(
       const Direction<Space, U>& other)
-      : Direction(Imath::Vec3<T>(other.ToImath())) {}
+      : Direction(Imath::Vec3<T>(imath_internal::ToImath(other))) {}
 
-  // Its components, as Imath holds them.
-  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Vec3<T> ToImath() const {
-    return {x_, y_, z_};
-  }
   // The same unit vector, as a vector: an explicit conversion, since a
   // vector of any length is not a direction.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> AsVector() const {
@@ -100,10 +97,17 @@ class Direction {
   // unit length as `direction` is, so not checked again.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr Direction operator-(
       const Direction& direction) UMBRA_NONBLOCKING {
-    return Direction(-direction.ToImath());
+    return Direction(-imath_internal::ToImath(direction));
   }
 
  private:
+  friend struct imath_internal::Access;
+
+  // Its components, as Imath holds them.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Vec3<T> ToImath() const {
+    return {x_, y_, z_};
+  }
+
   // How far from 1 the squared length of a vector FromUnit takes may be: a
   // vector normalized in T, then carried by a rotation or narrowed from
   // double, is of unit length only to within its roundings, each of up to
@@ -142,7 +146,8 @@ struct Normalization {
   // (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
   UMBRA_HOST_DEVICE constexpr explicit Normalization(
       const Vector<Space, T>& vector) UMBRA_NONBLOCKING
-      : Normalization(vector.ToImath(), vector.ToImath().length()) {}
+      : Normalization(imath_internal::ToImath(vector),
+                      imath_internal::ToImath(vector).length()) {}
 
   // The vector divided by its length.
   Direction<Space, T> direction;
@@ -215,7 +220,7 @@ template <template <typename, typename> class Left,
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Cosine(const Left<Space, T>& left,
                                                    const Right<Space, T>& right)
     UMBRA_NONBLOCKING {
-  return left.ToImath().dot(right.ToImath());
+  return imath_internal::ToImath(left).dot(imath_internal::ToImath(right));
 }
 
 static_assert(values_internal::kLaysOutAs<Directionf<World>, Imath::V3f>);

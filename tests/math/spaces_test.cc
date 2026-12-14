@@ -13,7 +13,6 @@
 
 #include "umbra/math/spaces.h"
 
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include "umbra/math/direction.h"
@@ -166,8 +165,6 @@ TEST(SpacesTest, ChangesPrecisionOnlyWhenAsked) {
 TEST(SpacesDeathTest, AbortsOnANormalAlongTheZeroVector) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_DEATH(static_cast<void>(WorldNormal::Along(WorldVector())),
-               "fatal: invariant broken: .*not zero");
-  EXPECT_DEATH(static_cast<void>(WorldNormal::FromImath(Imath::V3f(0.0F))),
                "fatal: invariant broken: .*not zero");
 }
 

@@ -13,7 +13,6 @@
 
 #include "umbra/math/direction.h"
 
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -116,9 +115,8 @@ TEST(DirectionTest, TakesTheCosineOfTheAngleBetweenUnitValues) {
 }
 
 TEST(DirectionTest, TransformsIntoAVectorOfTheScaledLength) {
-  Imath::M44f scale;
-  scale.setScale(Imath::V3f(2.0F, 2.0F, 2.0F));
-  const auto object_to_world = Transformf<Object, World>::FromImath(scale);
+  const auto object_to_world =
+      Transformf<Object, World>::Scaling(2.0F, 2.0F, 2.0F);
   const WorldVector image =
       object_to_world(ObjectDirection::FromUnit({1.0F, 0.0F, 0.0F}));
   EXPECT_EQ(image, WorldVector(2.0F, 0.0F, 0.0F));
