@@ -6,7 +6,7 @@
 // shape in the light's space, which the IAS holds once per instance of the
 // light, as it holds a prototype's. OptiX enters the box and runs the
 // intersection program, which meets the exact shape (see
-// include/umbra/device/light_shapes.h for the shapes and their intersection,
+// include/umbra/light/light_shapes.h for the shapes and their intersection,
 // and pipeline.h for custom primitives). A light's emission is its luminance
 // L = intensity · 2ᴱ, in nits, E its exposure in stops, times its color (see
 // src/delegate/light.h for the units of light). A GPU holds it; the placeholder
@@ -29,9 +29,9 @@
 #include "instances.h"
 #include "support.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
+#include "umbra/light/light_shapes.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 
@@ -95,7 +95,7 @@ struct GpuLight {
   ext::cuda::DeviceBuffer tilt_factors;
   // Its shape, when rays meet it, which its GAS bounds; none for a distant
   // light, a dome or a portal.
-  std::optional<device::LightShape> shape;
+  std::optional<light::LightShape> shape;
   // Its color, linear RGB in ACEScg, which a ray that meets its shape sees.
   Imath::V3f color{0.0F};
   // The GAS of its shape's box; none when it has no shape.
@@ -122,7 +122,7 @@ struct GpuLight {
 
 // A camera's parameters, in a GPU's memory, in float, every length in
 // meters. See device::Camera (include/umbra/device/camera.h) for each,
-// and include/umbra/device/camera_rays.h for the camera model they make.
+// and include/umbra/camera/camera_rays.h for the camera model they make.
 struct CameraRecord {
   // Perspective or orthographic.
   device::Projection projection = device::Projection::kPerspective;

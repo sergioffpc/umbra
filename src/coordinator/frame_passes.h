@@ -36,7 +36,7 @@
 #include "umbra/coordinator/film_fold.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/render/checkpoint.h"
 #include "umbra/render/display.h"

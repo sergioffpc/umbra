@@ -20,7 +20,7 @@
 // 35 mm lens and a 36 × 24 mm film: it sees about 3 m across at the plane,
 // z = 0, and the cloud, within [-1, 1] m on every axis, fills most of the
 // view. Nothing has a material, so every triangle shows the fallback
-// material (see include/umbra/device/base_color.h).
+// material (see include/umbra/material/base_color.h).
 //
 // The randomness comes from Imath's Rand48, seeded: the same seed gives the
 // same scene on every machine and build, so that two runs time the same

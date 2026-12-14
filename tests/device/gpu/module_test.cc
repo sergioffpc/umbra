@@ -39,7 +39,7 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"

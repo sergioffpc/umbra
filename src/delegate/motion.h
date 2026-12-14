@@ -17,9 +17,9 @@
 // include/umbra/device/frame_parameters.h), with t in frames relative to
 // the frame and L the radiance the pixel would see were the stage frozen
 // at t. A renderer estimates the integral by Monte Carlo (see
-// include/umbra/device/sampler.h): each camera ray carries a time drawn
+// include/umbra/sampling/sampler.h): each camera ray carries a time drawn
 // within the shutter, and traces the render data as it stands at that
-// time (see include/umbra/device/camera_rays.h). The render data must
+// time (see include/umbra/camera/camera_rays.h). The render data must
 // then hold every time within the shutter, not only the frame.
 //
 // Motion samples. USD authors values at time samples of its own choosing;

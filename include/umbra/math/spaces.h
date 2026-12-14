@@ -20,9 +20,9 @@
 //     object-to-world transform.
 //   - Camera space: the camera's frame, its origin at the center of the
 //     lens, looking down its -Z axis, +X to the right of the image and +Y
-//     up (see include/umbra/device/camera_rays.h).
+//     up (see include/umbra/camera/camera_rays.h).
 //   - Light space: a light's own frame, in which its shape is centered at
-//     the origin (see include/umbra/device/light_shapes.h).
+//     the origin (see include/umbra/light/light_shapes.h).
 //   - Dome space: the frame of a dome light's texture, its top pole along
 //     +Y, in which the directions its texture is looked up with are given.
 //     A texture maps in a frame of its own, with its pole fixed; the

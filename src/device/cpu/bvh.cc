@@ -56,11 +56,11 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/conversions.h"
 #include "umbra/ext/embree/errors.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/light/light_shapes.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 
@@ -119,16 +119,16 @@ void AttachTriangles(RTCDevice device, RTCScene scene,
 
 // The shape a light geometry's user data points to: BuildLight sets it,
 // and the shape outlives the geometry.
-const device::LightShape& ShapeOf(void* UMBRA_NULLABLE user)
+const light::LightShape& ShapeOf(void* UMBRA_NULLABLE user)
     [[clang::nonblocking]] {
-  return *static_cast<const device::LightShape*>(user);
+  return *static_cast<const light::LightShape*>(user);
 }
 
 // Embree's bounds function of a light geometry: the box of its one
 // primitive, in the light's own space, which Embree's BVH holds.
 void LightBounds(const RTCBoundsFunctionArguments* const args) {
   *args->bounds_o =
-      EmbreeBounds(device::BoundsOf(ShapeOf(args->geometryUserPtr)));
+      EmbreeBounds(light::BoundsOf(ShapeOf(args->geometryUserPtr)));
 }
 
 // Embree's intersect function of a light geometry, on the hot path: for
@@ -137,19 +137,19 @@ void LightBounds(const RTCBoundsFunctionArguments* const args) {
 // ray's tfar shortens tfar and becomes the ray's hit.
 void LightIntersect(const RTCIntersectFunctionNArguments* const args)
     [[clang::nonblocking]] {
-  const device::LightShape& shape = ShapeOf(args->geometryUserPtr);
+  const light::LightShape& shape = ShapeOf(args->geometryUserPtr);
   RTCRayN* const rays = RTCRayHitN_RayN(args->rayhit, args->N);
   RTCHitN* const hits = RTCRayHitN_HitN(args->rayhit, args->N);
   unsigned int lane = 0;
   for (const int valid : Lanes(args->valid, args->N)) {
-    const device::ShapeHit hit =
+    const light::ShapeHit hit =
         valid == 0
-            ? device::ShapeHit{}
-            : device::Intersect(
+            ? light::ShapeHit{}
+            : light::Intersect(
                   shape, ShapeRayOf(rtcGetRayFromRayN(rays, args->N, lane)));
     // Intersect only reports hits within the ray's [tnear, tfar], so a hit
     // is always nearer than the nearest so far.
-    if (device::IsHit(hit)) {
+    if (light::IsHit(hit)) {
       RTCRayN_tfar(rays, args->N, lane) = hit.distance;
       const RTCHit out = HitOf(hit, *args);
       rtcCopyHitToHitN(hits, &out, args->N, lane);
@@ -164,11 +164,11 @@ void LightIntersect(const RTCIntersectFunctionNArguments* const args)
 // −∞.
 void LightOccluded(const RTCOccludedFunctionNArguments* const args)
     [[clang::nonblocking]] {
-  const device::LightShape& shape = ShapeOf(args->geometryUserPtr);
+  const light::LightShape& shape = ShapeOf(args->geometryUserPtr);
   unsigned int lane = 0;
   for (const int valid : Lanes(args->valid, args->N)) {
     if (valid != 0 &&
-        device::IsHit(device::Intersect(
+        light::IsHit(light::Intersect(
             shape, ShapeRayOf(rtcGetRayFromRayN(args->ray, args->N, lane))))) {
       RTCRayN_tfar(args->ray, args->N, lane) = -__builtin_huge_valf();
     }
@@ -178,8 +178,7 @@ void LightOccluded(const RTCOccludedFunctionNArguments* const args)
 
 // Attaches to `scene` a user geometry of one primitive, `shape`. Fails with
 // kUnavailable, with Embree's error, when Embree cannot create it.
-Status AttachLight(RTCDevice device, RTCScene scene,
-                   device::LightShape& shape) {
+Status AttachLight(RTCDevice device, RTCScene scene, light::LightShape& shape) {
   const Geometry owner(rtcNewGeometry(device, RTC_GEOMETRY_TYPE_USER));
   const RTCGeometry UMBRA_NULLABLE geometry = owner.get();
   if (geometry == nullptr) {
@@ -249,7 +248,7 @@ Status RefitPrototype(RTCDevice device, const Scene& scene,
 }
 
 std::expected<Scene, Error> BuildLight(RTCDevice device,
-                                       device::LightShape& shape) {
+                                       light::LightShape& shape) {
   Scene scene = NewRobustScene(device);
   if (scene.get() == nullptr) {
     return std::unexpected(BuildError(device, "a light"));

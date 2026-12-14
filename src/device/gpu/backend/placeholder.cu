@@ -5,18 +5,19 @@
 // the driver's OptiX when a device first renders. The integrator is a
 // placeholder: it shades no light, and writes for each pixel the base color of
 // what its camera rays first meet, and the first hit's depth and normal, as the
-// CPU devices do (include/umbra/device/film.h). A triangle's base color is its
-// material's, which the closest-hit program finds through the prototype's
-// materials and the base colors of the materials, uploaded by id at each commit
-// (include/umbra/device/base_color.h); a light's shape's is the light's color.
-// The ray generation program renders each pixel's samples of a batch of passes
-// with the single-source placeholder pixel and takes their mean into the film's
-// running mean with the single-source film (see
+// CPU devices do (include/umbra/integrator/placeholder.h). A triangle's base
+// color is its material's, which the closest-hit program finds through the
+// prototype's materials and the base colors of the materials, uploaded by id at
+// each commit (include/umbra/material/base_color.h); a light's shape's is the
+// light's color. The ray generation program renders each pixel's samples of a
+// batch of passes with the single-source placeholder pixel and takes their mean
+// into the film's running mean with the single-source film
+// (include/umbra/film/accumulation.h; see
 // include/umbra/core/single_source.h for code that compiles for the CPU and
 // CUDA alike). The other programs find the first hit: a triangle's, or a light
 // shape's, which an intersection program meets in the light's own space. See
 // pipeline.h for how OptiX runs these programs and traverses the IAS, and
-// include/umbra/device/camera_rays.h for the rays.
+// include/umbra/camera/camera_rays.h for the rays.
 
 #include <Imath/ImathVec.h>
 #include <optix.h>
@@ -24,10 +25,12 @@
 #include <cstdint>
 
 #include "launch.h"
-#include "umbra/device/base_color.h"
-#include "umbra/device/camera_rays.h"
-#include "umbra/device/film.h"
-#include "umbra/device/light_shapes.h"
+#include "umbra/camera/camera_rays.h"
+#include "umbra/device/film_layout.h"
+#include "umbra/film/accumulation.h"
+#include "umbra/integrator/placeholder.h"
+#include "umbra/light/light_shapes.h"
+#include "umbra/material/base_color.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -66,8 +69,8 @@ __device__ Value ValueOf(float3 numbers) {
 // time; it sees every instance (mask 0xFF), skips any-hit programs, and uses
 // SBT offset 0, stride 1 and miss record 0, so the hit record is the instance's
 // SBT offset.
-__device__ device::FirstHit TraceRay(const device::CameraRay& ray) {
-  unsigned int distance = __float_as_uint(device::kNoHit);
+__device__ integrator::FirstHit TraceRay(const camera::CameraRay& ray) {
+  unsigned int distance = __float_as_uint(light::kNoHit);
   unsigned int normal_x = 0;
   unsigned int normal_y = 0;
   unsigned int normal_z = __float_as_uint(1.0F);
@@ -106,7 +109,7 @@ __device__ T Load(CUdeviceptr address, std::uint32_t index) {
 // the primitive index, the triangle's. A prototype or a material out of the
 // tables, or a prototype without materials, shows the fallback material's.
 __device__ Imath::V3f TriangleBaseColor() {
-  const Imath::V3f fallback(device::kFallbackBaseColor);
+  const Imath::V3f fallback(material::kFallbackBaseColor);
   const unsigned int prototype = optixGetInstanceId();
   if (prototype >= params.prototype_count) {
     return fallback;
@@ -178,17 +181,17 @@ extern "C" __global__ void __raygen__placeholder() {
       params.window.x_min + static_cast<std::int32_t>(index.x);
   const std::int32_t row =
       params.window.y_min + static_cast<std::int32_t>(index.y);
-  const umbra::device::PixelSampling sampling{
+  const umbra::integrator::PixelSampling sampling{
       .camera = &params.camera,
       .sampler_cache = reinterpret_cast<const void*>(params.sampler_cache),
       .passes = params.passes,
   };
   // A lambda, which the program calls directly, as OptiX requires.
-  const auto trace = [](const umbra::device::CameraRay& ray) {
+  const auto trace = [](const umbra::camera::CameraRay& ray) {
     return umbra::device::gpu::backend::TraceRay(ray);
   };
-  umbra::device::AccumulatePixel(
-      umbra::device::PlaceholderPixel(sampling, column, row, trace),
+  umbra::film::AccumulatePixel(
+      umbra::integrator::PlaceholderPixel(sampling, column, row, trace),
       {.before = params.rendered, .batch = params.passes.size()},
       umbra::device::PixelIndex(params.window, column, row), params.layout,
       {reinterpret_cast<float*>(params.film), params.layout.floats});
@@ -226,8 +229,8 @@ extern "C" __global__ void __closesthit__triangle() {
 // when t lies within the ray's current interval.
 extern "C" __global__ void __intersection__light_shape() {
   const auto* const shapes =
-      reinterpret_cast<const umbra::device::LightShape*>(params.light_shapes);
-  const umbra::device::ShapeRay ray{
+      reinterpret_cast<const umbra::light::LightShape*>(params.light_shapes);
+  const umbra::light::ShapeRay ray{
       .origin = umbra::device::gpu::backend::ValueOf<
           umbra::math::Pointf<umbra::math::Light>>(optixGetObjectRayOrigin()),
       .direction = umbra::device::gpu::backend::ValueOf<
@@ -236,9 +239,9 @@ extern "C" __global__ void __intersection__light_shape() {
       .t_min = optixGetRayTmin(),
       .t_max = optixGetRayTmax(),
   };
-  const umbra::device::ShapeHit hit =
-      umbra::device::Intersect(shapes[optixGetInstanceId()], ray);
-  if (umbra::device::IsHit(hit)) {
+  const umbra::light::ShapeHit hit =
+      umbra::light::Intersect(shapes[optixGetInstanceId()], ray);
+  if (umbra::light::IsHit(hit)) {
     // Handed over as its components, which OptiX's attributes carry.
     const umbra::math::Vectorf<umbra::math::Light> normal =
         hit.normal.AsVector();

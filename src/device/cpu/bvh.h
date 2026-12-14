@@ -26,9 +26,9 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/light/light_shapes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -69,11 +69,11 @@ enum class BvhKind : std::uint8_t {
 
 // A BVH of one user primitive, `shape`, in the light's own space, which
 // Embree bounds and intersects through the analytic functions of
-// include/umbra/device/light_shapes.h. `shape` must outlive it and stay
+// include/umbra/light/light_shapes.h. `shape` must outlive it and stay
 // where it is; it only reads it. Fails with kUnavailable, with Embree's
 // error.
 [[nodiscard]] std::expected<Scene, core::Error> BuildLight(
-    RTCDevice device, device::LightShape& shape);
+    RTCDevice device, light::LightShape& shape);
 
 // What a top-level instance places: the record a hit's instance id indexes
 // to name what the ray met.

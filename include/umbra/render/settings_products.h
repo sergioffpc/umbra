@@ -16,7 +16,7 @@
 // inheritance; what is left here is what umbra makes of it: the implicit
 // product of settings that name none, the vars umbra renders
 // (include/umbra/render/render_vars.h), the samples per pixel, the N of a
-// pixel's Monte Carlo estimate (include/umbra/device/sampler.h), and the
+// pixel's Monte Carlo estimate (include/umbra/sampling/sampler.h), and the
 // pixels of each product's data window (include/umbra/device/image.h).
 //
 // What only the camera model gives, a product's camera id, worldToCamera,
@@ -44,7 +44,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::render {
 
 // The default of umbra:samplesPerPixel: the Monte Carlo estimate of each
-// pixel averages this many camera rays (include/umbra/device/sampler.h).
+// pixel averages this many camera rays (include/umbra/sampling/sampler.h).
 inline constexpr std::uint32_t kDefaultSamplesPerPixel = 64;
 
 // How a prim authors umbra:samplesPerPixel.

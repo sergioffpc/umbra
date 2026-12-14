@@ -30,5 +30,6 @@ umbra_add_ext_module(
   DEPENDS
   core
   device
+  light
   LINK
   embree)

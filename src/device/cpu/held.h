@@ -25,9 +25,9 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/accel_update.h"
 #include "umbra/device/id_table.h"
-#include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/light/light_shapes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -58,7 +58,7 @@ struct LightRecord {
   Copy<device::Light> copy;
   // Its shape in its own space, in meters; none for a distant light, a
   // dome or a portal, which no ray meets.
-  std::optional<device::LightShape> shape;
+  std::optional<light::LightShape> shape;
   // The bottom-level BVH of its one user primitive; null without a shape.
   ext::embree::Scene bvh;
 };
@@ -75,7 +75,7 @@ struct Held {
   // integrator reads their base colors, below.
   device::IdTable<Copy<device::MaterialNetwork>, device::MaterialId> materials;
   // The base color of each material, by material id, resolved at every
-  // commit (include/umbra/device/base_color.h); the fallback material's for
+  // commit (include/umbra/material/base_color.h); the fallback material's for
   // an id no material holds.
   std::vector<Imath::V3f> base_colors;
   // The color of each light, by light id, which a ray that meets its shape

@@ -10,11 +10,11 @@
 // Why a render is noisy. A pixel's color is a Monte Carlo estimate: the mean
 // of N samples of the radiance through the pixel, the flux a ray carries per
 // unit projected area and solid angle, in W/(m²·sr) (see src/delegate/light.h;
-// Monte Carlo in include/umbra/device/sampler.h). The estimate is unbiased, but
-// its standard deviation falls only as σ/√N, with σ the standard deviation of
-// one sample: halving the noise takes four times the samples. At the
-// samples per pixel a render can afford, neighboring pixels that should
-// be alike differ by that random error, which the eye sees as grain.
+// Monte Carlo in include/umbra/sampling/sampler.h). The estimate is unbiased,
+// but its standard deviation falls only as σ/√N, with σ the standard deviation
+// of one sample: halving the noise takes four times the samples. At the samples
+// per pixel a render can afford, neighboring pixels that should be alike differ
+// by that random error, which the eye sees as grain.
 //
 // What a denoiser does. It estimates, from the noisy image, the image the
 // render would converge to with N → ∞: each output pixel is a weighted

@@ -45,7 +45,7 @@
 #include "umbra/delegate/session.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/product_passes.h"

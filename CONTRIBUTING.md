@@ -768,8 +768,10 @@ clang-tidy families and the function limits below) or different
 - The module graph must be acyclic, and no module may reach a target the
   rules of `docs/architecture.md` (*Level 1*) keep it apart from: no
   OpenUSD below the render delegate, no bridge under `device`, no Hydra in
-  the coordinator, `remote` or `resume`, and no edge between `delegate` and
-  `remote`. `python3 -m forge lint --only modules` checks both, and
+  the coordinator, `remote` or `resume`, no edge between `delegate` and
+  `remote`, and no single-source rendering module (`sampling`, `camera`,
+  `film`, `light`, `material`, `integrator`) reached by `device`, `render`,
+  the coordinator or `math`, nor reaching a bridge or a device's backend. `python3 -m forge lint --only modules` checks both, and
   CI runs it; its table of rules is `APART` in `forge/modules.py`. It also
   fails when a target other than a test or a benchmark reaches a
   test-support library (see [Testing policy](#testing-policy)).
@@ -855,7 +857,7 @@ the `descriptions` job checks only that every file has a description block.
   units of light, the color spaces, ...) has one owner file, usually where
   it is implemented, which explains it in full. Every other file summarizes
   it in one or two sentences and points at the owner by path
-  (`See include/umbra/device/camera_rays.h.`).
+  (`See include/umbra/camera/camera_rays.h.`).
 - **Header and source.** The `.h` says *what and why*: the theory, the
   module's role in a render, and the contract of every public class,
   function and field. The `.cc` says *how*: the algorithm step by step,

@@ -19,7 +19,7 @@
 #include <span>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/light_shapes.h"
+#include "umbra/light/light_shapes.h"
 
 namespace umbra::ext::embree {
 
@@ -44,7 +44,7 @@ std::span<const int> Lanes(const int* valid, unsigned int count)
   UMBRA_UNSAFE_BUFFER_END
 }
 
-device::ShapeRay ShapeRayOf(const RTCRay& ray) [[clang::nonblocking]] {
+light::ShapeRay ShapeRayOf(const RTCRay& ray) [[clang::nonblocking]] {
   return {
       .origin = {ray.org_x, ray.org_y, ray.org_z},
       .direction = {ray.dir_x, ray.dir_y, ray.dir_z},
@@ -53,7 +53,7 @@ device::ShapeRay ShapeRayOf(const RTCRay& ray) [[clang::nonblocking]] {
   };
 }
 
-RTCHit HitOf(const device::ShapeHit& shape_hit,
+RTCHit HitOf(const light::ShapeHit& shape_hit,
              const RTCIntersectFunctionNArguments& args)
     [[clang::nonblocking]] {
   RTCHit hit{};

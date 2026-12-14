@@ -34,10 +34,10 @@
 #include "support.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
+#include "umbra/light/light_shapes.h"
 #include "umbra/math/spaces.h"
 
 namespace umbra::device::gpu::backend {
@@ -175,7 +175,7 @@ Result<void> BuildShape(const device::Light& light, GpuLight& held,
       .sbt_offset = kLightHitGroup,
       .mask = kLightMask,
   };
-  return BuildLightGas(device::BoundsOf(*held.shape), held, gpu)
+  return BuildLightGas(light::BoundsOf(*held.shape), held, gpu)
       .and_then([&] {
         return UploadRecords(ordered, kind, held.gas.handle, held.instances,
                              gpu);
@@ -198,7 +198,7 @@ Result<GpuLight> UploadLight(const device::Light& light, const Gpu& gpu) {
   GpuLight held;
   held.id = light.id;
   held.path = light.path;
-  held.shape = device::ShapeOf(light.shape);
+  held.shape = light::ShapeOf(light.shape);
   held.color = Imath::V3f(light.color.rgb.at(0), light.color.rgb.at(1),
                           light.color.rgb.at(2));
   return Replace(held.record, std::span<const LightRecord>(records), gpu.stream)

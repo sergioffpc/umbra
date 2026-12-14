@@ -80,7 +80,7 @@ acceleration structures built from them:
   changed, so that static geometry never pays for it;
 - one GAS per light with a shape (sphere, rect, disk, cylinder): a single
   custom primitive that bounds the shape in the light's own space, as
-  `BoundsOf` of `umbra/device/light_shapes.h` gives it to every device, built
+  `BoundsOf` of `umbra/light/light_shapes.h` gives it to every device, built
   whenever the light is committed;
 - one IAS, rebuilt at every commit, with a record per instance of each
   prototype and of each light with a shape, which points to its GAS: an
@@ -97,14 +97,15 @@ rebuilt, and the IAS, at trace.
 Motion keys span the shutter as times 0 to 1. Each call makes the device's
 GPU current on the calling thread, so that every device commits on a host
 thread of its own. Of each material, a device holds its base color
-(`umbra/device/base_color.h`), and of each texture its id alone, applied as
+(`umbra/material/base_color.h`), and of each texture its id alone, applied as
 every device applies the ids, so that a texture id that does not apply
 fails its commit as it fails a CPU device's.
 
 A device renders with the placeholder integrator's OptiX pipeline
 (`placeholder.cu`): a ray generation program that runs the single-source
-placeholder pixel and film of `umbra/device/film.h`, with the camera model,
-pixel filter and sampler, one thread per pixel of the data window, which
+placeholder pixel of `umbra/integrator/placeholder.h` and the film's
+accumulation of `umbra/film/accumulation.h`, with the camera model, pixel
+filter and sampler, one thread per pixel of the data window, which
 draws the batch's samples of its pixel and takes their mean into the film's
 running mean; a closest-hit program for triangles, which finds the base
 color of the triangle's material by the prototype's id and the triangle's

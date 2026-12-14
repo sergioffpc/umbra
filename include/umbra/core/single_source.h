@@ -14,7 +14,7 @@
 // functions on plain data: CameraModel, LightShape, FilmLayout, umbra::math's
 // types and Imath's, whose functions Imath itself marks IMATH_HOSTDEVICE.
 // clang compiles them into the CPU devices, and nvcc into the GPU devices'
-// kernels, where src/device/single_source_check.cu keeps them compiling.
+// kernels, where src/integrator/single_source_check.cu keeps them compiling.
 //
 // Single-source code holds to what a GPU kernel can run: no exceptions, no
 // virtual calls, no allocations

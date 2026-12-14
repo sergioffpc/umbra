@@ -14,6 +14,12 @@ umbra_add_module(
   render.cc
   trace.cc
   DEPENDS
+  camera
   core
   device
-  ext::embree)
+  ext::embree
+  film
+  integrator
+  light
+  material
+  sampling)

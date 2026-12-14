@@ -34,12 +34,12 @@
 #include "launch.h"
 #include "pipeline.h"
 #include "support.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/image.h"
-#include "umbra/device/sampler.h"
 #include "umbra/ext/cuda/conversions.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
+#include "umbra/sampling/sampler.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -61,8 +61,8 @@ Result<void> Reserve(DeviceBuffer& buffer, std::size_t bytes) {
 // Uploads a sampler's cache, initialized on the host, and waits for it, so
 // the host's copy can be freed.
 Result<DeviceBuffer> UploadSamplerCache(cudaStream_t stream) {
-  std::vector<std::byte> cache(device::kSamplerCacheSize);
-  device::InitializeSamplerCache(cache);
+  std::vector<std::byte> cache(sampling::kSamplerCacheSize);
+  sampling::InitializeSamplerCache(cache);
   return DeviceBuffer::Upload(cache, stream)
       .and_then([&](DeviceBuffer uploaded) -> Result<DeviceBuffer> {
         return ext::cuda::Synchronize(stream,

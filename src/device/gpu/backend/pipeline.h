@@ -47,7 +47,7 @@
 // Entering an instance or a motion transform maps the ray into its child's
 // space: o' = M⁻¹·o and d' = M⁻¹·d, with d' not renormalized, so a hit's t
 // is the same in object and world space. Since camera rays have a unit
-// direction in world space (include/umbra/device/camera_rays.h), t is the
+// direction in world space (include/umbra/camera/camera_rays.h), t is the
 // hit's distance in meters. A normal n found in object space reaches world
 // space as (M⁻¹)ᵀ·n (see include/umbra/math/transform.h). The graph is
 // at most three levels deep, IAS, motion transform, GAS, and the pipeline's

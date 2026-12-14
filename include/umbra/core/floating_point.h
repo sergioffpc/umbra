@@ -20,7 +20,7 @@
 // one factor f · cos θ / p per bounce, often well below one, with f the BSDF
 // in 1/sr (see src/delegate/material.h), θ the angle between the sampled
 // direction and the surface normal, and p that direction's PDF in 1/sr (see
-// include/umbra/device/sampler.h). The tails of exponentials sink toward
+// include/umbra/sampling/sampler.h). The tails of exponentials sink toward
 // zero too: a microfacet distribution far from its peak, or the
 // transmittance exp(−σt) of a path through a medium, with σ the extinction
 // coefficient in 1/m and t the distance in m. (umbra's integrator is a

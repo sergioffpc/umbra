@@ -309,7 +309,7 @@ struct IesProfile {
 // units in full (include/umbra/device/light.h). How UsdLux's
 // intensity, exposure and normalize make its emission is in
 // src/delegate/light.h; how a ray meets each shape is in
-// include/umbra/device/light_shapes.h.
+// include/umbra/light/light_shapes.h.
 struct Light {
   // A sphere around its origin; its radius in meters.
   struct Sphere {
@@ -388,7 +388,7 @@ struct Light {
 
 // A camera, in meters: the host copy behind device::Camera. The camera
 // model these members describe, pinhole or thin lens, is in
-// include/umbra/device/camera_rays.h.
+// include/umbra/camera/camera_rays.h.
 struct Camera {
   // The path of its prim ("/World/cam").
   std::string path;

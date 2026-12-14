@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the table a device holds its prims in by id, of how a change
-// set's ids apply to it, and of the camera model a frame finds through it
-// (see include/umbra/device/id_table.h). A device's copy matches the render
-// delegate's prims only if every id applies by the rules: removals, then
-// updates of ids held, each once, then additions of free ids, every id
-// below its kind's count, and values that stay at their addresses as the
-// table grows. The tests check each rule on its own, both the change it
+// Tests of the table a device holds its prims in by id, and of how a change
+// set's ids apply to it (see include/umbra/device/id_table.h). A device's copy
+// matches the render delegate's prims only if every id applies by the rules:
+// removals, then updates of ids held, each once, then additions of free ids,
+// every id below its kind's count, and values that stay at their addresses as
+// the table grows. The tests check each rule on its own, both the change it
 // makes and the fault it reports when broken, with the id it names.
 
 #include "umbra/device/id_table.h"
@@ -22,7 +21,6 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/device/camera_rays.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
 #include "umbra/device/image.h"
@@ -289,53 +287,6 @@ TEST(ApplyIdsTest, ReadsTheIdsOfUpdatedPrototypes) {
   };
 
   ExpectFault(ApplyIds(changes, 2, table), IdFault::kUpdatedNotHeld, 0);
-}
-
-// A camera held as itself.
-Camera Itself(const Camera& held) { return held; }
-
-// The frame parameters of camera `camera`, for a 4×4 image.
-FrameParameters FrameOf(CameraId camera) {
-  return {
-      .shutter = {},
-      .camera = camera,
-      .image =
-          {
-              .resolution = {4, 4},
-              .window = {.x_min = 0, .y_min = 0, .x_end = 4, .y_end = 4},
-              .pixel_aspect_ratio = 1.0F,
-              .aspect_ratio_conform_policy =
-                  AspectRatioConformPolicy::kExpandAperture,
-          },
-      .motion_blur = MotionBlur::kEnabled,
-      .depth_of_field = DepthOfField::kEnabled,
-      .samples_per_pixel = 1,
-      .vars = {},
-  };
-}
-
-TEST(FrameCameraModelTest, MakesTheModelOfTheFramesCamera) {
-  IdTable<Camera, CameraId> cameras;
-  cameras.Reserve(2);
-  Camera camera;
-  camera.id = CameraId{1};
-  camera.projection = Projection::kOrthographic;
-  camera.aperture = {2.0, 2.0};
-  ASSERT_TRUE(cameras.Add(camera.id, camera).has_value());
-
-  const std::optional<CameraModel> model =
-      FrameCameraModel(cameras, FrameOf(CameraId{1}), Itself);
-
-  EXPECT_EQ(model.value_or(CameraModel{}).projection,
-            Projection::kOrthographic);
-}
-
-TEST(FrameCameraModelTest, MakesNoneWithoutTheFramesCamera) {
-  IdTable<Camera, CameraId> cameras;
-  cameras.Reserve(2);
-
-  EXPECT_FALSE(
-      FrameCameraModel(cameras, FrameOf(CameraId{1}), Itself).has_value());
 }
 
 }  // namespace

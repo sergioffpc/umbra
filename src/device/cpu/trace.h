@@ -25,7 +25,7 @@
 // - The bottom level, in object space: one scene per prototype, of its
 //   triangles, and one per light with a shape (sphere, rect, disk or
 //   cylinder), of a single user primitive whose bounds and intersection
-//   are the analytic ones of include/umbra/device/light_shapes.h, so a
+//   are the analytic ones of include/umbra/light/light_shapes.h, so a
 //   light is its exact surface, not a tessellation of it.
 // - The top level, in world space: one scene whose geometries are
 //   instances, each a bottom-level scene placed by an object-to-world
@@ -105,7 +105,7 @@ namespace umbra::device::cpu::internal {
 // of `held` since its last commit, linear RGB in ACEScg: its material's,
 // resolved at the commit; the fallback material's for a prototype with no
 // material or an unknown one; a light's own color, and black for an
-// unknown light (see include/umbra/device/base_color.h). Never allocates or
+// unknown light (see include/umbra/material/base_color.h). Never allocates or
 // locks.
 [[nodiscard]] Imath::V3f BaseColorOf(const Held& held, const Hit& hit)
     [[clang::nonblocking]];

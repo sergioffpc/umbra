@@ -81,7 +81,7 @@ struct IesProfile {
 // (docs/adr/0010-lights-are-physical.md). A portal keeps the default emission.
 struct Light {
   // A sphere, around its origin, that emits outwards from its whole
-  // surface (see include/umbra/device/light_shapes.h for how rays meet the
+  // surface (see include/umbra/light/light_shapes.h for how rays meet the
   // shapes).
   struct Sphere {
     // In meters.

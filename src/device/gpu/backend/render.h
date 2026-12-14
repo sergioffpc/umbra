@@ -9,7 +9,7 @@
 // its host thread takes, a batch per launch over the whole data window, and
 // copies the film into host memory when the host asks
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). See
-// include/umbra/device/film.h for the film and its planes,
+// include/umbra/device/film_layout.h for the film and its planes,
 // include/umbra/device/pass_counter.h for sample passes, and pipeline.h for the
 // launch.
 
@@ -25,9 +25,9 @@
 #include "launch.h"
 #include "pipeline.h"
 #include "support.h"
+#include "umbra/camera/camera_rays.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/camera_rays.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/ext/cuda/owners.h"
 
@@ -39,12 +39,12 @@ namespace umbra::device::gpu::backend {
 // what the device holds, as the launch reads it.
 struct Scene {
   // The camera model of the product's camera at the frame
-  // (include/umbra/device/camera_rays.h).
-  device::CameraModel camera;
+  // (include/umbra/camera/camera_rays.h).
+  camera::CameraModel camera;
   // The IAS; 0 when it is empty.
   OptixTraversableHandle top = 0;
   // The shape of each light, by light id, in the GPU's memory: a
-  // device::LightShape each.
+  // light::LightShape each.
   CUdeviceptr light_shapes = 0;
   // The colors of the lights, the materials of the prototypes and the base
   // colors of the materials, as LaunchParams holds them.
@@ -90,7 +90,7 @@ class Renderer {
   // The pipeline, made at the first render; none before.
   std::optional<Pipeline> pipeline_;
   // The sampler's cache, uploaded at the first render
-  // (include/umbra/device/sampler.h); empty before.
+  // (include/umbra/sampling/sampler.h); empty before.
   ext::cuda::DeviceBuffer sampler_cache_;
   // The film of the product prepared, whose layout launch_ holds.
   ext::cuda::DeviceBuffer film_;

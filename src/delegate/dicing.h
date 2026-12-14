@@ -30,7 +30,7 @@
 // cut finely but finitely. An orthographic camera projects without
 // perspective: p = (R / A) · ℓ, R / A its pixels per meter. Pinhole
 // projection, the aperture and how it conforms to the image: see
-// include/umbra/device/camera_rays.h and include/umbra/device/image.h.
+// include/umbra/camera/camera_rays.h and include/umbra/device/image.h.
 //
 // The estimate ignores foreshortening: an edge seen edge-on projects
 // shorter than ℓ / d, but umbra cuts it as if it faced the camera. A

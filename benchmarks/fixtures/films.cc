@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/image.h"
 
 namespace umbra::fixtures {

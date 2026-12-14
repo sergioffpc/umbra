@@ -50,7 +50,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/pass_ranges.h"

@@ -3,7 +3,7 @@
 //
 // The sync and the placement of a Camera prim. The physical camera it
 // describes is summarized in src/delegate/camera_prim.h and explained in
-// include/umbra/device/camera_rays.h.
+// include/umbra/camera/camera_rays.h.
 //
 // How a camera syncs and is placed:
 //   1. Sync lets HdCamera read its attributes (focal length and apertures

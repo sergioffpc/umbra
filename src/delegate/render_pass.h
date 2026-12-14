@@ -18,10 +18,10 @@
 // partial film merges the films the devices handed over, each pixel the
 // mean of the devices' means weighted by their counts of it, into the render
 // buffers, from which it goes to the coordinator (see
-// include/umbra/device/product_passes.h and include/umbra/device/film.h).
-// The coordinator folds the partial films, denoises and writes them; the
-// buffers of the denoise's inputs the product has no var of are there for
-// it.
+// include/umbra/device/product_passes.h and
+// include/umbra/device/film_layout.h). The coordinator folds the partial films,
+// denoises and writes them; the buffers of the denoise's inputs the product has
+// no var of are there for it.
 
 #pragma once
 

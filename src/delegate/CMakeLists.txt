@@ -73,6 +73,7 @@ umbra_add_module(
   views.cc
   ${umbra_pxr_ies_sources}
   DEPENDS
+  camera
   core
   device
   ext::ocio

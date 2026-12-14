@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of how a device takes a pixel's samples into its film (see
+// include/umbra/film/accumulation.h). A pixel's value is right when each
+// plane takes the channels its var holds, 0 beyond them, and when a later
+// batch is taken in by the running mean weighted by the pixel's own count,
+// not by the passes of the whole film.
+
+#include "umbra/film/accumulation.h"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "umbra/device/film_layout.h"
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/image.h"
+
+namespace umbra::film {
+namespace {
+
+// A var of `source` and `channels`, with no render buffer.
+device::FilmVar VarOf(device::VarSource source, std::uint32_t channels) {
+  return {.source = source, .pixels = {}, .channels = channels};
+}
+
+// The frame of a product over `window`, with `vars`.
+device::FrameParameters FrameOf(const device::PixelWindow& window,
+                                std::span<const device::FilmVar> vars) {
+  device::FrameParameters frame;
+  frame.image.window = window;
+  frame.vars = vars;
+  return frame;
+}
+
+// The film's layout for `frame`, which fails the test when there is none.
+device::FilmLayout Planned(const device::FrameParameters& frame) {
+  const std::optional<device::FilmLayout> layout = device::PlanFilm(frame);
+  if (!layout.has_value()) {
+    ADD_FAILURE() << "no layout for " << frame.vars.size() << " vars";
+    return {};
+  }
+  return *layout;
+}
+
+TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
+  const std::array vars = {
+      // Color into three channels: alpha is dropped.
+      VarOf(device::VarSource::kColor, 3),
+      // Depth into two: the second is 0.
+      VarOf(device::VarSource::kDepth, 2),
+      VarOf(device::VarSource::kNormal, 3),
+      VarOf(device::VarSource::kAlbedo, 3),
+  };
+  const device::FilmLayout layout =
+      Planned(FrameOf({.x_end = 2, .y_end = 1}, vars));
+  std::vector<float> film(layout.floats, -1.0F);
+  const PixelValue value{
+      .color = {0.1F, 0.2F, 0.3F, 1.0F},
+      .albedo = {0.4F, 0.5F, 0.6F},
+      .depth = 5.0F,
+      .normal = {0.0F, 1.0F, 0.0F},
+  };
+  // The first batch: the film takes the value as it is, and the pixel
+  // counts its samples.
+  AccumulatePixel(value, {.before = 0, .batch = 2}, 1, layout, film);
+  const std::vector<float> expected = {
+      -1.0F, 2.0F,                            // counts
+      -1.0F, -1.0F, -1.0F, 0.1F, 0.2F, 0.3F,  // color
+      -1.0F, -1.0F, 5.0F,  0.0F,              // depth
+      -1.0F, -1.0F, -1.0F, 0.0F, 1.0F, 0.0F,  // normal
+      -1.0F, -1.0F, -1.0F, 0.4F, 0.5F, 0.6F,  // albedo
+  };
+  EXPECT_EQ(film, expected);
+}
+
+// A second batch as large as the first halves the way to its value.
+TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
+  const std::array vars = {VarOf(device::VarSource::kDepth, 1)};
+  const device::FilmLayout layout =
+      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+  std::vector<float> film(layout.floats, 0.0F);
+  AccumulatePixel({.color = {}, .albedo = {}, .depth = 2.0F, .normal = {}},
+                  {.before = 0, .batch = 4}, 0, layout, film);
+  AccumulatePixel({.color = {}, .albedo = {}, .depth = 4.0F, .normal = {}},
+                  {.before = 4, .batch = 4}, 0, layout, film);
+  EXPECT_EQ(film, (std::vector<float>{8.0F, 3.0F}));
+}
+
+// Each pixel weighs what it holds by its own count, not by the film's
+// passes: a pixel of 1 sample of 4 takes a batch of 3 samples of 0 to 1.
+TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
+  const std::array vars = {VarOf(device::VarSource::kDepth, 1)};
+  const device::FilmLayout layout =
+      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+  std::vector<float> film = {1.0F, 4.0F};
+  AccumulatePixel({.color = {}, .albedo = {}, .depth = 0.0F, .normal = {}},
+                  {.before = 9, .batch = 3}, 0, layout, film);
+  EXPECT_EQ(film, (std::vector<float>{4.0F, 1.0F}));
+}
+
+}  // namespace
+}  // namespace umbra::film

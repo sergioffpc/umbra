@@ -31,7 +31,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/id_table.h"
@@ -70,7 +70,7 @@ class ModuleDevice {
   // shape it uploads, rebuilds the IAS at every commit, and waits for all of
   // it, failed or not, so that `changes`, a view of the render delegate's
   // host copies, may end when it returns. Of each material it holds the base
-  // color (include/umbra/device/base_color.h), and of each texture its id
+  // color (include/umbra/material/base_color.h), and of each texture its id
   // alone. Fails at the first id that does not apply, with the message a CPU
   // device gives it (include/umbra/device/held_prims.h), or the first
   // upload or build that fails. Counts the commit's figures as it goes

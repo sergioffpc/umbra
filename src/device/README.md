@@ -11,6 +11,19 @@ on it and never the reverse: the CPU device is `umbra::device::cpu`
 (`src/device/cpu/`), and the GPU device `umbra::device::gpu`
 (`src/device/gpu/`).
 
+It holds what every device runs on, not what it renders: the rendering
+algorithms both kinds of device run, single-source, are modules of their
+own, which lie between it and the devices' backends and depend on it, never
+the reverse
+(`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`):
+`sampling`, the sampler; `camera`, the camera rays; `film`, the pixel filter
+and the accumulation of a pixel's samples; `light`, the shapes of the
+lights; `material`, the base color of a material network; and
+`integrator`, the placeholder integrator, which draws on all of them. What
+`device` keeps of the film is its layout and its running mean, which the
+host's merge, the render node and the coordinator read too
+(`film_layout.h`).
+
 Its points, vectors, directions, normals and transforms are `umbra::math`'s,
 typed by their coordinate space
 (`docs/adr/0063-points-vectors-and-transforms-carry-their-space.md`); its
@@ -127,8 +140,6 @@ Public headers (`include/umbra/device/`):
   holds each id updated, once, and holds each id added, which must be
   free, with a value made anew for the device to fill, every id below
   the count of its kind. It returns an `IdFault` with the id.
-  `FrameCameraModel` makes a render product's camera model from the
-  cameras a device holds.
 - `held_prims.h`: how the CPU and GPU devices word what goes wrong with
   the prims they hold, and find and tabulate them by id: `MessageOf`
   words an `IdFault` as the prim's kind, its id and the rule it breaks
@@ -149,43 +160,16 @@ Public headers (`include/umbra/device/`):
   window, the pixels whose centers lie in its dataWindowNDC, the quantity
   each of its render vars holds (color, depth, normal and albedo), and how a
   camera's aperture conforms to it.
-- `camera_rays.h`: the camera model a device makes once per product, its
-  camera-to-world transforms typed from camera to world space, and
-  `GenerateRay`, single-source, the ray through a pixel at its samples, a
-  point and a vector in world space: the pixel filter's offset, the point of
-  a thin lens and the time within the shutter. `CameraToNdc` gives OpenEXR's
-  worldToNDC.
-- `pixel_filter.h`: the pixel filter, single-source: Blackman-Harris, 1.5
-  pixels wide, sampled by filter importance sampling, so every sample
-  weighs the same.
-- `sampler.h`: the sampler every device draws its samples from, OpenQMC's
-  `PmjBnSampler`, behind one alias. Each device initializes its cache
-  once, in its own memory.
-- `light_shapes.h`: the shapes of the lights that rays meet (sphere, rect,
-  disk and cylinder), in the light's own space: their bounds, and where a
-  ray first meets them, its point, vector and normal typed by that space.
-  CPU and GPU devices intersect them with the same code.
-- `film.h`: the film every device renders a product into, single-source.
-  `PlanFilm` lays out its count plane, each pixel's samples, then one
-  float32 plane per render var, at most `kMaxFilmPlanes`, each as its var's
-  render buffer, into a `FilmLayout` of fixed capacity, which a GPU reads as
-  plain data. `PixelIndex` finds a pixel in a plane and its render buffer.
-  Each var's plane holds the running mean of the device's samples:
-  `UpdateMean` takes the mean of a batch of passes into it, weighted by the
-  batch's samples, and `AccumulatePixel` does so for a pixel in each plane.
-  `PlaceholderPixel`, a template over the device's trace of a camera ray, is
-  the placeholder integrator's pixel over a `PassBatch`: the mean over the
-  batch's samples, pass s drawing sample s, of the base color of the first
-  hit, black where a ray meets nothing, as the color, with alpha 1, and as
-  the albedo, the depth of the first hit, +∞ where a ray meets nothing, and
-  its geometric normal.
-- `base_color.h`: `BaseColorOf`, the base color of a material network, its
-  surface's color input times its weight, which the devices resolve for
-  each material at each commit and the placeholder integrator gives each
-  hit; the fallback material's 18% gray when it has no single value.
-- `single_source_check.cu`, in `src/device/`, calls the single-source
-  functions from a kernel, for nvcc to compile them whenever the GPU module
-  builds; nothing runs it. What marks them is core's `single_source.h`.
+- `film_layout.h`: the film every device renders a product into, and that
+  the host merges: `PlanFilm` lays out its count plane, each pixel's
+  samples, then one float32 plane per render var, at most `kMaxFilmPlanes`,
+  each as its var's render buffer, into a `FilmLayout` of fixed capacity,
+  which a GPU reads as plain data. `PixelIndex` finds a pixel in a plane and
+  its render buffer. Each var's plane holds the running mean of the device's
+  samples, which `UpdateMean` updates by a batch of passes, weighted by the
+  batch's samples; `PassBatch` is such a batch, and `PassCounts` its counts.
+  Single-source; how a device takes its samples in is
+  `include/umbra/film/accumulation.h`'s.
 - `change_set_check.h`: `ChangeSetCheck`, which the render delegate's
   committer runs on each change set, before any device commits it, when the
   device component logs at debug level. It checks the change set against
