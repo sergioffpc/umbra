@@ -8,7 +8,6 @@
 
 #include "chi_square.h"
 
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -16,10 +15,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <sstream>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "seeded_uniforms.h"
+#include "umbra/math/plane.h"
+#include "umbra/math/spaces.h"
 
 namespace umbra::integrator::testing {
 namespace {
@@ -89,19 +92,22 @@ struct Cell {
 // outside the rectangle, or is not a number. A point on the rectangle's
 // greatest edge belongs to the last cell.
 std::ptrdiff_t CellOf(const SampledRectangle& rectangle,
-                      const Imath::V2d& point) {
-  const Imath::V2d size = rectangle.max - rectangle.min;
-  const Imath::V2d across = (point - rectangle.min) / size;
+                      const ChartPoint& point) {
+  // Where the point lies across the rectangle, from 0 to 1 along each axis.
+  const double across_x =
+      (point.x() - rectangle.min.x()) / (rectangle.max.x() - rectangle.min.x());
+  const double across_y =
+      (point.y() - rectangle.min.y()) / (rectangle.max.y() - rectangle.min.y());
   // Written so that a NaN, which every comparison fails, lands outside.
-  if (!(across.x >= 0.0 && across.x <= 1.0 && across.y >= 0.0 &&
-        across.y <= 1.0)) {
+  if (!(across_x >= 0.0 && across_x <= 1.0 && across_y >= 0.0 &&
+        across_y <= 1.0)) {
     return -1;
   }
   const auto column = std::min<std::int32_t>(
-      static_cast<std::int32_t>(across.x * rectangle.columns),
+      static_cast<std::int32_t>(across_x * rectangle.columns),
       rectangle.columns - 1);
   const auto row = std::min<std::int32_t>(
-      static_cast<std::int32_t>(across.y * rectangle.rows), rectangle.rows - 1);
+      static_cast<std::int32_t>(across_y * rectangle.rows), rectangle.rows - 1);
   return (static_cast<std::ptrdiff_t>(row) * rectangle.columns) + column;
 }
 
@@ -110,19 +116,23 @@ std::ptrdiff_t CellOf(const SampledRectangle& rectangle,
 std::vector<Cell> ExpectedCells(const DensityPerArea& density,
                                 const SampledRectangle& rectangle,
                                 std::size_t samples) {
-  const Imath::V2d size((rectangle.max.x - rectangle.min.x) / rectangle.columns,
-                        (rectangle.max.y - rectangle.min.y) / rectangle.rows);
+  // The size of a cell along x and along y.
+  const double width =
+      (rectangle.max.x() - rectangle.min.x()) / rectangle.columns;
+  const double height =
+      (rectangle.max.y() - rectangle.min.y()) / rectangle.rows;
   std::vector<Cell> cells;
   cells.reserve(static_cast<std::size_t>(rectangle.columns) *
                 static_cast<std::size_t>(rectangle.rows));
   for (std::int32_t row = 0; row < rectangle.rows; ++row) {
     for (std::int32_t column = 0; column < rectangle.columns; ++column) {
-      const Imath::V2d low =
-          rectangle.min + Imath::V2d(column * size.x, row * size.y);
+      const ChartPoint low(rectangle.min.x() + (column * width),
+                           rectangle.min.y() + (row * height));
+      const ChartPoint high(low.x() + width, low.y() + height);
       cells.push_back({
           .observed = 0.0,
-          .expected = static_cast<double>(samples) *
-                      Integrate(density, low, low + size),
+          .expected =
+              static_cast<double>(samples) * Integrate(density, low, high),
       });
     }
   }
@@ -157,6 +167,14 @@ std::vector<Cell> Pooled(std::vector<Cell> cells) {
   return kept;
 }
 
+// `point` as "(x, y)", for a failure's message.
+template <typename Space, typename T>
+std::string Text(const math::Point2<Space, T>& point) {
+  std::ostringstream text;
+  text << '(' << point.x() << ", " << point.y() << ')';
+  return text.str();
+}
+
 }  // namespace
 
 double SidakSignificance(int tests) {
@@ -173,17 +191,19 @@ double ChiSquareTail(double statistic, double degrees) {
                          : UpperGammaFraction(shape, x);
 }
 
-double Integrate(const DensityPerArea& density, const Imath::V2d& min,
-                 const Imath::V2d& max) {
-  const Imath::V2d step = (max - min) / kMidpoints;
+double Integrate(const DensityPerArea& density, const ChartPoint& min,
+                 const ChartPoint& max) {
+  // The step between midpoints along x and along y.
+  const double step_x = (max.x() - min.x()) / kMidpoints;
+  const double step_y = (max.y() - min.y()) / kMidpoints;
   double sum = 0.0;
   for (int row = 0; row < kMidpoints; ++row) {
     for (int column = 0; column < kMidpoints; ++column) {
-      sum += density(min +
-                     Imath::V2d((column + 0.5) * step.x, (row + 0.5) * step.y));
+      sum += density({min.x() + ((column + 0.5) * step_x),
+                      min.y() + ((row + 0.5) * step_y)});
     }
   }
-  return sum * step.x * step.y;
+  return sum * step_x * step_y;
 }
 
 ::testing::AssertionResult IntegratesToOne(const DensityPerArea& density,
@@ -213,19 +233,19 @@ double Integrate(const DensityPerArea& density, const Imath::V2d& min,
   std::vector<Cell> cells = ExpectedCells(density, rectangle, samples);
   SeededUniforms uniforms;
   for (std::size_t sample = 0; sample < samples; ++sample) {
-    const Imath::V2f drawn_from = uniforms.NextPair();
-    const Imath::V2d point = sampler(drawn_from);
+    const math::Point2f<math::UnitSquare> drawn_from = uniforms.NextPair();
+    const ChartPoint point = sampler(drawn_from);
     const std::ptrdiff_t index = CellOf(rectangle, point);
     if (index < 0) {
       return ::testing::AssertionFailure()
-             << "sample " << sample << ", drawn from " << drawn_from
-             << ", lies at " << point << ", outside the rectangle";
+             << "sample " << sample << ", drawn from " << Text(drawn_from)
+             << ", lies at " << Text(point) << ", outside the rectangle";
     }
     Cell& cell = cells.at(static_cast<std::size_t>(index));
     if (cell.expected <= 0.0) {
       return ::testing::AssertionFailure()
-             << "sample " << sample << ", drawn from " << drawn_from
-             << ", lies at " << point << ", where the density is 0";
+             << "sample " << sample << ", drawn from " << Text(drawn_from)
+             << ", lies at " << Text(point) << ", where the density is 0";
     }
     cell.observed += 1.0;
   }

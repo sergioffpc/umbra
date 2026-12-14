@@ -466,18 +466,21 @@ CameraModel UnitLens() {
 // polar map r = u would, or left a gap, fails.
 TEST(GenerateRayTest, SamplesTheLensUniformly) {
   const CameraModel lens = UnitLens();
-  const auto sampler = [&lens](const Imath::V2f& uniforms) {
+  const auto sampler = [&lens](
+                           const math::Point2f<math::UnitSquare>& uniforms) {
     const CameraRay ray = GenerateRay(lens, 0, 0, {.lens = uniforms});
-    return Imath::V2d(static_cast<double>(ray.origin.x()),
-                      static_cast<double>(ray.origin.y()));
+    return integrator::testing::ChartPoint(static_cast<double>(ray.origin.x()),
+                                           static_cast<double>(ray.origin.y()));
   };
-  const auto density = [](const Imath::V2d& point) {
-    return point.length2() <= 1.0 ? std::numbers::inv_pi : 0.0;
+  const auto density = [](const integrator::testing::ChartPoint& point) {
+    return (point.x() * point.x()) + (point.y() * point.y()) <= 1.0
+               ? std::numbers::inv_pi
+               : 0.0;
   };
   EXPECT_TRUE(integrator::testing::FollowsDensity(sampler, density,
                                                   {
-                                                      .min = Imath::V2d(-1.0),
-                                                      .max = Imath::V2d(1.0),
+                                                      .min = {-1.0, -1.0},
+                                                      .max = {1.0, 1.0},
                                                       .columns = 32,
                                                       .rows = 32,
                                                   },

@@ -125,17 +125,19 @@ TEST(SamplePixelFilterTest, SamplesEachAxisApart) {
 // filter, which makes the weight of each 1.
 TEST(SamplePixelFilterTest, PassesTheChiSquareTest) {
   constexpr double kHalfWidth = 0.5 * static_cast<double>(kPixelFilterWidth);
-  const auto sampler = [](const Imath::V2f& uniforms) {
-    return Imath::V2d(SamplePixelFilter(uniforms.x, uniforms.y));
+  const auto sampler = [](const math::Point2f<math::UnitSquare>& uniforms) {
+    const math::Vector2f<math::Raster> offset = SamplePixelFilter(uniforms);
+    return integrator::testing::ChartPoint(static_cast<double>(offset.x()),
+                                           static_cast<double>(offset.y()));
   };
-  const auto density = [](const Imath::V2d& offset) {
-    return Density(offset.x) * Density(offset.y);
+  const auto density = [](const integrator::testing::ChartPoint& offset) {
+    return Density(offset.x()) * Density(offset.y());
   };
   EXPECT_TRUE(
       integrator::testing::FollowsDensity(sampler, density,
                                           {
-                                              .min = Imath::V2d(-kHalfWidth),
-                                              .max = Imath::V2d(kHalfWidth),
+                                              .min = {-kHalfWidth, -kHalfWidth},
+                                              .max = {kHalfWidth, kHalfWidth},
                                               .columns = 30,
                                               .rows = 30,
                                           },

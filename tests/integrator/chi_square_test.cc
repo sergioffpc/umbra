@@ -12,30 +12,41 @@
 
 #include "chi_square.h"
 
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <numbers>
 
+#include "umbra/math/plane.h"
+#include "umbra/math/spaces.h"
+
 namespace umbra::integrator::testing {
 namespace {
 
+// Two uniforms, as a sampling routine takes them.
+using UnitPoint = math::Point2f<math::UnitSquare>;
+
 // The unit square, cut into 20 × 20 cells.
 constexpr SampledRectangle kUnitSquare{
-    .min = Imath::V2d(0.0),
-    .max = Imath::V2d(1.0),
+    .min = {0.0, 0.0},
+    .max = {1.0, 1.0},
     .columns = 20,
     .rows = 20,
 };
 
 // The uniform density over the unit square: 1 per unit area.
-double Uniform(const Imath::V2d& /*point*/) { return 1.0; }
+double Uniform(const ChartPoint& /*point*/) { return 1.0; }
 
 // x = √u, the inversion of the density 2x along x; y stays uniform.
-Imath::V2d RampInversion(const Imath::V2f& uniforms) {
-  return {std::sqrt(static_cast<double>(uniforms.x)),
-          static_cast<double>(uniforms.y)};
+ChartPoint RampInversion(const UnitPoint& uniforms) {
+  return {std::sqrt(static_cast<double>(uniforms.x())),
+          static_cast<double>(uniforms.y())};
+}
+
+// The routine that returns its uniforms, which draws from the uniform
+// density of the unit square.
+ChartPoint Identity(const UnitPoint& uniforms) {
+  return {static_cast<double>(uniforms.x()), static_cast<double>(uniforms.y())};
 }
 
 // For two degrees of freedom, the tail is e^(−x/2).
@@ -83,12 +94,14 @@ TEST(SidakSignificanceTest, SharesTheLevelAmongTheTests) {
 // unit disk, 1/π inside it and 0 outside, over a grid of 32 × 32 cells of
 // the square around it, as the chi-square test of a lens integrates it.
 TEST(IntegratesToOneTest, HoldsForTheUniformDisk) {
-  const auto disk = [](const Imath::V2d& point) {
-    return point.length2() <= 1.0 ? std::numbers::inv_pi : 0.0;
+  const auto disk = [](const ChartPoint& point) {
+    return (point.x() * point.x()) + (point.y() * point.y()) <= 1.0
+               ? std::numbers::inv_pi
+               : 0.0;
   };
   EXPECT_TRUE(IntegratesToOne(disk, {
-                                        .min = Imath::V2d(-1.0),
-                                        .max = Imath::V2d(1.0),
+                                        .min = {-1.0, -1.0},
+                                        .max = {1.0, 1.0},
                                         .columns = 32,
                                         .rows = 32,
                                     }));
@@ -101,22 +114,20 @@ TEST(IntegratesToOneTest, HoldsForADensity) {
 // Twice the uniform density is no density: half of it would be missing
 // from the samples, which an estimator would then count twice.
 TEST(IntegratesToOneTest, FailsForTwiceADensity) {
-  EXPECT_FALSE(IntegratesToOne([](const Imath::V2d& /*point*/) { return 2.0; },
+  EXPECT_FALSE(IntegratesToOne([](const ChartPoint& /*point*/) { return 2.0; },
                                kUnitSquare));
 }
 
 // A routine that returns its uniforms draws from the uniform density.
 TEST(FollowsDensityTest, PassesTheUniformRoutine) {
-  EXPECT_TRUE(FollowsDensity(
-      [](const Imath::V2f& uniforms) { return Imath::V2d(uniforms); }, Uniform,
-      kUnitSquare, 100000));
+  EXPECT_TRUE(FollowsDensity(Identity, Uniform, kUnitSquare, 100000));
 }
 
 // x = √u draws from the density 2x, and passes against it: the test
 // follows a density that is not uniform, and pools the sparse cells near
 // x = 0.
 TEST(FollowsDensityTest, PassesARampDrawnByInversion) {
-  const auto ramp = [](const Imath::V2d& point) { return 2.0 * point.x; };
+  const auto ramp = [](const ChartPoint& point) { return 2.0 * point.x(); };
   EXPECT_TRUE(FollowsDensity(RampInversion, ramp, kUnitSquare, 100000));
 }
 
@@ -129,17 +140,18 @@ TEST(FollowsDensityTest, FailsARoutineOfAnotherDensity) {
 // A slight error fails too, given samples enough to resolve it: x = u^1.05
 // against the uniform density, at a million samples.
 TEST(FollowsDensityTest, FailsASlightlyWrongRoutine) {
-  const auto skewed = [](const Imath::V2f& uniforms) {
-    return Imath::V2d(std::pow(static_cast<double>(uniforms.x), 1.05),
-                      static_cast<double>(uniforms.y));
+  const auto skewed = [](const UnitPoint& uniforms) {
+    return ChartPoint(std::pow(static_cast<double>(uniforms.x()), 1.05),
+                      static_cast<double>(uniforms.y()));
   };
   EXPECT_FALSE(FollowsDensity(skewed, Uniform, kUnitSquare, 1000000));
 }
 
 // A sample outside the rectangle, where the density has no support, fails.
 TEST(FollowsDensityTest, FailsASampleOutsideTheRectangle) {
-  const auto shifted = [](const Imath::V2f& uniforms) {
-    return Imath::V2d(uniforms) + Imath::V2d(0.01, 0.0);
+  const auto shifted = [](const UnitPoint& uniforms) {
+    return ChartPoint(static_cast<double>(uniforms.x()) + 0.01,
+                      static_cast<double>(uniforms.y()));
   };
   EXPECT_FALSE(FollowsDensity(shifted, Uniform, kUnitSquare, 100000));
 }
@@ -147,12 +159,10 @@ TEST(FollowsDensityTest, FailsASampleOutsideTheRectangle) {
 // A sample where the density is 0 fails, however few: the left half of the
 // square has none of a density that lives on the right half.
 TEST(FollowsDensityTest, FailsASampleWhereTheDensityIsZero) {
-  const auto right_half = [](const Imath::V2d& point) {
-    return point.x >= 0.5 ? 2.0 : 0.0;
+  const auto right_half = [](const ChartPoint& point) {
+    return point.x() >= 0.5 ? 2.0 : 0.0;
   };
-  EXPECT_FALSE(FollowsDensity(
-      [](const Imath::V2f& uniforms) { return Imath::V2d(uniforms); },
-      right_half, kUnitSquare, 1000));
+  EXPECT_FALSE(FollowsDensity(Identity, right_half, kUnitSquare, 1000));
 }
 
 }  // namespace
