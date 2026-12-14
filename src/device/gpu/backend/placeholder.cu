@@ -112,7 +112,9 @@ __device__ T Load(CUdeviceptr address, std::uint32_t index) {
 // the primitive index, the triangle's. A prototype or a material out of the
 // tables, or a prototype without materials, shows the fallback material's.
 __device__ device::Color TriangleBaseColor() {
-  const device::Color fallback = material::kFallbackColor;
+  const device::Color fallback{.rgb = {material::kFallbackBaseColor,
+                                       material::kFallbackBaseColor,
+                                       material::kFallbackBaseColor}};
   const unsigned int prototype = optixGetInstanceId();
   if (prototype >= params.prototype_count) {
     return fallback;
