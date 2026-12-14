@@ -28,7 +28,6 @@
 
 #include "umbra/coordinator/coordinator.h"
 
-#include <Imath/ImathMatrix.h>
 #include <gtest/gtest.h>
 #include <unistd.h>
 
@@ -80,6 +79,7 @@
 #include "umbra/device/product_passes.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/ext/usd/scene.h"
+#include "umbra/math/projection.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/remote/liveness.h"
@@ -461,9 +461,9 @@ std::vector<float> MatrixOf(const ext::oiio::ExrReadPart& part,
   return {};
 }
 
-// The floats of `matrix`, row after row, as a file records it.
-std::vector<float> FloatsOf(const Imath::M44d& matrix) {
-  const auto numbers = math::imath::RowMajor<float>(matrix);
+// The floats of `projection`'s matrix, row after row, as a file records it.
+std::vector<float> FloatsOf(const math::Projectiond<math::World>& projection) {
+  const auto numbers = math::RowMajor<float>(projection);
   return {numbers.begin(), numbers.end()};
 }
 

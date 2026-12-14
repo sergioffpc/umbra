@@ -25,6 +25,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/version.h"
 #include "umbra/ext/oiio/oiio.h"
+#include "umbra/math/projection.h"
 #include "umbra/math/transform.h"
 #include "umbra/render/channels.h"
 #include "umbra/render/frame_rate.h"
@@ -72,7 +73,7 @@ std::expected<ext::oiio::ExrWritten, core::Error> WriteProduct(
       .data_size = {product.window.width(), product.window.height()},
       .layers = layers,
       .world_to_camera = math::RowMajor<float>(product.world_to_camera),
-      .world_to_ndc = math::imath::RowMajor<float>(product.world_to_ndc),
+      .world_to_ndc = math::RowMajor<float>(product.world_to_ndc),
       .pixel_aspect_ratio = product.file_pixel_aspect_ratio,
       .software = software,
       .frame = frame,

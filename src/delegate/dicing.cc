@@ -18,9 +18,6 @@
 
 #include "dicing.h"
 
-#include <Imath/ImathBox.h>
-#include <Imath/ImathBoxAlgo.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -33,6 +30,7 @@
 #include "host_copy.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/box.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
@@ -42,10 +40,10 @@ namespace {
 
 // The axis-aligned bounds of `points`, in object space, in meters; empty
 // for no points.
-Imath::Box3d BoundsOf(std::span<const device::Float3> points) {
-  Imath::Box3d box;
+math::Boxd<math::Object> BoundsOf(std::span<const device::Float3> points) {
+  math::Boxd<math::Object> box;
   for (const device::Float3& point : points) {
-    box.extendBy(math::Pointd<math::Object>(point.value).ToImath());
+    box.ExtendBy(math::Pointd<math::Object>(point.value));
   }
   return box;
 }
@@ -53,10 +51,9 @@ Imath::Box3d BoundsOf(std::span<const device::Float3> points) {
 // The squared distance from `point` to `box`, in world space, in square
 // meters: 0 inside it. Squared, to compare without a square root.
 double SquaredDistance(const math::Pointd<math::World>& point,
-                       const Imath::Box3d& box) {
+                       const math::Boxd<math::World>& box) {
   const math::Vectord<math::World> offset =
-      point - math::Pointd<math::World>::FromImath(
-                  Imath::closestPointInBox(point.ToImath(), box));
+      point - math::ClosestPoint(box, point);
   return Dot(offset, offset);
 }
 
@@ -67,11 +64,10 @@ double SquaredDistance(const math::Pointd<math::World>& point,
 // transformed points' bounds: the distance errs short, toward finer
 // dicing.
 Viewpoint ClosestEye(
-    const Imath::Box3d& bounds,
+    const math::Boxd<math::Object>& bounds,
     const math::Transformd<math::Object, math::World>& object_to_world,
     std::span<const math::Pointd<math::World>> eyes, double& least) {
-  const Imath::Box3d world =
-      Imath::affineTransform(bounds, object_to_world.ToImath());
+  const math::Boxd<math::World> world = object_to_world(bounds);
   const auto eye = std::ranges::min_element(
       eyes, {}, [&world](const math::Pointd<math::World>& position) {
         return SquaredDistance(position, world);
@@ -122,7 +118,7 @@ Viewpoint ClosestViewpoint(
   closest.eye = eyes.front();
   // One box in object space serves every instance: only its transform
   // differs between them.
-  const Imath::Box3d bounds = BoundsOf(points);
+  const math::Boxd<math::Object> bounds = BoundsOf(points);
   double least = std::numeric_limits<double>::infinity();
   for (const math::Transformd<math::Object, math::World>& object_to_world :
        instances | std::views::join) {

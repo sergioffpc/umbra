@@ -21,9 +21,8 @@
 
 #include "umbra/remote/protocol.h"
 
-#include <Imath/ImathMatrix.h>
-
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -44,6 +43,7 @@
 #include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/math/projection.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/remote/render_node_figures.h"
@@ -114,35 +114,31 @@ ProductFrame GetProduct(WireReader& wire) {
 }
 
 // A 4 × 4 matrix: its sixteen doubles, row after row.
-void PutMatrix(WireWriter& out, const Imath::M44d& matrix) {
-  for (const auto& row : std::span(matrix.x)) {
-    for (const double value : std::span(row)) {
-      out.Put(value);
-    }
+void PutMatrix(WireWriter& out, const std::array<double, 16>& rows) {
+  for (const double value : rows) {
+    out.Put(value);
   }
 }
 
-Imath::M44d GetMatrix(WireReader& wire) {
-  Imath::M44d matrix;
-  for (auto& row : std::span(matrix.x)) {
-    for (double& value : std::span(row)) {
-      value = wire.Get<double>();
-    }
+std::array<double, 16> GetMatrix(WireReader& wire) {
+  std::array<double, 16> rows{};
+  for (double& value : rows) {
+    value = wire.Get<double>();
   }
-  return matrix;
+  return rows;
 }
 
 // A transform: the sixteen doubles of its matrix, as PutMatrix writes them.
 template <typename From, typename To>
 void PutTransform(WireWriter& out,
                   const math::Transformd<From, To>& transform) {
-  PutMatrix(out, transform.ToImath());
+  PutMatrix(out, transform.Rows());
 }
 
 // A transform from `From` to `To`, read as PutTransform writes it.
 template <typename From, typename To>
 math::Transformd<From, To> GetTransform(WireReader& wire) {
-  return math::Transformd<From, To>::FromImath(GetMatrix(wire));
+  return math::Transformd<From, To>::FromRows(GetMatrix(wire));
 }
 
 // `value`, read from `wire`, unless it failed or left bytes over: fails then
@@ -225,7 +221,7 @@ std::expected<void, Error> Send(cluster::Connection& connection,
   out.Put<std::uint64_t>(committed.views.size());
   for (const ProductView& view : committed.views) {
     PutTransform(out, view.world_to_camera);
-    PutMatrix(out, view.world_to_ndc);
+    PutMatrix(out, view.world_to_ndc.Rows());
     out.Put(view.file_pixel_aspect_ratio);
   }
   return SendWritten(connection, MessageKind::kCommitted, out);
@@ -437,7 +433,8 @@ std::expected<CommittedFrame, Error> ReadCommitted(
   for (std::uint64_t index = 0; index < views && !wire.HasFailed(); ++index) {
     ProductView& view = committed.views.emplace_back();
     view.world_to_camera = GetTransform<math::World, math::Camera>(wire);
-    view.world_to_ndc = GetMatrix(wire);
+    view.world_to_ndc =
+        math::Projectiond<math::World>::FromRows(GetMatrix(wire));
     view.file_pixel_aspect_ratio = wire.Get<float>();
   }
   return Whole(wire, std::move(committed), MessageKind::kCommitted);

@@ -12,7 +12,6 @@
 
 #include "motion_samples.h"
 
-#include <Imath/ImathFun.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -21,6 +20,7 @@
 #include <vector>
 
 #include "host_copy.h"
+#include "umbra/math/scalar.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -97,7 +97,9 @@ TEST(CountMotionSamplesTest, ResamplesDownMoreTimesWithinTheShutter) {
 }
 
 // The value `weight` of the way from `start` to `end`.
-constexpr auto kLerp = Imath::lerp<double, double>;
+constexpr auto kLerp = [](double start, double end, double weight) {
+  return math::Lerp(start, end, weight);
+};
 
 // Over the shutter [−0.25, 0.25], the ends fall a quarter of the way from
 // the frame's key to its neighbors, 0.75 by linear blend, and the middle

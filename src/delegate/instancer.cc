@@ -25,7 +25,6 @@
 
 #include "instancer.h"
 
-#include <Imath/ImathQuat.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/matrix4f.h>
 #include <pxr/base/gf/quatd.h>
@@ -68,6 +67,7 @@
 #include "umbra/core/number_format.h"
 #include "umbra/core/plural.h"
 #include "umbra/core/safety.h"
+#include "umbra/math/rotation.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/render/frame_statistics.h"
@@ -139,27 +139,29 @@ const pxr::TfToken& NameOf(Part part) {
 // rotation matrix of each instance's quaternion, made unit length first.
 //
 // A quaternion q = w + xi + yj + zk rotates a vector v as q v q⁻¹, which
-// does not depend on |q|: q and q/|q| are the same rotation. The matrix
-// Imath's toMatrix44 builds, with diagonal terms such as 1 − 2(y² + z²),
-// takes w² + x² + y² + z² = 1 to drop w² from them, so it is that rotation
-// only for |q| = 1. For q = s·u, with u a unit quaternion and s = |q|, its
-// upper 3 × 3 is (1 − s²)·I + s²·R(u), a blend of the identity and the
-// rotation R(u) that scales and shears as well as rotates. USD asks for
-// unit quaternions, yet an authored one need not be, and a GfQuath's
-// half-precision components rarely give exactly 1. Dividing q by |q| first
-// keeps the rotation alone. A zero quaternion is no rotation at all: it is
-// taken as the identity, with a warning that counts them.
+// does not depend on |q|: q and q/|q| are the same rotation. Its matrix,
+// with diagonal terms such as 1 − 2(y² + z²), takes w² + x² + y² + z² = 1
+// to drop w² from them, so it is that rotation only for |q| = 1. For q = s·u,
+// with u a unit quaternion and s = |q|, its upper 3 × 3 is (1 − s²)·I +
+// s²·R(u), a blend of the identity and the rotation R(u) that scales and shears
+// as well as rotates. USD asks for unit quaternions, yet an authored one need
+// not be, and a GfQuath's half-precision components rarely give exactly 1.
+// Dividing q by |q| first keeps the rotation alone. A zero quaternion is no
+// rotation at all: it is taken as the identity, with a warning that counts
+// them.
 PartTransforms RotationsOf(const pxr::VtValue& value,
                            const pxr::SdfPath& prim_id) {
   std::size_t zeros = 0;
   PartTransforms rotations = Matrices<pxr::GfQuath, pxr::GfQuatf, pxr::GfQuatd>(
       value, [&](const auto& rotation) {
-        const Imath::Quatd quaternion = ImathOf(rotation);
-        if (quaternion.length() == 0.0) {
+        // Widened to double, a component is either 0 or far from
+        // underflowing when squared: the quaternion is of length 0 exactly
+        // when every component is 0.
+        if (QuaternionComponents(rotation) == std::array{0.0, 0.0, 0.0, 0.0}) {
           ++zeros;
         }
-        // Imath's normalized gives the identity for a zero quaternion.
-        return WorldToWorld::FromImath(quaternion.normalized().toMatrix44());
+        // Normalized first; the zero quaternion gives the identity.
+        return RotationOf<math::World>(rotation).AsTransform();
       });
   if (zeros > 0) {
     UMBRA_LOG_WARNING(kUsd, "{}: {} zero instance {} taken as the identity",

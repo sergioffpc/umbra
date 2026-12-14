@@ -2,10 +2,9 @@
 // Copyright The Umbra Authors
 //
 // The vectors, quaternions and matrices of Gf, OpenUSD's math library, as
-// the values umbra holds them in: their components; umbra's points, vectors
-// and transforms, each in the space Hydra gives it in
-// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md); or,
-// for a quaternion, Imath's (docs/adr/0019-imath-is-the-math-framework.md).
+// the values umbra holds them in: their components; umbra's points,
+// vectors, transforms and rotations, each in the space Hydra gives it in
+// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 // They are converted where Hydra hands them over; past that read the render
 // delegate computes only with umbra's math types.
 //
@@ -20,13 +19,11 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathQuat.h>
-
 #include <array>
 #include <cstddef>
 
 #include "umbra/core/safety.h"
+#include "umbra/math/rotation.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
 
@@ -62,7 +59,7 @@ std::array<T, N> Components(const Vector& vector) {
 
 // The components of a square Gf matrix (GfMatrix3f, GfMatrix4d, ...), as
 // T, row-major: element (row, column) at row × rows + column, the order
-// Imath's constructors take them in. N is the count of elements, 9 or 16.
+// Transform::FromRows takes them in. N is the count of elements, 9 or 16.
 template <typename T, std::size_t N, typename Matrix>
   requires(Matrix::numRows * Matrix::numColumns == N)
 std::array<T, N> Components(const Matrix& matrix) {
@@ -101,11 +98,7 @@ math::Vectord<Space> VectorOf(const Vector& vector) {
 template <typename From, typename To>
 math::Transformd<From, To> TransformOfRows(
     const std::array<double, 16>& numbers) {
-  return math::Transformd<From, To>::FromImath(Imath::M44d(
-      numbers.at(0), numbers.at(1), numbers.at(2), numbers.at(3), numbers.at(4),
-      numbers.at(5), numbers.at(6), numbers.at(7), numbers.at(8), numbers.at(9),
-      numbers.at(10), numbers.at(11), numbers.at(12), numbers.at(13),
-      numbers.at(14), numbers.at(15)));
+  return math::Transformd<From, To>::FromRows(numbers);
 }
 
 // A 4 × 4 Gf matrix (GfMatrix4f, GfMatrix4d) as the transform from `From` to
@@ -149,16 +142,14 @@ math::Transformd<Space, Space> TranslationOf(const Vector& translation) {
   return TransformOfRows<Space, Space>(numbers);
 }
 
-// A Gf quaternion (GfQuath, GfQuatf, GfQuatd) converted to Imath's, in
-// double: the same real part and imaginary vector, not normalized. Its
-// rotation matrix is a rotation only for a unit quaternion, which USD asks
-// orientations to be.
+// The components of a Gf quaternion (GfQuath, GfQuatf, GfQuatd), in
+// double: its real part, then its imaginary vector, not normalized.
 template <typename Quaternion>
   requires requires(const Quaternion& quaternion) {
     quaternion.GetReal();
     quaternion.GetImaginary();
   }
-Imath::Quatd ImathOf(const Quaternion& quaternion) {
+std::array<double, 4> QuaternionComponents(const Quaternion& quaternion) {
   const std::array<double, 3> imaginary =
       Components<double, 3>(quaternion.GetImaginary());
   return {
@@ -167,6 +158,17 @@ Imath::Quatd ImathOf(const Quaternion& quaternion) {
       imaginary.at(1),
       imaginary.at(2),
   };
+}
+
+// A Gf quaternion (GfQuath, GfQuatf, GfQuatd) as the rotation within
+// `Space` it stands for, in double: normalized first, since q and q/|q|
+// are the same rotation, and the identity for the zero quaternion (see
+// include/umbra/math/rotation.h).
+template <typename Space, typename Quaternion>
+math::Rotationd<Space, Space> RotationOf(const Quaternion& quaternion) {
+  const std::array<double, 4> components = QuaternionComponents(quaternion);
+  return math::Rotationd<Space, Space>::OfQuaternion(
+      components.at(0), components.at(1), components.at(2), components.at(3));
 }
 
 }  // namespace umbra::delegate::internal

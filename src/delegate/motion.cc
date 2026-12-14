@@ -21,10 +21,6 @@
 
 #include "motion.h"
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathMatrixAlgo.h>
-#include <Imath/ImathQuat.h>
-#include <Imath/ImathVec.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/base/vt/value.h>
@@ -33,8 +29,6 @@
 #include <pxr/usd/sdf/path.h>
 
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <ranges>
@@ -44,93 +38,14 @@
 #include "gf.h"
 #include "host_copy.h"
 #include "motion_samples.h"
+#include "umbra/math/decomposition.h"
+#include "umbra/math/rotation.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
 
 namespace umbra::delegate::internal {
 namespace {
-
-// The least magnitude of the determinant of a transform's linear part that
-// is not singular, as OpenUSD's GfMatrix4d::Factor takes it.
-constexpr double kSingular = 1e-10;
-
-// A transform into `To` as scale (with shear), rotation and translation,
-// applied in that order to row vectors: p ↦ p S R + t.
-template <typename To>
-struct Decomposed {
-  // S: symmetric, U Σ Uᵀ, positive definite for a proper transform and
-  // negative definite for a mirroring one, whose mirror it holds.
-  Imath::M33d stretch;
-  // R as a unit quaternion, a proper rotation (determinant +1).
-  Imath::Quatd rotation;
-  // t, the last row of the transform, in its units: how far it moves the
-  // origin.
-  math::Vectord<To> translation;
-};
-
-// The linear part of the transform whose numbers, row-major, are
-// `numbers`: its upper 3 × 3, which holds its rotation, scale and shear,
-// without the translation of its last row.
-Imath::M33d LinearPart(const std::array<double, 16>& numbers) {
-  return {
-      numbers.at(0), numbers.at(1), numbers.at(2),  //
-      numbers.at(4), numbers.at(5), numbers.at(6),  //
-      numbers.at(8), numbers.at(9), numbers.at(10),
-  };
-}
-
-// `transform` decomposed, or none when it is singular. Its rotation is the
-// polar decomposition's, the closest to its linear part, from the linear
-// part's singular value decomposition; a mirroring transform leaves an
-// improper rotation, whose mirror goes into the stretch instead. It is the
-// decomposition OpenUSD's GfMatrix4d::Factor makes, which motion blur
-// blended with before Imath, so that a transform blends as it did. Imath
-// has none: extractSHRT and extractAndRemoveScalingAndShear orthogonalize
-// the axes in turn (Gram-Schmidt), whose rotation differs from the polar
-// one under shear or non-uniform scale, and they throw on a singular
-// transform unless told not to.
-template <typename From, typename To>
-std::optional<Decomposed<To>> Decompose(
-    const math::Transformd<From, To>& transform) {
-  const std::array<double, 16> numbers = math::RowMajor<double>(transform);
-  const Imath::M33d linear = LinearPart(numbers);
-  if (std::abs(linear.determinant()) < kSingular) {
-    return std::nullopt;
-  }
-  Imath::M33d left;
-  Imath::V3d singular(0.0);
-  Imath::M33d right;
-  Imath::jacobiSVD(linear, left, singular, right);
-  // linear = U Σ Vᵀ, so U Vᵀ is the orthogonal matrix closest to it.
-  Imath::M33d proper = left * right.transposed();
-  // A mirror (determinant −1) is no rotation: negating a 3 × 3 flips its
-  // determinant's sign, and the stretch below then takes the −1.
-  if (proper.determinant() < 0.0) {
-    proper *= -1.0;
-  }
-  return Decomposed<To>{
-      .stretch = linear * proper.transposed(),
-      .rotation = Imath::extractQuat(Imath::M44d(proper, Imath::V3d(0.0))),
-      .translation = {numbers.at(12), numbers.at(13), numbers.at(14)},
-  };
-}
-
-// The transform `parts` stand for: linear part S R, translation t. The
-// inverse of Decompose; slerp keeps the quaternion unit, so R stays a
-// rotation.
-template <typename From, typename To>
-math::Transformd<From, To> Recompose(const Decomposed<To>& parts) {
-  const Imath::M33d linear = parts.stretch * parts.rotation.toMatrix33();
-  const math::Vectord<To>& translation = parts.translation;
-  const std::array<double, 16> numbers{
-      linear.x[0][0],  linear.x[0][1],  linear.x[0][2],  0.0,  //
-      linear.x[1][0],  linear.x[1][1],  linear.x[1][2],  0.0,  //
-      linear.x[2][0],  linear.x[2][1],  linear.x[2][2],  0.0,  //
-      translation.x(), translation.y(), translation.z(), 1.0,
-  };
-  return TransformOfRows<From, To>(numbers);
-}
 
 // `samples`, which Hydra gives, as transforms from `From` to `To`: the same
 // times, each matrix converted by TransformOf, still in the stage's units.
@@ -188,17 +103,18 @@ math::Transformd<From, To> BlendTransforms(
   if (start == end) {
     return start;
   }
-  const std::optional<Decomposed<To>> first = Decompose(start);
-  const std::optional<Decomposed<To>> last = Decompose(end);
+  const std::optional<math::Decomposition<From, To, double>> first =
+      math::Decompose(start);
+  const std::optional<math::Decomposition<From, To, double>> last =
+      math::Decompose(end);
   // Singular: no rotation to extract; element by element is all there is.
   if (!first.has_value() || !last.has_value()) {
     return math::Lerp(start, end, weight);
   }
   // The shortest arc: q and -q are the same rotation.
-  return Recompose<From, To>({
-      .stretch = (first->stretch * (1.0 - weight)) + (last->stretch * weight),
-      .rotation =
-          Imath::slerpShortestArc(first->rotation, last->rotation, weight),
+  return math::Recompose<From, To, double>({
+      .stretch = math::Lerp(first->stretch, last->stretch, weight),
+      .rotation = math::Slerp(first->rotation, last->rotation, weight),
       .translation =
           (first->translation * (1.0 - weight)) + (last->translation * weight),
   });

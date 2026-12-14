@@ -1,11 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 
-# Imath, which this module still names directly until the migration to
-# umbra::math reaches it
-# (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
-find_package(Imath 3.2 CONFIG REQUIRED)
-
 # What a render does with a frame once its passes are rendered, with no
 # OpenUSD and no Hydra: the render delegate and the coordinator share it.
 umbra_add_module(
@@ -31,5 +26,4 @@ umbra_add_module(
   ext::ocio
   ext::oidn
   ext::oiio
-  LINK
-  Imath::Imath)
+  math)

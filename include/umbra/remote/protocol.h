@@ -71,8 +71,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -90,6 +88,7 @@
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/math/projection.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/remote/render_node_figures.h"
@@ -201,7 +200,7 @@ struct ProductView {
   math::Transformd<math::World, math::Camera> world_to_camera;
   // From world space to the image's NDC, for row vectors
   // (camera::CameraToNdc).
-  Imath::M44d world_to_ndc;
+  math::Projectiond<math::World> world_to_ndc;
   // The pixel aspect ratio of the file, the camera's aperture conformed
   // to the image.
   float file_pixel_aspect_ratio = 1.0F;
