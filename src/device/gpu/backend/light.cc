@@ -16,7 +16,6 @@
 
 #include "light.h"
 
-#include <Imath/ImathBox.h>
 #include <driver_types.h>
 #include <optix_types.h>
 
@@ -38,6 +37,7 @@
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
 #include "umbra/light/light_shapes.h"
+#include "umbra/math/box.h"
 #include "umbra/math/spaces.h"
 
 namespace umbra::device::gpu::backend {
@@ -122,16 +122,16 @@ LightRecord RecordOf(const device::Light& light) {
 // custom primitive, its box, with one SBT record and no any-hit program.
 // It is built for fast tracing and never refitted: a light is uploaded
 // whole at every update.
-Result<void> BuildLightGas(const Imath::Box3f& bounds, GpuLight& held,
-                           const Gpu& gpu) {
+Result<void> BuildLightGas(const math::Boxf<math::Light>& bounds,
+                           GpuLight& held, const Gpu& gpu) {
   const std::array boxes = {
       OptixAabb{
-          .minX = bounds.min.x,
-          .minY = bounds.min.y,
-          .minZ = bounds.min.z,
-          .maxX = bounds.max.x,
-          .maxY = bounds.max.y,
-          .maxZ = bounds.max.z,
+          .minX = bounds.Min().x(),
+          .minY = bounds.Min().y(),
+          .minZ = bounds.Min().z(),
+          .maxX = bounds.Max().x(),
+          .maxY = bounds.Max().y(),
+          .maxZ = bounds.Max().z(),
       },
   };
   // The box must stay in the GPU's memory until the build has run, which
@@ -199,8 +199,7 @@ Result<GpuLight> UploadLight(const device::Light& light, const Gpu& gpu) {
   held.id = light.id;
   held.path = light.path;
   held.shape = light::ShapeOf(light.shape);
-  held.color = Imath::V3f(light.color.rgb.at(0), light.color.rgb.at(1),
-                          light.color.rgb.at(2));
+  held.color = light.color;
   return Replace(held.record, std::span<const LightRecord>(records), gpu.stream)
       .and_then([&] {
         return UploadPlacements<math::Light>(light.instances, gpu.stream);

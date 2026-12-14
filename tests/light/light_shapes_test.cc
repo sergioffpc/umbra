@@ -20,10 +20,11 @@
 
 #include "umbra/light/light_shapes.h"
 
-#include <Imath/ImathBox.h>
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
+#include <array>
+
+#include "umbra/math/box.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -66,10 +67,11 @@ constexpr math::Vectorf<math::Light> kAlongZ{0.0F, 0.0F, 1.0F};
 constexpr math::Vectorf<math::Light> kAgainstZ{0.0F, 0.0F, -1.0F};
 
 // Expects the normal of `hit` to equal `normal` within float rounding.
-void ExpectNormal(const ShapeHit& hit, const Imath::V3f& normal) {
-  EXPECT_FLOAT_EQ(hit.normal.ToImath().x, normal.x);
-  EXPECT_FLOAT_EQ(hit.normal.ToImath().y, normal.y);
-  EXPECT_FLOAT_EQ(hit.normal.ToImath().z, normal.z);
+void ExpectNormal(const ShapeHit& hit, const std::array<float, 3>& normal) {
+  const math::Vectorf<math::Light> actual = hit.normal.AsVector();
+  EXPECT_FLOAT_EQ(actual.x(), normal.at(0));
+  EXPECT_FLOAT_EQ(actual.y(), normal.at(1));
+  EXPECT_FLOAT_EQ(actual.z(), normal.at(2));
 }
 
 // A miss is told by its distance; its normal is a placeholder, of unit
@@ -267,13 +269,13 @@ TEST(IntersectCylinderTest, MeetsAGrazingRayAtItsTangent) {
 
 // The boxes are tight: a rect's is flat in Z.
 TEST(BoundsOfTest, BoundsEachShape) {
-  const Imath::Box3f cylinder = BoundsOf(kCylinder);
+  const math::Boxf<math::Light> cylinder = BoundsOf(kCylinder);
 
-  EXPECT_FLOAT_EQ(cylinder.min.x, -1.0F);
-  EXPECT_FLOAT_EQ(cylinder.max.y, 0.5F);
-  EXPECT_FLOAT_EQ(BoundsOf(kRect).max.x, 1.0F);
-  EXPECT_FLOAT_EQ(BoundsOf(kRect).max.z, 0.0F);
-  EXPECT_FLOAT_EQ(BoundsOf(kSphere).min.z, -1.0F);
+  EXPECT_FLOAT_EQ(cylinder.Min().x(), -1.0F);
+  EXPECT_FLOAT_EQ(cylinder.Max().y(), 0.5F);
+  EXPECT_FLOAT_EQ(BoundsOf(kRect).Max().x(), 1.0F);
+  EXPECT_FLOAT_EQ(BoundsOf(kRect).Max().z(), 0.0F);
+  EXPECT_FLOAT_EQ(BoundsOf(kSphere).Min().z(), -1.0F);
 }
 
 }  // namespace

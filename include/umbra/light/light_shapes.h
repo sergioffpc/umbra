@@ -75,8 +75,6 @@
 
 #pragma once
 
-#include <Imath/ImathBox.h>
-
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -85,6 +83,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/box.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -216,10 +215,10 @@ UMBRA_HOST_DEVICE inline math::Normalf<math::Light> AgainstZ()
 }
 
 // The box from `min` to `max`, its opposite corners.
-UMBRA_HOST_DEVICE inline Imath::Box3f BoxOf(
+UMBRA_HOST_DEVICE inline math::Boxf<math::Light> BoxOf(
     const math::Pointf<math::Light>& min,
     const math::Pointf<math::Light>& max) UMBRA_NONBLOCKING {
-  return {min.ToImath(), max.ToImath()};
+  return {min, max};
 }
 
 // `distance` when it is within the ray's range, or kNoHit.
@@ -395,7 +394,7 @@ UMBRA_HOST_DEVICE inline ShapeHit IntersectCylinder(
 // The box that bounds `shape`, in meters in the light's space, tight: a
 // rect's and a disk's are flat, 0 thick in Z. A device's acceleration
 // structure places it in the world by the light's transform.
-UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Box3f BoundsOf(
+UMBRA_HOST_DEVICE [[nodiscard]] inline math::Boxf<math::Light> BoundsOf(
     const LightShape& shape) UMBRA_NONBLOCKING {
   switch (shape.kind) {
     case LightShapeKind::kSphere:

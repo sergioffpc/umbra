@@ -10,8 +10,6 @@
 
 #include "umbra/ext/embree/conversions.h"
 
-#include <Imath/ImathBox.h>
-#include <Imath/ImathVec.h>
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_geometry.h>
 #include <embree4/rtcore_ray.h>
@@ -20,18 +18,21 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/light/light_shapes.h"
+#include "umbra/math/box.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 namespace umbra::ext::embree {
 
-RTCBounds EmbreeBounds(const Imath::Box3f& bounds) {
+RTCBounds EmbreeBounds(const math::Boxf<math::Light>& bounds) {
   return {
-      .lower_x = bounds.min.x,
-      .lower_y = bounds.min.y,
-      .lower_z = bounds.min.z,
+      .lower_x = bounds.Min().x(),
+      .lower_y = bounds.Min().y(),
+      .lower_z = bounds.Min().z(),
       .align0 = 0.0F,
-      .upper_x = bounds.max.x,
-      .upper_y = bounds.max.y,
-      .upper_z = bounds.max.z,
+      .upper_x = bounds.Max().x(),
+      .upper_y = bounds.Max().y(),
+      .upper_z = bounds.Max().z(),
       .align1 = 0.0F,
   };
 }
@@ -57,10 +58,10 @@ RTCHit HitOf(const light::ShapeHit& shape_hit,
              const RTCIntersectFunctionNArguments& args)
     [[clang::nonblocking]] {
   RTCHit hit{};
-  const Imath::V3f normal = shape_hit.normal.ToImath();
-  hit.Ng_x = normal.x;
-  hit.Ng_y = normal.y;
-  hit.Ng_z = normal.z;
+  const math::Vectorf<math::Light> normal = shape_hit.normal.AsVector();
+  hit.Ng_x = normal.x();
+  hit.Ng_y = normal.y();
+  hit.Ng_z = normal.z();
   hit.primID = args.primID;
   hit.geomID = args.geomID;
   // The instance the ray is in, from Embree's instancing stack: one level
