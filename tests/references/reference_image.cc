@@ -23,6 +23,13 @@
 // date, since OpenImageIO stamps the current date on a file that has none;
 // then every pixel, as floats, which OpenImageIO stores in each channel's
 // format.
+//
+// OpenImageIO reads and writes on the calling thread alone. Its own thread
+// pool hands each task to a worker through a spin lock in
+// libOpenImageIO_Util, which is not instrumented, so under the tsan preset
+// ThreadSanitizer does not see the handoff and reports the task's promise as
+// a race (issue 818). A test reads or writes an image a few times, so one
+// thread costs nothing that matters.
 
 #include "reference_image.h"
 
@@ -66,6 +73,13 @@ std::string FirstMissing(const std::vector<std::string>& channels,
     }
   }
   return {};
+}
+
+// Whether OpenImageIO took the setting that keeps its work on the calling
+// thread (see the top of this file), set once for the process.
+bool IsSingleThreaded() {
+  static const bool kSingleThreaded = OIIO::attribute("threads", 1);
+  return kSingleThreaded;
 }
 
 // A width and height as "W×H".
@@ -132,6 +146,10 @@ double ErrorOf(float rendered, float expected) {
 }  // namespace
 
 std::expected<Image, std::string> ReadImage(const std::filesystem::path& path) {
+  if (!IsSingleThreaded()) {
+    return std::unexpected(
+        std::format("cannot set OpenImageIO's threads: {}", OIIO::geterror()));
+  }
   auto input = OIIO::ImageInput::open(path.string());
   if (!input) {
     return std::unexpected(
@@ -161,6 +179,10 @@ std::expected<Image, std::string> ReadImage(const std::filesystem::path& path) {
 
 std::expected<void, std::string> WriteImage(const Image& image,
                                             const std::filesystem::path& path) {
+  if (!IsSingleThreaded()) {
+    return std::unexpected(
+        std::format("cannot set OpenImageIO's threads: {}", OIIO::geterror()));
+  }
   OIIO::ImageSpec spec(image.data_size[0], image.data_size[1],
                        static_cast<int>(image.channels.size()),
                        OIIO::TypeFloat);
