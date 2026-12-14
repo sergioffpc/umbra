@@ -75,14 +75,14 @@
 
 #pragma once
 
-#include <Imath/ImathFun.h>
-#include <Imath/ImathVec.h>
-
 #include <cmath>
 #include <numbers>
 
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
+#include "umbra/math/plane.h"
+#include "umbra/math/scalar.h"
+#include "umbra/math/spaces.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -145,7 +145,7 @@ UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
   float low = 0.0F;
   float high = 1.0F;
   // Where the sample lies, from 0 to 1 across the filter's width.
-  float across = Imath::clamp(uniform, 0.0F, 1.0F);
+  float across = math::Clamp(uniform, 0.0F, 1.0F);
   for (int iteration = 0; iteration < kIterations; ++iteration) {
     const float error = Cumulative(across) - uniform;
     // `across` is the root: a Newton step would stay on it, at the bracket's
@@ -201,12 +201,13 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
   return mirrored ? -offset : offset;
 }
 
-// The offset from a pixel's center, in pixels, x to the right and y down,
-// of a sample whose uniforms, from 0 to 1, are `uniform_x` and `uniform_y`:
-// each axis sampled apart, the filter being separable.
-UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::V2f SamplePixelFilter(
-    float uniform_x, float uniform_y) UMBRA_NONBLOCKING {
-  return {SamplePixelFilter(uniform_x), SamplePixelFilter(uniform_y)};
+// The offset from a pixel's center, in raster space, of a sample whose
+// uniforms are `uniform`: each axis sampled apart, the filter being
+// separable.
+UMBRA_HOST_DEVICE [[nodiscard]] inline math::Vector2f<math::Raster>
+SamplePixelFilter(const math::Point2f<math::UnitSquare>& uniform)
+    UMBRA_NONBLOCKING {
+  return {SamplePixelFilter(uniform.x()), SamplePixelFilter(uniform.y())};
 }
 
 }  // namespace umbra::film

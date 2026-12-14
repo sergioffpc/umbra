@@ -58,7 +58,7 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
   const auto down =
       math::Directionf<math::World>::FromUnit({0.0F, 0.0F, -1.0F});
   out[threadIdx.x] = hit.distance +
-                     film::SamplePixelFilter(ray.time, ray.time).x +
+                     film::SamplePixelFilter({ray.time, ray.time}).x() +
                      math::Cosine(ray.direction, -down);
   const PixelSampling sampling{
       .camera = model,

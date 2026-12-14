@@ -35,9 +35,6 @@
 
 #include "umbra/camera/camera_rays.h"
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -48,6 +45,8 @@
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/plane.h"
+#include "umbra/math/projection.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 
@@ -64,12 +63,20 @@ float FrameTime(const device::Shutter& shutter) {
              : 0.0F;
 }
 
-// The screen window of `camera` over `image`: its bottom left and size, on
-// the plane at a distance of 1 for a perspective camera, in meters for an
-// orthographic one. A perspective camera with no focal length is taken as
-// one of focal length 1, so that the window stays finite.
-std::array<Imath::V2f, 2> ScreenWindowOf(const device::Camera& camera,
-                                         const device::Image& image) {
+// A screen window: its bottom left and its size, in screen space.
+struct ScreenWindow {
+  // Its bottom left corner.
+  math::Point2f<math::Screen> min;
+  // Its width and height.
+  math::Vector2f<math::Screen> size;
+};
+
+// The screen window of `camera` over `image`, on the plane at a distance of
+// 1 for a perspective camera, in meters for an orthographic one. A
+// perspective camera with no focal length is taken as one of focal length
+// 1, so that the window stays finite.
+ScreenWindow ScreenWindowOf(const device::Camera& camera,
+                            const device::Image& image) {
   const device::ConformedAperture conformed =
       device::ConformAperture(camera.aperture, image.resolution,
                               static_cast<double>(image.pixel_aspect_ratio),
@@ -84,9 +91,9 @@ std::array<Imath::V2f, 2> ScreenWindowOf(const device::Camera& camera,
   const double width = conformed.aperture.at(0);
   const double height = conformed.aperture.at(1);
   return {
-      Imath::V2f(scaled(camera.aperture_offset.at(0) - (0.5 * width)),
-                 scaled(camera.aperture_offset.at(1) - (0.5 * height))),
-      Imath::V2f(scaled(width), scaled(height)),
+      .min = {scaled(camera.aperture_offset.at(0) - (0.5 * width)),
+              scaled(camera.aperture_offset.at(1) - (0.5 * height))},
+      .size = {scaled(width), scaled(height)},
   };
 }
 
@@ -140,9 +147,9 @@ double DepthOf(const ScreenDepth& window) {
 // The projection to NDC of an orthographic camera: NDC's y runs down from
 // its top. x' = (x − min_x) / width, y' = (min_y + height − y) / height,
 // z' = (−z − near) / depth, w = 1.
-Imath::M44d OrthographicToNdc(const ScreenDepth& window) {
+math::Projectiond<math::Camera> OrthographicToNdc(const ScreenDepth& window) {
   const double depth = DepthOf(window);
-  return {
+  const std::array<double, 16> numbers{
       1.0 / window.width,
       0.0,
       0.0,
@@ -160,6 +167,7 @@ Imath::M44d OrthographicToNdc(const ScreenDepth& window) {
       -window.near / depth,
       1.0,
   };
+  return math::Projectiond<math::Camera>::FromRows(numbers);
 }
 
 // The projection to NDC of a perspective camera, on the plane at a distance
@@ -168,9 +176,9 @@ Imath::M44d OrthographicToNdc(const ScreenDepth& window) {
 // x' / w = (x / q − min_x) / width, y' / w = (min_y + height − y / q) /
 // height, and z' / w = far (q − near) / ((far − near) q), which is 0 at
 // q = near and 1 at q = far.
-Imath::M44d PerspectiveToNdc(const ScreenDepth& window) {
+math::Projectiond<math::Camera> PerspectiveToNdc(const ScreenDepth& window) {
   const double depth = DepthOf(window);
-  return {
+  const std::array<double, 16> numbers{
       1.0 / window.width,
       0.0,
       0.0,
@@ -188,13 +196,14 @@ Imath::M44d PerspectiveToNdc(const ScreenDepth& window) {
       -window.far * window.near / depth,
       0.0,
   };
+  return math::Projectiond<math::Camera>::FromRows(numbers);
 }
 
 }  // namespace
 
 CameraModel MakeCameraModel(const device::Camera& camera,
                             const device::FrameParameters& frame) {
-  const std::array<Imath::V2f, 2> screen = ScreenWindowOf(camera, frame.image);
+  const ScreenWindow screen = ScreenWindowOf(camera, frame.image);
   CameraModel model{
       .projection = camera.projection,
       .camera_to_world = {},
@@ -204,8 +213,8 @@ CameraModel MakeCameraModel(const device::Camera& camera,
               static_cast<float>(frame.image.resolution.at(0)),
               static_cast<float>(frame.image.resolution.at(1)),
           },
-      .screen_min = screen.at(0),
-      .screen_size = screen.at(1),
+      .screen_min = screen.min,
+      .screen_size = screen.size,
       .lens_radius = 0.0F,
       .focus_distance = 0.0F,
       .near = static_cast<float>(camera.clipping_range.at(0)),
@@ -229,14 +238,14 @@ CameraModel MakeCameraModel(const device::Camera& camera,
   return model;
 }
 
-Imath::M44d CameraToNdc(const device::Camera& camera,
-                        const device::Image& image) {
-  const std::array<Imath::V2f, 2> screen = ScreenWindowOf(camera, image);
+math::Projectiond<math::Camera> CameraToNdc(const device::Camera& camera,
+                                            const device::Image& image) {
+  const ScreenWindow screen = ScreenWindowOf(camera, image);
   const ScreenDepth window{
-      .min_x = static_cast<double>(screen.at(0).x),
-      .min_y = static_cast<double>(screen.at(0).y),
-      .width = static_cast<double>(screen.at(1).x),
-      .height = static_cast<double>(screen.at(1).y),
+      .min_x = static_cast<double>(screen.min.x()),
+      .min_y = static_cast<double>(screen.min.y()),
+      .width = static_cast<double>(screen.size.x()),
+      .height = static_cast<double>(screen.size.y()),
       .near = camera.clipping_range.at(0),
       .far = camera.clipping_range.at(1),
   };

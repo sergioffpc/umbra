@@ -108,9 +108,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
-
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -123,6 +120,8 @@
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/direction.h"
+#include "umbra/math/plane.h"
+#include "umbra/math/projection.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
@@ -150,14 +149,14 @@ struct CameraModel {
   std::uint32_t samples = 1;
   // The resolution of the image, R_w and R_h: its width and height in
   // pixels, as floats.
-  Imath::V2f resolution{0.0F};
+  math::Vector2f<math::Raster> resolution;
   // The bottom left of the screen window, in camera space: on the plane at
   // a distance of 1 for a perspective camera, unitless, in meters for an
   // orthographic one. The aperture is conformed to the image and its offset
   // applied.
-  Imath::V2f screen_min{0.0F};
+  math::Point2f<math::Screen> screen_min;
   // The screen window's width and height, in the units of screen_min.
-  Imath::V2f screen_size{0.0F};
+  math::Vector2f<math::Screen> screen_size;
   // The lens's radius r = F / (2N), in meters: 0 for a pinhole.
   float lens_radius = 0.0F;
   // The distance d from the lens to the plane in focus, in meters along the
@@ -184,17 +183,17 @@ struct CameraModel {
 // and z / w rises from 0 at the near plane to 1 at the far one, not
 // linearly in distance; for an orthographic one, w = 1 and z rises
 // linearly. The lens plays no part: NDC is the pinhole's.
-[[nodiscard]] Imath::M44d CameraToNdc(const device::Camera& camera,
-                                      const device::Image& image);
+[[nodiscard]] math::Projectiond<math::Camera> CameraToNdc(
+    const device::Camera& camera, const device::Image& image);
 
 // The samples a camera ray takes (see include/umbra/sampling/sampler.h).
 struct CameraSamples {
   // Its offset (δ_x, δ_y) from its pixel's center, in pixels, x to the
   // right and y down, already drawn from the pixel filter: within ±0.75.
-  Imath::V2f filter{0.0F};
+  math::Vector2f<math::Raster> filter;
   // Where it leaves the lens: two uniforms in [0, 1)², which the concentric
   // mapping turns into a point of the lens.
-  Imath::V2f lens{0.0F};
+  math::Point2f<math::UnitSquare> lens;
   // When it is cast: a uniform in [0, 1), the fraction of the shutter.
   float time = 0.0F;
 };
@@ -220,15 +219,15 @@ namespace camera_rays_internal {
 
 // The point of the unit disk at `uniform`, in [0, 1)², by Shirley and
 // Chiu's concentric mapping: uniform in area when `uniform` is uniform.
-UMBRA_HOST_DEVICE inline Imath::V2f ConcentricDisk(const Imath::V2f& uniform)
-    UMBRA_NONBLOCKING {
+UMBRA_HOST_DEVICE inline math::Point2f<math::Lens> ConcentricDisk(
+    const math::Point2f<math::UnitSquare>& uniform) UMBRA_NONBLOCKING {
   constexpr float kQuarterPi = 0.25F * std::numbers::pi_v<float>;
   // The square [−1, 1]², centered on the disk's center.
-  const float across = (2.0F * uniform.x) - 1.0F;
-  const float down = (2.0F * uniform.y) - 1.0F;
+  const float across = (2.0F * uniform.x()) - 1.0F;
+  const float down = (2.0F * uniform.y()) - 1.0F;
   // The center maps to itself; it would divide by 0 below.
   if (across == 0.0F && down == 0.0F) {
-    return Imath::V2f(0.0F);
+    return {};
   }
   // A point on the square of half-side a = max(|x|, |y|) maps to the circle
   // of radius a, the angle growing linearly along each side: in the wedges
@@ -267,17 +266,17 @@ CameraToWorld(const CameraModel& model, float time) UMBRA_NONBLOCKING {
 // The point of the screen window, in camera space, that the sample of
 // `filter` at the pixel at `column` and `row` sees: s = s_min + (u S_w,
 // v S_h), with (u, v) the sample's NDC.
-UMBRA_HOST_DEVICE inline Imath::V2f ScreenPoint(
+UMBRA_HOST_DEVICE inline math::Point2f<math::Screen> ScreenPoint(
     const CameraModel& model, std::int32_t column, std::int32_t row,
-    const Imath::V2f& filter) UMBRA_NONBLOCKING {
+    const math::Vector2f<math::Raster>& filter) UMBRA_NONBLOCKING {
   // The sample's NDC: y up from the bottom.
   const float ndc_x =
-      (static_cast<float>(column) + 0.5F + filter.x) / model.resolution.x;
-  const float ndc_y =
-      1.0F - ((static_cast<float>(row) + 0.5F + filter.y) / model.resolution.y);
+      (static_cast<float>(column) + 0.5F + filter.x()) / model.resolution.x();
+  const float ndc_y = 1.0F - ((static_cast<float>(row) + 0.5F + filter.y()) /
+                              model.resolution.y());
   return {
-      model.screen_min.x + (ndc_x * model.screen_size.x),
-      model.screen_min.y + (ndc_y * model.screen_size.y),
+      model.screen_min.x() + (ndc_x * model.screen_size.x()),
+      model.screen_min.y() + (ndc_y * model.screen_size.y()),
   };
 }
 
@@ -293,22 +292,22 @@ struct LocalRay {
 // `lens`, two uniforms: orthographic, pinhole or thin lens, as the model
 // says.
 UMBRA_HOST_DEVICE inline LocalRay CameraSpaceRay(
-    const CameraModel& model, const Imath::V2f& screen,
-    const Imath::V2f& lens) UMBRA_NONBLOCKING {
+    const CameraModel& model, const math::Point2f<math::Screen>& screen,
+    const math::Point2f<math::UnitSquare>& lens) UMBRA_NONBLOCKING {
   if (model.projection == device::Projection::kOrthographic) {
     return {
-        .origin = {screen.x, screen.y, 0.0F},
+        .origin = {screen.x(), screen.y(), 0.0F},
         .direction = {0.0F, 0.0F, -1.0F},
     };
   }
   // The pinhole ray's direction, to the screen point on the plane z = −1.
-  const math::Vectorf<math::Camera> pinhole(screen.x, screen.y, -1.0F);
+  const math::Vectorf<math::Camera> pinhole(screen.x(), screen.y(), -1.0F);
   if (model.lens_radius <= 0.0F) {
     return {.origin = {}, .direction = pinhole};
   }
-  const Imath::V2f disk = ConcentricDisk(lens);
-  const math::Pointf<math::Camera> origin(model.lens_radius * disk.x,
-                                          model.lens_radius * disk.y, 0.0F);
+  const math::Point2f<math::Lens> disk = ConcentricDisk(lens);
+  const math::Pointf<math::Camera> origin(model.lens_radius * disk.x(),
+                                          model.lens_radius * disk.y(), 0.0F);
   // Toward where the pinhole ray meets the plane in focus, P = d·pinhole,
   // on the plane z = −d.
   const math::Pointf<math::Camera> in_focus =
