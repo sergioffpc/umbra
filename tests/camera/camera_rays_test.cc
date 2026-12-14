@@ -495,7 +495,7 @@ Uniforms CellBoundary(const Uniforms& corner, int step) {
 math::Point2d<math::Lens> LensPoint(const Uniforms& uniforms) {
   const math::Point2f<math::Lens> point =
       camera_rays_internal::ConcentricDisk(uniforms);
-  return {point.x(), point.y()};
+  return {static_cast<double>(point.x()), static_cast<double>(point.y())};
 }
 
 // The area of the image of the square at `corner`, by the shoelace formula
