@@ -28,7 +28,6 @@
 
 #include "trace.h"
 
-#include <Imath/ImathVec.h>
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_device.h>
 #include <embree4/rtcore_ray.h>
@@ -43,6 +42,7 @@
 #include "bvh.h"
 #include "held.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/color.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/nonblocking.h"
@@ -155,14 +155,14 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
   };
 }
 
-Imath::V3f BaseColorOf(const Held& held, const Hit& hit)
+device::Color BaseColorOf(const Held& held, const Hit& hit)
     [[clang::nonblocking]] {
   if (hit.kind == HitKind::kLight) {
     return hit.id < held.light_colors.size()
                ? std::span(held.light_colors).subspan(hit.id, 1).front()
-               : Imath::V3f(0.0F);
+               : device::Color();
   }
-  const auto fallback = Imath::V3f(material::kFallbackBaseColor);
+  const device::Color& fallback = material::kFallbackColor;
   if (!hit.material.has_value()) {
     return fallback;
   }

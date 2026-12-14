@@ -13,8 +13,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -30,6 +28,7 @@
 #include "support.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/color.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
@@ -156,7 +155,7 @@ class ModuleDevice {
   device::IdTable<backend::GpuCamera, device::CameraId> cameras_;
   // The base color of each material, by id, resolved as it is committed:
   // linear RGB in ACEScg.
-  device::IdTable<std::array<float, 3>, device::MaterialId> materials_;
+  device::IdTable<device::Color, device::MaterialId> materials_;
   // The ids of the textures, each holding nothing: the placeholder
   // integrator reads no texture, and a light's record names its texture by
   // id (src/device/gpu/backend/light.h). They are applied as every device
@@ -168,8 +167,8 @@ class ModuleDevice {
   backend::AccelStructure ias_;
   // The shape of each light, by light id: zeros for a light without one.
   ext::cuda::DeviceBuffer light_shapes_;
-  // What UploadColors uploads: an Imath::V3f per light id, a
-  // backend::PrototypeMaterials per prototype id and an Imath::V3f per
+  // What UploadColors uploads: a device::Color per light id, a
+  // backend::PrototypeMaterials per prototype id and a device::Color per
   // material id, with the counts of the last two.
   ext::cuda::DeviceBuffer light_colors_;
   ext::cuda::DeviceBuffer prototype_materials_;

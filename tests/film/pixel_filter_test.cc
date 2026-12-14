@@ -23,7 +23,6 @@
 
 #include "umbra/film/pixel_filter.h"
 
-#include <Imath/ImathVec.h>
 #include <fuzztest/fuzztest.h>
 #include <gtest/gtest.h>
 
@@ -32,6 +31,8 @@
 #include <numbers>
 
 #include "property_domains.h"
+#include "umbra/math/plane.h"
+#include "umbra/math/spaces.h"
 
 namespace umbra::film {
 namespace {
@@ -104,10 +105,10 @@ TEST(SamplePixelFilterTest, FollowsTheDensity) {
 }
 
 TEST(SamplePixelFilterTest, SamplesEachAxisApart) {
-  const Imath::V2f offset = SamplePixelFilter(0.25F, 0.75F);
+  const math::Vector2f<math::Raster> offset = SamplePixelFilter({0.25F, 0.75F});
 
-  EXPECT_FLOAT_EQ(offset.x, SamplePixelFilter(0.25F));
-  EXPECT_FLOAT_EQ(offset.y, SamplePixelFilter(0.75F));
+  EXPECT_FLOAT_EQ(offset.x(), SamplePixelFilter(0.25F));
+  EXPECT_FLOAT_EQ(offset.y(), SamplePixelFilter(0.75F));
 }
 
 // Near 1, where the window is flat and C rounds to ulps of 1, as coarse as

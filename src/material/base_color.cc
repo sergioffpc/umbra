@@ -15,8 +15,6 @@
 
 #include "umbra/material/base_color.h"
 
-#include <Imath/ImathVec.h>
-
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -26,6 +24,7 @@
 #include <variant>
 
 #include "umbra/core/safety.h"
+#include "umbra/device/color.h"
 #include "umbra/device/render_data.h"
 
 namespace umbra::material {
@@ -96,9 +95,6 @@ constexpr std::array kShadingNodes = {
 constexpr std::string_view kSurface = "ND_surface";
 constexpr std::string_view kSurfaceBsdf = "bsdf";
 
-// The fallback material's base color.
-const Imath::V3f kFallback(kFallbackBaseColor);
-
 // The node of `material` at `index`; none when the index is out of range.
 const device::MaterialNode* UMBRA_NULLABLE
 NodeAt(const device::MaterialNetwork& material, std::uint32_t index) {
@@ -139,21 +135,22 @@ ValueOf(const device::MaterialNode& node, std::string_view input) {
 
 // The color `node` gives `input`, its default `fallback` in each channel
 // when it gives none; none when it is connected or not a color.
-std::optional<Imath::V3f> ColorInput(const device::MaterialNode& node,
-                                     std::string_view input, float fallback) {
+std::optional<device::Color> ColorInput(const device::MaterialNode& node,
+                                        std::string_view input,
+                                        float fallback) {
   if (IsConnected(node, input)) {
     return std::nullopt;
   }
   const device::ParameterValue* UMBRA_NULLABLE const value =
       ValueOf(node, input);
   if (value == nullptr) {
-    return Imath::V3f(fallback);
+    return device::Color{.rgb = {fallback, fallback, fallback}};
   }
   if (const auto* const color = std::get_if<device::Color>(value)) {
-    return Imath::V3f(color->rgb.at(0), color->rgb.at(1), color->rgb.at(2));
+    return *color;
   }
   if (const auto* const rgb = std::get_if<std::array<float, 3>>(value)) {
-    return Imath::V3f(rgb->at(0), rgb->at(1), rgb->at(2));
+    return device::Color{.rgb = *rgb};
   }
   return std::nullopt;
 }
@@ -179,25 +176,28 @@ std::optional<float> WeightInput(const device::MaterialNode& node,
 
 }  // namespace
 
-Imath::V3f BaseColorOf(const device::MaterialNetwork& material) {
+device::Color BaseColorOf(const device::MaterialNetwork& material) {
   const device::MaterialNode* UMBRA_NULLABLE const node =
       ShadingNodeOf(material);
   if (node == nullptr || node->kind != device::ShaderKind::kMaterialX) {
-    return kFallback;
+    return kFallbackColor;
   }
   const auto* const inputs =
       std::ranges::find(kShadingNodes, node->shader, &ShadingInputs::shader);
   if (inputs == kShadingNodes.end()) {
-    return kFallback;
+    return kFallbackColor;
   }
-  const std::optional<Imath::V3f> color =
+  const std::optional<device::Color> color =
       ColorInput(*node, inputs->color, inputs->default_color);
   const std::optional<float> weight =
       WeightInput(*node, inputs->weight, inputs->default_weight);
   if (!color.has_value() || !weight.has_value()) {
-    return kFallback;
+    return kFallbackColor;
   }
-  return *color * *weight;
+  // Channel by channel: the weight scales the color's light.
+  const std::array<float, 3>& rgb = color->rgb;
+  return device::Color{
+      .rgb = {rgb.at(0) * *weight, rgb.at(1) * *weight, rgb.at(2) * *weight}};
 }
 
 }  // namespace umbra::material

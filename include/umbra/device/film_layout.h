@@ -64,8 +64,6 @@
 
 #pragma once
 
-#include <Imath/ImathFun.h>
-
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -74,6 +72,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/device/image.h"
+#include "umbra/math/scalar.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -206,10 +205,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float UpdateMean(
   if (counts.batch == 0) {
     return mean;
   }
-  if (counts.before == 0 || !Imath::finitef(batch)) {
+  if (counts.before == 0 || !math::IsFinite(batch)) {
     return batch;
   }
-  if (!Imath::finitef(mean)) {
+  if (!math::IsFinite(mean)) {
     return mean;
   }
   const float weight = static_cast<float>(counts.batch) /

@@ -1,11 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 
-# Imath, which this module still names directly until the migration to
-# umbra::math reaches it
-# (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
-find_package(Imath 3.2 CONFIG REQUIRED)
-
 umbra_add_module(
   device
   SOURCES
@@ -25,7 +20,5 @@ umbra_add_module(
   product_passes.cc
   DEPENDS
   core
-  math
-  LINK
-  Imath::Imath)
+  math)
 

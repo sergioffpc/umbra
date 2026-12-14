@@ -32,7 +32,6 @@
 
 #include "commit.h"
 
-#include <Imath/ImathVec.h>
 #include <embree4/rtcore_device.h>
 #include <oneapi/tbb/parallel_for.h>
 
@@ -59,6 +58,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/accel_update.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/color.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/held_prims.h"
@@ -397,15 +397,13 @@ void PlaceAll(const device::IdTable<Record, Id>& table, HitKind kind,
 // network holds, black for a light id no light holds.
 void ResolveColors(Held& held, const device::IdCounts& ids) {
   held.base_colors = device::ValuesById(
-      held.materials, ids.materials, Imath::V3f(material::kFallbackBaseColor),
+      held.materials, ids.materials, material::kFallbackColor,
       [](const Copy<device::MaterialNetwork>& material) {
         return material::BaseColorOf(material.view);
       });
   held.light_colors = device::ValuesById(
-      held.lights, ids.lights, Imath::V3f(0.0F), [](const LightRecord& light) {
-        const std::array<float, 3>& rgb = light.copy.view.color.rgb;
-        return Imath::V3f(rgb.at(0), rgb.at(1), rgb.at(2));
-      });
+      held.lights, ids.lights, device::Color(),
+      [](const LightRecord& light) { return light.copy.view.color; });
 }
 
 // Builds a new top level of every instance of every prototype and shaped
@@ -570,7 +568,7 @@ std::uint64_t HeldBytes(const Held& held) {
          TableBytes(held.textures, storage_bytes) +
          (held.placements.capacity() * sizeof(Placement)) +
          ((held.base_colors.capacity() + held.light_colors.capacity()) *
-          sizeof(Imath::V3f));
+          sizeof(device::Color));
 }
 
 }  // namespace umbra::device::cpu::internal

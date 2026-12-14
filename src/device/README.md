@@ -24,12 +24,13 @@ lights; `material`, the base color of a material network; and
 host's merge, the render node and the coordinator read too
 (`film_layout.h`).
 
-Its points, vectors, directions, normals and transforms are `umbra::math`'s,
-typed by their coordinate space
-(`docs/adr/0063-points-vectors-and-transforms-carry-their-space.md`); its
-colors, 2D vectors and boxes are Imath's. The single-source code
-compiles both for the GPU too, and converts to a device's own layout, such
-as OptiX's `float3`, where it crosses to it.
+Its points, vectors, directions, normals, boxes and transforms are
+`umbra::math`'s, typed by their coordinate space
+(`docs/adr/0063-points-vectors-and-transforms-carry-their-space.md`,
+`docs/adr/0067-the-rest-of-imath-carries-its-space.md`); its colors are its
+own `Color` (`color.h`). The single-source code compiles them for the GPU
+too, and converts to a device's own layout, such as OptiX's `float3`, where
+it crosses to it.
 
 Public headers (`include/umbra/device/`):
 

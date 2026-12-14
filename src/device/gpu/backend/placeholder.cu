@@ -19,13 +19,13 @@
 // pipeline.h for how OptiX runs these programs and traverses the IAS, and
 // include/umbra/camera/camera_rays.h for the rays.
 
-#include <Imath/ImathVec.h>
 #include <optix.h>
 
 #include <cstdint>
 
 #include "launch.h"
 #include "umbra/camera/camera_rays.h"
+#include "umbra/device/color.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/film/accumulation.h"
 #include "umbra/integrator/placeholder.h"
@@ -90,9 +90,12 @@ __device__ integrator::FirstHit TraceRay(const camera::CameraRay& ray) {
       }),
       .base_color =
           {
-              __uint_as_float(red),
-              __uint_as_float(green),
-              __uint_as_float(blue),
+              .rgb =
+                  {
+                      __uint_as_float(red),
+                      __uint_as_float(green),
+                      __uint_as_float(blue),
+                  },
           },
   };
 }
@@ -108,8 +111,8 @@ __device__ T Load(CUdeviceptr address, std::uint32_t index) {
 // its material, found by the instance id, which is the prototype's id, and
 // the primitive index, the triangle's. A prototype or a material out of the
 // tables, or a prototype without materials, shows the fallback material's.
-__device__ Imath::V3f TriangleBaseColor() {
-  const Imath::V3f fallback(material::kFallbackBaseColor);
+__device__ device::Color TriangleBaseColor() {
+  const device::Color fallback = material::kFallbackColor;
   const unsigned int prototype = optixGetInstanceId();
   if (prototype >= params.prototype_count) {
     return fallback;
@@ -130,7 +133,7 @@ __device__ Imath::V3f TriangleBaseColor() {
   // A device::MaterialId is its 32-bit number.
   const std::uint32_t material = Load<std::uint32_t>(held.materials, index);
   return material < params.base_color_count
-             ? Load<Imath::V3f>(params.base_colors, material)
+             ? Load<device::Color>(params.base_colors, material)
              : fallback;
 }
 
@@ -144,7 +147,7 @@ __device__ Imath::V3f TriangleBaseColor() {
 // (include/umbra/math/transform.h), and is flipped when it points along
 // the ray, so the geometric normal faces the viewer whichever way the
 // triangle winds. `color` is the base color of what it hit.
-__device__ void ReportHit(float3 normal, const Imath::V3f& color) {
+__device__ void ReportHit(float3 normal, const device::Color& color) {
   const auto world =
       math::Normalf<math::World>::Along(ValueOf<math::Vectorf<math::World>>(
           optixTransformNormalFromObjectToWorldSpace(normal)));
@@ -157,9 +160,9 @@ __device__ void ReportHit(float3 normal, const Imath::V3f& color) {
   optixSetPayload_1(__float_as_uint(faced.x()));
   optixSetPayload_2(__float_as_uint(faced.y()));
   optixSetPayload_3(__float_as_uint(faced.z()));
-  optixSetPayload_4(__float_as_uint(color.x));
-  optixSetPayload_5(__float_as_uint(color.y));
-  optixSetPayload_6(__float_as_uint(color.z));
+  optixSetPayload_4(__float_as_uint(color.rgb[0]));
+  optixSetPayload_5(__float_as_uint(color.rgb[1]));
+  optixSetPayload_6(__float_as_uint(color.rgb[2]));
 }
 
 }  // namespace
@@ -259,8 +262,8 @@ extern "C" __global__ void __closesthit__light() {
       make_float3(__uint_as_float(optixGetAttribute_0()),
                   __uint_as_float(optixGetAttribute_1()),
                   __uint_as_float(optixGetAttribute_2())),
-      umbra::device::gpu::backend::Load<Imath::V3f>(params.light_colors,
-                                                    optixGetInstanceId()));
+      umbra::device::gpu::backend::Load<umbra::device::Color>(
+          params.light_colors, optixGetInstanceId()));
 }
 
 // NOLINTEND(readability-identifier-naming)

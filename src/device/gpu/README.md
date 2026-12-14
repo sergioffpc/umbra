@@ -52,9 +52,9 @@ and OptiX only through their bridges, `umbra::ext::cuda` and
 The programs call OptiX's device intrinsics directly
 (`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`).
 
-The single-source code calls Imath, whose `half.h` includes
-`<x86intrin.h>` (or `<immintrin.h>` with F16C) in nvcc's host pass, the
-pass that compiles a `.cu` file's host code with clang. clang 23's
+The single-source code calls Imath, under `umbra::math`, whose `half.h`
+includes `<x86intrin.h>` (or `<immintrin.h>` with F16C) in nvcc's host
+pass, the pass that compiles a `.cu` file's host code with clang. clang 23's
 intrinsic headers call builtins that nvcc's front end does not know, so
 every CUDA source predefines their include guards, `__X86INTRIN_H` and
 `__IMMINTRIN_H`, and is compiled with `-mno-f16c`, so that `half.h` takes

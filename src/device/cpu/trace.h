@@ -75,7 +75,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
 #include <embree4/rtcore_device.h>
 
 #include <optional>
@@ -84,6 +83,7 @@
 #include "bvh.h"
 #include "held.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/color.h"
 #include "umbra/device/cpu/cpu_device.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -107,7 +107,7 @@ namespace umbra::device::cpu::internal {
 // material or an unknown one; a light's own color, and black for an
 // unknown light (see include/umbra/material/base_color.h). Never allocates or
 // locks.
-[[nodiscard]] Imath::V3f BaseColorOf(const Held& held, const Hit& hit)
+[[nodiscard]] device::Color BaseColorOf(const Held& held, const Hit& hit)
     [[clang::nonblocking]];
 
 }  // namespace umbra::device::cpu::internal

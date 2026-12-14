@@ -11,7 +11,6 @@
 // size, when an update copies only the groups its flags name, and when a
 // removed prototype's copies leave held_bytes.
 
-#include <Imath/ImathMatrix.h>
 #include <gtest/gtest.h>
 
 #include <array>
