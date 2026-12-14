@@ -220,9 +220,16 @@ UMBRA_ASSUME_NONNULL_END
 // (docs/adr/0003-no-allocations-on-the-hot-path.md): in Release, its
 // condition is type-checked but never evaluated, and nothing is checked.
 // It may stand in a nonblocking function.
+//
+// The Release form names its operands only in decltype, never in a branch
+// left untaken: nvcc's front end takes the std::source_location::current()
+// of such a branch, a consteval call, to make every constexpr function that
+// holds the assertion consteval too, and a call that is not a constant
+// expression then fails to compile.
 #ifdef NDEBUG
-#define UMBRA_DEBUG_ASSERT(condition, why) \
-  (false ? UMBRA_ASSERT(condition, why) : void())
+#define UMBRA_DEBUG_ASSERT(condition, why)                           \
+  static_cast<void>(sizeof(decltype(static_cast<bool>(condition))) + \
+                    sizeof(decltype(std::string_view(why))))
 #else
 #define UMBRA_DEBUG_ASSERT(condition, why) UMBRA_ASSERT(condition, why)
 #endif
