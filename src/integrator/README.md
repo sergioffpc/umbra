@@ -27,3 +27,9 @@ Public headers (`include/umbra/integrator/`):
 rendering module from a kernel, for nvcc to compile them whenever the GPU
 module builds; nothing runs it. What marks them is core's
 `single_source.h`.
+
+Its physical properties are tested through the test support of
+`tests/integrator/`, which the tests of the other rendering modules share
+(see **Testing policy** in `CONTRIBUTING.md`): the chi-square test of a
+sampling routine, the white furnace, the reciprocity of a BSDF, and the
+agreement of the CPU's and the GPU's films.

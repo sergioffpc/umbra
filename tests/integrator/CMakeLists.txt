@@ -1,5 +1,36 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 
-umbra_add_test(umbra_integrator_tests SOURCES placeholder_test.cc
-               DEPENDS camera device film integrator light math sampling)
+# The tests of the physical properties of light transport, which the tests
+# of every rendering module share: the chi-square test of a sampling
+# routine, the white furnace, the reciprocity of a BSDF and the agreement
+# of two devices' films. GoogleTest's assertion results are their answers.
+umbra_add_test_support(
+  integrator
+  SOURCES
+  chi_square.cc
+  device_agreement.cc
+  white_furnace.cc
+  DEPENDS
+  math)
+find_package(GTest CONFIG REQUIRED)
+target_link_libraries(umbra_integrator_test_support PUBLIC GTest::gtest)
+
+umbra_add_test(
+  umbra_integrator_tests
+  SOURCES
+  chi_square_test.cc
+  device_agreement_test.cc
+  placeholder_test.cc
+  reciprocity_test.cc
+  white_furnace_test.cc
+  DEPENDS
+  camera
+  device
+  film
+  integrator
+  light
+  math
+  sampling)
+target_link_libraries(umbra_integrator_tests
+                      PRIVATE umbra_integrator_test_support)
