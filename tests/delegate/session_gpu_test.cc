@@ -16,20 +16,18 @@
 // a stage brings, the materials, lights and camera as the render delegate syncs
 // them, which a change set made by hand leaves out.
 //
-// The stage renders smaller and with fewer samples than the example does,
-// 128 × 128 pixels at 4 samples each, to keep within the tests' time limit
-// on the CPU; the scene, and so what the devices are compared on, is the
-// example's.
+// A layer of the test's own renders the example smaller and with fewer
+// samples than its own settings do, 128 × 128 pixels at 4 samples each, to
+// keep within the tests' time limit on the CPU; the scene, and so what the
+// devices are compared on, is the example's.
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <cstddef>
 #include <filesystem>
-#include <fstream>
-#include <memory>
+#include <format>
 #include <span>
-#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -42,58 +40,64 @@
 namespace umbra::delegate {
 namespace {
 
-// The resolution and the samples per pixel of the example, and those the
-// test renders.
-constexpr std::string_view kExampleResolution = "int2 resolution = (512, 512)";
-constexpr std::string_view kTestResolution = "int2 resolution = (128, 128)";
-constexpr std::string_view kExampleSamples = "int umbra:samplesPerPixel = 256";
-constexpr std::string_view kTestSamples = "int umbra:samplesPerPixel = 4";
 // The pixels of the test's render.
 constexpr std::size_t kPixels = 128 * 128;
 
-// How closely the films must agree: float32 rounding, but for the pixels
-// some of whose samples graze an edge, half a percent of them, as the
-// device's own comparison allows.
-constexpr integrator::testing::Agreement kAgreement{
-    .tolerance = 1e-3F,
-    .most_mismatches = kPixels / 200,
-};
+// How closely the films must agree: rounding, but for the edge pixels.
+constexpr integrator::testing::Agreement kAgreement =
+    integrator::testing::EdgeAgreement(kPixels);
 
-// The text of `path`, or an empty string when it cannot be read.
-std::string ReadText(const std::filesystem::path& path) {
-  std::ifstream file(path);
-  std::ostringstream text;
-  text << file.rdbuf();
-  return text.str();
-}
-
-// `text` with its first `from` replaced by `to`, or empty when it holds no
-// `from`.
-std::string Replaced(std::string text, std::string_view from,
-                     std::string_view to) {
-  const std::size_t at = text.find(from);
-  if (at == std::string::npos) {
-    return {};
-  }
-  return text.replace(at, from.size(), to);
-}
-
-// The example Cornell box, at the test's resolution and samples per pixel,
-// or empty when the example no longer says what the test replaces.
+// A layer over the example Cornell box, as the reference scene of
+// tests/references/cornell_box.usda is: the example's stage as a sublayer,
+// by its absolute path since the layer is written elsewhere, rendered by
+// render settings of its own at the test's resolution and samples, into
+// its color and depth.
 std::string CornellBox() {
-  const std::string example =
-      ReadText(std::filesystem::path(UMBRA_EXAMPLES_DIR) / "cornell_box.usda");
-  return Replaced(Replaced(example, kExampleResolution, kTestResolution),
-                  kExampleSamples, kTestSamples);
+  const std::filesystem::path example =
+      std::filesystem::path(UMBRA_EXAMPLES_DIR) / "cornell_box.usda";
+  return std::format(R"(#usda 1.0
+(
+    subLayers = [@{}@]
+    defaultPrim = "World"
+    metersPerUnit = 0.001
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/devices"
+)
+
+over Scope "Render"
+{{
+    def RenderSettings "devices"
+    {{
+        rel camera = </World/camera>
+        int2 resolution = (128, 128)
+        int umbra:samplesPerPixel = 4
+        rel products = </Render/devices_product>
+    }}
+
+    def RenderProduct "devices_product"
+    {{
+        token productName = "cornell_box.exr"
+        rel orderedVars = [</Render/color>, </Render/depth>]
+    }}
+
+    def RenderVar "color"
+    {{
+        uniform string sourceName = "color"
+    }}
+
+    def RenderVar "depth"
+    {{
+        uniform string sourceName = "depth"
+    }}
+}}
+)",
+                     example.string());
 }
 
 // The GPU renders the example's unlit base color, and its depth, as the CPU
 // does, within kAgreement.
 TEST(SessionGpuTest, RendersTheCornellBoxAsTheCpuDoes) {
   const std::string usda = CornellBox();
-  ASSERT_FALSE(usda.empty())
-      << "examples/cornell_box.usda no longer sets the resolution and the "
-         "samples per pixel this test replaces";
   const auto initialized = StageRender::Initialize();
   ASSERT_TRUE(initialized.has_value()) << initialized.error().message();
   auto module = device::gpu::Module::Load(UMBRA_GPU_MODULE_PATH);

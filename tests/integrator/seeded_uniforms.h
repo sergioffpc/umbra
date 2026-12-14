@@ -7,8 +7,9 @@
 // and then by chance, at its significance level; with a fixed seed it
 // either passes on every run or fails on every run, so a failure is never a
 // flake, and a test that passes keeps passing until the code it checks
-// changes. Another seed checks other numbers: a test that passes on most
-// seeds but fails on one has met the chance its significance level allows.
+// changes. To check other numbers, change kTestSeed: a test that passes on
+// most seeds but fails on one has met the chance its significance level
+// allows.
 //
 // The tests draw independent uniforms, not the sampler's low-discrepancy
 // sequence (include/umbra/sampling/sampler.h): a goodness-of-fit test
@@ -43,8 +44,6 @@ class SeededUniforms {
  public:
   // The stream of kTestSeed.
   SeededUniforms() = default;
-  // The stream of `seed`, to check other numbers.
-  explicit SeededUniforms(std::uint64_t seed) : engine_(seed) {}
 
   // The next uniform: the engine's top 24 bits, a float's precision, so
   // that every value is exact in float and none rounds up to 1.

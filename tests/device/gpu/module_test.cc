@@ -456,15 +456,9 @@ std::unique_ptr<device::Device> UsableGpu(const Module& module) {
   return created.has_value() ? *std::move(created) : nullptr;
 }
 
-// How closely the films must agree: the relative difference of float32
-// rounding in two different intersection tests and transform paths, but for
-// the pixels that some samples see across an edge, where Embree and OptiX
-// may split a sample between two triangles, or hit and miss a silhouette,
-// differently: half a percent of them.
-constexpr integrator::testing::Agreement kAgreement{
-    .tolerance = 1e-3F,
-    .most_mismatches = kPixels / 200,
-};
+// How closely the films must agree: rounding, but for the edge pixels.
+constexpr integrator::testing::Agreement kAgreement =
+    integrator::testing::EdgeAgreement(kPixels);
 
 // The GPU's depth, normals, colors and albedos match the CPU's within
 // kAgreement, on an image most of whose rays hit.

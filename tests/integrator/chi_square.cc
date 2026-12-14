@@ -230,6 +230,13 @@ double Integrate(const DensityPerArea& density, const Imath::V2d& min,
     cell.observed += 1.0;
   }
   const std::vector<Cell> tested = Pooled(std::move(cells));
+  // One cell holds every sample whatever the density: it has no degree of
+  // freedom, and tests nothing.
+  if (tested.size() < 2) {
+    return ::testing::AssertionFailure()
+           << "the grid leaves " << tested.size()
+           << " cell after pooling: cut the rectangle finer";
+  }
   double statistic = 0.0;
   for (const Cell& cell : tested) {
     const double deviation = cell.observed - cell.expected;

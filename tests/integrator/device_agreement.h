@@ -39,14 +39,34 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::integrator::testing {
 
+// The relative difference of float32 rounding in two implementations of
+// the same arithmetic, which Agreement allows by default.
+inline constexpr float kRoundingAgreement = 1e-3F;
+
 // How closely two devices' films must agree.
 struct Agreement {
   // The relative difference a value may take: of the order of float32's
   // rounding in two different implementations.
-  float tolerance = 1e-3F;
+  float tolerance = kRoundingAgreement;
   // The most pixels that may differ by more: those on edges.
   std::size_t most_mismatches = 0;
 };
+
+// The share of a film's pixels that may graze an edge, where the two ray
+// tracers may split a sample between two triangles, or between a hit and a
+// miss, differently: one pixel in 200, half a percent, which a scene of
+// a few large objects keeps well under.
+inline constexpr std::size_t kPixelsPerEdgeMismatch = 200;
+
+// The agreement of two renders of `pixels` pixels of a scene whose edges
+// cross the image: kRoundingAgreement, and a share of
+// 1 / kPixelsPerEdgeMismatch of the pixels on edges.
+[[nodiscard]] constexpr Agreement EdgeAgreement(std::size_t pixels) {
+  return {
+      .tolerance = kRoundingAgreement,
+      .most_mismatches = pixels / kPixelsPerEdgeMismatch,
+  };
+}
 
 // Whether the films `cpu` and `gpu`, of `channels` channels each, agree
 // within `agreement`. A failure says how many pixels differ and the first

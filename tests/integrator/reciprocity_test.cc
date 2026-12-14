@@ -6,6 +6,12 @@
 // normalized Phong lobe are reciprocal, and pass, for one value or one per
 // wavelength; a lobe weighted by the cosine of one of its directions alone
 // is not, and fails.
+//
+// Source:
+// - Eric P. Lafortune and Yves D. Willems, "Using the Modified Phong
+//   Reflectance Model for Physically Based Rendering", Report CW 197,
+//   Department of Computer Science, KU Leuven, 1994; the normalized,
+//   reciprocal Phong lobe.
 
 #include "reciprocity.h"
 
@@ -18,14 +24,21 @@
 
 #include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 namespace umbra::integrator::testing {
 namespace {
 
 using Direction = math::Directionf<math::World>;
 
-// The cosine of a direction with the surface's normal, +Z.
-float CosTheta(const Direction& direction) { return direction.z(); }
+// The surface's normal, +Z.
+const Direction kNormal =
+    Direction::FromUnit(math::Vectorf<math::World>(0.0F, 0.0F, 1.0F));
+
+// The cosine of a direction with the surface's normal.
+float CosTheta(const Direction& direction) {
+  return math::Cosine(direction, kNormal);
+}
 
 // Lambertian reflection of albedo 1: 1/π for two directions above the
 // surface, 0 otherwise.
@@ -43,10 +56,10 @@ float Phong(const Direction& incoming, const Direction& outgoing) {
   if (CosTheta(incoming) <= 0.0F || CosTheta(outgoing) <= 0.0F) {
     return 0.0F;
   }
-  // The mirror of `incoming` about +Z.
-  const float alignment = (-incoming.x() * outgoing.x()) +
-                          (-incoming.y() * outgoing.y()) +
-                          (incoming.z() * outgoing.z());
+  // The mirror of `incoming` about the normal, of unit length as it is.
+  const Direction mirror = Direction::FromUnit(
+      math::Vectorf<math::World>(-incoming.x(), -incoming.y(), incoming.z()));
+  const float alignment = math::Cosine(mirror, outgoing);
   return (kExponent + 2.0F) / (2.0F * std::numbers::pi_v<float>)*std::pow(
                                   std::fmax(alignment, 0.0F), kExponent);
 }

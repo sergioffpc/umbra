@@ -32,6 +32,12 @@ constexpr SampledRectangle kUnitSquare{
 // The uniform density over the unit square: 1 per unit area.
 double Uniform(const Imath::V2d& /*point*/) { return 1.0; }
 
+// x = √u, the inversion of the density 2x along x; y stays uniform.
+Imath::V2d RampInversion(const Imath::V2f& uniforms) {
+  return {std::sqrt(static_cast<double>(uniforms.x)),
+          static_cast<double>(uniforms.y)};
+}
+
 // For two degrees of freedom, the tail is e^(−x/2).
 TEST(ChiSquareTailTest, IsExponentialForTwoDegrees) {
   for (const double statistic : {0.5, 2.0, 4.0, 10.0, 40.0}) {
@@ -111,21 +117,13 @@ TEST(FollowsDensityTest, PassesTheUniformRoutine) {
 // x = 0.
 TEST(FollowsDensityTest, PassesARampDrawnByInversion) {
   const auto ramp = [](const Imath::V2d& point) { return 2.0 * point.x; };
-  const auto inversion = [](const Imath::V2f& uniforms) {
-    return Imath::V2d(std::sqrt(static_cast<double>(uniforms.x)),
-                      static_cast<double>(uniforms.y));
-  };
-  EXPECT_TRUE(FollowsDensity(inversion, ramp, kUnitSquare, 100000));
+  EXPECT_TRUE(FollowsDensity(RampInversion, ramp, kUnitSquare, 100000));
 }
 
 // The same routine claimed to draw uniformly: a sampling routine with the
 // wrong density, the error the test exists to catch.
 TEST(FollowsDensityTest, FailsARoutineOfAnotherDensity) {
-  const auto inversion = [](const Imath::V2f& uniforms) {
-    return Imath::V2d(std::sqrt(static_cast<double>(uniforms.x)),
-                      static_cast<double>(uniforms.y));
-  };
-  EXPECT_FALSE(FollowsDensity(inversion, Uniform, kUnitSquare, 100000));
+  EXPECT_FALSE(FollowsDensity(RampInversion, Uniform, kUnitSquare, 100000));
 }
 
 // A slight error fails too, given samples enough to resolve it: x = u^1.05
