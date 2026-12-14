@@ -28,6 +28,7 @@ class Random48 {
  public:
   // The sequence of `seed`.
   explicit Random48(std::uint64_t seed)
+      // NOLINTNEXTLINE(google-runtime-int): Imath's Rand48 takes one.
       : random_(static_cast<unsigned long>(seed)) {}
 
   // The next number of the sequence, uniform in [`low`, `high`).
