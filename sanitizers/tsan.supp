@@ -37,3 +37,13 @@ called_from_lib:libsanitizer-collection.so
 # lock, and reports the pool's threads registering themselves as a race.
 # umbra uses no tsl::robin_map of its own.
 race:tsl::detail_robin_hash::robin_hash<std::__1::pair<std::__1::__thread_id
+
+# OpenImageIO: thread_pool::push allocates a task's std::promise state and
+# hands it to a pool thread through a queue guarded by OIIO::spin_mutex, whose
+# TSan annotations compile away in the uninstrumented libOpenImageIO_Util.
+# When a pool thread that is awake pops the task, TSan sees no edge between
+# the allocation and the thread locking the promise's mutex, and reports a
+# race (issue 818). Uninstrumented code leaves no frames in the accesses'
+# stacks, so the entry matches the pool threads' creation stack instead.
+# Only OIIO's own work runs on those threads.
+race:OpenImageIO::*::thread_pool::Impl::set_thread
