@@ -162,9 +162,9 @@ constexpr std::array<float, kSeriesTerms> CumulativeSeries() {
         (order == 0 ? a_0 : 0.0) +
         (factor * (-a_1 + (four_power * a_2) - (nine_power * a_3)));
     coefficient =
-        static_cast<float>(window_coefficient / ((2.0 * order + 1.0) * a_0));
+        static_cast<float>(window_coefficient / (((2.0 * order) + 1.0) * a_0));
     ++order;
-    factor *= -two_pi_squared / ((2.0 * order - 1.0) * (2.0 * order));
+    factor *= -two_pi_squared / (((2.0 * order) - 1.0) * (2.0 * order));
     four_power *= 4.0;
     nine_power *= 9.0;
   }
