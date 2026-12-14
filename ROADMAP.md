@@ -24,13 +24,14 @@ render farm*).
 
 ## Releases
 
-0.1.0 laid umbra's foundations, 0.2.0 settled the command line, and 0.3.0
-gave umbra a render farm manager. The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer
+0.1.0 laid umbra's foundations, 0.2.0 settled the command line, 0.3.0
+gave umbra a render farm manager, and 0.4.0 laid the ground the integrator
+is written on, so that its mistakes are caught by the build rather than by
+review. The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer
 whose wavefront stages are written once and compiled for the CPU and for CUDA.
-0.4.0 lays the ground it is written on, so that its mistakes are caught by
-the build rather than by review. The integrator's issues open the three
-releases after that; each later release builds on what the one before it
-renders. Within a release, the order below is the order of the work.
+Its issues open the next three releases; each later release builds on what
+the one before it renders. Within a release, the order below is the order of
+the work.
 
 ### [0.1.0: the foundations](https://github.com/sergioffpc/umbra/milestone/10)
 
@@ -72,6 +73,8 @@ of umbra's release image by an agent on each host
    ([#635](https://github.com/sergioffpc/umbra/issues/635)), and the users' documentation ([#636](https://github.com/sergioffpc/umbra/issues/636)).
 
 ### [0.4.0: the ground the path tracer stands on](https://github.com/sergioffpc/umbra/milestone/15)
+
+**Released on 2026-12-14.**
 
 The integrator is the code where a mistake is silent: a wrong coordinate
 space, a pdf in the wrong measure, a missing cosine. The types and tests
