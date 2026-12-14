@@ -64,3 +64,36 @@ target_link_libraries(umbra_delegate_session_tests PRIVATE
 umbra_enable_exceptions(umbra_delegate_session_tests)
 target_include_directories(umbra_delegate_session_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/delegate")
+
+# The render end to end on a GPU, against the same render on the CPU,
+# through the GPU module of the build tree: it needs a GPU. It renders the
+# example Cornell box, and compares the films by the integrator's test of
+# two devices' films.
+if(UMBRA_GPU_ENABLED)
+  umbra_add_test(
+    umbra_delegate_gpu_tests
+    SOURCES
+    session_gpu_test.cc
+    stage_render.cc
+    DEPENDS
+    coordinator
+    delegate
+    device::cpu
+    device::gpu
+    ext::embree
+    ext::ocio
+    ext::usd
+    render
+    LABELS
+    gpu)
+  target_link_libraries(umbra_delegate_gpu_tests PRIVATE work
+                        umbra_integrator_test_support)
+  umbra_enable_exceptions(umbra_delegate_gpu_tests)
+  target_include_directories(umbra_delegate_gpu_tests PRIVATE
+                             "${PROJECT_SOURCE_DIR}/src/delegate")
+  target_compile_definitions(
+    umbra_delegate_gpu_tests
+    PRIVATE UMBRA_GPU_MODULE_PATH="$<TARGET_FILE:umbra_device_gpu_backend>"
+            UMBRA_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")
+  add_dependencies(umbra_delegate_gpu_tests umbra_device_gpu_backend)
+endif()

@@ -13,9 +13,11 @@
 // its y flip and the aperture offset by single rays; the clipping range by
 // t growing as 1 / cos of the ray's angle to the axis; the thin lens by
 // every lens sample of a pixel meeting the same point of the plane in
-// focus, which is what being in focus means; the shutter by the camera's
-// position at a time; and the world transform by unit directions with
-// distances scaled as the transform scales lengths.
+// focus, which is what being in focus means; the lens's sampling by the
+// chi-square test of tests/integrator/chi_square.h, the points rays leave
+// from uniform over the lens; the shutter by the camera's position at a
+// time; and the world transform by unit directions with distances scaled
+// as the transform scales lengths.
 //
 // And, as property tests over the domains of tests/camera/camera_domains.h
 // and tests/math/property_domains.h, what must hold for every input, not
@@ -51,6 +53,7 @@
 #include <span>
 
 #include "camera_domains.h"
+#include "chi_square.h"
 #include "property_domains.h"
 #include "umbra/camera/frame_camera.h"
 #include "umbra/device/device.h"
@@ -443,6 +446,48 @@ TEST(GenerateRayTest, GivesWorldDirectionsOfUnitLength) {
 
   ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
   EXPECT_FLOAT_EQ(ray.t_min, 1.0F);
+}
+
+// A thin lens of radius 1 m, focused 1 m away, at the world's origin, whose
+// rays leave from the point of the lens their lens samples give: the
+// lens's own coordinates, for the chi-square test below.
+CameraModel UnitLens() {
+  return {
+      .resolution = {1.0F, 1.0F},
+      .screen_min = {-1.0F, -1.0F},
+      .screen_size = {2.0F, 2.0F},
+      .lens_radius = 1.0F,
+      .focus_distance = 1.0F,
+      .near = 0.1F,
+      .far = 10.0F,
+      .motion_blur = device::MotionBlur::kDisabled,
+  };
+}
+
+// The lens is sampled uniformly over its area, so that every lens sample
+// weighs alike: the points a million rays leave from, in a histogram of
+// 32 × 32 cells over the lens's square, follow the uniform density of the
+// unit disk, 1/π per m² inside it and 0 outside, by the chi-square test of
+// tests/integrator/chi_square.h. A map that crowded the center, as the
+// polar map r = u would, or left a gap, fails.
+TEST(GenerateRayTest, SamplesTheLensUniformly) {
+  const CameraModel lens = UnitLens();
+  const auto sampler = [&lens](const Imath::V2f& uniforms) {
+    const CameraRay ray = GenerateRay(lens, 0, 0, {.lens = uniforms});
+    return Imath::V2d(static_cast<double>(ray.origin.x()),
+                      static_cast<double>(ray.origin.y()));
+  };
+  const auto density = [](const Imath::V2d& point) {
+    return point.length2() <= 1.0 ? std::numbers::inv_pi : 0.0;
+  };
+  EXPECT_TRUE(integrator::testing::FollowsDensity(sampler, density,
+                                                  {
+                                                      .min = Imath::V2d(-1.0),
+                                                      .max = Imath::V2d(1.0),
+                                                      .columns = 32,
+                                                      .rows = 32,
+                                                  },
+                                                  1000000));
 }
 
 // The bound, in ulps of 1, on how far outside the unit disk the concentric

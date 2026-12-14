@@ -1009,6 +1009,17 @@ double focus_distance = 0.0;
   it links, are libraries of the deps image that only tests link:
   `python3 -m forge lint --only modules` fails when any other target
   reaches either.
+- A rendering algorithm is checked by the physical property that shows it
+  right, through the test support of `tests/integrator/`
+  (`umbra_integrator_test_support`), one entry point per property: a
+  sampling routine's density integrates to 1 and its samples follow it, by
+  a chi-square test (`chi_square.h`); a white furnace renders the
+  environment's radiance at every pixel, within a tolerance derived from
+  the sample count (`white_furnace.h`); a BSDF is reciprocal
+  (`reciprocity.h`); and the CPU and the GPU render the same films
+  (`device_agreement.h`). The significance levels and tolerances are stated
+  once, there, and the statistical tests draw from a fixed seed
+  (`seeded_uniforms.h`), so that a failure is never a flake.
 - Tests are not linted, so the function limits do not bind a test's body;
   they are formatted and checked by the shared validators (see
   [Style and lint](#style-and-lint)).

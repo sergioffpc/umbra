@@ -20,6 +20,13 @@
 // its cumulative at the offset it gives is the uniform it was given.
 // Inversion draws from the density only if all three hold for every
 // uniform, not only for those a hand picks.
+//
+// And, as the integrator's tests check every sampling routine, by the
+// chi-square test of tests/integrator/chi_square.h: the offsets of both axes
+// together, drawn from a million pairs of uniforms, fill a histogram over
+// the filter's square as its density f(x, y) = p(x) p(y) predicts. That
+// checks the two axes as the camera takes them, the separable product
+// included, and every uniform's offset at once rather than one by one.
 
 #include "umbra/film/pixel_filter.h"
 
@@ -31,6 +38,7 @@
 #include <cmath>
 #include <numbers>
 
+#include "chi_square.h"
 #include "property_domains.h"
 
 namespace umbra::film {
@@ -108,6 +116,29 @@ TEST(SamplePixelFilterTest, SamplesEachAxisApart) {
 
   EXPECT_FLOAT_EQ(offset.x, SamplePixelFilter(0.25F));
   EXPECT_FLOAT_EQ(offset.y, SamplePixelFilter(0.75F));
+}
+
+// The offsets of a million pairs of uniforms, in a histogram of 30 × 30
+// cells of a twentieth of a pixel, follow the filter's density, the product
+// of each axis's: the samples a pixel takes are distributed with its
+// filter, which makes the weight of each 1.
+TEST(SamplePixelFilterTest, PassesTheChiSquareTest) {
+  constexpr double kHalfWidth = 0.5 * static_cast<double>(kPixelFilterWidth);
+  const auto sampler = [](const Imath::V2f& uniforms) {
+    return Imath::V2d(SamplePixelFilter(uniforms.x, uniforms.y));
+  };
+  const auto density = [](const Imath::V2d& offset) {
+    return Density(offset.x) * Density(offset.y);
+  };
+  EXPECT_TRUE(
+      integrator::testing::FollowsDensity(sampler, density,
+                                          {
+                                              .min = Imath::V2d(-kHalfWidth),
+                                              .max = Imath::V2d(kHalfWidth),
+                                              .columns = 30,
+                                              .rows = 30,
+                                          },
+                                          1000000));
 }
 
 // Near 1, where the window is flat and C rounds to ulps of 1, as coarse as

@@ -17,6 +17,15 @@
 // transforms, interpolated motion at each ray's time and turned normals to
 // world space right, since they share none of that code; an error in either
 // would show as a region of pixels that differ, not as scattered edge pixels.
+// The comparison is the integrator's test of two devices' films
+// (tests/integrator/device_agreement.h).
+//
+// A second render of the scene, through a thin lens and by a camera that
+// moves within the shutter, compares the single-source camera rays
+// (include/umbra/camera/camera_rays.h) as each compiler builds them: the
+// lens samples and the shutter's time take the branches of GenerateRay that
+// a still pinhole leaves out, and the depth of every pixel depends on where
+// its rays leave the lens and when.
 // The base colors cover a material per prototype, a material per triangle,
 // a prototype with none, and the lights' own colors, each looked up through
 // tables of their own on each device.
@@ -36,6 +45,7 @@
 #include <utility>
 #include <vector>
 
+#include "device_agreement.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
@@ -227,6 +237,10 @@ class Scene {
     sphere_at_ = {Translation<math::Light>(0.0, 3.0, 0.0)};
     rect_at_ = {RotationX(-0.5, 3.0, 2.5, -2.0)};
     camera_at_ = {Translation<math::Camera>(0.0, 1.0, 8.0)};
+    moving_camera_at_ = {
+        Translation<math::Camera>(0.0, 1.0, 8.0),
+        Translation<math::Camera>(0.4, 1.2, 8.0),
+    };
     cube_instances_ = {
         device::Instance{.to_world = still_, .primvars = {}},
         device::Instance{.to_world = other_, .primvars = {}},
@@ -286,6 +300,19 @@ class Scene {
     changes.cameras.added = cameras_;
     return changes;
   }
+  // The change set of Changes, seen instead by a 35 mm camera at f/1, a lens
+  // 1.75 cm in radius, focused on the still cube 7 m away, which moves
+  // 0.4 m right and 0.2 m up within the shutter.
+  [[nodiscard]] device::ChangeSet LensChanges() {
+    device::ChangeSet changes = Changes();
+    device::Camera& camera = cameras_.front();
+    camera.camera_to_world = moving_camera_at_;
+    camera.focal_length = 0.035;
+    camera.aperture = {0.036, 0.024};
+    camera.f_stop = 1.0;
+    camera.focus_distance = 7.0;
+    return changes;
+  }
 
  private:
   // A prototype `number` at `path`, with the points of each motion sample,
@@ -322,8 +349,10 @@ class Scene {
       moving_, origin_, deforming_at_;
   // The transforms of each light's instance.
   std::vector<math::Transformd<math::Light, math::World>> sphere_at_, rect_at_;
-  // The camera's transform.
-  std::vector<math::Transformd<math::Camera, math::World>> camera_at_;
+  // The camera's transform, still, and one per motion sample of the
+  // camera of LensChanges.
+  std::vector<math::Transformd<math::Camera, math::World>> camera_at_,
+      moving_camera_at_;
   // The instances of each prototype.
   std::vector<device::Instance> cube_instances_, ground_instances_,
       deforming_instances_;
@@ -427,41 +456,12 @@ std::unique_ptr<device::Device> UsableGpu(const Module& module) {
   return created.has_value() ? *std::move(created) : nullptr;
 }
 
-// The pixels where `cpu` and `gpu` differ by more than `tolerance`, relative
-// to the CPU's value for those above 1: both or neither infinite.
-std::size_t CountMismatches(std::span<const float> cpu,
-                            std::span<const float> gpu, std::size_t channels,
-                            float tolerance) {
-  std::size_t mismatches = 0;
-  for (std::size_t pixel = 0; pixel < cpu.size() / channels; ++pixel) {
-    bool differs = false;
-    for (std::size_t channel = 0; channel < channels; ++channel) {
-      const float expected =
-          cpu.subspan((pixel * channels) + channel, 1).front();
-      const float actual = gpu.subspan((pixel * channels) + channel, 1).front();
-      if (std::isinf(expected) || std::isinf(actual)) {
-        differs = differs || expected != actual;
-        continue;
-      }
-      const float scale = std::fmax(1.0F, std::fabs(expected));
-      differs = differs || std::fabs(expected - actual) > tolerance * scale;
-    }
-    mismatches += differs ? 1 : 0;
-  }
-  return mismatches;
-}
-
-// The pixels that may differ: those that some samples see across an edge, where
-// Embree and OptiX may split a sample between two triangles, or hit and miss a
-// silhouette, differently. Half a percent of them.
-constexpr std::size_t kMostMismatches = kPixels / 200;
-// The relative difference allowed elsewhere: float32 rounding in two
-// different intersection tests and transform paths.
-constexpr float kTolerance = 1e-3F;
+// How closely the films must agree: rounding, but for the edge pixels.
+constexpr integrator::testing::Agreement kAgreement =
+    integrator::testing::EdgeAgreement(kPixels);
 
 // The GPU's depth, normals, colors and albedos match the CPU's within
-// kTolerance, but for at most kMostMismatches edge pixels, on an image most
-// of whose rays hit.
+// kAgreement, on an image most of whose rays hit.
 TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();
@@ -482,14 +482,11 @@ TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
   const Buffers expected = Render(cpu);
   const Buffers actual = Render(*gpu);
 
-  EXPECT_LE(CountMismatches(expected.depth, actual.depth, 1, kTolerance),
-            kMostMismatches);
-  EXPECT_LE(CountMismatches(expected.normal, actual.normal, 3, kTolerance),
-            kMostMismatches);
-  EXPECT_LE(CountMismatches(expected.color, actual.color, 3, kTolerance),
-            kMostMismatches);
-  EXPECT_LE(CountMismatches(expected.albedo, actual.albedo, 3, kTolerance),
-            kMostMismatches);
+  using integrator::testing::FilmsAgree;
+  EXPECT_TRUE(FilmsAgree(expected.depth, actual.depth, 1, kAgreement));
+  EXPECT_TRUE(FilmsAgree(expected.normal, actual.normal, 3, kAgreement));
+  EXPECT_TRUE(FilmsAgree(expected.color, actual.color, 3, kAgreement));
+  EXPECT_TRUE(FilmsAgree(expected.albedo, actual.albedo, 3, kAgreement));
   // The colors are those of the materials and lights, not all one: the
   // ground's red covers part of the image.
   EXPECT_NE(std::ranges::min(expected.color), std::ranges::max(expected.color));
@@ -497,6 +494,34 @@ TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
   EXPECT_GT(std::ranges::count_if(
                 expected.depth, [](float depth) { return !std::isinf(depth); }),
             static_cast<std::ptrdiff_t>(kPixels / 4));
+}
+
+// Through a thin lens, by a moving camera, the GPU's depth and colors match
+// the CPU's within kAgreement: both devices cast the same camera rays, from
+// the same points of the lens at the same times.
+TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<device::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  const auto embree = ext::embree::Initialize();
+  ASSERT_TRUE(embree.has_value()) << embree.error().message();
+  device::cpu::CpuDevice cpu(0);
+  Scene scene;
+  const device::ChangeSet changes = scene.LensChanges();
+  const auto cpu_committed = cpu.Commit(changes);
+  ASSERT_TRUE(cpu_committed.has_value()) << cpu_committed.error().message();
+  const auto gpu_committed = gpu->Commit(changes);
+  ASSERT_TRUE(gpu_committed.has_value()) << gpu_committed.error().message();
+  const Buffers expected = Render(cpu);
+  const Buffers actual = Render(*gpu);
+  using integrator::testing::FilmsAgree;
+  EXPECT_TRUE(FilmsAgree(expected.depth, actual.depth, 1, kAgreement));
+  EXPECT_TRUE(FilmsAgree(expected.color, actual.color, 3, kAgreement));
+  // Not an empty image: the depth varies over it, as the scene does.
+  EXPECT_NE(std::ranges::min(expected.depth), std::ranges::max(expected.depth));
 }
 
 }  // namespace
