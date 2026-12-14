@@ -64,7 +64,7 @@
 // the thread holding it, a dlopen or an exception being unwound, lets go, which
 // is soon unless the reporter interrupted a thread holding a lock that thread
 // then needs. No watchdog bounds them, unlike the crash report's: SIGUSR1 must
-// not end the process. Ctrl+\ is bounded: a second one, while the first report
+// not end the process. Ctrl-\ is bounded: a second one, while the first report
 // hangs, ends the process after ten seconds (step 1).
 
 #include "thread_stacks.h"

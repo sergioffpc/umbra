@@ -8,8 +8,8 @@ flag selects, such as ``check --all`` or ``bench --compare``. The table,
 COMMANDS, holds each command's flavors with their options, help and an
 example; the command line, its help and the shell completion are written from
 it (forge.cli, forge.completion). The options select the steps too: ``check
---preset asan --label gpu`` runs the labelled tests under compute-sanitizer
-(see check).
+--preset asan --label gpu`` runs the labeled tests under compute-sanitizer,
+and ``check --since BASE`` only the tests a change needs (see check).
 
 A flavor's command line is a list of steps, run in order until the first
 that fails. A step is a program run as a subprocess from the repository root
@@ -17,7 +17,8 @@ that fails. A step is a program run as a subprocess from the repository root
 ``forge`` imported and called with an explicit argv. Each step is echoed to
 stderr before it runs, prefixed with ``+ ``: a program as its command line,
 preceded by the environment variables it sets, and a call as its module and
-arguments.
+arguments. ``lint --json FILE`` runs its steps inside a Findings, which writes
+the failures they record as JSON records (see ``checks.report``).
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -31,6 +32,7 @@ import subprocess
 import sys
 
 from checks import git
+from checks import report as failures
 from forge import bench as bench_module
 from forge import github
 from forge import layer_image as layer_image_module
@@ -113,6 +115,15 @@ OSS_FUZZ_DEPENDENCIES = {
     ),
 }
 
+# The program that rewrites the reference images of tests/references/, in
+# the build tree of the release preset, the one preset that renders them,
+# and the environment umbra requires, which it passes on to umbra.
+WRITE_REFERENCES = "umbra_write_references"
+REFERENCES_PROGRAM = (
+    BUILD_DIR / Preset.RELEASE / "tests" / "references" / WRITE_REFERENCES
+)
+UMBRA_ENV = {"USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY": "1"}
+
 # The CTest labels of the tests that the test presets leave out: those that
 # need a GPU.
 CTEST_LABELS = ("gpu",)
@@ -134,13 +145,22 @@ class Options:
         label: A regular expression. When given, check runs only the tests
             with a matching CTest label, from the build tree; otherwise the
             test preset runs, which leaves out the tests of CTEST_LABELS.
+        test_filter: A regular expression. When given, check runs only the
+            tests whose CTest name matches.
         verbose: Whether the tools print as much as they can: the
             configure's messages down to TRACE, every command the build
             runs, and the full output of every test.
         since: The commit lint compares HEAD with, linting only what changed
-            since; None to lint every file.
+            since; None to lint every file. For check, the commit since which
+            the changes select the tests to run; None for every test.
         only: The one check of lint that runs, descriptions or modules; None
             for every check.
+        json: The file that lint also writes its failures to as JSON
+            records, ``-`` for standard output; None for none.
+        junit: The file that check has ctest write its JUnit report to;
+            None for none.
+        summary: The JSON records that lint --summary, or the JUnit report
+            that check --summary, writes to the job's summary.
         check: Whether format only checks, failing when it would change a
             file.
         fuzz_target: The fuzz target to run; None for every one.
@@ -231,9 +251,13 @@ class Options:
 
     preset: Preset = Preset.DEBUG
     label: str | None = None
+    test_filter: str | None = None
     verbose: bool = False
     since: str | None = None
     only: str | None = None
+    json: str | None = None
+    junit: str | None = None
+    summary: str = ""
     check: bool = False
     fuzz_target: str | None = None
     fuzz_seconds: int = FUZZ_SECONDS
@@ -373,7 +397,78 @@ class Call:
         return status
 
 
-Step = Program | Call
+def run_steps(steps: Sequence["Step"]) -> tuple[int, "Step | None"]:
+    """Runs the steps in order, echoing each, until the first that fails.
+
+    A Findings is not echoed: its steps are.
+
+    Returns:
+        The exit status of the step that failed and that step, or 0 and None
+        when every step passed.
+    """
+    for step in steps:
+        if not isinstance(step, Findings):
+            print(f"+ {step}", file=sys.stderr, flush=True)
+        status = step.run()
+        if status:
+            return status, step
+    return 0, None
+
+
+@dataclasses.dataclass(frozen=True)
+class Findings:
+    """Steps whose failures are also written as JSON records.
+
+    The steps record their failures through ``checks.report``; a step that
+    fails without recording any, such as a program that reports in its own
+    words, is recorded as one failure about no file, whose rule is the step.
+
+    Attributes:
+        file: The file that the records go to, ``-`` for standard output.
+        steps: The steps.
+    """
+
+    file: str
+    steps: Sequence["Step"]
+
+    def __str__(self) -> str:
+        return f"write the failures of the steps to {self.file}"
+
+    def run(self) -> int:
+        """Runs the steps, then writes the failures they recorded.
+
+        Returns:
+            The exit status of the step that failed, or 0.
+        """
+        with failures.json_records(self.file):
+            before = len(failures.recorded())
+            status, failed = run_steps(self.steps)
+            if failed is not None and len(failures.recorded()) == before:
+                failures.record(
+                    [
+                        failures.Failure(
+                            step_rule(failed),
+                            f"{failed} exited with status {status}",
+                        )
+                    ]
+                )
+        return status
+
+
+Step = Program | Call | Findings
+
+
+def step_rule(step: Step) -> str:
+    """Returns the rule of a step that failed without recording why: the
+    module it calls or runs with ``python3 -m``, or its program's name."""
+    if isinstance(step, Call):
+        return step.module
+    if isinstance(step, Program):
+        args = list(step.args)
+        if args[1:2] == ["-m"] and len(args) > 2:
+            return args[2]
+        return pathlib.PurePath(args[0]).name
+    return "forge"
 
 
 def execute(steps: Sequence[Step]) -> int:
@@ -385,12 +480,7 @@ def execute(steps: Sequence[Step]) -> int:
     Returns:
         The exit status of the step that failed, or 0 when every step passed.
     """
-    for step in steps:
-        print(f"+ {step}", file=sys.stderr, flush=True)
-        status = step.run()
-        if status:
-            return status
-    return 0
+    return run_steps(steps)[0]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -419,7 +509,7 @@ GPU_SANITIZER = (
 # the CUDA driver maps device memory, so that cudaMalloc would fail with out
 # of memory: protect_shadow_gap=0 lets the driver map it.
 ASAN_GPU_ENV = {"ASAN_OPTIONS": "protect_shadow_gap=0"}
-# The compute-sanitizer runs of the labelled tests of each sanitizer preset,
+# The compute-sanitizer runs of the labeled tests of each sanitizer preset,
 # which check the kernels the tests launch. ASan + UBSan: memcheck, for
 # out-of-bounds and misaligned device accesses and device memory leaks, and
 # initcheck, for reads of uninitialized device memory. TSan + UBSan:
@@ -444,26 +534,39 @@ GPU_SANITIZER_RUNS = {
 MATCHES_NO_LABEL = "a^"
 
 
-def ctest_args(options: Options) -> list[str]:
+def ctest_args(
+    options: Options, tests: pathlib.Path | None = None
+) -> list[str]:
     """Returns the ctest command line that runs the tests of a preset.
 
     The test preset gives the timeout and the output on failure; with a
-    label, the labelled tests run instead of the preset's selection.
+    label, the labeled tests run instead of the preset's selection; with a
+    filter, only the tests whose name matches; with a file of tests, only
+    those it names. With a JUnit file, ctest writes its report there: one
+    result per test, with the test's output, a test that timed out or
+    crashed included.
 
     Args:
-        options: The preset, the label that selects the tests, and the
-            verbosity.
+        options: The preset, the label and the filter that select the tests,
+            the JUnit file and the verbosity.
+        tests: The file of the names of the tests to run, one per line.
     """
     labels = (
         []
         if options.label is None
         else ["-L", options.label, "-LE", MATCHES_NO_LABEL]
     )
+    names = [] if options.test_filter is None else ["-R", options.test_filter]
+    listed = [] if tests is None else ["--tests-from-file", str(tests)]
+    junit = [] if options.junit is None else ["--output-junit", options.junit]
     return [
         "ctest",
         "--preset",
         options.preset,
         *labels,
+        *names,
+        *listed,
+        *junit,
         *options.test_flags(),
     ]
 
@@ -491,21 +594,75 @@ def build(options: Options) -> list[Step]:
     ]
 
 
+def target_graph(preset: Preset) -> pathlib.Path:
+    """Returns the Graphviz file of the target graph that the configure of
+    a narrowed check writes."""
+    return BUILD_DIR / preset / "graph" / "umbra.dot"
+
+
+def selected_tests(preset: Preset) -> pathlib.Path:
+    """Returns the file of the names of the tests that a narrowed check
+    runs, one per line, which forge.test_selection writes."""
+    return BUILD_DIR / preset / "selected-tests.txt"
+
+
+def narrowed_build(options: Options) -> list[Step]:
+    """Returns the steps that configure a preset, writing its target graph,
+    and build only the test executables that a narrowed check runs
+    (forge.test_selection), listing the tests to run."""
+    flags = {
+        "--preset": options.preset,
+        "--label": options.label,
+        "--filter": options.test_filter,
+        "--since": options.since,
+    }
+    return [
+        Program(
+            [
+                "cmake",
+                "--preset",
+                options.preset,
+                f"--graphviz={relative(target_graph(options.preset))}",
+                *options.configure_flags(),
+            ]
+        ),
+        Call(
+            "forge.test_selection",
+            [
+                *(
+                    part
+                    for flag, value in flags.items()
+                    if value is not None
+                    for part in (flag, value)
+                ),
+                *(["--verbose"] if options.verbose else []),
+            ],
+        ),
+    ]
+
+
 def check(options: Options = Options()) -> list[Step]:
     """Returns the steps that build a preset and run its tests.
 
     What runs follows from the preset and the label, a regular expression
     that ctest matches against each test's labels: a label, with a sanitizer
-    preset of GPU_SANITIZER_RUNS, runs the labelled tests under each of its
-    compute-sanitizer runs; otherwise ctest runs the labelled tests, or the
-    test preset.
+    preset of GPU_SANITIZER_RUNS, runs the labeled tests under each of its
+    compute-sanitizer runs; otherwise ctest runs the labeled tests, or the
+    test preset. A filter or a commit to compare with narrows the run: only
+    the test executables it needs are built, and only the tests that
+    forge.test_selection lists run.
     """
-    tests = ctest_args(options)
+    if options.test_filter is None and options.since is None:
+        steps = build(options)
+        tests = ctest_args(options)
+    else:
+        steps = narrowed_build(options)
+        tests = ctest_args(options, selected_tests(options.preset))
     gpu_runs = GPU_SANITIZER_RUNS.get(options.preset, ())
     if options.label is None or not gpu_runs:
-        return [*build(options), Program(tests)]
+        return [*steps, Program(tests)]
     return [
-        *build(options),
+        *steps,
         *(
             Program([*GPU_SANITIZER, *run.tool, *tests], run.env)
             for run in gpu_runs
@@ -513,9 +670,41 @@ def check(options: Options = Options()) -> list[Step]:
     ]
 
 
+def check_summary(options: Options) -> list[Step]:
+    """Returns the step that writes the failed tests of a JUnit report to
+    the job's summary."""
+    return [Call("forge.test_summary", [options.summary])]
+
+
 def check_penumbra(options: Options) -> list[Step]:
     """Returns the step that runs penumbra's tests (forge.penumbra)."""
     return [Call("forge.penumbra", ["--verbose"] if options.verbose else [])]
+
+
+def check_references(options: Options) -> list[Step]:
+    """Returns the steps that rewrite the reference images.
+
+    The release preset is configured, umbra_write_references and umbra are
+    built, and umbra_write_references renders every scene of
+    tests/references/ on the CPU device and writes each as its reference
+    (tests/references/write_references.cc).
+    """
+    release = options.with_preset(Preset.RELEASE)
+    return [
+        configure(release),
+        Program(
+            [
+                "cmake",
+                "--build",
+                "--preset",
+                release.preset,
+                "--target",
+                WRITE_REFERENCES,
+                *release.build_flags(),
+            ]
+        ),
+        Program([str(REFERENCES_PROGRAM)], UMBRA_ENV),
+    ]
 
 
 def check_all(options: Options) -> list[Step]:
@@ -537,13 +726,27 @@ def lint(options: Options) -> list[Step]:
     """Returns the steps that check without changing any file.
 
     The validators shared with the git hooks (the file validators on every
-    tracked file, the current branch name, the commit messages since
-    develop), the validators' own tests (the unittest modules
-    ``checks/*_test.py``), the formatting, then clang-tidy, the clang-query
-    rules, pylint, actionlint and the Python embedded in the workflows: over
-    every file, or with --since over the files changed since that commit and
-    what they affect (see checks/lint.py). With --only, its one check instead.
+    tracked file, CLAUDE.md against what it copies, the current branch name,
+    the commit messages since develop), the validators' own tests (the
+    unittest modules ``checks/*_test.py``), the formatting, then clang-tidy,
+    the clang-query rules, pylint, actionlint and the Python embedded in the
+    workflows: over every file, or with --since over the files changed since
+    that commit and what they affect (see checks/lint.py). With --only, its
+    one check instead.
+    With --json, the steps run inside a Findings.
     """
+    steps = lint_steps(options)
+    return steps if options.json is None else [Findings(options.json, steps)]
+
+
+def lint_summary(options: Options) -> list[Step]:
+    """Returns the step that writes the JSON records of a lint to the
+    job's summary."""
+    return [Call("forge.lint_summary", [options.summary])]
+
+
+def lint_steps(options: Options) -> list[Step]:
+    """Returns the steps of lint, before any Findings wraps them."""
     if options.only == "descriptions":
         return descriptions(options)
     if options.only == "modules":
@@ -551,6 +754,7 @@ def lint(options: Options) -> list[Step]:
     since = [] if options.since is None else ["--since", options.since]
     return [
         Call("checks.conventions"),
+        Call("checks.claude_md"),
         Program(
             [
                 sys.executable,
@@ -1309,6 +1513,25 @@ def switch(flag: str, dest: str, help_text: str) -> Arg:
     return Arg((flag,), dest, help_text, switch=True)
 
 
+def output_file(given: str) -> str:
+    """Returns a file to write, given on the command line, as an absolute
+    path, since the steps run from the repository root; ``-``, standard
+    output, as it is."""
+    if given == failures.STDOUT:
+        return given
+    return str(pathlib.Path(given).resolve())
+
+
+JSON = Arg(
+    ("--json",),
+    "json",
+    "also write the failures as JSON records to FILE, - for stdout (see"
+    " Daily commands in CONTRIBUTING.md)",
+    metavar="FILE",
+    parse=output_file,
+)
+
+
 BUILD = Command(
     "build",
     "Build a preset.",
@@ -1334,9 +1557,10 @@ CHECK = Command(
     (
         Flavor(
             "Build a preset and run its tests; with --label, only the"
-            " tests with a matching CTest label.",
+            " tests with a matching CTest label; with --filter or --since,"
+            " only the tests a change needs.",
             check,
-            "--preset asan --label gpu",
+            "--since develop --filter PixelFilter",
             args=(
                 preset_arg(
                     CHECK_PRESETS,
@@ -1353,12 +1577,65 @@ CHECK = Command(
                     metavar="REGEX",
                     completions=CTEST_LABELS,
                 ),
+                value(
+                    "--filter",
+                    "test_filter",
+                    "run only the tests whose CTest name matches REGEX, e.g."
+                    " PixelFilter",
+                    "REGEX",
+                ),
+                value(
+                    "--since",
+                    "since",
+                    "run only the tests that the files changed since the"
+                    " commit BASE can affect",
+                    "BASE",
+                ),
+                Arg(
+                    ("--junit",),
+                    "junit",
+                    "write ctest's JUnit report of the tests to FILE",
+                    metavar="FILE",
+                    parse=output_file,
+                ),
                 VERBOSE,
             ),
             details=(
                 "With --preset asan or tsan, --label runs the labelled tests"
                 " under compute-sanitizer: memcheck and initcheck for asan,"
                 " racecheck and synccheck for tsan."
+                " --filter and --since narrow the run, each further, and build"
+                " only the test executables it runs. --since BASE counts the"
+                " working tree's changes, committed or not, and selects the"
+                " test executables that link or are built after a target"
+                " compiling a changed file or one that includes it; every one"
+                " when the change reaches them all (the build configuration,"
+                " the image, a file no graph places), none when it reaches no"
+                " test. A filter that matches no test fails. A narrowed run is"
+                " the fast loop while writing, never the gate: the git hooks"
+                " and CI run every test."
+                " The JUnit report holds one"
+                " result per test, with its output when it fails, a test that"
+                " timed out or crashed included; under compute-sanitizer, each"
+                " run writes it again."
+            ),
+        ),
+        Flavor(
+            "Write the failed tests of a JUnit report (check --junit) to the"
+            " job's summary.",
+            check_summary,
+            "--summary build/junit.xml",
+            flag=value(
+                "--summary",
+                "summary",
+                "write the failed tests of the JUnit report FILE",
+                "FILE",
+            ),
+            details=(
+                "Each failed test with the file and line of its first failure,"
+                " read from its output. Outside GitHub Actions the summary is"
+                " printed; a missing report, a build that failed before the"
+                " tests ran, is said and is not a failure."
             ),
         ),
         Flavor(
@@ -1373,6 +1650,23 @@ CHECK = Command(
                 " build/penumbra/site-packages when it changed since the last"
                 " install, then runs the unittest modules *_test.py of"
                 " apps/penumbra/tests."
+            ),
+        ),
+        Flavor(
+            "Rewrite the reference images of tests/references/: render each"
+            " scene with the release preset's umbra, on the CPU device, and"
+            " write it as its reference.",
+            check_references,
+            "--references",
+            flag=switch("--references", "", "rewrite the reference images"),
+            args=(VERBOSE,),
+            details=(
+                "Builds umbra_write_references and umbra with the release"
+                " preset, then writes tests/references/<scene>.exr for each"
+                " <scene>.usda; the same commit on the same machine writes"
+                " the same bytes. Nothing else writes a reference: a pull"
+                " request that changes one names it in its description, with"
+                " the old image, the new one and their difference."
             ),
         ),
         Flavor(
@@ -1520,17 +1814,21 @@ LINT = Command(
                     " and what they affect",
                     "BASE",
                 ),
+                JSON,
             ),
             details=(
                 "The validators are the file validators on every tracked file,"
-                " the current branch name and the commit messages since"
-                " develop, and their own tests (checks/*_test.py); the static"
-                " analysis is clang-tidy, the clang-query rules, pylint,"
-                " actionlint and the embedded Python checks."
+                " CLAUDE.md against what it copies, the current branch name"
+                " and the commit messages since develop, and their own tests"
+                " (checks/*_test.py); the static analysis is clang-tidy, the"
+                " clang-query rules, pylint, actionlint and the embedded"
+                " Python checks."
                 " With --since BASE, the static analysis covers only the files"
                 " changed since BASE and the translation units they affect, or"
                 " every file when the change reaches them all (the build"
-                " configuration, the image, the rules)."
+                " configuration, the image, the rules). With --json FILE, every"
+                " failure of the checks that ran, whichever found it, is also"
+                " written to FILE as a record: file, line, rule and message."
             ),
         ),
         Flavor(
@@ -1545,6 +1843,7 @@ LINT = Command(
                 "run only that check",
                 choices=("descriptions", "modules"),
             ),
+            args=(JSON,),
             details=(
                 "The description block continues the SPDX header's comment"
                 " after a bare '//' line, in src/, include/, apps/umbra/,"
@@ -1552,6 +1851,24 @@ LINT = Command(
                 " judges what it says. The target graph is the one CMake"
                 " writes, modules, executables and tests: CMake accepts cycles"
                 " between static libraries."
+            ),
+        ),
+        Flavor(
+            "Write the failures of a lint's JSON records (lint --json) to the"
+            " job's summary.",
+            lint_summary,
+            "--summary build/lint.json",
+            flag=value(
+                "--summary",
+                "summary",
+                "write the failures of the JSON records FILE",
+                "FILE",
+            ),
+            details=(
+                "A table of the failures, each with its file and line. Outside"
+                " GitHub Actions the table is printed; a missing file, a lint"
+                " that stopped before writing it, is said and is not a"
+                " failure."
             ),
         ),
     ),
@@ -1758,7 +2075,8 @@ CI = Command(
     (
         Flavor(
             "Check the branch name, title and commits of the run's pull"
-            " request.",
+            " request, and that its description names every reference image"
+            " it changes.",
             pull_request,
             "--pull-request",
             flag=switch("--pull-request", "", "check the pull request"),

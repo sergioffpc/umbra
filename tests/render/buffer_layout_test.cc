@@ -41,7 +41,7 @@ RenderVar Var(std::string name, RenderVarSource source,
   };
 }
 
-// A product of `vars` over a 640x480 data window.
+// A product of `vars` over a 640 × 480 data window.
 RenderProduct Product(std::vector<RenderVar> vars) {
   RenderProduct product;
   product.file = "render/beauty.0001.exr";

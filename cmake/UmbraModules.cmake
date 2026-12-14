@@ -7,16 +7,17 @@
 # may include its headers directly (docs/adr/0001-onetbb-thread-pool.md);
 # executables get it through their modules.
 #
-#   umbra_add_module(<module> [EXCEPTIONS] SOURCES <file>...
+#   umbra_add_module(<module> [EXCEPTIONS] [SOURCES <file>...]
 #                    [DEPENDS <module>...] [LINK <target>...])
 #
 # Adds the static library umbra_<module> (alias umbra::<module>) from the
-# sources in src/<module>/. Its public headers are include/umbra/<module>/,
-# included as "umbra/<module>/<header>.h". A module sees its own headers and
-# those of the modules in DEPENDS, which it links publicly, since its public
-# headers include theirs: so it sees their dependencies' headers too, and
-# includes only those of DEPENDS by review. LINK names other (third-party)
-# targets.
+# sources in src/<module>/; a module without SOURCES is header-only, an
+# interface library that compiles nothing of its own. Its public headers are
+# include/umbra/<module>/, included as "umbra/<module>/<header>.h". A module
+# sees its own headers and those of the modules in DEPENDS, which it links
+# publicly, since its public headers include theirs: so it sees their
+# dependencies' headers too, and includes only those of DEPENDS by review. LINK
+# names other (third-party) targets.
 # A module nested in another is named by its path, as device/cpu: its target
 # is umbra_device_cpu and its alias umbra::device::cpu, and the modules that
 # see its parent's headers see its own too, since they lie under them.
@@ -50,18 +51,22 @@
 #
 # Adds an executable linked against the given modules.
 #
-#   umbra_add_test(<name> SOURCES <file>... [DEPENDS <module>...]
+#   umbra_add_test(<name> [FUZZTEST] SOURCES <file>... [DEPENDS <module>...]
 #                  [LABELS <label>...] [TIMEOUT <seconds>])
 #
 # Adds a GoogleTest executable registered with CTest, its tests carrying the
 # given CTest labels. Its main() (tests/main.cc) configures the
-# floating-point state of the thread before running the tests. Tests that
+# floating-point state of the thread before running the tests. FUZZTEST
+# links FuzzTest, for the executable's property tests (FUZZ_TEST), which its
+# main() registers as GoogleTest tests; they run in FuzzTest's unit-test
+# mode, from the seed CTest sets for every test, FUZZTEST_PRNG_SEED. Only
+# tests link FuzzTest. Tests that
 # need a GPU carry the label "gpu": the test presets leave them out, and
 # `python3 -m forge check --label gpu` runs only them (see CMakePresets.json).
-# Each test has the time limit of its test preset, or TIMEOUT seconds when
-# its tests legitimately need more, with a comment saying why; one that
-# passes it gets UMBRA_TEST_TIMEOUT_SIGNAL, on which main() prints the stacks of its threads,
-# and is killed UMBRA_TEST_STACKS_SECONDS later.
+# Each test has the time limit of its test preset, or TIMEOUT seconds when its
+# tests legitimately need more, with a comment saying why; one that runs past it
+# gets UMBRA_TEST_TIMEOUT_SIGNAL, on which main() prints the stacks of its
+# threads, and is killed UMBRA_TEST_STACKS_SECONDS later.
 #
 #   umbra_add_test_support(<module> SOURCES <file>... [DEPENDS <module>...])
 #
@@ -117,11 +122,20 @@ function(umbra_define_module target alias header_dir)
   file(CREATE_LINK "${PROJECT_SOURCE_DIR}/include/umbra/${header_dir}"
        "${include_link}" SYMBOLIC)
 
+  umbra_module_targets(dependencies ${arg_DEPENDS})
+  if(NOT arg_SOURCES)
+    # Header-only: its includers compile it, with their own settings.
+    add_library(${target} INTERFACE)
+    add_library(${alias} ALIAS ${target})
+    target_include_directories(${target} INTERFACE "${include_root}")
+    umbra_map_coverage_headers(${target} INTERFACE "${include_root}")
+    target_link_libraries(${target} INTERFACE ${dependencies} ${arg_LINK})
+    return()
+  endif()
   add_library(${target} STATIC ${arg_SOURCES})
   add_library(${alias} ALIAS ${target})
   target_include_directories(${target} PUBLIC "${include_root}")
   umbra_map_coverage_headers(${target} PUBLIC "${include_root}")
-  umbra_module_targets(dependencies ${arg_DEPENDS})
   target_link_libraries(${target} PUBLIC ${dependencies} TBB::tbb ${arg_LINK})
   umbra_apply_settings(${target})
 endfunction()
@@ -147,11 +161,13 @@ function(umbra_add_module module)
   if(arg_EXCEPTIONS)
     umbra_enable_exceptions(umbra_${name})
   endif()
-  umbra_add_coverage_object(umbra_${name})
+  if(arg_SOURCES)
+    umbra_add_coverage_object(umbra_${name})
+  endif()
 endfunction()
 
-# Lets `target` see the public headers of `scope` the modules after it,
-# without linking them.
+# Lets `target` see, in `scope`, the public headers of the modules after
+# it, without linking them.
 function(umbra_see_headers target scope)
   foreach(module IN LISTS ARGN)
     string(REPLACE "/" "_" name "${module}")
@@ -209,41 +225,78 @@ endfunction()
 # The signal CTest sends a test that passes its timeout, on which its main()
 # (tests/main.cc) prints the stacks of its threads.
 set(UMBRA_TEST_TIMEOUT_SIGNAL SIGUSR1)
-# The seconds that a test passed its timeout has to print the stacks of its
-# threads with lldb before CTest kills it; CTest takes less than 60.
+# The seconds a test that ran past its timeout has to print the stacks of
+# its threads with lldb before CTest kills it; CTest accepts less than 60.
 set(UMBRA_TEST_STACKS_SECONDS 50)
 
+# The seed of every property test's inputs, FuzzTest's encoding of the bytes
+# "umbra property tests": a fixed seed, so that a property test draws the
+# same sequence of inputs on every run of the same build (a slower run
+# only checks fewer of them), and a failure is never a flake.
+set(UMBRA_TEST_FUZZTEST_SEED dW1icmEgcHJvcGVydHkgdGVzdHM)
+
+# Defines the object library of a test executable's main(): umbra_test_main,
+# or with FUZZTEST umbra_test_main_fuzztest, which also registers the
+# property tests and links FuzzTest.
+function(umbra_define_test_main target)
+  cmake_parse_arguments(PARSE_ARGV 1 arg "FUZZTEST" "" "")
+  if(TARGET ${target})
+    return()
+  endif()
+  find_package(GTest CONFIG REQUIRED)
+  add_library(${target} OBJECT "${PROJECT_SOURCE_DIR}/tests/main.cc")
+  target_link_libraries(${target} PUBLIC GTest::gtest umbra::core)
+  umbra_apply_settings(${target})
+  target_compile_definitions(${target} PRIVATE
+    UMBRA_TEST_TIMEOUT_SIGNAL=${UMBRA_TEST_TIMEOUT_SIGNAL})
+  if(arg_FUZZTEST)
+    find_package(fuzztest CONFIG REQUIRED)
+    target_link_libraries(${target} PUBLIC fuzztest::fuzztest
+                                           fuzztest::init_fuzztest)
+    target_compile_definitions(${target} PRIVATE UMBRA_TEST_FUZZTEST)
+  endif()
+endfunction()
+
 function(umbra_add_test name)
-  cmake_parse_arguments(PARSE_ARGV 1 arg "" "TIMEOUT" "SOURCES;DEPENDS;LABELS")
-  if(NOT TARGET umbra_test_main)
-    find_package(GTest CONFIG REQUIRED)
-    include(GoogleTest)
-    add_library(umbra_test_main OBJECT "${PROJECT_SOURCE_DIR}/tests/main.cc")
-    target_link_libraries(umbra_test_main PUBLIC GTest::gtest umbra::core)
-    umbra_apply_settings(umbra_test_main)
-    target_compile_definitions(umbra_test_main PRIVATE
-      UMBRA_TEST_TIMEOUT_SIGNAL=${UMBRA_TEST_TIMEOUT_SIGNAL})
+  cmake_parse_arguments(PARSE_ARGV 1 arg "FUZZTEST" "TIMEOUT"
+                        "SOURCES;DEPENDS;LABELS")
+  include(GoogleTest)
+  if(arg_FUZZTEST)
+    set(main umbra_test_main_fuzztest)
+    umbra_define_test_main(${main} FUZZTEST)
+  else()
+    set(main umbra_test_main)
+    umbra_define_test_main(${main})
   endif()
   umbra_add_executable(${name} SOURCES ${arg_SOURCES} DEPENDS ${arg_DEPENDS})
-  target_link_libraries(${name} PRIVATE umbra_test_main)
+  target_link_libraries(${name} PRIVATE ${main})
   # Without a TIMEOUT, the test preset's applies. Every test runs with the
   # environment umbra requires, whatever the shell holds: OpenUSD reads
   # USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY as its libraries load
   # (Determinism in docs/architecture.md), without the banner OpenUSD prints
-  # for a setting the environment overrides.
+  # for a setting the environment overrides; and the property tests draw
+  # their inputs from the fixed seed above.
   set(properties TIMEOUT_SIGNAL_NAME ${UMBRA_TEST_TIMEOUT_SIGNAL}
-                 TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS}
-                 ENVIRONMENT "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1;TF_ENV_SETTING_ALERTS_ENABLED=0")
+                 TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS})
   if(arg_TIMEOUT)
     list(APPEND properties TIMEOUT ${arg_TIMEOUT})
   endif()
-  # The labels stay one argument, a list, as LABELS takes them.
+  # The environment is a list whose ';' are escaped and which is passed as
+  # one quoted argument: gtest_discover_tests writes each element of a list
+  # that reaches it otherwise as a property of its own, and the test would
+  # get the first variable alone, and lose every property after it, its
+  # labels included. The labels stay one argument, a list, as LABELS takes
+  # them.
+  set(environment
+      "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1\;TF_ENV_SETTING_ALERTS_ENABLED=0\;FUZZTEST_PRNG_SEED=${UMBRA_TEST_FUZZTEST_SEED}")
   if(arg_LABELS)
     gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST
-                         PROPERTIES ${properties} LABELS "${arg_LABELS}")
+                         PROPERTIES ${properties} ENVIRONMENT "${environment}"
+                                    LABELS "${arg_LABELS}")
   else()
     gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST
-                         PROPERTIES ${properties})
+                         PROPERTIES ${properties}
+                                    ENVIRONMENT "${environment}")
   endif()
   umbra_add_coverage_object(${name})
 endfunction()

@@ -35,28 +35,26 @@
 // welcome gave it, and its host once it has joined: "render node 2
 // (render-02)".
 //
-// Handing out passes. Each product frame keeps a ledger of where each of
-// its passes is (include/umbra/coordinator/pass_ledger.h): not yet handed
-// out, held by a render node, returned, or folded. A render node asks for
-// passes while it holds fewer than its devices that fit the frame
-// (kCommitted); the coordinator answers whichever render node asks, in the
-// order the requests come, with a block of the oldest product of the
-// current frame that has passes to hand out: a range of consecutive
-// passes, returned ones first, those the render node renders in T at its
-// rate on that product, at least one, at most those left. No pass is kept
-// for a render node, slow or fast: which ones are slow is for the figures
-// to show. A product whose passes are all handed out holds up no request:
-// its render node's devices move on to the next product while its last
-// films come, and go back to it if passes of it return. When the frame has
-// no pass left to hand out, the request waits: a render node holding
-// passes may be lost, and its passes then answer it, or the next frame's
-// announcement does. Once every pass of a product is folded, none can come
-// back, and an empty block of it goes to every render node, which ends
-// that product alone there; a render node that joins after it is told as
-// it first asks. A render node's device that
-// waits for passes sends what it rendered at once
-// (include/umbra/remote/render_node.h), so that a product's end waits for
-// its last batches only.
+// Handing out passes. Each product frame keeps a ledger of where each of its
+// passes is (include/umbra/coordinator/pass_ledger.h): not yet handed out, held
+// by a render node, returned, or folded. A render node asks for passes while it
+// holds fewer than its devices that fit the frame (kCommitted); the coordinator
+// answers whichever render node asks, in the order the requests come, with a
+// block of the oldest product of the current frame that has passes to hand out:
+// a range of consecutive passes, returned ones first, those the render node
+// renders in T at its rate on that product, at least one, at most those left.
+// No pass is kept for a render node, slow or fast: which ones are slow is for
+// the figures to show. A product whose passes are all handed out holds up no
+// request: its render node's devices move on to the next product while its last
+// films come, and go back to it if passes of it return. When the frame has no
+// pass left to hand out, the request waits: a render node holding passes may be
+// lost, and its passes then answer it, or the next frame's announcement does.
+// Once every pass of a product is folded, none can come back, and an empty
+// block of it goes to every render node, which ends that product alone there; a
+// render node that joins after it is told as it first asks. A render node's
+// device that waits for passes sends what it rendered at once
+// (include/umbra/remote/render_node.h), so that a product's end waits for its
+// last batches only.
 //
 // The size of a block. Each render node has its own film interval T,
 // which the coordinator chooses from what its films cost it, the shortest
@@ -77,22 +75,20 @@
 // first block of one pass per device that fit the frame, as its kCommitted
 // says, which every such device starts on at once.
 //
-// Folding films. A partial film holds, per pixel, its count of samples and,
-// per var, the running mean of the passes of its ranges, and a pass
-// computes the same on any device, so folding the films into the product
-// frame's film as they arrive, each pixel weighted by its counts, gives
-// the mean of every pass rendered, the image
-// one render node rendering every pass gives, up to the rounding of the
-// merge, in any order. Each
-// product holds two films for the run, reserved at its start for the
-// product's largest frame, into which the partial films fold chunk by
-// chunk, and a render node sends a film only once the coordinator lets it,
-// one at a time per product (include/umbra/coordinator/film_fold.h). A
-// product frame is done once its film holds every pass; a film that would
-// fold a pass a second time fails the run. Its file records how its camera
-// saw the frame, worldToCamera and worldToNDC, as the first render node to
-// commit the frame gave them (kCommitted): the coordinator, which holds no
-// scene, evaluates no camera.
+// Folding films. A partial film holds, per pixel, its count of samples and, per
+// var, the running mean of the passes of its ranges, and a pass computes the
+// same on any device, so folding the films into the product frame's film as
+// they arrive, each pixel weighted by its counts, gives the mean of every pass
+// rendered, the image one render node rendering every pass gives, up to the
+// rounding of the merge, in any order. Each product holds two films for the
+// run, reserved at its start for the product's largest frame, into which the
+// partial films fold chunk by chunk, and a render node sends a film only once
+// the coordinator lets it, one at a time per product
+// (include/umbra/coordinator/film_fold.h). A product frame is done once its
+// film holds every pass; a film that would fold a pass a second time fails the
+// run. Its file records how its camera saw the frame, worldToCamera and
+// worldToNDC, as the first render node to commit the frame gave them
+// (kCommitted): the coordinator, which holds no scene, evaluates no camera.
 //
 // Frames one after another. Once every product of frame N is done, frame
 // N+1 is announced (kFrame), with its products' paths, and N is denoised
@@ -130,23 +126,22 @@
 // the connections.
 //
 // Losses and leaving. A render node is lost when its connection closes or
-// fails, when it is silent for kSilence (include/umbra/remote/liveness.h),
-// the coordinator sending each a heartbeat every second from a thread of
-// its own, whatever the rest of it is doing, when a send to it makes no
-// progress for kSilence, and when a message of it does not decode or a film
-// of it does not fit its product, of which it warns: a malformed message
-// costs its sender, not the run. Its films are not watched: a render node
-// heard is alive, a device that fails makes it leave, and one slow to
-// render, a first pass longer than any bound included, is waited for. Its
-// connection is closed, and every
-// pass it held returns, to be handed out again first; a film of it
-// arriving is discarded, intact the product's film, and its finished,
-// unsent passes leave the progress. A render node that leaves (kLeave),
-// asked to stop or its device failed, sends its films first, and only what
-// no film holds returns; the run goes on, warning of a failure. Without a
-// render node left, a run of a cluster waits for another to join, and a run
-// without one fails. The coordinator waits for the first render node as
-// long as it takes.
+// fails, when it is silent for kSilence (include/umbra/remote/liveness.h), the
+// coordinator sending each a heartbeat every second from a thread of its own,
+// whatever the rest of it is doing, when a send to it makes no progress for
+// kSilence, and when a message of it does not decode or a film of it does not
+// fit its product, of which it warns: a malformed message costs its sender, not
+// the run. Its films are not watched: a render node heard is alive, a device
+// that fails makes it leave, and one slow to render, a first pass longer than
+// any bound included, is waited for. Its connection is closed, and every pass
+// it held returns, to be handed out again first; a film of it arriving is
+// discarded, intact the product's film, and its finished, unsent passes leave
+// the progress. A render node that leaves (kLeave), asked to stop or its device
+// failed, sends its films first, and only what no film holds returns; the run
+// goes on, warning of a failure. Without a render node left, a run of a cluster
+// waits for another to join, and a run without one fails. The coordinator waits
+// for the first render node as long as it takes, unless, without a
+// cluster, the one it counts on is gone (RunRequest::awaited).
 //
 // Checkpoints, suspend, cancel and resume. The coordinator writes its run's
 // checkpoint (include/umbra/render/checkpoint.h) from what it holds, each
@@ -397,21 +392,19 @@ struct RunFigures {
 // kResourceExhausted naming the frame, rather than wait for passes no
 // render node asks for; a render node still joining puts the failure off,
 // since it may fit the frame.
-// `clock` times the films' rates and costs, the render nodes' liveness and
-// the checkpoints' interval. Logs at debug each render node's T as it
-// changes, and at
-// info as a render node joins or leaves and each product is written, and
-// at warning as one is refused, cannot open the stage, is lost or leaves
-// for a failure. Fails with the error of reading the stage or its
-// settings, as ProductsOf (include/umbra/coordinator/products.h) fails,
-// with kOutOfRange when the films cannot be reserved, with kUnavailable
-// when the listener fails, the last render node is lost or leaves without
-// a cluster, or the render node awaited without one is gone before it
-// joined (RunRequest::awaited), with kFailedPrecondition, and
-// that alone, when the checkpoint to resume from cannot be resumed ("the
-// checkpoint cannot be resumed: <why>"): it cannot be read, is not of this
-// run, or its products are not the scene's; and with the denoise's, a
-// write's or the checkpoint's error.
+// `clock` times the films' rates and costs, the render nodes' liveness and the
+// checkpoints' interval. Logs at debug each render node's T as it changes, and
+// at info as a render node joins or leaves and each product is written, and at
+// warning as one is refused, cannot open the stage, is lost or leaves for a
+// failure. Fails with the error of reading the stage or its settings, as
+// ProductsOf (include/umbra/coordinator/products.h) fails, with kOutOfRange
+// when the films cannot be reserved, with kUnavailable when the listener fails,
+// the last render node is lost or leaves without a cluster, or the render node
+// awaited without one is gone before it joined (RunRequest::awaited), with
+// kFailedPrecondition, and that alone, when the checkpoint to resume from
+// cannot be resumed ("the checkpoint cannot be resumed: <why>"): it cannot be
+// read, is not of this run, or its products are not the scene's; and with the
+// denoise's, a write's or the checkpoint's error.
 [[nodiscard]] std::expected<RunFigures, core::Error> Coordinate(
     cluster::Listener& listener, const RunRequest& request,
     const remote::Clock& clock = remote::SteadyClock());

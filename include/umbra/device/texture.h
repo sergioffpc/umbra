@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// A texture: a file that materials and lights read, with the color space
+// of its texels.
+//
+// Read in the units and conventions of render data: see
+// include/umbra/device/render_data.h.
+
+#pragma once
+
+#include <string_view>
+#include <tuple>
+
+#include "umbra/core/safety.h"
+#include "umbra/device/prim_id.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::device {
+
+// A texture, read by materials and lights, which the renderer converts to
+// ACEScg as it reads its texels.
+struct Texture {
+  // Its id among the textures.
+  TextureId id{};
+  // The absolute path of its file; a UDIM set keeps its "<UDIM>" token
+  // ("/show/tex/body.<UDIM>.exr").
+  std::string_view file;
+  // The color space of its texels, by its name in the OpenColorIO config
+  // ("sRGB Encoded Rec.709 (sRGB)", "Raw").
+  std::string_view color_space;
+};
+
+// The members of a texture, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Texture& texture) {
+  const auto& [id, file, color_space] = texture;
+  return std::tie(id, file, color_space);
+}
+
+}  // namespace umbra::device
+
+UMBRA_ASSUME_NONNULL_END

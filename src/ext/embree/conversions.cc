@@ -5,40 +5,34 @@
 // include/umbra/ext/embree/conversions.h for what each means; the CPU
 // device's use of them is in src/device/cpu/trace.h.
 //
-// How: each converts field by field. The matrix is umbra's row-major
-// numbers (device::RowMajor), and the lanes of a packet a span over
-// Embree's valid mask.
+// How: each converts field by field, and the lanes of a packet are a span
+// over Embree's valid mask.
 
 #include "umbra/ext/embree/conversions.h"
 
-#include <Imath/ImathBox.h>
-#include <Imath/ImathMatrix.h>
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_geometry.h>
 #include <embree4/rtcore_ray.h>
 
-#include <array>
 #include <span>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/light_shapes.h"
-#include "umbra/device/transforms.h"
+#include "umbra/light/light_shapes.h"
+#include "umbra/math/box.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 namespace umbra::ext::embree {
 
-std::array<float, 16> EmbreeMatrix(const Imath::M44d& matrix) {
-  return device::RowMajor<float>(matrix);
-}
-
-RTCBounds EmbreeBounds(const Imath::Box3f& bounds) {
+RTCBounds EmbreeBounds(const math::Boxf<math::Light>& bounds) {
   return {
-      .lower_x = bounds.min.x,
-      .lower_y = bounds.min.y,
-      .lower_z = bounds.min.z,
+      .lower_x = bounds.Min().x(),
+      .lower_y = bounds.Min().y(),
+      .lower_z = bounds.Min().z(),
       .align0 = 0.0F,
-      .upper_x = bounds.max.x,
-      .upper_y = bounds.max.y,
-      .upper_z = bounds.max.z,
+      .upper_x = bounds.Max().x(),
+      .upper_y = bounds.Max().y(),
+      .upper_z = bounds.Max().z(),
       .align1 = 0.0F,
   };
 }
@@ -51,7 +45,7 @@ std::span<const int> Lanes(const int* valid, unsigned int count)
   UMBRA_UNSAFE_BUFFER_END
 }
 
-device::ShapeRay ShapeRayOf(const RTCRay& ray) [[clang::nonblocking]] {
+light::ShapeRay ShapeRayOf(const RTCRay& ray) [[clang::nonblocking]] {
   return {
       .origin = {ray.org_x, ray.org_y, ray.org_z},
       .direction = {ray.dir_x, ray.dir_y, ray.dir_z},
@@ -60,13 +54,14 @@ device::ShapeRay ShapeRayOf(const RTCRay& ray) [[clang::nonblocking]] {
   };
 }
 
-RTCHit HitOf(const device::ShapeHit& shape_hit,
+RTCHit HitOf(const light::ShapeHit& shape_hit,
              const RTCIntersectFunctionNArguments& args)
     [[clang::nonblocking]] {
   RTCHit hit{};
-  hit.Ng_x = shape_hit.normal.x;
-  hit.Ng_y = shape_hit.normal.y;
-  hit.Ng_z = shape_hit.normal.z;
+  const math::Vectorf<math::Light> normal = shape_hit.normal.AsVector();
+  hit.Ng_x = normal.x();
+  hit.Ng_y = normal.y();
+  hit.Ng_z = normal.z();
   hit.primID = args.primID;
   hit.geomID = args.geomID;
   // The instance the ray is in, from Embree's instancing stack: one level

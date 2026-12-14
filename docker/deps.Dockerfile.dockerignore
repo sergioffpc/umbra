@@ -58,6 +58,9 @@
 !third_party/config/abseil-cpp.cmake
 !third_party/patches/abseil-cpp/
 !third_party/abseil-cpp/
+!third_party/config/re2.cmake
+!third_party/patches/re2/
+!third_party/re2/
 !third_party/config/libtiff.cmake
 !third_party/patches/libtiff/
 !third_party/libtiff/
@@ -94,4 +97,7 @@
 !third_party/config/libsodium.cmake
 !third_party/patches/libsodium/
 !third_party/libsodium/
+!third_party/config/fuzztest.cmake
+!third_party/patches/fuzztest/
+!third_party/fuzztest/
 **/.git

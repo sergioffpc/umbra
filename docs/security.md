@@ -63,7 +63,7 @@ how umbra is built in [docs/architecture.md](architecture.md).
   announce a cluster's name first. Run a cluster on a private network or
   inside a VPN on any network its machines do not trust
   ([ADR 0022](adr/0022-remote-devices-are-reached-over-tcp.md),
-  ADR 0024,
+  [ADR 0024](adr/0024-workers-find-their-coordinator-by-mdns.md),
   [ADR 0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md),
   [ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)).
   A coordinator also refuses a peer of another build of umbra, a check of
@@ -96,7 +96,7 @@ how umbra is built in [docs/architecture.md](architecture.md).
 | Adversary | What it can do |
 | --- | --- |
 | The author of a scene | Craft a USD stage, its layers, textures and shaders, to exploit a parser or to exhaust memory and time. |
-| A host on the local network | Send bytes to a coordinator or a worker, answer mDNS queries, or join a cluster that has no token. |
+| A host on the local network | Send bytes to a coordinator or a render node, answer mDNS queries, or join a cluster that has no token. |
 | A compromised dependency or build tool | Put code into umbra through a submodule, a GitHub Action or a base image. |
 | A malicious contribution | Hide a weakness in a pull request. |
 
@@ -125,9 +125,10 @@ how umbra is built in [docs/architecture.md](architecture.md).
    the handshake and the decoders of `cluster`, `remote` and `discovery`,
    which check it before use. With a cluster token, a peer joins only once
    it has proven it holds it; once joined, the peer is trusted (see
-   above).
+   [What umbra does not provide](#what-umbra-does-not-provide)).
 4. **The supply chain**: dependencies, actions and images enter through
-   pinned versions that CI checks (see below).
+   pinned versions that CI checks (see
+   [Common weaknesses countered](#common-weaknesses-countered)).
 
 ### Secure design principles
 
@@ -137,11 +138,12 @@ The principles of Saltzer and Schroeder, as umbra applies them:
   and runs as non-root; every workflow starts from no permissions or from
   `contents: read`, and grants a job only the permissions it needs.
 - **Fail-safe defaults.** No network unless asked; a render node joins no
-  cluster unless named; a full run directory is refused; a checkpoint of
-  another run is refused; a peer of another build, or without the
-  cluster's token, is refused at the handshake; a token file others can
-  read is refused; a message whose kind is unknown or whose length is beyond its
-  kind's limit is refused before its payload is read.
+  cluster unless named; a run directory that holds files and no checkpoint
+  is refused; a checkpoint of another run is refused; a peer of another
+  build, or without the cluster's token, is refused at the handshake; a
+  token file others can read is refused; a message whose kind is unknown or
+  whose length is beyond its kind's limit is refused before its payload is
+  read.
 - **Economy of mechanism.** One protocol, with fixed little-endian framing
   and a size limit per message kind; no cryptography of its own: three
   functions of libsodium prove the cluster token.
@@ -154,7 +156,8 @@ The principles of Saltzer and Schroeder, as umbra applies them:
   branch rulesets enforce, and that the maintainer merges (see
   [GOVERNANCE.md](../GOVERNANCE.md)).
 - **Psychological acceptability.** Errors name what is wrong and what to
-  do; the README states the limits above where a user meets them.
+  do; [apps/umbra/README.md](../apps/umbra/README.md#clusters) states the
+  limits above where a user meets them.
 
 ### Common weaknesses countered
 

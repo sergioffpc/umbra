@@ -90,8 +90,7 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
+#include <array>
 #include <expected>
 #include <span>
 #include <string>
@@ -104,11 +103,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::ocio {
 
-// Initializes OpenColorIO for the process: routes its messages into umbra's
-// log at the ocio component's threshold, loads and validates the config, and
-// logs the versions at debug. Call it once at startup, after
-// core::SetLogSink. Fails with kUnavailable when the config cannot be
-// loaded or is invalid.
+// Initializes OpenColorIO for the process: routes its messages into umbra's log
+// at the ocio component's threshold, loads and validates the config, and logs
+// its version and the config's name at debug. Call it once at startup, after
+// core::SetLogSink. Fails with kUnavailable when the config cannot be loaded or
+// is invalid.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
 // The current config, as two processes compare it.
@@ -149,7 +148,7 @@ struct ConfigText {
 // of it, naming both, and with kInvalidArgument when the config cannot convert.
 [[nodiscard]] std::expected<void, core::Error> ConvertToDisplay(
     std::string_view display, std::string_view view,
-    std::span<Imath::V3f> pixels);
+    std::span<std::array<float, 3>> pixels);
 
 }  // namespace umbra::ext::ocio
 

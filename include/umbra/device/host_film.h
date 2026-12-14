@@ -5,18 +5,18 @@
 // it over, after its last batch or after a batch when a copy request asks,
 // and the merge of the devices' films into the render buffers
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). This
-// file owns the theory of the merge; see include/umbra/device/film.h for
+// file owns the theory of the merge; see include/umbra/device/film_layout.h for
 // the film in the device's memory and its running mean, and
 // include/umbra/device/pass_counter.h for sample passes.
 //
 // Each sample counts for its own pixel only, with weight 1, since the pixel
 // filter is sampled rather than splatted (see
-// include/umbra/device/pixel_filter.h). So a pixel's value is the mean of
+// include/umbra/film/pixel_filter.h). So a pixel's value is the mean of
 // its samples, whatever device drew them, and each device's film holds the
 // running mean of the samples it has rendered, with each pixel's count of
-// samples (see include/umbra/device/film.h). Once the counter is exhausted,
-// each device hands its film to the host, and the films are merged into
-// render buffers: each pixel's value the mean of the devices' means of it
+// samples (see include/umbra/device/film_layout.h). Once the counter is
+// exhausted, each device hands its film to the host, and the films are merged
+// into render buffers: each pixel's value the mean of the devices' means of it
 // weighted by their counts of it, which is the mean of all its samples, and
 // its count the sum of theirs. Each plane merges as its fold kind says
 // (FoldPixels): a plane of means value by value, a plane of ranked entries
@@ -26,17 +26,17 @@
 //
 // On a render node of a distributed render, the devices' films go to the
 // coordinator as partial films, each of the passes rendered since the one
-// before, every T (include/umbra/remote/render_node.h). A copy of a film
-// that keeps its passes would send them again in the next one, and
-// subtracting the passes sent from a running mean would lose precision, so
-// a render node's devices swap and zero instead: when a partial film is
-// due (FilmSchedule), each device hands its film over after the batch it
-// renders and restarts its film at zero passes, which the running mean
-// needs no clear for (UpdateMean with n = 0 is the batch's own mean). The
-// host adds each hand-over to what it holds of the device, each pixel
-// weighted by its counts (HostFilm::Add), and the partial film takes what every
-// device handed over and empties it (TakeFilms): every pass reaches
-// exactly one partial film, whole, and nothing is ever subtracted.
+// before, every T (include/umbra/remote/render_node.h). A copy of a film that
+// keeps its passes would send them again in the next one, and subtracting the
+// passes sent from a running mean would lose precision, so a render node's
+// devices swap and zero instead: when a partial film is due (FilmSchedule),
+// each device hands its film over after the batch it renders and restarts its
+// film at zero passes, which the running mean needs no clear for (UpdateMean
+// with n = 0 is the batch's own mean). The host adds each hand-over to what it
+// holds of the device, each pixel weighted by its counts (HostFilm::Add), and
+// the partial film takes what every device handed over and empties it
+// (TakeFilms): every pass reaches exactly one partial film, whole, and nothing
+// is ever subtracted.
 
 #pragma once
 
@@ -50,7 +50,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
 
@@ -126,7 +126,7 @@ class FilmSchedule {
 };
 
 // The counts of the pixels a fold weighs, each a float of a count plane
-// (see include/umbra/device/film.h), one per pixel folded.
+// (see include/umbra/device/film_layout.h), one per pixel folded.
 struct PixelCounts {
   // n: the samples of each pixel in the film folded into.
   std::span<const float> held;
@@ -167,7 +167,7 @@ struct FilmBuffers {
 // and the passes they average.
 struct FilmView {
   // The count plane, then the means, plane after plane (see
-  // include/umbra/device/film.h).
+  // include/umbra/device/film_layout.h).
   std::span<const float> means;
   // The passes they average; 0 when the device rendered none, and its
   // means are then meaningless.
@@ -177,11 +177,11 @@ struct FilmView {
   const PassRanges* UMBRA_NULLABLE ranges = nullptr;
 };
 
-// A device's film in host memory, which the device writes from its own
-// thread and the render pass, or a render node's films' thread, reads: a GPU's
-// through a device-to-host copy. A lock guards it, which a device takes
-// once per copy of its film, outside the hot path, so a reader never sees
-// half a copy. One serves one device for one render product.
+// A device's film in host memory, which the device writes from its own thread
+// and the render pass, or a render node's films' thread, reads: a GPU's through
+// a device-to-host copy. A lock guards it, which a device takes once per copy
+// of its film, outside the hot path, so a reader never sees half a copy. One
+// serves one device for one render product.
 class HostFilm {
  public:
   // Replaces what it holds with a film laid out as `layout` averaging the
@@ -284,10 +284,10 @@ class HostFilm {
 //   });
 //   hand_off.AtTheEnd(copy);
 //
-// where `copy`, callable as std::expected<void, core::Error>(std::span<
-// float>), copies the device's film into the span it is given. Each copy
-// carries the ranges of the passes it holds, so a copy taken at any moment
-// says exactly which passes its means average.
+// where `copy`, callable as std::expected<void, core::Error>(std::span<float>),
+// copies the device's film into the span it is given. Each copy carries the
+// ranges of the passes it holds, so a copy taken at any moment says exactly
+// which passes its means average.
 class FilmHandOff {
  public:
   // Hands `host`, which outlives it, the film of a product rendered with

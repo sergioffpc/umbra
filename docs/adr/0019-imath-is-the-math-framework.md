@@ -3,6 +3,11 @@
 Revised by docs/adr/0032-a-bridge-is-not-a-gateway.md: Imath is no
 exception to a rule, since any module may call a dependency directly.
 
+Revised by docs/adr/0063-points-vectors-and-transforms-carry-their-space.md:
+umbra's code names umbra's math types, `umbra::math`, typed by their
+coordinate space, and Imath only underneath them; the rule that umbra
+writes no math function Imath has stands.
+
 umbra computes with points, vectors, matrices, bounds and scalar helpers
 on every side: the render delegate places instances and dices surfaces,
 and the devices' single-source code generates rays and transforms them.

@@ -11,7 +11,7 @@
 // OpenEXR file. Pixel (i, j), column i and row j, covers the square
 // [i, i + 1) × [j, j + 1) in continuous pixel coordinates, and its center
 // is (i + 1/2, j + 1/2): that is the point a sample with no filter offset
-// sees (see include/umbra/device/camera_rays.h).
+// sees (see include/umbra/camera/camera_rays.h).
 //
 // NDC. Normalized device coordinates place a point of the film by the
 // fraction of the image's width and height it lies at, whatever the
@@ -22,7 +22,7 @@
 //
 // with (x, y) in pixel coordinates. OpenEXR's worldToNDC, which a render
 // product's file carries, uses another NDC, (0, 0) at the top left and y
-// down; CameraToNdc gives that one (see include/umbra/device/camera_rays.h).
+// down; CameraToNdc gives that one (see include/umbra/camera/camera_rays.h).
 //
 // The data window. A product need not render every pixel of its image: its
 // render settings give a dataWindowNDC, a rectangle in UsdRender's NDC, and
@@ -31,7 +31,7 @@
 // renders pixels outside the image, at negative coordinates or at and
 // beyond the resolution, which a later step (a lens distortion, a blur)
 // may need. The film and the render buffers cover the data window alone
-// (see include/umbra/device/film.h).
+// (see include/umbra/device/film_layout.h).
 //
 // Aspect ratio conform. The camera's aperture, a_w × a_h in meters, has the
 // aspect ratio α_a = a_w / a_h; the image has α_i = R_w · r / R_h, with r
@@ -59,7 +59,7 @@
 #include <cstdint>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/single_source.h"
+#include "umbra/core/single_source.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -87,22 +87,22 @@ enum class AspectRatioConformPolicy : std::uint8_t {
 // and render products).
 enum class VarSource : std::uint8_t {
   // The radiance reaching the film (the flux a ray carries per unit projected
-  // area and solid angle, in W/(m²·sr); see
-  // src/delegate/light.h), RGB in ACEScg, with an alpha, the
-  // pixel's coverage. The placeholder integrator writes a stand-in, the
-  // unlit base color of the first hit (see include/umbra/device/film.h).
+  // area and solid angle, in W/(m²·sr); see src/delegate/light.h), RGB in
+  // ACEScg, with an alpha, the pixel's coverage. The placeholder integrator
+  // writes a stand-in, the unlit base color of the first hit (see
+  // include/umbra/integrator/placeholder.h).
   kColor,
   // The distance along the camera ray to the first hit, in meters.
   kDepth,
   // The geometric normal of the first hit, in world space, facing the ray.
   kNormal,
   // The diffuse reflectance of the first hit, from 0 to 1 per channel, for
-  // the denoiser: its base color (include/umbra/device/base_color.h).
+  // the denoiser: its base color (include/umbra/material/base_color.h).
   kAlbedo,
 };
 
 // How a render var's plane of a film folds with the same plane of another
-// film of the product, pixel by pixel; include/umbra/device/film.h owns
+// film of the product, pixel by pixel; include/umbra/device/film_layout.h owns
 // the folds and explains each kind.
 enum class FoldKind : std::uint8_t {
   // Each float is a running mean, and folds alone.
@@ -123,7 +123,7 @@ enum class MotionBlur : std::uint8_t {
 };
 
 // Whether a render product renders the lens's depth of field, or a pinhole
-// (see include/umbra/device/camera_rays.h).
+// (see include/umbra/camera/camera_rays.h).
 enum class DepthOfField : std::uint8_t {
   // Camera rays leave from points across the lens, so that what lies off
   // the plane in focus blurs; only for a perspective camera whose f-stop

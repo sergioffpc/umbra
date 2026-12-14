@@ -7,7 +7,7 @@
 
 cmake_minimum_required(VERSION 4.2)
 
-project(umbra VERSION 0.3.0
+project(umbra VERSION 0.4.0
         DESCRIPTION "Umbra renderer"
         HOMEPAGE_URL "https://github.com/sergioffpc/umbra"
         LANGUAGES CXX)
@@ -43,7 +43,14 @@ include(UmbraCuda)
 enable_testing()
 
 add_subdirectory(src/core)
+add_subdirectory(src/math)
 add_subdirectory(src/device)
+add_subdirectory(src/sampling)
+add_subdirectory(src/camera)
+add_subdirectory(src/film)
+add_subdirectory(src/light)
+add_subdirectory(src/material)
+add_subdirectory(src/integrator)
 add_subdirectory(src/ext/sodium)
 add_subdirectory(src/cluster)
 add_subdirectory(src/ext/json)

@@ -14,16 +14,12 @@
 //    which reaches √3 from its center, stays within its cell, turned by
 //    random Euler angles and moved to its cell's center. With row vectors,
 //    its object-to-world transform reads in that order: scale · rotation ·
-//    translation (see include/umbra/device/transforms.h).
+//    translation (see include/umbra/math/transform.h).
 // 3. The Scene constructor gives each triangle its own source face, places
 //    the prototype once per transform, and writes the change set that adds
 //    it and the camera.
 
 #include "fixtures/scenes.h"
-
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathRandom.h>
-#include <Imath/ImathVec.h>
 
 #include <array>
 #include <cmath>
@@ -35,6 +31,10 @@
 
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/random.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 namespace umbra::fixtures {
 namespace {
@@ -50,29 +50,31 @@ constexpr double kFilmHeight = 0.024;
 constexpr float kPlaneHalfSide = 2.0F;
 
 // A rotation by Euler angles drawn uniformly in [0, 2π) from `random`.
-Imath::M44d RandomRotation(Imath::Rand48& random) {
+math::Transformd<math::Object, math::Object> RandomRotation(
+    math::Random48& random) {
   const double turn = 2.0 * std::numbers::pi;
-  Imath::M44d rotation;
-  rotation.setEulerAngles(Imath::V3d(random.nextf(0.0, turn),
-                                     random.nextf(0.0, turn),
-                                     random.nextf(0.0, turn)));
-  return rotation;
+  // Drawn in order: an argument list's order of evaluation is unspecified.
+  const double x_angle = random.Next(0.0, turn);
+  const double y_angle = random.Next(0.0, turn);
+  const double z_angle = random.Next(0.0, turn);
+  return math::Transformd<math::Object, math::Object>::EulerRotation(
+      x_angle, y_angle, z_angle);
 }
 
 // The points and triangles of a cloud of `count` triangles (step 1).
 std::pair<std::vector<device::Float3>, std::vector<device::Triangle>> CloudMesh(
     std::uint32_t count, std::uint64_t seed) {
-  Imath::Rand48 random(static_cast<unsigned long>(seed));
+  math::Random48 random(seed);
   const double edge = 2.0 / std::cbrt(static_cast<double>(count));
   // The corners of an equilateral triangle of that edge around the origin,
   // counterclockwise seen from +Z: its circumradius is edge / √3.
   const double radius = edge / std::sqrt(3.0);
-  std::array<Imath::V3d, 3> corners;
+  std::array<math::Vectord<math::Object>, 3> corners;
   for (std::size_t corner = 0; corner < corners.size(); ++corner) {
     const double angle =
         2.0 * std::numbers::pi * static_cast<double>(corner) / 3.0;
-    corners.at(corner) =
-        Imath::V3d(radius * std::cos(angle), radius * std::sin(angle), 0.0);
+    corners.at(corner) = math::Vectord<math::Object>(
+        radius * std::cos(angle), radius * std::sin(angle), 0.0);
   }
 
   std::vector<device::Float3> points;
@@ -80,15 +82,18 @@ std::pair<std::vector<device::Float3>, std::vector<device::Triangle>> CloudMesh(
   points.reserve(std::size_t{count} * 3);
   triangles.reserve(count);
   for (std::uint32_t triangle = 0; triangle < count; ++triangle) {
-    const Imath::V3d center(random.nextf(-1.0, 1.0), random.nextf(-1.0, 1.0),
-                            random.nextf(-1.0, 1.0));
-    const Imath::M44d rotation = RandomRotation(random);
+    const double center_x = random.Next(-1.0, 1.0);
+    const double center_y = random.Next(-1.0, 1.0);
+    const double center_z = random.Next(-1.0, 1.0);
+    const math::Pointd<math::Object> center(center_x, center_y, center_z);
+    const math::Transformd<math::Object, math::Object> rotation =
+        RandomRotation(random);
     const auto first = static_cast<std::uint32_t>(points.size());
-    for (const Imath::V3d& corner : corners) {
-      Imath::V3d turned;
-      rotation.multDirMatrix(corner, turned);
-      points.push_back(device::Float3{.value = Imath::V3f(center + turned),
-                                      .padding = 0.0F});
+    for (const math::Vectord<math::Object>& corner : corners) {
+      points.push_back(device::Float3{
+          .value = math::Pointf<math::Object>(center + rotation(corner)),
+          .padding = 0.0F,
+      });
     }
     triangles.push_back(device::Triangle{first, first + 1, first + 2});
   }
@@ -97,22 +102,24 @@ std::pair<std::vector<device::Float3>, std::vector<device::Triangle>> CloudMesh(
 
 }  // namespace
 
-Scene::Scene(std::vector<device::Float3> points,
-             std::vector<device::Triangle> triangles,
-             device::Sidedness sidedness, std::vector<Imath::M44d> placements)
+Scene::Scene(
+    std::vector<device::Float3> points, std::vector<device::Triangle> triangles,
+    device::Sidedness sidedness,
+    std::vector<math::Transformd<math::Object, math::World>> placements)
     : points_(std::move(points)),
       point_samples_{points_},
       triangles_(std::move(triangles)),
       source_faces_(triangles_.size()),
-      face_vertex_counts_(triangles_.size(), 3),
-      placements_(std::move(placements)) {
+      face_vertex_counts_(triangles_.size(), 3) {
   for (std::size_t face = 0; face < source_faces_.size(); ++face) {
     source_faces_.at(face) = static_cast<std::uint32_t>(face);
   }
+  placements_ = std::move(placements);
   instances_.reserve(placements_.size());
-  for (const Imath::M44d& placement : placements_) {
+  for (const math::Transformd<math::Object, math::World>& placement :
+       placements_) {
     instances_.push_back(device::Instance{
-        .object_to_world = std::span<const Imath::M44d>(&placement, 1),
+        .to_world = std::span(&placement, 1),
         .primvars = {},
     });
   }
@@ -127,7 +134,9 @@ Scene::Scene(std::vector<device::Float3> points,
   prototype.sidedness = sidedness;
   prototype.instances = instances_;
 
-  camera_to_world_.at(0).setTranslation(Imath::V3d(0.0, 0.0, kCameraDistance));
+  camera_to_world_.at(0) =
+      math::Transformd<math::Camera, math::World>::Translation(0.0, 0.0,
+                                                               kCameraDistance);
   cameras_.at(0) = device::Camera{
       .id = device::CameraId{0},
       .path = "/Bench/Camera",
@@ -157,13 +166,15 @@ Scene Plane() {
           device::Float3{.value = {-side, side, 0.0F}, .padding = 0.0F},
       },
       {device::Triangle{0, 1, 2}, device::Triangle{0, 2, 3}},
-      device::Sidedness::kSingleSided, {Imath::M44d()});
+      device::Sidedness::kSingleSided,
+      {math::Transformd<math::Object, math::World>()});
 }
 
 Scene Cloud(std::uint32_t triangles, std::uint64_t seed) {
   auto [points, mesh] = CloudMesh(triangles, seed);
   return Scene(std::move(points), std::move(mesh),
-               device::Sidedness::kDoubleSided, {Imath::M44d()});
+               device::Sidedness::kDoubleSided,
+               {math::Transformd<math::Object, math::World>()});
 }
 
 Scene Instanced(std::uint32_t instances, std::uint32_t triangles_per_instance,
@@ -171,23 +182,24 @@ Scene Instanced(std::uint32_t instances, std::uint32_t triangles_per_instance,
   auto [points, mesh] = CloudMesh(triangles_per_instance, seed);
   // The placements draw from a sequence of their own, so that the
   // prototype is the same cloud as Cloud's for the same seed.
-  Imath::Rand48 random(static_cast<unsigned long>(seed + 1));
+  math::Random48 random(seed + 1);
   const auto side = static_cast<std::uint32_t>(
       std::ceil(std::cbrt(static_cast<double>(instances))));
   const double cell = 2.0 / static_cast<double>(side);
-  Imath::M44d scale;
-  scale.setScale(cell / (2.0 * std::sqrt(3.0)));
+  const double factor = cell / (2.0 * std::sqrt(3.0));
+  const auto scale = math::Transformd<math::Object, math::Object>::Scaling(
+      factor, factor, factor);
 
-  std::vector<Imath::M44d> placements;
+  std::vector<math::Transformd<math::Object, math::World>> placements;
   placements.reserve(instances);
   for (std::uint32_t instance = 0; instance < instances; ++instance) {
     const std::array<std::uint32_t, 3> index = {
         instance % side, (instance / side) % side, instance / (side * side)};
-    Imath::M44d translation;
-    translation.setTranslation(
-        Imath::V3d(-1.0 + ((static_cast<double>(index[0]) + 0.5) * cell),
-                   -1.0 + ((static_cast<double>(index[1]) + 0.5) * cell),
-                   -1.0 + ((static_cast<double>(index[2]) + 0.5) * cell)));
+    const auto translation =
+        math::Transformd<math::Object, math::World>::Translation(
+            -1.0 + ((static_cast<double>(index[0]) + 0.5) * cell),
+            -1.0 + ((static_cast<double>(index[1]) + 0.5) * cell),
+            -1.0 + ((static_cast<double>(index[2]) + 0.5) * cell));
     placements.push_back(scale * RandomRotation(random) * translation);
   }
   return Scene(std::move(points), std::move(mesh),

@@ -10,16 +10,14 @@
 // umbra's it includes, directly or not, which the build computes
 // (cmake/UmbraModuleAbi.cmake), so a change to any of them changes it.
 //
-// Every call is synchronous and reads what it is given only during the
-// call, so the change set and the frame parameters cross as the views of
-// plain data that include/umbra/device/change_set.h and
-// include/umbra/device/frame_parameters.h describe. What the module hands
-// back, a status or a commit's figures
-// (include/umbra/device/commit_figures.h), is plain data of a fixed size,
-// which the loader's memory holds: nothing is allocated across the
-// boundary. The GPU renders a batch of
-// sample passes in one launch over the whole data window; see
-// include/umbra/device/pass_counter.h for sample passes and
+// Every call is synchronous and reads what it is given only during the call, so
+// the change set and the frame parameters cross as the views of plain data that
+// include/umbra/device/change_set.h and include/umbra/device/frame_parameters.h
+// describe. What the module hands back, a status or a commit's figures
+// (include/umbra/device/commit_figures.h), is plain data of a fixed size, which
+// the loader's memory holds: nothing is allocated across the boundary. The GPU
+// renders a batch of sample passes in one launch over the whole data window;
+// see include/umbra/device/pass_counter.h for sample passes and
 // src/device/gpu/backend/pipeline.h for how it traces rays with OptiX.
 
 #pragma once
@@ -35,7 +33,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/gpu/module_abi_version.h"
 
@@ -61,9 +59,8 @@ enum class ModuleOutcome : std::uint8_t {
   kFailed,
   // It did not, as the GPU, or the host for OptiX, ran out of memory;
   // ModuleStatus::message says where. Only commit gives it. The loader turns it
-  // into
-  // kResourceExhausted, which has a commit's device sit out the rest of the
-  // run (include/umbra/device/device.h).
+  // into kResourceExhausted, which has a commit's device sit out the rest of
+  // the run (include/umbra/device/device.h).
   kOutOfMemory,
 };
 

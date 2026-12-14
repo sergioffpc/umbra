@@ -62,7 +62,7 @@ jobs:
   # umbra's own commit beside them): without it, OSV-Scanner finds a
   # submodule only by hashing the files of its checkout. Its steps are its own,
   # not forge commands, and a job that calls a reusable workflow cannot set
-  # timeout-minutes: these are the exceptions CONTRIBUTING.md names.
+  # timeout-minutes: these are the exceptions docs/maintaining.md names.
   submodules:
     needs: ignores
     if: github.event_name != 'pull_request'

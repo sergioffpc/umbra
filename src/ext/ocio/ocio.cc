@@ -17,7 +17,6 @@
 
 #include "umbra/ext/ocio/ocio.h"
 
-#include <Imath/ImathVec.h>
 #include <OpenColorIO/OpenColorABI.h>
 #include <OpenColorIO/OpenColorIO.h>
 #include <OpenColorIO/OpenColorTypes.h>
@@ -47,9 +46,9 @@ using ::umbra::core::ErrorCode;
 using ::umbra::core::LogComponent;
 using ::umbra::core::LogLevel;
 
-// The built-in config umbra uses when $OCIO is not set: the CG config (see
-// ocio.h) that docs/adr/0007-spectral-rendering-from-acescg.md names. Named
-// explicitly, so that the config does not depend on what ocio://default
+// The built-in config umbra uses when $OCIO is unset or empty: the CG config
+// (see ocio.h) that docs/adr/0007-spectral-rendering-from-acescg.md names.
+// Named explicitly, so that the config does not depend on what ocio://default
 // resolves to.
 constexpr const char* kDefaultConfig = "ocio://cg-config-latest";
 
@@ -75,7 +74,7 @@ constexpr auto kPrefixes = std::to_array<Prefix>({
 
 // OpenColorIO's logging function: one line per call, with its level in a
 // prefix, which umbra's own line replaces.
-void LogFromOcio(const char* message) {
+void LogFromOcio(const char* const message) {
   std::string_view text(message);
   LogLevel level = LogLevel::kDebug;
   for (const Prefix& prefix : kPrefixes) {
@@ -229,12 +228,13 @@ std::expected<void, Error> ConvertToAcescg(std::string_view color_space,
   return {};
 }
 
-// OpenColorIO reads a V3f as packed RGB, three floats and nothing else.
-static_assert(sizeof(Imath::V3f) == 3 * sizeof(float));
+// OpenColorIO reads the pixels as packed RGB: each three floats and
+// nothing else.
+static_assert(sizeof(std::array<float, 3>) == 3 * sizeof(float));
 
-std::expected<void, Error> ConvertToDisplay(std::string_view display,
-                                            std::string_view view,
-                                            std::span<Imath::V3f> pixels) {
+std::expected<void, Error> ConvertToDisplay(
+    std::string_view display, std::string_view view,
+    std::span<std::array<float, 3>> pixels) {
   try {
     const colorio::ConstConfigRcPtr config = colorio::GetCurrentConfig();
     if (auto reference = FindColorSpace(*config, kReferenceSpace);

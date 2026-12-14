@@ -3,21 +3,28 @@
 """Runs every file validator.
 
 The validators check SPDX headers, the NOLINT format, SAFETY comments,
-assume-nonnull headers, #pragma once in headers and namespaces matching
-their directory. This module validates the given files, all tracked files
-when none is given, or with --staged the staged content of the staged files
-(the pre-commit hook).
+assume-nonnull headers, #pragma once in headers, namespaces matching their
+directory, Imath named only in umbra::math and the bridges, the limits of
+lines of sources and headers and the size budget of the reference images.
+This module
+validates the given files, all tracked files when none is given, or with
+--staged the staged content of the staged files (the pre-commit hook). With
+--json FILE it also writes the failures as JSON records (see
+``checks.report``).
 
-Usage: python3 -m checks.conventions [--staged] [PATH...]
+Usage: python3 -m checks.conventions [--staged] [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence
 import sys
 
 from checks import assume_nonnull
+from checks import file_length
+from checks import imath
 from checks import namespace
 from checks import nolint
 from checks import pragma_once
+from checks import reference_budget
 from checks import report
 from checks import safety_comment
 from checks import sources
@@ -31,6 +38,8 @@ VALIDATORS = (
     ("header without assume-nonnull", assume_nonnull),
     ("header not included once by #pragma once", pragma_once),
     ("namespace does not match the directory", namespace),
+    ("Imath named outside umbra::math", imath),
+    ("file over its limit of lines", file_length),
 )
 
 
@@ -46,11 +55,14 @@ def run(paths: Sequence[str], read: sources.Reader) -> int:
     """
     status = 0
     for subject, validator in VALIDATORS:
-        errors = sources.validate_files(
+        failures = sources.validate_files(
             paths, validator.applies_to, validator.validate, read
         )
-        status = report.fail(subject, errors) or status
-    return status
+        status = report.fail(subject, failures) or status
+    # The budget reads the files' sizes, not their text: a reference image
+    # is binary.
+    budget = reference_budget.validate(paths, read is sources.read_staged)
+    return report.fail(reference_budget.SUBJECT, budget) or status
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -63,8 +75,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         The process exit status: 0 when every file is valid, 1 otherwise.
     """
-    paths, read = sources.parse_file_arguments(argv)
-    return run(paths, read)
+    args = sources.parse_file_arguments(argv)
+    with report.json_records(args.json):
+        return run(args.paths, args.read)
 
 
 if __name__ == "__main__":

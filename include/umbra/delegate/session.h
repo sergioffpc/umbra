@@ -132,9 +132,9 @@ class Session {
   // Hydra syncs the stage into the host copies of the delegate's prims, as
   // a phase of the render: "Syncing scene" for the first frame, which adds
   // every prim, and "Syncing frame <frame>" for each later one. Then each
-  // device commits them as CommitFrame hands them, and once every device
-  // has they are freed, as a phase of its own, "Committing scene" or
-  // "Committing frame <frame>", which counts the devices. A later frame
+  // device commits them as CommitFrame hands them, as a phase of its own,
+  // "Committing scene" or "Committing frame <frame>", which counts the
+  // devices; once every device has, they are freed. A later frame
   // gives the devices only the prims that changed since the last, with what
   // changed in each, and the prims removed, the stage's time-varying values
   // and the edits made to its prims between the two frames alike. Such
@@ -157,8 +157,8 @@ class Session {
   // instance. Motion is sampled within the shutter of the settings' camera,
   // none when the settings disable motion blur: the transforms of the
   // instances and cameras, and the points of the meshes, that move get
-  // equally spaced samples over it, as many as they have within it, at least
-  // 2 and at most 16. A mesh whose subdivisionScheme is catmullClark,
+  // equally spaced samples over it, its two ends and one per authored time
+  // within it, at most 16. A mesh whose subdivisionScheme is catmullClark,
   // loop or bilinear is refined through OpenSubdiv into triangles of its
   // limit surface, with its creases, corners, holes and
   // faceVaryingLinearInterpolation, until its edges span at most

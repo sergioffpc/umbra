@@ -43,7 +43,7 @@ library that links no umbra module. Their errors are messages, as the
 module's are, and they log through the function the module hands them.
 The CUDA bridge is a layer over the CUDA runtime API, linked statically,
 which the GPU's host code has always called: the runtime loads the
-driver, and moving to the driver API would change behaviour for nothing
+driver, and moving to the driver API would change behavior for nothing
 the bridge needs.
 
 A bridge decides nothing about how umbra renders. It has no algorithm, no
@@ -99,7 +99,7 @@ bridge does, and exposes only umbra's types.
 ## Migration
 
 The modules move one boundary at a time. Each move is mostly a move of
-files, with no change of behaviour, so that review sees only the move.
+files, with no change of behavior, so that review sees only the move.
 They go in this order:
 
 1. the render delegate, out of the OpenUSD bridge;

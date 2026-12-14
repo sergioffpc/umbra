@@ -25,7 +25,7 @@ namespace umbra::render {
 namespace {
 
 // The NTSC rate within 0.002 of `rate`, if any: one of the film and
-// television rates of k frames per second slowed by 1000/1001, which colour
+// television rates of k frames per second slowed by 1000/1001, which color
 // NTSC broadcast needed.
 std::optional<FrameRate> NtscRateOf(double rate) {
   constexpr std::array<std::int32_t, 5> kBases{24, 30, 48, 60, 120};

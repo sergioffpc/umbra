@@ -158,8 +158,8 @@ struct ParsedCommandLine {
 [[nodiscard]] core::Error NotACommand(const CommandSpec& program,
                                       std::string_view name);
 
-// The help of the program: the usage line with the
-// global options, then the commands with their summaries.
+// The help of the program: the usage line with the global options, then the
+// commands with their summaries.
 [[nodiscard]] std::string FormatHelp(const CommandSpec& program,
                                      std::span<const CommandSpec> commands);
 

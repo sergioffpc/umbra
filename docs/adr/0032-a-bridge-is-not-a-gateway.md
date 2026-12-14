@@ -20,6 +20,10 @@ Hydra, while `--overwrite` is gone
 (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
 docs/architecture.md, *Level 1*, lists the modules there are today.
 
+Revised by docs/adr/0063-points-vectors-and-transforms-carry-their-space.md:
+Imath is a declared exception, for Imath alone, to direct calls: a module
+names Imath only through `umbra::math`.
+
 A bridge, `umbra::ext::<dep>` under `src/ext/<dep>`, is an extension point
 over one dependency that makes it ergonomic to integrate into umbra: it
 turns a call that throws into one that returns an explicit error, owns the

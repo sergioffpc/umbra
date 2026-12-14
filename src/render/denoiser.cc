@@ -239,10 +239,9 @@ std::expected<void, Error> Denoiser::State::CreateFilters() {
   if (auto checked = device.Check("create its filters"); !checked.has_value()) {
     return checked;
   }
-  // The color is radiance (the flux a ray carries per unit projected area and
-  // solid angle, in W/(m²·sr); see src/delegate/light.h), unbounded above; its
-  // albedo and normal will be the prefilters' output, so the filter may take
-  // them as noise-free.
+  // The color is radiance, unbounded above (see
+  // include/umbra/render/denoiser.h); its albedo and normal will be the
+  // prefilters' output, so the filter may take them as noise-free.
   color_filter.Enable("hdr");
   color_filter.Enable("cleanAux");
   color_filter.SetQuality(ext::oidn::Quality::kHigh);

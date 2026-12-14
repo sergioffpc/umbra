@@ -29,7 +29,6 @@
 
 #include "light.h"
 
-#include <Imath/ImathMatrix.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/tf/token.h>
@@ -61,12 +60,13 @@
 #include <variant>
 #include <vector>
 
+#include "asset.h"
+#include "color_space.h"
 #include "gf.h"
 #include "host_copy.h"
 #include "ies_profile.h"
 #include "ies_tilt.h"
 #include "instancer.h"
-#include "material.h"
 #include "motion.h"
 #include "scene_index.h"
 #include "sync_counter.h"
@@ -74,6 +74,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
 #include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
@@ -329,14 +330,15 @@ host::Light::Dome Reader::Dome() {
       .texture = Texture(),
       .format = DomeFormat(
           params_->Get(pxr::HdLightTokens->textureFormat, pxr::TfToken())),
-      .orientation = Imath::M44d(),
+      .orientation = {},
       .portals = {},
   };
   // A DomeLight_1 aligns its pole as its poleAxis says, with the stage's
   // up axis for "scene"; a DomeLight's pole is +Y.
   const pxr::VtValue offset = params_->Value(pxr::HdLightTokens->domeOffset);
   if (offset.IsHolding<pxr::GfMatrix4d>()) {
-    dome.orientation = ImathOf(offset.UncheckedGet<pxr::GfMatrix4d>());
+    dome.orientation = TransformOf<math::Dome, math::Light>(
+        offset.UncheckedGet<pxr::GfMatrix4d>());
   }
   return dome;
 }
@@ -508,7 +510,7 @@ namespace {
 // light whose IES profile is `profile`, on a stage whose up axis is
 // `up_axis`: 1 for each when the profile has no TILT data.
 host::HostBuffer<float> TiltFactors(
-    std::span<const FlatInstance> instances,
+    std::span<const FlatInstance<math::Light>> instances,
     const std::optional<host::IesProfile>& profile,
     const host::Shutter& shutter, UpAxis up_axis) {
   host::HostBuffer<float> factors;
@@ -520,7 +522,7 @@ host::HostBuffer<float> TiltFactors(
   // profile's tilt factor scales the instance's emission for the whole
   // shutter.
   factors.reserve(instances.size());
-  for (const FlatInstance& instance : instances) {
+  for (const FlatInstance<math::Light>& instance : instances) {
     factors.push_back(IesTiltFactor(
         *profile->tilt,
         IesInclination(TransformAtFrame(instance.transforms, shutter),
@@ -675,13 +677,13 @@ void LightPrim::Place(const host::Shutter& shutter,
   if (state_ != LightState::kConverted) {
     return;
   }
-  const Placement placement =
-      PlaceInstances(*delegate_, GetId(), GetInstancerId(), shutter);
+  const Placement<math::Light> placement = PlaceInstances<math::Light>(
+      *delegate_, GetId(), GetInstancerId(), shutter);
   motion_outcome_ = placement.outcome;
   instance_count_ = placement.instances.size();
   // A light's instances carry no primvars: nothing on a light reads them.
-  light_.instances =
-      HostInstances(placement.instances, meters_per_unit_, KeepPrimvars::kNo);
+  light_.instances = HostInstances<math::Light>(
+      placement.instances, meters_per_unit_, KeepPrimvars::kNo);
   light_.tilt_factors =
       TiltFactors(placement.instances, light_.ies_profile, shutter, up_axis_);
   if (light_.ies_profile.has_value() && light_.ies_profile->tilt.has_value()) {
@@ -691,7 +693,7 @@ void LightPrim::Place(const host::Shutter& shutter,
 }
 
 void LightPrim::AssignPortals(std::span<const device::LightId> ids) {
-  if (auto* dome = std::get_if<host::Light::Dome>(&light_.shape)) {
+  if (auto* const dome = std::get_if<host::Light::Dome>(&light_.shape)) {
     dome->portals.assign(ids.begin(), ids.end());
   }
 }

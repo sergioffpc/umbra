@@ -4,8 +4,8 @@
 // The objects of the report, built as a tree of umbra::ext::json values: one
 // function per struct of the frame statistics, so that a figure added to a
 // struct is added to the report next to its siblings. What each object
-// holds is in include/umbra/render/report_json.h; the README documents
-// them for the report's readers.
+// holds is in include/umbra/render/report_json.h;
+// apps/umbra/diagnostics.md documents them for the report's readers.
 
 #include "umbra/render/report_json.h"
 
@@ -79,7 +79,7 @@ Value HostCopiesOf(const HostCopyStatistics& bytes) {
 // A figure a hint read: an integer when it is one, as its bytes and counts
 // are, else a number, as its seconds and shares are.
 Value HintFigureOf(double value) {
-  // Below 2^53 a double holds every integer exactly.
+  // Below 2⁵³ a double holds every integer exactly.
   constexpr double kLargestExact = 9007199254740992.0;
   if (value >= 0.0 && std::trunc(value) == value && value <= kLargestExact) {
     return static_cast<std::uint64_t>(value);
@@ -103,7 +103,7 @@ Value TimeCodeOf(std::optional<double> frame) {
   if (!frame.has_value()) {
     return {};
   }
-  // Beyond 2^53 a double holds only integers, and those convert exactly.
+  // Beyond 2⁵³ a double holds only integers, and those convert exactly.
   constexpr double kLargestExact = 9007199254740992.0;
   if (std::trunc(*frame) == *frame && std::abs(*frame) <= kLargestExact) {
     return static_cast<std::int64_t>(*frame);

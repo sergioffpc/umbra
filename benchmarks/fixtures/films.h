@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The films the merge benchmarks fold together, and the roofline they are
-// read against. A film is the running mean a device renders a product
-// into, one float32 plane per render var (see include/umbra/device/film.h);
-// a render node merges its devices' films into the render buffers of a
-// partial film, and the coordinator folds the render nodes' partial films
-// into one (include/umbra/device/host_film.h,
+// The films the merge benchmarks fold together, and the roofline they are read
+// against. A film is the running mean a device renders a product into, a count
+// plane, then one float32 plane per render var (see
+// include/umbra/device/film_layout.h); a render node merges its devices' films
+// into the render buffers of a partial film, and the coordinator folds the
+// render nodes' partial films into one (include/umbra/device/host_film.h,
 // include/umbra/coordinator/film_fold.h). A merge reads every film once and
 // reads and writes the buffers once per film, with a subtraction and a
-// multiply-add per float: it does too little arithmetic per byte to be
-// bound by anything but the memory's bandwidth.
+// multiply-add per float: it does too little arithmetic per byte to be bound by
+// anything but the memory's bandwidth.
 //
 // So a merge is measured against the fastest a machine moves the same
 // bytes: a copy of each film, in turn, into the same buffers, which
@@ -21,12 +21,12 @@
 // 52(4), 2009): near 100 % the merge is as fast as the memory lets it be,
 // and only fewer bytes would make it faster.
 //
-// The data windows are 16:9, by height: 1080p (1920 × 1080), 4K (3840 ×
-// 2160) and 8K (7680 × 4320). A film holds 1 var, the RGBA color a beauty
-// render writes, or 4, the color with the albedo, the depth and the normal
-// a denoiser reads (4 + 3 + 1 + 3 = 11 floats per pixel). An 8K film of 4
-// vars is 1.46 GB, and a case that merges dozens of them does not fit every
-// machine: Affordable tells a case whether its buffers do.
+// The data windows are 16:9, by height: 1080p (1920 × 1080), 4K (3840 × 2160)
+// and 8K (7680 × 4320). A film holds 1 var, the RGBA color a beauty render
+// writes, or 4, the color with the albedo, the depth and the normal a denoiser
+// reads; with the count plane, 1 + 4 + 3 + 1 + 3 = 12 floats per pixel. An 8K
+// film of 4 vars is 1.59 GB, and a case that merges dozens of them does not fit
+// every machine: Affordable tells a case whether its buffers do.
 
 #pragma once
 
@@ -39,7 +39,7 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

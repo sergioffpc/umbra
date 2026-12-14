@@ -11,7 +11,7 @@
 //    end touch or overlap the batch: they and the batch become one range,
 //    so that no two ranges touch. When it touches none, the batch is
 //    inserted there.
-// 3. Either way, the range it leaves touches neither neighbour, which is
+// 3. Either way, the range it leaves touches neither neighbor, which is
 //    asserted: two ranges that touched or overlapped would count their
 //    passes twice in passes(), and a film's mean would weigh them wrong.
 
@@ -24,7 +24,7 @@
 #include <vector>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 
 namespace umbra::device {
 namespace {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to OSL, which runs umbra's shaders: the shading systems it
+// The bridge to OSL, umbra's shading language: the shading systems it
 // creates report to umbra's log as the osl component.
 //
 // An OSL shader computes, at a shading point, a closure: a weighted sum of

@@ -51,16 +51,15 @@
 //
 // What each quantity is. Every value is per pixel, the mean of the pixel's
 // samples, placed by the pixel filter (see
-// include/umbra/device/pixel_filter.h); all but the color are taken at the
+// include/umbra/film/pixel_filter.h); all but the color are taken at the
 // first surface each camera ray hits, the first hit:
 //
 // - color: the radiance L reaching the camera through the pixel, the flux
 //   a ray carries per unit projected area and solid angle (see
-//   src/delegate/light.h), in W·sr⁻¹·m⁻² per channel of the reference
-//   color space, ACEScg, and its alpha, the pixel's
-//   coverage, in [0, 1]. The integrator is a
-//   placeholder, whose color is not radiance (see
-//   include/umbra/device/film.h).
+//   src/delegate/light.h), in W/(m²·sr) per channel of the reference color
+//   space, ACEScg, and its alpha, the pixel's coverage, in [0, 1]. The
+//   integrator is a placeholder, whose color is not radiance (see
+//   include/umbra/integrator/placeholder.h).
 // - denoised: the color, denoised from the color, the albedo and the
 //   normal once the whole image is rendered, with the color's alpha (see
 //   include/umbra/render/denoiser.h). No device renders it.

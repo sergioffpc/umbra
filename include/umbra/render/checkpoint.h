@@ -93,10 +93,10 @@ class RunControl {
     requested_.compare_exchange_strong(none, stop, std::memory_order_relaxed);
   }
 
-  // Takes `signal`: an interrupt is counted and a suspend requested, while
-  // the run renders on; once it stops, suspending or cancelling, a signal
-  // changes nothing, and a suspend never becomes a cancel. Async-signal-
-  // safe: lock-free atomic operations only.
+  // Takes `signal`: an interrupt is counted and a suspend requested, while the
+  // run renders on; once it stops, suspending or cancelling, a signal changes
+  // nothing, and a suspend never becomes a cancel. Async-signal-safe: lock-free
+  // atomic operations only.
   SignalTaken Signal(StopSignal signal) {
     if (requested() != RunStop::kNone) {
       return SignalTaken::kIgnored;
@@ -162,9 +162,9 @@ struct CheckpointProduct {
   // The passes its means average.
   device::PassRanges ranges;
   // The count plane of its film: each pixel's samples, the weight of its
-  // means in a fold (see include/umbra/device/film.h), one float per pixel
-  // of the data window, the pixels row by row from its top left; all 0 for
-  // a product of no pass.
+  // means in a fold (see include/umbra/device/film_layout.h), one float per
+  // pixel of the data window, the pixels row by row from its top left; all 0
+  // for a product of no pass.
   std::vector<float> samples;
   // The vars the devices render, in the order of its render buffers.
   std::vector<CheckpointVar> vars;

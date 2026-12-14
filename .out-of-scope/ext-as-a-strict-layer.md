@@ -12,7 +12,9 @@ the dependency's handles, turns its exceptions, errors and callbacks into
 `std::expected` and umbra's log, redeclares the functions the hot path calls
 with their effects, and converts between its types and umbra's. It is not
 the only way to the dependency. Any module may call a dependency's API
-directly, and uses the bridge when the bridge offers what it needs.
+directly, and uses the bridge when the bridge offers what it needs. Imath
+alone is the exception: a module names it only through `umbra::math`
+(docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 
 What umbra demands holds wherever the call is: no exception enters umbra's
 code, errors are `std::expected`, diagnostics go to umbra's log, and nothing

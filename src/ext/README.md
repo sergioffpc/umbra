@@ -46,9 +46,8 @@ OpenSubdiv's own API.
 The OpenVDB bridge, `umbra::ext::openvdb`, initializes OpenVDB: it
 registers its grid types and logs its version, and turns what OpenVDB
 throws into a `core::Error` (`openvdb.h`). Nothing in umbra reads a
-volume yet: the bridge stays, and the release image carries OpenVDB,
-ahead of the volumes it will read, so that the library is built, linked
-and initialized by every release meanwhile.
+volume: the bridge stays, and the release image carries OpenVDB, so that
+the library is built, linked and initialized by every release.
 
 ## Devices
 
@@ -86,9 +85,9 @@ the messages of OSL's shading systems into the log, logs OSL's version,
 and measures the widest batch of shading points OSL can shade on the CPU:
 16 or 8 lanes, or 0 where it shades one point at a time, as on arm64
 (`osl.h`). `apps/umbra` lists that width with the CPU's devices.
-Nothing in umbra compiles or runs a shader yet: the bridge stays, and the
-release image carries OSL, ahead of the materials it will shade, so that
-the library is built, linked and initialized by every release meanwhile.
+Nothing in umbra compiles or runs a shader: the bridge stays, and the
+release image carries OSL, so that the library is built, linked and
+initialized by every release.
 
 ## Images and color
 
@@ -107,16 +106,16 @@ and reads OpenEXR files: a render product as a single-part file of layers,
 with the camera and the frame's attributes, read back by its header and the
 RGB of a layer; and the multipart file of a run's checkpoint, part by part.
 Every file is written to a temporary one renamed over it. It also digests
-bytes and files with OpenImageIO's SHA-1 (`oiio.h`). `apps/umbra` writes
-the products and the checkpoint with it, and `umbra::movie` reads the
-frames it encodes.
+bytes and files with OpenImageIO's SHA-1 (`oiio.h`). `umbra::render`
+writes the products with it and `umbra::resume` (`src/resume/`) the
+checkpoint, and `umbra::movie` reads the frames it encodes.
 
 The Open Image Denoise bridge, `umbra::ext::oidn`, logs OIDN's version
 (`oidn.h`), owns its devices, buffers and filters, with the calls made
-through them (`owners.h`), creates its devices with their output off and,
-on the CPU, their threads left to oneTBB, turns the errors a device
-reports into a `core::Error`, and converts umbra's image formats and
-qualities into OIDN's. The render delegate denoises with them.
+through them (`owners.h`), creates its devices with their output off and, on
+the CPU, their threads left to oneTBB, turns the errors a device reports
+into a `core::Error`, and converts umbra's image formats and qualities into
+OIDN's. `umbra::render` (`src/render/`) denoises with them.
 
 The FFmpeg bridge, `umbra::ext::ffmpeg`, routes FFmpeg's messages, and
 libaom's through it, into the log and logs its version, license and
@@ -128,7 +127,7 @@ quality, and finishes it, into a temporary file renamed over the movie's.
 `umbra::movie` computes the pictures and the metadata it writes.
 FFmpeg is linked as its shared LGPL libraries, libavcodec, libavformat and
 libavutil, and libaom through libavcodec
-(docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+(`docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md`).
 
 ## Formats and network
 
@@ -142,17 +141,16 @@ report with it.
 
 The mjansson/mdns bridge, `umbra::ext::mdns`, speaks multicast DNS and
 DNS-SD for one service instance of a service type its caller names
-(`umbra::discovery` names umbra's). It encodes the query, the
-probe, the announcement and the goodbye of an instance, given as a service
-type, an instance name, a host, a port, IPv4 addresses and TXT key/value
-pairs,
-and decodes any mDNS message into questions and PTR, SRV, A and TXT
-records, on bytes (`records.h`). It opens one socket per interface with
-multicast, or on one interface named, on port 5353 shared with
-`SO_REUSEPORT`, and sends, receives and waits on them (`socket.h`).
-mjansson/mdns is a header of C, so the bridge is compiled into umbra and
-links no library. `umbra::discovery` (`src/discovery/`) finds a cluster
-over its sockets, which `apps/umbra` opens.
+(`umbra::discovery` names umbra's). It encodes the query, the probe, the
+announcement and the goodbye of an instance, given as a service type, an
+instance name, a host, a port, IPv4 addresses and TXT key/value pairs, and
+decodes any mDNS message into questions and PTR, SRV, A and TXT records, on
+bytes (`records.h`). It opens one socket per interface with multicast, or on
+one interface named, on port 5353 shared with `SO_REUSEPORT`, and sends,
+receives and waits on them (`socket.h`). mjansson/mdns is a header of C, so
+the bridge is compiled into umbra and links no library. `umbra::discovery`
+(`src/discovery/`) finds a cluster over its sockets, which `apps/umbra`
+opens.
 
 ## Cryptography
 
@@ -174,13 +172,16 @@ nothing; the bridge only views umbra's spans of bytes as its buffers.
   which hold subclasses outside umbra's LTO unit and the type_info that RTTI
   compares, so LTO must not devirtualize their calls nor umbra keep its own
   copy of their type_info.
-- Its public headers expose only umbra types, never the library's, except
-  the OpenUSD bridge's `stage.h`, which hands the render delegate the stage
-  it opens, and its `render_settings.h`, which reads the stage it is given
-  (its `scene.h` and `settings_prim.h` name no OpenUSD type), the Embree bridge's `owners.h`, `errors.h`,
-  `conversions.h` and `nonblocking.h`, which the CPU device builds and
-  traces its BVHs with, and the CUDA and OptiX bridges' headers, which take
-  and hand the GPU module the types of CUDA and OptiX.
+- A bridge's public headers (`include/umbra/ext/<dependency>/`) expose
+  only umbra types and include none of its library's headers, so that a
+  caller never sees the library's types or exceptions, except the OpenUSD
+  bridge's `stage.h`, which hands the render delegate the
+  stage it opens, and its `render_settings.h`, which reads the stage it is
+  given (its `scene.h` and `settings_prim.h` name no OpenUSD type), the
+  Embree bridge's `owners.h`, `errors.h`, `conversions.h` and
+  `nonblocking.h`, which the CPU device builds and traces its BVHs with, and
+  the CUDA and OptiX bridges' headers, which take and hand the GPU module
+  the types of CUDA and OptiX.
 - Every exception the library may throw is caught inside the bridge and
   returned as `std::expected` with the core error type, except by the CUDA
   and OptiX bridges, whose libraries throw nothing and whose errors are

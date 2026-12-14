@@ -16,7 +16,6 @@
 
 #include "light.h"
 
-#include <Imath/ImathBox.h>
 #include <driver_types.h>
 #include <optix_types.h>
 
@@ -34,10 +33,12 @@
 #include "support.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
+#include "umbra/light/light_shapes.h"
+#include "umbra/math/box.h"
+#include "umbra/math/spaces.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -121,16 +122,16 @@ LightRecord RecordOf(const device::Light& light) {
 // custom primitive, its box, with one SBT record and no any-hit program.
 // It is built for fast tracing and never refitted: a light is uploaded
 // whole at every update.
-Result<void> BuildLightGas(const Imath::Box3f& bounds, GpuLight& held,
-                           const Gpu& gpu) {
+Result<void> BuildLightGas(const math::Boxf<math::Light>& bounds,
+                           GpuLight& held, const Gpu& gpu) {
   const std::array boxes = {
       OptixAabb{
-          .minX = bounds.min.x,
-          .minY = bounds.min.y,
-          .minZ = bounds.min.z,
-          .maxX = bounds.max.x,
-          .maxY = bounds.max.y,
-          .maxZ = bounds.max.z,
+          .minX = bounds.Min().x(),
+          .minY = bounds.Min().y(),
+          .minZ = bounds.Min().z(),
+          .maxX = bounds.Max().x(),
+          .maxY = bounds.Max().y(),
+          .maxZ = bounds.Max().z(),
       },
   };
   // The box must stay in the GPU's memory until the build has run, which
@@ -168,13 +169,13 @@ Result<void> BuildShape(const device::Light& light, GpuLight& held,
   if (!held.shape.has_value()) {
     return {};
   }
-  const OrderedInstances ordered = Order(light.instances);
+  const OrderedInstances<math::Light> ordered = Order(light.instances);
   const RecordKind kind{
       .prim = std::to_underlying(light.id),
       .sbt_offset = kLightHitGroup,
       .mask = kLightMask,
   };
-  return BuildLightGas(device::BoundsOf(*held.shape), held, gpu)
+  return BuildLightGas(light::BoundsOf(*held.shape), held, gpu)
       .and_then([&] {
         return UploadRecords(ordered, kind, held.gas.handle, held.instances,
                              gpu);
@@ -197,11 +198,12 @@ Result<GpuLight> UploadLight(const device::Light& light, const Gpu& gpu) {
   GpuLight held;
   held.id = light.id;
   held.path = light.path;
-  held.shape = device::ShapeOf(light.shape);
-  held.color = Imath::V3f(light.color.rgb.at(0), light.color.rgb.at(1),
-                          light.color.rgb.at(2));
+  held.shape = light::ShapeOf(light.shape);
+  held.color = light.color;
   return Replace(held.record, std::span<const LightRecord>(records), gpu.stream)
-      .and_then([&] { return UploadPlacements(light.instances, gpu.stream); })
+      .and_then([&] {
+        return UploadPlacements<math::Light>(light.instances, gpu.stream);
+      })
       .and_then([&](HeldPlacements placements) {
         held.placements = std::move(placements);
         return Replace(held.tilt_factors, light.tilt_factors, gpu.stream);
@@ -239,8 +241,8 @@ Result<GpuCamera> UploadCamera(const device::Camera& camera,
       },
   };
   const std::array placement = {
-      device::Instance{
-          .object_to_world = camera.camera_to_world,
+      device::Placement<math::Camera>{
+          .to_world = camera.camera_to_world,
           .primvars = {},
       },
   };
@@ -251,7 +253,8 @@ Result<GpuCamera> UploadCamera(const device::Camera& camera,
   held.camera_to_world.assign(camera.camera_to_world.begin(),
                               camera.camera_to_world.end());
   return Replace(held.record, std::span<const CameraRecord>(records), stream)
-      .and_then([&] { return UploadPlacements(placement, stream); })
+      .and_then(
+          [&] { return UploadPlacements<math::Camera>(placement, stream); })
       .transform([&](HeldPlacements placements) {
         held.placements = std::move(placements);
         return std::move(held);

@@ -6,28 +6,26 @@
 // counter they take their passes from (PassCounter,
 // include/umbra/device/pass_counter.h).
 //
-// The merge: at the end of every product the render
-// pass folds the film of each device that rendered it into the render
-// buffers, a running mean weighted by the passes of each film; with a
-// display it does the same for every update it shows. The merge stands
-// between the last batch and the image written, and its cost grows with
-// the window, the vars and the devices, never with the scene: on a large
-// film it is the part of a frame that more devices make longer.
+// The merge: at the end of every product the render pass folds the film of each
+// device that rendered it into the render buffers, a running mean weighted by
+// the passes of each film; with a display it does the same for every update it
+// shows. The merge stands between the last batch and the image written, and its
+// cost grows with the window, the vars and the devices, never with the scene:
+// on a large film it is the part of a frame that more devices make longer.
 //
-// BM_TakeFilms merges K films of a window of 1080p, 4K or 8K holding 1 or
-// 4 vars (benchmarks/fixtures/films.h), each film the mean of 16 passes
-// taken in 4 batches between the other devices' batches, as a device's
-// film of a product shared by K devices holds. With ranges it also
-// gathers the passes the merged films hold, as the render pass does for a
-// checkpoint; without, as it does for a display. The films are written and
-// the render buffers allocated and touched before the timed loop, so a
-// merge reads memory that is already mapped. A take empties each film it
-// merges of its passes, leaving its means, so each iteration first hands
-// every film its passes back, untimed, which copies no byte of it
-// (HostFilm::Write with nothing to write), and the take then reads the
-// same means again. It reports the time per
-// merge, the bytes of films read per second, and that rate's share of a
-// memcpy over the same films into the same buffers: the roofline.
+// BM_TakeFilms merges K films of a window of 1080p, 4K or 8K holding 1 or 4
+// vars (benchmarks/fixtures/films.h), each film the mean of 16 passes taken in
+// 4 batches between the other devices' batches, as a device's film of a product
+// shared by K devices holds. With ranges it also gathers the passes the merged
+// films hold, as the render pass does for a checkpoint; without, as it does for
+// a display. The films are written and the render buffers allocated and touched
+// before the timed loop, so a merge reads memory that is already mapped. A take
+// empties each film it merges of its passes, leaving its means, so each
+// iteration first hands every film its passes back, untimed, which copies no
+// byte of it (HostFilm::Write with nothing to write), and the take then reads
+// the same means again. It reports the time per merge, the bytes of films read
+// per second, and that rate's share of a memcpy over the same films into the
+// same buffers: the roofline.
 //
 // The quick suite merges K of 1, 2 and 4 films at 1080p without ranges,
 // the merges of an everyday render; the full suite adds K of 1, 2, 8 and
@@ -78,7 +76,7 @@
 #include "micro.h"
 #include "umbra/core/error.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 
 namespace umbra::device {
 namespace {

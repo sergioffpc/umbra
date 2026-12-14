@@ -1,5 +1,9 @@
 # Hosts run umbra in containers an agent starts
 
+This decision revises docs/adr/0005-releases-are-a-chiseled-image.md: a
+release also carries the `penumbra` image and the wheel of penumbra's
+command line.
+
 penumbra hands tasks to the farm's hosts
 (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). On each host,
 something has to start `umbra render`, send it SIGTERM and wait out its
@@ -103,7 +107,7 @@ run directory.
   a process killed exports nothing. Podman keeps the exit status until the
   container is removed.
 - **A lock file in the run directory.** Rejected: locks on shared file
-  systems are unreliable, and umbra would not honour it.
+  systems are unreliable, and umbra would not honor it.
 
 ## Consequences
 

@@ -19,7 +19,9 @@ An allocation costs an unpredictable time, may take a lock shared by every
 thread, and fragments memory over a long render; a renderer that allocates
 per sample runs as fast as its allocator lets it. Without allocations on the
 hot path, the allocator only matters while loading, so umbra keeps the C
-library's.
+library's. How umbra allocates off the hot path, with no allocator passed
+around, is refined by
+docs/adr/0064-allocation-is-placed-by-the-thread-and-counted-by-the-device.md.
 
 ## Consequences
 

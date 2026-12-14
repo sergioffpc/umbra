@@ -13,8 +13,8 @@ smooth spectrum, and every spectral sample is reduced to what a human eye
 sees. Some spectra are not smooth, and some images are not for an eye:
 
 - A conductor's color comes from its complex index of refraction, η(λ) and
-  k(λ), measured for gold, copper, silver and aluminium; a glass's index
-  varies with the wavelength (a Sellmeier fit, a catalogue glass such as
+  k(λ), measured for gold, copper, silver and aluminum; a glass's index
+  varies with the wavelength (a Sellmeier fit, a catalog glass such as
   BK7); a fluorescent tube or an LED emits in narrow spikes. No smooth
   spectrum uplifted from RGB reproduces them (#614).
 - CG that is composited into a plate should respond to light as the camera

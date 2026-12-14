@@ -123,6 +123,7 @@ LAYERS = {
                     "json",
                     "mdns",
                     "abseil-cpp",
+                    "re2",
                     "libtiff",
                     "pugixml",
                     "ptex",
@@ -135,6 +136,7 @@ LAYERS = {
                     "libaom",
                     "FFmpeg",
                     "libsodium",
+                    "fuzztest",
                 )
                 for path in dependency(name)
             ),

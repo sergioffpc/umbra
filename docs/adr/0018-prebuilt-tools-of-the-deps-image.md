@@ -41,8 +41,8 @@ cannot reach it: a library there that the table of components does not
 cover stops the install.
 
 umbra stays free of the GCC runtime too. The tool lives outside
-`/opt/umbra`, which `forge no-gcc-runtime` checks in the deps image. umbra,
-its build trees and the dependency build never link anything from the
+`/opt/umbra`, which `forge audit --no-gcc-runtime` checks in the deps image.
+umbra, its build trees and the dependency build never link anything from the
 tool's directory. libstdc++ and libgcc_s are in the image anyway, because
 Ubuntu's own packages need them; the rule keeps them out of what umbra
 builds, not out of the image.
@@ -53,7 +53,7 @@ builds, not out of the image.
   on where it runs.
 - The image does not rebuild the tool. A new version is a new pinned
   version and SHA-256 in `docker/deps.Dockerfile`, which changes the deps
-  image's tag; `forge bump-submodules` does not see it.
+  image's tag; `forge deps --bump-submodules` does not see it.
 - The tool's source is the upstream tag its release was built from, which
   `third_party/versions.md` names; the image does not carry it.
 - A library is still never taken this way: what umbra links, the

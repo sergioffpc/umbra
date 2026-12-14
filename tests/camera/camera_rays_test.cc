@@ -1,0 +1,647 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of the camera model: that GenerateRay casts the rays the camera's
+// geometry predicts (see include/umbra/camera/camera_rays.h).
+//
+// A camera is right when its rays are. The tests use a camera whose
+// numbers make the answers exact: a focal length of 1, so that its screen
+// window is its aperture, and samples at a pixel's corners, so that the
+// image's corner rays meet the window's corners. From there they check
+// each part of the model by the property that defines it: the conformed
+// aperture by where the image's corners look; the pixel to screen mapping,
+// its y flip and the aperture offset by single rays; the clipping range by
+// t growing as 1 / cos of the ray's angle to the axis; the thin lens by
+// every lens sample of a pixel meeting the same point of the plane in
+// focus, which is what being in focus means; the lens's sampling by the
+// chi-square test of tests/integrator/chi_square.h, the points rays leave
+// from uniform over the lens; the shutter by the camera's position at a
+// time; and the world transform by unit directions with distances scaled
+// as the transform scales lengths.
+//
+// And, as property tests over the domains of tests/camera/camera_domains.h
+// and tests/math/property_domains.h, what must hold for every input, not
+// only for the cameras above:
+//
+// - The concentric map sends [0, 1)² into the unit disk, and preserves
+//   area: a small square of the uniforms maps to a region of the disk of π
+//   times its area, wherever it lies. Area preservation is what makes a
+//   uniform pair of samples a uniform point of the lens, so that depth of
+//   field blurs with the lens's true aperture; a map that crowded points
+//   in one part of the lens would weigh that part more.
+// - GenerateRay gives a direction of unit length, for every camera model,
+//   pixel and sample: every distance along the ray, the hit's included, is
+//   a distance in meters only if it is.
+// - The ray's clipping distances are where it crosses the near and the far
+//   plane: the point at t_min lies at the near distance along the camera's
+//   axis, the point at t_max at the far one. That is what clipping range
+//   means, for a lens ray as for a pinhole's, whatever the transform scales.
+
+#include "umbra/camera/camera_rays.h"
+
+#include <fuzztest/fuzztest.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <numbers>
+#include <span>
+
+#include "camera_domains.h"
+#include "chi_square.h"
+#include "property_domains.h"
+#include "umbra/camera/frame_camera.h"
+#include "umbra/device/device.h"
+#include "umbra/device/image.h"
+#include "umbra/device/render_data.h"
+#include "umbra/math/direction.h"
+#include "umbra/math/plane.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
+
+namespace umbra::camera {
+namespace {
+
+// A camera's transform, as render data holds it.
+using CameraToWorld = math::Transformd<math::Camera, math::World>;
+
+// The identity, translated by `x_offset` meters along X.
+constexpr CameraToWorld TranslatedX(double x_offset) {
+  return CameraToWorld::Translation(x_offset, 0.0, 0.0);
+}
+
+// A camera that does not move: one motion sample, at the origin, unrotated.
+constexpr std::array<CameraToWorld, 1> kStill{};
+
+// A perspective camera at the origin, looking down -Z, with an aperture
+// twice as wide as it is high and a focal length of 1: its screen window,
+// at a distance of 1, spans 2 by 1.
+device::Camera PinholeCamera(
+    std::span<const CameraToWorld> camera_to_world = kStill) {
+  return {
+      .id = device::CameraId{0},
+      .path = "/cam",
+      .projection = device::Projection::kPerspective,
+      .camera_to_world = camera_to_world,
+      .focal_length = 1.0,
+      .aperture = {2.0, 1.0},
+      .aperture_offset = {0.0, 0.0},
+      .clipping_range = {0.5, 100.0},
+      .f_stop = 0.0,
+      .focus_distance = 0.0,
+      .exposure_scale = 1.0F,
+  };
+}
+
+// An image of `resolution`, every pixel in its data window.
+device::Image ImageOf(std::array<std::int32_t, 2> resolution,
+                      device::AspectRatioConformPolicy policy) {
+  return {
+      .resolution = resolution,
+      .window =
+          {
+              .x_min = 0,
+              .y_min = 0,
+              .x_end = resolution.at(0),
+              .y_end = resolution.at(1),
+          },
+      .pixel_aspect_ratio = 1.0F,
+      .aspect_ratio_conform_policy = policy,
+  };
+}
+
+// The frame parameters of `image`, with motion blur and depth of field.
+device::FrameParameters FrameOf(const device::Image& image) {
+  return {
+      .shutter = {},
+      .camera = device::CameraId{0},
+      .image = image,
+      .motion_blur = device::MotionBlur::kEnabled,
+      .depth_of_field = device::DepthOfField::kEnabled,
+      .samples_per_pixel = 1,
+      .vars = {},
+  };
+}
+
+// The samples of a pixel's top left corner, with the lens's center and the
+// shutter's middle.
+constexpr CameraSamples kTopLeft{
+    .filter = {-0.5F, -0.5F},
+    .lens = {0.5F, 0.5F},
+    .time = 0.5F,
+};
+// The samples of a pixel's bottom right corner.
+constexpr CameraSamples kBottomRight{
+    .filter = {0.5F, 0.5F},
+    .lens = {0.5F, 0.5F},
+    .time = 0.5F,
+};
+
+// The three numbers of a world point or direction, as a test expects them.
+using Numbers = std::array<float, 3>;
+
+// Expects the numbers of `actual`, a world point or direction, to equal
+// `expected` within float rounding.
+template <typename Value>
+void ExpectVector(const Value& actual, const Numbers& expected) {
+  EXPECT_NEAR(actual.x(), expected.at(0), 1e-6F);
+  EXPECT_NEAR(actual.y(), expected.at(1), 1e-6F);
+  EXPECT_NEAR(actual.z(), expected.at(2), 1e-6F);
+}
+
+// The numbers of (`x`, `y`, `z`) normalized.
+Numbers Unit(float x, float y, float z) {
+  const math::Directionf<math::World> unit =
+      math::Normalized(math::Vectorf<math::World>(x, y, z)).direction;
+  return {unit.x(), unit.y(), unit.z()};
+}
+
+// The ray of `samples` at pixel (`column`, `row`) of `frame`.
+CameraRay RayAt(const device::Camera& camera,
+                const device::FrameParameters& frame, std::int32_t column,
+                std::int32_t row, const CameraSamples& samples) {
+  return GenerateRay(MakeCameraModel(camera, frame), column, row, samples);
+}
+
+// The corners of an image of `resolution` conformed by `policy` meet the
+// corners of a screen window `width` by `height`.
+void ExpectCorners(std::array<std::int32_t, 2> resolution,
+                   device::AspectRatioConformPolicy policy, float width,
+                   float height) {
+  const device::FrameParameters frame = FrameOf(ImageOf(resolution, policy));
+  const CameraRay top_left = RayAt(PinholeCamera(), frame, 0, 0, kTopLeft);
+  const CameraRay bottom_right =
+      RayAt(PinholeCamera(), frame, resolution.at(0) - 1, resolution.at(1) - 1,
+            kBottomRight);
+
+  ExpectVector(top_left.origin, Numbers{0.0F, 0.0F, 0.0F});
+  ExpectVector(top_left.direction, Unit(-0.5F * width, 0.5F * height, -1.0F));
+  ExpectVector(bottom_right.direction,
+               Unit(0.5F * width, -0.5F * height, -1.0F));
+}
+
+// The image's center sees along the axis: the screen window is centered on
+// it, and the pixel to NDC mapping is not shifted by half a pixel.
+TEST(GenerateRayTest, LooksDownTheAxisAtTheCenter) {
+  // The center of a 4 × 4 image is the corner between pixels 1 and 2.
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
+
+  const CameraRay ray = RayAt(PinholeCamera(), frame, 1, 1, kBottomRight);
+
+  ExpectVector(ray.origin, Numbers{0.0F, 0.0F, 0.0F});
+  ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
+}
+
+TEST(GenerateRayTest, ExpandsTheApertureToATallerImage) {
+  // A square image: the aperture grows to 2 by 2.
+  ExpectCorners({4, 4}, device::AspectRatioConformPolicy::kExpandAperture, 2.0F,
+                2.0F);
+}
+
+TEST(GenerateRayTest, ExpandsTheApertureToAWiderImage) {
+  // An image 4 times as wide as high: the aperture grows to 4 by 1.
+  ExpectCorners({8, 2}, device::AspectRatioConformPolicy::kExpandAperture, 4.0F,
+                1.0F);
+}
+
+// A square image: the aperture shrinks to 1 by 1.
+TEST(GenerateRayTest, CropsTheApertureToATallerImage) {
+  ExpectCorners({4, 4}, device::AspectRatioConformPolicy::kCropAperture, 1.0F,
+                1.0F);
+}
+
+// An image 4 times as wide as high: the aperture shrinks to 2 by 0.5.
+TEST(GenerateRayTest, CropsTheApertureToAWiderImage) {
+  ExpectCorners({8, 2}, device::AspectRatioConformPolicy::kCropAperture, 2.0F,
+                0.5F);
+}
+
+// The width follows the image whether that grows or shrinks it; the
+// height stays 1.
+TEST(GenerateRayTest, AdjustsTheAperturesWidth) {
+  ExpectCorners({8, 2}, device::AspectRatioConformPolicy::kAdjustApertureWidth,
+                4.0F, 1.0F);
+  ExpectCorners({4, 4}, device::AspectRatioConformPolicy::kAdjustApertureWidth,
+                1.0F, 1.0F);
+}
+
+// The height follows the image whether that grows or shrinks it; the
+// width stays 2.
+TEST(GenerateRayTest, AdjustsTheAperturesHeight) {
+  ExpectCorners({8, 2}, device::AspectRatioConformPolicy::kAdjustApertureHeight,
+                2.0F, 0.5F);
+  ExpectCorners({4, 4}, device::AspectRatioConformPolicy::kAdjustApertureHeight,
+                2.0F, 2.0F);
+}
+
+// With the pixels taking up the difference, the image's corners see the
+// aperture's own corners.
+TEST(GenerateRayTest, KeepsTheApertureWhenThePixelsAdjust) {
+  ExpectCorners({8, 2},
+                device::AspectRatioConformPolicy::kAdjustPixelAspectRatio, 2.0F,
+                1.0F);
+}
+
+TEST(ConformApertureTest, AdjustsThePixelAspectRatio) {
+  // An aperture of aspect 2 over 8 × 2 pixels: each pixel is half as wide as
+  // it is high.
+  const device::ConformedAperture conformed = ConformAperture(
+      {2.0, 1.0}, {8, 2}, 1.0,
+      device::AspectRatioConformPolicy::kAdjustPixelAspectRatio);
+
+  EXPECT_DOUBLE_EQ(conformed.pixel_aspect_ratio, 0.5);
+}
+
+TEST(GenerateRayTest, TakesThePixelAspectRatio) {
+  // Pixels twice as wide as high make a 4 × 4 image twice as wide: expanded,
+  // the aperture stays 2 by 1.
+  device::Image image =
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture);
+  image.pixel_aspect_ratio = 2.0F;
+
+  const CameraRay ray = RayAt(PinholeCamera(), FrameOf(image), 0, 0, kTopLeft);
+
+  ExpectVector(ray.direction, Unit(-1.0F, 0.5F, -1.0F));
+}
+
+// The offset shifts the screen window without turning the camera: the
+// image's center, the bottom right of pixel (3, 0) of 8×2, looks at the
+// offset itself.
+TEST(GenerateRayTest, ShiftsByTheApertureOffset) {
+  device::Camera camera = PinholeCamera();
+  camera.aperture_offset = {0.5, 0.25};
+  const device::FrameParameters frame = FrameOf(ImageOf(
+      {8, 2}, device::AspectRatioConformPolicy::kAdjustPixelAspectRatio));
+
+  const CameraRay ray = RayAt(camera, frame, 3, 0, kBottomRight);
+
+  ExpectVector(ray.direction, Unit(0.5F, 0.25F, -1.0F));
+}
+
+// The clipping planes lie across the axis, so an oblique ray reaches them
+// farther along it, by 1 / cos of its angle to the axis.
+TEST(GenerateRayTest, ClipsToTheClippingRange) {
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
+
+  const CameraRay center = RayAt(PinholeCamera(), frame, 1, 1, kBottomRight);
+  const CameraRay corner = RayAt(PinholeCamera(), frame, 0, 0, kTopLeft);
+
+  EXPECT_FLOAT_EQ(center.t_min, 0.5F);
+  EXPECT_FLOAT_EQ(center.t_max, 100.0F);
+  // The corner's direction is (−1, 1, −1): its planes are √3 times as
+  // far along it.
+  EXPECT_FLOAT_EQ(corner.t_min, 0.5F * std::sqrt(3.0F));
+  EXPECT_FLOAT_EQ(corner.t_max, 100.0F * std::sqrt(3.0F));
+}
+
+// An orthographic ray leaves from its screen point, in meters, parallel to
+// the axis: the corner of a 4 by 1 window, expanded from 2 by 1 to the 8×2
+// image.
+TEST(GenerateRayTest, ProjectsOrthographically) {
+  device::Camera camera = PinholeCamera();
+  camera.projection = device::Projection::kOrthographic;
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({8, 2}, device::AspectRatioConformPolicy::kExpandAperture));
+
+  const CameraRay ray = RayAt(camera, frame, 0, 0, kTopLeft);
+
+  ExpectVector(ray.origin, {-2.0F, 0.5F, 0.0F});
+  ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
+  EXPECT_FLOAT_EQ(ray.t_min, 0.5F);
+}
+
+// A camera whose lens, of f-number 1 and focal length 1, is 0.5 in radius,
+// focused at 10.
+device::Camera LensCamera() {
+  device::Camera camera = PinholeCamera();
+  camera.f_stop = 1.0;
+  camera.focus_distance = 10.0;
+  return camera;
+}
+
+// A ray from the lens's edge leaves at r = F / (2N) = 0.5 from the center
+// and aims at the axis's point in focus, 10 m away.
+TEST(GenerateRayTest, LeavesTheLensForThePointInFocus) {
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
+  // The lens's edge on +X.
+  const CameraSamples samples{
+      .filter = {0.5F, 0.5F},
+      .lens = {1.0F, 0.5F},
+      .time = 0.5F,
+  };
+
+  const CameraRay ray = RayAt(LensCamera(), frame, 1, 1, samples);
+
+  ExpectVector(ray.origin, {0.5F, 0.0F, 0.0F});
+  ExpectVector(ray.direction, Unit(-0.5F, 0.0F, -10.0F));
+}
+
+// The defining property of focus: whatever point of the lens a pixel's ray
+// leaves from, it meets the plane in focus at one point, that of the
+// pinhole ray, so what lies there is sharp.
+TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
+
+  for (const math::Point2f<math::UnitSquare>& lens : {
+           math::Point2f<math::UnitSquare>(0.1F, 0.2F),
+           math::Point2f<math::UnitSquare>(0.9F, 0.4F),
+           math::Point2f<math::UnitSquare>(0.3F, 0.95F),
+       }) {
+    const CameraSamples samples{
+        .filter = {-0.5F, -0.5F},
+        .lens = lens,
+        .time = 0.5F,
+    };
+    const CameraRay ray = RayAt(LensCamera(), frame, 0, 0, samples);
+    // The pinhole ray of the corner, (-1, 1, -1), meets the plane in focus at
+    // (-10, 10, -10).
+    const float distance = -10.0F / ray.direction.z();
+    ExpectVector(ray.origin + (distance * ray.direction),
+                 {-10.0F, 10.0F, -10.0F});
+  }
+}
+
+// With depth of field disabled, the lens sample is ignored: the ray leaves
+// from the lens's center.
+TEST(GenerateRayTest, IsAPinholeWithoutDepthOfField) {
+  device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
+  frame.depth_of_field = device::DepthOfField::kDisabled;
+  const CameraSamples samples{
+      .filter = {0.5F, 0.5F},
+      .lens = {1.0F, 0.5F},
+      .time = 0.5F,
+  };
+
+  const CameraRay ray = RayAt(LensCamera(), frame, 1, 1, samples);
+
+  ExpectVector(ray.origin, Numbers{0.0F, 0.0F, 0.0F});
+  ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
+}
+
+// A camera that moves from x = 0 when the shutter opens to x = 2 when it
+// closes.
+constexpr std::array<CameraToWorld, 2> kMoving{
+    TranslatedX(0.0),
+    TranslatedX(2.0),
+};
+
+// A quarter of the way through the shutter, the camera is a quarter of the
+// way from its first motion sample to its second.
+TEST(GenerateRayTest, MovesWithTheCameraOverTheShutter) {
+  device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
+  frame.shutter = {.open = -0.5, .close = 0.5};
+  CameraSamples samples = kBottomRight;
+  samples.time = 0.25F;
+
+  const CameraRay ray = RayAt(PinholeCamera(kMoving), frame, 1, 1, samples);
+
+  ExpectVector(ray.origin, {0.5F, 0.0F, 0.0F});
+  EXPECT_FLOAT_EQ(ray.time, 0.25F);
+}
+
+// Without motion blur, the time sample is ignored and every ray is cast at
+// the frame's own time within the shutter.
+TEST(GenerateRayTest, StaysAtTheFrameWithoutMotionBlur) {
+  device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
+  // The frame is a quarter of the way into the shutter.
+  frame.shutter = {.open = -0.25, .close = 0.75};
+  frame.motion_blur = device::MotionBlur::kDisabled;
+  CameraSamples samples = kBottomRight;
+  samples.time = 0.9F;
+
+  const CameraRay ray = RayAt(PinholeCamera(kMoving), frame, 1, 1, samples);
+
+  ExpectVector(ray.origin, {0.5F, 0.0F, 0.0F});
+  EXPECT_FLOAT_EQ(ray.time, 0.25F);
+}
+
+// A scaled camera's world direction is renormalized, and the clipping
+// distances scale with it, so they stay distances in the world.
+TEST(GenerateRayTest, GivesWorldDirectionsOfUnitLength) {
+  // A camera scaled twice: its clipping range is twice as far in the world.
+  const std::array<CameraToWorld, 1> camera_to_world{
+      CameraToWorld::Scaling(2.0, 2.0, 2.0)};
+  const device::FrameParameters frame = FrameOf(
+      ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
+
+  const CameraRay ray =
+      RayAt(PinholeCamera(camera_to_world), frame, 1, 1, kBottomRight);
+
+  ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
+  EXPECT_FLOAT_EQ(ray.t_min, 1.0F);
+}
+
+// A thin lens of radius 1 m, focused 1 m away, at the world's origin, whose
+// rays leave from the point of the lens their lens samples give: the
+// lens's own coordinates, for the chi-square test below.
+CameraModel UnitLens() {
+  return {
+      .resolution = {1.0F, 1.0F},
+      .screen_min = {-1.0F, -1.0F},
+      .screen_size = {2.0F, 2.0F},
+      .lens_radius = 1.0F,
+      .focus_distance = 1.0F,
+      .near = 0.1F,
+      .far = 10.0F,
+      .motion_blur = device::MotionBlur::kDisabled,
+  };
+}
+
+// The lens is sampled uniformly over its area, so that every lens sample
+// weighs alike: the points a million rays leave from, in a histogram of
+// 32 × 32 cells over the lens's square, follow the uniform density of the
+// unit disk, 1/π per m² inside it and 0 outside, by the chi-square test of
+// tests/integrator/chi_square.h. A map that crowded the center, as the
+// polar map r = u would, or left a gap, fails.
+TEST(GenerateRayTest, SamplesTheLensUniformly) {
+  const CameraModel lens = UnitLens();
+  const auto sampler = [&lens](
+                           const math::Point2f<math::UnitSquare>& uniforms) {
+    const CameraRay ray = GenerateRay(lens, 0, 0, {.lens = uniforms});
+    return integrator::testing::ChartPoint(static_cast<double>(ray.origin.x()),
+                                           static_cast<double>(ray.origin.y()));
+  };
+  const auto density = [](const integrator::testing::ChartPoint& point) {
+    return (point.x() * point.x()) + (point.y() * point.y()) <= 1.0
+               ? std::numbers::inv_pi
+               : 0.0;
+  };
+  EXPECT_TRUE(integrator::testing::FollowsDensity(sampler, density,
+                                                  {
+                                                      .min = {-1.0, -1.0},
+                                                      .max = {1.0, 1.0},
+                                                      .columns = 32,
+                                                      .rows = 32,
+                                                  },
+                                                  1000000));
+}
+
+// The bound, in ulps of 1, on how far outside the unit disk the concentric
+// map may place a point: its radius and its cosine and sine are each
+// rounded.
+constexpr float kDiskUlps = 4.0F;
+
+// The property: the point of the lens at `across` and `down` lies within
+// the unit disk.
+void MapsIntoTheUnitDisk(float across, float down) {
+  const math::Point2f<math::Lens> point =
+      camera_rays_internal::ConcentricDisk({across, down});
+  EXPECT_LE(math::Length(point - math::Point2f<math::Lens>()),
+            1.0F + (kDiskUlps * std::numeric_limits<float>::epsilon()))
+      << point.x() << ", " << point.y();
+}
+FUZZ_TEST(ConcentricDiskTest, MapsIntoTheUnitDisk)
+    .WithDomains(math::testing::Uniforms(), math::testing::Uniforms());
+
+// The side of the squares of uniforms whose images the area property
+// compares, and the points it traces along each of their sides.
+constexpr float kCellSide = 1.0F / 64.0F;
+constexpr int kPointsPerSide = 64;
+
+// How far from π times the square's area its image's may be, relatively:
+// the image's sides are curves, traced by chords whose sagitta leaves a
+// relative error of the order of 1 / kPointsPerSide², near the disk's
+// center, where the sides curve most, as anywhere else, since the map
+// scales the curvature with the cell's distance; the float rounding of the
+// points adds 10⁻⁵.
+constexpr double kAreaTolerance = 1e-3;
+
+// A point of the unit square.
+using Uniforms = math::Point2f<math::UnitSquare>;
+// A step along the unit square.
+using UniformStep = math::Vector2f<math::UnitSquare>;
+
+// The point of the square of side kCellSide at `corner` reached `step`
+// points along its boundary, counterclockwise from that corner.
+Uniforms CellBoundary(const Uniforms& corner, int step) {
+  const int side = step / kPointsPerSide;
+  const float along = kCellSide * static_cast<float>(step % kPointsPerSide) /
+                      static_cast<float>(kPointsPerSide);
+  const std::array<Uniforms, 4> starts{
+      corner, corner + UniformStep(kCellSide, 0.0F),
+      corner + UniformStep(kCellSide, kCellSide),
+      corner + UniformStep(0.0F, kCellSide)};
+  const std::array<UniformStep, 4> directions{
+      UniformStep(1.0F, 0.0F), UniformStep(0.0F, 1.0F),
+      UniformStep(-1.0F, 0.0F), UniformStep(0.0F, -1.0F)};
+  return starts.at(static_cast<std::size_t>(side)) +
+         (along * directions.at(static_cast<std::size_t>(side)));
+}
+
+// The point of the lens the concentric map takes `uniforms` to, in double.
+math::Point2d<math::Lens> LensPoint(const Uniforms& uniforms) {
+  const math::Point2f<math::Lens> point =
+      camera_rays_internal::ConcentricDisk(uniforms);
+  return {static_cast<double>(point.x()), static_cast<double>(point.y())};
+}
+
+// The area of the image of the square at `corner`, by the shoelace formula
+// over its traced boundary, in double, about its first point.
+double ImageArea(const Uniforms& corner) {
+  constexpr int kPoints = 4 * kPointsPerSide;
+  const math::Point2d<math::Lens> origin = LensPoint(CellBoundary(corner, 0));
+  double twice_area = 0.0;
+  for (int step = 0; step < kPoints; ++step) {
+    const math::Vector2d<math::Lens> from =
+        LensPoint(CellBoundary(corner, step)) - origin;
+    const math::Vector2d<math::Lens> to =
+        LensPoint(CellBoundary(corner, (step + 1) % kPoints)) - origin;
+    twice_area += (from.x() * to.y()) - (from.y() * to.x());
+  }
+  return 0.5 * twice_area;
+}
+
+// The property: the square of uniforms at `across` and `down`, of side
+// kCellSide, maps to a region of π times its area, the disk's center and
+// its edge included.
+void PreservesArea(float across, float down) {
+  const Uniforms corner(across * (1.0F - kCellSide), down * (1.0F - kCellSide));
+  const double expected =
+      std::numbers::pi * static_cast<double>(kCellSide * kCellSide);
+  EXPECT_NEAR(ImageArea(corner), expected, kAreaTolerance * expected);
+}
+FUZZ_TEST(ConcentricDiskTest, PreservesArea)
+    .WithDomains(math::testing::Uniforms(), math::testing::Uniforms());
+
+// The bound, in ulps of 1, on how far from 1 a ray's direction may be in
+// length: it is normalized in float once, in the world.
+constexpr float kUnitLengthUlps = 4.0F;
+
+// The property: the ray of `model` through the pixel at `column` and `row`
+// with `samples` has a direction of unit length.
+void GivesADirectionOfUnitLength(const CameraModel& model, std::int32_t column,
+                                 std::int32_t row,
+                                 const CameraSamples& samples) {
+  const CameraRay ray = GenerateRay(model, column, row, samples);
+  EXPECT_NEAR(math::Length(ray.direction.AsVector()), 1.0F,
+              kUnitLengthUlps * std::numeric_limits<float>::epsilon());
+}
+FUZZ_TEST(GenerateRayTest, GivesADirectionOfUnitLength)
+    .WithDomains(testing::CameraModels(), testing::PixelIndices(),
+                 testing::PixelIndices(), testing::CameraSampleSets());
+
+// The bound, in ulps of the largest coordinate along the way and per unit
+// of the condition number κ of the camera's transform at the ray's time,
+// on how far from the near or the far plane the clipping points may lie:
+// the ray is carried into the world and back, in float.
+constexpr float kClippingUlps = 16.0F;
+
+// Where a point of a ray lies along the camera's axis.
+struct Axial {
+  // Its distance along the camera's -Z axis, in the camera's space.
+  float distance = 0.0F;
+  // The largest coordinate, in either space, that finding it passes
+  // through: the scale of its rounding errors.
+  float scale = 0.0F;
+};
+
+// Where the point of `ray` at the distance `along` lies along the axis of
+// the camera of `model`, at the ray's time.
+Axial AxialOf(const CameraModel& model, const CameraRay& ray, float along) {
+  const math::Pointf<math::World> point =
+      ray.origin + (along * ray.direction.AsVector());
+  const math::Pointf<math::Camera> local = math::Inverse(
+      camera_rays_internal::CameraToWorld(model, ray.time))(point);
+  return {
+      .distance = -local.z(),
+      .scale = std::max({math::testing::LargestCoordinate(point),
+                         math::testing::LargestCoordinate(ray.origin),
+                         math::testing::LargestCoordinate(local)}),
+  };
+}
+
+// The property: the ray of `model` through the pixel at `column` and `row`
+// with `samples` crosses the near plane at t_min and the far one at t_max,
+// t_min before t_max.
+void ClipsAtTheNearAndFarPlanes(const CameraModel& model, std::int32_t column,
+                                std::int32_t row,
+                                const CameraSamples& samples) {
+  const CameraRay ray = GenerateRay(model, column, row, samples);
+  EXPECT_GT(ray.t_min, 0.0F);
+  EXPECT_LT(ray.t_min, ray.t_max);
+  const float unit = kClippingUlps *
+                     math::testing::ConditionNumber(
+                         camera_rays_internal::CameraToWorld(model, ray.time)) *
+                     std::numeric_limits<float>::epsilon();
+  const Axial near = AxialOf(model, ray, ray.t_min);
+  EXPECT_NEAR(near.distance, model.near, unit * near.scale);
+  const Axial far = AxialOf(model, ray, ray.t_max);
+  EXPECT_NEAR(far.distance, model.far, unit * far.scale);
+}
+FUZZ_TEST(GenerateRayTest, ClipsAtTheNearAndFarPlanes)
+    .WithDomains(testing::CameraModels(), testing::PixelIndices(),
+                 testing::PixelIndices(), testing::CameraSampleSets());
+
+}  // namespace
+}  // namespace umbra::camera

@@ -3,8 +3,8 @@
 """``penumbra status [job]``: the jobs, or the tasks of one.
 
 The jobs: id, name, user, state, tasks done of all, and failed. The tasks
-of a job: their frames, state, the host of their last invocation, and the
-attempts that failed with 1 or a signal.
+of a job: their frames, state, the host of their last invocation, and how
+many of their invocations failed with 1 or a signal.
 """
 
 import argparse

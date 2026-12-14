@@ -13,14 +13,14 @@
 
 #include "umbra/coordinator/film_interval.h"
 
-#include <Imath/ImathFun.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ranges>
+
+#include "umbra/math/scalar.h"
 
 namespace umbra::coordinator {
 
@@ -42,7 +42,7 @@ void FilmCosts::Add(std::uint32_t product, std::chrono::duration<double> cost) {
   const auto [smoothed, first] = smoothed_.try_emplace(product, cost.count());
   if (!first) {
     smoothed->second =
-        Imath::lerp(smoothed->second, cost.count(), kFilmCostWeight);
+        math::Lerp(smoothed->second, cost.count(), kFilmCostWeight);
   }
 }
 

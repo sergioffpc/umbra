@@ -15,6 +15,8 @@ umbra_add_module(
   film_display.cc
   film_fold.cc
   film_interval.cc
+  frame_measures.cc
+  frame_passes.cc
   frame_report.cc
   frame_run.cc
   frame_write.cc
@@ -23,6 +25,7 @@ umbra_add_module(
   product_film.cc
   product_progress.cc
   products.cc
+  run.cc
   DEPENDS
   core
   cluster

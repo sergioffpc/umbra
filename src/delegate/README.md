@@ -31,16 +31,20 @@ Sources (`src/delegate/`):
 
 - `session.cc`: the session: the stage, the scene indices from it to the
   render index, and the render index on the delegate.
+- `render_plan.cc`: the render plan, `ReadRenderPlan`, read from the
+  stage's layers before the stage is loaded and without Hydra.
+- `settings_path.h`: the RenderSettings prim a render uses, chosen the
+  same way by a session and by a render plan.
 - `edge.h`: the delegate's edge, where every public function that reaches
   OpenUSD turns what it throws into an error.
 - `device_lines.h`: the debug lines that break a phase down by device: each
   device's commit.
 - `hydra.h`: the render delegate, which creates the prims, chooses the
   shutter and the dicing view, places the lights, and commits.
-- `render_task.h`: the task that runs in HdEngine::Execute: it syncs, then
+- `render_task.h`: the task that runs in `HdEngine::Execute`: it syncs, then
   gives the frame in progress what the commit gave, has each product's
-  render pass prepare it, into the render buffers it creates for the
-  frame, and holds the frame for the devices.
+  render pass prepare it, into the render buffers it creates for the frame,
+  and holds the frame for the devices.
 - `frames_in_progress.h`: the frames in progress, two at most, the one the
   devices render and the one synced ahead, and the one owner of each from
   its sync to its finish: its change set and the host copies it views,
@@ -53,11 +57,25 @@ Sources (`src/delegate/`):
   `unsupported_prim.h`: the RenderSettings, Camera and Mesh prims, and the
   rprims of the types umbra does not take, which are only counted.
 - `mesh.h`, `instancer.h`, `light.h`, `material.h`: the prims' sync into
-  their host copies (`host_copy.h`).
-- `gf.h`: Gf's vectors, quaternions and matrices as the numbers the host
-  copies hold: their components, or Imath's types (`ImathOf`), which the
-  delegate converts what Hydra hands over to and computes with past that
-  read (docs/adr/0019-imath-is-the-math-framework.md).
+  their host copies (`host_copy.h`). `mesh.h` converts a polygon mesh;
+  `subdivided_mesh.h` converts a mesh that asks for subdivision, from its
+  limit surface; `primvar.h` reads a primvar into numbers at a rate, for
+  meshes and instancers. `material.h` translates a Hydra material network
+  into umbra's neutral material network; `material_prim.h` holds the
+  Material prim, which translates its network at each sync;
+  `own_materials.h` builds umbra's own materials, the fallback material
+  and the display color material.
+- `color_space.h`: the color space a stage authors a color or a texture
+  in, as the delegate reads it, for materials and lights: a color
+  converted into ACEScg, a texture given the name of its texels' color
+  space in the OCIO config. `asset.h`: an asset path, which Hydra hands
+  over resolved, read as the file on disk it names.
+- `gf.h`: Gf's vectors, quaternions and matrices as the values the host
+  copies hold: their components, or umbra's points, vectors and transforms
+  in the space Hydra gives each in (`PointOf`, `VectorOf`, `TransformOf`):
+  the delegate converts what Hydra hands over to them, and computes with
+  them past that read
+  (`docs/adr/0063-points-vectors-and-transforms-carry-their-space.md`).
 - `meters.h`: lengths in the stage's units in meters, as the host copies
   hold them.
 - `scene_index.h`: a prim's data source in the terminal scene index, for
@@ -82,15 +100,18 @@ Sources (`src/delegate/`):
   devices' films taken as partial films, which its render buffers hold as
   each is merged.
 - `frame_render.h`: the render of a frame's products on every device at
-  once, each device moving to the next product as it finds no pass left,
-  and going back to one it left that is given passes later,
-  frames one after another, and each product finished in order on the
-  host; a device that fails halts the render.
+  once, each device moving to the next product as it finds no pass left, and
+  going back to one it left that is given passes later, frames one after
+  another, and each product finished in order on the host; a device that
+  fails halts the render.
 - `ies_profile.h`, `ies_tilt.h`: IES profiles and their TILT data.
 - `motion.h`, `motion_samples.h`: motion within the shutter.
 - `subdivision.h`, `dicing.h`: the refinement of subdivision surfaces
   through OpenSubdiv, diced to the dicing rate for the view of the active
   camera (`docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md`).
+  Behind `subdivision.h`, `subdivision_topology.h` describes the cage to
+  OpenSubdiv, `subdivision_refiner.h` holds what a refinement keeps from
+  round to round, and `subdivision_stencil.h` the limit stencil of a point.
 - `sync_counter.h`: the phase the prims count their syncs into, and the
   work of each type of prim and of the dicings, summed across threads.
 - `sync_lines.h`: the debug lines of loading the stage and of the sync.

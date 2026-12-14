@@ -12,7 +12,7 @@
 // bits for speed: rounding in its triangle test and in its box tests can
 // put the crossing point just outside both triangles, and the ray slips
 // through a closed mesh as if through a crack. A robust scene gives up the
-// optimisations that reduce arithmetic accuracy and traverses its BVH
+// optimizations that reduce arithmetic accuracy and traverses its BVH
 // robustly, so such rays hit the mesh. It costs some speed, and makes a
 // diced mesh, whose faces share their edges exactly, closed to rays.
 //
@@ -22,7 +22,7 @@
 //    place, one vertex buffer per motion sample (Embree's time steps), and
 //    its triangles as the index buffer. A refittable one asks Embree for
 //    refit quality on the geometry, with a low-quality, dynamic scene, the
-//    only setting at which Embree honours a geometry's own quality.
+//    only setting at which Embree honors a geometry's own quality.
 //    Committing the scene builds its BVH.
 // 2. A refit: the same geometry is given the new points and committed
 //    again; Embree recomputes the boxes of the tree it has.
@@ -41,7 +41,6 @@
 
 #include "bvh.h"
 
-#include <Imath/ImathMatrix.h>
 #include <embree4/rtcore_buffer.h>
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_device.h>
@@ -57,11 +56,13 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/conversions.h"
 #include "umbra/ext/embree/errors.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/light/light_shapes.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -96,7 +97,7 @@ void SetPoints(RTCGeometry geometry, const device::Prototype& prototype) {
 void AttachTriangles(RTCDevice device, RTCScene scene,
                      const device::Prototype& prototype, BvhKind kind) {
   const Geometry owner(rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE));
-  RTCGeometry UMBRA_NULLABLE const geometry = owner.get();
+  const RTCGeometry UMBRA_NULLABLE geometry = owner.get();
   if (geometry == nullptr) {
     return;
   }
@@ -118,37 +119,37 @@ void AttachTriangles(RTCDevice device, RTCScene scene,
 
 // The shape a light geometry's user data points to: BuildLight sets it,
 // and the shape outlives the geometry.
-const device::LightShape& ShapeOf(void* UMBRA_NULLABLE user)
+const light::LightShape& ShapeOf(void* UMBRA_NULLABLE user)
     [[clang::nonblocking]] {
-  return *static_cast<const device::LightShape*>(user);
+  return *static_cast<const light::LightShape*>(user);
 }
 
 // Embree's bounds function of a light geometry: the box of its one
 // primitive, in the light's own space, which Embree's BVH holds.
-void LightBounds(const RTCBoundsFunctionArguments* args) {
+void LightBounds(const RTCBoundsFunctionArguments* const args) {
   *args->bounds_o =
-      EmbreeBounds(device::BoundsOf(ShapeOf(args->geometryUserPtr)));
+      EmbreeBounds(light::BoundsOf(ShapeOf(args->geometryUserPtr)));
 }
 
 // Embree's intersect function of a light geometry, on the hot path: for
 // each valid ray of the packet, carried into the light's own space by
 // Embree, the analytic intersection with the shape; a hit nearer than the
 // ray's tfar shortens tfar and becomes the ray's hit.
-void LightIntersect(const RTCIntersectFunctionNArguments* args)
+void LightIntersect(const RTCIntersectFunctionNArguments* const args)
     [[clang::nonblocking]] {
-  const device::LightShape& shape = ShapeOf(args->geometryUserPtr);
+  const light::LightShape& shape = ShapeOf(args->geometryUserPtr);
   RTCRayN* const rays = RTCRayHitN_RayN(args->rayhit, args->N);
   RTCHitN* const hits = RTCRayHitN_HitN(args->rayhit, args->N);
   unsigned int lane = 0;
   for (const int valid : Lanes(args->valid, args->N)) {
-    const device::ShapeHit hit =
+    const light::ShapeHit hit =
         valid == 0
-            ? device::ShapeHit{}
-            : device::Intersect(
+            ? light::ShapeHit{}
+            : light::Intersect(
                   shape, ShapeRayOf(rtcGetRayFromRayN(rays, args->N, lane)));
     // Intersect only reports hits within the ray's [tnear, tfar], so a hit
     // is always nearer than the nearest so far.
-    if (device::IsHit(hit)) {
+    if (light::IsHit(hit)) {
       RTCRayN_tfar(rays, args->N, lane) = hit.distance;
       const RTCHit out = HitOf(hit, *args);
       rtcCopyHitToHitN(hits, &out, args->N, lane);
@@ -161,13 +162,13 @@ void LightIntersect(const RTCIntersectFunctionNArguments* args)
 // shadow ray needs only whether something lies within its [tnear, tfar],
 // not what is nearest, and Embree's convention for "occluded" is a tfar of
 // −∞.
-void LightOccluded(const RTCOccludedFunctionNArguments* args)
+void LightOccluded(const RTCOccludedFunctionNArguments* const args)
     [[clang::nonblocking]] {
-  const device::LightShape& shape = ShapeOf(args->geometryUserPtr);
+  const light::LightShape& shape = ShapeOf(args->geometryUserPtr);
   unsigned int lane = 0;
   for (const int valid : Lanes(args->valid, args->N)) {
     if (valid != 0 &&
-        device::IsHit(device::Intersect(
+        light::IsHit(light::Intersect(
             shape, ShapeRayOf(rtcGetRayFromRayN(args->ray, args->N, lane))))) {
       RTCRayN_tfar(args->ray, args->N, lane) = -__builtin_huge_valf();
     }
@@ -177,10 +178,9 @@ void LightOccluded(const RTCOccludedFunctionNArguments* args)
 
 // Attaches to `scene` a user geometry of one primitive, `shape`. Fails with
 // kUnavailable, with Embree's error, when Embree cannot create it.
-Status AttachLight(RTCDevice device, RTCScene scene,
-                   device::LightShape& shape) {
+Status AttachLight(RTCDevice device, RTCScene scene, light::LightShape& shape) {
   const Geometry owner(rtcNewGeometry(device, RTC_GEOMETRY_TYPE_USER));
-  RTCGeometry UMBRA_NULLABLE const geometry = owner.get();
+  const RTCGeometry UMBRA_NULLABLE geometry = owner.get();
   if (geometry == nullptr) {
     return std::unexpected(BuildError(device, "a light"));
   }
@@ -239,7 +239,8 @@ Status RefitPrototype(RTCDevice device, const Scene& scene,
   }
   // Geometry 0, as AttachTriangles attached it. The new points replace the
   // buffers; committing the dynamic scene refits rather than rebuilds.
-  RTCGeometry geometry = rtcGetGeometry(scene.get(), 0);
+  // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
+  const RTCGeometry geometry = rtcGetGeometry(scene.get(), 0);
   SetPoints(geometry, prototype);
   rtcCommitGeometry(geometry);
   rtcCommitScene(scene.get());
@@ -247,7 +248,7 @@ Status RefitPrototype(RTCDevice device, const Scene& scene,
 }
 
 std::expected<Scene, Error> BuildLight(RTCDevice device,
-                                       device::LightShape& shape) {
+                                       light::LightShape& shape) {
   Scene scene = NewRobustScene(device);
   if (scene.get() == nullptr) {
     return std::unexpected(BuildError(device, "a light"));
@@ -266,13 +267,14 @@ std::expected<Scene, Error> BuildLight(RTCDevice device,
 TopLevel::TopLevel(RTCDevice device)
     : device_(device), scene_(NewRobustScene(device)) {}
 
-void TopLevel::Add(const Scene& bvh, const device::Instance& instance,
+template <typename Space>
+void TopLevel::Add(const Scene& bvh, const device::Placement<Space>& instance,
                    const Placement& placement) {
   if (scene_.get() == nullptr || bvh.get() == nullptr) {
     return;
   }
   const Geometry owner(rtcNewGeometry(device_, RTC_GEOMETRY_TYPE_INSTANCE));
-  RTCGeometry UMBRA_NULLABLE const geometry = owner.get();
+  const RTCGeometry UMBRA_NULLABLE geometry = owner.get();
   if (geometry == nullptr) {
     return;
   }
@@ -280,9 +282,10 @@ void TopLevel::Add(const Scene& bvh, const device::Instance& instance,
   // One transform per motion sample of the instance, which Embree
   // interpolates linearly at a ray's time.
   rtcSetGeometryTimeStepCount(
-      geometry, static_cast<unsigned int>(instance.object_to_world.size()));
+      geometry, static_cast<unsigned int>(instance.to_world.size()));
   unsigned int step = 0;
-  for (const Imath::M44d& transform : instance.object_to_world) {
+  for (const math::Transformd<Space, math::World>& transform :
+       instance.to_world) {
     // umbra's row-vector matrix, row by row, is Embree's column-major
     // matrix for column vectors: the same numbers, transposed meaning.
     const std::array<float, 16> floats = EmbreeMatrix(transform);
@@ -296,6 +299,15 @@ void TopLevel::Add(const Scene& bvh, const device::Instance& instance,
                         static_cast<unsigned int>(placements_.size()));
   placements_.push_back(placement);
 }
+
+// The placements a top level holds: of prototypes and of lights.
+template void TopLevel::Add(const Scene& bvh,
+                            const device::Placement<math::Object>& instance,
+                            const Placement& placement);
+// See the placements of prototypes.
+template void TopLevel::Add(const Scene& bvh,
+                            const device::Placement<math::Light>& instance,
+                            const Placement& placement);
 
 std::expected<std::pair<Scene, std::vector<Placement>>, Error>
 TopLevel::Build() && {

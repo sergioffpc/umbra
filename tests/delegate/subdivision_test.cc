@@ -20,7 +20,6 @@
 
 #include "subdivision.h"
 
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 #include <oneapi/tbb/task_arena.h>
 
@@ -34,6 +33,8 @@
 #include <vector>
 
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 namespace umbra::delegate::internal::subdivision {
 namespace {
@@ -189,7 +190,7 @@ Surface SurfaceOf(const CageArrays& arrays) {
               .viewpoint =
                   {
                       .object_to_world = {},
-                      .eye = Imath::V3d(0.5, 1.0, 1.0),
+                      .eye = math::Pointd<math::World>(0.5, 1.0, 1.0),
                   },
               .rate = 2.0,
           },
@@ -213,7 +214,8 @@ std::vector<std::uint32_t> Bits(std::span<const device::Float3> points) {
   std::vector<float> values;
   values.reserve(points.size() * 3);
   for (const device::Float3& point : points) {
-    values.insert(values.end(), {point.value.x, point.value.y, point.value.z});
+    values.insert(values.end(),
+                  {point.value.x(), point.value.y(), point.value.z()});
   }
   return Bits(values);
 }

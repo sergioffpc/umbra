@@ -1,16 +1,18 @@
 # examples
 
 Example USD scenes to render with `umbra render`. Each renders through the
-RenderSettings prim its stage names and writes its products into the
-directory it is rendered from.
+RenderSettings prim its stage names and writes its products into its run
+directory, under `renders/` in the directory it is rendered from (see
+[Where a render writes](../apps/umbra/README.md#where-a-render-writes)).
 
 - `cornell_box.usda`: the Cornell box, from the measurements of the Cornell
-  University Program of Computer Graphics, in millimetres. A rect light on
+  University Program of Computer Graphics, in millimeters. A rect light on
   the ceiling lights a white box with a red wall on the left and a green
   wall on the right, and two white blocks. Its meshes are the measured
   polygons, rendered as authored, not subdivided. It renders a 512×512
-  product, `cornell_box.exr`, at 256 samples per pixel, with the color,
-  albedo, normal, depth and denoised color.
+  product, `renders/cornell_box/final/default/cornell_box.exr`, at 256
+  samples per pixel, with the color, albedo, normal, depth and denoised
+  color.
 
 To render it on every device, from a directory of your own:
 
@@ -28,7 +30,7 @@ Production and test scenes published in USD, each under its own license,
 which their pages give; none is copied here. They go well beyond the Cornell
 box, so a stage may hold prims of types umbra does not render: it skips
 them, and the stats report counts them under
-`sync.prim_types.unsupported`.
+`render_nodes[].sync.prim_types.unsupported`.
 
 - [Walt Disney Animation Studios data sets](https://www.disneyanimation.com/data-sets/):
   production data from the studio's films, among them the Moana Island

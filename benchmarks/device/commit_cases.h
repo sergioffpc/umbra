@@ -30,15 +30,23 @@
 // refitted boxes grow, which slows the render, not the commit, and is not
 // measured here.
 //
-// Before its timed loop, a case warms the device kind up with three
-// commits on a device of its own, a build, a rebuild and a refit: the
-// first commit of a process pays for the library's threads, its kernels
-// and the pages of the scene's arrays, which no render pays twice. These
-// replace the micro default of a 0.5 s warm-up, and a repetition times a
-// fixed number of commits, 20 at a quick size and 3 at a full one: a GPU
-// device takes far longer to make than to commit a quick scene, so a
-// minimum time of commits would make thousands of devices. Every
-// iteration checks that its commit did what the case names, and fails the
+// The copy case times the copy of a commit rather than the whole commit:
+// the first commit of a scene of many small prototypes, the same cloud of
+// 12 triangles under 10 k ids at a quick size and 100 k at a full one, each
+// iteration timed by the commit's CommitFigures::copy_time. A scene of
+// props makes many small copies, so its copy time is that of making and
+// filling many small arrays, where a single large mesh's is that of moving
+// its bytes.
+//
+// Before its timed loop, a case warms the device kind up with three commits on
+// a device of its own, a build, a rebuild and a refit (the copy case with its
+// one commit): the first commit of a process pays for the library's threads,
+// its kernels and the pages of the scene's arrays, which no render pays twice.
+// These replace the micro default of a 0.5 s warm-up, and a repetition times a
+// fixed number of commits, 20 at a quick size and 3 at a full one (20 at both
+// for the copy case): a GPU device takes far longer to make than to commit a
+// quick scene, so a minimum time of commits would make thousands of devices.
+// Every iteration checks that its commit did what the case names, and fails the
 // case otherwise.
 //
 // Each case reports, per commit:
@@ -48,6 +56,8 @@
 // - mtris_per_second, the prototype's triangles, the ones the bottom level
 //   is built or refitted over, per second of the whole commit (each
 //   instance only adds a leaf to the top level).
+// The copy case reports commit_seconds, the whole commit's time, and
+// held_bytes.
 //
 // The quick sizes, a cloud of 100 k triangles and 16 instances of 1 k, run
 // in every suite; the full ones, clouds of 1 M and 10 M triangles and 256
@@ -75,8 +85,9 @@ using DeviceMaker =
 // Registers the build, rebuild and refit cases of the cloud and the
 // instanced cloud, at every size, on the devices `make` gives, each named
 // `<prefix>Build`, `<prefix>Rebuild` or `<prefix>Refit`, then the scene and
-// its sizes: "BM_CpuRefit/cloud/triangles:100000". Returns true, so that a
-// file registers them as it initializes a constant.
+// its sizes: "BM_CpuRefit/cloud/triangles:100000"; and the copy case, at
+// every size, named `<prefix>Copy/prototypes`, then its sizes. Returns
+// true, so that a file registers them as it initializes a constant.
 bool RegisterCommitCases(std::string_view prefix, const DeviceMaker& make);
 
 }  // namespace umbra::device

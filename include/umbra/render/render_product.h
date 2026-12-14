@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A render product as a render writes it: its file, its framing, its
-// samples per pixel and its render vars; and a product rendered, its vars'
-// pixels. The render delegate converts them from the stage's UsdRender
-// prims through Hydra, and the coordinator of a distributed render, which
-// holds no scene, from the same prims read without Hydra; both write them
-// as render/product_file.h says.
+// A render product as a render writes it: its file, its framing, its samples
+// per pixel and its render vars; and a product rendered, its vars' pixels. The
+// render delegate converts them from the stage's UsdRender prims through Hydra,
+// and the coordinator of a distributed render, which holds no scene, from the
+// same prims read without Hydra; both write them as
+// include/umbra/render/product_file.h says.
 //
 // A render writes render products, image files, each holding render vars,
 // one quantity per pixel of its data window each (the color, the depth, the
@@ -15,8 +15,6 @@
 // conform policy and data window describe; see include/umbra/device/image.h.
 
 #pragma once
-
-#include <Imath/ImathMatrix.h>
 
 #include <array>
 #include <cstdint>
@@ -29,6 +27,9 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/projection.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -142,8 +143,8 @@ struct RenderProduct {
   // space, and to the NDC of its screen window, (0, 0) at the top left and
   // (1, 1) at the bottom right once divided by w. Written into the file's
   // header, so that a later step can project world points into the image.
-  Imath::M44d world_to_camera;
-  Imath::M44d world_to_ndc;
+  math::Transformd<math::World, math::Camera> world_to_camera;
+  math::Projectiond<math::World> world_to_ndc;
   // The pixel aspect ratio of its file: pixel_aspect_ratio, or that which
   // the conform policy kAdjustPixelAspectRatio gives.
   float file_pixel_aspect_ratio = 1.0F;

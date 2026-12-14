@@ -20,8 +20,9 @@
 // multipart OpenEXR file holds several such images, its parts, each with a
 // header of its own: a run's checkpoint is one
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). The bridge also
-// digests contents with OpenImageIO's SHA-1, as the checkpoint's identity of
-// a run does with its layers.
+// digests bytes and files with OpenImageIO's SHA-1, which a stage's identity
+// takes of its layers and its color config
+// (include/umbra/render/stage_identity.h).
 
 #pragma once
 
@@ -96,7 +97,7 @@ struct ExrImage {
   std::span<const ExrLayer> layers;
   // worldToCamera and worldToNDC, row-major for row vectors: the camera
   // that rendered it, from world space to camera space and to normalized
-  // device coordinates (see include/umbra/device/transforms.h).
+  // device coordinates (see include/umbra/math/transform.h).
   std::array<float, 16> world_to_camera{};
   std::array<float, 16> world_to_ndc{};
   // The width of a pixel over its height, as displayed.
@@ -125,7 +126,8 @@ struct ExrWritten {
 // Writes `image`, compressed as kExrCompression says, with its layers in
 // order: into a file named after it with .tmp appended, in its directory,
 // created with its missing parents, which then replaces it. Fails with
-// kUnavailable when it cannot, the file left as it was.
+// kUnavailable when it cannot, the file left as it was, and with kInternal
+// when a layer does not hold a value per channel per pixel.
 [[nodiscard]] std::expected<ExrWritten, core::Error> WriteExr(
     const ExrImage& image);
 
@@ -193,7 +195,8 @@ struct ExrPart {
 // missing parents, which is flushed to the disk, then renamed over `file`,
 // so that a crash leaves either the old file or the new one whole. The
 // file is OpenEXR whatever its name. Fails with kUnavailable when it
-// cannot, the file left as it was.
+// cannot, the file left as it was, and with kInternal when no part is given
+// or a layer does not hold a value per channel per pixel.
 [[nodiscard]] std::expected<ExrWritten, core::Error> WriteMultipartExr(
     std::string_view file, std::span<const ExrPart> parts);
 

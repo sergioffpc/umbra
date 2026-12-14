@@ -17,7 +17,7 @@
 // list none, and umbra's namespaced attributes. Render products and render
 // vars are explained in include/umbra/render/render_vars.h; the dicing rate, in
 // src/delegate/dicing.h; the samples per pixel, as the N of a pixel's
-// Monte Carlo estimate, in include/umbra/device/sampler.h.
+// Monte Carlo estimate, in include/umbra/sampling/sampler.h.
 
 #pragma once
 

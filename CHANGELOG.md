@@ -8,6 +8,34 @@ Before 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- **math:** Type points, vectors and transforms by their space (#774)
+- **lint:** Make CLAUDE.md hold the daily work, checked by a validator (#776)
+- **math:** Type unit-length directions (#785)
+- **lint:** Write the checks' failures as JSON and the tests as JUnit (#779)
+- **lint:** Make a never-reseated local pointer const (#789)
+
+### Fixed
+
+- Instrument Embree with ThreadSanitizer for the tsan preset
+- **deps:** Extract the NVIDIA and ispc archives as root's files (#721)
+- **devcontainer:** Run umbra in the integrated terminal when debugging (#756)
+- **devcontainer:** Pass umbra's arguments in the launch's args (#770)
+- Take --devices=all for every device (#772)
+- Keep every test's environment and labels (#787)
+- **math:** Keep a normal of unit length on a miss (#802)
+- **core:** Keep UMBRA_DEBUG_ASSERT out of nvcc's constant evaluation (#817)
+- Keep OpenImageIO on one thread in the reference image tests (#819)
+- Chart the chi-square test on umbra::math's types (#823)
+- **film:** Compute the filter's cumulative near 0 without cancellation (#821)
+
+### Performance
+
+- **device:** Copy a CPU device's prims into a monotonic arena (#784)
+
 ## [0.3.0] - 2026-12-09
 
 ### ⚠ Breaking Changes

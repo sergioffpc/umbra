@@ -1,7 +1,7 @@
 # discovery
 
 How a coordinator and its render nodes find each other
-(ADR 0024,
+(`docs/adr/0024-workers-find-their-coordinator-by-mdns.md`,
 `docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`): the
 coordinator claims its cluster's name by mDNS, announces it and answers the
 queries for it until its run ends; a render node looks for its cluster's

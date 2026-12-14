@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// A color as render data carries it: linear RGB in ACEScg, with or without
+// an alpha.
+//
+// Read in the units and conventions of render data: see
+// include/umbra/device/render_data.h.
+
+#pragma once
+
+#include <array>
+#include <tuple>
+
+#include "umbra/core/safety.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::device {
+
+// A color, in ACEScg, the reference color space. It has no spectral kind:
+// what reads it gives it one
+// (docs/adr/0007-spectral-rendering-from-acescg.md).
+struct Color {
+  // Its linear red, green and blue on ACEScg's AP1 primaries, unbounded.
+  std::array<float, 3> rgb{};
+};
+
+// The members of a color, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Color& color) {
+  const auto& [rgb] = color;
+  return std::tie(rgb);
+}
+
+// A color with an alpha, which is not converted.
+struct ColorAlpha {
+  // Its linear red, green and blue, in ACEScg.
+  std::array<float, 3> rgb{};
+  // Its coverage, from 0, transparent, to 1, opaque.
+  float alpha = 1.0F;
+};
+
+// The members of a color with an alpha, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const ColorAlpha& color) {
+  const auto& [rgb, alpha] = color;
+  return std::tie(rgb, alpha);
+}
+
+}  // namespace umbra::device
+
+UMBRA_ASSUME_NONNULL_END

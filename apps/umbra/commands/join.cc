@@ -5,15 +5,15 @@
 // child of `umbra render`'s fork, the one. See
 // apps/umbra/commands/join.h for its steps.
 //
-// SIGINT and SIGTERM set a flag, once each, which the search reads, and
-// which a watcher turns into the run's stop request: the search ends, and
-// the run is left cleanly. A signal handler may touch nothing but a
-// lock-free atomic or a volatile flag, so the request itself, which may
-// wake threads, is made from the watcher's thread. The handler is reset as
-// it runs, so that a second signal, while the render node leaves, ends it
-// at once, as the default action does. The child of the fork ignores the
-// three signals a terminal sends instead: they reach its coordinator,
-// in the same process group, which alone decides what the run does.
+// SIGINT and SIGTERM set a flag, once each, which the search reads, and which a
+// watcher turns into the run's stop request: the search ends, and the run is
+// left cleanly. A signal handler may touch nothing but a lock-free atomic or a
+// volatile flag, so the request itself, which may wake threads, is made from
+// the watcher's thread. The handler is reset as it runs, so that a second
+// signal, while the render node leaves, ends it at once, as the default action
+// does. The child of the fork ignores SIGINT and SIGTSTP, which a terminal
+// sends, and SIGTERM, which a scheduler may: they reach its coordinator, in the
+// same process group, which alone decides what the run does.
 
 #include "commands/join.h"
 
@@ -113,9 +113,10 @@ std::expected<void, Error> HandleStopSignals() {
   return {};
 }
 
-// Has the child of the fork ignore SIGINT, SIGTERM and SIGTSTP, which a
-// terminal sends to every process of its foreground group: its coordinator
-// acts on them. Fails with kUnavailable when the system refuses.
+// Has the child of the fork ignore SIGINT and SIGTSTP, which a terminal
+// sends to every process of its foreground group, and SIGTERM, which a
+// scheduler may send to the group: its coordinator acts on them. Fails
+// with kUnavailable when the system refuses.
 std::expected<void, Error> IgnoreTerminalSignals() {
   struct sigaction action{};
   action.sa_handler = SIG_IGN;

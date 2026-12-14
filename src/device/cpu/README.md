@@ -32,7 +32,8 @@ Sources (`src/device/cpu/`):
   top level rebuilt, with the figures it counts of them.
   `commit_log.h` logs, at trace, what it built of each prim.
 - `copies.h`: its own copies of the prims a change set gives, in the node's
-  memory.
+  memory, each group of members an update replaces together in a
+  monotonic arena of its own.
 - `bvh.h`: its BVHs: one per prototype, one per light with a shape, and the
   top level that instances them.
 - `trace.h`: the intersection of a ray with its top level, and the base

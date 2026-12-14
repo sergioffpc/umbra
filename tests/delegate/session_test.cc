@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of a render end to end (include/umbra/delegate/session.h): a USD
-// stage, written as text, opened in a Session on cpu0, synced through
-// Hydra, committed to the device, its geometry, material and camera among
-// it, and rendered by the render task, its every pass handed out at once
-// and its film kept whole (tests/delegate/stage_render.h). Each test of one
-// frame compares the
-// buffers with a value derived from the scene alone, by geometry or by
-// symmetry, never with an image a render once gave.
+// Tests of a render end to end (include/umbra/delegate/session.h): a USD stage,
+// written as text, opened in a Session on cpu0, synced through Hydra, committed
+// to the device, its geometry, material and camera among it, and rendered by
+// the render task, its every pass handed out at once and its film kept whole
+// (tests/delegate/stage_render.h). Each test of one frame compares the buffers
+// with a value derived from the scene alone, by geometry or by symmetry, never
+// with an image a render once gave.
 //
 // The tests of an edit render a frame, edit the stage, and render the next:
 // the session syncs only what the edit changed, and the device applies it,
@@ -20,13 +19,13 @@
 // changed, a mesh's transform changed, a prim added and one removed).
 //
 // What a pixel holds today is what the CPU device's integrator gives it
-// (include/umbra/device/film.h): each sample's camera ray is traced to its
-// first hit, and the pixel keeps the mean, over its samples, of the base
+// (include/umbra/device/film_layout.h): each sample's camera ray is traced to
+// its first hit, and the pixel keeps the mean, over its samples, of the base
 // color of what the ray meets (black where it meets nothing), the distance
 // along the ray to the hit, in meters, and the hit's geometric normal,
 // facing the ray. A pixel's samples are spread over it by the pixel filter,
 // a Blackman-Harris window 1.5 pixels wide, so 0.75 pixels on each side of
-// its center (include/umbra/device/pixel_filter.h).
+// its center (include/umbra/film/pixel_filter.h).
 //
 // Other tests check what the sync makes of the stage: a face authored as a
 // hole, and meshes of a broken topology, are left out; a point
@@ -357,9 +356,9 @@ TEST(SessionTest, EdgeThroughPixelCentersCoversHalfOfEachPixel) {
 
 // A plane that fills a pinhole camera's view: a ray leaving the lens at an
 // angle θ to the axis meets the plane at distance d away along the axis
-// after d / cos θ = d·√(1 + tan²θ) along the ray, so depth grows towards
+// after d / cos θ = d·√(1 + tan²θ) along the ray, so depth grows toward
 // the image's corners. A sample at screen offset (s_x, s_y) from the axis,
-// on the plane z = -1 (include/umbra/device/camera_rays.h), has tan²θ =
+// on the plane z = -1 (include/umbra/camera/camera_rays.h), has tan²θ =
 // s_x² + s_y². A pixel spans a / (F·R) of the screen, a the aperture, F the
 // focal length and R the resolution, and its samples lie within 0.75
 // pixels of its center along each axis, so its depth, their mean, lies
@@ -556,7 +555,7 @@ bool AgreeUpToRounding(float a, float b) {
 // edited stage at frame 2 from scratch, in a session of its own, whose device
 // builds its render data whole. Both frames 2 draw the same samples, since a
 // sample depends on its pixel, its index and the frame alone
-// (include/umbra/device/sampler.h), so their images agree up to rounding only
+// (include/umbra/sampling/sampler.h), so their images agree up to rounding only
 // if the change set left the device holding the edited scene, no more and no
 // less. The edit must show: frame 1, of the stage before it, differs from the
 // fresh render somewhere, or the test would pass with the edit dropped.
@@ -626,7 +625,7 @@ TEST(SessionTest, MeshTransformEditedBetweenFramesShowsInTheNextFrame) {
 
 // A light moved: the rect light goes from the top right of the view to the
 // bottom right, to (4, -5, -200). Camera rays see a light's shape, in its
-// color (include/umbra/device/light_shapes.h), so the edit shows; it reaches
+// color (include/umbra/light/light_shapes.h), so the edit shows; it reaches
 // the device as a new transform of the light, whose shape the device places
 // again in its acceleration structure.
 TEST(SessionTest, LightMovedBetweenFramesShowsInTheNextFrame) {
@@ -872,7 +871,7 @@ def Scope "Render"
 // frame, and its passes are merged with those of render nodes that synced
 // every frame before. The images agree up to rounding, as a sample depends
 // on its pixel, its index and the frame alone
-// (include/umbra/device/sampler.h) and only the order of the running means
+// (include/umbra/sampling/sampler.h) and only the order of the running means
 // varies. Frame 1 must differ from frame 3, or the test would pass on a
 // stage that does not move.
 TEST(SessionTest, FrameSyncedInOrderMatchesFrameJumpedTo) {
@@ -1209,14 +1208,13 @@ constexpr std::string_view kEveryKindOfPrim = R"(
         )
     })";
 
-// With the USD component's debug lines on, a render of a stage that holds
-// every kind of prim breaks down its load, its sync and its commit, in the
-// lines docs/adr/0023-phases-are-timed-and-reported.md fixes: the prims of
-// each type that synced, the dicing, the host copies, and what the commit
-// added, its lights counted by shape, its materials by kind and the mesh of
-// no material on its displayColor. A stage whose every prim is valid, its
-// IES profile, subsets and indexed texture coordinates among them, syncs
-// with no warning. The plane
+// With the USD component's debug lines on, a render of a stage that holds every
+// kind of prim breaks down its load, its sync and its commit, in the lines
+// docs/adr/0023-phases-are-timed-and-reported.md fixes: the prims of each type
+// that synced, the dicing, the host copies, and what the commit added, its
+// lights counted by shape, its materials by kind and the mesh of no material on
+// its displayColor. A stage whose every prim is valid, its IES profile, subsets
+// and indexed texture coordinates among them, syncs with no warning. The plane
 // across the view still shows its albedo: the rest lies out of view.
 TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
   auto render = StageRender::Open(OrthographicStageWith(kEveryKindOfPrim));

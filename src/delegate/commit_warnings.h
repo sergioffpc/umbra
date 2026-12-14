@@ -100,7 +100,7 @@ class MotionTallies {
 void ReportLightIssue(LightIssue issue, const Tally& tally, Warnings& warnings,
                       std::string_view prefix = {});
 
-// "warning: usd: 2 Volume prims not supported yet; left out (first
+// "warning: usd: 2 volume prims not supported yet; left out (first
 // /World/smoke)": the prims of `type`.
 void ReportUnsupported(std::string_view type, const Tally& tally,
                        Warnings& warnings);

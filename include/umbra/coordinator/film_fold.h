@@ -7,8 +7,8 @@
 //
 // A partial film holds, per pixel, the count of the samples its means
 // average, then, per var, the running mean of those samples
-// (include/umbra/device/film.h), so folding a pixel of it, of mean x over
-// m samples, into a film whose pixel holds the mean μ of n samples gives
+// (include/umbra/device/film_layout.h), so folding a pixel of it, of mean x
+// over m samples, into a film whose pixel holds the mean μ of n samples gives
 // μ + (x − μ)·m / (n + m), the mean of all n + m, and a count of n + m:
 // the mean of the films weighted by their counts, pixel by pixel, exact up
 // to float rounding, in whatever order they arrive. Each pixel of a film
@@ -18,18 +18,17 @@
 // is known before any of its means, and each chunk ends on a pixel, so
 // that no pixel's floats are split between two folds.
 //
-// Two films, double-buffered. Each chunk folds from the current film into
-// the second, at the same floats: μ and n from the current, x from the
-// chunk, the result in the second. The chunks of the count plane write n +
-// m into the second film, so that a pixel's m is the second's count less
-// the current's when its means fold, and no third buffer holds it. Once
-// the film's last chunk has folded, the second holds the new film
-// everywhere and the two swap. Until then the current
-// film is untouched: a film whose connection drops halfway is discarded
-// with the second film, the current one still holds every pass folded, and
-// the interrupted film's passes go back to be rendered again, so that no
-// pass is counted twice or lost. Both films are reserved once, at the start
-// of the run, sized for the product's largest frame, so that the memory a
+// Two films, double-buffered. Each chunk folds from the current film into the
+// second, at the same floats: μ and n from the current, x from the chunk, the
+// result in the second. The chunks of the count plane write n + m into the
+// second film, so that a pixel's m is the second's count less the current's
+// when its means fold, and no third buffer holds it. Once the film's last chunk
+// has folded, the second holds the new film everywhere and the two swap. Until
+// then the current film is untouched: a film whose connection drops halfway is
+// discarded with the second film, the current one still holds every pass
+// folded, and the interrupted film's passes go back to be rendered again, so
+// that no pass is counted twice or lost. Both films are reserved once, at the
+// start of the run, sized for the product's largest frame, so that the memory a
 // run needs is known, and refused, before any render node renders.
 //
 //   current ──┐
@@ -62,7 +61,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/pass_ranges.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN

@@ -10,8 +10,8 @@
 // `<frame>` is the number the frame's files carry, `0012` or `0012.5` (see
 // FrameNumber in include/umbra/render/outputs.h), so that `stats.0012.json`
 // sorts beside `beauty.0012.exr`; a run of the default time alone writes
-// `stats.json`. This file owns the report's schema; the README documents it
-// for its readers.
+// `stats.json`. This file owns the report's schema; apps/umbra/diagnostics.md
+// documents it for its readers.
 //
 // A file stands alone: besides its frame's figures it carries the schema's
 // version and the run's identity (umbra's version and commit, the scene and

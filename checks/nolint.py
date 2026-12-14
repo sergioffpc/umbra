@@ -9,7 +9,7 @@ the checks of its NOLINTBEGIN::
     // NOLINT(bugprone-narrowing-conversions): <reason>
     // NOLINTNEXTLINE(umbra-bool-parameter): <reason>
 
-Usage: python3 -m checks.nolint [--staged] [PATH...]
+Usage: python3 -m checks.nolint [--staged] [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence
@@ -17,7 +17,11 @@ import dataclasses
 import re
 import sys
 
+from checks import report
 from checks import sources
+
+# The rule that names this validator's failures.
+RULE = "nolint"
 
 DIRECTIVE = re.compile(
     r"\bNOLINT(?P<kind>NEXTLINE|BEGIN|END)?"
@@ -103,7 +107,7 @@ def directive_errors(directive: Directive) -> list[str]:
     return errors
 
 
-def validate(path: str, text: str) -> list[str]:
+def validate(path: str, text: str) -> list[report.Failure]:
     """Validates the NOLINT directives of a C++ file.
 
     Args:
@@ -111,10 +115,10 @@ def validate(path: str, text: str) -> list[str]:
         text: The content of the file.
 
     Returns:
-        The human-readable errors; empty when every directive is valid.
+        The failures; empty when every directive is valid.
     """
     return [
-        f"{path}:{number}: {error}"
+        report.Failure(RULE, error, path, number)
         for number, line in enumerate(text.splitlines(), start=1)
         for directive in directives(line)
         for error in directive_errors(directive)

@@ -5,11 +5,11 @@
 //
 // 1. Make one OpenEXR layer per render var, in the product's order, viewing
 //    the var's pixels in place: no copy is made.
-// 2. Convert the camera's Imath matrices to the row-major float arrays the
-//    file's worldToCamera and worldToNDC attributes hold.
+// 2. Convert the camera's transform and projection to the row-major float
+//    arrays the file's worldToCamera and worldToNDC attributes hold.
 // 3. Give the file the stage's time codes per second as its frame rate,
-//    an exact fraction, whenever it has a frame, so that a sequence of
-//    files tells how fast it plays.
+//    an exact fraction, whenever it has a frame and FrameRateOf finds
+//    one, so that a sequence of files tells how fast it plays.
 // 4. Hand the image to OpenImageIO through umbra::ext::oiio::WriteExr,
 //    which writes a .tmp file beside it and then replaces the file, so a
 //    failed write leaves the previous file as it was.
@@ -24,8 +24,9 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/version.h"
-#include "umbra/device/transforms.h"
 #include "umbra/ext/oiio/oiio.h"
+#include "umbra/math/projection.h"
+#include "umbra/math/transform.h"
 #include "umbra/render/channels.h"
 #include "umbra/render/frame_rate.h"
 #include "umbra/render/render_product.h"
@@ -71,8 +72,8 @@ std::expected<ext::oiio::ExrWritten, core::Error> WriteProduct(
       .data_origin = {product.window.x_min, product.window.y_min},
       .data_size = {product.window.width(), product.window.height()},
       .layers = layers,
-      .world_to_camera = device::RowMajor<float>(product.world_to_camera),
-      .world_to_ndc = device::RowMajor<float>(product.world_to_ndc),
+      .world_to_camera = math::RowMajor<float>(product.world_to_camera),
+      .world_to_ndc = math::RowMajor<float>(product.world_to_ndc),
       .pixel_aspect_ratio = product.file_pixel_aspect_ratio,
       .software = software,
       .frame = frame,

@@ -6,18 +6,17 @@
 // memory, with a clock the test steps: when the render node asks for
 // passes, and when it sends its partial films.
 //
-// The render node asks for passes while those at hand, received and not
-// yet taken by a device, are fewer than its devices, with one request
-// outstanding at most: so the test counts its requests as it hands out
-// blocks and as the devices take passes. A partial film is due once T,
-// that of the last block received, has passed since the last and a pass
-// has finished since, and goes once the
-// coordinator, here at once, lets it; the stage's devices here render
-// each pass in a fixed time of the stepped clock, and wait for each film
-// to go, as devices slower than the network would, so
-// the passes of every film are known in advance, and a film holds whole
-// passes only, made by swap and zero, when its means are exactly the mean
-// of its passes' samples, which differ from pass to pass.
+// The render node asks for passes while those at hand, received and not yet
+// taken by a device, are fewer than its devices, with one request outstanding
+// at most: so the test counts its requests as it hands out blocks and as the
+// devices take passes. A partial film is due once T, that of the last block
+// received, has passed since the last and a pass has finished since, and goes
+// once the coordinator, here at once, lets it; the stage's devices here render
+// each pass in a fixed time of the stepped clock, and wait for each film to go,
+// as devices slower than the network would, so the passes of every film are
+// known in advance, and a film holds whole passes only, made by swap and zero,
+// when its means are exactly the mean of its passes' samples, which differ from
+// pass to pass.
 
 #include "umbra/remote/render_node.h"
 
@@ -49,7 +48,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"

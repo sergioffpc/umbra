@@ -26,9 +26,9 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/light/light_shapes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -69,11 +69,11 @@ enum class BvhKind : std::uint8_t {
 
 // A BVH of one user primitive, `shape`, in the light's own space, which
 // Embree bounds and intersects through the analytic functions of
-// include/umbra/device/light_shapes.h. `shape` must outlive it and stay
+// include/umbra/light/light_shapes.h. `shape` must outlive it and stay
 // where it is; it only reads it. Fails with kUnavailable, with Embree's
 // error.
 [[nodiscard]] std::expected<Scene, core::Error> BuildLight(
-    RTCDevice device, device::LightShape& shape);
+    RTCDevice device, light::LightShape& shape);
 
 // What a top-level instance places: the record a hit's instance id indexes
 // to name what the ray met.
@@ -99,11 +99,12 @@ class TopLevel {
   // An empty top level, of Embree's `device`.
   explicit TopLevel(RTCDevice device);
 
-  // Places `bvh` with the transforms of `instance`, object to world, one
-  // time step per motion sample, and records `placement` for its instance
-  // id. Does nothing when `bvh` or the top level is null; an Embree failure
-  // shows at Build.
-  void Add(const Scene& bvh, const device::Instance& instance,
+  // Places `bvh` with the transforms of `instance`, a prototype's or a
+  // light's, one time step per motion sample, and records `placement` for its
+  // instance id. Does nothing when `bvh` or the top level is null; an Embree
+  // failure shows at Build.
+  template <typename Space>
+  void Add(const Scene& bvh, const device::Placement<Space>& instance,
            const Placement& placement);
 
   // The top level, built, and what each of its instances places, by

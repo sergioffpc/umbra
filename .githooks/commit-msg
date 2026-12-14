@@ -77,7 +77,9 @@ def main(argv: Sequence[str]) -> int:
         allow_autosquash=True,
         author=commit_message.author_email(),
     )
-    return report.fail("invalid commit message", errors)
+    return report.fail(
+        "invalid commit message", report.messages(commit_message.RULE, errors)
+    )
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ maintainer's DCO sign-off.
 | Whether a reported problem or request is taken on, and by whom | The issue, through its triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix` ([docs/agents/triage-labels.md](docs/agents/triage-labels.md)) | The maintainer |
 | A choice of architecture: a dependency, a boundary between modules, a format, a protocol, a policy | An ADR in [docs/adr/](docs/adr/), proposed in a pull request and discussed there or on its issue | The maintainer |
 | Whether a change merges | Its pull request, once the required CI jobs pass, which the rulesets of `develop` and `main` enforce (see *Pull requests* in [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests)) | The maintainer, the code owner of every path ([.github/CODEOWNERS](.github/CODEOWNERS)) |
-| When a version is released, and the move to 1.0.0 | A release branch, per *Versioning and releases* in [CONTRIBUTING.md](CONTRIBUTING.md#versioning-and-releases) | The maintainer |
+| When a version is released, and the move to 1.0.0 | A release branch, per *Versioning and releases* in [docs/maintaining.md](docs/maintaining.md#versioning-and-releases) | The maintainer |
 | How a vulnerability is fixed and disclosed | A private GitHub security advisory, per [SECURITY.md](SECURITY.md) | The maintainer, with the reporter |
 | What happens on a breach of the Code of Conduct | Privately, per [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | The maintainer |
 | A change to this governance | A pull request that changes this file | The maintainer |

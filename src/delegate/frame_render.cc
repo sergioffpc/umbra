@@ -9,12 +9,12 @@
 //    is free to add and finish the frames: each device's thread waits for
 //    the next frame added. Unless the render is halted, it commits the
 //    frame (ProductEvents::Commit), then counts itself committed, with what
-//    it does in the frame: render its products, leave them unstarted, once
+//    it does in the frame: render its products; leave them unstarted, once
 //    halted, its commit failed or the device ran out of memory, at this
 //    commit or an earlier one (kResourceExhausted: it sits the frame out,
-//    halting nothing), or
-//    nothing, for a frame with none. It then enters the frame, taking what
-//    it does there, and does it, so that no wait for its commit lasts.
+//    halting nothing); or nothing, for a frame with none. It then enters
+//    the frame, taking what it does there, and does it, so that no wait
+//    for its commit lasts.
 // 2. In a frame, before a product, a device looks whether the frame is
 //    halted, or the product's counter stopped, and leaves the product
 //    unstarted if so. Otherwise the first device to reach the product tells

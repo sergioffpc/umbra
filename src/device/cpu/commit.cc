@@ -24,7 +24,7 @@
 //    instances, each placement with the prototype's materials.
 // 7. It resolves the base color of every material network held, and takes
 //    every light's color, into tables by id (device::ValuesById), as the
-//    base color is resolved by include/umbra/device/base_color.h.
+//    base color is resolved by include/umbra/material/base_color.h.
 // 8. It counts what it copied and built, and logs it at trace.
 //
 // The copies all come before the builds, so that the commit's figures time
@@ -32,12 +32,10 @@
 
 #include "commit.h"
 
-#include <Imath/ImathVec.h>
 #include <embree4/rtcore_device.h>
 #include <oneapi/tbb/parallel_for.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -58,14 +56,15 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/accel_update.h"
-#include "umbra/device/base_color.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/color.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/held_prims.h"
 #include "umbra/device/id_table.h"
-#include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
+#include "umbra/light/light_shapes.h"
+#include "umbra/material/base_color.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -283,7 +282,7 @@ Status CopyLights(Held& held, std::span<const device::Light> lights,
                           *record = LightRecord();
                           record->copy.view =
                               CopyOf(light, record->copy.storage);
-                          record->shape = device::ShapeOf(light.shape);
+                          record->shape = light::ShapeOf(light.shape);
                           copied += record->copy.storage.bytes();
                         });
         !done.has_value()) {
@@ -376,7 +375,7 @@ void PlaceInstances(const Record& record, HitKind kind, std::uint32_t prim,
     placement.materials = record.copy.view.materials;
     placement.triangle_materials = record.copy.view.triangle_materials;
   }
-  for (const device::Instance& placed : record.copy.view.instances) {
+  for (const auto& placed : record.copy.view.instances) {
     top.Add(record.bvh, placed, placement);
     ++placement.instance;
   }
@@ -397,15 +396,13 @@ void PlaceAll(const device::IdTable<Record, Id>& table, HitKind kind,
 // network holds, black for a light id no light holds.
 void ResolveColors(Held& held, const device::IdCounts& ids) {
   held.base_colors = device::ValuesById(
-      held.materials, ids.materials, Imath::V3f(device::kFallbackBaseColor),
+      held.materials, ids.materials, material::kFallbackColor,
       [](const Copy<device::MaterialNetwork>& material) {
-        return device::BaseColorOf(material.view);
+        return material::BaseColorOf(material.view);
       });
   held.light_colors = device::ValuesById(
-      held.lights, ids.lights, Imath::V3f(0.0F), [](const LightRecord& light) {
-        const std::array<float, 3>& rgb = light.copy.view.color.rgb;
-        return Imath::V3f(rgb.at(0), rgb.at(1), rgb.at(2));
-      });
+      held.lights, ids.lights, device::Color(),
+      [](const LightRecord& light) { return light.copy.view.color; });
 }
 
 // Builds a new top level of every instance of every prototype and shaped
@@ -570,7 +567,7 @@ std::uint64_t HeldBytes(const Held& held) {
          TableBytes(held.textures, storage_bytes) +
          (held.placements.capacity() * sizeof(Placement)) +
          ((held.base_colors.capacity() + held.light_colors.capacity()) *
-          sizeof(Imath::V3f));
+          sizeof(device::Color));
 }
 
 }  // namespace umbra::device::cpu::internal

@@ -6,15 +6,15 @@
 // hands every device views of
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
-// A host copy is a staging buffer between Hydra and the devices. Hydra
-// hands a prim its data in OpenUSD's types and units: VtArrays of Gf
-// vectors, lengths in the stage's units, polygons of any size, colors in
-// any color space. A prim's sync converts that once, on the host, into the
-// form every device renders from: triangles wound counterclockwise, lengths
-// in meters (src/delegate/meters.h), colors in ACEScg, transforms as
-// Imath's M44d for row vectors, one per motion sample. Nothing of OpenUSD
-// is left in it, so that the devices, and the GPU module behind its ABI,
-// never see an OpenUSD type.
+// A host copy is a staging buffer between Hydra and the devices. Hydra hands a
+// prim its data in OpenUSD's types and units: VtArrays of Gf vectors, lengths
+// in the stage's units, polygons of any size, colors in any color space. A
+// prim's sync converts that once, on the host, into the form every device
+// renders from: triangles wound counterclockwise, lengths in meters
+// (src/delegate/meters.h), colors in ACEScg, transforms typed by the spaces
+// they join (include/umbra/math/transform.h), for row vectors, one per motion
+// sample. Nothing of OpenUSD is left in it, so that the devices, and the GPU
+// module behind its ABI, never see an OpenUSD type.
 //
 // Its layout is the devices' own (include/umbra/device/render_data.h owns
 // it): each attribute of a prim is one array (its points one array of
@@ -24,28 +24,25 @@
 // buffers, so a device copies them into its own memory with no conversion.
 //
 // Devices get views of a host copy, not a copy of it: the change set
-// (include/umbra/device/change_set.h) is spans and string_views that point
-// into the host copies, with ids and flags, and owns nothing. Each device
-// copies what a view gives into its own memory during the commit, a CPU
-// device into its NUMA node's and a GPU by upload, and from then on reads
-// only that. A view is therefore cheap to make, crosses the GPU module's
-// ABI as plain data, and cannot let a device keep or free the delegate's
-// memory. The price is a lifetime rule: a prim owns its host copy alone
-// from its sync until every device has committed the frame, when the frame
-// in progress frees it (src/delegate/frames_in_progress.h); the views are
-// valid only until then, and no device reads a host copy outside its own
-// commit. Nothing keeps a host copy beside the devices' copies once every
-// device has made its own, so a machine with one NUMA node and no GPU holds
-// its geometry once while it renders. How Hydra's
-// sync and the delegate's commit split that work is in src/delegate/hydra.h;
-// how a host copy becomes its views is in src/delegate/views.h. The bytes a
-// host copy holds, by kind, go in the frame's statistics
-// (include/umbra/render/frame_statistics.h), counted by AddBytes as the
-// commit starts.
+// (include/umbra/device/change_set.h) is spans and string_views that point into
+// the host copies, with ids and flags, and owns nothing. Each device copies
+// what a view gives into its own memory during the commit, a CPU device into
+// its NUMA node's and a GPU by upload, and from then on reads only that. A view
+// is therefore cheap to make, crosses the GPU module's ABI as plain data, and
+// cannot let a device keep or free the delegate's memory. The price is a
+// lifetime rule: a prim owns its host copy alone from its sync until every
+// device has committed the frame, when the frame in progress frees it
+// (src/delegate/frames_in_progress.h); the views are valid only until then, and
+// no device reads a host copy outside its own commit. Nothing keeps a host copy
+// beside the devices' copies once every device has made its own, so a machine
+// with one NUMA node and no GPU holds its geometry once while it renders. How
+// Hydra's sync and the delegate's commit split that work is in
+// src/delegate/hydra.h; how a host copy becomes its views is in
+// src/delegate/views.h. The bytes a host copy holds, by kind, go in the frame's
+// statistics (include/umbra/render/frame_statistics.h), counted by AddBytes as
+// the commit starts.
 
 #pragma once
-
-#include <Imath/ImathMatrix.h>
 
 #include <array>
 #include <cstddef>
@@ -61,6 +58,8 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -105,7 +104,7 @@ struct Primvar {
   std::string name;
   // How many values it has and which element of the mesh each belongs to.
   PrimvarRate rate = PrimvarRate::kConstant;
-  // The components of each value: 1, 2, 3, 4, or 16 for a 4x4 matrix,
+  // The components of each value: 1, 2, 3, 4, or 16 for a 4 × 4 matrix,
   // row-major.
   std::uint32_t components = 1;
   // The values, `components` numbers each, one after another.
@@ -135,7 +134,7 @@ struct Texture {
 };
 
 // The value of a parameter of a material node, as the network authored it:
-// a vector or a point of N components is an std::array of N, a 3x3 or 4x4
+// a vector or a point of N components is an std::array of N, a 3 × 3 or 4 × 4
 // matrix one of 9 or 16, row-major. A color is in ACEScg; a texture is its
 // file, which the view replaces with the texture's id.
 using ParameterValue =
@@ -146,7 +145,7 @@ using ParameterValue =
                  HostBuffer<float>, std::vector<std::string>>;
 
 // The value a node gives one of its inputs, when the input is not
-// connected. A material network is summarised here; see
+// connected. A material network is summarized here; see
 // src/delegate/material.h.
 struct Parameter {
   // The input's name, as the node's MaterialX nodedef or .oso shader
@@ -187,9 +186,10 @@ struct NodeOutput {
   std::string name;
 };
 
-// A material, as a network of nodes, with no shader code: the host compiles
-// it for each kind of device at the commit
-// (docs/adr/0008-materials-cross-as-neutral-networks.md).
+// A material, as a network of nodes, with no shader code: the host is to
+// compile it for each kind of device at the commit
+// (docs/adr/0008-materials-cross-as-neutral-networks.md); nothing compiles
+// it yet.
 struct MaterialNetwork {
   // The path of its prim, or the name of a material of umbra's.
   std::string path;
@@ -199,16 +199,23 @@ struct MaterialNetwork {
   NodeOutput surface;
 };
 
-// A placement of a mesh or of a light.
-struct Instance {
-  // The object-to-world transform, in meters, one per motion sample, for
-  // row vectors (include/umbra/device/transforms.h): more than one only
-  // when it moves within the shutter (src/delegate/motion.h).
-  HostBuffer<Imath::M44d> object_to_world;
+// A placement in the world of what is defined in `Space`: of a mesh, in
+// its object space, or of a light, in its own.
+template <typename Space>
+struct Placement {
+  // Its transform, in meters, one per motion sample, for row vectors
+  // (include/umbra/math/transform.h): more than one only when it moves
+  // within the shutter (src/delegate/motion.h).
+  HostBuffer<math::Transformd<Space, math::World>> to_world;
   // Its own primvars, constant, one value each: they take the place of the
-  // mesh's of the same name.
+  // mesh's of the same name. A light's has none.
   std::vector<Primvar> primvars;
 };
+
+// A placement of a mesh.
+using Instance = Placement<math::Object>;
+// A placement of a light.
+using LightInstance = Placement<math::Light>;
 
 // A triangle mesh, in meters, in its object space, wound counterclockwise:
 // a mesh of any polygons, or the triangles diced from a limit surface,
@@ -286,7 +293,8 @@ struct IesProfile {
   // angles for each horizontal angle, one horizontal angle after another.
   HostBuffer<float> candelas;
   // Its mean intensity, in candelas, over the sphere, or the hemisphere for
-  // a profile of about 90 degrees or less.
+  // a profile whose vertical angles end by about 95.7°
+  // (src/delegate/ies_profile.h).
   float power = 0.0F;
   // kNormalized: what it gives is divided by `power`, so that it shapes the
   // light without changing its power (shaping:ies:normalize).
@@ -298,16 +306,16 @@ struct IesProfile {
 
 // A light, an emitter of one of six shapes or a portal, in meters: the host
 // copy behind device::Light, whose shapes and members say their axes and
-// units in full (include/umbra/device/render_data.h). How UsdLux's
+// units in full (include/umbra/device/light.h). How UsdLux's
 // intensity, exposure and normalize make its emission is in
 // src/delegate/light.h; how a ray meets each shape is in
-// include/umbra/device/light_shapes.h.
+// include/umbra/light/light_shapes.h.
 struct Light {
   // A sphere around its origin; its radius in meters.
   struct Sphere {
     double radius = 0.0;
   };
-  // A rectangle in its XY plane, centered on its origin, emitting towards
+  // A rectangle in its XY plane, centered on its origin, emitting toward
   // -Z; its sides in meters, along X then Y.
   struct Rect {
     double width = 0.0;
@@ -315,7 +323,7 @@ struct Light {
     // The texture that colors it, if any.
     std::optional<Texture> texture;
   };
-  // A disk in its XY plane, centered on its origin, emitting towards -Z;
+  // A disk in its XY plane, centered on its origin, emitting toward -Z;
   // its radius in meters.
   struct Disk {
     double radius = 0.0;
@@ -326,7 +334,7 @@ struct Light {
     double length = 0.0;
     double radius = 0.0;
   };
-  // A light infinitely far away, shining towards -Z; `angle` is the
+  // A light infinitely far away, shining toward -Z; `angle` is the
   // diameter it subtends, in degrees, 0 for parallel light.
   struct Distant {
     double angle = 0.0;
@@ -337,8 +345,9 @@ struct Light {
     std::optional<Texture> texture;
     // How the texture maps onto the sphere of directions.
     DomeTextureFormat format = DomeTextureFormat::kAutomatic;
-    // The rotation from the dome's own frame to the light's space.
-    Imath::M44d orientation;
+    // The rotation from the dome's own frame, the frame its texture maps
+    // in, to the light's space.
+    math::Transformd<math::Dome, math::Light> orientation;
     // Its portals, by the ids the commit assigns.
     HostBuffer<device::LightId> portals;
   };
@@ -370,8 +379,8 @@ struct Light {
   float cone_angle = 180.0F;
   // The candela distribution that shapes its emission, if any.
   std::optional<IesProfile> ies_profile;
-  // Its placements, light-to-world, without primvars.
-  std::vector<Instance> instances;
+  // Its placements, without primvars.
+  std::vector<LightInstance> instances;
   // The tilt factor of each instance, which scales its emission: 1 when its
   // IES profile has no TILT data.
   HostBuffer<float> tilt_factors;
@@ -379,14 +388,14 @@ struct Light {
 
 // A camera, in meters: the host copy behind device::Camera. The camera
 // model these members describe, pinhole or thin lens, is in
-// include/umbra/device/camera_rays.h.
+// include/umbra/camera/camera_rays.h.
 struct Camera {
   // The path of its prim ("/World/cam").
   std::string path;
   // Perspective or orthographic.
   Projection projection = Projection::kPerspective;
-  // The camera-to-world transform, one per motion sample.
-  HostBuffer<Imath::M44d> camera_to_world;
+  // Its transform, one per motion sample.
+  HostBuffer<math::Transformd<math::Camera, math::World>> camera_to_world;
   // The distance from the lens to the film, in meters.
   double focal_length = 0.0;
   // The film's size, in meters, horizontal then vertical.
@@ -411,6 +420,9 @@ void AddBytes(const Mesh& mesh, render::HostCopyStatistics& bytes);
 // Adds the bytes `instances` hold to `bytes`: their transforms, and the
 // values of their primvars.
 void AddBytes(std::span<const Instance> instances,
+              render::HostCopyStatistics& bytes);
+// See the instances of a mesh.
+void AddBytes(std::span<const LightInstance> instances,
               render::HostCopyStatistics& bytes);
 // Adds the bytes `light` holds to `bytes`: itself, its arrays and texture,
 // and its instances, as those of a mesh.

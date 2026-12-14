@@ -11,11 +11,17 @@ a film of its own, which the render pass merges into the render buffers.
 It is revised by docs/adr/0027-devices-run-one-frame-ahead.md: each device
 commits a frame and renders its products on a thread of its own, outside
 the render pass, while `HdEngine::Execute` returns and the next frame
-syncs. It is revised by
+syncs. ADR 0027 is superseded by
+docs/adr/0036-frames-render-one-after-another.md, under which a render node
+syncs one frame ahead and its devices commit a frame once the coordinator
+announces it. It is revised by
 docs/adr/0030-a-run-writes-into-its-own-directory.md: a product's relative
 name resolves against the run's directory. It is revised by
 docs/adr/0035-only-the-render-node-renders.md: in a distributed render, only
-the render node is a Hydra renderer.
+the render node is a Hydra renderer. It is revised by
+docs/adr/0041-lights-link-and-prims-choose-their-rays.md, which supersedes
+docs/adr/0009-lights-light-everything.md: lights honor their linking, and
+prims choose the rays that see them.
 
 umbra renders USD stages as a Hydra renderer. A stage reaches umbra through
 Hydra 2.0. A `UsdImagingStageSceneIndex`, followed by the `usdImaging` and

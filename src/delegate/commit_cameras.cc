@@ -23,8 +23,8 @@
 #include "hydra.h"
 #include "ledger.h"
 #include "motion_samples.h"
+#include "umbra/camera/camera_rays.h"
 #include "umbra/core/error.h"
-#include "umbra/device/camera_rays.h"
 #include "umbra/device/render_data.h"
 
 namespace umbra::delegate::internal {
@@ -35,7 +35,7 @@ using ::umbra::core::ErrorCode;
 // A camera model holds every motion sample of a camera's transform: the
 // device's fixed array is at least as long as the most samples the delegate
 // resamples a prim to.
-static_assert(device::kMaxCameraSamples >= kMaxMotionSamples);
+static_assert(camera::kMaxCameraSamples >= kMaxMotionSamples);
 
 std::expected<device::CameraId, Error> Cameras::Index(const pxr::SdfPath& path,
                                                       std::string_view owner) {

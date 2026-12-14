@@ -9,6 +9,7 @@ Submodules are never included.
 import argparse
 from collections.abc import Callable, Iterable, Sequence
 import pathlib
+from typing import NamedTuple
 
 from checks import git
 from checks import report
@@ -40,6 +41,9 @@ WORKFLOWS_DIR = ".github/workflows/"
 
 # Reads the content of a file given its path.
 Reader = Callable[[str], str]
+# A file validator: returns the failures of a file given its path and
+# content.
+Validator = Callable[[str, str], list[report.Failure]]
 
 
 def tracked() -> list[str]:
@@ -59,6 +63,23 @@ def staged() -> list[str]:
         "--ignore-submodules=all",
     )
     return [path for path in output.split("\0") if path]
+
+
+def repository_path(file: str) -> str:
+    """Returns a file a tool printed relative to the repository root.
+
+    Args:
+        file: The file, absolute or relative to the repository root; a
+            header may be reached through a build tree's links to include/.
+
+    Returns:
+        The file relative to the repository root, or as it was printed when
+        it is outside the repository.
+    """
+    path = pathlib.Path(git.REPO_ROOT, file).resolve()
+    if not path.is_relative_to(git.REPO_ROOT):
+        return file
+    return path.relative_to(git.REPO_ROOT).as_posix()
 
 
 def read_working_tree(path: str) -> str:
@@ -108,20 +129,19 @@ def is_source(path: str) -> bool:
 def validate_files(
     paths: Iterable[str],
     applies_to: Callable[[str], bool],
-    validate: Callable[[str, str], list[str]],
+    validate: Validator,
     read: Reader = read_working_tree,
-) -> list[str]:
+) -> list[report.Failure]:
     """Runs a file validator over the files it applies to.
 
     Args:
         paths: The candidate files.
         applies_to: Returns whether the validator applies to a file.
-        validate: The validator: returns the errors of a file given its path
-            and content.
+        validate: The validator.
         read: Reads the content of a file.
 
     Returns:
-        The errors of every file.
+        The failures of every file.
     """
     return [
         error
@@ -134,43 +154,58 @@ def validate_files(
 def validator_main(
     subject: str,
     applies_to: Callable[[str], bool],
-    validate: Callable[[str, str], list[str]],
+    validate: Validator,
     argv: Sequence[str] | None = None,
 ) -> int:
     """The command-line entry point of a file validator.
 
     Validates the files given on the command line (all tracked files when
-    none is given), or the staged content of the staged files.
+    none is given), or the staged content of the staged files, and with
+    --json also writes the failures as JSON records (see ``report``).
 
     Args:
         subject: What the errors are about, for example ``"missing SPDX
             header"``.
         applies_to: Returns whether the validator applies to a file.
-        validate: The validator: returns the errors of a file given its path
-            and content.
+        validate: The validator.
         argv: The arguments without the program name; ``sys.argv[1:]`` when
             None.
 
     Returns:
         The process exit status: 0 when every file is valid, 1 otherwise.
     """
-    paths, read = parse_file_arguments(argv)
-    return report.fail(
-        subject, validate_files(paths, applies_to, validate, read)
-    )
+    args = parse_file_arguments(argv)
+    with report.json_records(args.json):
+        return report.fail(
+            subject, validate_files(args.paths, applies_to, validate, args.read)
+        )
 
 
-def parse_file_arguments(
-    argv: Sequence[str] | None,
-) -> tuple[list[str], Reader]:
-    """Parses the ``[--staged] [PATH...]`` arguments of a file validator.
+class FileArguments(NamedTuple):
+    """The command line of a file validator.
+
+    Attributes:
+        paths: The files to validate.
+        read: Reads their content.
+        json: The file that the failures are also written to as JSON
+            records, ``-`` for standard output; None for none.
+    """
+
+    paths: list[str]
+    read: Reader
+    json: str | None
+
+
+def parse_file_arguments(argv: Sequence[str] | None) -> FileArguments:
+    """Parses the ``[--staged] [--json FILE] [PATH...]`` arguments of a
+    file validator.
 
     Args:
         argv: The arguments without the program name; ``sys.argv[1:]`` when
             None.
 
     Returns:
-        The files to validate and the function that reads their content.
+        The files to validate, how to read them and where the records go.
     """
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -184,7 +219,8 @@ def parse_file_arguments(
         metavar="PATH",
         help="file relative to the repository root (default: all tracked)",
     )
+    report.add_json_argument(parser)
     args = parser.parse_args(argv)
     if args.staged:
-        return args.paths or staged(), read_staged
-    return args.paths or tracked(), read_working_tree
+        return FileArguments(args.paths or staged(), read_staged, args.json)
+    return FileArguments(args.paths or tracked(), read_working_tree, args.json)

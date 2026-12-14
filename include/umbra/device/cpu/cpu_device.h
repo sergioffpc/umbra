@@ -17,8 +17,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -35,19 +33,22 @@
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu {
 
-// A ray in world space, r(t) = origin + t·direction for t in [t_min,
-// t_max]. Its direction need not be of unit length: distances along it are
-// in units of its direction, the same in every instance's object space.
+// A ray, r(t) = origin + t·direction for t in [t_min, t_max]. Its direction
+// is a vector, not a direction: distances along it are in units of its
+// length, the same in every instance's object space (see
+// src/device/cpu/trace.h).
 struct Ray {
-  // Where it starts, in meters, in world space.
-  Imath::V3f origin{0.0F};
-  // Where it goes, in world space; never zero.
-  Imath::V3f direction{0.0F};
+  // Where it starts, in meters.
+  math::Pointf<math::World> origin;
+  // Where it goes; never zero.
+  math::Vectorf<math::World> direction;
   // When it is cast, from 0 when the shutter opens to 1 when it closes: the
   // time at which moving instances and points are interpolated.
   float time = 0.0F;
@@ -81,9 +82,11 @@ struct Hit {
   // The distance along the ray, in units of its direction: in meters when
   // the direction is of unit length.
   float distance = 0.0F;
-  // The geometric normal there, in world space, of unit length, facing the
-  // ray.
-  Imath::V3f normal{0.0F};
+  // The geometric normal there, facing the ray; until a trace fills it
+  // in, a placeholder nothing reads: +Z, of unit length as every normal
+  // is.
+  math::Normalf<math::World> normal =
+      math::Normalf<math::World>::Along({0.0F, 0.0F, 1.0F});
   // The material of a prototype's triangle; none for a light, or for a
   // prototype that has no material.
   std::optional<device::MaterialId> material;
@@ -103,17 +106,18 @@ struct Hit {
 // intersect. A top-level BVH, rebuilt at every commit, instances them,
 // with one transform per motion sample of an instance that moves.
 //
-// It renders a product with a placeholder integrator: a few sample passes
-// in each batch it takes, spread over every pixel across the threads of its
-// arena, each sample of a pixel a primary ray, cast against its BVHs, and
-// its pixels the running mean of their samples, as the single-source
-// placeholder pixel and film of umbra/device/film.h give them:
-// the base color of what the ray meets first (src/device/cpu/trace.h), black
-// where it meets nothing, with an alpha of 1, and the same base color as the
-// albedo; the depth of the first hit, in meters, +∞ where there is none; and
-// its geometric normal in world space, facing the ray, 0 where there is none.
-// At each commit it resolves the base color of every material network it
-// holds (include/umbra/device/base_color.h), so a render looks it up by id. Its
+// It renders a product with a placeholder integrator: a few sample passes in
+// each batch it takes, spread over every pixel across the threads of its arena,
+// each sample of a pixel a primary ray, cast against its BVHs, and its pixels
+// the running mean of their samples, as the single-source placeholder pixel
+// (include/umbra/integrator/placeholder.h) and film
+// (include/umbra/film/accumulation.h) give them: the base color of what
+// the ray meets first (src/device/cpu/trace.h), black where it meets nothing,
+// with an alpha of 1, and the same base color as the albedo; the depth of the
+// first hit, in meters, +∞ where there is none; and its geometric normal in
+// world space, facing the ray, 0 where there is none. At each commit it
+// resolves the base color of every material network it holds
+// (include/umbra/material/base_color.h), so a render looks it up by id. Its
 // film, in its node's memory, holds at most kMaxFilmPlanes vars and grows to
 // the largest product it renders, and its sampler's cache is initialized at its
 // first render.

@@ -7,29 +7,27 @@
 // handshake and the one connection are in include/umbra/cluster/transport.h.
 //
 // The connection carries small messages and films alike, a film in chunks
-// between which the small ones go, so it is set for both. It sets
-// TCP_NODELAY. Without it, Nagle's algorithm
-// holds a small segment back while an earlier one is unacknowledged, so a
-// small message could wait a round trip, or the peer's delayed
-// acknowledgement, up to 40 ms on Linux, for nothing (RFC 896; RFC 9293,
-// section 3.7.4). Each message is still written whole before it leaves: a
-// connection holds its header back until its payload follows (MSG_MORE), so a
-// small message leaves in one segment.
+// between which the small ones go, so it is set for both. It sets TCP_NODELAY.
+// Without it, Nagle's algorithm holds a small segment back while an earlier one
+// is unacknowledged, so a small message could wait a round trip, or the peer's
+// delayed acknowledgement, up to 40 ms on Linux, for nothing (RFC 896;
+// RFC 9293, section 3.7.4). Each message is still written whole before it
+// leaves: a connection holds its header back until its payload follows
+// (MSG_MORE), so a small message leaves in one segment.
 //
-// Its socket buffers are sized for the bandwidth of the
-// link times its round trip, the bytes in flight that keep the link full: a
-// sender may have at most a receive window of bytes unacknowledged, so a
-// transfer through a window w over a round trip t runs at most at w/t
-// (RFC 7323, section 1.1). kBufferBytes is that product for a link of
-// 100 Gbit/s and a round trip of 500 µs, 6.25 MB. Linux grows a buffer by
-// itself up to the last value of net.ipv4.tcp_rmem or tcp_wmem, but no
-// longer once a program has set it, and caps a buffer a program sets at
-// net.core.rmem_max or wmem_max. So a connection leaves a buffer to Linux
-// when Linux grows it to kBufferBytes by itself, and sets it to that only
-// when Linux would not and the cap allows it (tcp(7)). Linux takes the window
-// scale a connection offers from those limits, not from the socket's buffer, so
-// the coordinator may size the buffers of a connection it has accepted once its
-// hello is read.
+// Its socket buffers are sized for the bandwidth of the link times its round
+// trip, the bytes in flight that keep the link full: a sender may have at most
+// a receive window of bytes unacknowledged, so a transfer through a window w
+// over a round trip t runs at most at w/t (RFC 7323, section 1.1). kBufferBytes
+// is that product for a link of 100 Gbit/s and a round trip of 500 µs, 6.25 MB.
+// Linux grows a buffer by itself up to the last value of net.ipv4.tcp_rmem or
+// tcp_wmem, but no longer once a program has set it, and caps a buffer a
+// program sets at net.core.rmem_max or wmem_max. So a connection leaves a
+// buffer to Linux when Linux grows it to kBufferBytes by itself, and sets it to
+// that only when Linux would not and the cap allows it (tcp(7)). Linux takes
+// the window scale a connection offers from those limits, not from the socket's
+// buffer, so the coordinator may size the buffers of a connection it has
+// accepted once its hello is read.
 //
 // The connection turns TCP keepalive on, as a backstop under the
 // heartbeats of a distributed render (include/umbra/remote/liveness.h): a
@@ -38,8 +36,9 @@
 // while nobody reads it (tcp(7)). The heartbeats notice a silent peer
 // sooner; keepalive notices a dead one whose connection nothing reads.
 //
-// Neither end checks who it talks to beyond the handshake's magic and
-// build: a cluster runs on a network its machines trust.
+// Beyond the handshake's magic, build and cluster token, neither end
+// authenticates the traffic: keeping it private is the network's
+// (docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md).
 //
 // Sources: J. Nagle, "Congestion Control in IP/TCP Internetworks", RFC 896,
 // IETF, 1984, https://www.rfc-editor.org/rfc/rfc896. W. Eddy (ed.),
@@ -95,13 +94,13 @@ class TcpListener final : public Listener {
 
  public:
   // Listens at `where`, holding `token` or none
-  // (include/umbra/cluster/token.h), as `build`, ThisBuild but in a test of
-  // the refusal of another, and on the loopback
-  // too, at the same port, when `where` is one address of the machine
-  // other than the loopback's: a coordinator always accepts connections on
-  // the loopback, from the render nodes of its own machine. A port of 0 has
-  // the system choose one; port() says which. Fails with kUnavailable when
-  // the address is not the machine's or the port is taken, on either.
+  // (include/umbra/cluster/token.h), as `build`, ThisBuild but in a test of the
+  // refusal of another, and on the loopback too, at the same port, when `where`
+  // is one address of the machine other than the loopback's: a coordinator
+  // always accepts connections on the loopback, from the render nodes of its
+  // own machine. A port of 0 has the system choose one; port() says which.
+  // Fails with kUnavailable when the address is not the machine's or the port
+  // is taken, on either.
   [[nodiscard]] static std::expected<std::unique_ptr<TcpListener>, core::Error>
   Open(const Endpoint& where, std::optional<ClusterToken> token = std::nullopt,
        Build build = ThisBuild());

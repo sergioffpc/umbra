@@ -58,7 +58,9 @@ not through the log (`include/umbra/core/log.h`): an invariant may break
 while the log's own lock is held, or in a module that links no log, such
 as the GPU module and the bridges. Nothing is formatted, so nothing is
 allocated. The macros are header-only, so that every module, whatever it
-links, may use them.
+links, may use them. In single-source code compiled for a GPU, a kernel
+has neither stderr nor `abort()`: there a broken assertion traps, and the
+kernel's launch fails on the host, without the line.
 
 ## Considered options
 

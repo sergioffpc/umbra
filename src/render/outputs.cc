@@ -7,8 +7,8 @@
 //    token first ($FF, then $F4, then $F) so that $FF is never read as $F
 //    followed by an F.
 // 2. FrameNumber, for ImplicitProductFile, pads the frame's whole part to 4
-// digits and keeps
-//    its fraction as the shortest decimal text of the frame gives it.
+//    digits and keeps its fraction as the shortest decimal text of the
+//    frame gives it.
 // 3. PrepareOutput checks the extension, creates the missing directories,
 //    refuses a directory, then asks access(2) whether the process may
 //    write the file if it exists, or create a file in its directory if it

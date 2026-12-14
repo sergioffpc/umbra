@@ -18,11 +18,11 @@
 // O(n log n) in a prototype's triangles, and the top level grows with the
 // instances. The figures say which part a commit spent its time on.
 //
-// Every figure is counted by the device in its own memory during its
-// commit, never while it renders
-// (docs/adr/0003-no-allocations-on-the-hot-path.md), and no device reads
-// another's to count (docs/adr/0013-devices-render-from-their-own-memory.md).
-// They are plain data, so they cross the GPU module's boundary as they are (see
+// Every figure is counted by the device in its own memory during its commit,
+// never while it renders (docs/adr/0003-no-allocations-on-the-hot-path.md), and
+// no device reads another's to count
+// (docs/adr/0013-devices-render-from-their-own-memory.md). They are plain data,
+// so they cross the GPU module's boundary as they are (see
 // include/umbra/device/gpu/module_abi.h).
 
 #pragma once

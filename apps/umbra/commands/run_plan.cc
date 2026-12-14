@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How a run's plan is resolved from the scene's layers and its run
+// directory, or printed by --dry-run instead: see
+// apps/umbra/commands/run_plan.h.
+
+#include "commands/run_plan.h"
+
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <optional>
+#include <print>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "commands/command.h"
+#include "commands/render_request.h"
+#include "frames.h"
+#include "umbra/coordinator/coordinator.h"
+#include "umbra/core/error.h"
+#include "umbra/delegate/session.h"
+#include "umbra/ext/json/json.h"
+#include "umbra/resume/run_directory.h"
+
+namespace umbra::commands {
+namespace {
+
+using core::Error;
+using core::ErrorCode;
+
+// What a run of a request renders, as its plan resolves it from the
+// scene's layers before anything is created: its frames and where they go.
+struct ResolvedRun {
+  // The settings' directory, <root>/<scene>/<settings>, the parent of the
+  // run directories of the scene's render settings.
+  std::filesystem::path settings_directory;
+  // The run directory, in the settings' directory, named after the frames.
+  std::filesystem::path directory;
+  // The name of its render settings prim: "final".
+  std::string settings;
+  // The path of its render settings prim: "/Render/final".
+  std::string settings_path;
+  // The frames it renders.
+  umbra::Frames frames;
+};
+
+// The run of `request`: reads the scene's render settings, its products'
+// names and its time codes from its layers, without their payloads, works
+// out its frames and names its run directory, which it does not look at.
+// Reports its error and gives its exit code when it fails: a usage error
+// when it renders several frames and a product's name has no frame token;
+// a failure when the scene cannot be read or its frames are invalid.
+std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
+  auto read = delegate::ReadRenderPlan(request.scene, request.settings);
+  if (!read.has_value()) {
+    return std::unexpected(Failure(read.error()));
+  }
+  auto frames = umbra::FramesOf(request.frames, read->time_codes, request.step);
+  if (!frames.has_value()) {
+    return std::unexpected(Failure(frames.error()));
+  }
+  if (auto checked = resume::CheckFrameTokens(read->products, frames->count());
+      !checked.has_value()) {
+    return std::unexpected(UsageError(checked.error()));
+  }
+  const std::optional<umbra::FrameRange> range = frames->range();
+  return ResolvedRun{
+      .settings_directory = resume::SettingsDirectory(
+          request.root, request.scene, read->settings),
+      .directory = resume::RunDirectory(
+          request.root, request.scene, read->settings,
+          range.has_value() ? std::optional(resume::RunFrames{
+                                  .first = range->start,
+                                  .last = range->end,
+                                  .step = frames->step(),
+                              })
+                            : std::nullopt),
+      .settings = std::move(read->settings),
+      .settings_path = std::move(read->settings_path),
+      .frames = *frames,
+  };
+}
+
+// The file `scene`, absolute and normal. Fails with kUnavailable when the
+// working directory cannot be read, as when it was removed.
+std::expected<std::string, Error> AbsoluteScene(std::string_view scene) {
+  std::error_code error;
+  const std::filesystem::path absolute =
+      std::filesystem::absolute(scene, error);
+  if (error) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("cannot resolve the scene '{}': {}", scene,
+                          error.message())));
+  }
+  return absolute.lexically_normal().string();
+}
+
+// The version of the fields of the line `umbra render --dry-run` prints,
+// which the README documents and penumbra checks: a format that outlives a
+// build, since penumbra reads the line of whichever build a job's image
+// holds (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+constexpr int kDryRunSchema = 1;
+
+// The line `umbra render --dry-run` prints for `run` of `request`: the
+// version of its fields, the scene's name, the settings' name, the
+// settings' directory, absolute, and the time codes it would render, null
+// for the default time.
+ext::json::Value DryRunLine(const RenderRequest& request,
+                            const ResolvedRun& run) {
+  ext::json::Array frames;
+  for (const std::optional<double> time_code : TimeCodesOf(run.frames)) {
+    frames.push_back(time_code.has_value() ? ext::json::Value(*time_code)
+                                           : ext::json::Value(nullptr));
+  }
+  std::error_code error;
+  std::filesystem::path directory =
+      std::filesystem::absolute(run.settings_directory, error);
+  if (error) {
+    directory = run.settings_directory;
+  }
+  std::string scene = std::filesystem::path(request.scene).stem().string();
+  return ext::json::Object{
+      {.name = "schema", .value = kDryRunSchema},
+      {.name = "scene", .value = std::move(scene)},
+      {.name = "settings", .value = run.settings},
+      {.name = "directory", .value = directory.lexically_normal().string()},
+      {.name = "frames", .value = std::move(frames)},
+  };
+}
+
+}  // namespace
+
+std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
+  auto run = ResolveRun(request);
+  if (!run.has_value()) {
+    return std::unexpected(run.error());
+  }
+  auto scene = AbsoluteScene(request.scene);
+  if (!scene.has_value()) {
+    return std::unexpected(Failure(scene.error()));
+  }
+  const auto state = resume::ClassifyRunDirectory(run->directory);
+  if (!state.has_value()) {
+    return std::unexpected(state.error().code() == ErrorCode::kInvalidArgument
+                               ? UsageError(state.error())
+                               : Failure(state.error()));
+  }
+  return RunPlan{
+      .directory = run->directory.string(),
+      .start = *state == resume::RunDirectoryState::kResumable
+                   ? coordinator::RunStart::kResume
+                   : coordinator::RunStart::kNew,
+      .frames = run->frames,
+      .settings_path = std::move(run->settings_path),
+      .scene = *std::move(scene),
+  };
+}
+
+std::vector<std::optional<double>> TimeCodesOf(const umbra::Frames& frames) {
+  std::vector<std::optional<double>> time_codes;
+  time_codes.reserve(frames.count());
+  for (std::uint64_t index = 0; index < frames.count(); ++index) {
+    time_codes.push_back(frames.At(index));
+  }
+  return time_codes;
+}
+
+int DryRun(const RenderRequest& request) {
+  if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
+    return Failure(initialized.error());
+  }
+  const auto run = ResolveRun(request);
+  if (!run.has_value()) {
+    return kExitUsage;
+  }
+  const auto line = ext::json::Serialize(DryRunLine(request, *run));
+  if (!line.has_value()) {
+    return Failure(line.error());
+  }
+  std::print(stdout, "{}\n", *line);
+  return kExitSuccess;
+}
+
+}  // namespace umbra::commands

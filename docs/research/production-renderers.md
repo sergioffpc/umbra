@@ -4,8 +4,8 @@ A survey of the rendering features of three production renderers, Wētā FX
 **Manuka**, Pixar **RenderMan** 26/27 (RIS and XPU) and Autodesk **Arnold**
 7.x, and of the research renderer **pbrt-v4** where it has features they
 do not, each classified against umbra as of 2026-12-04 (`develop` at
-`e1fa5f3`; pbrt-v4 as of 2026-12-05). Domain terms are the glossary's: a render var is what the
-others call an AOV.
+`e1fa5f3`; pbrt-v4 as of 2026-12-05). Domain terms are the glossary's: a
+render var is what the others call an AOV.
 
 **Sources.** Primary sources only, except where marked *(secondary)*:
 
@@ -45,6 +45,46 @@ code and the GitHub issues:
 - **MISSING**: nothing covers it. Section 17 lists the missing features
   that suit umbra, each with the issue opened for it.
 
+## Contents
+
+- [1. Light transport and integrators](#1-light-transport-and-integrators)
+- [2. Sampling and noise](#2-sampling-and-noise)
+- [3. Spectral rendering and colour](#3-spectral-rendering-and-colour)
+- [4. Lights](#4-lights)
+- [5. Materials and BSDFs](#5-materials-and-bsdfs)
+- [6. Patterns and textures](#6-patterns-and-textures)
+- [7. Geometry and displacement](#7-geometry-and-displacement)
+- [8. Volumes](#8-volumes)
+- [9. Hair](#9-hair)
+- [10. Camera](#10-camera)
+- [11. Outputs, render vars and compositing](#11-outputs-render-vars-and-compositing)
+- [12. Denoising](#12-denoising)
+- [13. Performance, memory and devices](#13-performance-memory-and-devices)
+- [14. Pipeline, checkpointing and distribution](#14-pipeline-checkpointing-and-distribution)
+- [15. Stylised and non-photorealistic rendering](#15-stylised-and-non-photorealistic-rendering)
+- [16. Other](#16-other)
+- [16b. pbrt-v4 features not covered above](#16b-pbrt-v4-features-not-covered-above)
+- [17. Candidates for new issues](#17-candidates-for-new-issues)
+  - [17.1 Velocity motion blur from USD velocities (#591)](#171-velocity-motion-blur-from-usd-velocities-591)
+  - [17.2 Nested dielectrics by priority (#592)](#172-nested-dielectrics-by-priority-592)
+  - [17.3 Opacity cutouts and stochastic presence (#593)](#173-opacity-cutouts-and-stochastic-presence-593)
+  - [17.4 Hair BSDF for basis curves (#594)](#174-hair-bsdf-for-basis-curves-594)
+  - [17.5 Dispersion (#595)](#175-dispersion-595)
+  - [17.6 Spectral camera response curves (#596)](#176-spectral-camera-response-curves-596)
+  - [17.7 Lens attributes Hydra already carries: distortion, split diopter, anamorphic aperture (#597)](#177-lens-attributes-hydra-already-carries-distortion-split-diopter-anamorphic-aperture-597)
+  - [17.8 Polygonal aperture and the shutter opening curve (#598)](#178-polygonal-aperture-and-the-shutter-opening-curve-598)
+  - [17.9 Motion vector render var (#599)](#179-motion-vector-render-var-599)
+  - [17.10 Firefly suppression and NaN guards (#600)](#1710-firefly-suppression-and-nan-guards-600)
+  - [17.11 Render time limit (#601)](#1711-render-time-limit-601)
+  - [17.12 Gaussian splats (#602)](#1712-gaussian-splats-602)
+  - [17.13 Extra clipping planes (#603)](#1713-extra-clipping-planes-603)
+  - [17.14 Realistic lens system (#612)](#1714-realistic-lens-system-612)
+  - [17.15 Measured BSDFs (#613)](#1715-measured-bsdfs-613)
+  - [17.16 Measured spectra (#614)](#1716-measured-spectra-614)
+  - [17.17 Spectral render var (#615)](#1717-spectral-render-var-615)
+  - [17.18 Variance render vars (#616)](#1718-variance-render-vars-616)
+  - [Judged MISSING but not sensible for umbra](#judged-missing-but-not-sensible-for-umbra)
+
 ## 1. Light transport and integrators
 
 | Feature | What it does | Manuka | RenderMan | Arnold | umbra |
@@ -58,7 +98,7 @@ code and the GitHub issues:
 | Ray depth limits | Caps path length, per lobe type in RenderMan and Arnold. | [✓][M] §4 | [✓][rm-tracedepth] | [✓][a-raydepth] | ISSUE #102 (a maximum depth only) |
 | Nested dielectrics | Resolves overlapping refractive volumes, such as liquid in a glass, by a priority per object. | [✓][M] §3.4 (volume priorities) | [✓][rm-nested] | [✓][a-nested] | ISSUE #592 |
 | Stochastic opacity and cutouts | Lets rays pass through a surface with a probability from its opacity or presence, as for leaves cut from cards. | [✓][M] §3.4 (transparency for occlusion rays) | [✓][rm-presence] | [✓][a-opacity] | ISSUE #593 |
-| Path regularisation | Raises lobe roughness along a path, or blurs indirect speculars, trading bias for less caustic noise. | [✓][M] §4 | [✓][rm-unified] (`specularCurvatureFilter`) | [✓][a-adv] (Indirect Specular Blur) | MISSING |
+| Path regularization | Raises lobe roughness along a path, or blurs indirect speculars, trading bias for less caustic noise. | [✓][M] §4 | [✓][rm-unified] (`specularCurvatureFilter`) | [✓][a-adv] (Indirect Specular Blur) | MISSING |
 | Sample clamping, firefly rejection | Caps a sample's radiance, or rejects outliers as they are splatted, to remove fireflies at the cost of bias. | [✓][M] §3.3 (density-based outlier rejection) | [✓][rm-unified] (`directClamp`, `indirectClamp`) | [✓][a-clamp] | ISSUE #600 |
 | NaN and infinity suppression | Drops samples that are NaN or infinite before they reach the image, and reports them. | — | [✓][rm-unified] (`suppressNaNs`), [✓][rm-sanitizer] | — | ISSUE #600 |
 | Per-object caustics control | Turns caustics on or off for one object. | — | [✓][rm-272] | — | RULED OUT (as [ADR 0009][adr9]: an artistic control with no physical counterpart; confirmed by the maintainer) |
@@ -84,9 +124,9 @@ code and the GitHub issues:
 | Hero wavelength sampling | Traces several wavelengths per path, one chosen and the others stratified from it, combined by spectral MIS. | [✓][M] §3.2, §3.4 | — | — | ISSUE #586 |
 | Spectral camera response | Integrates the film with the measured spectral sensitivities of the plate's camera, not the CIE observer, so CG matches the footage's metamerism. | [✓][M] §3.2 | — | — | ISSUE #596 ([ADR 0007][adr7] fixes the CIE 1931 2° observer today) |
 | Dispersion | Varies the index of refraction with wavelength, as in prisms and gems. | [✓][M] §3.2 | [✓][rm-lamadiel] | [✓][a-transmission] (Abbe number) | ISSUE #595 |
-| Thin-film interference, iridescence | Colours a surface by interference in a thin coating, as in soap bubbles and oil films. | [✓][M] §3.2 | [✓][rm-thinfilm], [✓][rm-iridescence] | [✓][a-thinfilm] | ISSUE #105 (OpenPBR's thin film) |
+| Thin-film interference, iridescence | Colors a surface by interference in a thin coating, as in soap bubbles and oil films. | [✓][M] §3.2 | [✓][rm-thinfilm], [✓][rm-iridescence] | [✓][a-thinfilm] | ISSUE #105 (OpenPBR's thin film) |
 | Blackbody emission | Gives an emitter the spectrum of a black body at a temperature. | — | [✓][rm-blackbody] | [✓][a-blackbody] | PARTIAL (`colorTemperature` is synced as a blackbody; lit with #102) |
-| OpenColorIO colour management | Converts authored colours and textures into a working space through an OCIO config. | — | [✓][rm-color] | [✓][a-color] | DONE ([ADR 0007][adr7]; the EXR `chromaticities` are not yet written) |
+| OpenColorIO color management | Converts authored colors and textures into a working space through an OCIO config. | — | [✓][rm-color] | [✓][a-color] | DONE ([ADR 0007][adr7]; the EXR `chromaticities` are not yet written) |
 
 ## 4. Lights
 
@@ -116,7 +156,7 @@ code and the GitHub issues:
 | OSL shaders | Shaders written in Open Shading Language. | — ([fx]: no OSL; RSL shaders, §3.1) | [✓][rm-osl] | [✓][a-osl] | ISSUE #105 |
 | Subsurface scattering, random walk | Simulates light scattering under the surface by tracing paths through the interior, for skin and wax. | [✓][M] §3.4 (Dwivedi sampling) | [✓][rm-sss] | [✓][a-sss] | ISSUE #580 |
 | Subsurface scattering, diffusion profiles | Approximates subsurface transport by a radial profile, cheaper and less exact. | [✓][M] §3.4 | [✓][rm-sss] | [✓][a-sss] | ISSUE #580 (an open question there) |
-| Hair BSDF | Scattering from fibres (R, TT, TRT lobes, near and far field) for hair and fur. | [✓][M] §3.4 | [✓][rm-hair], [✓][rm-chiang] | [✓][a-hair] | ISSUE #594 |
+| Hair BSDF | Scattering from fibers (R, TT, TRT lobes, near and far field) for hair and fur. | [✓][M] §3.4 | [✓][rm-hair], [✓][rm-chiang] | [✓][a-hair] | ISSUE #594 |
 | Hair level of detail | Merges many distant thin hairs into fewer thicker, more transparent ones. | [✓][M] §3.4 | — | — | MISSING |
 | Sheen, fuzz | A retro-reflective lobe for cloth and dust. | — | [✓][rm-fuzz] | [✓][a-openpbr] | ISSUE #105 |
 | Clear coat | A dielectric layer over the base. | — | [✓][rm-surface] | [✓][a-openpbr] | ISSUE #105 |
@@ -133,7 +173,7 @@ code and the GitHub issues:
 | Mipmapped texture cache | Reads tiled, mipmapped textures through a bounded cache, filtered by the ray's footprint. | [✓][M] §3.1 (only projection texturing needs one) | [✓][rm-txmake] | [✓][a-maketx] | ISSUE #105 (OpenImageIO's texture system; no texel is read today) |
 | UDIM tiles | Splits a texture into tiles addressed by UV range. | — | [✓][rm-texture] | [✓][a-udim] | ISSUE #105 (OpenImageIO resolves `<UDIM>`) |
 | Ptex | Per-face textures that need no UV layout. | [✓][M] §2.3; [✓][fx] | [✓][rm-ptex] | — | ISSUE #61 |
-| Procedural pattern library | Noise, ramps, blends, remaps and colour corrections. | [✓][M] §3.1 (RSL) | [✓][rm-patterns] | [✓][a-noise] | ISSUE #105 (MaterialX standard nodes) |
+| Procedural pattern library | Noise, ramps, blends, remaps and color corrections. | [✓][M] §3.1 (RSL) | [✓][rm-patterns] | [✓][a-noise] | ISSUE #105 (MaterialX standard nodes) |
 | Triplanar and camera projections | Projects textures along axes or from a camera, with no UVs. | [✓][M] §3.1 (projection-based texturing) | [✓][rm-projector] | [✓][a-triplanar], [✓][a-camproj] | ISSUE #105 (MaterialX `triplanarprojection`) |
 | Primvar reads | Feed per-vertex or per-object data authored on the geometry into the network. | [✓][M] §3.1 | [✓][rm-primvar] | [✓][a-userdata] | PARTIAL (`displayColor` reaches the fallback; general reads with #105) |
 | Ray-traced patterns (curvature, occlusion, dirt, round corners) | Patterns that trace rays from the shading point to measure the local shape. | — | [✓][rm-curvature], [✓][rm-dirt] | [✓][a-curvature], [✓][a-ao], [✓][a-roundcorners] | MISSING |
@@ -170,12 +210,12 @@ code and the GitHub issues:
 | Volumes inside closed surfaces | A medium bounded by a mesh, such as the interior of glass or skin. | [✓][M] §3.4 | [✓][rm-aggvol] | [✓][a-polyvolume] | ISSUE #93 (not named) |
 | Overlapping and aggregate volumes | Many volumes rendered as one medium, their coefficients summed. | [✓][M] §3.4 | [✓][rm-aggvol] | — | ISSUE #93 (not named) |
 | Global atmosphere and fog | A medium that fills the scene. | — | [✓][rm-pxrvolume] (constant fog) | [✓][a-atmo], [✓][a-fog] | ISSUE #93 (as a volume prim) |
-| Volume mipmaps | Pre-filtered coarser grids for distant or multiply scattered lookups. | — | [✓][rm-273] | [✓][a-whatsnew] (7.4.5) | MISSING (an optimisation inside #93) |
+| Volume mipmaps | Pre-filtered coarser grids for distant or multiply scattered lookups. | — | [✓][rm-273] | [✓][a-whatsnew] (7.4.5) | MISSING (an optimization inside #93) |
 | Chromatic media | Extinction that varies with wavelength, as in skin and Rayleigh scattering. | [✓][M] §3.2, §3.4 | — | — | ISSUE #586 with #93 |
 
 ## 9. Hair
 
-The strands are curves (ISSUE #91), the scattering a hair BSDF (MISSING,
+The strands are curves (ISSUE #91), the scattering a hair BSDF (ISSUE #594,
 section 5), and Manuka's hair level of detail is in section 5. Neither
 RenderMan's nor Arnold's documentation names anything else that is
 specific to hair.
@@ -224,7 +264,7 @@ specific to hair.
 | Feature | What it does | Manuka | RenderMan | Arnold | umbra |
 |---|---|---|---|---|---|
 | Machine-learning denoiser with albedo and normal | Removes Monte Carlo noise from a partly converged frame, guided by feature render vars. | — ([M] §3.4: left to post-process tools) | [✓][rm-denoiser] | [✓][a-oidn], [✓][a-optixdn], [✓][a-noice] | DONE (Open Image Denoise, `denoised`) |
-| Temporal denoising | Uses neighbouring frames so the denoised result does not flicker. | — | [✓][rm-denoiser] | — | MISSING |
+| Temporal denoising | Uses neighboring frames so the denoised result does not flicker. | — | [✓][rm-denoiser] | — | MISSING |
 
 ## 13. Performance, memory and devices
 
@@ -250,7 +290,7 @@ specific to hair.
 
 | Feature | What it does | Manuka | RenderMan | Arnold | umbra |
 |---|---|---|---|---|---|
-| Toon shading | Flat bands of light and shadow, with stylised highlights and rims. | — | [✓][rm-stylized] | [✓][a-toon] | MISSING |
+| Toon shading | Flat bands of light and shadow, with stylized highlights and rims. | — | [✓][rm-stylized] | [✓][a-toon] | MISSING |
 | Lines and contours | Outlines drawn where depth, normal or ID change. | — | [✓][rm-stylized] | [✓][a-toon] (edges, silhouettes) | MISSING |
 | Hatching, painterly brushes, canvas | Image-space strokes and paper textures. | — | [✓][rm-stylized] | — | MISSING |
 | Wireframe | Draws the mesh edges. | — | [✓][rm-wireframe] | [✓][a-wireframe] | MISSING |
@@ -277,7 +317,7 @@ repeated here.
 | Metropolis light transport | Explores path space with Markov chains that mutate the paths carrying the most light: primary sample space MLT (Kelemen et al. 2002) over bidirectional path tracing, multiplexed over its strategies (Hachisuka et al. 2014). | [✓][p-fmt] (`mlt`), [3rd ed. §16.4][p3-mlt] | MISSING |
 | Realistic lens system | Traces camera rays through the spherical elements of a lens prescription, sampling its exit pupil (Kolb et al. 1995), so depth of field, vignetting and distortion come from the lens. | [✓][p-fmt] (`realistic`), [3rd ed. §6.4][p3-lens], [`RealisticCamera`][p-cameras] | ISSUE #612 |
 | Measured BSDFs | Evaluates and samples tabulated, spectral reflectance data in the parameterization of Dupuy and Jakob (2018). | [✓][p-measured] §9.8 | ISSUE #613 |
-| Measured spectra | Names spectra embedded in the renderer: the complex index of refraction (η, k) of metals, the dispersion of catalogue glasses, CIE standard illuminants (A, D, F1 to F12) as emission. | [✓][p-fmt] (named spectra), [✓][p-spectra] §4.5 | ISSUE #614 |
+| Measured spectra | Names spectra embedded in the renderer: the complex index of refraction (η, k) of metals, the dispersion of catalog glasses, CIE standard illuminants (A, D, F1 to F12) as emission. | [✓][p-fmt] (named spectra), [✓][p-spectra] §4.5 | ISSUE #614 |
 | Spectral image output | Writes each pixel's radiance in wavelength bands as OpenEXR channels, beside RGB. | [✓][p-fmt] (`spectral` film), [✓][p-film] (`SpectralFilm`) | ISSUE #615 |
 | Per-pixel variance | Writes each pixel's sample variance and relative variance as channels. | [✓][p-film] (`GBufferFilm`: `Variance`, `RelativeVariance`) | ISSUE #616 |
 | Point lights | Emit from a single point, a delta distribution with no area. | [✓][p-point] §12.2 | MISSING (a SphereLight's `treatAsPoint` is not read; the sphere renders at its radius) |
@@ -325,7 +365,7 @@ programs of Embree and OptiX. Leaves and hair cards depend on it.
 
 ### 17.4 Hair BSDF for basis curves (#594)
 
-**What.** A fibre scattering model, such as Chiang et al. 2016 (MaterialX
+**What.** A fiber scattering model, such as Chiang et al. 2016 (MaterialX
 `chiang_bsdf`), for the curves of #91: R, TT and TRT lobes with azimuthal
 roughness and absorption from melanin.
 **Who has it.** Manuka ([§3.4][M]), RenderMan ([PxrMarschnerHair][rm-hair], [LamaHairChiang][rm-chiang]), Arnold ([standard_hair][a-hair]).
@@ -449,9 +489,8 @@ relighting under other observers.
 
 ### 17.18 Variance render vars (#616)
 
-**What.** Render vars of each pixel's sample variance and relative
-variance, which show where an image is still noisy and feed adaptive
-sampling. A film keeps only the running mean today, so it needs a second
+**What.** Render vars of each pixel's variance and relative variance,
+which show where an image is still noisy and feed adaptive sampling. A film keeps only the running mean today, so it needs a second
 moment, merged between films.
 **Who has it.** pbrt-v4 ([`GBufferFilm`][p-film]).
 **Depends on.** Nothing. #233 would read it.
@@ -461,7 +500,7 @@ per-object sampling weight in #233, and volume mipmaps in #93.
 
 ### Judged MISSING but not sensible for umbra
 
-- **Path regularisation, indirect specular blur**: biases the image on
+- **Path regularization, indirect specular blur**: biases the image on
   purpose. Try #28, #583 and #587 first.
 - **Baking to textures**: produces assets, not images, so it is outside a
   renderer of USD shots.
@@ -469,7 +508,7 @@ per-object sampling weight in #233, and volume mipmaps in #93.
   textured card with opacity in front of the light, works once 17.3 lands.
 - **AOV lights**: a light that lights nothing is a mask tool. Cryptomatte
   (#574) and render layers (#578) cover masks.
-- **Hair level of detail**: a Manuka optimisation for its shade-before-hit
+- **Hair level of detail**: a Manuka optimization for its shade-before-hit
   memory. Measure #91 first.
 - **Ray-traced patterns (curvature, occlusion, dirt, round corners)**:
   rays traced from inside a shader do not fit a wavefront's shading stage

@@ -44,9 +44,10 @@ namespace {
 // only shapes that take one.
 std::vector<host::Texture> TexturesOf(const host::Light& light) {
   std::optional<host::Texture> texture;
-  if (const auto* rect = std::get_if<host::Light::Rect>(&light.shape)) {
+  if (const auto* const rect = std::get_if<host::Light::Rect>(&light.shape)) {
     texture = rect->texture;
-  } else if (const auto* dome = std::get_if<host::Light::Dome>(&light.shape)) {
+  } else if (const auto* const dome =
+                 std::get_if<host::Light::Dome>(&light.shape)) {
     texture = dome->texture;
   }
   if (!texture.has_value()) {
@@ -96,7 +97,7 @@ void Lights::AssignPortals(const pxr::SdfPath& path, LightPrim& light) {
       continue;
     }
     // Only a portal committed has an id: CommitAll committed it first.
-    const HeldLight* held = ledger_->lights.Find(target);
+    const HeldLight* const held = ledger_->lights.Find(target);
     if (prims_->guided_portals.contains(target) && held != nullptr) {
       ids.push_back(held->id);
     }

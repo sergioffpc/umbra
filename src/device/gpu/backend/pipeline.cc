@@ -6,7 +6,7 @@
 // how OptiX traces a ray and picks a record of the SBT.
 //
 // 1. Compile the PTX of placeholder.cu into a module, with the pipeline's
-//    compile options: motion blur on, any traversable graph, four payload
+//    compile options: motion blur on, any traversable graph, seven payload
 //    values and three attribute values, triangles and custom primitives.
 // 2. Create a program group per entry point: the ray generation, the miss,
 //    the hit group of triangles (a closest-hit program; the RT cores
@@ -110,7 +110,8 @@ Result<ext::optix::Module> CreateModule(OptixDeviceContext context) {
 // `intersection` leaves the intersection to OptiX: the triangles' hit
 // group. No hit group has an any-hit program; every candidate hit is
 // accepted.
-OptixProgramGroupDesc HitGroup(OptixModule module, const char* closest_hit,
+OptixProgramGroupDesc HitGroup(OptixModule module,
+                               const char* const closest_hit,
                                const char* UMBRA_NULLABLE intersection) {
   return {
       .kind = OPTIX_PROGRAM_GROUP_KIND_HITGROUP,

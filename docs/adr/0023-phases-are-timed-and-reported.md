@@ -11,6 +11,11 @@ This decision is revised by
 docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md, under
 which every run writes its report and `--stats` is gone.
 
+This decision is revised by
+docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md, under
+which `ProgressPhase` still measures each phase's time once, in `core`, and
+reports it to a sink: the sink of `apps/umbra` writes the phase's line.
+
 This decision settles how umbra measures the phases of a render and reports
 them: on stderr, at the levels of
 docs/adr/0002-cli-diagnostics-on-stderr.md, and in a JSON Lines report
@@ -30,6 +35,20 @@ by device, or wrote figures a program could read. To judge where a render
 spends its time, its memory and its network, a user needs each phase's time
 and how much work it was, and a script comparing runs needs the same figures
 in a form it can parse.
+
+## Contents
+
+- [The frame statistics](#the-frame-statistics)
+- [info: one line per phase a user notices](#info-one-line-per-phase-a-user-notices)
+- [debug and trace](#debug-and-trace)
+- [ProgressPhase writes the lines and measures the time](#progressphase-writes-the-lines-and-measures-the-time)
+- [The report](#the-report)
+- [Memory](#memory)
+- [Numbers in the log](#numbers-in-the-log)
+- [Load and write measure the time blocked in IO](#load-and-write-measure-the-time-blocked-in-io)
+- [The cost](#the-cost)
+- [Considered options](#considered-options)
+- [Consequences](#consequences)
 
 ## The frame statistics
 

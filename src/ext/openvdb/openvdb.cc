@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The OpenVDB bridge: the library's initialization. Sparse volumes are
-// summarised in include/umbra/ext/openvdb/openvdb.h.
+// summarized in include/umbra/ext/openvdb/openvdb.h.
 //
 // How OpenVDB is initialized:
 //   1. Call openvdb::initialize, which registers the grid, metadata and

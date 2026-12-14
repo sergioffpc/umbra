@@ -17,7 +17,9 @@ which a device that ran out of passes of frame N committed and started N+1
 while other devices still rendered N, and a device came back to N, its render
 data rebuilt from a snapshot, for passes returned to it. It follows from
 docs/adr/0035-only-the-render-node-renders.md: the coordinator hands out the
-passes and folds the films, and only the render nodes sync and commit.
+passes and folds the films, and only the render nodes sync and commit. It
+also revises docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md, as that
+decision's opening says: its checkpoint holds one frame.
 
 ## Frame N+1 starts once N is folded
 

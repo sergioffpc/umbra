@@ -19,7 +19,6 @@
 
 #include "commit_products.h"
 
-#include <Imath/ImathMatrix.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/usd/sdf/path.h>
 
@@ -39,12 +38,15 @@
 #include "host_copy.h"
 #include "hydra.h"
 #include "render_settings_prim.h"
+#include "umbra/camera/camera_rays.h"
 #include "umbra/core/error.h"
 #include "umbra/core/plural.h"
 #include "umbra/delegate/render_settings.h"
-#include "umbra/device/camera_rays.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/projection.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/render/render_vars.h"
 #include "umbra/render/settings_products.h"
 #include "views.h"
@@ -82,10 +84,11 @@ void ReportVars(const Tally& vars, std::string_view what,
 std::expected<void, Error> PlaceCamera(RenderProduct& product,
                                        const host::Camera& at_frame,
                                        std::string_view owner) {
-  const Imath::M44d& camera_to_world = at_frame.camera_to_world.at(0);
+  const math::Transformd<math::Camera, math::World>& camera_to_world =
+      at_frame.camera_to_world.at(0);
   // A transform with no inverse maps the scene onto a plane or a point: no
   // world-to-camera transform exists to record.
-  const double determinant = camera_to_world.determinant();
+  const double determinant = math::Determinant(camera_to_world);
   if (!std::isfinite(determinant) || determinant == 0.0) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
@@ -97,11 +100,12 @@ std::expected<void, Error> PlaceCamera(RenderProduct& product,
   // model's projection.
   const device::Camera view =
       ChangeSetBuilder::CameraOf(device::CameraId{}, at_frame);
-  const Imath::M44d world_to_camera = camera_to_world.inverse();
+  const math::Transformd<math::World, math::Camera> world_to_camera =
+      math::Inverse(camera_to_world);
   product.world_to_camera = world_to_camera;
   // Row vectors: world-to-camera applies first, then the projection.
   product.world_to_ndc =
-      world_to_camera * device::CameraToNdc(view, render::ImageOf(product));
+      world_to_camera * camera::CameraToNdc(view, render::ImageOf(product));
   // The aperture, conformed to the image, may squeeze the pixels: the file
   // records the pixel aspect ratio that results.
   product.file_pixel_aspect_ratio = static_cast<float>(

@@ -16,7 +16,7 @@ be found. This decision makes the C++ code the place that teaches it.
 - Every C++ file opens with a description block right after the SPDX
   header: what the file is, the theory, how (in a `.cc`), and its sources.
 - Each concept shared by several files has one owner file, usually where it
-  is implemented, which explains it in full; the others summarise it and
+  is implemented, which explains it in full; the others summarize it and
   point at the owner by path.
 - The header says what and why; the source says how. Neither repeats the
   other.
@@ -25,7 +25,7 @@ be found. This decision makes the C++ code the place that teaches it.
   not.
 - Published methods are cited, with the section or equation used.
 - `CONTRIBUTING.md` (Documentation) states the policy in full; review
-  applies it. The `descriptions` forge command, run by its CI job, fails
+  applies it. `forge lint --only descriptions`, run by its CI job, fails
   when a file in scope has no description block. It checks presence only.
 
 ## Considered options

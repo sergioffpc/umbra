@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a CPU device holds of the prims committed to it, in the tables by id
-// of umbra/device/id_table.h, in its node's memory: its copies of the
+// What a CPU device holds of the prims committed to it, in the tables by id of
+// include/umbra/device/id_table.h, in its node's memory: its copies of the
 // prims, the BVHs built from them, and the top level that instances them
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
@@ -15,8 +15,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
 #include <optional>
 #include <vector>
 
@@ -24,10 +22,11 @@
 #include "copies.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/accel_update.h"
+#include "umbra/device/color.h"
 #include "umbra/device/id_table.h"
-#include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/light/light_shapes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -56,9 +55,9 @@ struct PrototypeRecord {
 struct LightRecord {
   // The device's own copy of the light.
   Copy<device::Light> copy;
-  // Its shape in its own space, in meters; none for a distant or dome
-  // light, which no ray meets at a distance.
-  std::optional<device::LightShape> shape;
+  // Its shape in its own space, in meters; none for a distant light, a
+  // dome or a portal, which no ray meets.
+  std::optional<light::LightShape> shape;
   // The bottom-level BVH of its one user primitive; null without a shape.
   ext::embree::Scene bvh;
 };
@@ -75,12 +74,12 @@ struct Held {
   // integrator reads their base colors, below.
   device::IdTable<Copy<device::MaterialNetwork>, device::MaterialId> materials;
   // The base color of each material, by material id, resolved at every
-  // commit (include/umbra/device/base_color.h); the fallback material's for
+  // commit (include/umbra/material/base_color.h); the fallback material's for
   // an id no material holds.
-  std::vector<Imath::V3f> base_colors;
+  std::vector<device::Color> base_colors;
   // The color of each light, by light id, which a ray that meets its shape
   // sees; black for an id no light holds.
-  std::vector<Imath::V3f> light_colors;
+  std::vector<device::Color> light_colors;
   // Every texture, by file and color space; the placeholder integrator
   // reads none.
   device::IdTable<Copy<device::Texture>, device::TextureId> textures;

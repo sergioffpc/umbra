@@ -55,7 +55,7 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"
@@ -69,7 +69,7 @@ using ::umbra::core::ErrorCode;
 // The last dlopen or dlsym error, or "unknown error" when there is none.
 std::string DlError() {
   // NOLINTNEXTLINE(concurrency-mt-unsafe): glibc keeps it per thread.
-  const char* error = dlerror();
+  const char* const error = dlerror();
   return error == nullptr ? std::string("unknown error") : std::string(error);
 }
 
@@ -182,13 +182,12 @@ class ModuleBackedDevice final : public device::Device {
     return last_commit_;
   }
 
-  // Takes batches of kPassesPerLaunch passes, renders each in one launch
-  // and waits for it before it takes the next, then has the module copy
-  // the film into `film`, as a FilmHandOff decides: after the batch that
-  // follows a copy request, and once after the last when no copy holds it
-  // yet. The loop runs here, on the host thread
-  // that drives the GPU, so each batch is recorded into `batches` on this
-  // side of the module, and no record crosses it.
+  // Takes batches of kPassesPerLaunch passes, renders each in one launch and
+  // waits for it before it takes the next, then has the module copy the film
+  // into `film`, as a FilmHandOff decides: after the batch that follows a copy
+  // request, and once after the last when no copy holds it yet. The loop runs
+  // here, on the host thread that drives the GPU, so each batch is recorded
+  // into `batches` on this side of the module, and no record crosses it.
   [[nodiscard]] std::expected<void, Error> Render(
       const device::FrameParameters& frame, device::PassCounter& passes,
       device::HostFilm& film, device::BatchLog& batches) override {
@@ -257,13 +256,13 @@ std::expected<Module, Error> Module::Load(const std::filesystem::path& path) {
   }
   // Every symbol resolved now, so a module that cannot link fails here; its
   // symbols stay out of the global namespace.
-  void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+  void* const handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (handle == nullptr) {
     return std::unexpected(
         Error(ErrorCode::kUnavailable,
               std::format("cannot load {}: {}", path.string(), DlError())));
   }
-  void* symbol = dlsym(handle, kModuleEntryPoint);
+  void* const symbol = dlsym(handle, kModuleEntryPoint);
   if (symbol == nullptr) {
     dlclose(handle);
     return std::unexpected(
@@ -273,7 +272,7 @@ std::expected<Module, Error> Module::Load(const std::filesystem::path& path) {
   }
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): dlsym API.
   const auto entry_point = reinterpret_cast<ModuleEntryPoint>(symbol);
-  const ModuleApi* api = entry_point();
+  const ModuleApi* const api = entry_point();
   // Read before dlclose, which unmaps the table.
   const std::uint32_t abi_version = api == nullptr ? 0 : api->abi_version;
   if (abi_version != kModuleAbiVersion) {
@@ -338,7 +337,8 @@ std::expected<std::unique_ptr<device::Device>, Error> Module::CreateDevice(
   ModuleStatus status;
   // A failed status and a null device both mean no device; either is
   // reported.
-  ModuleDevice* UMBRA_NULLABLE held = api_->create_device(ordinal, &status);
+  ModuleDevice* UMBRA_NULLABLE const held =
+      api_->create_device(ordinal, &status);
   if (auto created = ResultOf(status); !created.has_value()) {
     return std::unexpected(created.error());
   }

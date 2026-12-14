@@ -2,12 +2,11 @@
 // Copyright The Umbra Authors
 //
 // Tests of a product frame's ledger of passes on the coordinator
-// (include/umbra/coordinator/pass_ledger.h): blocks are cut from the
-// passes not yet handed out, each render node holds what it was handed
-// until a film of it folds, and a render node lost or gone returns what
-// it holds, which the next blocks take before any new pass: what a
-// render node holds is what it returns. A product
-// frame resumed from a checkpoint hands out only the passes it lacks.
+// (include/umbra/coordinator/pass_ledger.h): blocks are cut from the passes not
+// yet handed out, each render node holds what it was handed until a film of it
+// folds, and a render node lost or gone returns what it holds, which the next
+// blocks take before any new pass: what a render node holds is what it returns.
+// A product frame resumed from a checkpoint hands out only the passes it lacks.
 
 #include "umbra/coordinator/pass_ledger.h"
 
@@ -16,7 +15,7 @@
 #include <cstdint>
 #include <utility>
 
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/pass_ranges.h"
 
 namespace umbra::coordinator {

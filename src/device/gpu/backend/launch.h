@@ -15,9 +15,9 @@
 
 #include <cstdint>
 
+#include "umbra/camera/camera_rays.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/camera_rays.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/image.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -44,19 +44,19 @@ struct PrototypeMaterials {
 // per pass of the batch and takes their mean into its running mean.
 struct LaunchParams {
   // The camera model of the product's camera, which makes each sample's ray
-  // (include/umbra/device/camera_rays.h).
-  device::CameraModel camera;
+  // (include/umbra/camera/camera_rays.h).
+  camera::CameraModel camera;
   // The IAS; 0 when it is empty.
   OptixTraversableHandle top = 0;
   // The sampler's cache, which the ray generation program draws its samples
   // from: kSamplerCacheSize bytes, written once per device
-  // (include/umbra/device/sampler.h).
+  // (include/umbra/sampling/sampler.h).
   CUdeviceptr sampler_cache = 0;
-  // The shape of each light, by light id: a device::LightShape each, zeros
+  // The shape of each light, by light id: a light::LightShape each, zeros
   // for a light without one. The intersection program indexes it with the
   // instance id, which is the light's id.
   CUdeviceptr light_shapes = 0;
-  // The color of each light, by light id, an Imath::V3f each, which the
+  // The color of each light, by light id, a device::Color each, which the
   // closest-hit program of lights' shapes indexes with the instance id.
   CUdeviceptr light_colors = 0;
   // The materials of each prototype, by prototype id, a PrototypeMaterials
@@ -64,15 +64,15 @@ struct LaunchParams {
   // instance id, the prototype's id.
   CUdeviceptr prototype_materials = 0;
   std::uint32_t prototype_count = 0;
-  // The base color of each material, by material id, an Imath::V3f each
-  // (include/umbra/device/base_color.h).
+  // The base color of each material, by material id, a device::Color each
+  // (include/umbra/material/base_color.h).
   CUdeviceptr base_colors = 0;
   std::uint32_t base_color_count = 0;
   // The film: `layout.floats` floats, each plane laid out as its render
   // buffer.
   CUdeviceptr film = 0;
   // Where each render var's plane lies in the film, and its channels
-  // (include/umbra/device/film.h).
+  // (include/umbra/device/film_layout.h).
   device::FilmLayout layout;
   // The data window, which the film covers and the launch spans.
   device::PixelWindow window;
@@ -80,7 +80,7 @@ struct LaunchParams {
   device::PassBatch passes{};
   // The passes the film holds before the batch: 0 when it holds none, and
   // its pixels' counts are then 0 whatever the count plane holds (see
-  // AccumulatePixel in include/umbra/device/film.h).
+  // AccumulatePixel in include/umbra/film/accumulation.h).
   std::uint64_t rendered = 0;
 };
 

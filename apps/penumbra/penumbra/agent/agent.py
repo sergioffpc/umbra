@@ -22,13 +22,13 @@ Each step, every heartbeat period H:
    the agent removes the others of the repositories it ran.
 4. **Fence**: after F seconds without reaching the engine, stop the
    invocation as above, and start nothing until the engine answers again.
-   The engine queues the task again only after L, longer than F and the
-   grace period together, so by then the host has stopped writing into
+   The engine queues the task again only after L, longer than F, H and
+   the grace period together, so by then the host has stopped writing into
    the task's run directory.
 5. **Take** a task when the host runs none, is not fenced and lacks no
    mount: pull the job's image, by digest, and start its container. A pull
    or a start that fails is reported as the host's own fault, which the
-   engine counts towards its quarantine.
+   engine counts toward its quarantine.
 
 On SIGTERM the agent stops its invocation, which suspends, reports it and
 says goodbye (shutdown).

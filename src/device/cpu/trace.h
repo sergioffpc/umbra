@@ -25,7 +25,7 @@
 // - The bottom level, in object space: one scene per prototype, of its
 //   triangles, and one per light with a shape (sphere, rect, disk or
 //   cylinder), of a single user primitive whose bounds and intersection
-//   are the analytic ones of include/umbra/device/light_shapes.h, so a
+//   are the analytic ones of include/umbra/light/light_shapes.h, so a
 //   light is its exact surface, not a tessellation of it.
 // - The top level, in world space: one scene whose geometries are
 //   instances, each a bottom-level scene placed by an object-to-world
@@ -59,10 +59,11 @@
 // within the instanced scene (geomID, always 0 here: one geometry per
 // bottom-level scene), the primitive within it (primID, the triangle's
 // index; always 0 for a light's one primitive), and the geometric normal Ng
-// in the instance's object space, not normalized. The CPU device maps the
-// instance id through a table of Placement, filled as the top level is
-// built, to the prototype or light and which of its instances it is, and
-// carries the normal into world space with M's inverse transpose.
+// in the space of the instanced scene, an object's or a light's, not
+// normalized. The CPU device maps the instance id through a table of
+// Placement, filled as the top level is built, to the prototype or light
+// and which of its instances it is, and carries the normal into world
+// space with M's inverse transpose.
 //
 // Sources:
 // - Ingo Wald, Sven Woop, Carsten Benthin, Gregory S. Johnson and Manfred
@@ -74,7 +75,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
 #include <embree4/rtcore_device.h>
 
 #include <optional>
@@ -83,6 +83,7 @@
 #include "bvh.h"
 #include "held.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/color.h"
 #include "umbra/device/cpu/cpu_device.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -92,10 +93,10 @@ namespace umbra::device::cpu::internal {
 // What `ray` meets first in `top`, whose instances place `placements`, by
 // instance id; none when it meets nothing, or when there is no top level
 // (before the first commit, or after one failed). `placements` must hold an
-// entry for every instance id of `top`, as TopLevel::Build returns them.
-// The hit's distance is in units of the ray's direction and its normal in
-// world space, of unit length, facing the ray. Never allocates or locks;
-// threads may call it at once on the same top level.
+// entry for every instance id of `top`, as TopLevel::Build returns them. The
+// hit's distance is in units of the ray's direction, and its normal faces the
+// ray. Never allocates or locks; threads may call it at once on the same top
+// level.
 [[nodiscard]] std::optional<Hit> Intersect(
     RTCScene UMBRA_NULLABLE top, std::span<const Placement> placements,
     const Ray& ray) [[clang::nonblocking]];
@@ -104,9 +105,9 @@ namespace umbra::device::cpu::internal {
 // of `held` since its last commit, linear RGB in ACEScg: its material's,
 // resolved at the commit; the fallback material's for a prototype with no
 // material or an unknown one; a light's own color, and black for an
-// unknown light (see include/umbra/device/base_color.h). Never allocates or
+// unknown light (see include/umbra/material/base_color.h). Never allocates or
 // locks.
-[[nodiscard]] Imath::V3f BaseColorOf(const Held& held, const Hit& hit)
+[[nodiscard]] device::Color BaseColorOf(const Held& held, const Hit& hit)
     [[clang::nonblocking]];
 
 }  // namespace umbra::device::cpu::internal

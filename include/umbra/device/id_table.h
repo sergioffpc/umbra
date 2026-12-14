@@ -43,15 +43,12 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
-#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/camera_rays.h"
 #include "umbra/device/change_set.h"
-#include "umbra/device/frame_parameters.h"
 #include "umbra/device/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -278,7 +275,7 @@ IdStatus CheckUpdated(std::span<const View> updated, std::uint32_t count,
     }
     ids.push_back(index);
   }
-  // Sorted, two updates of one id are neighbours.
+  // Sorted, two updates of one id are neighbors.
   std::ranges::sort(ids);
   if (const auto twice = std::ranges::adjacent_find(ids); twice != ids.end()) {
     return std::unexpected(
@@ -322,22 +319,6 @@ template <typename Changes, typename T, typename Id>
       .and_then(
           [&] { return internal::CheckUpdated(changes.updated, count, table); })
       .and_then([&] { return internal::AddIds(changes.added, count, table); });
-}
-
-// The camera model of the render product `frame` describes, from its
-// camera in `cameras`, whose camera `view_of` gives of the value held:
-// none when it holds no such camera. A device makes it once per product,
-// before it renders; the camera model is explained in
-// include/umbra/device/camera_rays.h.
-template <typename T, typename ViewOf>
-[[nodiscard]] std::optional<CameraModel> FrameCameraModel(
-    const IdTable<T, CameraId>& cameras, const FrameParameters& frame,
-    const ViewOf& view_of) {
-  const T* UMBRA_NULLABLE const held = cameras.Find(frame.camera);
-  if (held == nullptr) {
-    return std::nullopt;
-  }
-  return MakeCameraModel(view_of(*held), frame);
 }
 
 }  // namespace umbra::device

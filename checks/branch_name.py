@@ -11,7 +11,11 @@ never opened as pull requests; --pull-request rejects them. With --current,
 the checked-out branch is validated; a detached HEAD has no branch name to
 validate.
 
-Usage: python3 -m checks.branch_name [--pull-request] (--current | NAME...)
+With --json FILE the failures are also written as JSON records (see
+``checks.report``).
+
+Usage: python3 -m checks.branch_name [--pull-request] [--json FILE]
+                                     (--current | NAME...)
 """
 
 import argparse
@@ -22,6 +26,8 @@ import sys
 from checks import git
 from checks import report
 
+# The rule that names this validator's failures.
+RULE = "branch_name"
 KEBAB_CASE = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 BRANCH = re.compile(
@@ -82,6 +88,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="validate the checked-out branch",
     )
     parser.add_argument("names", nargs="*", metavar="NAME", help="branch name")
+    report.add_json_argument(parser)
     args = parser.parse_args(argv)
     if args.current == bool(args.names):
         parser.error("give either --current or branch names")
@@ -95,7 +102,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         for name in args.names
         for error in validate(name, args.pull_request)
     ]
-    return report.fail("invalid branch name", errors)
+    with report.json_records(args.json):
+        return report.fail("invalid branch name", report.messages(RULE, errors))
 
 
 if __name__ == "__main__":

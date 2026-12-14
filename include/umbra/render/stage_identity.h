@@ -8,16 +8,15 @@
 // coordinator compares with each render node's before it accepts it
 // (include/umbra/coordinator/coordinator.h).
 //
-// A stage is composed from its layers, the root file and every file it
-// brings in, its value clips' layers and manifests among them, each read
-// from the machine's own file system. Two processes
-// that open one path may read different files, as when a render node's
-// copy of a texture's layer is a day older, and then render different
-// scenes: a film of passes from both is an image of neither. So each
-// layer is named by its identifier and digested by the SHA-1 of its bytes,
-// which differ by accident in no two contents (ext::oiio::Sha1), and two
-// stages are the same only when they used the same layers, each with the
-// same digest.
+// A stage is composed from its layers, the root file and every file it brings
+// in, its value clips' layers and manifests among them, each read from the
+// machine's own file system. Two processes that open one path may read
+// different files, as when a render node's copy of a texture's layer is a day
+// older, and then render different scenes: a film of passes from both is an
+// image of neither. So each layer is named by its identifier and digested by
+// the SHA-1 of its bytes, which differ by accident in no two contents
+// (ext::oiio::Sha1), and two stages are the same only when they used the same
+// layers, each with the same digest.
 //
 // Colors depend on the configuration besides the stage: every color is
 // converted into ACEScg through the OpenColorIO config of the process

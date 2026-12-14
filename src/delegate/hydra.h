@@ -2,11 +2,11 @@
 // Copyright The Umbra Authors
 //
 // umbra's side of Hydra (docs/adr/0012-umbra-is-a-hydra-renderer.md): the
-// render delegate, created directly rather than as a plugin, which creates
-// the prims, each in a file of its own, that convert what they sync into
-// their host copies. Hydra syncs rprims in parallel, each into its own prim.
-// The delegate's CommitResources builds the change set the devices commit
-// from the host copies, which are freed once every device has committed it
+// render delegate, created directly rather than as a plugin, which creates the
+// prims, each in a file of its own, that convert what they sync into their host
+// copies. Hydra syncs rprims in parallel, each into its own host copy. The
+// delegate's CommitResources builds the change set the devices commit from the
+// host copies, which are freed once every device has committed it
 // (docs/adr/0013-devices-render-from-their-own-memory.md); the frame in
 // progress that owns the change set frees them
 // (src/delegate/frames_in_progress.h).
@@ -32,14 +32,14 @@
 //    lights, materials), then the tasks, then the rprims (meshes), these in
 //    parallel. Each prim pulls from the scene what its dirty bits name and
 //    converts it into its host copy, in umbra's types and units (see
-//    src/delegate/host_copy.h): Gf's types become Imath's, lengths become
-//    meters, colors become ACEScg. A prim writes only its own host copy,
-//    so the parallel syncs share nothing and take no lock. Between the
-//    sprims and the rprims, the render task's Sync has the delegate choose
-//    what the rprims depend on and the sprims decide: the shutter the
-//    motion is sampled over (ChooseShutter), the view the limit surfaces
-//    are diced for (ChooseDicing), and the lights placed over that shutter
-//    (Place). No device reads anything during the sync.
+//    src/delegate/host_copy.h): Gf's types become umbra's math types,
+//    lengths become meters, colors become ACEScg. A prim writes only its
+//    own host copy, so the parallel syncs share nothing and take no lock.
+//    Between the sprims and the rprims, the render task's Sync has the
+//    delegate choose what the rprims depend on and the sprims decide: the
+//    shutter the motion is sampled over (ChooseShutter), the view the limit
+//    surfaces are diced for (ChooseDicing), and the lights placed over that
+//    shutter (Place). No device reads anything during the sync.
 // 2. Commit. Once every prim has synced, Hydra calls CommitResources, on
 //    one thread, which sees every prim at once. It builds the change set
 //    (the prims added, updated and removed since the last commit, by dense
@@ -104,6 +104,7 @@
 #include "instancer.h"
 #include "light.h"
 #include "material.h"
+#include "material_prim.h"
 #include "mesh_prim.h"             // IWYU pragma: export
 #include "render_settings_prim.h"  // IWYU pragma: export
 #include "sync_counter.h"
@@ -128,7 +129,8 @@ namespace pxr = PXR_NS;
 // adds a prim as Hydra creates it and forgets it as Hydra destroys it.
 struct SyncedPrims {
   // The shutter the motion of this frame is sampled over, relative to the
-  // frame; empty when there is no motion blur (see ChooseShutter).
+  // frame; the instant [0, 0] when there is no motion blur (see
+  // ChooseShutter).
   host::Shutter shutter;
   // The view the limit surfaces are diced for (see ChooseDicing).
   DicingView dicing;
@@ -197,12 +199,12 @@ struct StageConventions {
 // down direction of its up axis, and the meshes bound to their materials for
 // the full purpose, and counts the rprims and lights of the types umbra does
 // not take; its prims count their syncs into the counter. The render settings
-// read from `stage`, the stage Hydra syncs, only which render vars author
-// their dataType, which Hydra does not tell. Its ext computations, which the
-// meshes run for their points, are Hydra's own, neither counted nor
-// committed. Hydra creates and destroys its prims on one
-// thread. The prims live for the whole render: each HdEngine::Execute syncs
-// those that changed since the last, and commits them.
+// read from `stage`, the stage Hydra syncs, only which render vars author their
+// dataType, which Hydra does not tell. Its ext computations, which the meshes
+// run for their points, are Hydra's own, neither counted nor committed. Hydra
+// creates and destroys its prims on one thread. The prims live for the whole
+// render: each HdEngine::Execute syncs those that changed since the last, and
+// commits them.
 class RenderDelegate final : public pxr::HdRenderDelegate {
  public:
   RenderDelegate(SyncCounter& counter UMBRA_LIFETIMEBOUND,
@@ -225,11 +227,12 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   [[nodiscard]] pxr::TfTokenVector RenderTags(
       const pxr::SdfPath& settings) const;
 
-  // Chooses the shutter the rprims are sampled over, once the settings and
-  // the cameras are synced: that of the settings' camera, or none when the
-  // settings disable motion blur, the camera is not synced or its shutter
-  // spans no interval. The lights that synced before it are placed over it,
-  // and the rprims and the instancers that sync after it are sampled over it.
+  // Chooses the shutter the rprims are sampled over, once the settings and the
+  // cameras are synced: that of the settings' camera, or the instant [0, 0]
+  // when the settings disable motion blur, the camera is not synced or its
+  // shutter spans no interval. The lights that synced before it are placed over
+  // it, and the rprims and the instancers that sync after it are sampled over
+  // it.
   void ChooseShutter(const pxr::SdfPath& settings);
 
   // Chooses the view the subdivided meshes are diced for, once the shutter

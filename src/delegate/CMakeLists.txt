@@ -3,7 +3,6 @@
 
 find_package(pxr CONFIG REQUIRED)
 find_package(OpenSubdiv 3.6 CONFIG REQUIRED)
-find_package(Imath 3.2 CONFIG REQUIRED)
 
 # OpenUSD's IES parser, pxrIES (Cycles' LM-63 parser and USD's photometric
 # layer), which OpenUSD builds only into hdEmbree and does not install: umbra
@@ -27,7 +26,9 @@ umbra_add_module(
   delegate
   EXCEPTIONS
   SOURCES
+  asset.cc
   camera_prim.cc
+  color_space.cc
   commit.cc
   commit_cameras.cc
   commit_description.cc
@@ -48,29 +49,37 @@ umbra_add_module(
   instancer.cc
   light.cc
   material.cc
+  material_prim.cc
   mesh.cc
   mesh_prim.cc
   motion.cc
   motion_samples.cc
+  own_materials.cc
+  primvar.cc
   render_pass.cc
+  render_plan.cc
   render_settings_prim.cc
   render_task.cc
   scene_index.cc
   session.cc
+  subdivided_mesh.cc
   subdivision.cc
+  subdivision_tessellation.cc
+  subdivision_topology.cc
   sync_counter.cc
   sync_lines.cc
   unsupported_prim.cc
   views.cc
   ${umbra_pxr_ies_sources}
   DEPENDS
+  camera
   core
   device
   ext::ocio
   ext::usd
+  math
   render
   LINK
-  Imath::Imath
   tf
   gf
   vt

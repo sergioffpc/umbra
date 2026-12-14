@@ -33,8 +33,8 @@
 // - Its products (FrameProduct): each one's render pass, render buffers and
 //   the render pass state that binds them, which the render task creates for
 //   the frame (src/delegate/render_task.h), and how the devices ended it.
-//   The frame is what the frame pipeline tells as each device commits it,
-//   and as each of its products starts, becomes the oldest and is finished
+//   The frame pipeline tells the frame as each device commits it, and as
+//   each of its products starts, becomes the oldest and is finished
 //   (ProductEvents).
 // - Its statistics.
 //

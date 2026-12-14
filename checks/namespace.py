@@ -12,7 +12,7 @@ Every named namespace opened at file scope is that namespace or one nested in
 it. Anonymous namespaces are allowed. Files outside a module directory (apps/,
 fuzz/, tests/main.cc, benchmarks/main.cc) are not checked.
 
-Usage: python3 -m checks.namespace [--staged] [PATH...]
+Usage: python3 -m checks.namespace [--staged] [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence
@@ -20,7 +20,11 @@ import pathlib
 import re
 import sys
 
+from checks import report
 from checks import sources
+
+# The rule that names this validator's failures.
+RULE = "namespace"
 
 MODULE_TREES = (("include", "umbra"), ("src",), ("tests",), ("benchmarks",))
 # Comments, string and character literals, and preprocessor lines: blanked out
@@ -99,7 +103,7 @@ def applies_to(path: str) -> bool:
     return sources.is_cpp(path) and expected_namespace(path) is not None
 
 
-def validate(path: str, text: str) -> list[str]:
+def validate(path: str, text: str) -> list[report.Failure]:
     """Validates the namespaces of a C++ file against its directory.
 
     Args:
@@ -107,12 +111,17 @@ def validate(path: str, text: str) -> list[str]:
         text: The content of the file.
 
     Returns:
-        The human-readable errors; empty when the namespaces match.
+        The failures; empty when the namespaces match.
     """
     expected = expected_namespace(path)
     return [
-        f"{path}:{number}: namespace {name} does not match the directory; "
-        f"use {expected} (or a namespace nested in it)"
+        report.Failure(
+            RULE,
+            f"namespace {name} does not match the directory; use {expected} "
+            "(or a namespace nested in it)",
+            path,
+            number,
+        )
         for number, name in file_scope_namespaces(text)
         if name != expected and not name.startswith(f"{expected}::")
     ]

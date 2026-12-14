@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The translation of a Hydra material network into umbra's neutral
-// material network, umbra's two materials, and the reads of assets and
-// color spaces that materials and lights share. What a material, a BSDF
-// and a network are is explained in src/delegate/material.h; color spaces
-// in include/umbra/ext/ocio/ocio.h.
+// How a Hydra material network translates into umbra's neutral material
+// network. What a material, a BSDF and a network are is explained in
+// src/delegate/material.h; color spaces in include/umbra/ext/ocio/ocio.h.
 //
 // How a network translates:
 //   1. Walk the network from the node its surface terminal connects to,
@@ -45,26 +43,14 @@
 #include <pxr/base/vt/array.h>
 #include <pxr/base/vt/types.h>
 #include <pxr/base/vt/value.h>
-#include <pxr/imaging/hd/dataSource.h>
-#include <pxr/imaging/hd/dataSourceMaterialNetworkInterface.h>
-#include <pxr/imaging/hd/dataSourceTypeDefs.h>
-#include <pxr/imaging/hd/material.h>
 #include <pxr/imaging/hd/materialNetworkInterface.h>
-#include <pxr/imaging/hd/materialNetworkSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
-#include <pxr/imaging/hd/primvarSchema.h>
-#include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/renderDelegate.h>
-#include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/tokens.h>
-#include <pxr/imaging/hd/types.h>
-#include <pxr/imaging/hio/image.h>
-#include <pxr/usd/ar/packageUtils.h>
 #include <pxr/usd/sdf/assetPath.h>
 #include <pxr/usd/sdf/path.h>
 #include <pxr/usd/sdf/schema.h>
 #include <pxr/usd/sdf/types.h>
-#include <pxr/usd/usdShade/udimUtils.h>
 
 #include <algorithm>
 #include <array>
@@ -80,28 +66,19 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
-#include <variant>
 #include <vector>
 
+#include "asset.h"
+#include "color_space.h"
 #include "gf.h"
 #include "host_copy.h"
-#include "scene_index.h"
-#include "sync_counter.h"
 #include "umbra/core/error.h"
-#include "umbra/core/log.h"
 #include "umbra/core/safety.h"
-#include "umbra/ext/ocio/ocio.h"
-#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
 
 using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
-
-// The reflectance of umbra's diffuse materials: 18% gray, the albedo ρ of
-// their Lambertian BRDF ρ / π, the same in each ACEScg channel.
-constexpr float kGray = 0.18F;
 
 // The MaterialX nodedef of a UsdPreviewSurface node, as MaterialX's
 // libraries/bxdf/usd_preview_surface.mtlx names it; none for a shader
@@ -331,21 +308,6 @@ std::expected<std::optional<host::ParameterValue>, std::string> ConvertedColor(
     return std::unexpected(std::string(converted.error().message()));
   }
   return ColorValue(std::move(color));
-}
-
-// The first file of `file`: the first tile of a UDIM set (a path with
-// <UDIM> in it, which stands for 1001, 1002, ...), the file itself
-// otherwise; none when a UDIM set has no tile.
-std::optional<std::string> FirstFile(const std::string& file) {
-  if (!pxr::UsdShadeUdimUtils::IsUdimIdentifier(file)) {
-    return file;
-  }
-  const auto tiles =
-      pxr::UsdShadeUdimUtils::ResolveUdimTilePaths(file, pxr::SdfLayerHandle());
-  if (tiles.empty()) {
-    return std::nullopt;
-  }
-  return tiles.front().first;
 }
 
 // The node type info key of the .oso shader of an OSL node, as UsdShade
@@ -709,95 +671,11 @@ Translator::Texture(const pxr::TfToken& name, const host::MaterialNode& node,
   };
 }
 
-// A MaterialX node named `name` of the nodedef `shader`, with no
-// parameters or connections yet: for umbra's own materials.
-host::MaterialNode MaterialXNode(std::string name, std::string shader) {
-  return {
-      .name = std::move(name),
-      .kind = host::ShaderKind::kMaterialX,
-      .shader = std::move(shader),
-      .parameters = {},
-      .connections = {},
-  };
-}
-
 }  // namespace
 
 std::expected<TranslatedMaterial, Error> TranslateMaterial(
     const pxr::HdMaterialNetworkInterface& network) {
   return Translator(network).Translate();
-}
-
-namespace {
-
-// The translation of a material prim before it syncs, and after its host
-// copy is committed: no network.
-TranslatedMaterial NotSynced() {
-  return {
-      .network = std::unexpected("not synced"),
-      .unresolved = {},
-      .unsupported_terminals = {},
-  };
-}
-
-}  // namespace
-
-MaterialPrim::MaterialPrim(const pxr::SdfPath& prim_id,
-                           SyncCounter* UMBRA_NULLABLE counter)
-    : pxr::HdMaterial(prim_id), counter_(counter), translation_(NotSynced()) {}
-
-void MaterialPrim::FreeHostCopy() {
-  translation_ = NotSynced();
-  changed_ = Changed::kNo;
-}
-
-pxr::HdDirtyBits MaterialPrim::GetInitialDirtyBitsMask() const {
-  return pxr::HdMaterial::AllDirty;
-}
-
-void MaterialPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
-                        pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
-                        pxr::HdDirtyBits* dirty_bits) {
-  const SyncTimer timer(counter_, render::PrimType::kMaterial);
-  *dirty_bits = pxr::HdMaterial::Clean;
-  // A fallback prim translates nothing.
-  if (counter_ == nullptr) {
-    return;
-  }
-  const pxr::HdContainerDataSourceHandle prim =
-      PrimDataSource(*scene_delegate, GetId());
-  // The network of the first render context of MaterialRenderContexts the
-  // material authors.
-  const pxr::HdMaterialNetworkSchema schema =
-      pxr::HdMaterialSchema::GetFromParent(prim).GetMaterialNetwork(
-          MaterialRenderContexts());
-  if (schema.IsDefined()) {
-    const pxr::HdDataSourceMaterialNetworkInterface network(
-        GetId(), schema.GetContainer(), prim);
-    translation_ = TranslateMaterial(network);
-  } else {
-    translation_ = TranslatedMaterial{
-        .network = std::unexpected("no MaterialX or universal surface"),
-        .unresolved = {},
-        .unsupported_terminals = {},
-    };
-  }
-  changed_ = Changed::kYes;
-  counter_->Add(1);
-  if (const host::MaterialNetwork* synced = network(); synced != nullptr) {
-    const std::size_t nodes = synced->nodes.size();
-    UMBRA_LOG_TRACE(kUsd, "synced {} ({} node{})", GetId().GetString(), nodes,
-                    nodes == 1 ? "" : "s");
-  } else {
-    UMBRA_LOG_TRACE(kUsd, "synced {}", GetId().GetString());
-  }
-}
-
-const host::MaterialNetwork* UMBRA_NULLABLE MaterialPrim::network() const {
-  if (!translation_.has_value() || !translation_->network.has_value()) {
-    return nullptr;
-  }
-  return &*translation_->network;
 }
 
 const pxr::TfTokenVector& MaterialRenderContexts() {
@@ -814,126 +692,6 @@ const pxr::TfTokenVector& ShaderSourceTypes() {
       pxr::TfToken("OSL"),
   };
   return kTypes;
-}
-
-host::MaterialNetwork FallbackMaterial() {
-  // Oren-Nayar at its default roughness, 0, is Lambert's BRDF.
-  host::MaterialNode bsdf =
-      MaterialXNode("diffuse", "ND_oren_nayar_diffuse_bsdf");
-  bsdf.parameters.push_back({
-      .name = "color",
-      .value = host::Color{.rgb = {kGray, kGray, kGray}},
-  });
-  host::MaterialNode surface = MaterialXNode("surface", "ND_surface");
-  surface.connections.push_back({.input = "bsdf", .node = 0, .output = "out"});
-  return {
-      .path = std::string(kFallbackMaterial),
-      .nodes = {std::move(bsdf), std::move(surface)},
-      .surface = {.node = 1, .name = "out"},
-  };
-}
-
-host::MaterialNetwork DisplayColorMaterial() {
-  host::MaterialNode reader =
-      MaterialXNode("displayColor", "ND_UsdPrimvarReader_vector3");
-  reader.parameters.push_back(
-      {.name = "varname", .value = std::string(kDisplayColor)});
-  reader.parameters.push_back({
-      .name = "fallback",
-      .value = std::array<float, 3>{kGray, kGray, kGray},
-  });
-  // The reader gives a vector3, which MaterialX does not connect to a color.
-  host::MaterialNode color =
-      MaterialXNode("color", "ND_convert_vector3_color3");
-  color.connections.push_back({.input = "in", .node = 0, .output = "out"});
-  host::MaterialNode surface =
-      MaterialXNode("surface", "ND_UsdPreviewSurface_surfaceshader");
-  surface.connections.push_back(
-      {.input = "diffuseColor", .node = 1, .output = "out"});
-  return {
-      .path = std::string(kDisplayColorMaterial),
-      .nodes = {std::move(reader), std::move(color), std::move(surface)},
-      .surface = {.node = 2, .name = "out"},
-  };
-}
-
-std::expected<std::optional<std::string>, Error> ResolveAsset(
-    const pxr::SdfAssetPath& asset, const pxr::SdfPath& owner) {
-  // Hydra hands assets over already resolved by Ar.
-  const std::string& resolved = asset.GetResolvedPath();
-  if (resolved.empty()) {
-    return std::nullopt;
-  }
-  if (pxr::ArIsPackageRelativePath(resolved)) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("{}: {} is inside the package {}, and umbra reads only "
-                    "files on disk",
-                    owner.GetString(), asset.GetAssetPath(),
-                    pxr::ArSplitPackageRelativePathOuter(resolved).first)));
-  }
-  return resolved;
-}
-
-bool IsSrgb(const std::string& file) {
-  const std::optional<std::string> first = FirstFile(file);
-  if (!first.has_value()) {
-    return false;
-  }
-  // Hio applies USD's convention when the file's metadata does not say.
-  const pxr::HioImageSharedPtr image = pxr::HioImage::OpenForReading(*first);
-  return image != nullptr && image->IsColorSpaceSRGB();
-}
-
-std::expected<std::string, std::string> TextureColorSpace(
-    const pxr::TfToken& authored, const std::string& file,
-    std::string_view fallback) {
-  std::string name =
-      authored.IsEmpty() ? std::string(fallback) : authored.GetString();
-  if (name == "auto") {
-    name = IsSrgb(file) ? "sRGB" : "raw";
-  }
-  // UsdUVTexture's sourceColorSpace names sRGB as no config does.
-  if (name == "sRGB") {
-    name = "srgb_texture";
-  }
-  return ext::ocio::ColorSpaceName(name).transform_error(
-      [](const Error& error) { return std::string(error.message()); });
-}
-
-std::expected<void, Error> ConvertColorToAcescg(const pxr::TfToken& color_space,
-                                                std::span<float> rgb) {
-  return ext::ocio::ConvertToAcescg(
-      color_space.IsEmpty() ? kDefaultColorSpace : color_space.GetString(),
-      rgb);
-}
-
-void ConvertDisplayColor(pxr::HdSceneDelegate& delegate,
-                         const pxr::SdfPath& prim_id,
-                         std::vector<host::Primvar>& primvars) {
-  // Only a float displayColor of three components is a color to convert.
-  const auto display =
-      std::ranges::find_if(primvars, [](const host::Primvar& primvar) {
-        return primvar.name == kDisplayColor && primvar.components == 3 &&
-               std::holds_alternative<std::vector<float>>(primvar.values);
-      });
-  if (display == primvars.end()) {
-    return;
-  }
-  static const pxr::TfToken kName{std::string(kDisplayColor)};
-  const pxr::HdTokenDataSourceHandle authored =
-      pxr::HdPrimvarsSchema::GetFromParent(PrimDataSource(delegate, prim_id))
-          .GetPrimvar(kName)
-          .GetColorSpace();
-  const pxr::TfToken color_space =
-      authored != nullptr ? authored->GetTypedValue(0.0F) : pxr::TfToken();
-  auto converted = ConvertColorToAcescg(
-      color_space, std::get<std::vector<float>>(display->values));
-  if (!converted.has_value()) {
-    UMBRA_LOG_WARNING(kUsd, "{}: displayColor dropped: {}", prim_id.GetString(),
-                      converted.error().message());
-    primvars.erase(display);
-  }
 }
 
 }  // namespace umbra::delegate::internal

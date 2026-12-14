@@ -10,7 +10,7 @@
 // and HDR10 with its static metadata are.
 //
 // AV1. A movie is pictures shown one after another at a frame rate.
-// Neighbouring pictures, and neighbouring blocks of one picture, are much
+// Neighboring pictures, and neighboring blocks of one picture, are much
 // alike, and a codec stores what they share once. AV1 splits each
 // picture into blocks, predicts each block from blocks already decoded, in
 // the same picture (intra prediction) or in pictures before or after it
@@ -112,8 +112,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
 #include <array>
 #include <cstdint>
 #include <expected>
@@ -171,15 +169,25 @@ struct ColorDescription {
   ColorRange range = ColorRange::kLimited;
 };
 
+// A CIE 1931 xy chromaticity: the hue and saturation of a color, without
+// its luminance, each coordinate in [0, 1]. Not a point of space: a
+// plain pair, as the mastering display's metadata carries it.
+struct Chromaticity {
+  // The share of the tristimulus X in X + Y + Z.
+  double x = 0.0;
+  // The share of the tristimulus Y in X + Y + Z.
+  double y = 0.0;
+};
+
 // The mastering display of SMPTE ST 2086: the display the pictures were
 // made for. The MP4 stores the chromaticities in steps of 0.00002 and the
 // luminances in steps of 0.0001 cd/m², to which they are rounded.
 struct MasteringDisplay {
   // The CIE 1931 xy chromaticities of its red, green and blue primaries, in
   // that order, each coordinate in [0, 1].
-  std::array<Imath::V2d, 3> primaries{};
+  std::array<Chromaticity, 3> primaries{};
   // The xy chromaticity of its white, in [0, 1].
-  Imath::V2d white_point{0.0, 0.0};
+  Chromaticity white_point;
   // Its least luminance, in cd/m², at least 0 and below max_luminance.
   double min_luminance = 0.0;
   // Its greatest luminance, in cd/m², at most 10000 (PQ's peak).
@@ -269,9 +277,9 @@ struct MovieWritten {
 class UMBRA_OWNER Movie {
  public:
   // Opens the movie `spec` describes, and writes its header. Fails with
-  // kInvalidArgument on a size, a ratio or an encoding outside their
-  // ranges, and with kUnavailable when FFmpeg has no libaom AV1 encoder or
-  // MP4 muxer, or cannot open or write the file, with FFmpeg's reason.
+  // kInvalidArgument on a size, a ratio, an encoding or static metadata outside
+  // their ranges, and with kUnavailable when FFmpeg has no libaom AV1 encoder
+  // or MP4 muxer, or cannot open or write the file, with FFmpeg's reason.
   [[nodiscard]] static std::expected<Movie, core::Error> Open(
       const MovieSpec& spec);
 

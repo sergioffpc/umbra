@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Lights and cameras as a GPU holds them. A light with a shape (sphere,
-// rect, disk, cylinder) has a GAS of its own, of one custom primitive that
-// bounds the shape in the light's space, which the IAS holds once per
-// instance of the light, as it holds a prototype's. OptiX enters the box
-// and runs the intersection program, which meets the exact shape
-// (see include/umbra/device/light_shapes.h for the shapes and their
-// intersection, and pipeline.h for custom primitives). A light's emission
-// is its luminance L = intensity · 2ᴱ, in nits, E its exposure in stops, times
-// its color (see src/delegate/light.h for the units of light). A GPU holds it;
-// the placeholder integrator does not shade with it, and shows only its
-// color where a ray meets its shape.
+// Lights and cameras as a GPU holds them. A light with a shape (sphere, rect,
+// disk, cylinder) has a GAS of its own, of one custom primitive that bounds the
+// shape in the light's space, which the IAS holds once per instance of the
+// light, as it holds a prototype's. OptiX enters the box and runs the
+// intersection program, which meets the exact shape (see
+// include/umbra/light/light_shapes.h for the shapes and their intersection,
+// and pipeline.h for custom primitives). A light's emission is its luminance
+// L = intensity · 2ᴱ, in nits, E its exposure in stops, times its color (see
+// src/delegate/light.h for the units of light). A GPU holds it; the placeholder
+// integrator does not shade with it, and shows only its color where a ray meets
+// its shape.
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
 #include <driver_types.h>
 
 #include <array>
@@ -30,9 +28,12 @@
 #include "instances.h"
 #include "support.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/light_shapes.h"
+#include "umbra/device/color.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
+#include "umbra/light/light_shapes.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -44,7 +45,7 @@ inline constexpr std::uint32_t kNoTexture = ~std::uint32_t{0};
 
 // A light's parameters, in a GPU's memory: device::Light without its
 // variant and spans, in plain fields a program can read. See device::Light
-// (include/umbra/device/render_data.h) for each field's meaning and units.
+// (include/umbra/device/light.h) for each field's meaning and units.
 struct LightRecord {
   // The index of its shape in device::Light::Shape.
   std::uint32_t shape = 0;
@@ -94,9 +95,9 @@ struct GpuLight {
   ext::cuda::DeviceBuffer tilt_factors;
   // Its shape, when rays meet it, which its GAS bounds; none for a distant
   // light, a dome or a portal.
-  std::optional<device::LightShape> shape;
+  std::optional<light::LightShape> shape;
   // Its color, linear RGB in ACEScg, which a ray that meets its shape sees.
-  Imath::V3f color{0.0F};
+  device::Color color;
   // The GAS of its shape's box; none when it has no shape.
   AccelStructure gas;
   // The records of its instances in the IAS, pointing to `gas`.
@@ -120,8 +121,8 @@ struct GpuLight {
                                          cudaStream_t stream);
 
 // A camera's parameters, in a GPU's memory, in float, every length in
-// meters. See device::Camera (include/umbra/device/render_data.h) for each,
-// and include/umbra/device/camera_rays.h for the camera model they make.
+// meters. See device::Camera (include/umbra/device/camera.h) for each,
+// and include/umbra/camera/camera_rays.h for the camera model they make.
 struct CameraRecord {
   // Perspective or orthographic.
   device::Projection projection = device::Projection::kPerspective;
@@ -139,20 +140,20 @@ struct CameraRecord {
   float focus_distance = 0.0F;
 };
 
-// A camera in a GPU's memory: its parameters and its camera-to-world keys,
+// A camera in a GPU's memory: its parameters and its transform's keys,
 // and the host's copy of them, which the camera model of each render
 // product is made from.
 struct GpuCamera {
   // Its CameraRecord.
   ext::cuda::DeviceBuffer record;
-  // Its camera-to-world keys, as one instance.
+  // Its transform's keys, as one instance.
   HeldPlacements placements;
   // The camera, without its path, its camera_to_world empty: those are
   // views into the change set, which ends with the commit.
   device::Camera parameters;
-  // Its camera-to-world transforms, one per motion sample, owned: what
-  // parameters' camera_to_world viewed.
-  std::vector<Imath::M44d> camera_to_world;
+  // Its transforms, one per motion sample, owned: what parameters'
+  // camera_to_world viewed.
+  std::vector<math::Transformd<math::Camera, math::World>> camera_to_world;
 };
 
 // The camera `held` holds, as the host made it, its camera_to_world a view

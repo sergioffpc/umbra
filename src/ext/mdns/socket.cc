@@ -9,10 +9,10 @@
 //   1. List the interfaces with getifaddrs(3) and keep, per interface name,
 //      the first IPv4 address of one that is up, has multicast and is not
 //      loopback, or of the one interface asked for.
-//   2. For each, create a UDP socket, and set SO_REUSEADDR, SO_REUSEPORT
-//      and IP_MULTICAST_ALL, checking each: the library sets the first two
-//      too, but without checking, and a socket that cannot share the port
-//      must fail here, not bind alone.
+//   2. For each, create a UDP socket, set SO_REUSEADDR and SO_REUSEPORT
+//      and clear IP_MULTICAST_ALL, checking each: the library sets the
+//      first two too, but without checking, and a socket that cannot
+//      share the port must fail here, not bind alone.
 //   3. Let the library join the group on the interface's address, send by
 //      it (IP_MULTICAST_IF), bind port 5353 of every address and make the
 //      socket non-blocking.
@@ -121,8 +121,10 @@ std::expected<std::vector<Interface>, Error> FindInterfaces(
       continue;
     }
     // An AF_INET address is a sockaddr_in behind the generic sockaddr.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
-    const auto* address = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): see above.
+    const auto* const address =
+        reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
     interfaces.push_back({.name = entry->ifa_name, .address = *address});
   }
   if (interfaces.empty()) {
@@ -218,8 +220,10 @@ std::expected<bool, Error> IsOwnAddress(Ipv4Address address) {
       continue;
     }
     // An AF_INET address is a sockaddr_in behind the generic sockaddr.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
-    const auto* own = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): see above.
+    const auto* const own =
+        reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
     if (AddressOf(*own) == address) {
       return true;
     }
@@ -281,7 +285,7 @@ std::expected<std::optional<Datagram>, Error> Socket::Receive() const {
   // The address is written as the generic sockaddr the call takes, which
   // an AF_INET socket fills as a sockaddr_in.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
-  auto* generic_source = reinterpret_cast<sockaddr*>(&source);
+  auto* const generic_source = reinterpret_cast<sockaddr*>(&source);
   const auto received = recvfrom(descriptor_, bytes.data(), bytes.size(), 0,
                                  generic_source, &source_size);
   if (received < 0) {

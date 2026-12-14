@@ -24,11 +24,13 @@ title; with --sign-off it must carry the sign-off of the author git would
 record (``git var GIT_AUTHOR_IDENT``). With --since BASE, the commits of
 BASE..HEAD are validated instead, sign-off included, as CI validates those of
 a pull request: merge commits are skipped, and nothing is validated when BASE
-does not exist (a shallow clone, for example).
+does not exist (a shallow clone, for example). With --json FILE the failures
+are also written as JSON records (see ``checks.report``).
 
 Usage: python3 -m checks.commit_message [--allow-autosquash] [--sign-off] FILE
        (FILE is ``-`` to read the message from stdin)
        python3 -m checks.commit_message [--allow-autosquash] --since BASE
+       (either one takes --json FILE)
 """
 
 import argparse
@@ -41,6 +43,8 @@ import sys
 from checks import git
 from checks import report
 
+# The rule that names this validator's failures.
+RULE = "commit_message"
 TYPES = (
     "feat",
     "fix",
@@ -365,14 +369,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="require the sign-off of the author of the next commit (FILE)",
     )
+    report.add_json_argument(parser)
     args = parser.parse_args(argv)
+    with report.json_records(args.json):
+        return run(args)
+
+
+def run(args: argparse.Namespace) -> int:
+    """Validates the message or the commits that the command line names.
+
+    Args:
+        args: The parsed command line.
+
+    Returns:
+        The process exit status: 0 when every message is valid, 1 otherwise.
+    """
     if args.since is not None:
         errors = validate_history(
             args.since,
             allowed_scopes(),
             allow_autosquash=args.allow_autosquash,
         )
-        return report.fail("invalid commit messages", errors)
+        return report.fail(
+            "invalid commit messages", report.messages(RULE, errors)
+        )
     if args.file == "-":
         raw = sys.stdin.read()
     else:
@@ -384,7 +404,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         allow_autosquash=args.allow_autosquash,
         author=author_email() if args.sign_off else None,
     )
-    return report.fail("invalid commit message", errors)
+    return report.fail("invalid commit message", report.messages(RULE, errors))
 
 
 if __name__ == "__main__":

@@ -2,11 +2,10 @@
 // Copyright The Umbra Authors
 //
 // How each end of a distributed render knows the other is still there
-// (ADR 0024). This file owns
-// the theory of heartbeats and silence; what the coordinator does with a
-// render node it holds failed is in src/coordinator/members.h, and what a
-// render node does when it loses its coordinator in
-// include/umbra/remote/render_node.h.
+// (ADR 0024). This file owns the theory of heartbeats and silence; what the
+// coordinator does with a render node it holds failed is in
+// src/coordinator/members.h, and what a render node does when it loses its
+// coordinator in include/umbra/remote/render_node.h.
 //
 // A machine can vanish with its connections open: its power cut, its cable
 // pulled, its process stopped by a debugger. TCP says nothing of it until it
@@ -116,11 +115,11 @@ class ProgressWatch {
   explicit ProgressWatch(const Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : still_(clock) {}
 
-  // Looks at the send: whether something is to go out, `backlog`, and how
-  // many bytes the connection has `written` so far. The
-  // time without progress runs from the first look that finds something
-  // pending, and again from each that finds more written; so a watcher that
-  // looks late mistakes no time of its own for the send's.
+  // Looks at the send: whether something is to go out, `backlog`, and how many
+  // bytes the connection has `written` so far. The time without progress runs
+  // from the first look that finds something pending, and again from each that
+  // finds more written; so a watcher that looks late mistakes no time of its
+  // own for the send's.
   void Look(Backlog backlog, std::uint64_t written) {
     if (backlog == Backlog::kEmpty || backlog_ == Backlog::kEmpty ||
         written != written_) {

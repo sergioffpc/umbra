@@ -17,7 +17,9 @@ versions manifest and licenses), ``release`` (the version, changelog and tags
 of a release branch), ``changes`` (which jobs a pull request needs), ``image``
 (the pinned image), ``gpu_module`` (the GPU module of a build tree),
 ``no_gcc_runtime`` and ``no_libcuda`` (the libraries that ELF files need, read
-by ``elf``) and ``modules`` (an acyclic target graph). Those of the deps and
+by ``elf``) and ``modules`` (an acyclic target graph); ``lint_summary`` and
+``test_summary`` write a failed lint's records and a failed run's JUnit
+report to the job's summary. Those of the deps and
 submodules workflows: ``no_sve`` (the SVE instructions of arm64 ELF files),
 ``layer_image`` (the reference of a layer image), ``published`` (whether an
 image is published), ``checkout_submodules``, ``buildkit_cache`` (BuildKit

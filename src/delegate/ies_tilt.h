@@ -11,20 +11,19 @@
 // at its own inclination. It holds no OpenUSD type. This file owns TILT
 // data and the tilt factor.
 //
-// A profile's candelas (see src/delegate/ies_profile.h) are measured with
-// the luminaire aimed straight down. Some lamps, metal halide ones among
-// them, emit a flux that depends on the position they burn in; the TILT
-// data gives, for such a lamp, the factor F(α)
-// (dimensionless, 1 for no change) by which the luminaire's whole
-// distribution scales when it is mounted at the inclination α, in degrees:
-// the angle between its nadir and the direction of gravity, 0 when it
-// hangs aimed down, 90 when it aims level, 180 when it aims up. The
+// A profile's candelas (see src/delegate/ies_profile.h) are measured with the
+// luminaire aimed straight down. Some lamps, metal halide ones among them, emit
+// a flux that depends on the position they burn in; the TILT data gives, for
+// such a lamp, the factor F(α) (dimensionless, 1 for no change) by which the
+// luminaire's whole distribution scales when it is mounted at the inclination
+// α, in degrees: the angle between its nadir and the direction of gravity, 0
+// when it hangs aimed down, 90 when it aims level, 180 when it aims up. The
 // intensity of an instance mounted at α is I(θ, φ) · F(α), at every angle
-// (θ, φ) of the profile alike: F changes the luminaire's output, not its
-// shape. The geometry says how the lamp sits in the luminaire (1 for a lamp
-// vertical when the luminaire aims down, 2 and 3 for horizontal lamps that
-// tilt in different planes with it); F is already measured for it, so the
-// tilt factor does not depend on it.
+// (θ, φ) of the profile alike: F changes the luminaire's output, not its shape.
+// The geometry says how the lamp sits in the luminaire (1 for a lamp vertical
+// when the luminaire aims down, 2 and 3 for horizontal lamps that tilt in
+// different planes with it); F is already measured for it, so the tilt factor
+// does not depend on it.
 //
 // umbra takes the light's nadir as its -Z axis, and gravity as the
 // opposite of the stage's up axis. Between two tilt angles F is linear in
@@ -41,8 +40,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-
 #include <cstdint>
 #include <expected>
 #include <string>
@@ -51,6 +48,8 @@
 #include <vector>
 
 #include "umbra/core/safety.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -107,10 +106,11 @@ enum class UpAxis : std::uint8_t { kY, kZ };
 
 // The inclination, in degrees within 0 and 180, of a light placed by
 // `light_to_world`: the angle between the nadir of its profile, its -Z axis,
-// in world space, and the stage's down direction, the opposite of `up_axis`. 0
-// when its -Z axis has no length.
-[[nodiscard]] double IesInclination(const Imath::M44d& light_to_world,
-                                    UpAxis up_axis);
+// carried into the world, and the stage's down direction, the opposite of
+// `up_axis`. 0 when its -Z axis has no length.
+[[nodiscard]] double IesInclination(
+    const math::Transformd<math::Light, math::World>& light_to_world,
+    UpAxis up_axis);
 
 // The factor that `tilt` gives at `inclination`, in degrees: linear between
 // the two tilt angles around it, and the factor of the first or the last

@@ -65,7 +65,7 @@ Error CannotUse(const std::filesystem::path& directory,
 // A time code as --frames takes it: the shortest decimal that reads back
 // to it, without an exponent; 0 for -0.
 std::string TimeCodeText(double time_code) {
-  // The longest fixed decimal of a double, 2^1024 and a sign, and more.
+  // The longest fixed decimal of a double, 2¹⁰²⁴ and a sign, and more.
   std::array<char, 400> text{};
   const auto [end, error] = std::to_chars(text.begin(), text.end(),
                                           time_code == 0.0 ? 0.0 : time_code,

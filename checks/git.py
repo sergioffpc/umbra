@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 import os
 import pathlib
 import subprocess
+import sys
 
 # The checkout this package was loaded from: where its own files live.
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -122,4 +123,49 @@ def call(
         check=False,
         env={**os.environ, **env} if env else None,
         **output,
+    )
+
+
+def tee(
+    args: Sequence[str],
+    *,
+    stdin: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Runs a command from the repository root, keeping a copy of its output.
+
+    The command's standard output is passed through to this process's, line
+    by line as the command writes it, and kept, so that its findings can be
+    read; its standard error is passed through. A failure does not raise.
+
+    Args:
+        args: The program and its arguments.
+        stdin: Text written to the command's standard input, if any.
+        env: Variables added to the environment of the command, if any.
+
+    Returns:
+        The finished process; its ``returncode`` is the exit status and its
+        ``stdout`` the copy of the standard output.
+    """
+    sys.stdout.flush()
+    lines = []
+    with subprocess.Popen(
+        args,
+        cwd=REPO_ROOT,
+        stdin=None if stdin is None else subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        env={**os.environ, **env} if env else None,
+    ) as process:
+        assert process.stdout is not None
+        if process.stdin is not None:
+            process.stdin.write(stdin or "")
+            process.stdin.close()
+        for line in process.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            lines.append(line)
+    return subprocess.CompletedProcess(
+        args, process.returncode, "".join(lines), None
     )

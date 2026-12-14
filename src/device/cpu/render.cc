@@ -44,33 +44,37 @@
 
 #include "held.h"
 #include "trace.h"
+#include "umbra/camera/camera_rays.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/memory_policy.h"
-#include "umbra/device/camera_rays.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/image.h"
-#include "umbra/device/sampler.h"
+#include "umbra/film/accumulation.h"
+#include "umbra/integrator/placeholder.h"
+#include "umbra/math/direction.h"
+#include "umbra/sampling/sampler.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
 
 // The first hit of `ray` in what `held` traces: its distance in meters,
-// since a camera ray's direction is of unit length, its normal in world
-// space and the base color of what it meets; FirstHit's no-hit value on a
-// miss.
-device::FirstHit TraceFirstHit(const Held& held, const device::CameraRay& ray)
+// since a camera ray's direction is of unit length, its normal and the base
+// color of what it meets; FirstHit's no-hit value on a miss.
+integrator::FirstHit TraceFirstHit(const Held& held,
+                                   const camera::CameraRay& ray)
     [[clang::nonblocking]] {
-  const std::optional<Hit> hit = Intersect(held.top.get(), held.placements,
-                                           {
-                                               .origin = ray.origin,
-                                               .direction = ray.direction,
-                                               .time = ray.time,
-                                               .t_min = ray.t_min,
-                                               .t_max = ray.t_max,
-                                           });
+  const std::optional<Hit> hit =
+      Intersect(held.top.get(), held.placements,
+                {
+                    .origin = ray.origin,
+                    .direction = ray.direction.AsVector(),
+                    .time = ray.time,
+                    .t_min = ray.t_min,
+                    .t_max = ray.t_max,
+                });
   if (!hit.has_value()) {
     return {};
   }
@@ -87,19 +91,20 @@ device::FirstHit TraceFirstHit(const Held& held, const device::CameraRay& ray)
 void RenderRow(const RenderState& state, std::span<float> film,
                std::int32_t row) [[clang::nonblocking]] {
   const BatchInputs& inputs = state.inputs;
-  const device::PixelSampling sampling{
+  const integrator::PixelSampling sampling{
       .camera = &inputs.camera,
       .sampler_cache = state.film.sampler_cache.data(),
       .passes = inputs.passes,
   };
   const auto trace =
-      [&held = state.held](const device::CameraRay& ray)
+      [&held = state.held](const camera::CameraRay& ray)
           [[clang::nonblocking]] { return TraceFirstHit(held, ray); };
   for (std::int32_t column = inputs.window.x_min; column < inputs.window.x_end;
        ++column) {
-    device::AccumulatePixel(
-        device::PlaceholderPixel(sampling, column, row, trace), inputs.counts,
-        device::PixelIndex(inputs.window, column, row), inputs.layout, film);
+    film::AccumulatePixel(
+        integrator::PlaceholderPixel(sampling, column, row, trace),
+        inputs.counts, device::PixelIndex(inputs.window, column, row),
+        inputs.layout, film);
   }
 }
 
@@ -116,7 +121,7 @@ auto CopyOf(const RenderState& state) {
 // Logs, at debug level, the NUMA node of `what`, which `device` allocated
 // and touched at `address`.
 void LogNode(std::string_view device, std::string_view what,
-             const void* address) {
+             const void* const address) {
   if (!core::IsLogEnabled(core::LogComponent::kDevice,
                           core::LogLevel::kDebug)) {
     return;
@@ -135,8 +140,8 @@ void LogNode(std::string_view device, std::string_view what,
 void PrepareFilm(Film& film, const device::FilmLayout& layout,
                  std::string_view name) {
   if (film.sampler_cache.empty()) {
-    film.sampler_cache.resize(device::kSamplerCacheSize);
-    device::InitializeSamplerCache(film.sampler_cache);
+    film.sampler_cache.resize(sampling::kSamplerCacheSize);
+    sampling::InitializeSamplerCache(film.sampler_cache);
     LogNode(name, "sampler cache", film.sampler_cache.data());
   }
   if (film.planes.size() < layout.floats) {
@@ -153,7 +158,7 @@ std::unique_ptr<RenderState> MakeRenderState(std::string_view name) {
   return state;
 }
 
-void StartProduct(RenderState& state, const device::CameraModel& camera,
+void StartProduct(RenderState& state, const camera::CameraModel& camera,
                   const device::FilmLayout& layout,
                   const device::PixelWindow& window, std::string_view name) {
   PrepareFilm(state.film, layout, name);

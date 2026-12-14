@@ -93,5 +93,5 @@ no mesh is refined again and nothing is committed.
   frame, and devices rebuild their acceleration structures.
 - A mesh close to the camera can hold millions of triangles. Each edge is
   cut into 1024 segments at most.
-- A mesh far from its closest instance's camera, such as a crowd's last
-  instances, is diced finer than it needs.
+- An instance farther from the camera than its mesh's closest one, such as
+  a crowd's last instances, is diced finer than it needs.

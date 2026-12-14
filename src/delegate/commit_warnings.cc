@@ -215,7 +215,8 @@ void MotionTallies::Report(Warnings& warnings) const {
 
 void ReportLightIssue(LightIssue issue, const Tally& tally, Warnings& warnings,
                       std::string_view prefix) {
-  const auto* words = std::ranges::find(kIssueWords, issue, &IssueWords::issue);
+  const auto* const words =
+      std::ranges::find(kIssueWords, issue, &IssueWords::issue);
   if (words == kIssueWords.end()) {
     return;
   }

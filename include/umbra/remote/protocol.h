@@ -55,8 +55,8 @@
 // received, kFirstFilmInterval before its first. A partial film is the merge of
 // the render node's devices' films of a product frame, each pixel's count of
 // samples and the running mean of each var over the passes of its ranges
-// (include/umbra/device/film.h): its header first, then its count plane and
-// its vars' planes, raw float32 as the film lays them out, in chunks of at
+// (include/umbra/device/film_layout.h): its header first, then its count plane
+// and its vars' planes, raw float32 as the film lays them out, in chunks of at
 // most kFilmChunkBytes, so that no message on the connection waits behind a
 // whole film. Each chunk ends on a pixel of the plane it ends in, so that no
 // chunk splits a pixel whose floats fold together, as a plane of ranked
@@ -71,8 +71,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -86,10 +84,13 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/math/projection.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/stage_identity.h"
 
@@ -195,11 +196,11 @@ struct DeviceCommit {
 // (include/umbra/render/product_file.h). The coordinator has no camera
 // model and holds no scene, so it writes these as a render node gives them.
 struct ProductView {
-  // From world space to the camera's, for row vectors.
-  Imath::M44d world_to_camera;
+  // What the file records as its worldToCamera.
+  math::Transformd<math::World, math::Camera> world_to_camera;
   // From world space to the image's NDC, for row vectors
-  // (device::CameraToNdc).
-  Imath::M44d world_to_ndc;
+  // (camera::CameraToNdc).
+  math::Projectiond<math::World> world_to_ndc;
   // The pixel aspect ratio of the file, the camera's aperture conformed
   // to the image.
   float file_pixel_aspect_ratio = 1.0F;

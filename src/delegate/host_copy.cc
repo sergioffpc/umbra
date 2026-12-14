@@ -76,6 +76,20 @@ std::uint64_t HeapBytesOf(const ParameterValue& value) {
   return std::visit([](const auto& held) { return HeapBytesOf(held); }, value);
 }
 
+// Adds the bytes `placements` hold to `bytes`: their transforms, and the
+// values of their primvars.
+template <typename Space>
+void AddPlacementBytes(std::span<const Placement<Space>> placements,
+                       render::HostCopyStatistics& bytes) {
+  for (const Placement<Space>& placement : placements) {
+    bytes.instances += BytesOf(placement.to_world);
+    for (const Primvar& primvar : placement.primvars) {
+      bytes.indices += BytesOf(primvar.indices);
+      bytes.primvars += ValueBytesOf(primvar);
+    }
+  }
+}
+
 }  // namespace
 
 std::size_t Primvar::Count() const {
@@ -103,23 +117,22 @@ void AddBytes(const Mesh& mesh, render::HostCopyStatistics& bytes) {
 
 void AddBytes(std::span<const Instance> instances,
               render::HostCopyStatistics& bytes) {
-  for (const Instance& instance : instances) {
-    bytes.instances += BytesOf(instance.object_to_world);
-    for (const Primvar& primvar : instance.primvars) {
-      bytes.indices += BytesOf(primvar.indices);
-      bytes.primvars += ValueBytesOf(primvar);
-    }
-  }
+  AddPlacementBytes(instances, bytes);
+}
+
+void AddBytes(std::span<const LightInstance> instances,
+              render::HostCopyStatistics& bytes) {
+  AddPlacementBytes(instances, bytes);
 }
 
 void AddBytes(const Light& light, render::HostCopyStatistics& bytes) {
   std::uint64_t held =
       sizeof(Light) + light.path.size() + BytesOf(light.tilt_factors);
-  if (const auto* rect = std::get_if<Light::Rect>(&light.shape);
+  if (const auto* const rect = std::get_if<Light::Rect>(&light.shape);
       rect != nullptr && rect->texture.has_value()) {
     held += BytesOf(*rect->texture);
   }
-  if (const auto* dome = std::get_if<Light::Dome>(&light.shape);
+  if (const auto* const dome = std::get_if<Light::Dome>(&light.shape);
       dome != nullptr) {
     held += BytesOf(dome->portals) +
             (dome->texture.has_value() ? BytesOf(*dome->texture) : 0U);

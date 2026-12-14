@@ -26,7 +26,6 @@
 
 #include "mesh_prim.h"
 
-#include <Imath/ImathVec.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/base/vt/types.h>
@@ -62,19 +61,24 @@
 #include <vector>
 
 #include "dicing.h"
+#include "gf.h"
 #include "host_copy.h"
 #include "instancer.h"
 #include "light.h"
-#include "material.h"
 #include "mesh.h"
 #include "motion.h"
 #include "motion_samples.h"
+#include "own_materials.h"
+#include "primvar.h"
+#include "subdivided_mesh.h"
 #include "subdivision.h"
 #include "sync_counter.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 #include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
@@ -83,7 +87,7 @@ namespace {
 // Gives `bits` kDirtyEmission when `locators` hold a mesh's light data
 // source, which MeshLightAPI authors.
 void EmissionBitsOf(const pxr::HdDataSourceLocatorSet& locators,
-                    pxr::HdDirtyBits* bits) {
+                    pxr::HdDirtyBits* const bits) {
   if (locators.Intersects(pxr::HdLightSchema::GetDefaultLocator())) {
     *bits |= kDirtyEmission;
   }
@@ -92,7 +96,7 @@ void EmissionBitsOf(const pxr::HdDataSourceLocatorSet& locators,
 // Gives `locators` a mesh's light data source when `bits` hold
 // kDirtyEmission.
 void EmissionLocatorsOf(pxr::HdDirtyBits bits,
-                        pxr::HdDataSourceLocatorSet* locators) {
+                        pxr::HdDataSourceLocatorSet* const locators) {
   if ((bits & kDirtyEmission) != 0U) {
     locators->append(pxr::HdLightSchema::GetDefaultLocator());
   }
@@ -158,13 +162,14 @@ TimedSamples<pxr::VtValue> SampleComputedPoints(
   return FromArray(found->second);
 }
 
-// `points`, which Hydra gives, converted to Imath's, still in the stage's
-// units.
-std::vector<Imath::V3f> ImathPointsOf(const pxr::VtVec3fArray& points) {
-  std::vector<Imath::V3f> converted;
+// `points`, which Hydra gives in the mesh's object space, as umbra's, in
+// float and still in the stage's units.
+std::vector<math::Pointf<math::Object>> PointsOf(
+    const pxr::VtVec3fArray& points) {
+  std::vector<math::Pointf<math::Object>> converted;
   converted.reserve(points.size());
   for (const pxr::GfVec3f& point : points) {
-    converted.emplace_back(point.x, point.y, point.z);
+    converted.push_back(PointOf<math::Object, float>(point));
   }
   return converted;
 }
@@ -174,7 +179,7 @@ std::vector<Imath::V3f> ImathPointsOf(const pxr::VtVec3fArray& points) {
 // it, since points cannot be blended one for one then (kTopologyChanges).
 // They are sampled from the output of `computed` when they are computed, and
 // blended linearly between Hydra's samples.
-Motion<std::vector<Imath::V3f>> SamplePoints(
+Motion<std::vector<math::Pointf<math::Object>>> SamplePoints(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
     const std::optional<pxr::HdExtComputationPrimvarDescriptor>& computed,
     const pxr::VtValue& frame, const host::Shutter& shutter) {
@@ -186,7 +191,7 @@ Motion<std::vector<Imath::V3f>> SamplePoints(
           ? SampleComputedPoints(delegate, *computed, shutter)
           : SamplePrimvar(delegate, prim_id, pxr::HdTokens->points, shutter);
   const std::size_t count = frame.UncheckedGet<pxr::VtVec3fArray>().size();
-  TimedSamples<std::vector<Imath::V3f>> samples{
+  TimedSamples<std::vector<math::Pointf<math::Object>>> samples{
       .times = sampled.times,
       .values = {},
   };
@@ -195,8 +200,7 @@ Motion<std::vector<Imath::V3f>> SamplePoints(
         value.UncheckedGet<pxr::VtVec3fArray>().size() != count) {
       return {.samples = {}, .outcome = MotionOutcome::kTopologyChanges};
     }
-    samples.values.push_back(
-        ImathPointsOf(value.UncheckedGet<pxr::VtVec3fArray>()));
+    samples.values.push_back(PointsOf(value.UncheckedGet<pxr::VtVec3fArray>()));
   }
   return MotionOf(samples, shutter, BlendPoints);
 }
@@ -475,7 +479,7 @@ SourceMesh MeshPrim::ReadSource(pxr::HdSceneDelegate& delegate) {
       .sidedness = IsDoubleSided(&delegate) ? host::Sidedness::kDoubleSided
                                             : host::Sidedness::kSingleSided,
   };
-  Motion<std::vector<Imath::V3f>> motion =
+  Motion<std::vector<math::Pointf<math::Object>>> motion =
       SamplePoints(delegate, GetId(), computed, source.points, *shutter_);
   source.point_motion = std::move(motion.samples);
   points_outcome_ = motion.outcome;
@@ -544,7 +548,7 @@ MeshPrim::PointsConversion MeshPrim::ConvertPointsAlone(
   const std::optional<pxr::HdExtComputationPrimvarDescriptor> computed =
       ComputedPointsOf(delegate, GetId());
   const pxr::VtValue frame = PointsAtFrame(delegate, GetId(), computed);
-  Motion<std::vector<Imath::V3f>> motion =
+  Motion<std::vector<math::Pointf<math::Object>>> motion =
       SamplePoints(delegate, GetId(), computed, frame, *shutter_);
   // A change in whether the points move, or in how, changes the instances'
   // blur too.
@@ -596,11 +600,11 @@ void MeshPrim::Place(pxr::HdSceneDelegate& delegate) {
   const host::Shutter shutter =
       points_outcome_ == MotionOutcome::kTopologyChanges ? host::Shutter{}
                                                          : *shutter_;
-  const Placement placement =
-      PlaceInstances(delegate, GetId(), GetInstancerId(), shutter);
+  const Placement<math::Object> placement = PlaceInstances<math::Object>(
+      delegate, GetId(), GetInstancerId(), shutter);
   placement_outcome_ = placement.outcome;
-  instances_ =
-      HostInstances(placement.instances, meters_per_unit_, KeepPrimvars::kYes);
+  instances_ = HostInstances<math::Object>(
+      placement.instances, meters_per_unit_, KeepPrimvars::kYes);
   instance_count_ = instances_.size();
 }
 

@@ -21,7 +21,7 @@ newest stable release upstream:
 It only reports: nothing is bumped. A download is bumped by hand, its
 version and every architecture's SHA-256 in its Dockerfile together with its
 row of third_party/versions.md, then the deps workflow is run on the branch
-(CONTRIBUTING.md, "Third-party dependencies"). CUDA and OptiX need the most
+(docs/maintaining.md, "Third-party dependencies"). CUDA and OptiX need the most
 care: a newer CUDA needs a newer minimum NVIDIA driver on every GPU host, an
 OptiX SDK has a minimum driver of its own, and CI has no GPU, so a green pull
 request proves only that the GPU module compiles. The report names OptiX's
@@ -446,7 +446,7 @@ def issue_body(results: Sequence[Result]) -> str:
         "Each is bumped by hand: its version and every architecture's"
         " SHA-256 in its Dockerfile, with its row of"
         " `third_party/versions.md`, then the deps workflow is run on the"
-        " branch (see Third-party dependencies in CONTRIBUTING.md).\n\n"
+        " branch (see Third-party dependencies in docs/maintaining.md).\n\n"
         "A newer CUDA or OptiX is a deliberate decision: it raises the minimum"
         " NVIDIA driver of every GPU host, and CI has no GPU, so a green pull"
         " request proves only that the GPU module compiles.\n"

@@ -77,7 +77,7 @@ int FfmpegLevel() {
 // FFmpeg's log callback, called from any thread, libaom's included: formats
 // the message as FFmpeg would print it, after the name of the context it
 // comes from ("[libaom-av1 @ 0x…]"), and logs it without its newline.
-void LogFromFfmpeg(void* context, int level, const char* format,
+void LogFromFfmpeg(void* const context, int level, const char* const format,
                    va_list arguments) {
   const LogLevel umbra_level =
       LevelOf(static_cast<int>(static_cast<unsigned>(level) & kLevelMask));

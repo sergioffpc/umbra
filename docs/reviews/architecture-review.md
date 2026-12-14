@@ -280,10 +280,10 @@ and the findings that touch it.
     owns". The leaf helpers are shared; the rules are not.
 - **Why it matters:** the coordinator's film and a render node's must agree
   plane for plane. A mismatch shows at run time as a film of the wrong size,
-  which ends the run (finding 7). The 0.4.0 milestone adds render vars that
-  each touch these rules: primvar vars (#550), Cryptomatte (#574), variance
-  (#616), motion vectors (#599). ADR 0052 adds `umbra:` options per var.
-  Each lands in two places and in a test's third copy.
+  which ends the run (finding 7). The 0.9.0 and 0.11.0 milestones add render
+  vars that each touch these rules: primvar vars (#550), Cryptomatte (#574),
+  variance (#616), motion vectors (#599). ADR 0052 adds `umbra:` options per
+  var. Each lands in two places and in a test's third copy.
 - **Proposed change:** move the conversion into `render` as one function
   from a plain settings prim to `RenderProduct`s, and give it two adapters:
   the delegate's Hydra prim and `ext::usd`'s reader. The seam is real, since
@@ -337,10 +337,10 @@ and the findings that touch it.
   parts and the display all assume that any float of a film is a mean that
   folds alone. Ranked entries fold per pixel across several floats, so a
   chunk boundary must not split a pixel's entries, and per-pixel counts
-  change the weight of every fold. Cryptomatte (#574) and variance (#616)
-  are in 0.4.0. The coordinator's memory also grows: two films of every
-  channel per product, where 16 wavelength bands or 6 Cryptomatte pairs
-  multiply a var.
+  change the weight of every fold. Cryptomatte (#574) is in 0.11.0 and
+  variance (#616) in 0.9.0. The coordinator's memory also grows: two films
+  of every channel per product, where 16 wavelength bands or 6 Cryptomatte
+  pairs multiply a var.
 - **Proposed change:** before #574, give each var of a film a fold kind
   (mean, ranked entries) in `render`'s layout, and have chunks end on a
   pixel of a var. Decide then whether the weight is per film or per pixel,

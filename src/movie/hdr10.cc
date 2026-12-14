@@ -13,9 +13,6 @@
 
 #include "umbra/movie/hdr10.h"
 
-#include <Imath/ImathFun.h>
-#include <Imath/ImathVec.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -25,6 +22,7 @@
 #include <vector>
 
 #include "umbra/ext/ffmpeg/movie.h"
+#include "umbra/math/scalar.h"
 
 namespace umbra::movie {
 namespace {
@@ -41,8 +39,8 @@ constexpr double kPqPeak = 10000.0;
 // BT.2020's non-constant-luminance weights of R′ and B′; G′'s is the rest.
 constexpr float kKr = 0.2627F;
 constexpr float kKb = 0.0593F;
-// The weights of R′, G′ and B′ in Y′.
-const Imath::V3f kLumaWeights(kKr, 1.0F - kKr - kKb, kKb);
+// The weight of G′ in Y′.
+constexpr float kKg = 1.0F - kKr - kKb;
 
 // The 10-bit limited range of BT.2100's table 9: Y′ spans 876 codes from 64,
 // Cb and Cr 896 codes around 512.
@@ -53,12 +51,27 @@ constexpr float kChromaOffset = 512.0F;
 
 // `value` clamped to [0, 1], 0 when it is not a number.
 float Unit(float value) {
-  return std::isnan(value) ? 0.0F : Imath::clamp(value, 0.0F, 1.0F);
+  return std::isnan(value) ? 0.0F : math::Clamp(value, 0.0F, 1.0F);
 }
 
 // `signal` with each component through Unit.
-Imath::V3f UnitSignal(const Imath::V3f& signal) {
-  return {Unit(signal.x), Unit(signal.y), Unit(signal.z)};
+std::array<float, 3> UnitSignal(const std::array<float, 3>& signal) {
+  return {Unit(signal.at(0)), Unit(signal.at(1)), Unit(signal.at(2))};
+}
+
+// The color differences of a pixel, or their mean over a block: not a
+// point of space, so not one of umbra's math types.
+struct ColorDifferences {
+  // Cb, from the blue difference B′ − Y′.
+  float cb = 0.0F;
+  // Cr, from the red difference R′ − Y′.
+  float cr = 0.0F;
+};
+
+// The sum of two pixels' color differences.
+ColorDifferences operator+(const ColorDifferences& left,
+                           const ColorDifferences& right) {
+  return {.cb = left.cb + right.cb, .cr = left.cr + right.cr};
 }
 
 // The nearest code to `code`, already within the range of 10 bits.
@@ -68,32 +81,36 @@ std::uint16_t Code(float code) {
 
 // The color differences Cb and Cr of a pixel of R′G′B′ `rgb` and luma
 // `luma`.
-Imath::V2f ColorDifferences(const Imath::V3f& rgb, float luma) {
-  return {(rgb.z - luma) / (2.0F * (1.0F - kKb)),
-          (rgb.x - luma) / (2.0F * (1.0F - kKr))};
+ColorDifferences DifferencesOf(const std::array<float, 3>& rgb, float luma) {
+  return {
+      .cb = (rgb.at(2) - luma) / (2.0F * (1.0F - kKb)),
+      .cr = (rgb.at(0) - luma) / (2.0F * (1.0F - kKr)),
+  };
 }
 
 // Codes pixel `index` of `signal` into its Y′ sample in `luma`, and gives
 // its color differences.
-Imath::V2f CodePixel(std::span<const Imath::V3f> signal, std::size_t index,
-                     std::vector<std::uint16_t>& luma) {
-  const Imath::V3f rgb = UnitSignal(signal.subspan(index, 1).front());
-  const float value = rgb.dot(kLumaWeights);
+ColorDifferences CodePixel(std::span<const std::array<float, 3>> signal,
+                           std::size_t index,
+                           std::vector<std::uint16_t>& luma) {
+  const std::array<float, 3> rgb = UnitSignal(signal.subspan(index, 1).front());
+  // Y′ = Kr R′ + Kg G′ + Kb B′.
+  const float value = (rgb.at(0) * kKr) + (rgb.at(1) * kKg) + (rgb.at(2) * kKb);
   luma.at(index) = Code((kLumaScale * value) + kLumaOffset);
-  return ColorDifferences(rgb, value);
+  return DifferencesOf(rgb, value);
 }
 
 }  // namespace
 
 float PqDecode(float signal) {
   const double power =
-      std::pow(Imath::clamp(static_cast<double>(signal), 0.0, 1.0), 1.0 / kM2);
+      std::pow(math::Clamp(static_cast<double>(signal), 0.0, 1.0), 1.0 / kM2);
   const double numerator = std::max(power - kC1, 0.0);
   return static_cast<float>(
       kPqPeak * std::pow(numerator / (kC2 - (kC3 * power)), 1.0 / kM1));
 }
 
-void ToYCbCr420(std::span<const Imath::V3f> signal,
+void ToYCbCr420(std::span<const std::array<float, 3>> signal,
                 std::array<std::int32_t, 2> size, YCbCrPicture& planes) {
   const auto width = static_cast<std::size_t>(size.at(0));
   const auto height = static_cast<std::size_t>(size.at(1));
@@ -105,31 +122,31 @@ void ToYCbCr420(std::span<const Imath::V3f> signal,
       // The block's top left pixel, and the one below it.
       const std::size_t top = (row * width) + column;
       const std::size_t bottom = top + width;
-      const Imath::V2f differences = (CodePixel(signal, top, planes.y) +
-                                      CodePixel(signal, top + 1, planes.y) +
-                                      CodePixel(signal, bottom, planes.y) +
-                                      CodePixel(signal, bottom + 1, planes.y)) /
-                                     4.0F;
+      const ColorDifferences sum = CodePixel(signal, top, planes.y) +
+                                   CodePixel(signal, top + 1, planes.y) +
+                                   CodePixel(signal, bottom, planes.y) +
+                                   CodePixel(signal, bottom + 1, planes.y);
       const std::size_t block = ((row / 2) * (width / 2)) + (column / 2);
+      // The block's mean.
       planes.cb.at(block) =
-          Code((kChromaScale * differences.x) + kChromaOffset);
+          Code((kChromaScale * (sum.cb / 4.0F)) + kChromaOffset);
       planes.cr.at(block) =
-          Code((kChromaScale * differences.y) + kChromaOffset);
+          Code((kChromaScale * (sum.cr / 4.0F)) + kChromaOffset);
     }
   }
 }
 
-void LightLevels::Add(std::span<const Imath::V3f> signal) {
+void LightLevels::Add(std::span<const std::array<float, 3>> signal) {
   if (signal.empty()) {
     return;
   }
   double sum = 0.0;
-  for (const Imath::V3f& pixel : signal) {
-    const Imath::V3f rgb = UnitSignal(pixel);
+  for (const std::array<float, 3>& pixel : signal) {
+    const std::array<float, 3> rgb = UnitSignal(pixel);
     // PQ is monotonic: the brightest component decodes to the brightest
     // light.
-    const auto level =
-        static_cast<double>(PqDecode(std::max({rgb.x, rgb.y, rgb.z})));
+    const auto level = static_cast<double>(
+        PqDecode(std::max({rgb.at(0), rgb.at(1), rgb.at(2)})));
     max_content_ = std::max(max_content_, level);
     sum += level;
   }

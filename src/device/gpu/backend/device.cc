@@ -9,7 +9,7 @@
 // 2. Commit: apply the prototypes (removals, updates that refit or rebuild
 //    their GAS, additions that build it), then the lights and cameras,
 //    each uploaded whole, the materials, each held as its base color
-//    (include/umbra/device/base_color.h), and the ids of the textures;
+//    (include/umbra/material/base_color.h), and the ids of the textures;
 //    each kind's ids applied first, worded as a CPU device words them
 //    (include/umbra/device/held_prims.h). Rebuild the IAS from every
 //    instance record; upload the lights' shapes by id, and what the
@@ -32,7 +32,6 @@
 
 #include "device.h"
 
-#include <Imath/ImathVec.h>
 #include <driver_types.h>
 #include <optix_types.h>
 
@@ -53,21 +52,23 @@
 #include "prototype.h"
 #include "render.h"
 #include "support.h"
+#include "umbra/camera/camera_rays.h"
+#include "umbra/camera/frame_camera.h"
 #include "umbra/core/log.h"
-#include "umbra/device/base_color.h"
-#include "umbra/device/camera_rays.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/color.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/held_prims.h"
 #include "umbra/device/id_table.h"
-#include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
 #include "umbra/ext/optix/optix.h"
 #include "umbra/ext/optix/owners.h"
+#include "umbra/light/light_shapes.h"
+#include "umbra/material/base_color.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -108,11 +109,11 @@ Result<void> ApplyEach(const Range& items, const Apply& apply) {
 // What UploadColors uploads, each a table by id (device::ValuesById), so
 // that an id nothing holds keeps a fallback. The color of each light, black
 // for none.
-std::vector<Imath::V3f> LightColorsOf(
+std::vector<device::Color> LightColorsOf(
     const device::IdTable<backend::GpuLight, device::LightId>& lights,
     const device::IdCounts& ids) {
   return device::ValuesById(
-      lights, ids.lights, Imath::V3f(0.0F),
+      lights, ids.lights, device::Color(),
       [](const backend::GpuLight& held) { return held.color; });
 }
 
@@ -137,14 +138,11 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
 }
 
 // The base color of each material, the fallback material's for none.
-std::vector<Imath::V3f> BaseColorsOf(
-    const device::IdTable<std::array<float, 3>, device::MaterialId>& materials,
+std::vector<device::Color> BaseColorsOf(
+    const device::IdTable<device::Color, device::MaterialId>& materials,
     const device::IdCounts& ids) {
-  return device::ValuesById(
-      materials, ids.materials, Imath::V3f(device::kFallbackBaseColor),
-      [](const std::array<float, 3>& color) {
-        return Imath::V3f(color.at(0), color.at(1), color.at(2));
-      });
+  return device::ValuesById(materials, ids.materials, material::kFallbackColor,
+                            [](const device::Color& color) { return color; });
 }
 
 // Replaces `held` with what `upload` makes of `view`; leaves it as it was
@@ -396,8 +394,7 @@ Result<void> ModuleDevice::ApplyPrims(const device::ChangeSet& changes) {
     return backend::UploadCamera(camera, stream_.get());
   };
   const auto resolve_material = [](const device::MaterialNetwork& material) {
-    const Imath::V3f color = device::BaseColorOf(material);
-    return Result<std::array<float, 3>>(std::array{color.x, color.y, color.z});
+    return Result<device::Color>(material::BaseColorOf(material));
   };
   return ApplyPrototypes(changes.prototypes, changes.ids.prototypes)
       .and_then([&] {
@@ -422,12 +419,12 @@ Result<void> ModuleDevice::UploadLightShapes(std::uint32_t lights) {
   // Indexed by light id, so a light without a shape, or an id no light
   // holds, keeps zeros; rays never reach those, as no instance points
   // there.
-  const std::vector<device::LightShape> shapes = device::ValuesById(
-      lights_, lights, device::LightShape(), [](const backend::GpuLight& held) {
-        return held.shape.value_or(device::LightShape());
+  const std::vector<light::LightShape> shapes = device::ValuesById(
+      lights_, lights, light::LightShape(), [](const backend::GpuLight& held) {
+        return held.shape.value_or(light::LightShape());
       });
   return ext::cuda::Replace(light_shapes_,
-                            std::span<const device::LightShape>(shapes),
+                            std::span<const light::LightShape>(shapes),
                             stream_.get())
       .and_then([&] {
         return ext::cuda::Synchronize(stream_.get(),
@@ -436,14 +433,14 @@ Result<void> ModuleDevice::UploadLightShapes(std::uint32_t lights) {
 }
 
 Result<void> ModuleDevice::UploadColors(const device::IdCounts& ids) {
-  const std::vector<Imath::V3f> light_colors = LightColorsOf(lights_, ids);
+  const std::vector<device::Color> light_colors = LightColorsOf(lights_, ids);
   const std::vector<backend::PrototypeMaterials> prototypes =
       PrototypeMaterialsOf(prototypes_, ids);
-  const std::vector<Imath::V3f> base_colors = BaseColorsOf(materials_, ids);
+  const std::vector<device::Color> base_colors = BaseColorsOf(materials_, ids);
   prototype_count_ = ids.prototypes;
   base_color_count_ = ids.materials;
   return ext::cuda::Replace(light_colors_,
-                            std::span<const Imath::V3f>(light_colors),
+                            std::span<const device::Color>(light_colors),
                             stream_.get())
       .and_then([&] {
         return ext::cuda::Replace(
@@ -453,7 +450,7 @@ Result<void> ModuleDevice::UploadColors(const device::IdCounts& ids) {
       })
       .and_then([&] {
         return ext::cuda::Replace(base_colors_,
-                                  std::span<const Imath::V3f>(base_colors),
+                                  std::span<const device::Color>(base_colors),
                                   stream_.get());
       })
       .and_then([&] {
@@ -464,7 +461,7 @@ Result<void> ModuleDevice::UploadColors(const device::IdCounts& ids) {
 
 Result<void> ModuleDevice::PrepareRender(const device::FrameParameters& frame) {
   return MakeCurrent().and_then([&] -> Result<void> {
-    const std::optional<device::CameraModel> camera = device::FrameCameraModel(
+    const std::optional<camera::CameraModel> camera = camera::FrameCameraModel(
         cameras_, frame,
         [](const backend::GpuCamera& held) { return backend::ViewOf(held); });
     if (!camera.has_value()) {

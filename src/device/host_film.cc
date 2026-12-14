@@ -6,10 +6,10 @@
 // include/umbra/device/host_film.h.
 //
 // 1. FoldPixels dispatches on the plane's fold kind. A plane of means folds
-//    value by value with the running mean of include/umbra/device/film.h,
-//    each pixel's c values weighted by that pixel's counts, n and m, read
-//    once per pixel; a plane of ranked entries, which no film holds yet, is
-//    left alone.
+//    value by value with the running mean of
+//    include/umbra/device/film_layout.h, each pixel's c values weighted by that
+//    pixel's counts, n and m, read once per pixel; a plane of ranked entries,
+//    which no film holds yet, is left alone.
 // 2. FoldFilm folds every var plane first, then sums the counts: the
 //    planes read the counts the two films held before the fold, so they
 //    must not change before the last plane has folded.
@@ -30,7 +30,7 @@
 #include <span>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/image.h"
 #include "umbra/device/pass_ranges.h"

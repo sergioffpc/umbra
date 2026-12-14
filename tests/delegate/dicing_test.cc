@@ -14,8 +14,6 @@
 
 #include "dicing.h"
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -23,16 +21,27 @@
 #include <span>
 #include <vector>
 
+#include "gf.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 namespace umbra::delegate::internal::subdivision {
 namespace {
 
+// An instance's transform, as render data holds it.
+using ObjectToWorld = math::Transformd<math::Object, math::World>;
+
 // A transform that moves by `offset`, in meters.
-Imath::M44d Translation(double offset_x, double offset_y, double offset_z) {
-  Imath::M44d matrix;
-  matrix.setTranslation(Imath::V3d(offset_x, offset_y, offset_z));
-  return matrix;
+ObjectToWorld Translation(double offset_x, double offset_y, double offset_z) {
+  const std::array<double, 16> numbers{
+      1.0,      0.0,      0.0,      0.0,  //
+      0.0,      1.0,      0.0,      0.0,  //
+      0.0,      0.0,      1.0,      0.0,  //
+      offset_x, offset_y, offset_z, 1.0,
+  };
+  return TransformOfRows<math::Object, math::World>(numbers);
 }
 
 // A perspective camera whose image spans 1000 pixels per radian, with its
@@ -112,10 +121,11 @@ const std::vector<device::Float3> kCube{
 
 // Of two still instances, the nearer one's transform is chosen.
 TEST(ClosestViewpointTest, IsTheInstanceClosestToTheEye) {
-  const std::array<Imath::M44d, 1> far{Translation(0.0, 0.0, -10.0)};
-  const std::array<Imath::M44d, 1> near{Translation(3.0, 0.0, 0.0)};
-  const std::array<std::span<const Imath::M44d>, 2> instances{far, near};
-  const std::array<Imath::V3d, 1> eyes{Imath::V3d(0.0, 0.0, 0.0)};
+  const std::array<ObjectToWorld, 1> far{Translation(0.0, 0.0, -10.0)};
+  const std::array<ObjectToWorld, 1> near{Translation(3.0, 0.0, 0.0)};
+  const std::array<std::span<const ObjectToWorld>, 2> instances{far, near};
+  const std::array<math::Pointd<math::World>, 1> eyes{
+      math::Pointd<math::World>(0.0, 0.0, 0.0)};
   const Viewpoint viewpoint = ClosestViewpoint(kCube, instances, eyes);
   EXPECT_EQ(viewpoint.object_to_world, near.at(0));
   EXPECT_EQ(viewpoint.eye, eyes.at(0));
@@ -124,46 +134,47 @@ TEST(ClosestViewpointTest, IsTheInstanceClosestToTheEye) {
 // Every motion sample of the instance is paired with every eye, not
 // sample i with sample i.
 TEST(ClosestViewpointTest, IsTheClosestPairOfSamplesOverTheShutter) {
-  // The instance moves towards x, the camera towards -x: they are closest
+  // The instance moves toward x, the camera toward -x: they are closest
   // at the instance's first sample and the camera's first.
-  const std::array<Imath::M44d, 2> moving{
+  const std::array<ObjectToWorld, 2> moving{
       Translation(2.0, 0.0, 0.0),
       Translation(6.0, 0.0, 0.0),
   };
-  const std::array<std::span<const Imath::M44d>, 1> instances{moving};
-  const std::array<Imath::V3d, 2> eyes{
-      Imath::V3d(0.0, 0.0, 0.0),
-      Imath::V3d(-4.0, 0.0, 0.0),
+  const std::array<std::span<const ObjectToWorld>, 1> instances{moving};
+  const std::array<math::Pointd<math::World>, 2> eyes{
+      math::Pointd<math::World>(0.0, 0.0, 0.0),
+      math::Pointd<math::World>(-4.0, 0.0, 0.0),
   };
   const Viewpoint viewpoint = ClosestViewpoint(kCube, instances, eyes);
   EXPECT_EQ(viewpoint.object_to_world, moving.at(0));
   EXPECT_EQ(viewpoint.eye, eyes.at(0));
 }
 
-// The distance is to the bounds, not to the centre: a long box near the eye
-// at one end wins over a small box with a nearer centre.
+// The distance is to the bounds, not to the center: a long box near the eye
+// at one end wins over a small box with a nearer center.
 TEST(ClosestViewpointTest, MeasuresToTheBoundsOfTheInstance) {
-  // A long box whose centre is farther than a small one's, but whose end
+  // A long box whose center is farther than a small one's, but whose end
   // is closer.
   const std::vector<device::Float3> long_box{
       {.value = {-5.0F, -0.5F, -0.5F}},
       {.value = {5.0F, 0.5F, 0.5F}},
   };
-  const std::array<Imath::M44d, 1> far{Translation(6.0, 0.0, 0.0)};
-  const std::array<Imath::M44d, 1> near{Translation(0.0, 3.0, 0.0)};
-  const std::array<std::span<const Imath::M44d>, 2> instances{far, near};
-  const std::array<Imath::V3d, 1> eyes{Imath::V3d(0.0, 0.0, 0.0)};
+  const std::array<ObjectToWorld, 1> far{Translation(6.0, 0.0, 0.0)};
+  const std::array<ObjectToWorld, 1> near{Translation(0.0, 3.0, 0.0)};
+  const std::array<std::span<const ObjectToWorld>, 2> instances{far, near};
+  const std::array<math::Pointd<math::World>, 1> eyes{
+      math::Pointd<math::World>(0.0, 0.0, 0.0)};
   EXPECT_EQ(ClosestViewpoint(long_box, instances, eyes).object_to_world,
             far.at(0));
 }
 
 // With no camera there is nothing to measure from: the default viewpoint.
 TEST(ClosestViewpointTest, IsTheIdentityWithNoEye) {
-  const std::array<Imath::M44d, 1> placed{Translation(1.0, 2.0, 3.0)};
-  const std::array<std::span<const Imath::M44d>, 1> instances{placed};
+  const std::array<ObjectToWorld, 1> placed{Translation(1.0, 2.0, 3.0)};
+  const std::array<std::span<const ObjectToWorld>, 1> instances{placed};
   const Viewpoint viewpoint = ClosestViewpoint(kCube, instances, {});
   EXPECT_EQ(viewpoint.object_to_world, Viewpoint{}.object_to_world);
-  EXPECT_EQ(viewpoint.eye, Imath::V3d(0.0));
+  EXPECT_EQ(viewpoint.eye, math::Pointd<math::World>());
 }
 
 // The transform is applied to row vectors, translation in the last row: a
@@ -174,20 +185,23 @@ TEST(ClosestViewpointTest, PlacesThePointsAsRowVectors) {
   // to (1, 0, 0) turns to (0, 0, 0) to (0, 1, 0), then moves to x = 1, y
   // from 2 to 3. The eye at (1, 3, 3) is on its end, closer than the other
   // instance's.
-  const Imath::M44d turn{
+  const std::array<double, 16> turn_rows{
       0.0,  1.0, 0.0, 0.0,  //
       -1.0, 0.0, 0.0, 0.0,  //
       0.0,  0.0, 1.0, 0.0,  //
       1.0,  2.0, 3.0, 1.0,
   };
+  const ObjectToWorld turn =
+      TransformOfRows<math::Object, math::World>(turn_rows);
   const std::vector<device::Float3> segment{
       {.value = {0.0F, 0.0F, 0.0F}},
       {.value = {1.0F, 0.0F, 0.0F}},
   };
-  const std::array<Imath::M44d, 1> turned{turn};
-  const std::array<Imath::M44d, 1> moved{Translation(1.0, 3.5, 3.0)};
-  const std::array<std::span<const Imath::M44d>, 2> instances{moved, turned};
-  const std::array<Imath::V3d, 1> eyes{Imath::V3d(1.0, 3.0, 3.0)};
+  const std::array<ObjectToWorld, 1> turned{turn};
+  const std::array<ObjectToWorld, 1> moved{Translation(1.0, 3.5, 3.0)};
+  const std::array<std::span<const ObjectToWorld>, 2> instances{moved, turned};
+  const std::array<math::Pointd<math::World>, 1> eyes{
+      math::Pointd<math::World>(1.0, 3.0, 3.0)};
   EXPECT_EQ(ClosestViewpoint(segment, instances, eyes).object_to_world, turn);
 }
 

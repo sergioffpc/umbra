@@ -20,15 +20,13 @@
 // 35 mm lens and a 36 × 24 mm film: it sees about 3 m across at the plane,
 // z = 0, and the cloud, within [-1, 1] m on every axis, fills most of the
 // view. Nothing has a material, so every triangle shows the fallback
-// material (see include/umbra/device/base_color.h).
+// material (see include/umbra/material/base_color.h).
 //
-// The randomness comes from Imath's Rand48, seeded: the same seed gives the
+// The randomness comes from math::Random48, seeded: the same seed gives the
 // same scene on every machine and build, so that two runs time the same
 // work.
 
 #pragma once
-
-#include <Imath/ImathMatrix.h>
 
 #include <array>
 #include <cstdint>
@@ -38,6 +36,8 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -93,7 +93,7 @@ class Scene {
   // object-to-world transforms, with the camera.
   Scene(std::vector<device::Float3> points,
         std::vector<device::Triangle> triangles, device::Sidedness sidedness,
-        std::vector<Imath::M44d> placements);
+        std::vector<math::Transformd<math::Object, math::World>> placements);
 
   // The prototype's points, one motion sample.
   std::vector<device::Float3> points_;
@@ -105,14 +105,14 @@ class Scene {
   std::vector<std::uint32_t> source_faces_;
   // 3 for every source face.
   std::vector<std::uint32_t> face_vertex_counts_;
-  // The object-to-world transform of each instance, one motion sample.
-  std::vector<Imath::M44d> placements_;
+  // The transform of each instance, one motion sample.
+  std::vector<math::Transformd<math::Object, math::World>> placements_;
   // One per placement, each a view of its transform.
   std::vector<device::Instance> instances_;
   // The scene's one prototype, prototype 0.
   std::array<device::Prototype, 1> prototypes_;
-  // The camera's one camera-to-world transform.
-  std::array<Imath::M44d, 1> camera_to_world_;
+  // The camera's one transform.
+  std::array<math::Transformd<math::Camera, math::World>, 1> camera_to_world_;
   // The scene's one camera, camera 0.
   std::array<device::Camera, 1> cameras_;
   // Views of the members above.

@@ -9,8 +9,6 @@
 
 #include "umbra/remote/protocol.h"
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -27,9 +25,12 @@
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
 #include "umbra/device/device.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/math/projection.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/frame_statistics.h"
 
@@ -125,10 +126,16 @@ TEST(ProtocolTest, AFilmIsAuthorizedForItsProductFrame) {
 
 TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  Imath::M44d world_to_camera;
-  world_to_camera.setTranslation(Imath::V3d(0.0, 0.0, -4.0));
-  Imath::M44d world_to_ndc = world_to_camera;
-  world_to_ndc.scale(Imath::V3d(2.5, 1.0, 1.0));
+  const auto world_to_camera =
+      math::Transformd<math::World, math::Camera>::Translation(0.0, 0.0, -4.0);
+  // The translation, its first row scaled by 2.5.
+  const std::array<double, 16> numbers{
+      2.5, 0.0, 0.0,  0.0,  //
+      0.0, 1.0, 0.0,  0.0,  //
+      0.0, 0.0, 1.0,  0.0,  //
+      0.0, 0.0, -4.0, 1.0,
+  };
+  const auto world_to_ndc = math::Projectiond<math::World>::FromRows(numbers);
   const CommittedFrame sent{
       .frame = 2,
       .devices = {{.fit = DeviceFit::kFits, .held_bytes = 4096},

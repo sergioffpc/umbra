@@ -137,7 +137,8 @@ void Buffer::Release(void* buffer) { oidnReleaseBuffer(AsBuffer(buffer)); }
 void Filter::Release(void* filter) { oidnReleaseFilter(AsFilter(filter)); }
 
 std::expected<Device, Error> Device::CreateCpu() {
-  OIDNDevice created = oidnNewDevice(OIDN_DEVICE_TYPE_CPU);
+  // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
+  const OIDNDevice created = oidnNewDevice(OIDN_DEVICE_TYPE_CPU);
   if (created == nullptr) {
     return std::unexpected(CreationError());
   }
@@ -149,8 +150,10 @@ std::expected<Device, Error> Device::CreateCpu() {
 
 std::expected<Device, Error> Device::CreateCuda(int ordinal) {
   // The default stream.
-  cudaStream_t stream = nullptr;
-  OIDNDevice created = oidnNewCUDADevice(&ordinal, &stream, 1);
+  // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
+  const cudaStream_t stream = nullptr;
+  // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
+  const OIDNDevice created = oidnNewCUDADevice(&ordinal, &stream, 1);
   if (created == nullptr) {
     return std::unexpected(CreationError());
   }
@@ -169,7 +172,9 @@ int Device::threads() const {
 }
 
 Buffer Buffer::Create(const Device& device, std::size_t bytes) {
-  OIDNBuffer created = oidnNewBuffer(AsDevice(device.handle_.get()), bytes);
+  // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
+  const OIDNBuffer created =
+      oidnNewBuffer(AsDevice(device.handle_.get()), bytes);
   if (created == nullptr) {
     return {};
   }
@@ -187,7 +192,9 @@ void Buffer::Read(std::span<float> values) const {
 }
 
 Filter Filter::Create(const Device& device, const char* type) {
-  OIDNFilter created = oidnNewFilter(AsDevice(device.handle_.get()), type);
+  // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
+  const OIDNFilter created =
+      oidnNewFilter(AsDevice(device.handle_.get()), type);
   if (created == nullptr) {
     return {};
   }

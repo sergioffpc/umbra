@@ -61,6 +61,10 @@ CheckOptions:
   # The check's default types, kept here explicitly.
   bugprone-unused-return-value.CheckedReturnTypes: "^::std::error_code$;^::std::error_condition$;^::std::errc$;^::std::expected$;^::boost::system::error_code$"
 
+  # Locals are const unless they change, a pointer as a value too: one that
+  # is never made to point elsewhere is declared `T* const`.
+  misc-const-correctness.WarnPointersAsValues: true
+
   # One function, one job.
   readability-function-size.LineThreshold: 40
   readability-function-size.StatementThreshold: 30

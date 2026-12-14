@@ -83,9 +83,9 @@ struct RenderDevice {
 [[nodiscard]] std::vector<RenderDevice> RenderDevices(const Hardware& hardware);
 
 // The devices a --devices value names ("cpu0,gpu0"), in its order, among
-// `devices`; every device when `spec` is empty, and none for "none", which
-// only `umbra render` takes, to fork no render node of its own and render
-// with the render nodes of its cluster alone. Fails with
+// `devices`; every device for "all" or an empty `spec`, and none for
+// "none", which only `umbra render` takes, to fork no render node of its
+// own and render with the render nodes of its cluster alone. Fails with
 // kInvalidArgument on an empty, unknown or repeated name.
 [[nodiscard]] std::expected<std::vector<RenderDevice>, core::Error>
 ResolveDevices(std::string_view spec, std::span<const RenderDevice> devices);

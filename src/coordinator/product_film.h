@@ -6,7 +6,7 @@
 // films its partial films fold into (include/umbra/coordinator/film_fold.h),
 // laid out as a render node's device lays out its film (device::PlanFilm),
 // so that a partial film folds plane by plane. How a run hands out its
-// passes and folds its films is frame_run.h's; how it writes a product
+// passes and folds its films is frame_passes.h's; how it writes a product
 // frame folded whole, frame_write.h's.
 //
 // A frame of the run's checkpoint is taken from its product frames: each
@@ -36,7 +36,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/film.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/render/buffer_layout.h"
 #include "umbra/render/checkpoint.h"
@@ -121,7 +121,7 @@ std::string HeldPasses(const render::CheckpointFrame& frame);
 // Has `film` resume from `resumed`, a product of the checkpoint: its ledger
 // hands out only the passes the checkpoint lacks, and its films start from
 // the checkpoint's (ResumedFilmOf). A product of no pass in the checkpoint
-// renders from nothing. Fails with kInvalidArgument, naming the product,
+// renders from nothing. Fails with kFailedPrecondition, naming the product,
 // when `resumed` is not its product, as NotResumable: another file, samples
 // per pixel or data window, or other vars, or no count per pixel.
 std::expected<void, core::Error> Resume(

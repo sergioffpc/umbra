@@ -18,11 +18,6 @@
 
 #include "dicing.h"
 
-#include <Imath/ImathBox.h>
-#include <Imath/ImathBoxAlgo.h>
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -35,38 +30,46 @@
 #include "host_copy.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/box.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 namespace umbra::delegate::internal::subdivision {
 namespace {
 
 // The axis-aligned bounds of `points`, in object space, in meters; empty
 // for no points.
-Imath::Box3d BoundsOf(std::span<const device::Float3> points) {
-  Imath::Box3d box;
+math::Boxd<math::Object> BoundsOf(std::span<const device::Float3> points) {
+  math::Boxd<math::Object> box;
   for (const device::Float3& point : points) {
-    box.extendBy(Imath::V3d(point.value));
+    box.ExtendBy(math::Pointd<math::Object>(point.value));
   }
   return box;
 }
 
-// The squared distance from `point` to `box`, in square meters: 0 inside
-// it. Squared, to compare without a square root.
-double SquaredDistance(const Imath::V3d& point, const Imath::Box3d& box) {
-  return (point - Imath::closestPointInBox(point, box)).length2();
+// The squared distance from `point` to `box`, in world space, in square
+// meters: 0 inside it. Squared, to compare without a square root.
+double SquaredDistance(const math::Pointd<math::World>& point,
+                       const math::Boxd<math::World>& box) {
+  const math::Vectord<math::World> offset =
+      point - math::ClosestPoint(box, point);
+  return Dot(offset, offset);
 }
 
 // Of every position of the camera in `eyes`, which isn't empty, the one
 // closest to `bounds` through `object_to_world`, with that transform. Sets
 // `least` to its squared distance. The box carried to world space is the
 // bounds of the transformed box's corners, so it may be larger than the
-// transformed points' bounds: the distance errs short, towards finer
+// transformed points' bounds: the distance errs short, toward finer
 // dicing.
-Viewpoint ClosestEye(const Imath::Box3d& bounds,
-                     const Imath::M44d& object_to_world,
-                     std::span<const Imath::V3d> eyes, double& least) {
-  const Imath::Box3d world = Imath::affineTransform(bounds, object_to_world);
-  const auto eye =
-      std::ranges::min_element(eyes, {}, [&world](const Imath::V3d& position) {
+Viewpoint ClosestEye(
+    const math::Boxd<math::Object>& bounds,
+    const math::Transformd<math::Object, math::World>& object_to_world,
+    std::span<const math::Pointd<math::World>> eyes, double& least) {
+  const math::Boxd<math::World> world = object_to_world(bounds);
+  const auto eye = std::ranges::min_element(
+      eyes, {}, [&world](const math::Pointd<math::World>& position) {
         return SquaredDistance(position, world);
       });
   least = SquaredDistance(*eye, world);
@@ -75,16 +78,18 @@ Viewpoint ClosestEye(const Imath::Box3d& bounds,
 
 }  // namespace
 
-double PixelLength(const ImageScale& scale, const Imath::V3d& eye,
-                   const Imath::V3d& from, const Imath::V3d& until) {
-  const double length = (until - from).length();
+double PixelLength(const ImageScale& scale,
+                   const math::Pointd<math::World>& eye,
+                   const math::Pointd<math::World>& from,
+                   const math::Pointd<math::World>& until) {
+  const double length = Length(until - from);
   if (scale.projection == device::Projection::kOrthographic) {
     return length * scale.pixels_per_unit;
   }
   // The nearer end, so that the segment is not underestimated; the near
   // plane, and failing that the least positive double, keep d above 0.
   const double distance = std::max({
-      std::min((from - eye).length(), (until - eye).length()),
+      std::min(Length(from - eye), Length(until - eye)),
       scale.near,
       std::numeric_limits<double>::min(),
   });
@@ -102,8 +107,10 @@ std::uint32_t EdgeRate(double pixels, double dicing_rate) {
 
 Viewpoint ClosestViewpoint(
     std::span<const device::Float3> points,
-    std::span<const std::span<const Imath::M44d>> instances,
-    std::span<const Imath::V3d> eyes) {
+    std::span<
+        const std::span<const math::Transformd<math::Object, math::World>>>
+        instances,
+    std::span<const math::Pointd<math::World>> eyes) {
   Viewpoint closest;
   if (eyes.empty()) {
     return closest;
@@ -111,9 +118,10 @@ Viewpoint ClosestViewpoint(
   closest.eye = eyes.front();
   // One box in object space serves every instance: only its transform
   // differs between them.
-  const Imath::Box3d bounds = BoundsOf(points);
+  const math::Boxd<math::Object> bounds = BoundsOf(points);
   double least = std::numeric_limits<double>::infinity();
-  for (const Imath::M44d& object_to_world : instances | std::views::join) {
+  for (const math::Transformd<math::Object, math::World>& object_to_world :
+       instances | std::views::join) {
     double squared = 0.0;
     const Viewpoint viewpoint =
         ClosestEye(bounds, object_to_world, eyes, squared);
@@ -179,8 +187,10 @@ DicingView DicingViewOf(const host::Camera& camera,
       .eyes = {},
       .rate = rate,
   };
-  for (const Imath::M44d& camera_to_world : camera.camera_to_world) {
-    view.eyes.push_back(camera_to_world.translation());
+  for (const math::Transformd<math::Camera, math::World>& camera_to_world :
+       camera.camera_to_world) {
+    // Where it carries the camera's origin, the eye.
+    view.eyes.push_back(camera_to_world(math::Pointd<math::Camera>()));
   }
   return view;
 }

@@ -88,6 +88,14 @@ if(UMBRA_GPU_ENABLED)
       "$<$<COMPILE_LANGUAGE:CUDA>:-D__X86INTRIN_H;-D__IMMINTRIN_H>"
       $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-mno-f16c>)
   endif()
+  # A shadowed name is an error in device code too (UmbraWarnings.cmake):
+  # nvcc's front end reports a local that hides a local or a parameter as
+  # remark 1348, made an error here, and its host compiler takes -Wshadow,
+  # which -Werror=all-warnings on each CUDA target makes an error. Remark
+  # 2349, a declaration that hides a member or a global, stays a remark:
+  # the CUDA runtime's own headers raise it.
+  add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Wshadow>
+                      $<$<COMPILE_LANGUAGE:CUDA>:-Xcudafe=--diag_error=1348>)
   find_package(CUDAToolkit REQUIRED)
 
   add_library(umbra_optix INTERFACE)

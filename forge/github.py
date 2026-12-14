@@ -6,7 +6,8 @@ Under GitHub Actions (``GITHUB_ACTIONS`` set), an annotation is a workflow
 command printed to stdout, such as ``::error file=PATH::MESSAGE``; elsewhere
 it is a plain ``error: MESSAGE`` line on stderr, so that the commands also run
 outside CI. A step output is appended to the file named by ``GITHUB_OUTPUT``,
-or printed as ``NAME=VALUE`` when there is none.
+or printed as ``NAME=VALUE`` when there is none. The job's summary, Markdown,
+is appended to the file named by ``GITHUB_STEP_SUMMARY``, or printed.
 """
 
 from collections.abc import Mapping
@@ -99,6 +100,22 @@ def set_output(name: str, value: str) -> None:
         return
     with open(path, "a", encoding="utf-8") as outputs:
         outputs.write(f"{name}={value}\n")
+
+
+def write_summary(markdown: str) -> None:
+    """Appends Markdown to the job's summary, or prints it outside a job."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        print(markdown, end="", flush=True)
+        return
+    with open(path, "a", encoding="utf-8") as summary:
+        summary.write(markdown)
+
+
+def table_cell(text: str) -> str:
+    """Returns text as the content of a cell of a Markdown table: on one
+    line, its pipes escaped."""
+    return " ".join(text.split()).replace("|", "\\|")
 
 
 def variable(name: str) -> str:

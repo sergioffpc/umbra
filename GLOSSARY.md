@@ -2,6 +2,17 @@
 
 Umbra is a physically based path tracer. This glossary fixes the language of its domain.
 
+## Contents
+
+- [Devices](#devices)
+- [Distributed renders](#distributed-renders)
+- [The render farm](#the-render-farm)
+- [What umbra renders](#what-umbra-renders)
+- [Rendering](#rendering)
+- [Geometry](#geometry)
+- [Color](#color)
+- [Acronyms](#acronyms)
+
 ## Devices
 
 **Device**:
@@ -12,7 +23,7 @@ docs/adr/0013-devices-render-from-their-own-memory.md).
 
 **Render data**:
 What a device builds and renders from: its acceleration structures, and
-the buffers its kernels shade from, in its own memory
+the buffers it shades from, in its own memory
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 _Avoid:_ scene
 
@@ -87,6 +98,28 @@ allocates. How a device divides a batch of sample passes among its threads,
 and what it does between two batches, is not on it
 (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
+**Wavefront path tracer**:
+umbra's integrator: a path tracer split into wavefront stages joined by
+path queues, each wavefront stage processing a whole path queue at a time,
+on every device
+(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md).
+_Avoid:_ megakernel, which runs a path's every step in one function
+
+**Wavefront stage**:
+One step of the wavefront path tracer, run over a whole path queue:
+generating camera rays, intersecting, shading, tracing shadow rays, or
+accumulating into the film. Each is written once for CPU and GPU devices,
+except intersection (Embree, OptiX) and OSL shading
+(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md).
+_Avoid:_ stage alone, which is the USD stage; kernel, which is a GPU's
+
+**Path queue**:
+The paths waiting for a wavefront stage, each with its state (its ray,
+throughput, wavelengths and bounce), in the device's own memory, allocated
+outside the hot path
+(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md).
+_Avoid:_ queue alone, which is the render farm's
+
 **Film**:
 Where a device renders its sample passes, in its own memory: the running
 mean, in float32, of the samples it has rendered of every render var over a
@@ -120,7 +153,7 @@ the coordinator's folded film after each fold: tev, with `--display`
 **Cluster**:
 One coordinator and the render nodes that render for it, named by a string
 that both take with `--cluster`
-(ADR 0024,
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). Its
 machines are one resource, as the literature's cluster is (Pfister, *In
 Search of Clusters*): they share each frame's sample passes, so that each
@@ -151,10 +184,7 @@ the same build, and a run is resumed by the build that suspended it
 **Coordinator**:
 What orchestrates a render, `umbra render`: it reads the render settings,
 hands out blocks of sample passes, folds the films, denoises and writes. It
-has no devices and runs no sync; it opens the stage only to read the render
-settings of every frame and digest its layers, and closes it before the run
-begins, so it holds no scene while the run renders; with `--cluster` it
-announces its cluster by mDNS
+has no devices, runs no sync and holds no scene while the run renders
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 
@@ -330,6 +360,35 @@ Open Image Denoise from its color, albedo and normal, on the whole image
 once the devices have rendered it, with the color's alpha
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 
+**Variance**:
+The render var `variance`: how uncertain each pixel's color still is, as
+the variance of the pixel's mean, which falls toward 0 as its samples
+accumulate; `relativeVariance` is that over the square of the mean, the
+noise as a share of the pixel's brightness
+(docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md).
+_Avoid:_ sample variance (the spread of single samples, which does not fall)
+
+**Cryptomatte**:
+The render vars `cryptoObject` and `cryptoMaterial`: for each pixel, the K
+objects or materials its samples meet first, each by an ID hashed from its
+USD path and with its coverage, the share of the pixel's samples that met
+it, and a manifest naming every ID, so a compositor picks a matte by name
+(docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md).
+_Avoid:_ ID matte, object ID pass
+
+**Projection**:
+How a camera maps the directions it sees to points of its image: the
+thin lens's perspective or orthographic, or a panoramic latlong or fisheye
+whose rays leave one point in every direction it covers
+(docs/adr/0049-a-camera-is-a-thin-lens-or-a-lens-prescription.md).
+
+**Omni-directional stereo**:
+A stereo pair of panoramic images, one product per eye from one camera,
+whose rays leave a circle around the eye, each across its own direction,
+so that every direction is seen with the eyes apart
+(docs/adr/0049-a-camera-is-a-thin-lens-or-a-lens-prescription.md).
+_Avoid:_ ODS (in prose), stereo camera
+
 **Shutter**:
 The interval of time a frame integrates, from the camera's `shutter:open` to
 its `shutter:close`, relative to the frame; none when the render settings
@@ -337,8 +396,14 @@ disable motion blur (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 
 **Motion sample**:
 The value of a transform or of a mesh's points at one of the equally spaced
-times within the shutter, for a prim that moves
+times within the shutter, for a prim that moves, or, for motion vectors when
+motion blur is disabled, within the frame and the next
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
+
+**Motion vector**:
+The render var `motionVector`: where on screen what a pixel shows is
+moving, in pixels per frame toward the next, +X right and +Y up, from the
+first hit's velocity at the sample's time, the camera's motion included.
 
 **Run**:
 One `umbra render` over its frames, from its first frame to its last,
@@ -349,13 +414,9 @@ _Avoid:_ job, render for the whole run
 
 **Run directory**:
 The directory that holds every file a run writes: its render products, its
-checkpoint and its report, at `<root>/<scene>/<settings>/<frames>/`, where
-`<frames>` is the run's range and step, `1-24` or `1-24x2`, so that the
-tasks of a render farm sharing a root each have their own. The movies of
-`umbra encode`, which join the frames of every run directory of a scene and
-settings, go beside them, in `<root>/<scene>/<settings>/`. What it holds
-decides what a run does: missing or empty, the run starts; holding a
-checkpoint, it resumes; holding other files, it is refused
+checkpoint and its report, at `<root>/<scene>/<settings>/<frames>/`, so
+that the tasks of a render farm sharing a root each have their own. What it
+holds decides whether a run starts, resumes or is refused
 (docs/adr/0030-a-run-writes-into-its-own-directory.md,
 docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
 _Avoid:_ output directory, render folder
@@ -429,6 +490,78 @@ finding them in the run directory through the stage's render settings
 (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md,
 docs/adr/0030-a-run-writes-into-its-own-directory.md).
 _Avoid:_ export, transcode, render (which makes the frames)
+
+**Reference image**:
+An image the repository keeps of a reference scene, `tests/references/`,
+rendered on the CPU device by the release build and accepted in review;
+the reference tests render the scene again and compare it with the image,
+pixel by pixel, within a tolerance (CONTRIBUTING.md, Testing policy).
+_Avoid:_ golden image, baseline (which is a benchmark's); reference alone,
+beside the reference color space
+
+## Geometry
+
+**Coordinate space**:
+A frame, an origin and three right-handed axes in meters, in which a
+point, a vector or a normal is given by its coordinates. umbra has six:
+world, object, camera, light, dome and shading
+(docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
+_Avoid:_ coordinate system, frame of reference, basis
+
+**World space**:
+The stage's frame once its units are meters, in which every prim is placed
+and every ray of a render travels.
+
+**Object space**:
+A prototype's own frame, in which its points are authored; each instance
+places it in world space.
+_Avoid:_ local space, model space
+
+**Camera space**:
+The camera's frame: its origin at the center of the lens, looking down its
+−Z axis, +X to the right of the image and +Y up.
+_Avoid:_ view space, eye space
+
+**Light space**:
+A light's own frame, in which its shape is centered at the origin.
+
+**Dome space**:
+The frame of a dome light's texture, its top pole along +Y, in which the
+directions its texture is looked up with are given. The dome's orientation
+carries it into the dome's light space, aligning its pole with the stage's
+up axis when the stage asks for it.
+
+**Shading space**:
+The frame of a surface at a point, its normal along an axis, in which a
+BSDF is written.
+_Avoid:_ tangent space, for this
+
+**Point**:
+A position in a coordinate space. Two points do not add; their difference
+is a vector.
+
+**Vector**:
+A displacement in a coordinate space, of any length: the difference of two
+points, or a ray's direction before it is normalized. A transform carries
+it without the translation.
+
+**Direction**:
+A vector of unit length: made by normalizing a vector, which gives its
+length too, or by a construction that checks it. A cosine is taken between
+directions and normals only. A transform carries it as a vector, and its
+image is a vector, since the transform may scale it.
+
+**Normal**:
+The unit vector perpendicular to a surface at a point. A transform carries
+it by the inverse transpose of its linear part, so that it stays
+perpendicular to the surface, not as it carries a vector.
+
+**Transform**:
+An affine map from one coordinate space to another, for row vectors, which
+carries the points, vectors and normals of the one into the other; two
+compose left to right
+(docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
+_Avoid:_ matrix, for this
 
 ## Color
 
@@ -582,7 +715,7 @@ contributor signs off on each commit, with `git commit -s`.
 DNS-based service discovery (RFC 6763): finding the instances of a service
 through their PTR, SRV and TXT records. Over mDNS, a render node finds its
 coordinator by it
-(ADR 0024).
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 **DOI**:
 Digital object identifier: the persistent identifier of a paper, resolved
@@ -639,6 +772,12 @@ The HDR video format of a movie: 10-bit PQ on BT.2020 primaries, with the
 static metadata of SMPTE ST 2086 and CTA-861.3
 (include/umbra/movie/hdr10.h).
 
+**HMAC**:
+Hash-based message authentication code (RFC 2104): a tag computed from a
+secret key and a message, through a hash. A coordinator and a render node
+prove that they hold the cluster token by the HMAC-SHA-256 of each other's
+challenge (include/umbra/cluster/token.h).
+
 **HPG**:
 High-Performance Graphics: the yearly conference on the performance of
 graphics systems and algorithms.
@@ -692,6 +831,11 @@ The IES standard file format for photometric data (ANSI/IES LM-63-19), in
 which an IES profile is written; LM names the IES's series of lighting
 measurement documents (src/delegate/ies_profile.h).
 
+**LPE**:
+Light path expression: a regular expression over the events of a light
+path, the source of a render var whose `sourceType` is `lpe`
+(include/umbra/render/render_vars.h).
+
 **LTO**:
 Link-time optimization: optimizing across translation units when the
 program is linked; the release preset uses it.
@@ -704,7 +848,7 @@ of its frames, in cd/m², which an HDR10 player reads to tone-map it.
 **mDNS**:
 Multicast DNS (RFC 6762): DNS questions and answers sent to every host on
 the local link, with no DNS server. A coordinator announces its cluster by
-it (ADR 0024).
+it (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 **MIS**:
 Multiple importance sampling: combining samples drawn from several
@@ -725,7 +869,8 @@ and its FTZ and DAZ modes (include/umbra/core/floating_point.h).
 **NDC**:
 Normalized device coordinates: positions on an image or a screen window,
 scaled so the window spans 0 to 1 on each axis
-(include/umbra/device/camera_rays.h).
+(include/umbra/camera/camera_rays.h). Not a coordinate space: the camera's
+projection onto its image is not affine.
 
 **NEON**:
 Arm's SIMD instruction set on 128-bit registers, Advanced SIMD; a name, not
@@ -784,12 +929,12 @@ a GPU to its host's CPU and memory.
 **PDF**:
 Probability density function: in a Monte Carlo estimator, the density with
 which a sample is drawn, by which its contribution is divided
-(include/umbra/device/sampler.h).
+(include/umbra/sampling/sampler.h).
 
 **PMJ02**:
 Progressive multi-jittered (0, 2) sequence: the sequence a pixel's samples
 are drawn from, well spread at every prefix
-(include/umbra/device/sampler.h).
+(include/umbra/sampling/sampler.h).
 
 **PQ**:
 Perceptual quantizer (SMPTE ST 2084): the transfer function of HDR10, which
@@ -861,6 +1006,10 @@ its data, from which a ray's hit picks the program that shades it
 **SDR**:
 Standard dynamic range: images and displays of a conventional range of
 luminance, up to a paper white of about 100 cd/m².
+
+**SHA-1**:
+Secure Hash Algorithm 1, with a 160-bit digest: the hash of each layer in
+a stage identity (include/umbra/render/stage_identity.h).
 
 **SHA-256**:
 Secure Hash Algorithm 2 with a 256-bit digest: the hash that pins a

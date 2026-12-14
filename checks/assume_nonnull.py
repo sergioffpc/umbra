@@ -7,14 +7,18 @@ UMBRA_ASSUME_NONNULL_END, each once and on its own line, so that pointers are
 non-null unless marked UMBRA_NULLABLE. The safety header, which defines the
 macros, is the only exception.
 
-Usage: python3 -m checks.assume_nonnull [--staged] [PATH...]
+Usage: python3 -m checks.assume_nonnull [--staged] [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence
 import re
 import sys
 
+from checks import report
 from checks import sources
+
+# The rule that names this validator's failures.
+RULE = "assume_nonnull"
 
 # Defines the macros, and declares nothing a pointer could appear in.
 SAFETY_HEADER = "include/umbra/core/safety.h"
@@ -28,7 +32,7 @@ def applies_to(path: str) -> bool:
     return sources.is_header(path) and path != SAFETY_HEADER
 
 
-def validate(path: str, text: str) -> list[str]:
+def validate(path: str, text: str) -> list[report.Failure]:
     """Validates the assume-nonnull region of a header.
 
     Args:
@@ -36,22 +40,32 @@ def validate(path: str, text: str) -> list[str]:
         text: The content of the header.
 
     Returns:
-        The human-readable errors; empty when the region is valid.
+        The failures; empty when the region is valid.
     """
     lines = [line.strip() for line in text.splitlines()]
     begins = [number for number, line in enumerate(lines, 1) if line == BEGIN]
     ends = [number for number, line in enumerate(lines, 1) if line == END]
     if len(begins) != 1 or len(ends) != 1:
         return [
-            f"{path}:1: a header has exactly one {BEGIN} line and one {END} "
-            f"line (found {len(begins)} and {len(ends)})"
+            report.Failure(
+                RULE,
+                f"a header has exactly one {BEGIN} line and one {END} line "
+                f"(found {len(begins)} and {len(ends)})",
+                path,
+                1,
+            )
         ]
     begin, end = begins[0], ends[0]
     if end < begin:
-        return [f"{path}:{end}: {END} comes before {BEGIN}"]
+        return [report.Failure(RULE, f"{END} comes before {BEGIN}", path, end)]
     return [
-        f"{path}:{number}: #include inside the assume-nonnull region; "
-        f"include before {BEGIN}"
+        report.Failure(
+            RULE,
+            "#include inside the assume-nonnull region; include before "
+            f"{BEGIN}",
+            path,
+            number,
+        )
         for number, line in enumerate(lines, 1)
         if begin < number < end and INCLUDE.match(line)
     ]

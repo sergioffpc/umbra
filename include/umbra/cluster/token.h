@@ -42,7 +42,7 @@
 // a cluster always did, open to any machine that reaches it; an end with a
 // token refuses one without, and the other way round, each naming why. A
 // render node that finds its coordinator's token missing, or present when
-// its own is, still sends its answer, so that the coordinator's warning
+// its own is not, still sends its answer, so that the coordinator's warning
 // names why too, then fails.
 //
 // What it does not do. The token authenticates the two ends when the
@@ -80,8 +80,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::cluster {
 
 // The fewest characters of a token: 128 bits of a token written as
-// hexadecimal digits are 32, and the same of one in base64 are 22; 16 of
-// any of them is the least a person may guess no peer will.
+// hexadecimal digits are 32, and in base64 22; 16 is the floor below
+// which a token is too short to be trusted unguessable.
 inline constexpr std::size_t kMinTokenBytes = 16;
 
 // The most characters of a token, far above any made by a generator.

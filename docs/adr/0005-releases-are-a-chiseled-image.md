@@ -2,6 +2,10 @@
 
 This decision is revised by docs/adr/0029-linux-arm64-is-a-native-target.md,
 under which the image is a manifest list of `linux/amd64` and `linux/arm64`.
+It is revised by
+docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md, under which
+a release also carries the `penumbra` image, tagged as umbra's is, and the
+wheel of penumbra's command line among the GitHub Release's assets.
 
 A release of umbra is one container image, `ghcr.io/sergioffpc/umbra`, and
 nothing else to run: its tag's GitHub Release carries the notes and the

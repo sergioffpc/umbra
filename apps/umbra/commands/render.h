@@ -4,18 +4,17 @@
 // `umbra render [--devices=cpu0,gpu0 | --devices=none] [--settings=<prim>]
 // [--frames=<start>..<end>] [--step=<step>] [--display=tev[://host[:port]]]
 // [--root=<dir>] [--cluster=<name> [--interface=<name>] [--port=<port>]
-// [--cluster-token-file=<path>]] [--dry-run] <scene>` renders
-// each frame of the scene (apps/umbra/frames.h) into its run directory
-// (include/umbra/resume/run_directory.h), as the coordinator of a
-// distributed render (include/umbra/coordinator/coordinator.h), on one
-// machine and on a cluster alike: it reads the render settings without
-// Hydra, hands out the sample passes of each product frame to its render
-// nodes, folds the partial films they send back, denoises the products
-// that ask for it through Open Image Denoise, on the CPU, and writes them
-// as OpenEXR files (include/umbra/render/product_file.h), and each frame's
-// figures to a JSON file of its own (apps/umbra/stats_report.h) in the run
-// directory. With --display, it
-// also shows the frames in tev as they render (apps/umbra/tev.h).
+// [--cluster-token-file=<path>]] [--dry-run] <scene>` renders each frame of the
+// scene (apps/umbra/frames.h) into its run directory
+// (include/umbra/resume/run_directory.h), as the coordinator of a distributed
+// render (include/umbra/coordinator/coordinator.h), on one machine and on a
+// cluster alike: it reads the render settings without Hydra, hands out the
+// sample passes of each product frame to its render nodes, folds the partial
+// films they send back, denoises the products that ask for it through Open
+// Image Denoise, on the CPU, and writes them as OpenEXR files
+// (include/umbra/render/product_file.h), and each frame's figures to a JSON
+// file of its own (apps/umbra/stats_report.h) in the run directory. With
+// --display, it also shows the frames in tev as they render (apps/umbra/tev.h).
 //
 // The render nodes render. `umbra render` forks one of its own, on the
 // devices --devices names (apps/umbra/devices.h), all by default, which
@@ -80,7 +79,7 @@
 // render's plan as step 4 below does, from the scene's layers without their
 // payloads, makes every check a render makes before it reads its run
 // directory, and prints on stdout one line of JSON with what it resolved:
-//   {"scene":"shot010","settings":"final",
+//   {"schema":1,"scene":"shot010","settings":"final",
 //    "directory":"/mnt/renders/shot010/final","frames":[1.0,2.0,3.0]}
 // `directory` is the settings' directory, absolute, the parent of the run
 // directories; `frames` are the time codes the run would render, after
@@ -93,7 +92,8 @@
 // error a render would report, when it would not.
 //
 // 1. Check its options before anything slow, so a usage error costs
-//    nothing: --devices=none without --cluster among them.
+//    nothing: --devices=none without --cluster among them
+//    (apps/umbra/commands/render_request.cc).
 // 2. Open the sockets it listens on: on the loopback alone, or, with
 //    --cluster, on --interface's address or every address, and the loopback,
 //    with the mDNS sockets of its announcement.
@@ -101,7 +101,8 @@
 //    child closes the sockets, ignores the terminal's signals and runs the
 //    render node, which connects over the loopback and ends once its
 //    connection closes.
-// 4. Start oneTBB and initialize the libraries. Read the render's plan from
+// 4. Start oneTBB and initialize the libraries. Read the render's plan
+//    (apps/umbra/commands/run_plan.cc, which prints it for --dry-run) from
 //    the scene's layers, without their payloads: its frames, refused when
 //    there are several and a product's name has no frame token, and its run
 //    directory, classified as empty or resumable, or refused when it holds
@@ -110,7 +111,7 @@
 // 5. Only then, create the run directory, if it is missing, and the
 //    report in it. From then on, SIGTERM and SIGTSTP ask the run to
 //    suspend, and SIGINT to cancel, which a second SIGINT confirms.
-// 6. Coordinate the run, frame after frame, each frame's line of the report
+// 6. Coordinate the run, frame after frame, each frame's stats file
 //    written as its report is made; the coordinator logs each frame's
 //    summary line, and the cluster map at the end
 //    (docs/adr/0023-phases-are-timed-and-reported.md). A run that completes
@@ -148,8 +149,8 @@ inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
 // ClassifyRunDirectory, ParseClusterOptions).
 inline constexpr std::array<cli::OptionSpec, 12> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
-                     "the devices of its own render node, or none for the "
-                     "render nodes of --cluster alone (default: all)"),
+                     "the devices of its own render node, all, or none for "
+                     "the render nodes of --cluster alone (default: all)"),
     cli::ValueOption('\0', "settings", "prim", {},
                      "the RenderSettings prim to render with "
                      "(default: the stage's)"),

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a CPU device's Embree account outlives it on the threads
-// that charged it (src/device/cpu/embree_memory.h). oneTBB tells an arena's
-// observer of a thread leaving the arena only while the observer is alive:
-// the pool threads still in a CPU device's arena as the device goes stay
-// charged to its account. Their next Embree allocation, in another arena
-// or none, must charge no account, not write into the gone device's.
-// AddressSanitizer catches the write into freed memory; without it, the
-// write corrupts the heap, which aborts later. Pool threads linger in an arena
-// longest on a loaded machine, where the test catches the write on every
-// run; idle, they often leave in time.
+// Tests of how a CPU device's Embree account outlives it on the threads that
+// charged it (src/device/cpu/embree_memory.h). oneTBB tells an arena's observer
+// of a thread leaving the arena only while the observer is alive: the pool
+// threads still in a CPU device's arena as the device goes stay charged to its
+// account. Their next Embree allocation, in another arena or none, must charge
+// no account, not write into the gone device's. AddressSanitizer catches the
+// write into freed memory; without it, the write corrupts the heap, which
+// aborts later. Pool threads linger in an arena longest on a loaded machine,
+// where the test catches the write on every run; idle, they often leave in
+// time.
 
 #include <embree4/rtcore.h>
 #include <gtest/gtest.h>
@@ -28,6 +28,8 @@
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/embree.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -75,9 +77,9 @@ struct Grid {
   std::vector<std::uint32_t> face_vertex_counts;
   std::array<std::span<const Float3>, 1> samples;
   // Its one instance, where the grid lies.
-  std::array<Imath::M44d, 1> identity = {Imath::M44d()};
+  std::array<math::Transformd<math::Object, math::World>, 1> identity{};
   std::array<Instance, 1> instances = {
-      Instance{.object_to_world = identity, .primvars = {}}};
+      Instance{.to_world = identity, .primvars = {}}};
   // The grid as prototype 0.
   Prototype prototype;
 };

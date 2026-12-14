@@ -38,7 +38,7 @@ pixel's samples that met each ID first. That coverage is a mean: the mean,
 over the samples, of 1 when a sample met the ID and 0 otherwise.
 
 - Each Cryptomatte var holds, per pixel, a fixed number K of pairs, an ID
-  and its coverage, ranked by coverage. K is fixed for the product, so the
+  and its coverage, ranked by coverage. K is fixed for each var at the commit, so the
   film is allocated at the commit and nothing grows while a product renders
   (docs/adr/0003-no-allocations-on-the-hot-path.md).
 - A batch of passes updates a pixel's pairs as a running mean does: the
@@ -66,5 +66,51 @@ over the samples, of 1 when a sample met the ID and 0 otherwise.
   so above K the coverage of the dropped IDs depends on how the passes were
   split between films. Below K the fold is exact. Cryptomatte's own
   renderers accept the same limit; a larger K costs memory and channels.
-- What the vars are named in UsdRender, and how many pairs a product asks
-  for, are #574's and #616's to settle.
+
+## Variance as written (#616)
+
+- Only the color's variance is written, as two raw sources
+  (docs/adr/0052-render-vars-are-named-as-hydra-names-them.md):
+  `variance` and `relativeVariance`, three channels each, R, G and B. It
+  is the color that shows where an image is still noisy and that adaptive
+  sampling measures; a variance of another var waits for a use.
+- What is written is the variance of the pixel's mean, the noise left in
+  the image, which falls toward 0 as samples accumulate: Bessel's
+  `(E[x²] − E[x]²) · N / (N − 1)` over the pixel's count N
+  (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md), and
+  for `relativeVariance` that over `E[x]²`. The variance of single samples
+  does not fall with N, so no threshold on it ever stops a pixel.
+- Each sample is squared in the space the color is written in, ACEScg:
+  a variance does not cross a change of color space channel by channel, so
+  a film that accumulated squares of CIE XYZ could not give ACEScg's.
+- The color's `E[x²]` is held only while a product has one of these vars
+  (or, later, adaptive sampling is on, which reads the same planes).
+- A pixel of fewer than 2 samples has no estimate and is written as 0; a
+  product whose `samplesPerPixel` is below 2 is warned of at the commit. A
+  pixel whose mean is 0 had only samples of 0, since radiance is not
+  negative, and its relative variance is written as 0.
+
+## Cryptomatte as written (#574)
+
+- Two raw sources (docs/adr/0052-render-vars-are-named-as-hydra-names-them.md):
+  `cryptoObject` and `cryptoMaterial`, written as the Cryptomatte
+  specification's layers `CryptoObject00…` and `CryptoMaterial00…`, two
+  ranks per RGBA layer, so that compositors find them unconfigured. An
+  asset's matte is left out: Hydra does not carry a prim's `kind`, and a
+  compositor can pick an asset's objects by their paths in the manifest.
+- An ID is the MurmurHash3_32 of a USD path, adjusted as the specification
+  says so that it never reads as a NaN, an infinity or a denormal float.
+  The object's path is the one `GetScenePrimPath` gives: each native
+  instance has its own, and a point instancer's instances share their
+  prototype's, so the manifest stays as large as the stage's prims and
+  every name is a USD path. The material's path is that of the bound
+  material; a prim on the fallback material has no material ID.
+- A sample's ID is that of the surface its camera ray meets first, after
+  the presence program (docs/adr/0047-opacity-is-decided-in-traversal-by-a-presence-program.md),
+  so stochastic opacity gives fractional coverage; a ray that meets nothing
+  counts toward no ID.
+- K is the RenderVar's `umbra:ranks` attribute, 6 when absent, per var.
+- The manifest, each name with its ID, is built by every render node's
+  sync, which knows the names it hashed, and sent to the coordinator with
+  the frame; the coordinator, which holds no stage, writes it in the
+  OpenEXR header. Every render node builds the same one.
