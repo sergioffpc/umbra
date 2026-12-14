@@ -154,10 +154,14 @@ PartTransforms RotationsOf(const pxr::VtValue& value,
   std::size_t zeros = 0;
   PartTransforms rotations = Matrices<pxr::GfQuath, pxr::GfQuatf, pxr::GfQuatd>(
       value, [&](const auto& rotation) {
-        // Widened to double, a component is either 0 or far from
-        // underflowing when squared: the quaternion is of length 0 exactly
-        // when every component is 0.
-        if (QuaternionComponents(rotation) == std::array{0.0, 0.0, 0.0, 0.0}) {
+        // Of length 0 as Imath measures it, √(r² + (i² + j² + k²)) in
+        // double, which a quaternion of tiny components underflows to too.
+        const std::array<double, 4> parts = QuaternionComponents(rotation);
+        const double squared_length =
+            (parts.at(0) * parts.at(0)) +
+            ((parts.at(1) * parts.at(1)) + (parts.at(2) * parts.at(2)) +
+             (parts.at(3) * parts.at(3)));
+        if (squared_length == 0.0) {
           ++zeros;
         }
         // Normalized first; the zero quaternion gives the identity.
