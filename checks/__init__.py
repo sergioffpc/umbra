@@ -3,7 +3,7 @@
 """Checks shared by the git hooks in .githooks/, forge and CI.
 
 Validator modules (branch_name, commit_message, and the file validators spdx,
-nolint, safety_comment, assume_nonnull, pragma_once, namespace,
+nolint, safety_comment, assume_nonnull, pragma_once, namespace, imath,
 file_description, file_length and reference_budget) expose a ``validate``
 function and a ``main`` entry point, so each can be run as ``python3 -m
 checks.<validator>``, with ``--json FILE`` to also write its failures as JSON

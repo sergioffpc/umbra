@@ -4,8 +4,9 @@
 
 The validators check SPDX headers, the NOLINT format, SAFETY comments,
 assume-nonnull headers, #pragma once in headers, namespaces matching their
-directory, the limits of lines of sources and headers and the size budget of
-the reference images. This module
+directory, Imath named only in umbra::math and the bridges, the limits of
+lines of sources and headers and the size budget of the reference images.
+This module
 validates the given files, all tracked files when none is given, or with
 --staged the staged content of the staged files (the pre-commit hook). With
 --json FILE it also writes the failures as JSON records (see
@@ -19,6 +20,7 @@ import sys
 
 from checks import assume_nonnull
 from checks import file_length
+from checks import imath
 from checks import namespace
 from checks import nolint
 from checks import pragma_once
@@ -36,6 +38,7 @@ VALIDATORS = (
     ("header without assume-nonnull", assume_nonnull),
     ("header not included once by #pragma once", pragma_once),
     ("namespace does not match the directory", namespace),
+    ("Imath named outside umbra::math", imath),
     ("file over its limit of lines", file_length),
 )
 
