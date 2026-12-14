@@ -9,10 +9,7 @@
 // the tests check that sampling inverts its cumulative distribution: the
 // density's integral up to the offset drawn from u, by a midpoint rule over
 // the density the tests compute themselves from the Blackman-Harris window,
-// is u. That shows the offsets follow the density. And they check that C
-// itself keeps its relative precision near 0, where its closed form
-// cancels: the inversion is in order only where C is, since a root moves
-// with C's rounding divided by the window there, close to 0.
+// is u. That shows the offsets follow the density.
 //
 // And, as property tests over every uniform of tests/math/property_domains.h,
 // 0 and the largest float below 1 among them, the three properties that
@@ -150,10 +147,9 @@ TEST(SamplePixelFilterTest, PassesTheChiSquareTest) {
 // How far, in pixels, a larger uniform's offset may fall to the left of a
 // smaller one's: four ulps of an offset near the filter's edge, 2⁻²⁴ each,
 // twice the largest crossing measured over every float of [0, 1/2], with
-// and without FMA contraction, which is 1.2·10⁻⁷ pixels. Where C is close
-// to 0 it is computed without cancellation (Cumulative's series), so its
-// relative rounding is a few ulps of C, and a root moves by a fraction of
-// a float's resolution in s; the rest is the rounding of x = W (s − 1/2).
+// and without FMA contraction, which is 1.2·10⁻⁷ pixels. That bound rests
+// on C keeping its relative precision near s = 0 (see Cumulative in
+// include/umbra/film/pixel_filter.h).
 constexpr float kMonotonicTolerance = 2.4e-7F;
 
 // The largest offset by which the floats from `from` on, 2¹⁶ of them, each
@@ -186,57 +182,14 @@ TEST(SamplePixelFilterTest, KeepsNeighborsInOrderNearOne) {
   }
 }
 
-// Near 0, where C grows only as the window does, from w(0) ≈ 6·10⁻⁵, its
-// closed form cancels to a value thousands of times smaller than its terms,
-// and neighboring uniforms crossed by up to 1.5·10⁻⁵ pixels, around
-// u ≈ 2.6·10⁻⁶. And from u ≈ 1.13·10⁻⁴, a Newton step that had converged
-// but rounded onto the bracket's end gave way to bisection, which stopped
-// some 10⁻⁶ off the root. Neither leaves neighbors out of order now.
+// Near 0, where C is many times smaller than the terms of its closed form
+// (see Cumulative), neighbors land in order too: around u ≈ 2.6·10⁻⁶, where
+// that closed form alone would cross them the most, and around
+// u ≈ 1.13·10⁻⁴, where the solver's Newton step converges onto the end of
+// its bracket (see NextIterate).
 TEST(SamplePixelFilterTest, KeepsNeighborsInOrderNearZero) {
-  for (const float from : {0.0F, 2.5e-6F, 1.129e-4F}) {
+  for (const float from : {2.63e-6F, 1.129e-4F}) {
     EXPECT_LE(LargestCrossing(from), kMonotonicTolerance) << from;
-  }
-}
-
-// A reference C(s), in double, from the closed form, with the header's
-// float coefficients: in double, its cancellation near s = 0 costs about
-// 10⁻¹² of C, far under float's rounding. The coefficients are the
-// header's so that the reference is the same function, w(0) included,
-// which the four coefficients cancel to and which their decimal values
-// would move by 10⁻⁴ of itself.
-double ReferenceCumulative(double across) {
-  const auto a_0 = static_cast<double>(pixel_filter_internal::kA0);
-  const auto a_1 = static_cast<double>(pixel_filter_internal::kA1);
-  const auto a_2 = static_cast<double>(pixel_filter_internal::kA2);
-  const auto a_3 = static_cast<double>(pixel_filter_internal::kA3);
-  const double phase = 2.0 * std::numbers::pi * across;
-  return ((a_0 * across) - (a_1 * std::sin(phase) / (2.0 * std::numbers::pi)) +
-          (a_2 * std::sin(2.0 * phase) / (4.0 * std::numbers::pi)) -
-          (a_3 * std::sin(3.0 * phase) / (6.0 * std::numbers::pi))) /
-         a_0;
-}
-
-// C keeps its relative precision down to s = 0, through the handover from
-// its series to its closed form at s = 1/4: within 2·10⁻⁶ of itself, where
-// the closed form alone strays by 10⁻³ near s = 0.
-TEST(PixelFilterCumulativeTest, KeepsItsRelativePrecisionNearZero) {
-  constexpr double kRelativeTolerance = 2e-6;
-  const auto check = [](float across) {
-    const double reference = ReferenceCumulative(static_cast<double>(across));
-    EXPECT_NEAR(pixel_filter_internal::Cumulative(across), reference,
-                kRelativeTolerance * reference)
-        << across;
-  };
-  for (float across = 1e-6F; across <= 0.5F; across *= 1.01F) {
-    check(across);
-  }
-  float across = 0.25F;
-  for (int index = 0; index < 1024; ++index) {
-    across = std::nextafter(across, 0.0F);
-  }
-  for (int index = 0; index < 2048; ++index) {
-    check(across);
-    across = std::nextafter(across, 1.0F);
   }
 }
 

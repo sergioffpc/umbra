@@ -61,6 +61,10 @@
 // from C(0) = 0 to C(1) = 1. A uniform u in [0, 1) maps to the offset
 // x = W (C⁻¹(u) − 1/2), which is distributed with p (inversion). C has no
 // closed-form inverse, so SamplePixelFilter solves C(s) = u numerically.
+// Near s = 0 the terms of C's closed form cancel to a value thousands of
+// times smaller than themselves, which float would round to a few digits;
+// there C is computed from its Taylor series about 0 instead, so that the
+// roots of neighboring uniforms stay in order.
 // By separability, the two axes are sampled apart from two uniforms.
 //
 // Sources:
@@ -78,6 +82,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 #include "umbra/core/safety.h"
@@ -153,10 +158,11 @@ constexpr std::array<float, kSeriesTerms> CumulativeSeries() {
   std::array<float, kSeriesTerms> series{};
   for (float& coefficient : series) {
     // At k = 0 the factors are all 1, and cₖ is c₀.
-    const double window =
+    const double window_coefficient =
         (order == 0 ? a_0 : 0.0) +
         (factor * (-a_1 + (four_power * a_2) - (nine_power * a_3)));
-    coefficient = static_cast<float>(window / ((2.0 * order + 1.0) * a_0));
+    coefficient =
+        static_cast<float>(window_coefficient / ((2.0 * order + 1.0) * a_0));
     ++order;
     factor *= -two_pi_squared / ((2.0 * order - 1.0) * (2.0 * order));
     four_power *= 4.0;
@@ -256,11 +262,11 @@ UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
     } else {
       low = across;
     }
-    // The Newton step along C'(s) = w(s) / a₀, or bisection where the slope
-    // vanishes.
+    // The Newton step along C'(s) = w(s) / a₀; where the slope vanishes, an
+    // infinite one, which leaves every bracket, for NextIterate to bisect.
     const float slope = Window(across) / kA0;
-    const float newton =
-        slope > 0.0F ? across - (error / slope) : 0.5F * (low + high);
+    const float newton = slope > 0.0F ? across - (error / slope)
+                                      : std::numeric_limits<float>::infinity();
     const float next = NextIterate(across, newton, low, high);
     const float step = std::fabs(next - across);
     across = next;
