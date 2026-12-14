@@ -6,7 +6,6 @@
 
 #include "device/commit_cases.h"
 
-#include <Imath/ImathVec.h>
 #include <benchmark/benchmark.h>
 
 #include <array>

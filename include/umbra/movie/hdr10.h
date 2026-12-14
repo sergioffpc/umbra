@@ -50,8 +50,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
 #include <array>
 #include <cstdint>
 #include <span>
@@ -92,7 +90,7 @@ struct YCbCrPicture {
 // Y′CbCr, the color differences averaged over each 2 × 2 block, in 10-bit
 // limited range. Each component is clamped to [0, 1] first, and one that is
 // not a number is taken as 0. `signal` holds width × height pixels.
-void ToYCbCr420(std::span<const Imath::V3f> signal,
+void ToYCbCr420(std::span<const std::array<float, 3>> signal,
                 std::array<std::int32_t, 2> size, YCbCrPicture& planes);
 
 // The content light levels of a movie, measured picture by picture.
@@ -101,7 +99,7 @@ class LightLevels {
   // Measures `signal`, a picture in PQ-encoded R′G′B′, one value per
   // pixel; components outside [0, 1] are clamped, and one that is not a
   // number is taken as 0, as ToYCbCr420 codes them.
-  void Add(std::span<const Imath::V3f> signal);
+  void Add(std::span<const std::array<float, 3>> signal);
 
   // MaxCLL and MaxFALL of the pictures added, in whole cd/m²; both 0 before
   // any.

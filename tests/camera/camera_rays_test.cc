@@ -39,8 +39,6 @@
 
 #include "umbra/camera/camera_rays.h"
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
 #include <fuzztest/fuzztest.h>
 #include <gtest/gtest.h>
 
@@ -60,6 +58,7 @@
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/direction.h"
+#include "umbra/math/plane.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
@@ -72,9 +71,7 @@ using CameraToWorld = math::Transformd<math::Camera, math::World>;
 
 // The identity, translated by `x_offset` meters along X.
 constexpr CameraToWorld TranslatedX(double x_offset) {
-  Imath::M44d matrix;
-  matrix.setTranslation(Imath::V3d(x_offset, 0.0, 0.0));
-  return CameraToWorld::FromImath(matrix);
+  return CameraToWorld::Translation(x_offset, 0.0, 0.0);
 }
 
 // A camera that does not move: one motion sample, at the origin, unrotated.
@@ -144,23 +141,23 @@ constexpr CameraSamples kBottomRight{
     .time = 0.5F,
 };
 
-// Expects `actual` to equal `expected` within float rounding.
-void ExpectVector(const Imath::V3f& actual, const Imath::V3f& expected) {
-  EXPECT_NEAR(actual.x, expected.x, 1e-6F);
-  EXPECT_NEAR(actual.y, expected.y, 1e-6F);
-  EXPECT_NEAR(actual.z, expected.z, 1e-6F);
+// The three numbers of a world point or direction, as a test expects them.
+using Numbers = std::array<float, 3>;
+
+// Expects the numbers of `actual`, a world point or direction, to equal
+// `expected` within float rounding.
+template <typename Value>
+void ExpectVector(const Value& actual, const Numbers& expected) {
+  EXPECT_NEAR(actual.x(), expected.at(0), 1e-6F);
+  EXPECT_NEAR(actual.y(), expected.at(1), 1e-6F);
+  EXPECT_NEAR(actual.z(), expected.at(2), 1e-6F);
 }
 
-// See the vector overload: the coordinates of a world point.
-void ExpectVector(const math::Pointf<math::World>& actual,
-                  const Imath::V3f& expected) {
-  ExpectVector(actual.ToImath(), expected);
-}
-
-// See the vector overload: the components of a world direction.
-void ExpectVector(const math::Directionf<math::World>& actual,
-                  const Imath::V3f& expected) {
-  ExpectVector(actual.ToImath(), expected);
+// The numbers of (`x`, `y`, `z`) normalized.
+Numbers Unit(float x, float y, float z) {
+  const math::Directionf<math::World> unit =
+      math::Normalized(math::Vectorf<math::World>(x, y, z)).direction;
+  return {unit.x(), unit.y(), unit.z()};
 }
 
 // The ray of `samples` at pixel (`column`, `row`) of `frame`.
@@ -181,11 +178,10 @@ void ExpectCorners(std::array<std::int32_t, 2> resolution,
       RayAt(PinholeCamera(), frame, resolution.at(0) - 1, resolution.at(1) - 1,
             kBottomRight);
 
-  ExpectVector(top_left.origin, Imath::V3f(0.0F));
-  ExpectVector(top_left.direction,
-               Imath::V3f(-0.5F * width, 0.5F * height, -1.0F).normalized());
+  ExpectVector(top_left.origin, Numbers{0.0F, 0.0F, 0.0F});
+  ExpectVector(top_left.direction, Unit(-0.5F * width, 0.5F * height, -1.0F));
   ExpectVector(bottom_right.direction,
-               Imath::V3f(0.5F * width, -0.5F * height, -1.0F).normalized());
+               Unit(0.5F * width, -0.5F * height, -1.0F));
 }
 
 // The image's center sees along the axis: the screen window is centered on
@@ -197,7 +193,7 @@ TEST(GenerateRayTest, LooksDownTheAxisAtTheCenter) {
 
   const CameraRay ray = RayAt(PinholeCamera(), frame, 1, 1, kBottomRight);
 
-  ExpectVector(ray.origin, Imath::V3f(0.0F));
+  ExpectVector(ray.origin, Numbers{0.0F, 0.0F, 0.0F});
   ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
 }
 
@@ -270,7 +266,7 @@ TEST(GenerateRayTest, TakesThePixelAspectRatio) {
 
   const CameraRay ray = RayAt(PinholeCamera(), FrameOf(image), 0, 0, kTopLeft);
 
-  ExpectVector(ray.direction, Imath::V3f(-1.0F, 0.5F, -1.0F).normalized());
+  ExpectVector(ray.direction, Unit(-1.0F, 0.5F, -1.0F));
 }
 
 // The offset shifts the screen window without turning the camera: the
@@ -284,7 +280,7 @@ TEST(GenerateRayTest, ShiftsByTheApertureOffset) {
 
   const CameraRay ray = RayAt(camera, frame, 3, 0, kBottomRight);
 
-  ExpectVector(ray.direction, Imath::V3f(0.5F, 0.25F, -1.0F).normalized());
+  ExpectVector(ray.direction, Unit(0.5F, 0.25F, -1.0F));
 }
 
 // The clipping planes lie across the axis, so an oblique ray reaches them
@@ -344,7 +340,7 @@ TEST(GenerateRayTest, LeavesTheLensForThePointInFocus) {
   const CameraRay ray = RayAt(LensCamera(), frame, 1, 1, samples);
 
   ExpectVector(ray.origin, {0.5F, 0.0F, 0.0F});
-  ExpectVector(ray.direction, Imath::V3f(-0.5F, 0.0F, -10.0F).normalized());
+  ExpectVector(ray.direction, Unit(-0.5F, 0.0F, -10.0F));
 }
 
 // The defining property of focus: whatever point of the lens a pixel's ray
@@ -354,10 +350,10 @@ TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
   const device::FrameParameters frame = FrameOf(
       ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
 
-  for (const Imath::V2f& lens : {
-           Imath::V2f(0.1F, 0.2F),
-           Imath::V2f(0.9F, 0.4F),
-           Imath::V2f(0.3F, 0.95F),
+  for (const math::Point2f<math::UnitSquare>& lens : {
+           math::Point2f<math::UnitSquare>(0.1F, 0.2F),
+           math::Point2f<math::UnitSquare>(0.9F, 0.4F),
+           math::Point2f<math::UnitSquare>(0.3F, 0.95F),
        }) {
     const CameraSamples samples{
         .filter = {-0.5F, -0.5F},
@@ -387,7 +383,7 @@ TEST(GenerateRayTest, IsAPinholeWithoutDepthOfField) {
 
   const CameraRay ray = RayAt(LensCamera(), frame, 1, 1, samples);
 
-  ExpectVector(ray.origin, Imath::V3f(0.0F));
+  ExpectVector(ray.origin, Numbers{0.0F, 0.0F, 0.0F});
   ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
 }
 
@@ -434,10 +430,8 @@ TEST(GenerateRayTest, StaysAtTheFrameWithoutMotionBlur) {
 // distances scale with it, so they stay distances in the world.
 TEST(GenerateRayTest, GivesWorldDirectionsOfUnitLength) {
   // A camera scaled twice: its clipping range is twice as far in the world.
-  Imath::M44d scaled;
-  scaled.setScale(2.0);
   const std::array<CameraToWorld, 1> camera_to_world{
-      CameraToWorld::FromImath(scaled)};
+      CameraToWorld::Scaling(2.0, 2.0, 2.0)};
   const device::FrameParameters frame = FrameOf(
       ImageOf({4, 4}, device::AspectRatioConformPolicy::kExpandAperture));
 
@@ -498,11 +492,11 @@ constexpr float kDiskUlps = 4.0F;
 // The property: the point of the lens at `across` and `down` lies within
 // the unit disk.
 void MapsIntoTheUnitDisk(float across, float down) {
-  const Imath::V2f point =
-      camera_rays_internal::ConcentricDisk(Imath::V2f(across, down));
-  EXPECT_LE(point.length(),
+  const math::Point2f<math::Lens> point =
+      camera_rays_internal::ConcentricDisk({across, down});
+  EXPECT_LE(math::Length(point - math::Point2f<math::Lens>()),
             1.0F + (kDiskUlps * std::numeric_limits<float>::epsilon()))
-      << point.x << ", " << point.y;
+      << point.x() << ", " << point.y();
 }
 FUZZ_TEST(ConcentricDiskTest, MapsIntoTheUnitDisk)
     .WithDomains(math::testing::Uniforms(), math::testing::Uniforms());
@@ -520,38 +514,47 @@ constexpr int kPointsPerSide = 64;
 // points adds 10⁻⁵.
 constexpr double kAreaTolerance = 1e-3;
 
+// A point of the unit square.
+using Uniforms = math::Point2f<math::UnitSquare>;
+// A step along the unit square.
+using UniformStep = math::Vector2f<math::UnitSquare>;
+
 // The point of the square of side kCellSide at `corner` reached `step`
 // points along its boundary, counterclockwise from that corner.
-Imath::V2f CellBoundary(const Imath::V2f& corner, int step) {
+Uniforms CellBoundary(const Uniforms& corner, int step) {
   const int side = step / kPointsPerSide;
   const float along = kCellSide * static_cast<float>(step % kPointsPerSide) /
                       static_cast<float>(kPointsPerSide);
-  const std::array<Imath::V2f, 4> starts{
-      corner, corner + Imath::V2f(kCellSide, 0.0F),
-      corner + Imath::V2f(kCellSide, kCellSide),
-      corner + Imath::V2f(0.0F, kCellSide)};
-  const std::array<Imath::V2f, 4> directions{
-      Imath::V2f(1.0F, 0.0F), Imath::V2f(0.0F, 1.0F), Imath::V2f(-1.0F, 0.0F),
-      Imath::V2f(0.0F, -1.0F)};
+  const std::array<Uniforms, 4> starts{
+      corner, corner + UniformStep(kCellSide, 0.0F),
+      corner + UniformStep(kCellSide, kCellSide),
+      corner + UniformStep(0.0F, kCellSide)};
+  const std::array<UniformStep, 4> directions{
+      UniformStep(1.0F, 0.0F), UniformStep(0.0F, 1.0F),
+      UniformStep(-1.0F, 0.0F), UniformStep(0.0F, -1.0F)};
   return starts.at(static_cast<std::size_t>(side)) +
          (along * directions.at(static_cast<std::size_t>(side)));
 }
 
+// The point of the lens the concentric map takes `uniforms` to, in double.
+math::Point2d<math::Lens> LensPoint(const Uniforms& uniforms) {
+  const math::Point2f<math::Lens> point =
+      camera_rays_internal::ConcentricDisk(uniforms);
+  return {static_cast<double>(point.x()), static_cast<double>(point.y())};
+}
+
 // The area of the image of the square at `corner`, by the shoelace formula
 // over its traced boundary, in double, about its first point.
-double ImageArea(const Imath::V2f& corner) {
+double ImageArea(const Uniforms& corner) {
   constexpr int kPoints = 4 * kPointsPerSide;
-  const Imath::V2d origin(
-      camera_rays_internal::ConcentricDisk(CellBoundary(corner, 0)));
+  const math::Point2d<math::Lens> origin = LensPoint(CellBoundary(corner, 0));
   double twice_area = 0.0;
   for (int step = 0; step < kPoints; ++step) {
-    const Imath::V2d from = Imath::V2d(camera_rays_internal::ConcentricDisk(
-                                CellBoundary(corner, step))) -
-                            origin;
-    const Imath::V2d to = Imath::V2d(camera_rays_internal::ConcentricDisk(
-                              CellBoundary(corner, (step + 1) % kPoints))) -
-                          origin;
-    twice_area += (from.x * to.y) - (from.y * to.x);
+    const math::Vector2d<math::Lens> from =
+        LensPoint(CellBoundary(corner, step)) - origin;
+    const math::Vector2d<math::Lens> to =
+        LensPoint(CellBoundary(corner, (step + 1) % kPoints)) - origin;
+    twice_area += (from.x() * to.y()) - (from.y() * to.x());
   }
   return 0.5 * twice_area;
 }
@@ -560,8 +563,7 @@ double ImageArea(const Imath::V2f& corner) {
 // kCellSide, maps to a region of π times its area, the disk's center and
 // its edge included.
 void PreservesArea(float across, float down) {
-  const Imath::V2f corner(across * (1.0F - kCellSide),
-                          down * (1.0F - kCellSide));
+  const Uniforms corner(across * (1.0F - kCellSide), down * (1.0F - kCellSide));
   const double expected =
       std::numbers::pi * static_cast<double>(kCellSide * kCellSide);
   EXPECT_NEAR(ImageArea(corner), expected, kAreaTolerance * expected);

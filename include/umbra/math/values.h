@@ -31,8 +31,8 @@
 // Every operation takes values of one space, and gives one of that space:
 // a value of another space, or of another kind where the algebra has no
 // meaning, does not compile. The numbers of a value are reached by name,
-// FromImath and ToImath, where code crosses to Imath's arithmetic or to a
-// layout a device fixes.
+// x(), y() and z(); its Imath value only within umbra::math, through
+// imath_internal::Access, where an operation forwards to Imath's.
 
 #pragma once
 
@@ -48,6 +48,41 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::math {
+
+namespace imath_internal {
+
+// The one way to the conversions between umbra's math types and Imath's,
+// which every type keeps private, and befriends this for: the code of
+// `umbra::math` reaches Imath's arithmetic through it, and no other module
+// names it, as no other module names Imath (checks/imath.py). The bridges of
+// `ext` take umbra's types and read their numbers by name.
+struct Access {
+  // The value of type `Value` that `held`, an Imath value, holds.
+  template <typename Value, typename Held>
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Value From(
+      const Held& held) {
+    return Value::FromImath(held);
+  }
+  // `value` as the Imath value it stands for.
+  template <typename Value>
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr auto To(const Value& value) {
+    return value.ToImath();
+  }
+};
+
+// See Access::From.
+template <typename Value, typename Held>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Value FromImath(const Held& held) {
+  return Access::From<Value>(held);
+}
+
+// See Access::To.
+template <typename Value>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr auto ToImath(const Value& value) {
+  return Access::To(value);
+}
+
+}  // namespace imath_internal
 
 // A point of `Space`, in meters, of scalar T.
 template <typename Space, typename T>
@@ -66,16 +101,6 @@ class Point {
         y_(static_cast<T>(other.y())),
         z_(static_cast<T>(other.z())) {}
 
-  // The point of the coordinates `value` holds.
-  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Point FromImath(
-      const Imath::Vec3<T>& value) {
-    return {value.x, value.y, value.z};
-  }
-  // Its coordinates, as Imath holds them.
-  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Vec3<T> ToImath() const {
-    return {x_, y_, z_};
-  }
-
   // Its coordinates, one by one.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr T x() const { return x_; }
   // See x().
@@ -87,6 +112,18 @@ class Point {
   friend constexpr bool operator==(const Point&, const Point&) = default;
 
  private:
+  friend struct imath_internal::Access;
+
+  // The point of the coordinates `value` holds.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Point FromImath(
+      const Imath::Vec3<T>& value) {
+    return {value.x, value.y, value.z};
+  }
+  // Its coordinates, as Imath holds them.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Vec3<T> ToImath() const {
+    return {x_, y_, z_};
+  }
+
   // Its three numbers, as Imath's Vec3 lays them out, kept as scalars so
   // that it copies as its bytes, which a Vec3, whose copy constructor is
   // its own, does not.
@@ -114,16 +151,6 @@ class Vector {
         y_(static_cast<T>(other.y())),
         z_(static_cast<T>(other.z())) {}
 
-  // The vector of the components `value` holds.
-  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Vector FromImath(
-      const Imath::Vec3<T>& value) {
-    return {value.x, value.y, value.z};
-  }
-  // Its components, as Imath holds them.
-  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Vec3<T> ToImath() const {
-    return {x_, y_, z_};
-  }
-
   // Its components, one by one.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr T x() const { return x_; }
   // See x().
@@ -135,6 +162,18 @@ class Vector {
   friend constexpr bool operator==(const Vector&, const Vector&) = default;
 
  private:
+  friend struct imath_internal::Access;
+
+  // The vector of the components `value` holds.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Vector FromImath(
+      const Imath::Vec3<T>& value) {
+    return {value.x, value.y, value.z};
+  }
+  // Its components, as Imath holds them.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Vec3<T> ToImath() const {
+    return {x_, y_, z_};
+  }
+
   // Its three numbers, as Imath's Vec3 lays them out, kept as scalars so
   // that it copies as its bytes, which a Vec3, whose copy constructor is
   // its own, does not.
@@ -159,25 +198,14 @@ class Normal {
   // (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
   UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Normal Along(
       const Vector<Space, T>& vector) {
-    return FromImath(vector.ToImath());
-  }
-  // The normal along `value`, normalized, which is not zero: see Along.
-  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Normal FromImath(
-      const Imath::Vec3<T>& value) {
-    UMBRA_DEBUG_ASSERT(value != Imath::Vec3<T>(T{0}),
-                       "a normal is made from a vector that is not zero");
-    return Normal(value.normalized());
+    return FromImath(imath_internal::ToImath(vector));
   }
   // The normal `other` is, in the precision of T: an explicit conversion,
   // which keeps the space.
   template <typename U>
   UMBRA_HOST_DEVICE constexpr explicit Normal(const Normal<Space, U>& other)
-      : Normal(Imath::Vec3<T>(other.ToImath())) {}
+      : Normal(Imath::Vec3<T>(imath_internal::ToImath(other))) {}
 
-  // Its components, as Imath holds them.
-  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Vec3<T> ToImath() const {
-    return {x_, y_, z_};
-  }
   // The same unit vector, as a vector: an explicit conversion, since a
   // vector does not transform as a normal does.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> AsVector() const {
@@ -188,6 +216,19 @@ class Normal {
   friend constexpr bool operator==(const Normal&, const Normal&) = default;
 
  private:
+  friend struct imath_internal::Access;
+
+  // The normal along `value`, normalized, which is not zero: see Along.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Normal FromImath(
+      const Imath::Vec3<T>& value) {
+    UMBRA_DEBUG_ASSERT(value != Imath::Vec3<T>(T{0}),
+                       "a normal is made from a vector that is not zero");
+    return Normal(value.normalized());
+  }
+  // Its components, as Imath holds them.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Vec3<T> ToImath() const {
+    return {x_, y_, z_};
+  }
   // Holds `unit`, of unit length.
   UMBRA_HOST_DEVICE constexpr explicit Normal(const Imath::Vec3<T>& unit)
       : x_(unit.x), y_(unit.y), z_(unit.z) {}
@@ -225,7 +266,8 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator-(
     const Point<Space, T>& head,
     const Point<Space, T>& tail) UMBRA_NONBLOCKING {
-  return Vector<Space, T>::FromImath(head.ToImath() - tail.ToImath());
+  return imath_internal::FromImath<Vector<Space, T>>(
+      imath_internal::ToImath(head) - imath_internal::ToImath(tail));
 }
 
 // The point `offset` away from `point`.
@@ -233,7 +275,8 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Point<Space, T> operator+(
     const Point<Space, T>& point,
     const Vector<Space, T>& offset) UMBRA_NONBLOCKING {
-  return Point<Space, T>::FromImath(point.ToImath() + offset.ToImath());
+  return imath_internal::FromImath<Point<Space, T>>(
+      imath_internal::ToImath(point) + imath_internal::ToImath(offset));
 }
 
 // The point `offset` back from `point`.
@@ -241,7 +284,8 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Point<Space, T> operator-(
     const Point<Space, T>& point,
     const Vector<Space, T>& offset) UMBRA_NONBLOCKING {
-  return Point<Space, T>::FromImath(point.ToImath() - offset.ToImath());
+  return imath_internal::FromImath<Point<Space, T>>(
+      imath_internal::ToImath(point) - imath_internal::ToImath(offset));
 }
 
 // The sum of two vectors.
@@ -249,7 +293,8 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator+(
     const Vector<Space, T>& left,
     const Vector<Space, T>& right) UMBRA_NONBLOCKING {
-  return Vector<Space, T>::FromImath(left.ToImath() + right.ToImath());
+  return imath_internal::FromImath<Vector<Space, T>>(
+      imath_internal::ToImath(left) + imath_internal::ToImath(right));
 }
 
 // The difference of two vectors.
@@ -257,21 +302,24 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator-(
     const Vector<Space, T>& left,
     const Vector<Space, T>& right) UMBRA_NONBLOCKING {
-  return Vector<Space, T>::FromImath(left.ToImath() - right.ToImath());
+  return imath_internal::FromImath<Vector<Space, T>>(
+      imath_internal::ToImath(left) - imath_internal::ToImath(right));
 }
 
 // The opposite of `vector`.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator-(
     const Vector<Space, T>& vector) UMBRA_NONBLOCKING {
-  return Vector<Space, T>::FromImath(-vector.ToImath());
+  return imath_internal::FromImath<Vector<Space, T>>(
+      -imath_internal::ToImath(vector));
 }
 
 // The opposite of `normal`, which faces the other side of its surface.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Normal<Space, T> operator-(
     const Normal<Space, T>& normal) UMBRA_NONBLOCKING {
-  return Normal<Space, T>::FromImath(-normal.ToImath());
+  return imath_internal::FromImath<Normal<Space, T>>(
+      -imath_internal::ToImath(normal));
 }
 
 // `vector` scaled by `scale`.
@@ -279,7 +327,8 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator*(
     std::type_identity_t<T> scale,
     const Vector<Space, T>& vector) UMBRA_NONBLOCKING {
-  return Vector<Space, T>::FromImath(scale * vector.ToImath());
+  return imath_internal::FromImath<Vector<Space, T>>(
+      scale * imath_internal::ToImath(vector));
 }
 
 // See the scale times a vector.
@@ -287,7 +336,8 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator*(
     const Vector<Space, T>& vector,
     std::type_identity_t<T> scale) UMBRA_NONBLOCKING {
-  return Vector<Space, T>::FromImath(vector.ToImath() * scale);
+  return imath_internal::FromImath<Vector<Space, T>>(
+      imath_internal::ToImath(vector) * scale);
 }
 
 // The dot product of two vectors: their lengths times the cosine of the
@@ -297,7 +347,7 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Dot(const Vector<Space, T>& left,
                                                 const Vector<Space, T>& right)
     UMBRA_NONBLOCKING {
-  return left.ToImath().dot(right.ToImath());
+  return imath_internal::ToImath(left).dot(imath_internal::ToImath(right));
 }
 
 // The dot product of a normal and a vector: the vector's length times the
@@ -306,7 +356,7 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Dot(const Normal<Space, T>& normal,
                                                 const Vector<Space, T>& vector)
     UMBRA_NONBLOCKING {
-  return normal.ToImath().dot(vector.ToImath());
+  return imath_internal::ToImath(normal).dot(imath_internal::ToImath(vector));
 }
 
 // See the dot product of a normal and a vector.
@@ -323,14 +373,15 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> Cross(
     const Vector<Space, T>& left,
     const Vector<Space, T>& right) UMBRA_NONBLOCKING {
-  return Vector<Space, T>::FromImath(left.ToImath().cross(right.ToImath()));
+  return imath_internal::FromImath<Vector<Space, T>>(
+      imath_internal::ToImath(left).cross(imath_internal::ToImath(right)));
 }
 
 // The length of `vector`, as Imath's length gives it.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Length(
     const Vector<Space, T>& vector) UMBRA_NONBLOCKING {
-  return vector.ToImath().length();
+  return imath_internal::ToImath(vector).length();
 }
 
 // The point `fraction` of the way from `start` to `end`, along the line
@@ -341,8 +392,8 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Point<Space, T> Lerp(
     const Point<Space, T>& start, const Point<Space, T>& end,
     std::type_identity_t<T> fraction) UMBRA_NONBLOCKING {
-  return Point<Space, T>::FromImath(
-      Imath::lerp(start.ToImath(), end.ToImath(), fraction));
+  return imath_internal::FromImath<Point<Space, T>>(Imath::lerp(
+      imath_internal::ToImath(start), imath_internal::ToImath(end), fraction));
 }
 
 namespace values_internal {

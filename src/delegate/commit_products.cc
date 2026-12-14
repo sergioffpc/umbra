@@ -19,7 +19,6 @@
 
 #include "commit_products.h"
 
-#include <Imath/ImathMatrix.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/usd/sdf/path.h>
 
@@ -45,6 +44,7 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/projection.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/render/render_vars.h"
@@ -88,7 +88,7 @@ std::expected<void, Error> PlaceCamera(RenderProduct& product,
       at_frame.camera_to_world.at(0);
   // A transform with no inverse maps the scene onto a plane or a point: no
   // world-to-camera transform exists to record.
-  const double determinant = camera_to_world.ToImath().determinant();
+  const double determinant = math::Determinant(camera_to_world);
   if (!std::isfinite(determinant) || determinant == 0.0) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
@@ -104,8 +104,8 @@ std::expected<void, Error> PlaceCamera(RenderProduct& product,
       math::Inverse(camera_to_world);
   product.world_to_camera = world_to_camera;
   // Row vectors: world-to-camera applies first, then the projection.
-  product.world_to_ndc = world_to_camera.ToImath() *
-                         camera::CameraToNdc(view, render::ImageOf(product));
+  product.world_to_ndc =
+      world_to_camera * camera::CameraToNdc(view, render::ImageOf(product));
   // The aperture, conformed to the image, may squeeze the pixels: the file
   // records the pixel aspect ratio that results.
   product.file_pixel_aspect_ratio = static_cast<float>(

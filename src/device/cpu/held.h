@@ -15,8 +15,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
 #include <optional>
 #include <vector>
 
@@ -24,6 +22,7 @@
 #include "copies.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/accel_update.h"
+#include "umbra/device/color.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
@@ -77,10 +76,10 @@ struct Held {
   // The base color of each material, by material id, resolved at every
   // commit (include/umbra/material/base_color.h); the fallback material's for
   // an id no material holds.
-  std::vector<Imath::V3f> base_colors;
+  std::vector<device::Color> base_colors;
   // The color of each light, by light id, which a ray that meets its shape
   // sees; black for an id no light holds.
-  std::vector<Imath::V3f> light_colors;
+  std::vector<device::Color> light_colors;
   // Every texture, by file and color space; the placeholder integrator
   // reads none.
   device::IdTable<Copy<device::Texture>, device::TextureId> textures;

@@ -69,24 +69,13 @@ template <typename Space>
 math::Transformd<Space, math::World> Translation(double x_offset,
                                                  double y_offset,
                                                  double z_offset) {
-  return math::Transformd<Space, math::World>::FromImath({
-      1.0,
-      0.0,
-      0.0,
-      0.0,  //
-      0.0,
-      1.0,
-      0.0,
-      0.0,  //
-      0.0,
-      0.0,
-      1.0,
-      0.0,  //
-      x_offset,
-      y_offset,
-      z_offset,
-      1.0,
-  });
+  const std::array<double, 16> numbers{
+      1.0,      0.0,      0.0,      0.0,  //
+      0.0,      1.0,      0.0,      0.0,  //
+      0.0,      0.0,      1.0,      0.0,  //
+      x_offset, y_offset, z_offset, 1.0,
+  };
+  return math::Transformd<Space, math::World>::FromRows(numbers);
 }
 
 // A rotation by `angle` radians about X, then a translation, from a light's
@@ -97,24 +86,13 @@ math::Transformd<math::Light, math::World> RotationX(double angle,
                                                      double z_offset) {
   const double cosine = std::cos(angle);
   const double sine = std::sin(angle);
-  return math::Transformd<math::Light, math::World>::FromImath({
-      1.0,
-      0.0,
-      0.0,
-      0.0,  //
-      0.0,
-      cosine,
-      sine,
-      0.0,  //
-      0.0,
-      -sine,
-      cosine,
-      0.0,  //
-      x_offset,
-      y_offset,
-      z_offset,
-      1.0,
-  });
+  const std::array<double, 16> numbers{
+      1.0,      0.0,      0.0,      0.0,  //
+      0.0,      cosine,   sine,     0.0,  //
+      0.0,      -sine,    cosine,   0.0,  //
+      x_offset, y_offset, z_offset, 1.0,
+  };
+  return math::Transformd<math::Light, math::World>::FromRows(numbers);
 }
 
 // A unit cube around the origin.

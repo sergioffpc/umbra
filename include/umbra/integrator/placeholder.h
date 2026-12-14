@@ -21,13 +21,13 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
+#include <array>
 #include <cstdint>
 
 #include "umbra/camera/camera_rays.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
+#include "umbra/device/color.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/film/accumulation.h"
 #include "umbra/integrator/camera_samples.h"
@@ -52,7 +52,7 @@ struct FirstHit {
       math::Normalf<math::World>::Along({0.0F, 0.0F, 1.0F});
   // The base color of what it meets, linear RGB in ACEScg: its material's,
   // or a light's own color; 0 when it meets nothing.
-  Imath::V3f base_color{0.0F};
+  device::Color base_color;
 };
 
 // What the pixels of a batch are sampled with. It points into the device's
@@ -78,7 +78,10 @@ template <typename Trace>
 UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
     const PixelSampling& sampling, std::int32_t column, std::int32_t row,
     const Trace& trace) UMBRA_NONBLOCKING {
-  Imath::V3f color(0.0F);
+  // A sum of colors, channel by channel.
+  float red = 0.0F;
+  float green = 0.0F;
+  float blue = 0.0F;
   // A sum of normals, not one.
   math::Vectorf<math::World> normal;
   float depth = 0.0F;
@@ -92,7 +95,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
         *sampling.camera, column, row, DrawCameraSamples(sampler));
     const FirstHit hit = trace(ray);
     if (hit.distance != light::kNoHit) {
-      color += hit.base_color;
+      red += std::get<0>(hit.base_color.rgb);
+      green += std::get<1>(hit.base_color.rgb);
+      blue += std::get<2>(hit.base_color.rgb);
       depth += hit.distance;
       normal = normal + hit.normal.AsVector();
     } else {
@@ -105,8 +110,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
   const std::uint32_t samples = sampling.passes.size();
   const float scale = samples > 0 ? 1.0F / static_cast<float>(samples) : 0.0F;
   return {
-      .color = {scale * color.x, scale * color.y, scale * color.z, 1.0F},
-      .albedo = {scale * color.x, scale * color.y, scale * color.z},
+      .color = {scale * red, scale * green, scale * blue, 1.0F},
+      .albedo = {scale * red, scale * green, scale * blue},
       .depth = scale * depth,
       .normal = {scale * normal.x(), scale * normal.y(), scale * normal.z()},
   };

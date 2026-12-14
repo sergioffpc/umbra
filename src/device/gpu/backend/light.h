@@ -15,7 +15,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
 #include <driver_types.h>
 
 #include <array>
@@ -29,6 +28,7 @@
 #include "instances.h"
 #include "support.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/color.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/light/light_shapes.h"
@@ -97,7 +97,7 @@ struct GpuLight {
   // light, a dome or a portal.
   std::optional<light::LightShape> shape;
   // Its color, linear RGB in ACEScg, which a ray that meets its shape sees.
-  Imath::V3f color{0.0F};
+  device::Color color;
   // The GAS of its shape's box; none when it has no shape.
   AccelStructure gas;
   // The records of its instances in the IAS, pointing to `gas`.

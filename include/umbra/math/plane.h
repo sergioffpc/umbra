@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The values of a plane: 2D points and vectors, typed as the 3D ones of
+// include/umbra/math/values.h are by their space (include/umbra/math/
+// spaces.h: Screen, Raster, Lens or UnitSquare) and their scalar. They hold
+// Imath's Vec2 and forward to Imath's operations
+// (docs/adr/0067-the-rest-of-imath-carries-its-space.md); single-source,
+// and never allocating (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+// The camera computes in four planes: a uniform sample lies in the unit
+// square; the concentric mapping takes it to a point of the lens's unit
+// disk, and the pixel filter to an offset in raster space, in pixels; and
+// a pixel's sample lands on a point of the screen window. As in 3D, a
+// point is a position and a vector a displacement: the difference of two
+// points is a vector, a point plus a vector is a point, and two points do
+// not add. A value of one plane does not mix with a value of another,
+// which is the mistake the tags are for: a raster offset in pixels added
+// to a screen point, unitless, compiles nowhere.
+//
+// 2D values that are not geometry, as a color's chromaticity is, are not
+// these: they are types of their own in their modules.
+
+#pragma once
+
+#include <Imath/ImathVec.h>
+
+#include <type_traits>
+
+#include "umbra/core/safety.h"
+#include "umbra/core/single_source.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::math {
+
+// A point of the plane `Space`, of scalar T.
+template <typename Space, typename T>
+class Point2 {
+ public:
+  // The origin of its plane.
+  constexpr Point2() = default;
+  // The point of coordinates (`x_coord`, `y_coord`).
+  UMBRA_HOST_DEVICE constexpr Point2(T x_coord, T y_coord)
+      : x_(x_coord), y_(y_coord) {}
+
+  // Its coordinates, one by one.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr T x() const { return x_; }
+  // See x().
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr T y() const { return y_; }
+
+  // Whether the two are the same point, coordinate for coordinate.
+  friend constexpr bool operator==(const Point2&, const Point2&) = default;
+
+ private:
+  friend struct imath_internal::Access;
+
+  // The point of the coordinates `value` holds.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Point2 FromImath(
+      const Imath::Vec2<T>& value) {
+    return {value.x, value.y};
+  }
+  // Its coordinates, as Imath holds them.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Vec2<T> ToImath() const {
+    return {x_, y_};
+  }
+
+  // Its two numbers, as Imath's Vec2 lays them out: see Point's.
+  T x_{0};
+  // See x_.
+  T y_{0};
+};
+
+// A vector of the plane `Space`, of any length, of scalar T.
+template <typename Space, typename T>
+class Vector2 {
+ public:
+  // The zero vector.
+  constexpr Vector2() = default;
+  // The vector of components (`x_coord`, `y_coord`).
+  UMBRA_HOST_DEVICE constexpr Vector2(T x_coord, T y_coord)
+      : x_(x_coord), y_(y_coord) {}
+
+  // Its components, one by one.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr T x() const { return x_; }
+  // See x().
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr T y() const { return y_; }
+
+  // Whether the two are the same vector, component for component.
+  friend constexpr bool operator==(const Vector2&, const Vector2&) = default;
+
+ private:
+  friend struct imath_internal::Access;
+
+  // The vector of the components `value` holds.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Vector2 FromImath(
+      const Imath::Vec2<T>& value) {
+    return {value.x, value.y};
+  }
+  // Its components, as Imath holds them.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Vec2<T> ToImath() const {
+    return {x_, y_};
+  }
+
+  // Its two numbers, as Imath's Vec2 lays them out.
+  T x_{0};
+  // See x_.
+  T y_{0};
+};
+
+// The 2D values in single precision, which the kernels compute in, and in
+// double precision, which the host computes in.
+template <typename Space>
+using Point2f = Point2<Space, float>;
+// See Point2f.
+template <typename Space>
+using Point2d = Point2<Space, double>;
+// See Point2f.
+template <typename Space>
+using Vector2f = Vector2<Space, float>;
+// See Point2f.
+template <typename Space>
+using Vector2d = Vector2<Space, double>;
+
+// The vector from `tail` to `head`.
+template <typename Space, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector2<Space, T> operator-(
+    const Point2<Space, T>& head,
+    const Point2<Space, T>& tail) UMBRA_NONBLOCKING {
+  return imath_internal::FromImath<Vector2<Space, T>>(
+      imath_internal::ToImath(head) - imath_internal::ToImath(tail));
+}
+
+// The point `offset` away from `point`.
+template <typename Space, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Point2<Space, T> operator+(
+    const Point2<Space, T>& point,
+    const Vector2<Space, T>& offset) UMBRA_NONBLOCKING {
+  return imath_internal::FromImath<Point2<Space, T>>(
+      imath_internal::ToImath(point) + imath_internal::ToImath(offset));
+}
+
+// The sum of two vectors.
+template <typename Space, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector2<Space, T> operator+(
+    const Vector2<Space, T>& left,
+    const Vector2<Space, T>& right) UMBRA_NONBLOCKING {
+  return imath_internal::FromImath<Vector2<Space, T>>(
+      imath_internal::ToImath(left) + imath_internal::ToImath(right));
+}
+
+// `vector` scaled by `scale`.
+template <typename Space, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector2<Space, T> operator*(
+    std::type_identity_t<T> scale,
+    const Vector2<Space, T>& vector) UMBRA_NONBLOCKING {
+  return imath_internal::FromImath<Vector2<Space, T>>(
+      scale * imath_internal::ToImath(vector));
+}
+
+// The length of `vector`, as Imath's length gives it.
+template <typename Space, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Length(
+    const Vector2<Space, T>& vector) UMBRA_NONBLOCKING {
+  return imath_internal::ToImath(vector).length();
+}
+
+static_assert(values_internal::kLaysOutAs<Point2f<Raster>, Imath::V2f>);
+static_assert(values_internal::kLaysOutAs<Point2d<Raster>, Imath::V2d>);
+static_assert(values_internal::kLaysOutAs<Vector2f<Raster>, Imath::V2f>);
+static_assert(values_internal::kLaysOutAs<Vector2d<Raster>, Imath::V2d>);
+
+}  // namespace umbra::math
+
+UMBRA_ASSUME_NONNULL_END

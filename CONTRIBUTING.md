@@ -809,19 +809,22 @@ Review checks these rules; no tool does.
   `Direction` is of unit length: made by `Normalized`, which gives the
   length too, or by the checked `FromUnit`; a cosine is `Cosine`, between
   directions and normals, never a `Dot` of vectors. A value of the wrong
-  space, or of the wrong kind, does not compile; never escape that with a
-  conversion to Imath and back. Imath is the framework underneath, named
-  only in `umbra::math` and in the bridges
+  space, or of the wrong kind, does not compile. Imath is the framework
+  underneath, named only in `umbra::math` and in the bridges
   (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
-- The migration is in stages: the device's interface (render data, the
-  film, the light shapes, the camera rays), its single-source code, the
-  CPU and GPU devices, the render delegate and a product's camera transform
-  in `render` and `remote` use `umbra::math` today, and the rest of the
-  code still names Imath's types. Where migrated code meets
-  code that is not, `FromImath` and `ToImath` mark the crossing. New code
-  for points, vectors, directions, normals and transforms uses
-  `umbra::math`; Imath's other types (2D vectors, 3×3 matrices, colors,
-  boxes, quaternions) stay until the last stage.
+- The rest of Imath carries its space too
+  (docs/adr/0067-the-rest-of-imath-carries-its-space.md): a 2D value is a
+  `Point2` or a `Vector2` of a plane space (`Screen`, `Raster`, `Lens`,
+  `UnitSquare`), a projection to NDC a `Projection<From>`, a bounding box
+  a `Box<Space>`, a rotation a `Rotation<From, To>`, a polar decomposition
+  `Decompose`'s; `Lerp`, `Clamp` and `IsFinite` are `umbra::math`'s. A
+  value with a meaning but no space, a color or a chromaticity, is a type
+  of the module it belongs to (`device::Color`). A new 2D value, box,
+  rotation or projection states its space, with a new tag if none fits.
+- The conversions to and from Imath are private to `umbra::math`; the
+  bridges read a value's numbers by name. `checks/imath.py`, run by
+  `forge lint` and the pre-commit hook, fails a file outside
+  `umbra::math` and the bridges that names Imath or `imath_internal`.
 - Never write a math function or type that Imath already has: dot and
   cross products, normalization, `Imath::lerp`, `Imath::clamp`, transforms
   of points and vectors, inverses, bounds. Every operation of
@@ -829,7 +832,7 @@ Review checks these rules; no tool does.
   Imath's types, in `umbra::math`.
 - OpenUSD's Gf types stay at the Hydra boundary: the render delegate
   converts them to umbra's math types where it reads them from Hydra, a
-  quaternion to Imath's, and computes only with those past that read
+  quaternion to a `Rotation`, and computes only with those past that read
   (`src/delegate/gf.h`).
 - Imath's throwing parts are not used: `Frustum` and the `exc`/`singExc`
   variants of the matrix functions. umbra checks degenerate input itself and

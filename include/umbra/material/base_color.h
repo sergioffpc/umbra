@@ -32,9 +32,8 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
 #include "umbra/core/safety.h"
+#include "umbra/device/color.h"
 #include "umbra/device/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -45,10 +44,17 @@ namespace umbra::material {
 // the mean reflectance photographers assume of a scene.
 inline constexpr float kFallbackBaseColor = 0.18F;
 
+// The base color of the fallback material: kFallbackBaseColor in each
+// channel.
+inline constexpr device::Color kFallbackColor{
+    .rgb = {kFallbackBaseColor, kFallbackBaseColor, kFallbackBaseColor},
+};
+
 // The base color of `material`, linear RGB in ACEScg: its surface's color
 // input times its weight, or kFallbackBaseColor in each channel when its
 // surface is not one of the nodes above or either input is connected.
-[[nodiscard]] Imath::V3f BaseColorOf(const device::MaterialNetwork& material);
+[[nodiscard]] device::Color BaseColorOf(
+    const device::MaterialNetwork& material);
 
 }  // namespace umbra::material
 

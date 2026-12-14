@@ -33,8 +33,28 @@
 //     an axis, in which a BSDF is written. It arrives with the path
 //     tracer, and has no tag yet.
 //
-// NDC is not one of them: the camera's projection onto its image divides
-// by the depth, which no affine transform does, and so it has no tag.
+// Five more frames serve the camera, its projection and its samples
+// (include/umbra/camera/camera_rays.h):
+//
+//   - NDC: normalized device coordinates, the frame a projection gives
+//     (include/umbra/math/projection.h), as OpenEXR's worldToNDC has it:
+//     the image's screen window from (0, 0) at its top left to (1, 1) at
+//     its bottom right, and the clipping range from 0 to 1 in z. The
+//     camera's projection onto it divides by the depth, which no affine
+//     transform does, so no Transform reaches it: only a Projection.
+//   - Screen space: the plane of the screen window, in camera space, at a
+//     distance of 1 in front of a perspective camera's lens (unitless) or
+//     through an orthographic camera's origin (in meters), x to the right
+//     and y up. It is 2D.
+//   - Raster space: the image's pixels, x to the right and y down, in
+//     pixels, the center of the pixel at column c and row r at
+//     (c + 1/2, r + 1/2). It is 2D.
+//   - Lens space: the unit disk of the lens, its center at the origin; the
+//     lens's radius scales it into camera space. It is 2D.
+//   - The unit square: [0, 1)², where a uniform sample of two numbers
+//     lies before it is mapped to a point of one of the others, of the
+//     lens by the concentric mapping, or to an offset in raster space by
+//     the pixel filter. It is 2D.
 //
 // A tag is an empty type: it costs nothing at run time and exists only for
 // the compiler. A value of one space and a value of another are of
@@ -64,6 +84,22 @@ struct Light {};
 
 // Dome space: a dome light's texture's frame, its top pole along +Y.
 struct Dome {};
+
+// NDC: the frame a camera's projection gives, its screen window from 0 to
+// 1 in x and y and its clipping range from 0 to 1 in z.
+struct Ndc {};
+
+// Screen space: the plane of a camera's screen window, y up.
+struct Screen {};
+
+// Raster space: an image's pixels, y down, in pixels.
+struct Raster {};
+
+// Lens space: the unit disk of a camera's lens.
+struct Lens {};
+
+// The unit square, [0, 1)², of a uniform sample of two numbers.
+struct UnitSquare {};
 
 }  // namespace umbra::math
 

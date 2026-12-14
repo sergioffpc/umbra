@@ -7,8 +7,6 @@
 
 #include "camera_domains.h"
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
 #include <fuzztest/fuzztest.h>
 
 #include <array>
@@ -19,6 +17,7 @@
 #include "umbra/device/camera.h"
 #include "umbra/device/image.h"
 #include "umbra/film/pixel_filter.h"
+#include "umbra/math/plane.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
@@ -41,11 +40,11 @@ struct OpticalSetup {
 // The image and the window of the screen it covers.
 struct Screen {
   // Pixels across and down.
-  Imath::V2f resolution{1.0F};
+  math::Vector2f<math::Raster> resolution{1.0F, 1.0F};
   // The window's bottom left.
-  Imath::V2f screen_min{0.0F};
+  math::Point2f<math::Screen> screen_min;
   // The window's width and height.
-  Imath::V2f screen_size{1.0F};
+  math::Vector2f<math::Screen> screen_size{1.0F, 1.0F};
 };
 
 // The clipping range, in meters.
@@ -114,9 +113,8 @@ fuzztest::Domain<Clipping> Clippings() {
 // The translation by `offset`, within the world.
 math::Transformd<math::World, math::World> Translation(
     const math::Vectord<math::World>& offset) {
-  Imath::M44d matrix;
-  matrix.setTranslation(Imath::V3d(offset.x(), offset.y(), offset.z()));
-  return math::Transformd<math::World, math::World>::FromImath(matrix);
+  return math::Transformd<math::World, math::World>::Translation(
+      offset.x(), offset.y(), offset.z());
 }
 
 // One to three motion samples: an invertible transform, then the same
@@ -180,7 +178,7 @@ fuzztest::Domain<CameraSamples> CameraSampleSets() {
       [](float filter_x, float filter_y, float lens_x, float lens_y,
          float time) {
         return CameraSamples{
-            .filter = film::SamplePixelFilter(filter_x, filter_y),
+            .filter = film::SamplePixelFilter({filter_x, filter_y}),
             .lens = {lens_x, lens_y},
             .time = time,
         };

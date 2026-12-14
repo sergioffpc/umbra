@@ -17,7 +17,6 @@
 
 #include "umbra/ext/ocio/ocio.h"
 
-#include <Imath/ImathVec.h>
 #include <OpenColorIO/OpenColorABI.h>
 #include <OpenColorIO/OpenColorIO.h>
 #include <OpenColorIO/OpenColorTypes.h>
@@ -229,12 +228,13 @@ std::expected<void, Error> ConvertToAcescg(std::string_view color_space,
   return {};
 }
 
-// OpenColorIO reads a V3f as packed RGB, three floats and nothing else.
-static_assert(sizeof(Imath::V3f) == 3 * sizeof(float));
+// OpenColorIO reads the pixels as packed RGB: each three floats and
+// nothing else.
+static_assert(sizeof(std::array<float, 3>) == 3 * sizeof(float));
 
-std::expected<void, Error> ConvertToDisplay(std::string_view display,
-                                            std::string_view view,
-                                            std::span<Imath::V3f> pixels) {
+std::expected<void, Error> ConvertToDisplay(
+    std::string_view display, std::string_view view,
+    std::span<std::array<float, 3>> pixels) {
   try {
     const colorio::ConstConfigRcPtr config = colorio::GetCurrentConfig();
     if (auto reference = FindColorSpace(*config, kReferenceSpace);

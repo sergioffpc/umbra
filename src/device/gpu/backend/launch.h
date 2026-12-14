@@ -56,7 +56,7 @@ struct LaunchParams {
   // for a light without one. The intersection program indexes it with the
   // instance id, which is the light's id.
   CUdeviceptr light_shapes = 0;
-  // The color of each light, by light id, an Imath::V3f each, which the
+  // The color of each light, by light id, a device::Color each, which the
   // closest-hit program of lights' shapes indexes with the instance id.
   CUdeviceptr light_colors = 0;
   // The materials of each prototype, by prototype id, a PrototypeMaterials
@@ -64,7 +64,7 @@ struct LaunchParams {
   // instance id, the prototype's id.
   CUdeviceptr prototype_materials = 0;
   std::uint32_t prototype_count = 0;
-  // The base color of each material, by material id, an Imath::V3f each
+  // The base color of each material, by material id, a device::Color each
   // (include/umbra/material/base_color.h).
   CUdeviceptr base_colors = 0;
   std::uint32_t base_color_count = 0;

@@ -13,7 +13,6 @@
 
 #pragma once
 
-#include <Imath/ImathBox.h>
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_geometry.h>
 #include <embree4/rtcore_ray.h>
@@ -23,6 +22,8 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/light/light_shapes.h"
+#include "umbra/math/box.h"
+#include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -41,9 +42,9 @@ template <typename From, typename To>
   return math::RowMajor<float>(transform);
 }
 
-// `bounds` as Embree's, min and max corners, in the same space; Embree's
-// padding fields are 0.
-[[nodiscard]] RTCBounds EmbreeBounds(const Imath::Box3f& bounds);
+// `bounds`, a light's shape's in its own space, as Embree's, min and max
+// corners, in the same space; Embree's padding fields are 0.
+[[nodiscard]] RTCBounds EmbreeBounds(const math::Boxf<math::Light>& bounds);
 
 // The lanes of a packet of `count` rays, nonzero where a ray is valid, from
 // the mask Embree passes a user geometry's callbacks.

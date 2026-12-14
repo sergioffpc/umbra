@@ -45,7 +45,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline camera::CameraSamples DrawCameraSamples(
   sampler.newDomain(static_cast<int>(sampling::SampleDomain::kTime))
       .drawSample<1>(time.data());
   return {
-      .filter = film::SamplePixelFilter(filter.front(), filter.back()),
+      .filter = film::SamplePixelFilter({filter.front(), filter.back()}),
       .lens = {lens.front(), lens.back()},
       .time = time.front(),
   };

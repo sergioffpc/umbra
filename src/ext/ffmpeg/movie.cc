@@ -60,8 +60,6 @@ extern "C" {
 #include <libavutil/rational.h>
 }
 
-#include <Imath/ImathVec.h>
-
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -215,7 +213,7 @@ bool IsPositive(Rational ratio) {
 }
 
 // Whether `chromaticity` is one: both xy coordinates in [0, 1].
-bool IsChromaticity(const Imath::V2d& chromaticity) {
+bool IsChromaticity(const Chromaticity& chromaticity) {
   return chromaticity.x >= 0.0 && chromaticity.x <= 1.0 &&
          chromaticity.y >= 0.0 && chromaticity.y <= 1.0;
 }

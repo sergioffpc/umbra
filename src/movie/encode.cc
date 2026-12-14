@@ -25,8 +25,6 @@
 
 #include "umbra/movie/encode.h"
 
-#include <Imath/ImathVec.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -80,11 +78,11 @@ constexpr std::size_t kMissingListed = 20;
 const ext::ffmpeg::MasteringDisplay kMasteringDisplay{
     .primaries =
         {
-            Imath::V2d(0.680, 0.320),
-            Imath::V2d(0.265, 0.690),
-            Imath::V2d(0.150, 0.060),
+            ext::ffmpeg::Chromaticity{.x = 0.680, .y = 0.320},
+            ext::ffmpeg::Chromaticity{.x = 0.265, .y = 0.690},
+            ext::ffmpeg::Chromaticity{.x = 0.150, .y = 0.060},
         },
-    .white_point = Imath::V2d(0.3127, 0.3290),
+    .white_point = {.x = 0.3127, .y = 0.3290},
     .min_luminance = 0.0001,
     .max_luminance = 1000.0,
 };
@@ -420,14 +418,18 @@ std::expected<Rational, Error> SampleAspectRatioOf(const Frame& frame) {
 }
 
 // The pixels of a picture of a sequence, to be converted in place.
-using Pixels = std::vector<Imath::V3f>;
+using Pixels = std::vector<std::array<float, 3>>;
 
 // Copies `source`, RGB triples, into `target`, one pixel per triple.
-void CopyRow(std::span<const float> source, std::span<Imath::V3f> target) {
+void CopyRow(std::span<const float> source,
+             std::span<std::array<float, 3>> target) {
   for (std::size_t pixel = 0; pixel < target.size(); ++pixel) {
     const std::span<const float> rgb = source.subspan(pixel * 3, 3);
-    target.subspan(pixel, 1).front() =
-        Imath::V3f(rgb.front(), rgb.subspan(1, 1).front(), rgb.back());
+    target.subspan(pixel, 1).front() = {
+        rgb.front(),
+        rgb.subspan(1, 1).front(),
+        rgb.back(),
+    };
   }
 }
 
@@ -436,7 +438,7 @@ void CopyRow(std::span<const float> source, std::span<Imath::V3f> target) {
 // reach.
 void PlaceInWindow(const Sequence& sequence, const ExrHeader& header,
                    std::span<const float> rgb, Pixels& pixels) {
-  std::ranges::fill(pixels, Imath::V3f(0.0F, 0.0F, 0.0F));
+  std::ranges::fill(pixels, std::array{0.0F, 0.0F, 0.0F});
   const std::array<std::int32_t, 2> data = header.data_origin;
   const std::array<std::int32_t, 2> display = sequence.origin;
   // The overlap of the two windows, in the frame's pixel coordinates.

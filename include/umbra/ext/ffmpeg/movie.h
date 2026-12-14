@@ -112,8 +112,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
 #include <array>
 #include <cstdint>
 #include <expected>
@@ -171,15 +169,25 @@ struct ColorDescription {
   ColorRange range = ColorRange::kLimited;
 };
 
+// A CIE 1931 xy chromaticity: the hue and saturation of a color, without
+// its luminance, each coordinate in [0, 1]. Not a point of space: a
+// plain pair, as the mastering display's metadata carries it.
+struct Chromaticity {
+  // The share of the tristimulus X in X + Y + Z.
+  double x = 0.0;
+  // The share of the tristimulus Y in X + Y + Z.
+  double y = 0.0;
+};
+
 // The mastering display of SMPTE ST 2086: the display the pictures were
 // made for. The MP4 stores the chromaticities in steps of 0.00002 and the
 // luminances in steps of 0.0001 cd/m², to which they are rounded.
 struct MasteringDisplay {
   // The CIE 1931 xy chromaticities of its red, green and blue primaries, in
   // that order, each coordinate in [0, 1].
-  std::array<Imath::V2d, 3> primaries{};
+  std::array<Chromaticity, 3> primaries{};
   // The xy chromaticity of its white, in [0, 1].
-  Imath::V2d white_point{0.0, 0.0};
+  Chromaticity white_point;
   // Its least luminance, in cd/m², at least 0 and below max_luminance.
   double min_luminance = 0.0;
   // Its greatest luminance, in cd/m², at most 10000 (PQ's peak).

@@ -16,8 +16,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -29,6 +27,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/projection.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 
@@ -145,7 +144,7 @@ struct RenderProduct {
   // (1, 1) at the bottom right once divided by w. Written into the file's
   // header, so that a later step can project world points into the image.
   math::Transformd<math::World, math::Camera> world_to_camera;
-  Imath::M44d world_to_ndc;
+  math::Projectiond<math::World> world_to_ndc;
   // The pixel aspect ratio of its file: pixel_aspect_ratio, or that which
   // the conform policy kAdjustPixelAspectRatio gives.
   float file_pixel_aspect_ratio = 1.0F;

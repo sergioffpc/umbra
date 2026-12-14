@@ -10,7 +10,6 @@
 
 #include "umbra/material/base_color.h"
 
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -23,7 +22,7 @@
 namespace umbra::material {
 namespace {
 
-const Imath::V3f kGray(kFallbackBaseColor);
+const std::array<float, 3> kGray = kFallbackColor.rgb;
 
 // A network of `nodes` whose surface is the output of node `surface`.
 device::MaterialNetwork NetworkOf(std::span<const device::MaterialNode> nodes,
@@ -59,7 +58,8 @@ TEST(BaseColorTest, IsAPreviewSurfacesDiffuseColor) {
   const std::array nodes = {
       NodeOf("ND_UsdPreviewSurface_surfaceshader", parameters),
   };
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 0)), Imath::V3f(0.63F, 0.065F, 0.05F));
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 0)).rgb,
+            (std::array{0.63F, 0.065F, 0.05F}));
 }
 
 TEST(BaseColorTest, TakesTheDefaultOfAnInputNotGiven) {
@@ -67,8 +67,9 @@ TEST(BaseColorTest, TakesTheDefaultOfAnInputNotGiven) {
       NodeOf("ND_UsdPreviewSurface_surfaceshader"),
       NodeOf("ND_gltf_pbr_surfaceshader"),
   };
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 0)), kGray);
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)), Imath::V3f(1.0F));
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 0)).rgb, kGray);
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)).rgb,
+            (std::array{1.0F, 1.0F, 1.0F}));
 }
 
 TEST(BaseColorTest, ScalesAStandardSurfacesColorByItsWeight) {
@@ -83,9 +84,11 @@ TEST(BaseColorTest, ScalesAStandardSurfacesColorByItsWeight) {
       NodeOf("ND_standard_surface_surfaceshader", parameters),
       NodeOf("ND_standard_surface_surfaceshader"),
   };
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 0)), Imath::V3f(0.5F, 0.25F, 0.0F));
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 0)).rgb,
+            (std::array{0.5F, 0.25F, 0.0F}));
   // base_color 0.8 and base 1.
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)), Imath::V3f(0.8F));
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)).rgb,
+            (std::array{0.8F, 0.8F, 0.8F}));
 }
 
 TEST(BaseColorTest, FollowsASurfaceToItsBsdf) {
@@ -101,7 +104,8 @@ TEST(BaseColorTest, FollowsASurfaceToItsBsdf) {
       NodeOf("ND_oren_nayar_diffuse_bsdf", parameters),
       NodeOf("ND_surface", {}, connections),
   };
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)), Imath::V3f(0.2F, 0.4F, 0.6F));
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)).rgb,
+            (std::array{0.2F, 0.4F, 0.6F}));
 }
 
 TEST(BaseColorTest, IsGrayWhenTheColorIsConnected) {
@@ -113,7 +117,7 @@ TEST(BaseColorTest, IsGrayWhenTheColorIsConnected) {
       NodeOf("ND_UsdPrimvarReader_vector3"),
       NodeOf("ND_UsdPreviewSurface_surfaceshader", {}, connections),
   };
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)), kGray);
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)).rgb, kGray);
 }
 
 TEST(BaseColorTest, IsGrayWhenTheWeightIsConnected) {
@@ -124,22 +128,22 @@ TEST(BaseColorTest, IsGrayWhenTheWeightIsConnected) {
       NodeOf("ND_image_float"),
       NodeOf("ND_standard_surface_surfaceshader", {}, connections),
   };
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)), kGray);
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)).rgb, kGray);
 }
 
 TEST(BaseColorTest, IsGrayForAShaderItDoesNotRead) {
   device::MaterialNode osl = NodeOf("/shaders/plastic.oso");
   osl.kind = device::ShaderKind::kOsl;
   const std::array nodes = {osl, NodeOf("ND_surface_unlit")};
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 0)), kGray);
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)), kGray);
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 0)).rgb, kGray);
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)).rgb, kGray);
 }
 
 TEST(BaseColorTest, IsGrayWithoutASurface) {
   const std::array nodes = {NodeOf("ND_surface")};
   // A surface past the nodes, and an ND_surface with no BSDF.
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)), kGray);
-  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 0)), kGray);
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)).rgb, kGray);
+  EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 0)).rgb, kGray);
 }
 
 }  // namespace

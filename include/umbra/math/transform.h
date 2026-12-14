@@ -61,6 +61,7 @@
 
 #pragma once
 
+#include <Imath/ImathBoxAlgo.h>
 #include <Imath/ImathFun.h>
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
@@ -73,6 +74,7 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
+#include "umbra/math/box.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
@@ -82,9 +84,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::math {
 
 // The operations on Imath's own types that Imath has no function for, which
-// Transform forwards to, and which the code that still names Imath's types
-// calls until it is migrated.
-namespace imath {
+// Transform and Projection forward to.
+namespace imath_internal {
 
 // The image p·A + t of the point `point` by the affine transform
 // `transform`: its linear part, then its translation, in the units of the
@@ -121,8 +122,6 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Vec3<T> TransformNormal(
       .normalized();
 }
 
-namespace imath_internal {
-
 // `value` as T: itself when it is a T already, so that no cast appears
 // where none is needed, and a narrowing one (double to float) is explicit.
 template <typename T, typename S>
@@ -133,8 +132,6 @@ template <typename T, typename S>
     return static_cast<T>(value);
   }
 }
-
-}  // namespace imath_internal
 
 // The 16 numbers of `matrix`, row by row, as T: m₀₀ m₀₁ m₀₂ m₀₃ m₁₀ ... m₃₃,
 // the translation at indices 12 to 14. The same 16 numbers are the matrix
@@ -150,14 +147,22 @@ template <typename T, typename S>
   std::size_t index = 0;
   for (const auto& row : std::span(matrix.x)) {
     for (const S value : std::span(row)) {
-      numbers.at(index) = imath_internal::Converted<T>(value);
+      numbers.at(index) = Converted<T>(value);
       ++index;
     }
   }
   return numbers;
 }
 
-}  // namespace imath
+// The matrix whose numbers, row by row, are `numbers`.
+template <typename T, std::size_t... Index>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Matrix44<T> MatrixOfRows(
+    const std::array<T, 16>& numbers,
+    std::index_sequence<Index...> /*indices*/) {
+  return Imath::Matrix44<T>(std::get<Index>(numbers)...);
+}
+
+}  // namespace imath_internal
 
 // An affine transform from the space `From` to the space `To`, for row
 // vectors, of scalar T: exactly the numbers of its matrix, with no inverse
@@ -174,31 +179,64 @@ class Transform {
   template <typename U>
   UMBRA_HOST_DEVICE constexpr explicit Transform(
       const Transform<From, To, U>& other)
-      : Transform(Imath::Matrix44<T>(other.ToImath())) {}
+      : Transform(Imath::Matrix44<T>(imath_internal::ToImath(other))) {}
 
-  // The transform `matrix` is, for row vectors: affine, its last column
-  // (0, 0, 0, 1)ᵀ.
-  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Transform FromImath(
-      const Imath::Matrix44<T>& matrix) {
-    return Transform(matrix);
+  // The transform whose matrix, for row vectors, has `numbers` row by row:
+  // m₀₀ m₀₁ m₀₂ m₀₃ m₁₀ ... m₃₃, the translation at indices 12 to 14.
+  // Affine: its last column (indices 3, 7, 11 and 15) is (0, 0, 0, 1)ᵀ.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Transform FromRows(
+      const std::array<T, 16>& numbers) {
+    Transform transform;
+    transform.numbers_ = numbers;
+    return transform;
   }
-  // Its matrix, as Imath holds it.
-  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Matrix44<T> ToImath() const {
-    return MatrixOf(std::make_index_sequence<16>());
+  // The translation by (`x_offset`, `y_offset`, `z_offset`), in meters:
+  // the identity with the offset in its last row.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Transform Translation(
+      T x_offset, T y_offset, T z_offset) {
+    const std::array<T, 16> numbers{
+        T{1},     T{0},     T{0},     T{0},  //
+        T{0},     T{1},     T{0},     T{0},  //
+        T{0},     T{0},     T{1},     T{0},  //
+        x_offset, y_offset, z_offset, T{1},
+    };
+    return FromRows(numbers);
+  }
+  // The scale by `x_factor`, `y_factor` and `z_factor` along the three
+  // axes, unitless: diag(x, y, z, 1).
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Transform Scaling(
+      T x_factor, T y_factor, T z_factor) {
+    const std::array<T, 16> numbers{
+        x_factor, T{0},     T{0},     T{0},  //
+        T{0},     y_factor, T{0},     T{0},  //
+        T{0},     T{0},     z_factor, T{0},  //
+        T{0},     T{0},     T{0},     T{1},
+    };
+    return FromRows(numbers);
+  }
+  // The rotation by the Euler angles `x_angle`, `y_angle` and `z_angle`, in
+  // radians: about X, then Y, then Z, as Imath's setEulerAngles builds it.
+  // Host code.
+  [[nodiscard]] static Transform EulerRotation(T x_angle, T y_angle,
+                                               T z_angle) {
+    Imath::Matrix44<T> matrix;
+    matrix.setEulerAngles(Imath::Vec3<T>(x_angle, y_angle, z_angle));
+    return Transform(matrix);
   }
 
   // The image of `point`: p·A + t.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Point<To, T> operator()(
       const Point<From, T>& point) const UMBRA_NONBLOCKING {
-    return Point<To, T>::FromImath(
-        imath::TransformPoint(ToImath(), point.ToImath()));
+    return imath_internal::FromImath<Point<To, T>>(
+        imath_internal::TransformPoint(ToImath(),
+                                       imath_internal::ToImath(point)));
   }
   // The image of `vector`: v·A, by Imath's multDirMatrix.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<To, T> operator()(
       const Vector<From, T>& vector) const UMBRA_NONBLOCKING {
     Imath::Vec3<T> image(T{0});
-    ToImath().multDirMatrix(vector.ToImath(), image);
-    return Vector<To, T>::FromImath(image);
+    ToImath().multDirMatrix(imath_internal::ToImath(vector), image);
+    return imath_internal::FromImath<Vector<To, T>>(image);
   }
   // The image of `direction`: v·A, a vector, not a direction, since A may
   // scale it. Normalized again (see Normalized), it gives back a direction
@@ -211,8 +249,24 @@ class Transform {
   // renormalized.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Normal<To, T> operator()(
       const Normal<From, T>& normal) const UMBRA_NONBLOCKING {
-    return Normal<To, T>::FromImath(
-        imath::TransformNormal(ToImath(), normal.ToImath()));
+    return imath_internal::FromImath<Normal<To, T>>(
+        imath_internal::TransformNormal(ToImath(),
+                                        imath_internal::ToImath(normal)));
+  }
+
+  // The image of `box`: the box that bounds the images of its eight
+  // corners, by Imath's affineTransform. It may be larger than the box of
+  // the images of the points `box` bounds, where the transform turns.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Box<To, T> operator()(
+      const Box<From, T>& box) const UMBRA_NONBLOCKING {
+    return imath_internal::FromImath<Box<To, T>>(
+        Imath::affineTransform(imath_internal::ToImath(box), ToImath()));
+  }
+
+  // Its 16 numbers, row by row: see FromRows.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr const std::array<T, 16>& Rows()
+      const {
+    return numbers_;
   }
 
   // Whether the two are the same transform, number for number.
@@ -220,11 +274,18 @@ class Transform {
                                    const Transform&) = default;
 
  private:
-  // The matrix of its numbers, `Index` naming each in turn.
-  template <std::size_t... Index>
-  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Matrix44<T> MatrixOf(
-      std::index_sequence<Index...> /*indices*/) const {
-    return Imath::Matrix44<T>(std::get<Index>(numbers_)...);
+  friend struct imath_internal::Access;
+
+  // The transform `matrix` is, for row vectors: affine, its last column
+  // (0, 0, 0, 1)ᵀ.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Transform FromImath(
+      const Imath::Matrix44<T>& matrix) {
+    return Transform(matrix);
+  }
+  // Its matrix, as Imath holds it.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Matrix44<T> ToImath() const {
+    return imath_internal::MatrixOfRows(numbers_,
+                                        std::make_index_sequence<16>());
   }
 
   // Holds the numbers of `matrix`.
@@ -261,7 +322,8 @@ template <typename A, typename B, typename C, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Transform<A, C, T> operator*(
     const Transform<A, B, T>& first,
     const Transform<B, C, T>& second) UMBRA_NONBLOCKING {
-  return Transform<A, C, T>::FromImath(first.ToImath() * second.ToImath());
+  return imath_internal::FromImath<Transform<A, C, T>>(
+      imath_internal::ToImath(first) * imath_internal::ToImath(second));
 }
 
 // The inverse of `transform`, back from the space it gives to the space it
@@ -270,7 +332,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Transform<A, C, T> operator*(
 template <typename From, typename To, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Transform<To, From, T> Inverse(
     const Transform<From, To, T>& transform) UMBRA_NONBLOCKING {
-  return Transform<To, From, T>::FromImath(transform.ToImath().inverse());
+  return imath_internal::FromImath<Transform<To, From, T>>(
+      imath_internal::ToImath(transform).inverse());
 }
 
 // The linear interpolation of the 16 numbers of `start` and `end`, at
@@ -281,16 +344,25 @@ template <typename From, typename To, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Transform<From, To, T> Lerp(
     const Transform<From, To, T>& start, const Transform<From, To, T>& end,
     std::type_identity_t<T> fraction) UMBRA_NONBLOCKING {
-  return Transform<From, To, T>::FromImath(
-      Imath::lerp(start.ToImath(), end.ToImath(), fraction));
+  return imath_internal::FromImath<Transform<From, To, T>>(Imath::lerp(
+      imath_internal::ToImath(start), imath_internal::ToImath(end), fraction));
 }
 
-// The 16 numbers of `transform`, row by row, as U: see imath::RowMajor.
-// Host code.
+// The 16 numbers of `transform`, row by row, as U: see
+// imath_internal::RowMajor. Host code.
 template <typename U, typename From, typename To, typename T>
 [[nodiscard]] inline std::array<U, 16> RowMajor(
     const Transform<From, To, T>& transform) {
-  return imath::RowMajor<U>(transform.ToImath());
+  return imath_internal::RowMajor<U>(imath_internal::ToImath(transform));
+}
+
+// The determinant of `transform`'s matrix, by Imath's: that of its linear
+// part, since the last column is (0, 0, 0, 1)ᵀ. The factor by which it
+// scales volumes, negative where it mirrors, and 0 where it has no inverse.
+template <typename From, typename To, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Determinant(
+    const Transform<From, To, T>& transform) UMBRA_NONBLOCKING {
+  return imath_internal::ToImath(transform).determinant();
 }
 
 static_assert(

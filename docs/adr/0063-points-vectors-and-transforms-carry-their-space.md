@@ -1,5 +1,10 @@
 # Points, vectors and transforms carry their space
 
+Revised by docs/adr/0067-the-rest-of-imath-carries-its-space.md: the rest
+of Imath carries its space too, NDC is a tagged space, the image of a
+`Projection`, and the conversions to and from Imath are private to
+`umbra::math`, which `checks/imath.py` enforces.
+
 This decision revises docs/adr/0019-imath-is-the-math-framework.md. It
 supersedes its rule that umbra's vectors, points and matrices *are* Imath's
 types, and its section "How umbra calls it". ADR 0019's other rule stands:

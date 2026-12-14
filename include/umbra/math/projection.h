@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Projections into NDC (include/umbra/math/spaces.h): a projective 4×4
+// matrix, for row vectors as every transform is, typed by the space it
+// starts from. It holds Imath's Matrix44 and forwards to Imath's
+// operations (docs/adr/0067-the-rest-of-imath-carries-its-space.md);
+// single-source, and never allocating
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+// An affine transform keeps its last column (0, 0, 0, 1)ᵀ, so the w of a
+// point's image [x y z 1]·M is 1 (see include/umbra/math/transform.h). A
+// perspective projection does not: its last column makes w the point's
+// depth, and the point's image is (x', y', z') / w, the homogeneous divide,
+// which shrinks what is farther away. That divide is no affine transform,
+// and so a projection is not a Transform: it takes points only, since a
+// vector or a normal has no image under it that is a vector or a normal of
+// NDC, and nothing comes after it. A transform before it composes into it:
+// Transform<A, B> then Projection<B> is a Projection<A>, as world-to-camera
+// then camera-to-NDC is world-to-NDC.
+
+#pragma once
+
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
+
+#include <array>
+#include <cstddef>
+#include <utility>
+
+#include "umbra/core/safety.h"
+#include "umbra/core/single_source.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::math {
+
+// A projection from the space `From` into NDC, for row vectors, of scalar
+// T: exactly the numbers of its matrix.
+template <typename From, typename T>
+class Projection {
+ public:
+  // The identity's matrix: a value to assign over.
+  constexpr Projection() = default;
+
+  // The projection whose matrix, for row vectors, has `numbers` row by row:
+  // m₀₀ m₀₁ m₀₂ m₀₃ m₁₀ ... m₃₃.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Projection FromRows(
+      const std::array<T, 16>& numbers) {
+    Projection projection;
+    projection.numbers_ = numbers;
+    return projection;
+  }
+
+  // The image of `point`: [x y z 1]·M, divided by its w, by Imath's
+  // multVecMatrix.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Point<Ndc, T> operator()(
+      const Point<From, T>& point) const UMBRA_NONBLOCKING {
+    Imath::Vec3<T> image(T{0});
+    ToImath().multVecMatrix(imath_internal::ToImath(point), image);
+    return imath_internal::FromImath<Point<Ndc, T>>(image);
+  }
+
+  // Its 16 numbers, row by row: see FromRows.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr const std::array<T, 16>& Rows()
+      const {
+    return numbers_;
+  }
+
+  // Whether the two are the same projection, number for number.
+  friend constexpr bool operator==(const Projection&,
+                                   const Projection&) = default;
+
+ private:
+  friend struct imath_internal::Access;
+
+  // The projection `matrix` is, for row vectors.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Projection FromImath(
+      const Imath::Matrix44<T>& matrix) {
+    const std::array<T, 16> numbers{
+        matrix.x[0][0], matrix.x[0][1], matrix.x[0][2], matrix.x[0][3],  //
+        matrix.x[1][0], matrix.x[1][1], matrix.x[1][2], matrix.x[1][3],  //
+        matrix.x[2][0], matrix.x[2][1], matrix.x[2][2], matrix.x[2][3],  //
+        matrix.x[3][0], matrix.x[3][1], matrix.x[3][2], matrix.x[3][3],
+    };
+    return FromRows(numbers);
+  }
+  // Its matrix, as Imath holds it.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Matrix44<T> ToImath() const {
+    return imath_internal::MatrixOfRows(numbers_,
+                                        std::make_index_sequence<16>());
+  }
+
+  // Its 16 numbers row by row, as Imath's Matrix44 lays them out: see
+  // Transform's. The identity's by default.
+  std::array<T, 16> numbers_{
+      T{1}, T{0}, T{0}, T{0}, T{0}, T{1}, T{0}, T{0},
+      T{0}, T{0}, T{1}, T{0}, T{0}, T{0}, T{0}, T{1},
+  };
+};
+
+// The projections in single precision, and in double precision, which
+// the host computes in.
+template <typename From>
+using Projectionf = Projection<From, float>;
+// See Projectionf.
+template <typename From>
+using Projectiond = Projection<From, double>;
+
+// `transform`, then `projection`: from the space `transform` starts from
+// into NDC, left to right as row vectors compose.
+template <typename A, typename B, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Projection<A, T> operator*(
+    const Transform<A, B, T>& transform,
+    const Projection<B, T>& projection) UMBRA_NONBLOCKING {
+  return imath_internal::FromImath<Projection<A, T>>(
+      imath_internal::ToImath(transform) * imath_internal::ToImath(projection));
+}
+
+// The 16 numbers of `projection`, row by row, as U: see
+// imath_internal::RowMajor. Host code.
+template <typename U, typename From, typename T>
+[[nodiscard]] inline std::array<U, 16> RowMajor(
+    const Projection<From, T>& projection) {
+  return imath_internal::RowMajor<U>(imath_internal::ToImath(projection));
+}
+
+static_assert(values_internal::kLaysOutAs<Projectionf<World>, Imath::M44f>);
+static_assert(values_internal::kLaysOutAs<Projectiond<World>, Imath::M44d>);
+
+}  // namespace umbra::math
+
+UMBRA_ASSUME_NONNULL_END

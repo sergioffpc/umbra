@@ -13,7 +13,6 @@
 
 #include "umbra/integrator/placeholder.h"
 
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -21,6 +20,7 @@
 #include <vector>
 
 #include "umbra/camera/camera_rays.h"
+#include "umbra/device/color.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/film/accumulation.h"
 #include "umbra/light/light_shapes.h"
@@ -97,11 +97,11 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
     const bool first = traced % 2 == 1;
     return FirstHit{
         .distance = first ? 1.0F : 3.0F,
-        .normal = math::Normalf<math::World>::FromImath(
-            first ? Imath::V3f(1.0F, 0.0F, 0.0F)
-                  : Imath::V3f(0.0F, 1.0F, 0.0F)),
-        .base_color =
-            first ? Imath::V3f(1.0F, 0.0F, 0.0F) : Imath::V3f(0.0F, 0.0F, 1.0F),
+        .normal = math::Normalf<math::World>::Along(
+            first ? math::Vectorf<math::World>(1.0F, 0.0F, 0.0F)
+                  : math::Vectorf<math::World>(0.0F, 1.0F, 0.0F)),
+        .base_color = first ? device::Color{.rgb = {1.0F, 0.0F, 0.0F}}
+                            : device::Color{.rgb = {0.0F, 0.0F, 1.0F}},
     };
   };
   const film::PixelValue value = PlaceholderPixel(sampling, 1, 2, trace);
@@ -130,7 +130,7 @@ TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
     ++traced;
     return traced == 1 ? FirstHit{.distance = 1.0F,
                                   .normal = Up(),
-                                  .base_color = Imath::V3f(1.0F)}
+                                  .base_color = {.rgb = {1.0F, 1.0F, 1.0F}}}
                        : FirstHit{};
   };
   const film::PixelValue value = PlaceholderPixel(sampling, 0, 0, trace);
@@ -155,7 +155,7 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
                        : FirstHit{
                              .distance = 1.0F,
                              .normal = Up(),
-                             .base_color = Imath::V3f(0.0F),
+                             .base_color = {.rgb = {0.0F, 0.0F, 0.0F}},
                          };
   };
   EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).depth, light::kNoHit);
@@ -176,7 +176,9 @@ std::array<float, 3> ColorOver(const device::PassBatch& passes) {
     return FirstHit{
         .distance = 1.0F,
         .normal = Up(),
-        .base_color = (0.5F * ray.direction.ToImath()) + Imath::V3f(0.5F),
+        .base_color = {.rgb = {(0.5F * ray.direction.x()) + 0.5F,
+                               (0.5F * ray.direction.y()) + 0.5F,
+                               (0.5F * ray.direction.z()) + 0.5F}},
     };
   };
   const film::PixelValue value = PlaceholderPixel(sampling, 2, 1, trace);
@@ -216,7 +218,7 @@ TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
     return FirstHit{
         .distance = 2.0F,
         .normal = Up(),
-        .base_color = Imath::V3f(0.0F),
+        .base_color = {.rgb = {0.0F, 0.0F, 0.0F}},
     };
   };
   EXPECT_EQ(PlaceholderPixel(sampling, 3, 3, trace).depth, 0.0F);
