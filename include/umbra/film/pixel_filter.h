@@ -61,6 +61,10 @@
 // from C(0) = 0 to C(1) = 1. A uniform u in [0, 1) maps to the offset
 // x = W (C⁻¹(u) − 1/2), which is distributed with p (inversion). C has no
 // closed-form inverse, so SamplePixelFilter solves C(s) = u numerically.
+// Near s = 0 the terms of C's closed form cancel to a value thousands of
+// times smaller than themselves, which float would round to a few digits;
+// there C is computed from its Taylor series about 0 instead, so that the
+// roots of neighboring uniforms stay in order.
 // By separability, the two axes are sampled apart from two uniforms.
 //
 // Sources:
@@ -75,7 +79,10 @@
 
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 #include "umbra/core/safety.h"
@@ -116,15 +123,111 @@ UMBRA_HOST_DEVICE inline float Window(float across) UMBRA_NONBLOCKING {
          (kA3 * std::cos(3.0F * kTwoPi * across));
 }
 
+// Where Cumulative hands over from its series about s = 0 to the closed
+// form: s = 1/4, an offset of 3/8 of a pixel left of the center.
+inline constexpr float kSeriesEnd = 0.25F;
+// The number of terms of that series, d₀ to d₁₁: the first left out, of
+// s²⁵, is at most 2.2·10⁻¹⁰ of C below s = 1/4, far under float's
+// rounding.
+inline constexpr int kSeriesTerms = 12;
+
+// The coefficients of C(s) = Σₖ dₖ s²ᵏ⁺¹, C's Taylor series about s = 0,
+// from the window's, highest first, d₁₁ to d₀, the order Horner's rule
+// takes them in. Each cosine's series, cos(x) = Σₖ (−1)ᵏ x²ᵏ / (2k)!, at
+// x = 2πms for the term of period 1/m, gives w(s) = Σₖ cₖ s²ᵏ with
+//
+//   c₀ = a₀ − a₁ + a₂ − a₃ = w(0),
+//   cₖ = (−1)ᵏ (2π)²ᵏ / (2k)! · (−a₁ + 4ᵏ a₂ − 9ᵏ a₃)   for k ≥ 1,
+//
+// and integrating term by term from 0, and dividing by a₀, dₖ = cₖ /
+// ((2k + 1) a₀). They are computed in double, from the float coefficients
+// the closed form uses, and rounded once, so that w(0) ≈ 6·10⁻⁵ does not
+// keep the rounding of the four coefficients that cancel to it.
+constexpr std::array<float, kSeriesTerms> CumulativeSeries() {
+  const auto a_0 = static_cast<double>(kA0);
+  const auto a_1 = static_cast<double>(kA1);
+  const auto a_2 = static_cast<double>(kA2);
+  const auto a_3 = static_cast<double>(kA3);
+  const double two_pi_squared = 4.0 * std::numbers::pi * std::numbers::pi;
+  // The k of the coefficient being filled, and (−1)ᵏ (2π)²ᵏ / (2k)!, 4ᵏ
+  // and 9ᵏ, the factors of its cₖ.
+  int order = 0;
+  double factor = 1.0;
+  double four_power = 1.0;
+  double nine_power = 1.0;
+  std::array<float, kSeriesTerms> series{};
+  for (float& coefficient : series) {
+    // At k = 0 the factors are all 1, and cₖ is c₀.
+    const double window_coefficient =
+        (order == 0 ? a_0 : 0.0) +
+        (factor * (-a_1 + (four_power * a_2) - (nine_power * a_3)));
+    coefficient =
+        static_cast<float>(window_coefficient / (((2.0 * order) + 1.0) * a_0));
+    ++order;
+    factor *= -two_pi_squared / (((2.0 * order) - 1.0) * (2.0 * order));
+    four_power *= 4.0;
+    nine_power *= 9.0;
+  }
+  std::ranges::reverse(series);
+  return series;
+}
+
 // The fraction C(s) of the window's integral from 0 to s = `across`: the
 // cumulative distribution of the filter along one axis, from 0 at s = 0 to
 // 1 at s = 1, increasing, since its derivative w(s) / a₀ is positive.
+//
+// The closed form C(s) = [a₀ s − a₁/(2π) sin(2πs) + a₂/(4π) sin(4πs) −
+// a₃/(6π) sin(6πs)] / a₀ is a sum of terms of about 0.1 that, near s = 0,
+// cancel to a value thousands of times smaller: C grows there only as the
+// window does, from w(0) ≈ 6·10⁻⁵. The sum keeps the terms' absolute
+// rounding, a few times 10⁻⁸, so it loses C's relative precision where C
+// is small, and the root of C(s) = u moves by a₀/w(s) times that: up to
+// 1.5·10⁻⁵ of a pixel, enough that neighboring uniforms land out of order.
+// Below s = 1/4, C is instead the Taylor series of
+// CumulativeSeries, by Horner's rule in s², whose terms' magnitudes sum to
+// less than 1.2 times C, so that they hardly cancel: measured over every
+// float below 1/4, it is within 3.2·10⁻⁷ of C, its truncation within
+// 2.2·10⁻¹⁰. From s = 1/4, where C ≈ 0.035, the closed form is within
+// 1.1·10⁻⁶ of C, less as C grows, which moves the root by about 10⁻⁷ of
+// a pixel at most, and the two forms differ by no more at the handover.
 UMBRA_HOST_DEVICE inline float Cumulative(float across) UMBRA_NONBLOCKING {
+  if (across < kSeriesEnd) {
+    constexpr std::array<float, kSeriesTerms> kSeries = CumulativeSeries();
+    const float square = across * across;
+    float sum = 0.0F;
+    for (const float coefficient : kSeries) {
+      sum = (sum * square) + coefficient;
+    }
+    return across * sum;
+  }
   const float integral =
       (kA0 * across) - (kA1 / kTwoPi * std::sin(kTwoPi * across)) +
       (kA2 / (2.0F * kTwoPi) * std::sin(2.0F * kTwoPi * across)) -
       (kA3 / (3.0F * kTwoPi) * std::sin(3.0F * kTwoPi * across));
   return integral / kA0;
+}
+
+// How short a step of InverseCumulative ends it: 10⁻⁷ in s, a float's
+// resolution near 1.
+inline constexpr float kSolverTolerance = 1e-7F;
+
+// The iterate of InverseCumulative after `across`, where the root lies in
+// the bracket [`low`, `high`], one of whose ends `across` now is: the
+// Newton iterate `newton` where it lies inside the bracket; else, where
+// the Newton step is shorter than kSolverTolerance, `across` itself, the
+// step having converged and rounded onto the bracket's end, which
+// bisection would leave for the bracket's middle, well off the root; else
+// the bracket's middle.
+UMBRA_HOST_DEVICE inline float NextIterate(float across, float newton,
+                                           float low,
+                                           float high) UMBRA_NONBLOCKING {
+  if (newton > low && newton < high) {
+    return newton;
+  }
+  if (std::fabs(newton - across) < kSolverTolerance) {
+    return across;
+  }
+  return 0.5F * (low + high);
 }
 
 // The root s of C(s) = `uniform`, for a uniform of at most 1/2, where C is
@@ -134,14 +237,13 @@ UMBRA_HOST_DEVICE inline float Cumulative(float across) UMBRA_NONBLOCKING {
 // step s ← s − (C(s) − u) / C'(s), with C'(s) = w(s) / a₀, converges
 // quadratically near the root; the bracket [low, high], which always holds
 // the root since C increases, shrinks at every step, and a Newton step that
-// would leave it is replaced by bisection. That keeps the iteration safe
-// near the edges, where w is close to 0 and a Newton step would overshoot.
-// It stops on the root itself, once a step moves s by less than 10⁻⁷, a
-// float's resolution near 1, or after 32 steps.
+// would leave it is replaced by bisection (NextIterate). That keeps the
+// iteration safe near the edges, where w is close to 0 and a Newton step
+// would overshoot. It stops on the root itself, once a step moves s by less
+// than kSolverTolerance, or after 32 steps.
 UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
     UMBRA_NONBLOCKING {
   constexpr int kIterations = 32;
-  constexpr float kTolerance = 1e-7F;
   float low = 0.0F;
   float high = 1.0F;
   // Where the sample lies, from 0 to 1 across the filter's width.
@@ -160,16 +262,15 @@ UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
     } else {
       low = across;
     }
-    // The Newton step along C'(s) = w(s) / a₀, or bisection where the slope
-    // vanishes or the step leaves the bracket.
+    // The Newton step along C'(s) = w(s) / a₀; where the slope vanishes, an
+    // infinite one, which leaves every bracket, for NextIterate to bisect.
     const float slope = Window(across) / kA0;
-    float next = slope > 0.0F ? across - (error / slope) : 0.5F * (low + high);
-    if (next <= low || next >= high) {
-      next = 0.5F * (low + high);
-    }
+    const float newton = slope > 0.0F ? across - (error / slope)
+                                      : std::numeric_limits<float>::infinity();
+    const float next = NextIterate(across, newton, low, high);
     const float step = std::fabs(next - across);
     across = next;
-    if (step < kTolerance) {
+    if (step < kSolverTolerance) {
       break;
     }
   }

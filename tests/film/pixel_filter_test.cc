@@ -144,17 +144,52 @@ TEST(SamplePixelFilterTest, PassesTheChiSquareTest) {
                                           1000000));
 }
 
+// How far, in pixels, a larger uniform's offset may fall to the left of a
+// smaller one's: four ulps of an offset near the filter's edge, 2⁻²⁴ each,
+// twice the largest crossing measured over every float of [0, 1/2], with
+// and without FMA contraction, which is 1.2·10⁻⁷ pixels. That bound rests
+// on C keeping its relative precision near s = 0 (see Cumulative in
+// include/umbra/film/pixel_filter.h).
+constexpr float kMonotonicTolerance = 2.4e-7F;
+
+// The largest offset by which the floats from `from` on, 2¹⁶ of them, each
+// fall to the left of the one before.
+float LargestCrossing(float from) {
+  constexpr int kCount = 1 << 16;
+  float uniform = from;
+  float previous = SamplePixelFilter(uniform);
+  float largest = 0.0F;
+  for (int index = 0; index < kCount; ++index) {
+    uniform = std::nextafter(uniform, 1.0F);
+    const float offset = SamplePixelFilter(uniform);
+    largest = std::max(largest, previous - offset);
+    previous = offset;
+  }
+  return largest;
+}
+
 // Near 1, where the window is flat and C rounds to ulps of 1, as coarse as
-// the uniforms themselves, every float up to 1 still lands in order, to
-// well within a ten-thousandth of a pixel: the upper half is solved as the
-// mirror of the lower, where C is resolved finely.
+// the uniforms themselves, every float up to 1 still lands in order: the
+// upper half is solved as the mirror of the lower, where C is resolved
+// finely.
 TEST(SamplePixelFilterTest, KeepsNeighborsInOrderNearOne) {
   float previous = SamplePixelFilter(0.999F);
   for (float uniform = std::nextafter(0.999F, 1.0F); uniform < 1.0F;
        uniform = std::nextafter(uniform, 1.0F)) {
     const float offset = SamplePixelFilter(uniform);
-    ASSERT_LE(previous, offset + 5e-5F) << uniform;
+    ASSERT_LE(previous, offset + kMonotonicTolerance) << uniform;
     previous = offset;
+  }
+}
+
+// Near 0, where C is many times smaller than the terms of its closed form
+// (see Cumulative), neighbors land in order too: around u ≈ 2.6·10⁻⁶, where
+// that closed form alone would cross them the most, and around
+// u ≈ 1.13·10⁻⁴, where the solver's Newton step converges onto the end of
+// its bracket (see NextIterate).
+TEST(SamplePixelFilterTest, KeepsNeighborsInOrderNearZero) {
+  for (const float from : {2.63e-6F, 1.129e-4F}) {
+    EXPECT_LE(LargestCrossing(from), kMonotonicTolerance) << from;
   }
 }
 
@@ -165,16 +200,6 @@ TEST(SamplePixelFilterTest, KeepsNeighborsInOrderNearOne) {
 // each. The integral is the tests' own (Integral), not the header's C, so
 // that the property does not check the header against itself.
 constexpr double kInversionTolerance = 1e-6;
-
-// How far, in pixels, a larger uniform's offset may fall to the left of a
-// smaller one's. Near s = 0, the filter's left edge, C is a sum of terms of
-// about 0.1 that cancel to a value thousands of times smaller, so it keeps
-// their absolute rounding, and where the window is flat its root moves by
-// 1/w(s) times that: two neighbors' roots can cross. Over every float in
-// [0, 1) the largest crossing is 1.5·10⁻⁵ pixels, at u ≈ 2.6·10⁻⁶. That is
-// a defect of C, not a limit of float, which #797 removes; this tolerance
-// leaves room for another machine's rounding until then.
-constexpr float kMonotonicTolerance = 5e-5F;
 
 // The property: the offset of `uniform` lies within the filter's width.
 void StaysWithinTheWidth(float uniform) {
