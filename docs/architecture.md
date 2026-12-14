@@ -140,7 +140,7 @@ own, and other operating systems or GPU vendors.
 | Lights are physical ([0010](adr/0010-lights-are-physical.md)), and honor their linking ([0041](adr/0041-lights-link-and-prims-choose-their-rays.md)) | Artistic controls are ignored, with a warning. Linking is decided and not built: it is ignored, with a warning. |
 | oneTBB is the one thread pool ([0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the libraries that thread (OpenImageIO, Open Image Denoise) and umbra share it. |
 | A bridge makes a dependency ergonomic, and is not a gateway to it ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md), [0032](adr/0032-a-bridge-is-not-a-gateway.md)) | Any module may call a dependency directly, through its bridge where the bridge offers what it needs. |
-| Imath is the math framework ([0019](adr/0019-imath-is-the-math-framework.md)), under umbra's math types, which carry their space ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)) | One set of point, vector and transform types from the delegate to the GPU kernels, typed by their coordinate space and forwarding to Imath's; Gf stays at the Hydra boundary. |
+| Imath is the math framework ([0019](adr/0019-imath-is-the-math-framework.md)), under umbra's math types, which carry their space ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md), [0067](adr/0067-the-rest-of-imath-carries-its-space.md)) | One set of point, vector and transform types from the delegate to the GPU kernels, typed by their coordinate space and forwarding to Imath's; Gf stays at the Hydra boundary. |
 | Diagnostic signals are handled in-process ([0033](adr/0033-diagnostic-signals-are-handled-in-process.md), [0034](adr/0034-stack-reports-name-their-functions.md)) | SIGUSR1 writes every thread's stack and umbra carries on; SIGQUIT writes it and dies; every blocking call retries `EINTR`; every frame is named with its function, in the handler. |
 | Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
 | Only the render node renders ([0035](adr/0035-only-the-render-node-renders.md)), reached over one TCP connection ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)) | A render's coordinator reads the render settings without Hydra, hands out passes and folds films, with no scene and no devices; each render node, the one `umbra render` forks and those of its cluster, opens the stage itself, syncs and commits it on its own devices, and renders the passes it is handed. |
@@ -234,8 +234,9 @@ own, and other operating systems or GPU vendors.
 │          framed messages, handshake, cluster token; over TCP         │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
-│ math  points, vectors, normals and transforms typed by their         │
-│       coordinate space, over Imath; header-only and single-source    │
+│ math  points, vectors, normals, transforms, projections, boxes and   │
+│       rotations typed by their space, over Imath; header-only and    │
+│       single-source                                                  │
 │       (any module but core may use it)                               │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
@@ -300,7 +301,7 @@ any of these rules, and on a cycle.
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 and arm64 alike. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
-| `math` | umbra's math types ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)): the coordinate spaces as tags, `World`, `Object`, `Camera`, `Light` and `Dome`; a `Point`, a `Vector`, a `Direction` (of unit length) and a `Normal` typed by their space and scalar, with the algebra that has a meaning and none that has not, so that a value in the wrong space, a normal transformed as a vector, or a cosine taken with a vector of any length, does not compile; and a `Transform<From, To>`, which carries each kind as it transforms, a normal by the cofactor matrix. Every operation forwards to Imath's; the types convert to and from Imath by name, where migrated code meets code that still names Imath's types. Header-only and single-source, compiled by clang and nvcc. Which code uses it, as the migration to it goes by stages, is in [Math](../CONTRIBUTING.md#math). | [src/math/README.md](../src/math/README.md) |
+| `math` | umbra's math types ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)): the coordinate spaces as tags, `World`, `Object`, `Camera`, `Light` and `Dome`, `Ndc`, and the planes `Screen`, `Raster`, `Lens` and `UnitSquare`; a `Point`, a `Vector`, a `Direction` (of unit length) and a `Normal` typed by their space and scalar, with the algebra that has a meaning and none that has not, so that a value in the wrong space, a normal transformed as a vector, or a cosine taken with a vector of any length, does not compile; and a `Transform<From, To>`, which carries each kind as it transforms, a normal by the cofactor matrix. 2D points and vectors of a plane, a `Projection<From>` into NDC, a `Box<Space>`, a `Rotation<From, To>` and the polar decomposition of a transform, and the scalar helpers ([0067](adr/0067-the-rest-of-imath-carries-its-space.md)). Every operation forwards to Imath's, and only `umbra::math` converts to and from Imath: no other module but the bridges names Imath, which `checks/imath.py` checks. Header-only and single-source, compiled by clang and nvcc. The rules are in [Math](../CONTRIBUTING.md#math). | [src/math/README.md](../src/math/README.md) |
 | `cluster` | The transport between a coordinator and its render nodes: each render node's one connection, the framing of their messages by length and kind, and the handshake that refuses a peer of another build of umbra, naming both, then has each end prove it holds the cluster token, through `ext::sodium` ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)); over TCP. The tests run it in memory too, with no network, over a test double that lives with them (`tests/cluster/in_memory_transport.h`, the library `umbra_cluster_test_support`), which no production target links. A coordinator listens for its render nodes through its `TcpListener`, on the loopback too whatever other address it is given, and announces its port; `coordinator` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
 | `core` | The foundation: version and build information, errors, the log and the progress of each phase, timed once, which it reports to sinks the app installs and never writes itself ([0061](adr/0061-core-reports-diagnostics-the-app-presents-them.md)), the number formats the app shows them with, the IO figures of a phase and the system figures a run's hints read, CPU topology, NUMA memory policy, floating-point configuration and what every thread sets up first, the safety macros, and the macros that mark single-source code. | [src/core/README.md](../src/core/README.md) |
 
@@ -1713,9 +1714,13 @@ model is explained in `src/delegate/material.h`.
 
 umbra's code names umbra's math types, the `math` module's: points,
 vectors, directions, normals and transforms typed by their coordinate space
-([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)).
+([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)),
+and 2D values, projections, boxes and rotations typed so too
+([0067](adr/0067-the-rest-of-imath-carries-its-space.md)).
 Imath is the framework underneath, from the delegate down to the GPU
-kernels, which compile Imath's `IMATH_HOSTDEVICE` functions with nvcc. Gf
+kernels, which compile Imath's `IMATH_HOSTDEVICE` functions with nvcc;
+no module but `math` and the bridges names it, which `checks/imath.py`
+checks. Gf
 types stay at the Hydra boundary: the delegate converts them where it reads
 them. Where a library fixes a layout (Embree's, OptiX's, OpenEXR's), umbra
 converts at that crossing ([0019](adr/0019-imath-is-the-math-framework.md)).
