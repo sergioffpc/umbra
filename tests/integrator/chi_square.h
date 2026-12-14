@@ -69,7 +69,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <cstddef>
@@ -77,6 +76,8 @@
 #include <functional>
 
 #include "umbra/core/safety.h"
+#include "umbra/math/plane.h"
+#include "umbra/math/spaces.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -98,20 +99,29 @@ inline constexpr double kFewestExpected = 5.0;
 // numerical integration and float densities included.
 inline constexpr double kIntegralTolerance = 1e-3;
 
-// A density over the plane, per unit of its area, at a point of it.
-using DensityPerArea = std::function<double(const Imath::V2d&)>;
+// The plane a test charts a routine's domain on: the coordinates of its
+// samples, whatever space they belong to, a lens's points or a filter's
+// offsets, read as a point of this plane, in which the test cuts its grid.
+struct Chart {};
 
-// A sampling routine of the plane: the point it draws from two uniforms
-// in [0, 1).
-using PlaneSampler = std::function<Imath::V2d(const Imath::V2f&)>;
+// A point of the chart, in double, as the test bins and integrates it.
+using ChartPoint = math::Point2d<Chart>;
+
+// A density over the chart, per unit of its area, at a point of it.
+using DensityPerArea = std::function<double(const ChartPoint&)>;
+
+// A sampling routine of the plane: the point of the chart it draws from two
+// uniforms of the unit square.
+using PlaneSampler =
+    std::function<ChartPoint(const math::Point2f<math::UnitSquare>&)>;
 
 // The rectangle a routine draws into, which covers its density's support,
 // and the grid of cells the test counts its samples in.
 struct SampledRectangle {
   // Its corner of least coordinates.
-  Imath::V2d min{0.0};
+  ChartPoint min{0.0, 0.0};
   // Its corner of greatest coordinates.
-  Imath::V2d max{1.0};
+  ChartPoint max{1.0, 1.0};
   // How many cells cut it along x.
   std::int32_t columns = 1;
   // How many cells cut it along y.
@@ -131,7 +141,7 @@ struct SampledRectangle {
 // rule on a fine grid, which converges for a density with jumps too, such
 // as the indicator of a disk.
 [[nodiscard]] double Integrate(const DensityPerArea& density,
-                               const Imath::V2d& min, const Imath::V2d& max);
+                               const ChartPoint& min, const ChartPoint& max);
 
 // Whether `density` integrates to 1, within kIntegralTolerance, over
 // `rectangle`.

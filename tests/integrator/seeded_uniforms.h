@@ -25,12 +25,12 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
 #include <cstdint>
 #include <random>
 
 #include "umbra/core/safety.h"
+#include "umbra/math/plane.h"
+#include "umbra/math/spaces.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -53,7 +53,7 @@ class SeededUniforms {
     return static_cast<float>(engine_() >> kDroppedBits) * kStep;
   }
   // The next two uniforms, as a sampling routine of the plane takes them.
-  Imath::V2f NextPair() {
+  math::Point2f<math::UnitSquare> NextPair() {
     const float first = Next();
     return {first, Next()};
   }
