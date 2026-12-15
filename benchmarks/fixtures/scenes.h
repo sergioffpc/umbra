@@ -70,7 +70,7 @@ class Scene {
   }
 
   // The triangles of the prototype, held once: what a device builds its
-  // bottom-level BVH over.
+  // BLAS over.
   [[nodiscard]] std::uint64_t prototype_triangles() const {
     return triangles_.size();
   }

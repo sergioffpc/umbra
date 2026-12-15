@@ -13,7 +13,7 @@
 // 2. It fills Embree's RTCRayHit from the ray: origin, direction, [t_min,
 //    t_max], time, a mask that sees every geometry, and invalid ids, which
 //    stay invalid unless something is hit.
-// 3. rtcIntersect1 descends the TLAS, and the bottom levels of the
+// 3. rtcIntersect1 descends the TLAS, and the BLASes of the
 //    instances it reaches, and leaves the nearest hit in the record, its
 //    distance in tfar.
 // 4. A geometry id still invalid is a miss.

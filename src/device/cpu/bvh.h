@@ -5,7 +5,7 @@
 // shape, and the TLAS that instances them. The commit builds them in
 // the device's NUMA node's memory; the hot path only traces them.
 //
-// A bottom-level BVH holds a prototype's triangles, or a light's one
+// A BLAS holds a prototype's triangles, or a light's one
 // analytic shape, in object space; the TLAS instances them in world
 // space, one instance per placement, with one transform per motion sample.
 // See src/device/cpu/trace.h for how a ray traces these two levels, and

@@ -632,6 +632,13 @@ Media, which libaom encodes; the codec of a movie.
 Advanced Vector Extensions 2 and 512: x86 SIMD instruction sets on 256-bit
 and 512-bit registers.
 
+**BLAS**:
+Bottom-level acceleration structure: the BVH over one prototype's
+triangles, or one shaped light's single primitive, in its object space,
+which the TLAS places once per instance. A device keeps, refits or
+rebuilds each at a commit (include/umbra/device/accel_update.h): Embree's
+geometry scenes on a CPU device, OptiX's GASes on a GPU.
+
 **BMI2**:
 Bit Manipulation Instruction Set 2: x86 instructions on the bits of an
 integer, part of `x86-64-v3`.
@@ -756,8 +763,8 @@ Flush to zero: a floating-point mode that writes subnormal results as zero
 (include/umbra/core/floating_point.h).
 
 **GAS**:
-Geometry acceleration structure: OptiX's BVH over the triangles of a
-prototype (src/device/gpu/backend/accel.h).
+Geometry acceleration structure: OptiX's BLAS, a BVH over the triangles
+of a prototype (src/device/gpu/backend/accel.h).
 
 **GHCR**:
 GitHub Container Registry, `ghcr.io`: where umbra's container images are

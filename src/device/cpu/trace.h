@@ -22,13 +22,13 @@
 // primitives umbra intersects itself, and instances of other scenes);
 // committing it builds its BVH. A CPU device builds two levels of them:
 //
-// - The bottom level, in object space: one scene per prototype, of its
+// - The BLASes, in object space: one scene per prototype, of its
 //   triangles, and one per light with a shape (sphere, rect, disk or
 //   cylinder), of a single user primitive whose bounds and intersection
 //   are the analytic ones of include/umbra/light/light_shapes.h, so a
 //   light is its exact surface, not a tessellation of it.
 // - The TLAS, in world space: one scene whose geometries are
-//   instances, each a bottom-level scene placed by an object-to-world
+//   instances, each a BLAS placed by an object-to-world
 //   transform M, one per instance of every prototype and every shaped
 //   light. Its BVH bounds each instance's world-space box. A prototype is
 //   held once however many instances place it (see
@@ -37,7 +37,7 @@
 // A ray descends the TLAS; at an instance it reaches, Embree
 // carries it into the instance's object space, o' = M⁻¹(o) and d' = M⁻¹(d)
 // with d' transformed as a vector, without translation and not normalized,
-// and descends that bottom-level BVH. An affine map sends r(t) to
+// and descends that BLAS. An affine map sends r(t) to
 // r'(t) = o' + t·d' for the same t, so the distance found in object space
 // is the distance in world space: no conversion back, and the reason a
 // ray's direction need not be of unit length. The nearest hit so far
@@ -57,7 +57,7 @@
 // What a hit records. Embree reports the nearest hit's distance (tfar), the
 // id of the instance in the TLAS (instID[0]), the id of the geometry
 // within the instanced scene (geomID, always 0 here: one geometry per
-// bottom-level scene), the primitive within it (primID, the triangle's
+// BLAS), the primitive within it (primID, the triangle's
 // index; always 0 for a light's one primitive), and the geometric normal Ng
 // in the space of the instanced scene, an object's or a light's, not
 // normalized. The CPU device maps the instance id through a table of

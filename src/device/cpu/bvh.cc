@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device builds its Embree BVHs at a commit: the bottom level of
+// How a CPU device builds its Embree BVHs at a commit: the BLAS of
 // each prototype and of each shaped light, and the TLAS that instances
 // them. See src/device/cpu/trace.h for the two levels and how a ray traces
 // them, and include/umbra/device/accel_update.h for build versus refit.

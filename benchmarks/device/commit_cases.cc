@@ -145,7 +145,7 @@ fixtures::Scene MakeScene(const benchmark::State& state, SceneKind kind) {
 }
 
 // Whether `figures`, of a commit of a scene of one prototype, did what
-// `step` names to its bottom level.
+// `step` names to its BLAS.
 bool DidStep(const CommitFigures& figures, Step step) {
   if (step == Step::kRefit) {
     return figures.structures_refit == 1 && figures.structures_rebuilt == 0;

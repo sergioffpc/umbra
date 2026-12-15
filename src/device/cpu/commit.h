@@ -9,7 +9,7 @@
 // A change set names the prims added, updated and removed by id; see
 // include/umbra/device/change_set.h. Whether a prototype's BVH is kept,
 // refitted or rebuilt follows include/umbra/device/accel_update.h; the TLAS
-// is always rebuilt, since it is cheap beside the bottom levels and
+// is always rebuilt, since it is cheap beside the BLASes and
 // any placement may have changed. See src/device/cpu/trace.h for the two
 // levels, and include/umbra/device/commit_figures.h for what a commit
 // counts.

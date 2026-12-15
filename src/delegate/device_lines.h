@@ -12,7 +12,7 @@
 //     kept, 3 refit, 1 rebuilt in 210 ms; TLAS 1,204 instances in 4 ms
 //
 // (one line): the bytes the device holds after it, what it copied and the
-// time of the rest of the commit, its bottom-level structures and the time
+// time of the rest of the commit, its BLASes and the time
 // of their refits and builds, and its TLAS's instances and the time
 // of its build. include/umbra/device/commit_figures.h says what each
 // figure counts.

@@ -11,7 +11,7 @@
 //
 // A commit copies the change set into the device's memory, then updates
 // its acceleration structures: one per prototype and per light with a
-// shape, the bottom levels, each kept, refitted or rebuilt as
+// shape, the BLASes, each kept, refitted or rebuilt as
 // include/umbra/device/accel_update.h decides, then the TLAS that
 // instances them, rebuilt at every commit. Each part has a cost of its own,
 // and calls for its own remedy: bytes copied cost bandwidth, rebuilds cost
@@ -55,7 +55,7 @@ struct CommitFigures {
   // of its structures and its TLAS, so its copies, its uploads and
   // the waits for them, and its bookkeeping of ids.
   std::chrono::duration<double> copy_time{};
-  // The bottom-level structures the device holds after the commit that it
+  // The BLASes the device holds after the commit that it
   // neither refitted nor rebuilt.
   std::uint64_t structures_kept = 0;
   // Those it refitted to new points.

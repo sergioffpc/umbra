@@ -420,7 +420,7 @@ Status RebuildTlas(Held& held, RTCDevice device) {
   return {};
 }
 
-// The bottom-level BVHs of `prototypes`, added or updated, that the commit
+// The BLASes of `prototypes`, added or updated, that the commit
 // refitted and built: those it planned, of the prototypes with triangles.
 template <typename Prototypes>
 void CountBuilt(const Held& held, const Prototypes& prototypes,
@@ -440,7 +440,7 @@ void CountBuilt(const Held& held, const Prototypes& prototypes,
   }
 }
 
-// The bottom-level BVHs `held` holds: one per prototype with triangles and
+// The BLASes `held` holds: one per prototype with triangles and
 // one per light with a shape.
 std::uint64_t CountStructures(const Held& held) {
   std::uint64_t structures = 0;
