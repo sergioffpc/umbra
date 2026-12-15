@@ -31,7 +31,7 @@
 #include <vector>
 
 #include "accel.h"
-#include "held.h"
+#include "rows.h"
 #include "support.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/conversions.h"

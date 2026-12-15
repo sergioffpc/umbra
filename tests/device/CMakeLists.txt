@@ -1,7 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 
-umbra_add_test(umbra_device_tests SOURCES accel_update_test.cc change_set_check_test.cc change_set_test.cc cpu_copies_test.cc cpu_device_test.cc device_test.cc device_threads_test.cc embree_memory_test.cc film_layout_test.cc id_fault_test.cc id_table_test.cc image_test.cc DEPENDS device device::cpu ext::embree math)
+# The light record of the GPU's programs is made by host code that needs no
+# GPU: its test builds those sources itself, so that it runs where the GPU
+# module is not built.
+umbra_add_test(
+  umbra_device_tests
+  SOURCES
+  accel_update_test.cc
+  change_set_check_test.cc
+  change_set_test.cc
+  cpu_copies_test.cc
+  cpu_device_test.cc
+  device_test.cc
+  device_threads_test.cc
+  embree_memory_test.cc
+  film_layout_test.cc
+  gpu/light_record_test.cc
+  id_fault_test.cc
+  id_table_test.cc
+  image_test.cc
+  "${PROJECT_SOURCE_DIR}/src/device/gpu/backend/light_record.cc"
+  "${PROJECT_SOURCE_DIR}/src/device/gpu/backend/rows.cc"
+  DEPENDS
+  device
+  device::cpu
+  ext::embree
+  math)
+target_include_directories(umbra_device_tests PRIVATE
+                           "${PROJECT_SOURCE_DIR}/src/device/gpu/backend")
 target_link_libraries(umbra_device_tests PRIVATE umbra_core_test_support)
 
 if(UMBRA_GPU_ENABLED)

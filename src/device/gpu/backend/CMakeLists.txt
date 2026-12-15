@@ -13,7 +13,8 @@ find_package(OpenQMC CONFIG REQUIRED)
 
 umbra_add_loadable_module(umbra_device_gpu_backend
   SOURCES module.cc accel.cc device.cc held.cc instances.cc light.cc
-          pipeline.cc prototype.cc render.cc support.cc
+          light_record.cc pipeline.cc prototype.cc render.cc rows.cc
+          support.cc
           # The decision to refit or rebuild a prototype's GAS, the base
           # color of each material, resolved as it is committed, the camera
           # model, which the host makes for each render product, the film's
