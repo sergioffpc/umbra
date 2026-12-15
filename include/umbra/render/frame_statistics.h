@@ -304,7 +304,7 @@ struct DeviceRenderStatistics {
   // The sample passes it rendered: the devices' passes add up to the
   // product's samples per pixel, and each one's share of them is its share
   // of the work.
-  std::uint64_t passes = 0;
+  std::uint32_t passes = 0;
   // Its time rendering, on the host thread that drives it: from its first
   // batch taken to its film handed to the host, the slowest device's being
   // about the render's.
@@ -325,7 +325,7 @@ struct RenderStatistics {
   // the frame rendered.
   PhaseTime time{};
   // The sample passes rendered, one sample of every pixel each.
-  std::uint64_t samples_per_pixel = 0;
+  std::uint32_t samples_per_pixel = 0;
   // The pixels of the product's data window.
   std::uint64_t pixels = 0;
   // One per device of the render, in their order.

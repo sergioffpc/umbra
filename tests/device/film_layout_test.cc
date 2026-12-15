@@ -95,7 +95,7 @@ TEST(PlanFilmTest, RefusesAVarOfRankedEntries) {
 TEST(PlanFilmTest, CountsAtMostTheSamplesAFloatHoldsExactly) {
   const std::array vars = {VarOf(VarSource::kColor, 4)};
   FrameParameters frame = FrameOf({.x_end = 2, .y_end = 2}, vars);
-  frame.samples_per_pixel = static_cast<std::uint32_t>(kMostSamplesCounted);
+  frame.samples_per_pixel = kMostSamplesCounted;
   EXPECT_TRUE(PlanFilm(frame).has_value());
   frame.samples_per_pixel += 1;
   EXPECT_FALSE(PlanFilm(frame).has_value());
@@ -158,7 +158,7 @@ TEST(UpdateMeanTest, KeepsTheMeanForAnEmptyBatch) {
 // A constant stays exactly constant, as an alpha of 1 must.
 TEST(UpdateMeanTest, KeepsAConstantExact) {
   float mean = 1.0F;
-  for (std::uint64_t before = 1; before < 100; before += 3) {
+  for (std::uint32_t before = 1; before < 100; before += 3) {
     mean = UpdateMean(mean, 1.0F, {.before = before, .batch = 3});
   }
   EXPECT_EQ(mean, 1.0F);

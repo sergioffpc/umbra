@@ -154,7 +154,7 @@ Result<void> Renderer::Prepare(const device::FrameParameters& frame,
 }
 
 Result<void> Renderer::RenderPasses(const device::PassBatch& batch,
-                                    std::uint64_t rendered,
+                                    std::uint32_t rendered,
                                     cudaStream_t stream) {
   if (!pipeline_.has_value()) {
     return std::unexpected(

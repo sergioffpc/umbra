@@ -81,7 +81,7 @@ device::PassBatch PassLedger::Take(std::uint32_t render_node,
   }
   if (!block.IsEmpty()) {
     device::PassRanges& held = held_[render_node];
-    const std::uint64_t before = held.passes();
+    const std::uint32_t before = held.passes();
     held.Add(block);
     UMBRA_ASSERT(held.passes() == before + block.size(),
                  "a pass is in one place at a time: the counter and the "
@@ -110,7 +110,7 @@ device::PassRanges PassLedger::Return(std::uint32_t render_node) {
   }
   device::PassRanges returned = std::move(found->second);
   held_.erase(found);
-  const std::uint64_t before = returned_.passes();
+  const std::uint32_t before = returned_.passes();
   returned_.Add(returned);
   UMBRA_ASSERT(returned_.passes() == before + returned.passes(),
                "a pass is in one place at a time: a returned pass is held "
@@ -119,7 +119,7 @@ device::PassRanges PassLedger::Return(std::uint32_t render_node) {
   return returned;
 }
 
-std::uint64_t PassLedger::PassesLeft() const {
+std::uint32_t PassLedger::PassesLeft() const {
   return returned_.passes() + (counter_.count() - counter_.taken());
 }
 

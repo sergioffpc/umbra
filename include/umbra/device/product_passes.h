@@ -67,11 +67,11 @@ class PartialFilms {
   // film when it holds a pass, before the next take may write the buffers.
   // Gives the passes it holds: 0 when no device has handed a pass over
   // since. The first take allocates the counts, off the hot path.
-  std::uint64_t Take(const FilmSink& send) UMBRA_EXCLUDES(mutex_);
+  std::uint32_t Take(const FilmSink& send) UMBRA_EXCLUDES(mutex_);
 
   // The passes the devices have handed over since the last take: what the
   // next take would send, but for hand-overs meanwhile.
-  [[nodiscard]] std::uint64_t HandedOver() const;
+  [[nodiscard]] std::uint32_t HandedOver() const;
 
  private:
   std::span<HostFilm> films_;

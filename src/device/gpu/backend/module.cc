@@ -234,7 +234,7 @@ ModuleStatus PrepareRender(ModuleDevice* const gpu,
 
 // See ModuleDevice::RenderPasses.
 ModuleStatus RenderPasses(ModuleDevice* const gpu, device::PassBatch batch,
-                          std::uint64_t rendered) {
+                          std::uint32_t rendered) {
   return StatusOf(gpu->RenderPasses(batch, rendered));
 }
 

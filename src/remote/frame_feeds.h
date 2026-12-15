@@ -96,7 +96,7 @@ class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
   [[nodiscard]] BlockFeed& blocks() UMBRA_LIFETIMEBOUND { return blocks_; }
 
   // The passes its devices have finished so far.
-  [[nodiscard]] std::uint64_t finished() const {
+  [[nodiscard]] std::uint32_t finished() const {
     return finished_.load(std::memory_order_relaxed);
   }
 
@@ -109,7 +109,7 @@ class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
   BlockFeed blocks_;
   // See finished(). Relaxed: a count for the heartbeat, which publishes
   // nothing else.
-  std::atomic<std::uint64_t> finished_{0};
+  std::atomic<std::uint32_t> finished_{0};
 };
 
 // The feeds of the frame the render node renders, one per product frame,
@@ -151,7 +151,8 @@ class FrameFeeds final : public device::ProductPasses {
   // feed, reopening it if its devices had left it, and a device that waits
   // in another feed with none at hand leaves it for this one; an empty
   // block ends its feed alone. The passes of a block of another frame are
-  // dropped.
+  // dropped, and those of a block that takes its product frame's past the
+  // 32 bits of a pass count (include/umbra/device/film_layout.h).
   void Give(const PassBlock& block) UMBRA_EXCLUDES(mutex_);
 
   // An instant on the clock of the films' sends: when it was, and the
@@ -378,7 +379,7 @@ class FrameFeeds final : public device::ProductPasses {
   // asks.
   std::uint32_t fit_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The passes received for each, in the same order.
-  std::vector<std::uint64_t> given_ UMBRA_GUARDED_BY(mutex_);
+  std::vector<std::uint32_t> given_ UMBRA_GUARDED_BY(mutex_);
   // See Asking.
   Asking asking_ UMBRA_GUARDED_BY(mutex_) = Asking::kNo;
   // Whether the frame is committed, before which it asks for nothing.

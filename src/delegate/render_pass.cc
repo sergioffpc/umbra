@@ -132,9 +132,9 @@ bool ShouldRecordBatches() {
 }
 
 // The passes of a product `devices` rendered.
-std::uint64_t RenderedPasses(
+std::uint32_t RenderedPasses(
     std::span<const render::DeviceRenderStatistics> devices) {
-  std::uint64_t rendered = 0;
+  std::uint32_t rendered = 0;
   for (const render::DeviceRenderStatistics& device : devices) {
     rendered += device.passes;
   }

@@ -72,7 +72,7 @@ class Renderer {
   // running mean of the `rendered` passes the film holds, and waits for
   // it. Fails when no product is prepared.
   [[nodiscard]] Result<void> RenderPasses(const device::PassBatch& batch,
-                                          std::uint64_t rendered,
+                                          std::uint32_t rendered,
                                           cudaStream_t stream);
 
   // Copies the film into `film`, in host memory, plane after plane, and

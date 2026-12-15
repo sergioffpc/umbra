@@ -88,7 +88,7 @@ inline constexpr std::uint32_t kMaxFilmPlanes = 16;
 
 // The most samples a pixel's count holds exactly: a float32 holds every
 // whole number up to 2²⁴, and rounds 2²⁴ + 1 to 2²⁴.
-inline constexpr std::uint64_t kMostSamplesCounted = std::uint64_t{1} << 24U;
+inline constexpr std::uint32_t kMostSamplesCounted = std::uint32_t{1} << 24U;
 
 // Where a plane lies in the film, and what it holds.
 struct FilmPlane {
@@ -156,6 +156,14 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t PixelIndex(
 // numbers. Pass s draws sample s of every pixel's sequence (see
 // include/umbra/integrator/placeholder.h), so a batch is the same work on
 // any device.
+//
+// Every pass number, every count of a product's passes and every product's
+// samples per pixel, which are its passes, is a std::uint32_t: a film
+// counts at most kMostSamplesCounted samples per pixel, and a block of
+// passes crosses the network as two 32-bit numbers
+// (include/umbra/remote/protocol.h). A message that holds a count in 64
+// bits has it checked as it is read (src/remote/wire.h). What adds passes
+// up over several products or frames is a total, and takes 64 bits.
 struct PassBatch {
   // The number of its first pass.
   std::uint32_t first;
@@ -173,22 +181,23 @@ struct PassBatch {
 };
 
 // The counts of a running mean's update: n, the samples the mean holds, and
-// m, those of the batch it takes in.
+// m, those of the batch it takes in: each at most kMostSamplesCounted, so
+// that n + m fits 32 bits.
 struct PassCounts {
   // The samples averaged so far, n.
-  std::uint64_t before = 0;
+  std::uint32_t before = 0;
   // The samples of the batch, m.
-  std::uint64_t batch = 0;
+  std::uint32_t batch = 0;
 };
 
 // The samples a pixel's count holds, n, from its float in a count plane:
 // a whole number from 0 to kMostSamplesCounted, to which a count read from
 // elsewhere, such as the network, is clamped, a NaN counting 0.
-UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t SamplesOf(float count)
+UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint32_t SamplesOf(float count)
     UMBRA_NONBLOCKING {
   constexpr auto kMost = static_cast<float>(kMostSamplesCounted);
   if (count > 0.0F) {
-    return count < kMost ? static_cast<std::uint64_t>(count)
+    return count < kMost ? static_cast<std::uint32_t>(count)
                          : kMostSamplesCounted;
   }
   return 0U;

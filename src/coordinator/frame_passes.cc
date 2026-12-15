@@ -389,7 +389,7 @@ std::expected<void, Fault> FramePasses::Take(
     return std::unexpected(
         std::format("a chunk of {} that was not let go", into.product.file));
   }
-  const std::uint64_t before = into.fold->folded().passes();
+  const std::uint32_t before = into.fold->folded().passes();
   const auto start = (*pace_->clock)();
   const auto whole = into.fold->Fold(member.figures.number, chunk->bytes);
   into.folding += (*pace_->clock)() - start;
@@ -405,7 +405,7 @@ std::expected<void, Fault> FramePasses::Take(
 }
 
 void FramePasses::Folded(Member& member, ProductFilm& into,
-                         remote::ProductFrame product, std::uint64_t before) {
+                         remote::ProductFrame product, std::uint32_t before) {
   const std::uint32_t number = member.figures.number;
   UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films, from {}",
                   into.product.file, into.fold->folded().passes(),

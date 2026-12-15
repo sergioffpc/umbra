@@ -35,6 +35,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -200,17 +201,29 @@ class PassCounter {
       return TakeMissing(size);
     }
     // Relaxed: the counter only hands out pass numbers, and publishes no
-    // data another thread reads. Once it passes count(), later calls keep
-    // adding to it and get nothing; 64 bits keep it from wrapping around.
-    const std::uint64_t first =
-        next_.fetch_add(size, std::memory_order_relaxed);
+    // data another thread reads. A call adds only while it reads a pass
+    // left, and at most the passes left, so the counter goes past count()
+    // only by what the calls racing for the last passes add, one batch
+    // each. With at most kMostSamplesCounted passes, 2²⁴, 254 calls at
+    // once fit 32 bits whatever their batches, and a machine has one per
+    // device.
+    UMBRA_DEBUG_ASSERT(count_ <= kMostSamplesCounted,
+                       "a device and the coordinator plan the product's film "
+                       "before any pass is taken, and PlanFilm refuses more "
+                       "samples per pixel than a film counts");
+    const std::uint32_t next = next_.load(std::memory_order_relaxed);
+    if (next >= count_) {
+      return {.first = count_, .end = count_};
+    }
+    const std::uint32_t batch = std::min(size, count_ - next);
+    const std::uint32_t first =
+        next_.fetch_add(batch, std::memory_order_relaxed);
     if (first >= count_) {
       return {.first = count_, .end = count_};
     }
-    const std::uint64_t end = first + size;
     return {
-        .first = static_cast<std::uint32_t>(first),
-        .end = end < count_ ? static_cast<std::uint32_t>(end) : count_,
+        .first = first,
+        .end = first + std::min(batch, count_ - first),
     };
   }
 
@@ -385,7 +398,7 @@ class PassCounter {
   // feed_, which the devices read with every batch, would make each of
   // those reads miss the cache after every Take (false sharing).
   alignas(std::hardware_destructive_interference_size)
-      std::atomic<std::uint64_t> next_{0};
+      std::atomic<std::uint32_t> next_{0};
   // The passes of the product; with progress_ and feed_, only read once
   // the counter is made, so their cache line stays in every device's
   // cache.
@@ -399,7 +412,7 @@ class PassCounter {
   core::ProgressPhase* UMBRA_NULLABLE progress_ = nullptr;
   // The passes a resumed product's checkpoint holds, which SetProgress
   // counts; 0 for every other counter.
-  std::uint64_t held_ = 0;
+  std::uint32_t held_ = 0;
   // Where ForEachBatch takes its batches from on a render node; null for a
   // counter whose devices take them from next_. Not owned.
   PassFeed* UMBRA_NULLABLE feed_ = nullptr;

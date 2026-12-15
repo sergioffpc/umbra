@@ -100,7 +100,7 @@ class BatchLog {
   void Waited(std::chrono::steady_clock::duration wait) { waited_ += wait; }
 
   // The passes the device rendered of the product, every batch counted.
-  [[nodiscard]] std::uint64_t passes() const { return passes_; }
+  [[nodiscard]] std::uint32_t passes() const { return passes_; }
 
   // The time the device waited for passes of the product: on a render
   // node, for blocks to arrive, from the coordinator, or for the
@@ -117,7 +117,7 @@ class BatchLog {
   // How many of `records_` are kept.
   std::size_t count_ = 0;
   // See passes().
-  std::uint64_t passes_ = 0;
+  std::uint32_t passes_ = 0;
   // See waited().
   std::chrono::steady_clock::duration waited_{};
 };

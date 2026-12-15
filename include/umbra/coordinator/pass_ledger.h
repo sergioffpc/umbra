@@ -72,7 +72,7 @@ class PassLedger {
   [[nodiscard]] device::PassRanges Return(std::uint32_t render_node);
 
   // The passes left to hand out: returned, or never handed out.
-  [[nodiscard]] std::uint64_t PassesLeft() const;
+  [[nodiscard]] std::uint32_t PassesLeft() const;
 
  private:
   // The passes never handed out.

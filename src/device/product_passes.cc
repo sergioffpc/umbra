@@ -17,20 +17,20 @@
 
 namespace umbra::device {
 
-std::uint64_t PartialFilms::Take(const FilmSink& send) {
+std::uint32_t PartialFilms::Take(const FilmSink& send) {
   const std::scoped_lock lock(mutex_);
   counts_.resize(static_cast<std::size_t>(layout_->pixels));
   const FilmBuffers buffers{.counts = counts_, .vars = vars_};
   PassRanges ranges;
-  const std::uint64_t taken = TakeFilms(films_, *layout_, buffers, &ranges);
+  const std::uint32_t taken = TakeFilms(films_, *layout_, buffers, &ranges);
   if (taken > 0) {
     send(buffers, ranges);
   }
   return taken;
 }
 
-std::uint64_t PartialFilms::HandedOver() const {
-  std::uint64_t passes = 0;
+std::uint32_t PartialFilms::HandedOver() const {
+  std::uint32_t passes = 0;
   for (const HostFilm& film : films_) {
     film.Read([&passes](const FilmView& view) { passes += view.passes; });
   }

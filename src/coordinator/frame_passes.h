@@ -216,7 +216,7 @@ class FramePasses {
   // go, if one waits, and ends the product frame once every pass of it is
   // folded.
   void Folded(Member& member, ProductFilm& into, remote::ProductFrame product,
-              std::uint64_t before);
+              std::uint32_t before);
 
   // Shows `film`'s line, and its film on the display, if any, with what is
   // folded of it so far.

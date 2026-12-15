@@ -75,7 +75,7 @@ void PassCounter::Stop() {
 }
 
 PassBatch PassCounter::TakeMissing(std::uint32_t size) {
-  std::uint64_t next = next_.load(std::memory_order_relaxed);
+  std::uint32_t next = next_.load(std::memory_order_relaxed);
   while (true) {
     // The first missing range that ends after `next`.
     const auto range =
@@ -85,21 +85,17 @@ PassBatch PassCounter::TakeMissing(std::uint32_t size) {
       next_.store(count_, std::memory_order_relaxed);
       return {.first = count_, .end = count_};
     }
-    const std::uint64_t first = std::max<std::uint64_t>(next, range->first);
-    const std::uint64_t end = std::min<std::uint64_t>(first + size, range->end);
+    const std::uint32_t first = std::max(next, range->first);
+    const std::uint32_t end = first + std::min(size, range->end - first);
     // On failure `next` is reloaded, and the batch cut again from there.
     if (next_.compare_exchange_weak(next, end, std::memory_order_relaxed)) {
-      return {
-          .first = static_cast<std::uint32_t>(first),
-          .end = static_cast<std::uint32_t>(end),
-      };
+      return {.first = first, .end = end};
     }
   }
 }
 
 std::uint32_t PassCounter::taken() const {
-  return static_cast<std::uint32_t>(
-      std::min<std::uint64_t>(next_.load(std::memory_order_relaxed), count_));
+  return std::min(next_.load(std::memory_order_relaxed), count_);
 }
 
 }  // namespace umbra::device

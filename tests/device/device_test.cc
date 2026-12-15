@@ -298,21 +298,20 @@ std::vector<float> FilmOf(const std::array<float, kPixels>& counts,
 // Writes into `film` a film of TwoPixels of `passes` passes: `counts`, the
 // samples of each pixel, then `means`.
 void WriteFilm(HostFilm& film, const std::array<float, kPixels>& counts,
-               const std::vector<float>& means, std::uint64_t passes) {
+               const std::vector<float>& means, std::uint32_t passes) {
   const std::vector<float> floats = FilmOf(counts, means);
-  const auto written = film.Write(
-      TwoPixels(),
-      PassRanges{{.first = 0, .end = static_cast<std::uint32_t>(passes)}},
-      [&](std::span<float> into) {
-        std::ranges::copy(floats, into.begin());
-        return std::expected<void, core::Error>();
-      });
+  const auto written =
+      film.Write(TwoPixels(), PassRanges{{.first = 0, .end = passes}},
+                 [&](std::span<float> into) {
+                   std::ranges::copy(floats, into.begin());
+                   return std::expected<void, core::Error>();
+                 });
   EXPECT_TRUE(written.has_value());
 }
 
 // Writes `means`, the mean of `passes` passes in each pixel, into `film`.
 void WriteFilm(HostFilm& film, const std::vector<float>& means,
-               std::uint64_t passes) {
+               std::uint32_t passes) {
   const auto count = static_cast<float>(passes);
   WriteFilm(film, {count, count}, means, passes);
 }
@@ -428,7 +427,7 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
       });
 
   EXPECT_FALSE(written.has_value());
-  std::uint64_t passes = 1;
+  std::uint32_t passes = 1;
   film.Read([&](const FilmView& view) { passes = view.passes; });
   EXPECT_EQ(passes, 0U);
 }
@@ -528,7 +527,7 @@ float SampleOf(std::uint32_t pass, std::size_t value) {
 // Renders `batch` into `film`, a film of TwoPixels that holds `held` passes,
 // as a device does: each mean the running mean of SampleOf over its passes,
 // and each pixel's count the passes it then holds.
-void RenderBatch(std::vector<float>& film, std::uint64_t held,
+void RenderBatch(std::vector<float>& film, std::uint32_t held,
                  PassBatch batch) {
   const std::span<float> means = std::span(film).subspan(kPixels);
   for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
@@ -578,7 +577,7 @@ TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
     Buffers buffers(0.0F);
     const std::vector<float>& buffer = buffers.color;
     PassRanges ranges;
-    const std::uint64_t merged =
+    const std::uint32_t merged =
         TakeFilms(films, layout, buffers.View(), &ranges);
     ASSERT_EQ(ranges.passes(), merged);
     all.Add(ranges);
@@ -688,7 +687,7 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   std::mutex folding;
   Buffers folded(0.0F);
   PassRanges folded_ranges;
-  std::uint64_t folded_passes = 0;
+  std::uint32_t folded_passes = 0;
   std::uint64_t partial_films = 0;
   const FilmSink send = [&](const FilmBuffers& film, const PassRanges& ranges) {
     const std::scoped_lock lock(folding);

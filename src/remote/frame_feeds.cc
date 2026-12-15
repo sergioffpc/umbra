@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -99,8 +100,12 @@ void FrameFeeds::Give(const PassBlock& block) {
   {
     const std::scoped_lock lock(mutex_);
     film_interval_ = block.film_interval;
+    // Of one product frame, a render node is handed each pass once, so a
+    // block past the 32 bits of its passes is no block of it either.
     if (block.product.frame != frame_ ||
-        block.product.product >= feeds_.size()) {
+        block.product.product >= feeds_.size() ||
+        block.passes.size() > std::numeric_limits<std::uint32_t>::max() -
+                                  given_.at(block.product.product)) {
       UMBRA_LOG_DEBUG(kCluster, "a block of frame {}, product {} dropped",
                       block.product.frame, block.product.product);
       return;
@@ -452,8 +457,8 @@ void FrameFeeds::SendMerged(device::PartialFilms& partial,
 std::uint64_t FrameFeeds::AtHand() const {
   std::uint64_t at_hand = 0;
   for (std::size_t index = 0; index < feeds_.size(); ++index) {
-    const std::uint64_t taken = feeds_.at(index)->blocks().taken();
-    const std::uint64_t given = given_.at(index);
+    const std::uint32_t taken = feeds_.at(index)->blocks().taken();
+    const std::uint32_t given = given_.at(index);
     at_hand += given > taken ? given - taken : 0;
   }
   return at_hand;

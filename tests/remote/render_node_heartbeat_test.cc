@@ -153,7 +153,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
 
   // Joins, is accepted, and is given the frame; then every pass of its
   // product, in one block, then the empty block that ends its feed.
-  std::vector<std::uint64_t> heard;
+  std::vector<std::uint32_t> heard;
   bool joined = false;
   bool handed = false;
   while (heard.empty() || heard.back() < kPasses) {

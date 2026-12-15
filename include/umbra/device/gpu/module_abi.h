@@ -218,7 +218,7 @@ struct ModuleApi {
   // mean of them into its running mean of the `rendered` passes the film
   // holds, and waits for the launch.
   ModuleStatus (*render_passes)(ModuleDevice* gpu, device::PassBatch batch,
-                                std::uint64_t rendered);
+                                std::uint32_t rendered);
 
   // Copies the film of the product prepared into `film`, in host memory,
   // at least as many floats as the film's layout, plane after plane, and

@@ -259,7 +259,7 @@ struct NodeHeartbeat {
   std::uint32_t frame = 0;
   // For each product of the frame, by its index, the passes its devices
   // have finished so far, sent in a film or not: it only grows.
-  std::vector<std::uint64_t> finished;
+  std::vector<std::uint32_t> finished;
 };
 
 // kFilmHeader: the head of a partial film.

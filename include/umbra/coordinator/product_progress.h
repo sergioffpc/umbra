@@ -56,10 +56,10 @@ class ProductProgress {
 
   // Render node `render_node` has finished `finished` passes of the product
   // frame so far, as its heartbeat says; nothing once it is lost.
-  void Heard(std::uint32_t render_node, std::uint64_t finished);
+  void Heard(std::uint32_t render_node, std::uint32_t finished);
 
   // A film of `passes` passes from `render_node` has folded.
-  void Folded(std::uint32_t render_node, std::uint64_t passes);
+  void Folded(std::uint32_t render_node, std::uint32_t passes);
 
   // `render_node` is lost: its finished passes no folded film holds count
   // no more, and neither do its later heartbeats.
@@ -68,14 +68,14 @@ class ProductProgress {
  private:
   // What one render node finished and had folded.
   struct Sender {
-    std::uint64_t finished = 0;
-    std::uint64_t folded = 0;
+    std::uint32_t finished = 0;
+    std::uint32_t folded = 0;
     // Whether it is lost, after which it counts no unsent pass.
     enum class State : std::uint8_t { kRendering, kLost };
     State state = State::kRendering;
 
     // Its finished passes that no folded film holds.
-    [[nodiscard]] std::uint64_t Unsent() const {
+    [[nodiscard]] std::uint32_t Unsent() const {
       return state == State::kLost || finished <= folded ? 0
                                                          : finished - folded;
     }
@@ -90,7 +90,7 @@ class ProductProgress {
   // By render node number.
   std::map<std::uint32_t, Sender> senders_;
   // The passes of every film folded.
-  std::uint64_t folded_ = 0;
+  std::uint32_t folded_ = 0;
 };
 
 }  // namespace umbra::coordinator

@@ -81,7 +81,7 @@ struct LaunchParams {
   // The passes the film holds before the batch: 0 when it holds none, and
   // its pixels' counts are then 0 whatever the count plane holds (see
   // AccumulatePixel in include/umbra/film/accumulation.h).
-  std::uint64_t rendered = 0;
+  std::uint32_t rendered = 0;
 };
 
 }  // namespace umbra::device::gpu::backend
