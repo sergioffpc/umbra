@@ -132,7 +132,7 @@ TEST(ClusterMapTest, TheRenderNodesPercentagesAddUpTo100) {
 
 // A render node of 75% of the passes, its three devices rendering 4, 1
 // and 1 of its 6 passes: 50%, 13% and 12% of the render, which add up to
-// its 75%, and 67%, 17% and 16% of its own, which add up to 100%.
+// its 75%.
 TEST(ClusterMapTest, EachRenderNodesDevicesPercentagesAddUpToItsOwn) {
   const std::vector<FrameReport> frames{
       FrameOf(0, 1001.0, 10.0,
@@ -149,20 +149,11 @@ TEST(ClusterMapTest, EachRenderNodesDevicesPercentagesAddUpToItsOwn) {
   EXPECT_EQ(node.devices.at(0).percent_of_render, 50U);
   EXPECT_EQ(node.devices.at(1).percent_of_render, 13U);
   EXPECT_EQ(node.devices.at(2).percent_of_render, 12U);
-  EXPECT_EQ(node.devices.at(0).percent_of_render_node, 67U);
-  EXPECT_EQ(node.devices.at(1).percent_of_render_node, 17U);
-  EXPECT_EQ(node.devices.at(2).percent_of_render_node, 16U);
   for (const RenderNodeRow& row : map.render_nodes) {
     EXPECT_EQ(
         SumOf(row.devices,
               [](const DeviceRow& device) { return device.percent_of_render; }),
         row.percent)
-        << row.host;
-    EXPECT_EQ(SumOf(row.devices,
-                    [](const DeviceRow& device) {
-                      return device.percent_of_render_node;
-                    }),
-              100U)
         << row.host;
   }
 }
@@ -200,8 +191,6 @@ TEST(ClusterMapTest, ARenderNodeLostMidFrameKeepsThePassesFoldedFromItsFilms) {
   ASSERT_EQ(node.devices.size(), 2U);
   EXPECT_EQ(node.devices.at(0).passes, 9U);
   EXPECT_EQ(node.devices.at(1).passes, 3U);
-  EXPECT_EQ(node.devices.at(0).percent_of_render_node, 75U);
-  EXPECT_EQ(node.devices.at(1).percent_of_render_node, 25U);
   EXPECT_EQ(node.devices.at(0).percent_of_render +
                 node.devices.at(1).percent_of_render,
             node.percent);
@@ -267,8 +256,8 @@ TEST(ClusterMapTest, NamesTheFramesInWhichADeviceSatOut) {
             (std::vector<std::optional<double>>{1002.0}));
 }
 
-// The map's lines: a heading, then each render node, its devices under
-// it.
+// The map's lines: a heading, then each render node's heading, its
+// figures and its devices under it.
 TEST(ClusterMapTest, ItsLinesShowEachRenderNodeAndItsDevicesUnderIt) {
   RenderNodeFrame lost =
       NodeOf(2, "render-02", {{.passes = 1, .seconds = 10.0}});
@@ -283,23 +272,19 @@ TEST(ClusterMapTest, ItsLinesShowEachRenderNodeAndItsDevicesUnderIt) {
   const std::string text = ClusterMapText(ClusterMapOf(frames));
   EXPECT_EQ(text.rfind("Cluster map: 4 passes on 2 render nodes\n", 0), 0U)
       << text;
-  EXPECT_NE(text.find("\n  render node 1 (render-01), 2 devices: 3 passes "
-                      "(75%), 0.3 passes/s; "),
+  EXPECT_NE(text.find("\n  render node 1 (render-01), 2 devices\n"
+                      "    passes: 3 (75%), 0.3 passes/s\n"
+                      "    per frame: sync 2.00 s, commit 500 ms\n"
+                      "    peak RSS: 3.0 GiB, 1.0 GiB at most on a device\n"
+                      "    waiting: 1.00 s (5%)\n"
+                      "    cpu0 (cpu): 2 passes (50%), 0.2 passes/s, waiting "
+                      "1.00 s (10%)\n"),
             std::string::npos)
       << text;
-  EXPECT_NE(text.find("; per frame sync 2.00 s, commit 500 ms; peak RSS "
-                      "3.0 GiB, 1.0 GiB at most on a device; waiting 1.00 s "
-                      "(5%)"),
+  EXPECT_NE(text.find("\n  render node 2 (render-02), 1 device, lost\n"
+                      "    passes: 1 (25%)"),
             std::string::npos)
       << text;
-  EXPECT_NE(text.find("\n    cpu0 (cpu): 2 passes (50% of the render, 67% of "
-                      "render node 1), 0.2 passes/s; waiting 1.00 s (10%)"),
-            std::string::npos)
-      << text;
-  EXPECT_NE(text.find("\n  render node 2 (render-02), 1 device: 1 pass (25%)"),
-            std::string::npos)
-      << text;
-  EXPECT_NE(text.find("; lost\n"), std::string::npos) << text;
   EXPECT_EQ(text.back(), '\n') << text;
 }
 
@@ -378,8 +363,8 @@ TEST_F(ClusterMapRunTest, TheMapIsLoggedOnceAfterTheSummary) {
   const std::size_t summary = logged.find("Frame 1: 2 passes");
   ASSERT_NE(summary, std::string::npos) << logged;
   EXPECT_LT(summary, map) << logged;
-  EXPECT_NE(logged.find("\n  render node 1 (render-01), 1 device: 2 passes "
-                        "(100%)",
+  EXPECT_NE(logged.find("\n  render node 1 (render-01), 1 device\n"
+                        "    passes: 2 (100%)",
                         map),
             std::string::npos)
       << logged;
