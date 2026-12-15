@@ -83,13 +83,14 @@ class InMemoryConnection final : public Connection {
   ~InMemoryConnection() override { ClosePipes(); }
 
  private:
-  // See Connection; it writes every byte, flushed at once.
+  // See Connection; it writes every byte, flushed at once. Send writes
+  // nothing once this end is closed, so a closed pipe is the peer's doing.
   std::expected<std::size_t, Error> WriteSome(std::span<const std::byte> bytes,
                                               Flush /*flush*/) override {
     const std::scoped_lock lock(outgoing_->mutex);
     if (outgoing_->state == PipeState::kClosed) {
       return std::unexpected(
-          Error(ErrorCode::kUnavailable, "the connection is closed"));
+          Error(ErrorCode::kPeerGone, "the connection is closed"));
     }
     outgoing_->bytes.insert(outgoing_->bytes.end(), bytes.begin(), bytes.end());
     return bytes.size();

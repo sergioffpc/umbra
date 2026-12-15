@@ -132,8 +132,9 @@ struct TokenVerdict {
 // The render node's second step, after it sent `hello`: waits at most `timeout`
 // for the coordinator's welcome and checks it, giving the session id. Fails
 // with kFailedPrecondition when its build is not hello's, naming both; with
-// kUnavailable when none comes, when it is not a welcome, or when its role
-// or session do not answer hello.
+// kPeerGone when the connection closes or is reset first; with kUnavailable
+// when none comes in time, when it is not a welcome, or when its role or
+// session do not answer hello.
 [[nodiscard]] std::expected<std::uint32_t, core::Error> AwaitWelcome(
     Connection& connection, const Greeting& hello,
     std::chrono::milliseconds timeout);
@@ -142,7 +143,8 @@ struct TokenVerdict {
 // checks it against `build`, the coordinator's own, giving it. When the
 // builds differ, it sends a welcome of its own build and of session 0,
 // closes the connection and fails with kFailedPrecondition, naming both; it
-// fails with kUnavailable when no hello comes or it is not one.
+// fails with kPeerGone when the connection closes or is reset first, and with
+// kUnavailable when no hello comes in time or it is not one.
 [[nodiscard]] std::expected<Greeting, core::Error> AwaitHello(
     Connection& connection, const Build& build,
     std::chrono::milliseconds timeout);
@@ -152,8 +154,9 @@ struct TokenVerdict {
     Connection& connection, const Challenge& challenge);
 
 // Waits at most `timeout` for the coordinator's challenge. Fails with
-// kUnavailable when none comes, or it is not a challenge of kChallengeBytes
-// whose first field is 0 or 1.
+// kPeerGone when the connection closes or is reset first, and with
+// kUnavailable when none comes in time, or it is not a challenge of
+// kChallengeBytes whose first field is 0 or 1.
 [[nodiscard]] std::expected<Challenge, core::Error> AwaitChallenge(
     Connection& connection, std::chrono::milliseconds timeout);
 
@@ -162,8 +165,9 @@ struct TokenVerdict {
     Connection& connection, const Answer& answer);
 
 // Waits at most `timeout` for the render node's answer. Fails with
-// kUnavailable when none comes, or it is not an answer of kAnswerBytes
-// whose first field is 0 or 1.
+// kPeerGone when the connection closes or is reset first, and with
+// kUnavailable when none comes in time, or it is not an answer of
+// kAnswerBytes whose first field is 0 or 1.
 [[nodiscard]] std::expected<Answer, core::Error> AwaitAnswer(
     Connection& connection, std::chrono::milliseconds timeout);
 
@@ -172,13 +176,17 @@ struct TokenVerdict {
     Connection& connection, const TokenVerdict& verdict);
 
 // Waits at most `timeout` for the coordinator's verdict. Fails with
-// kUnavailable when none comes, or it is not a verdict of kVerdictBytes
-// whose first field is a Verdict.
+// kPeerGone when the connection closes or is reset first, and with
+// kUnavailable when none comes in time, or it is not a verdict of
+// kVerdictBytes whose first field is a Verdict.
 [[nodiscard]] std::expected<TokenVerdict, core::Error> AwaitVerdict(
     Connection& connection, std::chrono::milliseconds timeout);
 
-// The kUnavailable error of a handshake that failed for `reason`.
-[[nodiscard]] core::Error HandshakeFailed(std::string_view reason);
+// The error of a handshake that failed for `reason`, of kind `code`:
+// kPeerGone when the peer closed or reset the connection.
+[[nodiscard]] core::Error HandshakeFailed(
+    std::string_view reason,
+    core::ErrorCode code = core::ErrorCode::kUnavailable);
 
 // Warns that the coordinator refused the connection from `peer`, for
 // `reason`. A refused render node does not stop the coordinator, so the warning

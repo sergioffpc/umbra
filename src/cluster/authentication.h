@@ -51,7 +51,8 @@ struct TokenExchange {
 // its proof of `token` over the challenge and `hello`, the greeting it
 // sent. Fails with kFailedPrecondition when one end holds a token and the
 // other none, once it has sent its answer, which says whether it holds
-// one; with kUnavailable when no challenge comes.
+// one; with kPeerGone when the connection closes or is reset first; with
+// kUnavailable when no challenge comes in time.
 [[nodiscard]] std::expected<TokenExchange, core::Error> AnswerTokenChallenge(
     Connection& connection, const Greeting& hello,
     const std::optional<ClusterToken>& token,
@@ -62,7 +63,8 @@ struct TokenExchange {
 // against `token`, in constant time. Accepts it with its own proof over
 // the render node's nonce, or refuses it, closing the connection, and
 // fails with kFailedPrecondition, naming why: a wrong proof, or a token on
-// one end alone. Fails with kUnavailable when no answer comes.
+// one end alone. Fails with kPeerGone when the connection closes or is
+// reset first, and with kUnavailable when no answer comes in time.
 [[nodiscard]] std::expected<void, core::Error> JudgeTokenAnswer(
     Connection& connection, const Challenge& challenge, const Greeting& hello,
     const std::optional<ClusterToken>& token,
@@ -72,7 +74,8 @@ struct TokenExchange {
 // on its answer of `exchange`, and checks the coordinator's proof against
 // `token`, in constant time. Fails with kFailedPrecondition when the
 // coordinator refused the render node, saying why, or its proof is wrong;
-// with kUnavailable when no verdict comes.
+// with kPeerGone when the connection closes or is reset first; with
+// kUnavailable when no verdict comes in time.
 [[nodiscard]] std::expected<void, core::Error> AwaitTokenVerdict(
     Connection& connection, const TokenExchange& exchange,
     const std::optional<ClusterToken>& token,

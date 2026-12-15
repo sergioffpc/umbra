@@ -386,6 +386,20 @@ std::expected<discovery::Finder, Error> OpenFinder(
   return finder;
 }
 
+// Says on stderr why the render node of `umbra render`'s fork did not join its
+// coordinator, for `error`, the dialer's. A coordinator that is gone, or that
+// closed the connection, says why itself, on the same stderr: the render node's
+// line is then for debugging alone. Otherwise the coordinator did not answer in
+// time or refused the render node, and fails the run as its render node gone:
+// this warning says why.
+void ReportNotJoined(const Error& error) {
+  if (error.code() == ErrorCode::kPeerGone) {
+    UMBRA_LOG_DEBUG(kCluster, "{}", error.message());
+    return;
+  }
+  UMBRA_LOG_WARNING(kCluster, "{}", error.message());
+}
+
 // The options of `umbra join`: its cluster options, and the name of
 // the cluster they must give.
 struct JoinOptions {
@@ -473,10 +487,7 @@ int ServeForkedRenderNode(std::string_view devices,
   cluster::TcpDialer dialer(token, kForkedWelcomeWait);
   auto link = dialer.Connect(coordinator);
   if (!link.has_value()) {
-    // Its coordinator stopped before its run started, which it says
-    // itself, or never answered: the coordinator then fails the run, as
-    // its render node gone, and this line says why.
-    UMBRA_LOG_WARNING(kCluster, "{}", link.error().message());
+    ReportNotJoined(link.error());
     return kExitFailure;
   }
   UMBRA_LOG_DEBUG(kCluster, "joined the coordinator at {} as render node {}",

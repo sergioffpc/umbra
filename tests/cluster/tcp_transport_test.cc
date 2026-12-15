@@ -322,7 +322,10 @@ TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
   std::this_thread::sleep_for(kPoll * 10);
   closed.reset();
   ASSERT_EQ(refused.wait_for(kHandshakeTimeout), std::future_status::ready);
-  EXPECT_FALSE(refused.get().has_value());
+  const auto gone = refused.get();
+  ASSERT_FALSE(gone.has_value());
+  EXPECT_EQ(gone.error().code(), ErrorCode::kPeerGone)
+      << gone.error().message();
 }
 
 // An IPv4 address of this machine other than the loopback's, of an
@@ -479,7 +482,7 @@ TEST(TcpTransportTest, RefusesACoordinatorThatSendsGarbage) {
 }
 
 // A render node whose coordinator's address closes the connection without a
-// welcome fails to connect, with kUnavailable, as soon as it closes.
+// welcome fails to connect, with kPeerGone, as soon as it closes.
 TEST(TcpTransportTest, RefusesACoordinatorThatCloses) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
@@ -492,7 +495,60 @@ TEST(TcpTransportTest, RefusesACoordinatorThatCloses) {
   ASSERT_TRUE(IsReadyInTime(render_node));
   const auto link = render_node.get();
   ASSERT_FALSE(link.has_value());
-  EXPECT_EQ(link.error().code(), ErrorCode::kUnavailable);
+  EXPECT_EQ(link.error().code(), ErrorCode::kPeerGone)
+      << link.error().message();
+}
+
+// A render node whose coordinator's address resets the connection without a
+// welcome, as the system does for a process that ends with the hello unread,
+// fails to connect with kPeerGone too.
+TEST(TcpTransportTest, RefusesACoordinatorThatResets) {
+  const auto [listening, port] = ListenRaw();
+  ASSERT_GE(listening.get(), 0);
+  auto render_node = Dial(port);
+  RawSocket coordinator = AcceptRaw(listening);
+  ASSERT_GE(coordinator.get(), 0);
+  Drain(coordinator);
+  // A close that lingers for no time resets the connection (socket(7)).
+  const linger reset{.l_onoff = 1, .l_linger = 0};
+  ASSERT_EQ(setsockopt(coordinator.get(), SOL_SOCKET, SO_LINGER, &reset,
+                       sizeof(reset)),
+            0);
+  coordinator.Close();
+
+  ASSERT_TRUE(IsReadyInTime(render_node));
+  const auto link = render_node.get();
+  ASSERT_FALSE(link.has_value());
+  EXPECT_EQ(link.error().code(), ErrorCode::kPeerGone)
+      << link.error().message();
+}
+
+// A render node that connects once its coordinator has stopped listening is
+// refused by the system, and fails to connect with kPeerGone.
+TEST(TcpTransportTest, RefusesACoordinatorThatNoLongerListens) {
+  auto [listening, port] = ListenRaw();
+  ASSERT_GE(listening.get(), 0);
+  listening.Close();
+
+  TcpDialer dialer;
+  const auto link = dialer.Connect({.address = kLoopback, .port = port});
+  ASSERT_FALSE(link.has_value());
+  EXPECT_EQ(link.error().code(), ErrorCode::kPeerGone)
+      << link.error().message();
+}
+
+// A render node whose coordinator's address takes its connection and stays
+// silent fails to connect with kUnavailable once its wait for the welcome
+// passes: the coordinator may still be there.
+TEST(TcpTransportTest, GivesUpOnACoordinatorThatNeverAnswers) {
+  const auto [listening, port] = ListenRaw();
+  ASSERT_GE(listening.get(), 0);
+
+  TcpDialer dialer(std::nullopt, kPoll);
+  const auto link = dialer.Connect({.address = kLoopback, .port = port});
+  ASSERT_FALSE(link.has_value());
+  EXPECT_EQ(link.error().code(), ErrorCode::kUnavailable)
+      << link.error().message();
 }
 
 // Over TCP, a render node that holds the listener's cluster token proves

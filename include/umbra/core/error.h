@@ -35,6 +35,10 @@ enum class ErrorCode : std::uint8_t {
   // What was asked does not fit the memory there is for it: a frame's
   // render data on a device.
   kResourceExhausted,
+  // The peer of a connection is not there: nothing listens at its address,
+  // or it closed or reset the connection. A peer that is only silent is
+  // kUnavailable.
+  kPeerGone,
 };
 
 // The error of every fallible umbra operation, returned as
