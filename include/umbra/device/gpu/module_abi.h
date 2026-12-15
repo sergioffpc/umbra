@@ -238,4 +238,9 @@ using ModuleEntryPoint = const ModuleApi* UMBRA_NULLABLE (*)();
 
 }  // namespace umbra::device::gpu
 
+// The entry point, named kModuleEntryPoint, that the module defines and the
+// loader looks up by name, never by this declaration: its table.
+extern "C" const umbra::device::gpu::ModuleApi*
+umbra_gpu_module();  // NOLINT(readability-identifier-naming): C symbol.
+
 UMBRA_ASSUME_NONNULL_END

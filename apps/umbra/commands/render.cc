@@ -269,7 +269,7 @@ std::string_view AlreadyStopping(render::RunStop stopping) {
 // run (RunControl::Signal); one that arrives once the run stops changes
 // nothing, and says so. Only async-signal-safe calls: atomics, and write;
 // errno is kept for the thread it interrupts.
-extern "C" void RequestRunStop(int signal) {
+void RequestRunStop(int signal) {
   const int saved = errno;
   const render::SignalTaken taken =
       run_control.Signal(signal == SIGINT ? render::StopSignal::kInterrupt

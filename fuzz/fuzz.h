@@ -67,4 +67,9 @@ inline void Require(bool holds, std::string_view broken) {
 
 }  // namespace umbra::fuzz
 
+// The entry point libFuzzer calls with each input, `size` bytes at `data`,
+// which each target defines.
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* UMBRA_NULLABLE data,
+                                      std::size_t size);
+
 UMBRA_ASSUME_NONNULL_END

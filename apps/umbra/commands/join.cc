@@ -80,7 +80,7 @@ std::atomic<bool> stop_requested{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
 
 // The handler of SIGINT and SIGTERM: asks the render node to stop.
-extern "C" void RequestStop(int /*signal*/) { stop_requested.store(true); }
+void RequestStop(int /*signal*/) { stop_requested.store(true); }
 
 // How often the watcher of a run looks for a stop request.
 constexpr std::chrono::milliseconds kStopPoll{50};
