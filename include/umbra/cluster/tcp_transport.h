@@ -56,6 +56,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <ratio>
 #include <utility>
 #include <vector>
 
@@ -77,11 +78,22 @@ inline constexpr std::int64_t kLinkBytesPerSecond = 100'000'000'000 / 8;
 // farm's network, under load.
 inline constexpr std::chrono::microseconds kLinkRoundTrip{500};
 
-// The size, in bytes, of each socket buffer of a connection: the bandwidth
-// times the round trip, the bytes in flight that keep the link full,
-// 6.25 MB, for the films.
-inline constexpr int kBufferBytes =
-    static_cast<int>(kLinkBytesPerSecond * kLinkRoundTrip.count() / 1'000'000);
+// A duration counted in the time the link takes to carry one byte, so that its
+// count is the bytes the link carries in that duration.
+using LinkByteTimes =
+    std::chrono::duration<std::int64_t, std::ratio<1, kLinkBytesPerSecond>>;
+
+// The bandwidth times the round trip: the bytes in flight that keep the link
+// full.
+inline constexpr std::int64_t kLinkBytesInFlight =
+    std::chrono::round<LinkByteTimes>(kLinkRoundTrip).count();
+static_assert(std::in_range<int>(kLinkBytesInFlight),
+              "setsockopt takes a buffer's size as an int");
+
+// The size, in bytes, of each socket buffer of a connection: the bytes in
+// flight that keep the link full, 6.25 MB, for the films.
+inline constexpr int kBufferBytes = static_cast<int>(kLinkBytesInFlight);
+static_assert(kBufferBytes == 6'250'000);
 
 // The coordinator's side over TCP: a socket listening on one address, or
 // every address, of the machine, that accepts the render nodes' connections,
