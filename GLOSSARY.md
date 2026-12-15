@@ -499,6 +499,25 @@ pixel by pixel, within a tolerance (CONTRIBUTING.md, Testing policy).
 _Avoid:_ golden image, baseline (which is a benchmark's); reference alone,
 beside the reference color space
 
+**Measure**:
+What a density is per unit of: solid angle, for a direction; area, for a
+point on a surface; or wavelength. A density of one measure becomes one
+of another only through the geometry between them
+(docs/adr/0068-densities-are-typed-by-their-measure.md).
+
+**Density**:
+How likely a sampling strategy is to draw a sample, per unit of its
+measure and in a coordinate space, by which the sample's contribution is
+divided; two strategies compare densities of one measure and space only
+(docs/adr/0068-densities-are-typed-by-their-measure.md).
+_Avoid:_ PDF, for this, outside citations; pdf
+
+**Delta**:
+What a strategy that draws a single sample, with no density, has instead
+of one: a point light, a distant light of angle 0, a perfectly specular
+lobe. Only that strategy can draw the sample, and its MIS weight is 1
+(docs/adr/0068-densities-are-typed-by-their-measure.md).
+
 ## Geometry
 
 **Coordinate space**:
@@ -859,7 +878,9 @@ it (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 **MIS**:
 Multiple importance sampling: combining samples drawn from several
-distributions, each weighted by how well its distribution suits it.
+distributions, each weighted by how well its distribution suits it; it
+compares densities of one measure
+(docs/adr/0068-densities-are-typed-by-their-measure.md).
 
 **MP4**:
 MPEG-4 Part 14 (ISO/IEC 14496-14): the file format, on ISOBMFF, that holds
@@ -936,7 +957,7 @@ a GPU to its host's CPU and memory.
 **PDF**:
 Probability density function: in a Monte Carlo estimator, the density with
 which a sample is drawn, by which its contribution is divided
-(include/umbra/sampling/sampler.h).
+(include/umbra/sampling/sampler.h). umbra says density.
 
 **PMJ02**:
 Progressive multi-jittered (0, 2) sequence: the sequence a pixel's samples

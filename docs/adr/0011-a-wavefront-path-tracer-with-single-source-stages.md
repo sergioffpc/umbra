@@ -1,5 +1,10 @@
 # A wavefront path tracer with single-source stages
 
+Revised by docs/adr/0068-densities-are-typed-by-their-measure.md: the path
+tracer is unidirectional, building its paths from the camera with next
+event estimation and MIS at each vertex, and its densities are typed by
+their measure.
+
 umbra's path tracer, the integrator, is a wavefront path tracer: its work is
 split into wavefront stages joined by path queues. Each stage is written once in
 C++ that clang compiles for the CPU devices and nvcc for the GPU devices.
