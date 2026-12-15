@@ -194,15 +194,23 @@ auto AwaitMessage(Connection& connection, MessageKind kind,
                      Error> {
   const auto received = connection.Receive(timeout);
   if (!received.has_value()) {
-    return std::unexpected(Failed(received.error().message()));
+    // A frame that is none (kOutOfRange) is a handshake that failed as any
+    // other; only a peer that is gone is told apart.
+    const Error& error = received.error();
+    return std::unexpected(
+        HandshakeFailed(error.message(), error.code() == ErrorCode::kPeerGone
+                                             ? ErrorCode::kPeerGone
+                                             : ErrorCode::kUnavailable));
   }
   if (received->status == ReceiveStatus::kTimedOut) {
     return std::unexpected(Failed(std::format(
         "no {} within {} ms", MessageKindName(kind), timeout.count())));
   }
   if (received->status == ReceiveStatus::kClosed) {
-    return std::unexpected(Failed(std::format(
-        "the connection closed before the {}", MessageKindName(kind))));
+    return std::unexpected(
+        HandshakeFailed(std::format("the connection closed before the {}",
+                                    MessageKindName(kind)),
+                        ErrorCode::kPeerGone));
   }
   auto decoded =
       received->kind == kind ? decode(received->payload) : std::nullopt;
@@ -322,9 +330,8 @@ std::array<std::byte, Size> TokenPayload(
 
 }  // namespace
 
-Error HandshakeFailed(std::string_view reason) {
-  return {ErrorCode::kUnavailable,
-          std::format("the handshake failed: {}", reason)};
+Error HandshakeFailed(std::string_view reason, ErrorCode code) {
+  return {code, std::format("the handshake failed: {}", reason)};
 }
 
 std::expected<std::vector<std::byte>, Error> EncodeGreeting(

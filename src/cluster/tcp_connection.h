@@ -24,8 +24,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
 
-// The kUnavailable error of a socket call `what` that failed with errno
-// `error`.
+// The error of a socket call `what` that failed with errno `error`: kPeerGone
+// for an errno of a peer that refused, reset or closed the connection,
+// kUnavailable otherwise.
 [[nodiscard]] core::Error SocketError(std::string_view what, int error);
 
 // A new IPv4 TCP socket's descriptor, nonblocking and closed on exec.

@@ -187,9 +187,11 @@ class TcpDialer final {
   // kFailedPrecondition when the coordinator is of another build, which the
   // error names, both its and this umbra's, or when the two ends' cluster
   // tokens do not prove each other, saying why: the render node would be
-  // refused on every try. Fails with kUnavailable when the coordinator
-  // cannot be reached, does not answer in time, or refuses the render node
-  // otherwise.
+  // refused on every try. Fails with kPeerGone when the coordinator is gone:
+  // nothing listens at its endpoint, or it closed or reset the connection
+  // before the handshake was over. Fails with kUnavailable when the
+  // coordinator cannot be reached otherwise, does not answer in time, or
+  // answers with what is not umbra's.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
       const Endpoint& coordinator);
 

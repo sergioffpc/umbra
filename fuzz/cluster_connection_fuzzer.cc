@@ -15,16 +15,19 @@
 // welcome to its hello, the challenge and the verdict
 // (include/umbra/cluster/token.h). On any stream:
 // - the handshake gives a greeting that passes its checks or fails with
-//   kUnavailable, or with kFailedPrecondition for another build: the
-//   coordinator's hello is of its build and a role, and encodes back into
-//   the bytes it came from; the render node's session is not 0;
+//   kUnavailable, with kPeerGone when the stream ends first, or with
+//   kFailedPrecondition for another build: the coordinator's hello is of its
+//   build and a role, and encodes back into the bytes it came from; the render
+//   node's session is not 0;
 // - the token's challenge, answer and verdict each decode or fail with
-//   kUnavailable, and each that decodes encodes back into the bytes it came
-//   from; the proofs are not checked, since the parsers are the target;
+//   kUnavailable or kPeerGone, and each that decodes encodes back into the
+//   bytes it came from; the proofs are not checked, since the parsers are the
+//   target;
 // - every message Receive gives has a kind and a payload within the kind's
 //   MaxPayload, and its header, encoded again, is the 12 bytes that framed
 //   it in the stream;
-// - a Receive that fails fails with kUnavailable or kOutOfRange.
+// - a Receive that fails fails with kPeerGone, for a stream that ends within
+//   a message, or kOutOfRange.
 //
 // 1. Read the stream as a coordinator: the hello, the answer, then the
 //    messages after them until the stream ends or a frame is refused.
@@ -57,23 +60,29 @@ using core::ErrorCode;
 // The timeout of every wait: a connection in memory never waits.
 constexpr std::chrono::milliseconds kNow{0};
 
-// Whether `code` is a failed handshake's: kFailedPrecondition for a peer
-// of another version or build, kUnavailable for any other failure.
+// Whether `code` is that of a message of the handshake that did not come:
+// kPeerGone for a stream that ended first, kUnavailable for bytes that are not
+// the message.
+bool IsMissingMessage(ErrorCode code) {
+  return code == ErrorCode::kUnavailable || code == ErrorCode::kPeerGone;
+}
+
+// Whether `code` is a failed greeting's: kFailedPrecondition for a peer of
+// another version or build, a missing message's for any other failure.
 bool IsHandshakeFailure(ErrorCode code) {
-  return code == ErrorCode::kUnavailable ||
-         code == ErrorCode::kFailedPrecondition;
+  return IsMissingMessage(code) || code == ErrorCode::kFailedPrecondition;
 }
 
 // Checks that `decoded`, read from `stream` by `connection` and sent again
 // with `send`, encodes back into the bytes it was read from, or that it
-// failed with kUnavailable, saying so as `what`. Gives whether it decoded.
+// failed as a missing message, saying so as `what`. Gives whether it decoded.
 template <typename T, typename Send>
 bool CheckTokenMessage(ReplayConnection& connection,
                        std::span<const std::byte> stream, std::size_t start,
                        const std::expected<T, core::Error>& decoded, Send send,
                        const char* what) {
   if (!decoded.has_value()) {
-    Require(decoded.error().code() == ErrorCode::kUnavailable, what);
+    Require(IsMissingMessage(decoded.error().code()), what);
     return false;
   }
   const std::size_t end = connection.consumed();
@@ -94,8 +103,8 @@ void ReadMessages(ReplayConnection& connection,
     const auto received = connection.Receive(kNow);
     if (!received.has_value()) {
       const ErrorCode code = received.error().code();
-      Require(code == ErrorCode::kUnavailable || code == ErrorCode::kOutOfRange,
-              "a Receive fails with kUnavailable or kOutOfRange");
+      Require(code == ErrorCode::kPeerGone || code == ErrorCode::kOutOfRange,
+              "a Receive fails with kPeerGone or kOutOfRange");
       return;
     }
     if (received->status != ReceiveStatus::kMessage) {
@@ -126,7 +135,8 @@ void ReadAsCoordinator(std::span<const std::byte> stream) {
   const auto hello = cluster::AwaitHello(connection, RecordedBuild(), kNow);
   if (!hello.has_value()) {
     Require(IsHandshakeFailure(hello.error().code()),
-            "a refused hello fails with kUnavailable or kFailedPrecondition");
+            "a refused hello fails with kUnavailable, kPeerGone or "
+            "kFailedPrecondition");
     return;
   }
   Require(hello->build == RecordedBuild(),
@@ -141,9 +151,9 @@ void ReadAsCoordinator(std::span<const std::byte> stream) {
   Require(std::ranges::equal(connection.sent(), stream.first(greeting_end)),
           "an accepted hello encodes back into its bytes");
   const auto answer = cluster::AwaitAnswer(connection, kNow);
-  if (!CheckTokenMessage(connection, stream, greeting_end, answer,
-                         cluster::SendAnswer,
-                         "a refused answer fails with kUnavailable")) {
+  if (!CheckTokenMessage(
+          connection, stream, greeting_end, answer, cluster::SendAnswer,
+          "a refused answer fails with kUnavailable or kPeerGone")) {
     return;
   }
   ReadMessages(connection, stream);
@@ -156,23 +166,23 @@ void ReadAsRenderNode(std::span<const std::byte> stream,
   const auto session = cluster::AwaitWelcome(connection, hello, kNow);
   if (!session.has_value()) {
     Require(IsHandshakeFailure(session.error().code()),
-            "a refused welcome fails with kUnavailable or "
+            "a refused welcome fails with kUnavailable, kPeerGone or "
             "kFailedPrecondition");
     return;
   }
   Require(*session != 0, "a welcome gives a session");
   const std::size_t welcome_end = connection.consumed();
   const auto challenge = cluster::AwaitChallenge(connection, kNow);
-  if (!CheckTokenMessage(connection, stream, welcome_end, challenge,
-                         cluster::SendChallenge,
-                         "a refused challenge fails with kUnavailable")) {
+  if (!CheckTokenMessage(
+          connection, stream, welcome_end, challenge, cluster::SendChallenge,
+          "a refused challenge fails with kUnavailable or kPeerGone")) {
     return;
   }
   const std::size_t challenge_end = connection.consumed();
   const auto verdict = cluster::AwaitVerdict(connection, kNow);
   CheckTokenMessage(connection, stream, challenge_end, verdict,
                     cluster::SendVerdict,
-                    "a refused verdict fails with kUnavailable");
+                    "a refused verdict fails with kUnavailable or kPeerGone");
 }
 
 }  // namespace

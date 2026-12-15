@@ -767,18 +767,20 @@ sockets. It waits for its welcome as long as its parent lives, not
 `kHandshakeTimeout`: the parent starts accepting only once it has read the
 stage's plan and begun the run, which a large stage makes slow, and a
 parent that ends first closes its listening socket, which resets the
-connection waiting there. It ignores the signals a terminal sends to its
-foreground process group, which reach the coordinator too: the coordinator
-alone decides whether the run suspends or cancels, and tells the render node
-as it tells any. It writes on the inherited stderr what a standalone render
-node writes, each line in one `write(2)`, but no progress, which the
-coordinator shows. It ends when its connection closes, and the coordinator
-reaps it; a child that dies is a render node lost. One that ends before it
-joins, as when it cannot reach the coordinator or create its devices, closes
-no connection the coordinator holds: the coordinator asks the parent each
-round whether its child still runs (`RunRequest::awaited`), and fails the
-run without a cluster once it has ended and no other render node is in the
-run or joining it, rather than wait for one that never comes.
+connection waiting there, or refuses one not yet made: the child then ends
+with no warning of its own, since the parent says why it ended. It ignores
+the signals a terminal sends to its foreground process group, which reach
+the coordinator too: the coordinator alone decides whether the run suspends
+or cancels, and tells the render node as it tells any. It writes on the
+inherited stderr what a standalone render node writes, each line in one
+`write(2)`, but no progress, which the coordinator shows. It ends when its
+connection closes, and the coordinator reaps it; a child that dies is a
+render node lost. One that ends before it joins, as when it cannot reach the
+coordinator or create its devices, closes no connection the coordinator
+holds: the coordinator asks the parent each round whether its child still
+runs (`RunRequest::awaited`), and fails the run without a cluster once it
+has ended and no other render node is in the run or joining it, rather than
+wait for one that never comes.
 
 `--dry-run` stops the flow after the options are read: it listens on
 nothing, forks nothing and reads no hardware. It initializes the

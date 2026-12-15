@@ -269,10 +269,18 @@ int AwaitConnect(int socket, std::chrono::milliseconds timeout) {
   return error;
 }
 
+// Whether a socket call that failed with `error` found its peer gone: nothing
+// listens at its address (ECONNREFUSED), or it closed or reset the connection,
+// which the first call after the reset reads as ECONNRESET and a later send as
+// EPIPE. A send that this end's own Shut interrupts reads EPIPE too (send(2)).
+bool IsPeerGone(int error) {
+  return error == ECONNREFUSED || error == ECONNRESET || error == EPIPE;
+}
+
 }  // namespace
 
 Error SocketError(std::string_view what, int error) {
-  return {ErrorCode::kUnavailable,
+  return {IsPeerGone(error) ? ErrorCode::kPeerGone : ErrorCode::kUnavailable,
           std::format("{}: {}", what, std::generic_category().message(error))};
 }
 

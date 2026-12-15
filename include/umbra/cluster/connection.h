@@ -121,8 +121,10 @@ class Connection {
 
   // Sends a message of `kind`, its payload `payload`, whole. Fails with
   // kInvalidArgument for a kind that is not one, or a payload beyond its
-  // MaxPayload, sending nothing; with kUnavailable when the connection is
-  // closed or fails, after which it is closed.
+  // MaxPayload, sending nothing; with kPeerGone when the peer closed or
+  // reset the connection, and kUnavailable when this end had closed it or it
+  // fails otherwise, after which it is closed. A Close during the Send fails
+  // it with either.
   [[nodiscard]] std::expected<void, core::Error> Send(
       MessageKind kind, std::span<const std::byte> payload);
   // Sends a message whose payload is `parts` one after the other, as one
@@ -131,9 +133,9 @@ class Connection {
       MessageKind kind, std::span<const std::span<const std::byte>> parts);
   // Waits at most `timeout` for the next message to be whole. A timeout of
   // 0 only takes what has arrived; a transport in memory never waits. Fails
-  // with kUnavailable when the connection fails or closes in the middle of
-  // a message, and with kOutOfRange for a frame that is not one; either way
-  // the connection is closed.
+  // with kPeerGone when the connection is reset or closes in the middle of a
+  // message, with kUnavailable when it fails otherwise, and with kOutOfRange
+  // for a frame that is not one; each way the connection is closed.
   [[nodiscard]] std::expected<Received, core::Error> Receive(
       std::chrono::milliseconds timeout) UMBRA_LIFETIMEBOUND;
   // Closes the connection: a Send or Receive blocked on it returns, and
@@ -181,11 +183,13 @@ class Connection {
  private:
   // Writes the first bytes of `bytes`, at least one, waiting for room as
   // long as it takes, and gives how many; `bytes` is never empty. Fails
-  // with kUnavailable when the stream is closed or fails.
+  // with kPeerGone when the peer closed or reset the stream, with
+  // kUnavailable when it fails otherwise, and with either when Shut ends it.
   [[nodiscard]] virtual std::expected<std::size_t, core::Error> WriteSome(
       std::span<const std::byte> bytes, Flush flush) = 0;
   // Reads what has arrived into `into`, at least one byte, waiting at most
-  // `wait` for the first. Fails with kUnavailable when the stream fails.
+  // `wait` for the first. Fails with kPeerGone when the peer reset the
+  // stream, and with kUnavailable when it fails otherwise.
   [[nodiscard]] virtual std::expected<Chunk, core::Error> ReadSome(
       std::span<std::byte> into, std::chrono::nanoseconds wait) = 0;
   // Closes the stream at both ends, waking a WriteSome or ReadSome blocked on

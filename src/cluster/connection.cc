@@ -222,8 +222,8 @@ std::expected<Received, Error> Connection::Stopped(Stream stream) const {
     return Without(ReceiveStatus::kTimedOut);
   }
   if (reader_.HasBegun()) {
-    return std::unexpected(Error(ErrorCode::kUnavailable,
-                                 "the connection closed within a message"));
+    return std::unexpected(
+        Error(ErrorCode::kPeerGone, "the connection closed within a message"));
   }
   return Without(ReceiveStatus::kClosed);
 }
