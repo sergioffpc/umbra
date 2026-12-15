@@ -8,8 +8,11 @@
 // under a transform that flattens space onto a plane; transforms compose
 // left to right; the inverse undoes; the numbers come out row by row, and
 // go in that way; a translation, a scale and Euler angles build the
-// matrices they name; the determinant is its linear part's; and the image
-// of a box bounds the images of its corners.
+// matrices they name; the determinant is its linear part's; the image of a
+// box bounds the images of its corners; and areas and solid angles grow as
+// the shapes whose images are known do, the solid angles over all directions
+// adding up to the sphere's again, since an invertible transform maps the
+// sphere of directions onto itself.
 //
 // And, as a property test over every invertible transform and point of the
 // domains of tests/math/property_domains.h, that the inverse undoes within
@@ -33,6 +36,7 @@
 #include "property_domains.h"
 #include "umbra/core/quantity.h"
 #include "umbra/math/box.h"
+#include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -176,6 +180,67 @@ TEST(TransformTest, GivesTheDeterminantOfItsLinearPart) {
       Determinant(ScaleThenTranslate({2.0, 3.0, 4.0}, {5.0, 6.0, 7.0})), 24.0);
   EXPECT_DOUBLE_EQ(
       Determinant(ScaleThenTranslate({-1.0, 1.0, 1.0}, {0.0, 0.0, 0.0})), -1.0);
+}
+
+// A scale of 2, 3 and 4 along the axes carries the unit square of the plane
+// z = 0 to a rectangle of 2 by 3. The unit square spanned by (0, 1, 0) and
+// (1, 0, −1)/√2, of normal (1, 0, 1)/√2, becomes under a scale of 2 along x
+// the rectangle spanned by (0, 1, 0) and (2, 0, −1)/√2, of area √(5/2).
+TEST(TransformTest, GivesTheGrowthOfAnArea) {
+  EXPECT_DOUBLE_EQ(
+      AreaScale(ScaleThenTranslate({2.0, 3.0, 4.0}, {5.0, 6.0, 7.0}),
+                Normald<Object>::Along({0.0, 0.0, 1.0})),
+      6.0);
+  EXPECT_DOUBLE_EQ(
+      AreaScale(ScaleThenTranslate({2.0, 1.0, 1.0}, {0.0, 0.0, 0.0}),
+                Normald<Object>::Along({1.0, 0.0, 1.0})),
+      std::sqrt(2.5));
+  // A mirror keeps areas, which are never negative.
+  EXPECT_DOUBLE_EQ(
+      AreaScale(ScaleThenTranslate({-1.0, 1.0, 1.0}, {0.0, 0.0, 0.0}),
+                Normald<Object>::Along({1.0, 0.0, 0.0})),
+      1.0);
+}
+
+// A uniform scale keeps every angle. A stretch by 2 along z puts the base
+// of a narrow cone about +Z twice as far, at the same size: a quarter of the
+// solid angle. About +X it keeps the distance and doubles the base.
+TEST(TransformTest, GivesTheGrowthOfASolidAngle) {
+  const auto up = Directiond<Object>::FromUnit({0.0, 0.0, 1.0});
+  const auto right = Directiond<Object>::FromUnit({1.0, 0.0, 0.0});
+  const ObjectToWorld larger =
+      ScaleThenTranslate({3.0, 3.0, 3.0}, {5.0, 6.0, 7.0});
+  EXPECT_DOUBLE_EQ(SteradianScale(larger, up), 1.0);
+  const ObjectToWorld stretch =
+      ScaleThenTranslate({1.0, 1.0, 2.0}, {0.0, 0.0, 0.0});
+  EXPECT_DOUBLE_EQ(SteradianScale(stretch, up), 0.25);
+  EXPECT_DOUBLE_EQ(SteradianScale(stretch, right), 2.0);
+}
+
+// The images of all directions cover the sphere once: the solid angles they
+// grow to add up to 4π, here by the midpoint rule over z and the azimuth,
+// in which dω = dz dφ. The rows are fine because the growth peaks sharply at
+// the poles; their error falls as one over their number squared.
+TEST(TransformTest, KeepsTheSolidAngleOfTheSphere) {
+  constexpr int kRows = 2000;
+  constexpr int kColumns = 100;
+  const ObjectToWorld skewed =
+      ScaleThenTranslate({1.0, 2.0, 0.5}, {0.0, 0.0, 0.0}) *
+      Transformd<World, World>::EulerRotation(core::Radians<double>(0.3),
+                                              core::Radians<double>(0.7), {});
+  double sum = 0.0;
+  for (int row = 0; row < kRows; ++row) {
+    const double z = (2.0 * (row + 0.5) / kRows) - 1.0;
+    const double across = std::sqrt(1.0 - (z * z));
+    for (int column = 0; column < kColumns; ++column) {
+      const double azimuth = 2.0 * std::numbers::pi * (column + 0.5) / kColumns;
+      sum += SteradianScale(skewed, Directiond<Object>::FromUnit(
+                                        {across * std::cos(azimuth),
+                                         across * std::sin(azimuth), z}));
+    }
+  }
+  const double cell = 4.0 * std::numbers::pi / (kRows * kColumns);
+  EXPECT_NEAR(sum * cell, 4.0 * std::numbers::pi, 1e-3);
 }
 
 TEST(TransformTest, BoundsTheImageOfABox) {

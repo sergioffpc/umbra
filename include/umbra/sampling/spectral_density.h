@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// What the four wavelengths of a path make of one sample: the density each
+// would have drawn it with, and the weight each gets. Single-source, and
+// never allocating (docs/adr/0003-no-allocations-on-the-hot-path.md). This
+// file owns why one sample has four densities.
+//
+// A path carries four wavelengths λ₀ … λ₃ along one geometry
+// (docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md), so that one
+// traced path estimates four points of the spectrum. What a path draws may
+// depend on the wavelength: the lobes of a colored metal, or of a coat over
+// a colored base, are chosen in other proportions for blue than for red. A
+// sample can only be drawn once, so one wavelength leads, the hero, and the
+// sample X is drawn with its density p(X | λ_hero); the other three take the
+// same X.
+//
+// Dividing by p(X | λ_hero) alone would be wrong for the others in practice:
+// where the hero draws X rarely and another wavelength carries much through
+// it, the quotient is huge, a colored firefly, and where the hero never
+// draws, the others get nothing. But any of the four could have led, each as
+// likely as another, so the chance to see X is the mean of the four,
+//
+//   p(X) = (1/4) Σₖ p(X | λₖ)
+//
+// and every wavelength divides by that mean, whichever led: it is large
+// wherever any of the four draws often, so the quotient stays bounded.
+// This is the balance heuristic of multiple importance sampling over the
+// four choices of the hero (Wilkie et al. 2014; see
+// include/umbra/sampling/mis_weight.h). A sampler therefore gives all four
+// densities, repeating one when it does not depend on wavelength.
+//
+// The mean is the density of a sample only if the hero is drawn uniformly
+// among the four and independently of what the path drew before. The
+// samples of two vertices that one hero led are not independent: X and Y
+// drawn by one hero have the density (1/4) Σₖ p(X | λₖ) p(Y | λₖ), which is
+// not the product of the two means.
+//
+// Source:
+// - Alexander Wilkie, Sehera Nawaz, Marc Droske, Andrea Weidlich and
+//   Johannes Hanika, "Hero Wavelength Spectral Sampling", Computer Graphics
+//   Forum 33(4) (Eurographics Symposium on Rendering), 2014,
+//   doi:10.1111/cgf.12419.
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <type_traits>
+
+#include "umbra/core/safety.h"
+#include "umbra/core/single_source.h"
+#include "umbra/sampling/density.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::sampling {
+
+// How many wavelengths a path carries: as many as a SIMD register of the
+// CPU, or a float4 of the GPU, holds floats.
+inline constexpr std::size_t kPathWavelengths = 4;
+
+namespace density_internal {
+
+// Whether `T` is a density, of any measure.
+template <typename T>
+inline constexpr bool kIsDensity = false;
+// See the primary template.
+template <typename Measure>
+inline constexpr bool kIsDensity<Density<Measure>> = true;
+
+}  // namespace density_internal
+
+// The densities, of the type `D`, that the four wavelengths of a path give
+// one sample, in the order of the path's wavelengths.
+template <typename D>
+  requires density_internal::kIsDensity<D>
+class SpectralDensity {
+ public:
+  // The four densities of a sampler that does not depend on wavelength:
+  // `density`, repeated.
+  UMBRA_HOST_DEVICE constexpr explicit SpectralDensity(D density)
+      : SpectralDensity(std::array<D, kPathWavelengths>{density, density,
+                                                        density, density}) {}
+
+  // The density of each wavelength, in order.
+  UMBRA_HOST_DEVICE constexpr explicit SpectralDensity(
+      const std::array<D, kPathWavelengths>& lanes)
+      : lanes_(lanes) {
+    // Laid out as its floats, so that a SIMD register loads the four.
+    static_assert(sizeof(SpectralDensity) == kPathWavelengths * sizeof(float));
+    static_assert(std::is_trivially_copyable_v<SpectralDensity>);
+  }
+
+  // The density of each wavelength, in order.
+  UMBRA_HOST_DEVICE
+  [[nodiscard]] constexpr const std::array<D, kPathWavelengths>& Lanes() const
+      UMBRA_LIFETIMEBOUND {
+    return lanes_;
+  }
+
+  // The density the sample was drawn with, whichever wavelength led: the
+  // mean of the four, which the contribution of every wavelength is divided
+  // by.
+  UMBRA_HOST_DEVICE [[nodiscard]] constexpr D Mean() const UMBRA_NONBLOCKING {
+    const D sum = std::get<0>(lanes_) + std::get<1>(lanes_) +
+                  std::get<2>(lanes_) + std::get<3>(lanes_);
+    return D(sum.Value() / static_cast<float>(kPathWavelengths));
+  }
+
+ private:
+  // One density per wavelength.
+  std::array<D, kPathWavelengths> lanes_;
+};
+
+// A weight per wavelength of a path, without unit, which multiplies the
+// throughput of that wavelength.
+class SpectralWeight {
+ public:
+  // `weight` for every wavelength: 1, for a sample only its own strategy
+  // can draw, such as a delta's (include/umbra/sampling/sampled_density.h).
+  UMBRA_HOST_DEVICE constexpr explicit SpectralWeight(float weight)
+      : SpectralWeight(std::array<float, kPathWavelengths>{weight, weight,
+                                                           weight, weight}) {}
+
+  // The weight of each wavelength, in order.
+  UMBRA_HOST_DEVICE constexpr explicit SpectralWeight(
+      const std::array<float, kPathWavelengths>& lanes)
+      : lanes_(lanes) {
+    // Laid out as its floats, so that a SIMD register loads the four.
+    static_assert(sizeof(SpectralWeight) == kPathWavelengths * sizeof(float));
+    static_assert(std::is_trivially_copyable_v<SpectralWeight>);
+  }
+
+  // The weight of each wavelength, in order.
+  UMBRA_HOST_DEVICE
+  [[nodiscard]] constexpr const std::array<float, kPathWavelengths>& Lanes()
+      const UMBRA_LIFETIMEBOUND {
+    return lanes_;
+  }
+
+ private:
+  // One weight per wavelength.
+  std::array<float, kPathWavelengths> lanes_;
+};
+
+}  // namespace umbra::sampling
+
+UMBRA_ASSUME_NONNULL_END

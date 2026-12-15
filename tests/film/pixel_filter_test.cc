@@ -131,7 +131,8 @@ TEST(SamplePixelFilterTest, PassesTheChiSquareTest) {
                                            static_cast<double>(offset.y()));
   };
   const auto density = [](const integrator::testing::ChartPoint& offset) {
-    return Density(offset.x()) * Density(offset.y());
+    return integrator::testing::ChartDensity(
+        static_cast<float>(Density(offset.x()) * Density(offset.y())));
   };
   EXPECT_TRUE(
       integrator::testing::FollowsDensity(sampler, density,

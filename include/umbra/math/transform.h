@@ -58,6 +58,25 @@
 // found at distance t in an object's or a light's space is the hit at the
 // same t in the world, provided the direction is not renormalized in
 // between (see include/umbra/light/light_shapes.h).
+//
+// Areas and solid angles do not survive a scale, and what is given per unit
+// of either, such as a density (see include/umbra/sampling/density.h),
+// changes by the factor they grow by, the Jacobian of the map. A volume
+// grows by |det A| everywhere; the other two depend on where they face:
+//
+//   - A small parallelogram of a surface of unit normal n, spanned by u and
+//     v, has the vector area u × v = |u × v| n. Its image, spanned by u·A
+//     and v·A, has the vector area (u·A) × (v·A), which is the cofactor
+//     matrix's image of u × v. So the area grows by the length that matrix
+//     gives to n, |n·cof A|: the length the image of a normal has before it
+//     is renormalized.
+//   - The directions within a small solid angle dω about the unit direction
+//     ω reach, at a distance r, a volume r² dω dr. The map takes it to a
+//     distance r |ω·A|, where it is (r |ω·A|)² dω' |ω·A| dr, and |det A|
+//     times larger. So dω' = dω |det A| / |ω·A|³.
+//
+// Under a uniform scale by s an area grows by s² whatever its normal, and a
+// solid angle by s³/s³ = 1: directions do not see it.
 
 #pragma once
 
@@ -67,6 +86,7 @@
 #include <Imath/ImathVec.h>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <span>
 #include <type_traits>
@@ -105,10 +125,11 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Vec3<T> TransformPoint(
   return image + transform.translation();
 }
 
-// The image of the normal `normal` by the affine transform `transform`: by
-// the cofactor matrix of its linear part, renormalized. Imath has none.
+// The image of `normal` by the cofactor matrix of the linear part of the
+// affine transform `transform`, of whatever length it gives: the factor by
+// which an area of that normal grows. Imath has none.
 template <typename T>
-UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Vec3<T> TransformNormal(
+UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Vec3<T> TransformByCofactors(
     const Imath::Matrix44<T>& transform,
     const Imath::Vec3<T>& normal) UMBRA_NONBLOCKING {
   // The rows a, b and c of the linear part.
@@ -118,9 +139,17 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Vec3<T> TransformNormal(
                              transform.x[1][2]);
   const Imath::Vec3<T> row_c(transform.x[2][0], transform.x[2][1],
                              transform.x[2][2]);
-  return ((normal.x * row_b.cross(row_c)) + (normal.y * row_c.cross(row_a)) +
-          (normal.z * row_a.cross(row_b)))
-      .normalized();
+  return (normal.x * row_b.cross(row_c)) + (normal.y * row_c.cross(row_a)) +
+         (normal.z * row_a.cross(row_b));
+}
+
+// The image of the normal `normal` by the affine transform `transform`: by
+// the cofactor matrix of its linear part, renormalized.
+template <typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Vec3<T> TransformNormal(
+    const Imath::Matrix44<T>& transform,
+    const Imath::Vec3<T>& normal) UMBRA_NONBLOCKING {
+  return TransformByCofactors(transform, normal).normalized();
 }
 
 // `value` as T: itself when it is a T already, so that no cast appears
@@ -365,6 +394,30 @@ template <typename From, typename To, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Determinant(
     const Transform<From, To, T>& transform) UMBRA_NONBLOCKING {
   return imath_internal::ToImath(transform).determinant();
+}
+
+// The factor by which `transform` grows the area of a small piece of a
+// surface of normal `normal`, |n·cof A|: never negative, and 0 where it
+// flattens the piece to a line or a point.
+template <typename From, typename To, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr T AreaScale(
+    const Transform<From, To, T>& transform,
+    const Normal<From, T>& normal) UMBRA_NONBLOCKING {
+  return imath_internal::TransformByCofactors(
+             imath_internal::ToImath(transform),
+             imath_internal::ToImath(normal))
+      .length();
+}
+
+// The factor by which `transform`, which has an inverse, grows a small solid
+// angle about `direction`, |det A| / |ω·A|³: always positive, and 1 where
+// the linear part only turns, mirrors or scales uniformly.
+template <typename From, typename To, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr T SteradianScale(
+    const Transform<From, To, T>& transform,
+    const Direction<From, T>& direction) UMBRA_NONBLOCKING {
+  const T stretch = Length(transform(direction));
+  return std::fabs(Determinant(transform)) / (stretch * stretch * stretch);
 }
 
 static_assert(

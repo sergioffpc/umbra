@@ -2,12 +2,13 @@
 // Copyright The Umbra Authors
 //
 // Kernels that call the single-source code of the rendering modules, for
-// nvcc to compile it: the sampler (sampling), camera rays (camera), the pixel
-// filter and the film's accumulation (film), the light shapes (light), the
-// placeholder integrator (integrator), the film's layout (device), the
-// directions of umbra::math that no other entry point calls, and the
-// quantities, indices, counts and fractions of core. They live in the
-// integrator, the module that depends on all the others.
+// nvcc to compile it: the sampler, the densities and the MIS weight
+// (sampling), camera rays (camera), the pixel filter and the film's
+// accumulation (film), the light shapes (light), the placeholder integrator
+// (integrator), the film's layout (device), the directions of umbra::math
+// that no other entry point calls, and the quantities, indices, counts and
+// fractions of core. They live in the integrator, the module that depends on
+// all the others.
 // Nothing runs it. Single-source code is written once and compiled by clang
 // for the CPU devices and by nvcc for the GPU devices (see
 // include/umbra/core/single_source.h); a function that only the CPU
@@ -16,6 +17,7 @@
 // of them does. Its arithmetic means nothing: each result feeds the output
 // only so that no call is left unused.
 
+#include <array>
 #include <cstdint>
 
 #include "umbra/camera/camera_rays.h"
@@ -34,7 +36,12 @@
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/trigonometry.h"
+#include "umbra/math/values.h"
+#include "umbra/sampling/density.h"
+#include "umbra/sampling/mis_weight.h"
+#include "umbra/sampling/sampled_density.h"
 #include "umbra/sampling/sampler.h"
+#include "umbra/sampling/spectral_density.h"
 
 namespace umbra::integrator {
 
@@ -115,6 +122,45 @@ __global__ void CallQuantities(float* out) {
           ? share.Value() * static_cast<float>(size / core::kKiB) + ratio +
                 math::Sin(angle) + math::Cos(angle)
           : 0.0F;
+}
+
+// Calls the operations of sampling's densities once per thread, writing at
+// `out` a number they give: a point of a light drawn per unit area of the
+// light's space, carried to the world, seen from another point per unit
+// solid angle and weighed against a second strategy, or a delta.
+__global__ void CallDensities(
+    const math::Transformf<math::Light, math::World>* light_to_world,
+    const math::Pointf<math::Light>* on_light,
+    const math::Pointf<math::World>* shaded, float* out) {
+  using Directional = sampling::SolidAngleDensity<math::World>;
+  const auto normal = math::Normalf<math::Light>::Along({0.0F, 0.0F, -1.0F});
+  const sampling::AreaDensity<math::World> per_area = sampling::ToSpace(
+      sampling::Probability(0.5F) * sampling::AreaDensity<math::Light>(2.0F),
+      normal, *light_to_world);
+  const Directional from_area =
+      sampling::ToSolidAngle(per_area, *shaded, (*light_to_world)(*on_light),
+                             (*light_to_world)(normal));
+  const Directional from_angle = sampling::ToSpace(
+      sampling::SolidAngleDensity<math::Light>(0.5F),
+      math::Directionf<math::Light>::FromUnit({0.0F, 0.0F, 1.0F}),
+      *light_to_world);
+  const sampling::SpectralDensity<Directional> other(from_angle);
+  const sampling::SampledDensity<Directional> sampled =
+      from_area < from_angle
+          ? sampling::SampledDensity<Directional>(sampling::Delta{})
+          : sampling::SampledDensity<Directional>(
+                sampling::SpectralDensity<Directional>(
+                    std::array<Directional, sampling::kPathWavelengths>{
+                        from_area, from_area + from_angle, from_angle,
+                        Directional()}));
+  const sampling::WavelengthDensity per_nanometer(0.0025F);
+  out[threadIdx.x] = sampled.Visit(
+      [&](const sampling::SpectralDensity<Directional>& drawn) {
+        const sampling::SpectralWeight weight =
+            sampling::MisWeight(drawn, other);
+        return std::get<0>(weight.Lanes()) * (1.0F / drawn.Mean());
+      },
+      [&](sampling::Delta) { return 1.0F / per_nanometer; });
 }
 
 }  // namespace umbra::integrator

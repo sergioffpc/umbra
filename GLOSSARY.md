@@ -516,21 +516,32 @@ beside the reference color space
 **Measure**:
 What a density is per unit of: solid angle, for a direction; area, for a
 point on a surface; or wavelength. A density of one measure becomes one
-of another only through the geometry between them
-(docs/adr/0068-densities-are-typed-by-their-measure.md).
+of another only through the geometry between them, as `ToSolidAngle` takes
+an `AreaDensity` to a `SolidAngleDensity`
+(include/umbra/sampling/density.h).
 
 **Density**:
 How likely a sampling strategy is to draw a sample, per unit of its
 measure and in a coordinate space, by which the sample's contribution is
-divided; two strategies compare densities of one measure and space only
-(docs/adr/0068-densities-are-typed-by-their-measure.md).
-_Avoid:_ PDF, for this, outside citations; pdf
+divided; two strategies compare densities of one measure and space only.
+`SolidAngleDensity`, `AreaDensity` and `WavelengthDensity` are the three
+types of it, and a `SpectralDensity` the four a path's wavelengths give one
+sample (docs/adr/0068-densities-are-typed-by-their-measure.md).
+_Avoid:_ PDF, for this, outside citations; pdf; probability, which is a
+discrete choice's
+
+**Probability**:
+How likely a discrete choice is, of a light or of a lobe: a number in
+[0, 1], per unit of nothing. Times the density of what is drawn after the
+choice, it gives the sample's density (include/umbra/sampling/density.h).
+_Avoid:_ density, for this
 
 **Delta**:
 What a strategy that draws a single sample, with no density, has instead
 of one: a point light, a distant light of angle 0, a perfectly specular
-lobe. Only that strategy can draw the sample, and its MIS weight is 1
-(docs/adr/0068-densities-are-typed-by-their-measure.md).
+lobe. Only that strategy can draw the sample, and its MIS weight is 1. A
+`SampledDensity` is a density or a `Delta`
+(include/umbra/sampling/sampled_density.h).
 
 ## Geometry
 

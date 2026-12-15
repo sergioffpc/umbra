@@ -113,7 +113,7 @@ std::ptrdiff_t CellOf(const SampledRectangle& rectangle,
 
 // The cells of `rectangle`, each with the samples expected in it among
 // `samples` drawn from `density`, and none observed yet.
-std::vector<Cell> ExpectedCells(const DensityPerArea& density,
+std::vector<Cell> ExpectedCells(const DensityAt& density,
                                 const SampledRectangle& rectangle,
                                 std::size_t samples) {
   // The size of a cell along x and along y.
@@ -191,7 +191,7 @@ double ChiSquareTail(double statistic, double degrees) {
                          : UpperGammaFraction(shape, x);
 }
 
-double Integrate(const DensityPerArea& density, const ChartPoint& min,
+double Integrate(const DensityAt& density, const ChartPoint& min,
                  const ChartPoint& max) {
   // The step between midpoints along x and along y.
   const double step_x = (max.x() - min.x()) / kMidpoints;
@@ -199,14 +199,15 @@ double Integrate(const DensityPerArea& density, const ChartPoint& min,
   double sum = 0.0;
   for (int row = 0; row < kMidpoints; ++row) {
     for (int column = 0; column < kMidpoints; ++column) {
-      sum += density({min.x() + ((column + 0.5) * step_x),
-                      min.y() + ((row + 0.5) * step_y)});
+      const ChartDensity here = density({min.x() + ((column + 0.5) * step_x),
+                                         min.y() + ((row + 0.5) * step_y)});
+      sum += static_cast<double>(here.Value());
     }
   }
   return sum * step_x * step_y;
 }
 
-::testing::AssertionResult IntegratesToOne(const DensityPerArea& density,
+::testing::AssertionResult IntegratesToOne(const DensityAt& density,
                                            const SampledRectangle& rectangle) {
   // The rectangle's cells, integrated one by one, as FollowsDensity does.
   const std::vector<Cell> cells = ExpectedCells(density, rectangle, 1);
@@ -223,7 +224,7 @@ double Integrate(const DensityPerArea& density, const ChartPoint& min,
 }
 
 ::testing::AssertionResult FollowsDensity(const PlaneSampler& sampler,
-                                          const DensityPerArea& density,
+                                          const DensityAt& density,
                                           const SampledRectangle& rectangle,
                                           std::size_t samples) {
   if (::testing::AssertionResult integral = IntegratesToOne(density, rectangle);
