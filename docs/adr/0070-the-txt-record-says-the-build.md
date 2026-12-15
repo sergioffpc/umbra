@@ -35,8 +35,9 @@ record holds nothing about the cluster token
 (docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md):
 discovery is open to the whole network.
 
-The record is about 60 bytes, well under the 200 RFC 6763 (section 6.2)
-recommends, and each string under the 255 bytes a TXT string can hold.
+The record is at most about 70 bytes, well under the 200 RFC 6763
+(section 6.2) recommends, and each string under the 255 bytes a TXT
+string can hold.
 
 ## Considered options
 

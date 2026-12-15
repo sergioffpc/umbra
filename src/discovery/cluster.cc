@@ -71,7 +71,7 @@ std::expected<void, Error> CheckClusterName(std::string_view name) {
   return {};
 }
 
-std::vector<ext::mdns::TxtEntry> BuildTxt() {
+std::vector<ext::mdns::TxtEntry> TxtOfThisBuild() {
   return {
       {
           .key = std::string(kVersionKey),

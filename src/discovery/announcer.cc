@@ -59,7 +59,7 @@ Instance InstanceOf(const Service& service, std::string_view host) {
       .host = std::string(host),
       .port = service.port,
       .addresses = {},
-      .txt = BuildTxt(),
+      .txt = TxtOfThisBuild(),
   };
 }
 

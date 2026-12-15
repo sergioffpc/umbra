@@ -18,9 +18,10 @@
 // for the instance whose label is its cluster's, and tries every
 // coordinator it finds: one of another build refuses it at the handshake
 // (include/umbra/cluster/transport.h), which is where a cluster tells
-// builds apart. The service type and the TXT keys are formats that
-// outlive a build, read by every build that browses the link
-// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+// builds apart. The service type is a format that outlives a build, read
+// by every build that browses the link
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md); the TXT keys
+// are read by people alone.
 //
 // Discovery has two halves, each a state machine that takes the time and
 // the messages it hears as arguments and says what to send and when, with
@@ -86,7 +87,7 @@ inline constexpr std::string_view kCommitKey = "commit";
 
 // The strings of the TXT record a coordinator announces: this binary's
 // version and commit, under kVersionKey and kCommitKey.
-[[nodiscard]] std::vector<ext::mdns::TxtEntry> BuildTxt();
+[[nodiscard]] std::vector<ext::mdns::TxtEntry> TxtOfThisBuild();
 
 // The coordinator of a cluster, as a render node finds it.
 struct Coordinator {
