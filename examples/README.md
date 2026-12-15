@@ -7,9 +7,13 @@ directory, under `renders/` in the directory it is rendered from (see
 
 - `cornell_box.usda`: the Cornell box, from the measurements of the Cornell
   University Program of Computer Graphics, in millimeters. A rect light on
-  the ceiling lights a white box with a red wall on the left and a green
-  wall on the right, and two white blocks. Its meshes are the measured
-  polygons, rendered as authored, not subdivided. It renders a 512×512
+  the ceiling lights a box with a red wall on the left, a green wall on the
+  right, a white back wall, a beige floor and a light gray ceiling, and two
+  blocks, the short one yellow and the tall one blue. The measured box is
+  white but for its two side walls: each of its white surfaces has a color
+  of its own here, so that the unlit renders of the placeholder integrator
+  tell them apart. Its meshes are the measured polygons, rendered as
+  authored, not subdivided. It renders a 512×512
   product, `renders/cornell_box/final/default/cornell_box.exr`, at 256
   samples per pixel, with the color, albedo, normal, depth and denoised
   color.

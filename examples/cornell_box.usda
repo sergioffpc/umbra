@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 (
-    doc = "The Cornell box, after the measurements of the Cornell University Program of Computer Graphics, in millimetres."
+    doc = "The Cornell box, after the measurements of the Cornell University Program of Computer Graphics, in millimetres, its white surfaces each given a base color of its own so that the unlit renders tell them apart."
     defaultPrim = "World"
     metersPerUnit = 0.001
     upAxis = "Y"
@@ -47,6 +47,54 @@ def Xform "World"
                 token outputs:surface
             }
         }
+        def Material "floor"
+        {
+            token outputs:surface.connect = </World/materials/floor/surface.outputs:surface>
+            def Shader "surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.45, 0.38, 0.28)
+                float inputs:roughness = 1
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
+        def Material "ceiling"
+        {
+            token outputs:surface.connect = </World/materials/ceiling/surface.outputs:surface>
+            def Shader "surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.85, 0.85, 0.85)
+                float inputs:roughness = 1
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
+        def Material "yellow"
+        {
+            token outputs:surface.connect = </World/materials/yellow/surface.outputs:surface>
+            def Shader "surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.70, 0.55, 0.10)
+                float inputs:roughness = 1
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
+        def Material "blue"
+        {
+            token outputs:surface.connect = </World/materials/blue/surface.outputs:surface>
+            def Shader "surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.10, 0.22, 0.60)
+                float inputs:roughness = 1
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
         def Material "red"
         {
             token outputs:surface.connect = </World/materials/red/surface.outputs:surface>
@@ -79,16 +127,22 @@ def Xform "World"
     {
         rel material:binding = </World/materials/white>
 
-        def Mesh "floor"
+        def Mesh "floor" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
+            rel material:binding = </World/materials/floor>
             uniform bool doubleSided = 1
             uniform token subdivisionScheme = "none"
             int[] faceVertexCounts = [4]
             int[] faceVertexIndices = [0, 1, 2, 3]
             point3f[] points = [(552.8, 0, 0), (0, 0, 0), (0, 0, 559.2), (549.6, 0, 559.2)]
         }
-        def Mesh "ceiling"
+        def Mesh "ceiling" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
+            rel material:binding = </World/materials/ceiling>
             uniform bool doubleSided = 1
             uniform token subdivisionScheme = "none"
             int[] faceVertexCounts = [4]
@@ -125,8 +179,11 @@ def Xform "World"
             int[] faceVertexIndices = [0, 1, 2, 3]
             point3f[] points = [(0, 0, 559.2), (0, 0, 0), (0, 548.8, 0), (0, 548.8, 559.2)]
         }
-        def Mesh "short_block"
+        def Mesh "short_block" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
+            rel material:binding = </World/materials/yellow>
             uniform bool doubleSided = 1
             uniform token subdivisionScheme = "none"
             int[] faceVertexCounts = [4, 4, 4, 4, 4]
@@ -135,8 +192,11 @@ def Xform "World"
                 (130, 165, 65), (82, 165, 225), (240, 165, 272), (290, 165, 114),
                 (130, 0, 65), (82, 0, 225), (240, 0, 272), (290, 0, 114)]
         }
-        def Mesh "tall_block"
+        def Mesh "tall_block" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
+            rel material:binding = </World/materials/blue>
             uniform bool doubleSided = 1
             uniform token subdivisionScheme = "none"
             int[] faceVertexCounts = [4, 4, 4, 4, 4]
