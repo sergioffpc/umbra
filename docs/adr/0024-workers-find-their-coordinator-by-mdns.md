@@ -1,5 +1,8 @@
 # Workers find their coordinator by mDNS and come and go
 
+Revised by docs/adr/0070-the-txt-record-says-the-build.md: the TXT record
+holds the coordinator's build, `version=<version>` and `commit=<commit>`,
+in place of `umbra=<version>`.
 Revised by docs/adr/0057-the-protocol-has-no-version-of-its-own.md:
 the TXT record holds no `proto`, and a render node tries every coordinator
 of its cluster, one of another build refusing it at the handshake.

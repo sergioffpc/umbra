@@ -70,7 +70,7 @@ Instance RenderInstance(std::string host, std::uint16_t port) {
       .host = std::move(host),
       .port = port,
       .addresses = {},
-      .txt = {{.key = "umbra", .value = "0.1.0"}},
+      .txt = {{.key = "version", .value = "0.1.0"}},
   };
 }
 

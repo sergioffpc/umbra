@@ -13,13 +13,15 @@
 // DNS-SD instance of umbra's service type, kServiceType,
 // `<cluster>._umbra._tcp.local.`: its SRV record gives the port of its
 // control connections and the host that serves them, and its TXT record
-// holds `umbra=<version>`, umbra's version, for people to read. A render
-// node looks for the instance whose label is its cluster's, and tries
-// every coordinator it finds: one of another build refuses it at the
-// handshake (include/umbra/cluster/transport.h), which is where a cluster
-// tells builds apart. The service type and the TXT key are formats that
-// outlive a build, read by every build that browses the link
-// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+// holds its build, `version=<version>` and `commit=<commit>`, for people to
+// read (docs/adr/0070-the-txt-record-says-the-build.md). A render node looks
+// for the instance whose label is its cluster's, and tries every
+// coordinator it finds: one of another build refuses it at the handshake
+// (include/umbra/cluster/transport.h), which is where a cluster tells
+// builds apart. The service type is a format that outlives a build, read
+// by every build that browses the link
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md); the TXT keys
+// are read by people alone.
 //
 // Discovery has two halves, each a state machine that takes the time and
 // the messages it hears as arguments and says what to send and when, with
@@ -52,6 +54,7 @@
 #include <expected>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
@@ -69,15 +72,22 @@ using Clock = std::chrono::steady_clock;
 // coordinators of clusters.
 inline constexpr std::string_view kServiceType = "_umbra._tcp.local.";
 
-// The TXT key of umbra's version, "0.1.0", for people who browse the
-// network; no program reads it.
-inline constexpr std::string_view kVersionKey = "umbra";
+// The TXT keys of the coordinator's build, for people who browse the
+// network; no program reads them. `version` holds umbra's version, "0.5.0";
+// `commit` the commit it was built from, as core::BuildInfo says it: a full
+// hash, "-dirty" after it when tracked files had changes, or "unknown".
+inline constexpr std::string_view kVersionKey = "version";
+inline constexpr std::string_view kCommitKey = "commit";
 
 // Checks `name` as the name of a cluster, which is the instance label the
 // coordinator announces: 1 to 63 bytes, no dot, and no control character
 // (RFC 6763, section 4.1.1). Fails with kInvalidArgument, saying why.
 [[nodiscard]] std::expected<void, core::Error> CheckClusterName(
     std::string_view name);
+
+// The strings of the TXT record a coordinator announces: this binary's
+// version and commit, under kVersionKey and kCommitKey.
+[[nodiscard]] std::vector<ext::mdns::TxtEntry> TxtOfThisBuild();
 
 // The coordinator of a cluster, as a render node finds it.
 struct Coordinator {

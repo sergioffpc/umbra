@@ -69,7 +69,7 @@ Instance MakeInstance(std::string cluster, std::string host,
       .host = std::move(host),
       .port = port,
       .addresses = {kCoordinatorAddress},
-      .txt = {{.key = "umbra", .value = "0.1.0"}},
+      .txt = {{.key = "version", .value = "0.1.0"}},
   };
 }
 

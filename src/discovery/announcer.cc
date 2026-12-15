@@ -37,7 +37,6 @@
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/thread_setup.h"
-#include "umbra/core/version.h"
 #include "umbra/discovery/cluster.h"
 #include "umbra/discovery/responder.h"
 #include "umbra/ext/mdns/records.h"
@@ -60,13 +59,7 @@ Instance InstanceOf(const Service& service, std::string_view host) {
       .host = std::string(host),
       .port = service.port,
       .addresses = {},
-      .txt =
-          {
-              {
-                  .key = std::string(kVersionKey),
-                  .value = std::string(core::Version()),
-              },
-          },
+      .txt = TxtOfThisBuild(),
   };
 }
 

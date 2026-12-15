@@ -741,7 +741,8 @@ podman run --rm --network host --userns=keep-id:uid=65532,gid=65532 \
 ```
 
 Any program that browses DNS-SD sees the coordinators on the network, such
-as `avahi-browse -r _umbra._tcp`; umbra needs no daemon of its own, and
+as `avahi-browse -r _umbra._tcp`, which shows each one's build in its TXT
+record, `version=` and `commit=`; umbra needs no daemon of its own, and
 shares the mDNS port with `avahi-daemon` when one runs. The announcement
 is not authenticated: any machine can see it, or announce the cluster's
 name first.

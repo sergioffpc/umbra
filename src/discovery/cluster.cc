@@ -17,9 +17,12 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include "names.h"
+#include "umbra/core/build_info.h"
 #include "umbra/core/error.h"
+#include "umbra/core/version.h"
 #include "umbra/ext/mdns/records.h"
 
 namespace umbra::discovery {
@@ -66,6 +69,19 @@ std::expected<void, Error> CheckClusterName(std::string_view name) {
                                  "the cluster's name has a control character"));
   }
   return {};
+}
+
+std::vector<ext::mdns::TxtEntry> TxtOfThisBuild() {
+  return {
+      {
+          .key = std::string(kVersionKey),
+          .value = std::string(core::Version()),
+      },
+      {
+          .key = std::string(kCommitKey),
+          .value = std::string(core::GetBuildInfo().commit),
+      },
+  };
 }
 
 std::string Describe(const Coordinator& coordinator) {
