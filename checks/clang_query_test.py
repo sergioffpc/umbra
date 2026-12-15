@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+"""Tests of checks.clang_query."""
+
+import unittest
+
+from checks import clang_query
+
+
+def note(path: str, rule: str) -> str:
+    """Returns clang-query's note of a match of a rule on line 1 of a file."""
+    return f'{path}:1:1: note: "{rule}" binds here\n'
+
+
+class ViolationsTest(unittest.TestCase):
+    """The matches in umbra's code, less the exempt ones."""
+
+    def test_a_unit_rule_exempts_the_bridges_and_the_encoders(self):
+        for path in (
+            "src/ext/ffmpeg/encoder.cc",
+            "include/umbra/ext/embree/conversions.h",
+            "src/remote/wire.h",
+            "src/remote/protocol.cc",
+            "src/resume/checkpoint_file.cc",
+        ):
+            with self.subTest(path=path):
+                found = clang_query.violations(note(path, "umbra-unit-field"))
+                self.assertEqual(found, set())
+
+    def test_the_bool_rules_exempt_no_bridge(self):
+        found = clang_query.violations(
+            note("src/remote/protocol.cc", "umbra-bool-field")
+        )
+        self.assertEqual(
+            [(f.file, f.rule) for f in found],
+            [("src/remote/protocol.cc", "umbra-bool-field")],
+        )
+
+
+class PartitionTest(unittest.TestCase):
+    """The unit rules warn; the others fail."""
+
+    def test_the_unit_rules_are_warnings(self):
+        found = clang_query.violations(
+            note("src/core/quantity_format.cc", "umbra-unit-parameter")
+            + note("src/core/quantity_format.cc", "umbra-unit-return")
+            + note("src/core/quantity_format.cc", "umbra-bool-parameter")
+        )
+        errors, warnings = clang_query.partition(found)
+        self.assertEqual([f.rule for f in errors], ["umbra-bool-parameter"])
+        self.assertEqual(
+            sorted(f.rule for f in warnings),
+            ["umbra-unit-parameter", "umbra-unit-return"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

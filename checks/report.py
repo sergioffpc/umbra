@@ -133,6 +133,24 @@ def fail(subject: str, failures: Iterable[Failure]) -> int:
     return 1
 
 
+def warn(subject: str, warnings: Iterable[Failure]) -> None:
+    """Prints problems about a subject to stderr that fail nothing.
+
+    A warning is neither recorded nor written as JSON: it is for a person,
+    while a rule is on its way to failing the build.
+
+    Args:
+        subject: What was validated, for example ``"unit rules matched"``.
+        warnings: The problems; may be empty.
+    """
+    found = list(warnings)
+    if not found:
+        return
+    print(f"warning: {subject}", file=sys.stderr)
+    for warning in found:
+        print(f"  - {warning}", file=sys.stderr)
+
+
 def exit_status(
     subject: str,
     command: str,

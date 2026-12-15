@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A kernel that calls the single-source code of the rendering modules, for
+// Kernels that call the single-source code of the rendering modules, for
 // nvcc to compile it: the sampler (sampling), camera rays (camera), the pixel
 // filter and the film's accumulation (film), the light shapes (light), the
-// placeholder integrator (integrator), the film's layout (device), and the
-// directions of umbra::math that no other entry point calls. It lives in
-// the integrator, the module that depends on all the others.
+// placeholder integrator (integrator), the film's layout (device), the
+// directions of umbra::math that no other entry point calls, and the
+// quantities, indices, counts and fractions of core. They live in the
+// integrator, the module that depends on all the others.
 // Nothing runs it. Single-source code is written once and compiled by clang
 // for the CPU devices and by nvcc for the GPU devices (see
 // include/umbra/core/single_source.h); a function that only the CPU
@@ -18,6 +19,9 @@
 #include <cstdint>
 
 #include "umbra/camera/camera_rays.h"
+#include "umbra/core/fraction.h"
+#include "umbra/core/index.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/image.h"
 #include "umbra/film/accumulation.h"
@@ -78,6 +82,26 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
       {.before = 1, .batch = sampling.passes.size()},
       device::PixelIndex(window, column, 0), *layout,
       {out, device::PixelIndex(window, window.x_end - 1, 0) + 1});
+}
+
+// What the indices and counts of CallQuantities number: the threads of a
+// launch, a tag of this check's own until a rendering module holds one.
+struct LaunchThread {
+  using Rep = std::uint32_t;
+};
+
+// Calls the operations of core's quantities, indices, counts and
+// fractions once per thread, writing a number they give at `out`.
+__global__ void CallQuantities(float* out) {
+  const core::Index<LaunchThread> thread(threadIdx.x);
+  const core::Index<LaunchThread> next = thread + core::Count<LaunchThread>(1U);
+  const core::Count<LaunchThread> step = next - thread;
+  const core::Bytes size = core::kKiB * 2U + core::kKiB - core::kKiB;
+  const core::Fraction share(0.5F);
+  const bool ordered = thread < next && step == core::Count<LaunchThread>(1U) &&
+                       size > core::kKiB && share <= core::Fraction(1.0F);
+  out[thread.Position()] =
+      ordered ? share.Value() * static_cast<float>(size / core::kKiB) : 0.0F;
 }
 
 }  // namespace umbra::integrator
