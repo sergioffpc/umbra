@@ -582,6 +582,22 @@ compose left to right
 (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 _Avoid:_ matrix, for this
 
+**Quantity**:
+A number with its unit, such as an angle in radians, a length in meters, a
+duration or a size in bytes; quantities of one unit add and compare, and
+change unit only through a named conversion
+(docs/adr/0069-quantities-carry-their-unit.md).
+
+**Index**:
+A position in an ordered sequence of one kind, a frame, a pass or a render
+product, which steps and orders; the difference of two is a count
+(docs/adr/0069-quantities-carry-their-unit.md).
+
+**Count**:
+How many of one kind there are, samples per pixel or passes; counts of
+different kinds do not mix
+(docs/adr/0069-quantities-carry-their-unit.md).
+
 ## Color
 
 **Reference color space**:
