@@ -612,6 +612,18 @@ clang-query, the hooks and CI.
   `std::atomic<bool>` for inter-thread signaling. Predicates start with
   `Is`, `Has`, `Can`, `Should`, `Contains` or `Equals`.
 - Implicit conversions to `bool` are errors: compare explicitly.
+- A value with a unit or an identity is typed by it
+  (`docs/adr/0069-quantities-carry-their-unit.md`): a quantity is a
+  `core::Quantity<Unit, Rep>` (`include/umbra/core/quantity.h`), an index or
+  a count an `Index<Tag>` or a `Count<Tag>` (`include/umbra/core/index.h`),
+  a share a `Fraction` (`include/umbra/core/fraction.h`), and an identity an
+  `enum class`. A raw number or string stands only as a local, at a boundary
+  (a dependency, the encoders of the wire and of the files), or where the
+  value has no dimension by nature. The clang-query rules
+  `umbra-unit-field`, `umbra-unit-parameter` and `umbra-unit-return` warn of
+  a raw member, parameter or return type whose name says a unit or a role;
+  they exempt `ext/` and the encoders, and do not fail `forge lint` until
+  the modules are migrated. An exception is a `NOLINT` with its reason.
 
 #### Shadowed names
 
@@ -722,7 +734,7 @@ clang-tidy families and the function limits below) or different
 - Every `NOLINT` names the check and gives a reason, for example
   `// NOLINT(bugprone-narrowing-conversions): <reason>`. The clang-query
   rules (`checks/queries/`: `umbra-bool-parameter`, `umbra-bool-field`,
-  `umbra-predicate-name`) honor `NOLINT(umbra-<rule>)` on the line, or
+  `umbra-predicate-name`, and the unit rules, which only warn) honor `NOLINT(umbra-<rule>)` on the line, or
   `NOLINTNEXTLINE(umbra-<rule>)` on the line above, only when it carries a
   reason.
 - The namespace matches the directory: `umbra::<module>` in
