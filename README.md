@@ -81,15 +81,18 @@ on:
 
 ```sh
 docker run --rm -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z devices
-docker run --rm -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
+docker run --rm -t -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
   render scene.usda
 ```
+
+`-t` gives the container a terminal, on which umbra redraws its progress line
+in place; without it, umbra prints a new line at every 10%.
 
 On a host with an NVIDIA GPU, amd64 or arm64, with the NVIDIA Container
 Toolkit installed, `--gpus all` gives the container the GPU and its driver:
 
 ```sh
-docker run --rm --gpus all -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
+docker run --rm -t --gpus all -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
   render scene.usda --devices=gpu0
 ```
 
@@ -106,7 +109,7 @@ UIDs on the host, so it cannot write to a directory of yours mounted on
 instead, and umbra's outputs belong to you:
 
 ```sh
-podman run --rm --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work:z" \
+podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work:z" \
   ghcr.io/sergioffpc/umbra:X.Y.Z render scene.usda
 ```
 
@@ -128,7 +131,7 @@ cores and memory, then run umbra from the directory of your scenes:
 podman machine init --cpus <cores> --memory <MiB>
 podman machine start
 podman run --rm ghcr.io/sergioffpc/umbra:X.Y.Z devices
-podman run --rm --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work" \
+podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work" \
   ghcr.io/sergioffpc/umbra:X.Y.Z render scene.usda
 ```
 
