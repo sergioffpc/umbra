@@ -175,10 +175,10 @@ TEST(FrameReportTest, TheSummaryNamesTheSlowestSyncAndTheRenderNodesLost) {
             std::string::npos)
       << line;
   EXPECT_NE(line.find("3 devices"), std::string::npos) << line;
-  EXPECT_NE(line.find("slowest sync 3.50 s, render node 2 (render-02)"),
+  EXPECT_NE(line.find("\n  slowest sync: 3.50 s, render node 2 (render-02)"),
             std::string::npos)
       << line;
-  EXPECT_NE(line.find("lost render node 3 (render-03)"), std::string::npos)
+  EXPECT_NE(line.find("\n  lost: render node 3 (render-03)"), std::string::npos)
       << line;
 }
 
