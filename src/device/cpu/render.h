@@ -13,9 +13,13 @@
 // include/umbra/device/pass_counter.h for sample passes and the counter devices
 // share, include/umbra/camera/camera_rays.h for the camera rays,
 // include/umbra/sampling/sampler.h for the sampler and src/device/cpu/trace.h
-// for how a ray is traced. A batch is a few passes spread over every pixel,
-// so that each of the arena's threads renders whole rows of pixels; within
-// a batch the render neither allocates nor locks
+// for how a ray is traced. A batch is a few passes over every pixel, cut
+// into square tiles of the data window, each rendered by one of the arena's
+// threads through every pass of the batch before it takes another: its rays
+// start side by side, so they meet the same nodes of the BVHs, and the
+// pixels it writes are few enough to stay in its core's caches
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+// Within a batch the render neither allocates nor locks
 // (docs/adr/0003-no-allocations-on-the-hot-path.md), and reads only the
 // device's render state, made on its arena: its BVHs, its film, its
 // sampler's cache and a copy of what the product and the batch give it
@@ -47,7 +51,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device::cpu::internal {
 
 // The passes a CPU device takes in each batch: a few, so that a batch, its
-// pixels spread over every thread of the arena, keeps the node busy for a
+// tiles spread over every thread of the arena, keeps the node busy for a
 // while yet leaves the other devices the rest of the passes. Tuned by
 // measuring.
 inline constexpr std::uint32_t kPassesPerBatch = 4;
@@ -65,9 +69,9 @@ struct Film {
   std::vector<float> planes;
 };
 
-// What every row of a batch reads besides the device's BVHs, film and
+// What every tile of a batch reads besides the device's BVHs, film and
 // sampler's cache. StartProduct writes the product's part, RenderBatches the
-// batch's, between two batches; the rows only read it.
+// batch's, between two batches; the tiles only read it.
 struct BatchInputs {
   // A copy of the product's camera model, fixed while the product renders.
   camera::CameraModel camera;
@@ -96,13 +100,15 @@ struct RenderState {
   Film film;
   // The product and the batch it renders.
   BatchInputs inputs;
+  // The side of its tiles, in pixels; at least 1.
+  std::int32_t tile_size = kTileSize;
 };
 
-// A device's render state, holding nothing, made on the arena of the
-// calling thread. Logs, as the device `name` at debug level, the NUMA node
-// it lies on.
+// A device's render state, holding nothing, whose tiles are `tile_size`
+// pixels a side, at least 1, made on the arena of the calling thread. Logs,
+// as the device `name` at debug level, the NUMA node it lies on.
 [[nodiscard]] std::unique_ptr<RenderState> MakeRenderState(
-    std::string_view name);
+    std::string_view name, std::int32_t tile_size);
 
 // Readies `state`, on the device's arena, to render the product `frame`
 // describes, of `camera`, with a film of `layout` over its data window:

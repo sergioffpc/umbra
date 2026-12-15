@@ -134,7 +134,7 @@ own, and other operating systems or GPU vendors.
 | A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames one after another ([0036](adr/0036-frames-render-one-after-another.md)) | Devices of any speed share the work of a product without a scheduler, and a display shows the whole image as its samples accumulate. |
 | Films count samples per pixel, and each var folds by its kind ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)) | Every film, partial film and checkpoint starts with a count plane, each pixel's samples, the weight of every fold and merge of it; each var of `render`'s layout says whether it folds as running means or as ranked entries, and every fold dispatches on it; a partial film's chunks end on a pixel, so that no fold splits a pixel's floats. |
 | The path tracer is a wavefront of single-source stages ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | Decided and not built: the integrator is a placeholder. Its stages are joined by path queues in each device's memory, and what each computes for a path is written once for clang and nvcc; only intersection (Embree, OptiX) and OSL shading differ per backend. |
-| CPU and GPU devices run their own execution strategy, and share the math ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | Decided and not built: a GPU device runs a wavefront over queues of a fixed capacity, a CPU device one per thread over a tile that stays in its caches; a batch lasts about 100 ms on either, and a GPU that fails as it renders sits the run out. |
+| CPU and GPU devices run their own execution strategy, and share the math ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | A CPU device cuts each batch into tiles, each rendered by one thread. The rest is decided and not built: a GPU device runs a wavefront over queues of a fixed capacity, a CPU device one per thread over a tile that stays in its caches; a batch lasts about 100 ms on either, and a GPU that fails as it renders sits the run out. |
 | Densities are typed by their measure ([0068](adr/0068-densities-are-typed-by-their-measure.md)) | Decided and not built: the path tracer is unidirectional, and its densities, per unit solid angle, area or wavelength, carry their measure and space in `sampling`'s types, so that MIS compares only densities of one measure, and a delta is no density. |
 | Quantities carry their unit ([0069](adr/0069-quantities-carry-their-unit.md)) | A value with a unit or an identity is a type (`core::Quantity`, `Index`, `Count`, `Fraction`, an `enum class` identity), written with its unit by its `std::formatter`; raw numbers stand only as locals, at a dependency's or a format's boundary, or where they have no dimension. The modules use it for angles and lengths: render data and the devices hold `Radians` and `Meters`, the delegate converts the degrees and the stage's units as it reads them, a ray's `t` is a `math::RayParameter`, and the bridges of Embree and OptiX take and return typed values. The other quantities are raw until each module is migrated, and the clang-query rules `umbra-unit-*` warn of them. |
 | Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
@@ -384,18 +384,19 @@ vars' planes follow, each with its var's fold kind
 ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)).
 
 Both devices follow the same shape. The CPU device builds Embree BVHs and
-renders a few passes per batch over every pixel on its arena's threads; the
-GPU device builds OptiX GAS and IAS, and renders a batch of passes per
-launch over the whole data window. Both run the same
-single-source code for camera rays, the pixel filter, the sampler and the
-film, compiled by clang for the CPU and by nvcc for the GPU.
+renders a few passes per batch, its data window cut into square tiles
+(`kTileSize`) that oneTBB hands to its arena's threads, each of which renders
+every pass of the batch in its tile; the GPU device builds OptiX GAS and
+IAS, and renders a batch of passes per launch over the whole data window.
+Both run the same single-source code for camera rays, the pixel filter, the
+sampler and the film, compiled by clang for the CPU and by nvcc for the GPU.
 
-That the two walk the pixels alike is the placeholder's. It is decided and
-not built that each kind of device runs the path tracer its own way
-([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)):
-a CPU device cuts a batch's data window into tiles of 16×16 pixels, each
-rendered by one thread through a wavefront over a buffer that stays in its
-L2; a GPU device runs one wavefront over queues of about a million paths.
+That the two take each path alike, whole, is the placeholder's. It is
+decided and not built that each kind of device runs the path tracer its own
+way ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)):
+a CPU device renders each tile through a wavefront over a buffer of its
+thread's, which stays in its L2; a GPU device runs one wavefront over queues
+of about a million paths.
 
 ### Level 2: a coordinator and its render nodes
 
@@ -1630,12 +1631,11 @@ the film. Everything that allocates (copies, acceleration structures,
 films, samplers' caches) happens at the commit or at a device's first
 render, or between two batches, where the ranges of passes a film holds
 grow as it gains them rather than being reserved for the samples per pixel
-asked for. Within a batch of sample passes, the render of a row of pixels,
+asked for. Within a batch of sample passes, the render of a tile of pixels,
 from its first pixel to its last, is declared `[[clang::nonblocking]]`
 (`src/device/cpu/render.cc`), with every function it calls; the hand-out of
-a batch's rows to a device's threads is the scheduler's work, outside the
-hot path, as the hand-out of its tiles will be
-([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
+a batch's tiles to a device's threads is the scheduler's work, outside the
+hot path ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
 clang rejects a call to anything not declared so, and the `rtsan`
 preset fails if one allocates, locks or blocks at run time
 ([0003](adr/0003-no-allocations-on-the-hot-path.md)). A bridge redeclares

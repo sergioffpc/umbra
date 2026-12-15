@@ -93,6 +93,14 @@ struct Hit {
   std::optional<device::MaterialId> material;
 };
 
+// The side of the square tiles a CPU device cuts a batch's data window into,
+// in pixels. A tile is what one thread renders before it takes another: a
+// larger one costs oneTBB fewer hand-outs, a smaller one keeps its pixels
+// and the BVH nodes its rays meet nearer in the caches, and balances better
+// over the threads. Tuned by measuring: BM_RenderTiles
+// (benchmarks/device/cpu_device_benchmark.cc) sweeps it from 8 to 64.
+inline constexpr std::int32_t kTileSize = 16;
+
 // The CPU device of a NUMA node, "cpu<node>". Everything it does runs on
 // a oneTBB arena bound to the node's cores, so that the memory it
 // allocates is on the node, where its threads touch it first.
@@ -108,10 +116,10 @@ struct Hit {
 // with one transform per motion sample of an instance that moves.
 //
 // It renders a product with a placeholder integrator: a few sample passes in
-// each batch it takes, spread over every pixel across the threads of its arena,
-// each sample of a pixel a primary ray, cast against its BVHs, and its pixels
-// the running mean of their samples, as the single-source placeholder pixel
-// (include/umbra/integrator/placeholder.h) and film
+// each batch it takes, its data window cut into tiles handed out to the threads
+// of its arena, each sample of a pixel a primary ray, cast against its BVHs,
+// and its pixels the running mean of their samples, as the single-source
+// placeholder pixel (include/umbra/integrator/placeholder.h) and film
 // (include/umbra/film/accumulation.h) give them: the base color of what
 // the ray meets first (src/device/cpu/trace.h), black where it meets nothing,
 // with an alpha of 1, and the same base color as the albedo; the depth of the
@@ -138,8 +146,10 @@ class CpuDevice final : public device::Device {
   // commit. It takes the process's Embree device as it is made, so
   // ext::embree::Initialize must run first, or every commit fails. Its
   // arena is bound to the node when oneTBB knows of it, and covers every
-  // core otherwise, as on a machine without NUMA.
-  explicit CpuDevice(int node);
+  // core otherwise, as on a machine without NUMA. Its tiles are `tile_size`
+  // pixels a side, at least 1; the image is the same at any size, so only a
+  // benchmark or a test has a reason to give one.
+  explicit CpuDevice(int node, std::int32_t tile_size = kTileSize);
   CpuDevice(const CpuDevice&) = delete;
   CpuDevice& operator=(const CpuDevice&) = delete;
   CpuDevice(CpuDevice&&) = delete;

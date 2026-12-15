@@ -45,6 +45,10 @@ They are informative only, with no threshold and no gate: that policy is in
   cloud, committed once, over windows, passes and vars, in samples per
   second, with a warm-up of 1 s that covers the OptiX JIT.
   `umbra_gpu_benchmarks` skips them without a usable GPU.
+- `BM_RenderTiles` (`benchmarks/device/cpu_device_benchmark.cc`), in the full
+  suite only, is `BM_Render` of a CPU device with tiles of 8, 16, 32 and 64
+  pixels a side, at 1080p and 4K: `kTileSize` is set from it, on a machine
+  with nothing else running.
 - `BM_PassTail` (`benchmarks/device/device_benchmark.cc`) has 2 to 64
   simulated devices of different speeds, threads that sleep for each
   batch, take a product's passes from one `PassCounter`, and reports their
