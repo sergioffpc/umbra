@@ -425,7 +425,7 @@ class HeldConnection final : public cluster::Connection {
   HeldConnection& operator=(const HeldConnection&) = delete;
   HeldConnection(HeldConnection&&) = delete;
   HeldConnection& operator=(HeldConnection&&) = delete;
-  ~HeldConnection() override { Shut(); }
+  ~HeldConnection() override { HeldConnection::Shut(); }
 
  private:
   std::expected<std::size_t, core::Error> WriteSome(
