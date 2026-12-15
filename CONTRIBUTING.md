@@ -636,6 +636,14 @@ clang-query, the hooks and CI.
   same name (`[frame = std::move(frame)]`) keeps that name: `-Wshadow`
   does not report it.
 
+#### Silent mistakes
+
+- `-Wimplicit-fallthrough`, `-Wcomma`, `-Wextra-semi`, `-Wformat=2` and
+  `-Wmissing-prototypes` are errors (`cmake/UmbraWarnings.cmake`). A case
+  that runs into the next one says so with `[[fallthrough]]`; a function
+  with external linkage is declared in a header, or moves into an anonymous
+  namespace.
+
 #### Floating point
 
 - `-ffast-math` is never applied globally. Fast-math is allowed only in local
