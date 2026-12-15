@@ -4,6 +4,11 @@ Revised by docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md:
 the partial-film interval that bounds a frame's tail is each render node's
 own T, which the coordinator chooses, from 1 s to 60 s.
 
+Revised by docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md:
+a GPU device that fails as it renders sits out the rest of the run, as one
+that runs out of memory at its commit does, and the passes lost with its
+film go back to the coordinator.
+
 This decision revises docs/adr/0013-devices-render-from-their-own-memory.md,
 under which a commit that fails on any device stops the render: a device
 the frame does not fit sits it out instead. The hold it names

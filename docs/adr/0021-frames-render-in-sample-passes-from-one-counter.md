@@ -39,6 +39,12 @@ which every film holds a count of samples per pixel, its first plane, the
 weight of every merge and fold of it instead of one count of passes per
 film, each var declares how its plane folds, and a partial film's chunks
 end on a pixel.
+It is revised by
+docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md,
+under which a batch lasts about 100 ms, its size following the time its
+device measures per pass rather than a constant per kind of device, a CPU
+device renders a batch tile by tile, and an image rendered by one device is
+the same up to rounding from run to run, no longer bit for bit.
 
 umbra's render pass renders a frame one render product at a time, each with
 its camera, its image, its render vars and its samples per pixel. Until

@@ -89,7 +89,14 @@ Consecutive sample passes a device takes at once and renders over the whole
 data window before it takes more; between two batches, off the hot path, it
 may copy its film or stop
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
-_Avoid:_ tile
+_Avoid:_ tile, which is the part of a batch one CPU thread renders
+
+**Tile**:
+A square of pixels of a batch's data window, which one thread of a CPU
+device renders through every pass of the batch before it takes another. It
+is inside a device: devices share passes, never tiles, and a GPU has none
+(docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+_Avoid:_ bucket; tile for a batch
 
 **Hot path**:
 The integrator: what a device repeats for every sample, from generating a
@@ -100,24 +107,31 @@ and what it does between two batches, is not on it
 
 **Wavefront path tracer**:
 umbra's integrator: a path tracer split into wavefront stages joined by
-path queues, each wavefront stage processing a whole path queue at a time,
-on every device
-(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md).
+path queues, each wavefront stage processing a whole path queue at a time.
+A GPU device runs one wavefront over the whole data window, a CPU device
+one in each thread, over a tile; the math of a path is the same code on both
+(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md,
+docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Avoid:_ megakernel, which runs a path's every step in one function
 
 **Wavefront stage**:
 One step of the wavefront path tracer, run over a whole path queue:
 generating camera rays, intersecting, shading, tracing shadow rays, or
-accumulating into the film. Each is written once for CPU and GPU devices,
-except intersection (Embree, OptiX) and OSL shading
-(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md).
+accumulating into the film. What it computes for one path is written once
+for CPU and GPU devices, except intersection (Embree, OptiX) and OSL
+shading; how it runs over the queue is each backend's
+(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md,
+docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Avoid:_ stage alone, which is the USD stage; kernel, which is a GPU's
 
 **Path queue**:
 The paths waiting for a wavefront stage, each with its state (its ray,
 throughput, wavelengths and bounce), in the device's own memory, allocated
-outside the hot path
-(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md).
+outside the hot path: on a GPU, queues of a fixed capacity that the whole
+device shares; on a CPU, a buffer of each thread's own, which holds a tile's
+paths
+(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md,
+docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Avoid:_ queue alone, which is the render farm's
 
 **Film**:

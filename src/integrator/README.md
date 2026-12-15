@@ -4,7 +4,9 @@ The light transport the devices run: today a placeholder, which traces
 each camera ray to its first hit and takes its base color, its depth and
 its normal, where the wavefront path tracer of
 `docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md` will
-stand.
+stand. This module will hold what each of its stages computes for one path;
+how the paths are queued and scheduled will be each backend's
+(`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
 
 Header-only and single-source: clang compiles it into the CPU devices and
 nvcc into the GPU devices' kernels. It is the one rendering module that

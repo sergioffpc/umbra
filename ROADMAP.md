@@ -28,7 +28,8 @@ render farm*).
 gave umbra a render farm manager, and 0.4.0 laid the ground the integrator
 is written on, so that its mistakes are caught by the build rather than by
 review. The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer
-whose wavefront stages are written once and compiled for the CPU and for CUDA.
+whose math is written once and compiled for the CPU and for CUDA, and which
+each kind of device schedules its own way ([ADR 0071](docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
 Its issues open the next three releases; each later release builds on what
 the one before it renders. Within a release, the order below is the order of
 the work.
