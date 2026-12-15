@@ -85,8 +85,8 @@ bug today, and every one of them compiles when it becomes one.
    `KiB`, `MiB` and `GiB` named once in `core`; a count of elements becomes
    bytes by a named function of its element's size; a rate of bytes per
    second times a `std::chrono` duration is bytes. A share is a
-   `Fraction`, in [0, 1] and asserted; a percentage is no type, only a way
-   to format a fraction.
+   `Fraction`, in [0, 1] and asserted; a percentage is no type, only the
+   way a fraction is written (rule 11).
 8. **Physical quantities and colors.** `Nits` (candelas per square meter),
    `Candelas`, `Kelvin`, `Nanometers` and `Stops` are units; stops become
    a linear scale, a number without unit, by a named function. No value is
@@ -116,6 +116,22 @@ bug today, and every one of them compiles when it becomes one.
     Last, once every module is, no public header of `include/umbra/` holds
     a raw arithmetic member or parameter outside a listed set of
     exceptions.
+11. **A quantity writes itself with its unit.** Each unit has a
+    `std::formatter`, host-only since `std::format` is not on the device,
+    so that `std::format("{}", distance)` and every log line write a value
+    with its unit, scaled for a person to read. Each unit declares how it
+    scales: by SI prefixes, a step of 1000 (millimeters, meters,
+    kilometers; candelas; nits); by binary prefixes, a step of 1024, for
+    bytes (KiB, MiB, GiB), which `core::FormatBytes` becomes; by the
+    divisions of time for durations (ns, µs, ms, s, then minutes and
+    hours); or not at all, for kelvin, nanometers, stops and angles, which
+    are written in degrees whatever they hold. A fraction is written as a
+    percentage. Identities, indices and counts are written as numbers. By
+    default a value has three significant digits; an option of the format
+    fixes its unit, for columns that align. What programs read, JSON,
+    reports for machines, the wire and the files, keeps raw numbers with
+    the unit in the key's name, and the text the diagnostics write today
+    does not change where it already shows a unit.
 
 ## Considered options
 
@@ -133,6 +149,8 @@ bug today, and every one of them compiles when it becomes one.
   but stop no mistake: the compiler reads no name.
 - **A type per role, a diameter apart from a half-angle.** Roles multiply
   without end; the unit is where values are mixed by mistake.
+- **A `ToString` per type.** It would be a second way to format beside
+  `std::format`, which the logs and every message already use.
 - **A rule for reviewers, with no lint.** It would hold only while the
   reviewers remember it.
 
