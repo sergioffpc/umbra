@@ -1,5 +1,9 @@
 # Paths carry four wavelengths, led by a hero
 
+Revised by docs/adr/0068-densities-are-typed-by-their-measure.md: the
+spectral MIS takes the densities of the four wavelengths as one typed
+value, of one measure, and returns a weight per wavelength.
+
 This decision revises docs/adr/0007-spectral-rendering-from-acescg.md,
 which decides that light is transported as spectra, sampled per
 wavelength, and leaves open how many wavelengths a path carries and how
