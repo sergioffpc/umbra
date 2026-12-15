@@ -22,7 +22,8 @@
 //                 descends a deep BVH;
 //   window        512, a 512 × 512 preview, or 1080, a 1920 × 1080 frame,
 //                 in the full suite only: the pixels each pass renders,
-//                 which fill the device;
+//                 which fill the device; 2160 is a 3840 × 2160 frame, 4K,
+//                 for the cases a kind of device registers of its own;
 //   passes        16, a preview's samples per pixel, or 256, a final
 //                 frame's, in the full suite only: the batches the device
 //                 takes;

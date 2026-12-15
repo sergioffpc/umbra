@@ -22,7 +22,7 @@
 //    the film's layout, then, on the arena, readies the film and the
 //    sampler's cache, copies the camera model, the layout and the data
 //    window into its render state, renders the batches of passes it takes,
-//    each over every pixel, and hands its film to the host
+//    each over every tile of the window, and hands its film to the host
 //    (src/device/cpu/render.h).
 
 #include "umbra/device/cpu/cpu_device.h"
@@ -81,11 +81,13 @@ std::uint64_t FilmBytes(const internal::Film& film) {
 // makes the render state. The rest, made on the thread that makes the
 // device, no batch reads.
 struct CpuDevice::State {
-  explicit State(int node)
+  State(int node, std::int32_t tile_size)
       : name(device::DeviceName(device::DeviceKind::kCpu, node)),
         arena(node, name, embree_memory) {
     internal::MonitorEmbreeMemory(embree);
-    arena.Execute([this] { render = internal::MakeRenderState(name); });
+    arena.Execute([this, tile_size] {
+      render = internal::MakeRenderState(name, tile_size);
+    });
   }
 
   // "cpu<node>".
@@ -105,7 +107,8 @@ struct CpuDevice::State {
   device::CommitFigures last_commit;
 };
 
-CpuDevice::CpuDevice(int node) : state_(std::make_unique<State>(node)) {}
+CpuDevice::CpuDevice(int node, std::int32_t tile_size)
+    : state_(std::make_unique<State>(node, tile_size)) {}
 
 CpuDevice::~CpuDevice() = default;
 

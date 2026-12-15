@@ -16,9 +16,12 @@
 //    frame number into the batch's inputs.
 // 3. RenderBatches takes batches of kPassesPerBatch passes from the
 //    counter and writes each batch's passes and counts into the inputs;
-//    within a batch, oneTBB renders the data window's rows in parallel on
-//    the arena's threads, each reading only the device's state.
-// 4. For each pixel of a row, the placeholder pixel generates the camera
+//    within a batch, oneTBB hands the data window's tiles out to the
+//    arena's threads, each reading only the device's state. It splits the
+//    grid of tiles, not of pixels, so that every tile is a whole square,
+//    cut only by the window's right and bottom edges, and a thread out of
+//    tiles steals a block of neighboring ones.
+// 4. For each pixel of a tile, the placeholder pixel generates the camera
 //    rays of the batch's samples, traces each to its first hit, looks up
 //    the base color of what it meets and averages them, and the average is
 //    taken into each var's plane of the film as a running mean over the
@@ -30,6 +33,7 @@
 
 #include "render.h"
 
+#include <oneapi/tbb/blocked_range2d.h>
 #include <oneapi/tbb/parallel_for.h>
 
 #include <algorithm>
@@ -48,6 +52,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/memory_policy.h"
+#include "umbra/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/host_film.h"
@@ -86,11 +91,37 @@ integrator::FirstHit TraceFirstHit(const Held& held,
   };
 }
 
-// Renders the batch's samples of every pixel of `row` of the data window,
-// and takes each pixel's mean of them into `film`, the planes of `state`'s
-// film, reading nothing else.
-void RenderRow(const RenderState& state, std::span<float> film,
-               std::int32_t row) [[clang::nonblocking]] {
+// A range of a data window's tiles: rows and columns of its grid of tiles,
+// numbered from its top left one.
+using TileRange = tbb::blocked_range2d<std::int32_t>;
+
+// The tiles of side `tile_size` that cover `pixels` pixels, the last one
+// partly when `tile_size` does not divide them; none for no pixel.
+std::int32_t TilesAcross(std::int32_t pixels, std::int32_t tile_size) {
+  return pixels <= 0 ? 0 : ((pixels - 1) / tile_size) + 1;
+}
+
+// The pixels of the tile at `row` and `column` of the grid of tiles of side
+// `tile_size` over `window`: a square, cut at the window's right and bottom
+// edges.
+device::PixelWindow TileAt(const device::PixelWindow& window,
+                           std::int32_t tile_size, std::int32_t row,
+                           std::int32_t column) [[clang::nonblocking]] {
+  const std::int32_t x_min = window.x_min + (column * tile_size);
+  const std::int32_t y_min = window.y_min + (row * tile_size);
+  return {
+      .x_min = x_min,
+      .y_min = y_min,
+      .x_end = x_min + std::min(tile_size, window.x_end - x_min),
+      .y_end = y_min + std::min(tile_size, window.y_end - y_min),
+  };
+}
+
+// Renders the batch's samples, of every pass of it, of every pixel of
+// `tile`, part of the data window, and takes each pixel's mean of them into
+// `film`, the planes of `state`'s film, reading nothing else.
+void RenderTile(const RenderState& state, std::span<float> film,
+                const device::PixelWindow& tile) [[clang::nonblocking]] {
   const BatchInputs& inputs = state.inputs;
   const integrator::PixelSampling sampling{
       .camera = &inputs.camera,
@@ -101,12 +132,27 @@ void RenderRow(const RenderState& state, std::span<float> film,
   const auto trace =
       [&held = state.held](const camera::CameraRay& ray)
           [[clang::nonblocking]] { return TraceFirstHit(held, ray); };
-  for (std::int32_t column = inputs.window.x_min; column < inputs.window.x_end;
-       ++column) {
-    film::AccumulatePixel(
-        integrator::PlaceholderPixel(sampling, column, row, trace),
-        inputs.counts, device::PixelIndex(inputs.window, column, row),
-        inputs.layout, film);
+  for (std::int32_t row = tile.y_min; row < tile.y_end; ++row) {
+    for (std::int32_t column = tile.x_min; column < tile.x_end; ++column) {
+      film::AccumulatePixel(
+          integrator::PlaceholderPixel(sampling, column, row, trace),
+          inputs.counts, device::PixelIndex(inputs.window, column, row),
+          inputs.layout, film);
+    }
+  }
+}
+
+// Renders the batch's samples of the tiles of `tiles`, one after another,
+// into `film`, as RenderTile does.
+void RenderTiles(const RenderState& state, std::span<float> film,
+                 const TileRange& tiles) [[clang::nonblocking]] {
+  for (std::int32_t row = tiles.rows().begin(); row < tiles.rows().end();
+       ++row) {
+    for (std::int32_t column = tiles.cols().begin();
+         column < tiles.cols().end(); ++column) {
+      RenderTile(state, film,
+                 TileAt(state.inputs.window, state.tile_size, row, column));
+    }
   }
 }
 
@@ -154,8 +200,13 @@ void PrepareFilm(Film& film, const device::FilmLayout& layout,
 
 }  // namespace
 
-std::unique_ptr<RenderState> MakeRenderState(std::string_view name) {
+std::unique_ptr<RenderState> MakeRenderState(std::string_view name,
+                                             std::int32_t tile_size) {
+  UMBRA_ASSERT(tile_size > 0,
+               "a device's tile size is kTileSize, or one its maker chose, "
+               "which CpuDevice requires to be at least 1");
   auto state = std::make_unique<RenderState>();
+  state->tile_size = tile_size;
   LogNode(name, "render state", state.get());
   return state;
 }
@@ -176,10 +227,13 @@ std::expected<void, core::Error> RenderBatches(
   device::FilmHandOff hand_off(frame, state.inputs.layout, host);
   const auto copy = CopyOf(state);
   const std::span<float> film(state.film.planes);
+  const TileRange tiles(
+      0, TilesAcross(state.inputs.window.height(), state.tile_size), 0,
+      TilesAcross(state.inputs.window.width(), state.tile_size));
   auto result = passes.counter->ForEachBatch(
       kPassesPerBatch, *passes.log,
       [&](const device::PassBatch& batch) -> std::expected<void, core::Error> {
-        // Between two batches: the rows read the batch's passes and counts
+        // Between two batches: the tiles read the batch's passes and counts
         // from the device's render state, not from this thread's stack.
         state.inputs.passes = batch;
         state.inputs.counts = {
@@ -187,10 +241,10 @@ std::expected<void, core::Error> RenderBatches(
             .batch = batch.size(),
         };
         const RenderState& read = state;
-        tbb::parallel_for(
-            read.inputs.window.y_min, read.inputs.window.y_end,
-            [&read, film](std::int32_t row)
-                [[clang::nonblocking]] { RenderRow(read, film, row); });
+        tbb::parallel_for(tiles, [&read, film](const TileRange& range)
+                                     [[clang::nonblocking]] {
+                                       RenderTiles(read, film, range);
+                                     });
         return hand_off.AfterBatch(batch, copy);
       },
       [&] { return hand_off.BeforeWait(copy); });
