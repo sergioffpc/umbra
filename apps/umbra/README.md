@@ -737,7 +737,7 @@ takes part in a cluster only on the host's network, with `--network host`:
 
 ```sh
 podman run --rm --network host --userns=keep-id:uid=65532,gid=65532 \
-  -v "$PWD:/work:z" ghcr.io/sergioffpc/umbra:X.Y.Z join --cluster=studio
+  -v "$PWD:/work:z" ghcr.io/sergioffpc/umbra:latest join --cluster=studio
 ```
 
 Any program that browses DNS-SD sees the coordinators on the network, such
