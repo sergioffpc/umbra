@@ -753,23 +753,32 @@ and which are fastest.
 
 ```text
 Cluster map: 4,096 passes on 2 render nodes
-  render node 1 (render-01), 2 devices: 3,072 passes (75%), 102.4 passes/s; per frame sync 2.31 s, commit 312 ms; peak RSS 9.8 GiB, 3.2 GiB at most on a device; waiting 1.20 s (2%)
-    cpu0 (cpu): 1,024 passes (25% of the render, 33% of render node 1), 34.1 passes/s; waiting 1.20 s (4%)
-    gpu0 (gpu): 2,048 passes (50% of the render, 67% of render node 1), 68.3 passes/s; waiting 0 ms (0%)
-  render node 2 (render-02), 1 device: 1,024 passes (25%), 34.1 passes/s; per frame sync 2.12 s, commit 305 ms; peak RSS 9.6 GiB, 3.1 GiB at most on a device; waiting 2.40 s (8%); a device sat out frame 1003; lost
-    gpu0 (gpu): 1,024 passes (25% of the render, 100% of render node 2), 34.1 passes/s; waiting 2.40 s (8%)
+  render node 1 (render-01), 2 devices
+    passes: 3,072 (75%), 102.4 passes/s
+    per frame: sync 2.31 s, commit 312 ms
+    peak RSS: 9.8 GiB, 3.2 GiB at most on a device
+    waiting: 1.20 s (2%)
+    cpu0 (cpu): 1,024 passes (25%), 34.1 passes/s, waiting 1.20 s (4%)
+    gpu0 (gpu): 2,048 passes (50%), 68.3 passes/s, waiting 0 ms (0%)
+  render node 2 (render-02), 1 device, lost
+    passes: 1,024 (25%), 34.1 passes/s
+    per frame: sync 2.12 s, commit 305 ms
+    peak RSS: 9.6 GiB, 3.1 GiB at most on a device
+    waiting: 2.40 s (8%)
+    a device sat out: frame 1003
+    gpu0 (gpu): 1,024 passes (25%), 34.1 passes/s, waiting 2.40 s (8%)
 ```
 
-Each render node's row gives its passes and their percentage of the
+Each render node's heading names it, its devices and whether it was
+lost; under it, a line each gives its passes and their percentage of the
 render's, its rate, in passes per second of the time it took part in the
 render, its mean sync and commit per frame, its peak memory and the most
 memory one of its devices held, its devices' time waiting for work, the
 frames in which one of its devices sat out, out of memory at a commit,
-after which it sits out every frame, and whether it was lost. A frame that
+after which it sits out every frame. A frame that
 every device of every render node sits out fails the render, naming the
-frame, since none of them would render it. Under it, each device's row
-gives its passes, their percentage of the render's and of its render
-node's, its rate, and its time waiting for work, in seconds and as a
+frame, since none of them would render it. Then each device's row
+gives its passes, their percentage of the render's, its rate, and its time waiting for work, in seconds and as a
 percentage of its time in the render. The render nodes' percentages add up
 to 100%, and each render node's devices' to its own. A render node lost
 keeps the passes of the films it sent before; they are split between its

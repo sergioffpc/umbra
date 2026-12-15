@@ -8,19 +8,23 @@
 // that it says nothing the summaries and `stats.<frame>.json` do not.
 //
 //   Cluster map: 4,096 passes on 2 render nodes
-//     render node 1 (render-01), 2 devices: 3,072 passes (75%), 102.4
-//       passes/s; per frame sync 2.31 s, commit 312 ms; peak RSS 9.8 GiB,
-//       3.2 GiB at most on a device; waiting 1.20 s (2%)
-//       cpu0 (cpu): 1,024 passes (25% of the render, 33% of render node
-//         1), 34.1 passes/s; waiting 1.20 s (4%)
-//       gpu0 (gpu): 2,048 passes (50% of the render, 67% of render node
-//         1), 68.3 passes/s; waiting 0 ms (0%)
-//     render node 2 (render-02), 1 device: 1,024 passes (25%), ...; lost
+//     render node 1 (render-01), 2 devices
+//       passes: 3,072 (75%), 102.4 passes/s
+//       per frame: sync 2.31 s, commit 312 ms
+//       peak RSS: 9.8 GiB, 3.2 GiB at most on a device
+//       waiting: 1.20 s (2%)
+//       cpu0 (cpu): 1,024 passes (25%), 34.1 passes/s, waiting 1.20 s (4%)
+//       gpu0 (gpu): 2,048 passes (50%), 68.3 passes/s, waiting 0 ms (0%)
+//     render node 2 (render-02), 1 device, lost
+//       passes: 1,024 (25%), 34.1 passes/s
+//       ...
 //
-// (each row one line). The percentages say which render nodes, and which
-// devices inside each, rendered most of the render's passes: the render
-// nodes' add up to 100%, and each render node's devices' to its own, as
-// Hamilton's method rounds them (include/umbra/core/apportion.h). The
+// Each render node's figures are on lines of their own under its heading,
+// and each device's on one line. The percentages say which render nodes,
+// and which devices inside each, rendered most of the render's passes,
+// each a percentage of the render's: the render nodes' add up to 100%,
+// and each render node's devices' to its own, as Hamilton's method rounds
+// them (include/umbra/core/apportion.h). The
 // rates say which are fastest, apart from how long each took part: the
 // passes over the time it took part in the render, waits included.
 //
@@ -69,10 +73,8 @@ struct DeviceRow {
   std::optional<device::DeviceKind> kind;
   // Its share of the render node's passes, as its figures split them.
   std::uint64_t passes = 0;
-  // Those passes as a whole percentage of the render's, and of the render
-  // node's.
+  // Those passes as a whole percentage of the render's.
   std::uint64_t percent_of_render = 0;
-  std::uint64_t percent_of_render_node = 0;
   // Its time in the render, and of it, its time waiting for work: see the
   // file's description.
   render::PhaseTime time{};
@@ -141,8 +143,8 @@ struct ClusterMap {
 [[nodiscard]] ClusterMap ClusterMapOf(std::span<const FrameReport> frames);
 
 // The lines of `map` as the coordinator logs them, each ending in a
-// newline: a heading, then a row per render node, each of its devices'
-// indented under it.
+// newline: a heading, then each render node's heading, its figures and
+// its devices' rows indented under it.
 [[nodiscard]] std::string ClusterMapText(const ClusterMap& map);
 
 }  // namespace umbra::coordinator

@@ -12,8 +12,8 @@
 //    the frame's render without figures.
 // 2. The render nodes' passes then give their percentages of the render's,
 //    and each render node's passes are split between its devices as their
-//    figures' passes are, then its percentage between them, and 100%
-//    between them, each by Hamilton's method, so that the rows add up.
+//    figures' passes are, then its percentage between them, each by
+//    Hamilton's method, so that the rows add up.
 
 #include "umbra/coordinator/cluster_map.h"
 
@@ -190,14 +190,11 @@ RenderNodeRow Finished(NodeSums sums) {
       core::Apportion(reported, whole, row.passes);
   const std::vector<std::uint64_t> of_render =
       core::Apportion(reported, whole, row.percent);
-  const std::vector<std::uint64_t> of_node =
-      core::Apportion(reported, whole, kPercent);
   for (std::size_t index = 0; index < sums.devices.size(); ++index) {
     DeviceRow& device =
         row.devices.emplace_back(std::move(sums.devices.at(index).row));
     device.passes = passes.at(index);
     device.percent_of_render = of_render.at(index);
-    device.percent_of_render_node = of_node.at(index);
   }
   return row;
 }
@@ -208,7 +205,8 @@ std::string FrameName(std::optional<double> time_code) {
                                : std::string("default");
 }
 
-// "; a device sat out frames 1001, 1003" of `row`; empty when none did.
+// "    a device sat out: frames 1001, 1003", a line of `row`'s; empty when
+// none did.
 std::string SatOutText(const RenderNodeRow& row) {
   if (row.sat_out.empty()) {
     return {};
@@ -217,35 +215,33 @@ std::string SatOutText(const RenderNodeRow& row) {
   for (const std::optional<double>& time_code : row.sat_out) {
     frames += (frames.empty() ? "" : ", ") + FrameName(time_code);
   }
-  return std::format("; a device sat out {} {}",
+  return std::format("    a device sat out: {} {}\n",
                      core::Plural(row.sat_out.size(), "frame", "frames"),
                      frames);
 }
 
-// The row of `row`, a render node, without its devices' rows.
-std::string NodeLine(const RenderNodeRow& row) {
-  std::string line = std::format(
-      "  {}, {} {}: {} {} ({}%), {}", row.Name(),
+// The lines of `row`, a render node, without its devices' rows: a heading
+// that names it, then each figure on an indented line of its own.
+std::string NodeLines(const RenderNodeRow& row) {
+  std::string lines = std::format(
+      "  {}, {} {}{}\n    passes: {} ({}%), {}\n", row.Name(),
       core::FormatCount(row.devices.size()),
       core::Plural(row.devices.size(), "device", "devices"),
-      core::FormatCount(row.passes), core::Plural(row.passes, "pass", "passes"),
-      row.percent, RateText(row.Rate()));
+      row.lost == RenderNodeRow::Lost::kYes ? ", lost" : "",
+      core::FormatCount(row.passes), row.percent, RateText(row.Rate()));
   if (row.frames_with_figures > 0) {
-    line += std::format(
-        "; per frame sync {}, commit {}; peak RSS {}, {} at most on a device; "
-        "waiting {} ({}%)",
+    lines += std::format(
+        "    per frame: sync {}, commit {}\n"
+        "    peak RSS: {}, {} at most on a device\n"
+        "    waiting: {} ({}%)\n",
         core::FormatDuration(row.sync), core::FormatDuration(row.commit),
         core::FormatBytes(row.peak_rss_bytes),
         core::FormatBytes(row.largest_held_bytes),
         core::FormatDuration(row.Waiting()), row.WaitingPercent());
   } else {
-    line += "; no figures";
+    lines += "    figures: none\n";
   }
-  line += SatOutText(row);
-  if (row.lost == RenderNodeRow::Lost::kYes) {
-    line += "; lost";
-  }
-  return line + "\n";
+  return lines + SatOutText(row);
 }
 
 // Whether `node`'s figures split its passes between its devices: they
@@ -267,13 +263,12 @@ std::string DeviceLine(const DeviceRow& device, const RenderNodeRow& node) {
   if (node.frames_with_figures == 0 || !IsSplit(node)) {
     return std::format("    {}: no figures of its passes\n", name);
   }
-  return std::format(
-      "    {}: {} {} ({}% of the render, {}% of render node {}), {}; "
-      "waiting {} ({}%)\n",
-      name, core::FormatCount(device.passes),
-      core::Plural(device.passes, "pass", "passes"), device.percent_of_render,
-      device.percent_of_render_node, node.number, RateText(device.Rate()),
-      core::FormatDuration(device.waiting), device.WaitingPercent());
+  return std::format("    {}: {} {} ({}%), {}, waiting {} ({}%)\n", name,
+                     core::FormatCount(device.passes),
+                     core::Plural(device.passes, "pass", "passes"),
+                     device.percent_of_render, RateText(device.Rate()),
+                     core::FormatDuration(device.waiting),
+                     device.WaitingPercent());
 }
 
 }  // namespace
@@ -339,7 +334,7 @@ std::string ClusterMapText(const ClusterMap& map) {
       core::FormatCount(map.render_nodes.size()),
       core::Plural(map.render_nodes.size(), "render node", "render nodes"));
   for (const RenderNodeRow& node : map.render_nodes) {
-    text += NodeLine(node);
+    text += NodeLines(node);
     for (const DeviceRow& device : node.devices) {
       text += DeviceLine(device, node);
     }
