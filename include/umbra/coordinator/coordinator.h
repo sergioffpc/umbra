@@ -314,7 +314,7 @@ struct ProductFrameFigures {
   device::PassRanges folded;
   // The passes the films folded held, summed: folded's count when no pass
   // was folded twice.
-  std::uint64_t passes_folded = 0;
+  std::uint32_t passes_folded = 0;
   // The partial films folded.
   std::uint64_t films = 0;
 };

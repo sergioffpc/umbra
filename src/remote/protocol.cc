@@ -6,7 +6,8 @@
 //
 // 1. A string is its length, 64 bits, then its bytes; a list is its count,
 //    64 bits, then its items; an optional time code is a byte, 1 when it
-//    holds one, then the double, or 0 alone.
+//    holds one, then the double, or 0 alone; a heartbeat's counts of
+//    passes take 64 bits each, a pass number 32.
 // 2. A partial film's planes, its count plane first, go out as views of the
 //    merged film, cut into chunks of at most kFilmChunkBytes, each ending
 //    on a pixel of the plane it ends in, a chunk crossing from one plane
@@ -282,8 +283,8 @@ std::expected<void, Error> Send(cluster::Connection& connection,
   WireWriter out;
   out.Put(heartbeat.frame);
   out.Put<std::uint64_t>(heartbeat.finished.size());
-  for (const std::uint64_t finished : heartbeat.finished) {
-    out.Put(finished);
+  for (const std::uint32_t finished : heartbeat.finished) {
+    out.PutPasses(finished);
   }
   return SendWritten(connection, MessageKind::kHeartbeat, out);
 }
@@ -508,7 +509,7 @@ std::expected<NodeHeartbeat, Error> ReadHeartbeat(
   const std::uint64_t products = wire.GetCount(kCountBytes);
   for (std::uint64_t index = 0; index < products && !wire.HasFailed();
        ++index) {
-    heartbeat.finished.push_back(wire.Get<std::uint64_t>());
+    heartbeat.finished.push_back(wire.GetPasses());
   }
   return Whole(wire, std::move(heartbeat), MessageKind::kHeartbeat);
 }

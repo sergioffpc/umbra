@@ -171,7 +171,7 @@ struct FilmView {
   std::span<const float> means;
   // The passes they average; 0 when the device rendered none, and its
   // means are then meaningless.
-  std::uint64_t passes = 0;
+  std::uint32_t passes = 0;
   // Which passes they are: `passes` passes in all. Null for a film read
   // from elsewhere than a HostFilm, whose passes are not known one by one.
   const PassRanges* UMBRA_NULLABLE ranges = nullptr;
@@ -305,7 +305,7 @@ class FilmHandOff {
 
   // The passes the device's film holds: the n of each pixel's running
   // means while every pass covers every pixel, and 0 when it holds none.
-  [[nodiscard]] std::uint64_t passes() const { return held_.passes(); }
+  [[nodiscard]] std::uint32_t passes() const { return held_.passes(); }
 
   // `batch` has been rendered into the device's film: counts its passes,
   // asks the frame's FilmSchedule, if any, and copies the film with
@@ -405,7 +405,7 @@ class FilmHandOff {
 // buffers' counts, are too small for the count plane, nothing is taken
 // in; a var plane the film or its buffer is too small for is left as it
 // was. Host code, outside the hot path.
-std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
+std::uint32_t MergeFilm(const FilmView& film, std::uint32_t merged,
                         const FilmLayout& layout, const FilmBuffers& into);
 
 // Takes `films`, the devices' films of a product laid out as `layout`, in
@@ -422,7 +422,7 @@ std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
 // taken in are added to it, each read under the film's lock with its
 // means, so they are exactly the passes merged. Host code, outside the hot
 // path.
-std::uint64_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
+std::uint32_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
                         const FilmBuffers& into,
                         PassRanges* UMBRA_NULLABLE ranges = nullptr);
 

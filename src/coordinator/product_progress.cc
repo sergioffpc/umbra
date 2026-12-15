@@ -20,9 +20,11 @@ namespace umbra::coordinator {
 template <typename Change>
 void ProductProgress::Update(std::uint32_t render_node, const Change& change) {
   Sender& sender = senders_[render_node];
-  const std::uint64_t before = folded_ + sender.Unsent();
+  // In 64 bits: a heartbeat may say any 32-bit count is finished, and the
+  // folded passes add to it.
+  const std::uint64_t before = std::uint64_t{folded_} + sender.Unsent();
   change(sender);
-  const std::uint64_t after = folded_ + sender.Unsent();
+  const std::uint64_t after = std::uint64_t{folded_} + sender.Unsent();
   if (phase_ == nullptr) {
     return;
   }
@@ -33,14 +35,14 @@ void ProductProgress::Update(std::uint32_t render_node, const Change& change) {
   }
 }
 
-void ProductProgress::Heard(std::uint32_t render_node, std::uint64_t finished) {
+void ProductProgress::Heard(std::uint32_t render_node, std::uint32_t finished) {
   Update(render_node, [finished](Sender& sender) {
     // Cumulative: an older heartbeat, overtaken, takes nothing back.
     sender.finished = std::max(sender.finished, finished);
   });
 }
 
-void ProductProgress::Folded(std::uint32_t render_node, std::uint64_t passes) {
+void ProductProgress::Folded(std::uint32_t render_node, std::uint32_t passes) {
   Update(render_node, [this, passes](Sender& sender) {
     sender.folded += passes;
     folded_ += passes;

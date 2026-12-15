@@ -80,7 +80,7 @@ namespace umbra::remote {
 class FeedBoard {
  public:
   // The feed of the `index`th product holds `held` passes.
-  void Set(std::size_t index, std::uint64_t held) UMBRA_EXCLUDES(mutex_);
+  void Set(std::size_t index, std::uint32_t held) UMBRA_EXCLUDES(mutex_);
 
   // Whether a feed other than the `index`th's holds passes.
   [[nodiscard]] bool HasPassesBesides(std::size_t index) const
@@ -89,7 +89,7 @@ class FeedBoard {
  private:
   mutable std::mutex mutex_;
   // The passes each feed holds, by index; 0 for a feed never set.
-  std::vector<std::uint64_t> held_ UMBRA_GUARDED_BY(mutex_);
+  std::vector<std::uint32_t> held_ UMBRA_GUARDED_BY(mutex_);
 };
 
 // The render node's side: the blocks the coordinator hands it for one render
@@ -144,7 +144,7 @@ class BlockFeed final : public device::PassFeed {
       UMBRA_EXCLUDES(mutex_);
 
   // The passes its devices have taken so far.
-  [[nodiscard]] std::uint64_t taken() const UMBRA_EXCLUDES(mutex_);
+  [[nodiscard]] std::uint32_t taken() const UMBRA_EXCLUDES(mutex_);
 
  private:
   // Whether the feed still hands out passes.
@@ -204,11 +204,11 @@ class BlockFeed final : public device::PassFeed {
   // The blocks it holds, the first one partly taken.
   std::deque<device::PassBatch> blocks_ UMBRA_GUARDED_BY(mutex_);
   // The passes of blocks_.
-  std::uint64_t held_ UMBRA_GUARDED_BY(mutex_) = 0;
+  std::uint32_t held_ UMBRA_GUARDED_BY(mutex_) = 0;
   // See State.
   State state_ UMBRA_GUARDED_BY(mutex_) = State::kOpen;
   // The passes handed to the devices.
-  std::uint64_t taken_ UMBRA_GUARDED_BY(mutex_) = 0;
+  std::uint32_t taken_ UMBRA_GUARDED_BY(mutex_) = 0;
 };
 
 }  // namespace umbra::remote

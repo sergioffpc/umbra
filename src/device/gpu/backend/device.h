@@ -95,7 +95,7 @@ class ModuleDevice {
   // product prepared, over the `rendered` passes it holds, and waits for
   // the launch.
   [[nodiscard]] backend::Result<void> RenderPasses(
-      const device::PassBatch& batch, std::uint64_t rendered);
+      const device::PassBatch& batch, std::uint32_t rendered);
 
   // Copies the film of the product prepared into `film`, in host memory,
   // and waits for the copy.

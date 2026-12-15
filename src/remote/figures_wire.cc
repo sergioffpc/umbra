@@ -8,7 +8,8 @@
 // A render node's figures go struct by struct, member by member, in the
 // order of include/umbra/remote/render_node_figures.h and of the frame
 // statistics' structs they hold: an optional is a byte, 1 when it holds a
-// value, then the value; a time is its seconds as a double.
+// value, then the value; a time is its seconds as a double; a count of
+// passes takes 64 bits.
 
 #include "figures_wire.h"
 
@@ -234,7 +235,7 @@ DeviceFigures GetDevice(WireReader& wire) {
   for (std::uint64_t product = 0; product < products && !wire.HasFailed();
        ++product) {
     DeviceProductFigures& rendered = device.products.emplace_back();
-    rendered.passes = wire.Get<std::uint64_t>();
+    rendered.passes = wire.GetPasses();
     rendered.time = GetTime(wire);
     rendered.waiting = GetTime(wire);
   }
@@ -259,7 +260,7 @@ void PutFigures(WireWriter& out, const RenderNodeFigures& figures) {
     PutCommit(out, device.commit);
     out.Put<std::uint64_t>(device.products.size());
     for (const DeviceProductFigures& product : device.products) {
-      out.Put(product.passes);
+      out.PutPasses(product.passes);
       PutTime(out, product.time);
       PutTime(out, product.waiting);
     }

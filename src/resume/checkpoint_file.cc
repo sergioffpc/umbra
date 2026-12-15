@@ -20,11 +20,11 @@
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "umbra/core/error.h"
@@ -100,8 +100,10 @@ std::string FilesText(const render::CheckpointFrame& frame) {
 
 // A count as an OpenEXR int, which holds every count a render reaches.
 std::int32_t IntOf(std::uint64_t count) {
-  return static_cast<std::int32_t>(
-      std::min<std::uint64_t>(count, std::numeric_limits<std::int32_t>::max()));
+  UMBRA_ASSERT(std::in_range<std::int32_t>(count),
+               "a film counts at most 2^24 samples per pixel, which no "
+               "product's passes exceed, and a frame has far fewer products");
+  return static_cast<std::int32_t>(count);
 }
 
 // The texts of a checkpoint's headers every part shares.

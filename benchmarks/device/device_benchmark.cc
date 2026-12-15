@@ -149,7 +149,7 @@ void BM_TakeFilms(benchmark::State& state) {
     state.ResumeTiming();
     const auto start = std::chrono::steady_clock::now();
     PassRanges ranges;
-    std::uint64_t merged =
+    std::uint32_t merged =
         TakeFilms(films, layout, into, with_ranges ? &ranges : nullptr);
     benchmark::DoNotOptimize(merged);
     benchmark::ClobberMemory();

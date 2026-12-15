@@ -482,7 +482,7 @@ Result<void> ModuleDevice::PrepareRender(const device::FrameParameters& frame) {
 }
 
 Result<void> ModuleDevice::RenderPasses(const device::PassBatch& batch,
-                                        std::uint64_t rendered) {
+                                        std::uint32_t rendered) {
   return MakeCurrent().and_then(
       [&] { return renderer_.RenderPasses(batch, rendered, stream_.get()); });
 }

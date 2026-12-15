@@ -59,7 +59,8 @@ namespace umbra::coordinator {
 // What the coordinator measured of one render node over one frame, from
 // its side of the connection.
 struct NodeMeasures {
-  // The passes folded from its films of the frame, and those films.
+  // The passes folded from its films of the frame, over every product, and
+  // those films.
   std::uint64_t passes = 0;
   std::uint64_t films = 0;
   // The bytes received from it over the frame, its films mostly, the
@@ -125,7 +126,7 @@ struct ProductReport {
   // The pixels of its data window, its samples per pixel, and the partial
   // films folded into its film.
   std::uint64_t pixels = 0;
-  std::uint64_t samples_per_pixel = 0;
+  std::uint32_t samples_per_pixel = 0;
   std::uint64_t films = 0;
   // Its denoise, when it has a denoised var, and its write.
   std::optional<render::DenoiseStatistics> denoise;

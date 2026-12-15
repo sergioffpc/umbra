@@ -102,7 +102,7 @@ void FoldFilm(std::span<float> into, std::span<const float> added,
   AddCounts(counts.held, counts.added, into.first(pixels));
 }
 
-std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
+std::uint32_t MergeFilm(const FilmView& film, std::uint32_t merged,
                         const FilmLayout& layout, const FilmBuffers& into) {
   const auto pixels = static_cast<std::size_t>(layout.pixels);
   if (film.passes == 0 || film.means.size() < pixels ||
@@ -132,12 +132,12 @@ std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
   return film.passes;
 }
 
-std::uint64_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
+std::uint32_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
                         const FilmBuffers& into,
                         PassRanges* UMBRA_NULLABLE ranges) {
-  std::uint64_t merged = 0;
+  std::uint32_t merged = 0;
   const auto merge = [&](const FilmView& view) {
-    const std::uint64_t taken = MergeFilm(view, merged, layout, into);
+    const std::uint32_t taken = MergeFilm(view, merged, layout, into);
     merged += taken;
     if (ranges != nullptr && taken > 0 && view.ranges != nullptr) {
       ranges->Add(*view.ranges);

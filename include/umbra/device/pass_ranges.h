@@ -59,7 +59,7 @@ class PassRanges {
     return ranges_;
   }
   // The passes it holds, the sum of its ranges' sizes.
-  [[nodiscard]] std::uint64_t passes() const { return passes_; }
+  [[nodiscard]] std::uint32_t passes() const { return passes_; }
 
   // Whether both hold the same passes.
   friend bool operator==(const PassRanges& left, const PassRanges& right);
@@ -68,7 +68,7 @@ class PassRanges {
   // See ranges().
   std::vector<PassBatch> ranges_;
   // See passes().
-  std::uint64_t passes_ = 0;
+  std::uint32_t passes_ = 0;
 };
 
 }  // namespace umbra::device

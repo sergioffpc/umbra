@@ -47,6 +47,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "umbra/core/safety.h"
@@ -84,6 +85,10 @@ class WireWriter {
     Put<std::uint64_t>(text.size());
     Copy(std::as_bytes(std::span(text)));
   }
+
+  // Writes `passes`, a count of passes of a product frame, in 64 bits, as
+  // GetPasses reads it.
+  void PutPasses(std::uint32_t passes) { Put<std::uint64_t>(passes); }
 
   // Writes `bytes` as they are, with no count, viewed in place when they
   // are many: the elements of an array whose count was written apart, or
@@ -197,6 +202,18 @@ class WireReader {
       return 0;
     }
     return count;
+  }
+
+  // The next count of passes of a product frame, as PutPasses wrote it in
+  // 64 bits; fails the reader when it is more than the 32 bits every pass
+  // number and count of umbra has (include/umbra/device/film_layout.h).
+  [[nodiscard]] std::uint32_t GetPasses() {
+    const auto passes = Get<std::uint64_t>();
+    if (!std::in_range<std::uint32_t>(passes)) {
+      Fail();
+      return 0;
+    }
+    return static_cast<std::uint32_t>(passes);
   }
 
   // Fails the reader, for a field whose value is no valid one.

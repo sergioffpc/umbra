@@ -34,7 +34,7 @@
 
 namespace umbra::remote {
 
-void FeedBoard::Set(std::size_t index, std::uint64_t held) {
+void FeedBoard::Set(std::size_t index, std::uint32_t held) {
   const std::scoped_lock lock(mutex_);
   if (held_.size() <= index) {
     held_.resize(index + 1, 0);
@@ -169,7 +169,7 @@ BlockFeed::Step BlockFeed::Next(std::uint32_t size) {
   return {.then = Then::kWait, .batch = {}};
 }
 
-std::uint64_t BlockFeed::taken() const {
+std::uint32_t BlockFeed::taken() const {
   const std::scoped_lock lock(mutex_);
   return taken_;
 }

@@ -49,7 +49,7 @@ using ::umbra::delegate::StageRender;
 // What one device did in a frame: its passes, its time rendering the
 // frame's one product, its waits within it, and its waits in all.
 struct Did {
-  std::uint64_t passes = 0;
+  std::uint32_t passes = 0;
   double seconds = 0.0;
   double waiting = 0.0;
 };

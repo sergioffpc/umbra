@@ -73,7 +73,7 @@ std::uint64_t MachineMemoryBytes() {
 // Adds the passes of `ranges`, a film folded whole, to `folded`, which
 // holds none of them.
 void AddFolded(const device::PassRanges& ranges, device::PassRanges& folded) {
-  const std::uint64_t before = folded.passes();
+  const std::uint32_t before = folded.passes();
   folded.Add(ranges);
   UMBRA_ASSERT(folded.passes() == before + ranges.passes(),
                "Begin refused a film holding a pass folded already, and "
@@ -194,7 +194,8 @@ std::expected<void, Error> FilmFold::Begin(std::uint32_t sender,
   }
   device::PassRanges all = folded_;
   all.Add(ranges);
-  if (all.passes() != folded_.passes() + ranges.passes()) {
+  // Subtracted, as the sum of two pass counts may not fit one.
+  if (all.passes() - folded_.passes() != ranges.passes()) {
     return std::unexpected(
         Refused(std::format("a film from render node {} of passes folded "
                             "already",

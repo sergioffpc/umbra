@@ -168,7 +168,7 @@ TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
       ReadHeartbeat(Next(*pair.coordinator, MessageKind::kHeartbeat));
   ASSERT_TRUE(beat.has_value()) << beat.error().message();
   EXPECT_EQ(beat->frame, 3U);
-  EXPECT_EQ(beat->finished, (std::vector<std::uint64_t>{12, 0, 5}));
+  EXPECT_EQ(beat->finished, (std::vector<std::uint32_t>{12, 0, 5}));
 }
 
 TEST(ProtocolTest, ALeaveCarriesItsReasonAndTheError) {

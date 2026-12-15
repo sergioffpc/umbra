@@ -50,7 +50,7 @@ namespace umbra::remote {
 // One device's render of one product frame.
 struct DeviceProductFigures {
   // The passes it rendered of it.
-  std::uint64_t passes = 0;
+  std::uint32_t passes = 0;
   // Its time rendering it, from its first batch taken to its film handed
   // over, its waits for passes included.
   render::PhaseTime time{};

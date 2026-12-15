@@ -38,7 +38,7 @@ constexpr std::uint64_t kKiB = 1024;
 // in 30 s, with the figures it sent: a healthy machine, its sync taking
 // `sync`.
 RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
-                       std::uint32_t devices, std::uint64_t passes,
+                       std::uint32_t devices, std::uint32_t passes,
                        PhaseTime sync) {
   RenderNodeFrame node;
   node.number = number;
@@ -78,7 +78,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
 
 // A frame of one product of `samples` samples per pixel, rendered in 30 s
 // by `nodes`, on a healthy coordinator.
-FrameReport ReportOf(std::uint64_t samples,
+FrameReport ReportOf(std::uint32_t samples,
                      std::vector<RenderNodeFrame> nodes) {
   FrameReport report;
   report.frame = 0;
