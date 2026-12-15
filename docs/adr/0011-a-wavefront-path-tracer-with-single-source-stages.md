@@ -5,6 +5,12 @@ tracer is unidirectional, building its paths from the camera with next
 event estimation and MIS at each vertex, and its densities are typed by
 their measure.
 
+Revised by docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md:
+the math of a path is written once for both kinds of device, and its
+control flow once for each. A GPU runs the stages over queues of a fixed
+capacity; a CPU renders tiles, each thread running the stages over a buffer
+of paths of its own.
+
 umbra's path tracer, the integrator, is a wavefront path tracer: its work is
 split into wavefront stages joined by path queues. Each stage is written once in
 C++ that clang compiles for the CPU devices and nvcc for the GPU devices.

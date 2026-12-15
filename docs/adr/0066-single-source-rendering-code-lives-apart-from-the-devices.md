@@ -1,5 +1,10 @@
 # Single-source rendering code lives apart from the devices
 
+Revised by docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md:
+the rendering modules hold the math of a path, and each backend holds, with
+the trace of its rays, how its paths are laid out, queued and scheduled; the
+path queues find their home there, not in a rendering module.
+
 `device` held two kinds of code. One is what every device runs on: the
 render data and change sets the delegate hands it, the `Device` interface,
 the pass counter, the film's layout and its hand-off to the host. The

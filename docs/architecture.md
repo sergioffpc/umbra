@@ -133,7 +133,8 @@ own, and other operating systems or GPU vendors.
 | The hot path never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)) | Allocation happens at the commit; render functions are `[[clang::nonblocking]]`, checked by clang and by RealtimeSanitizer. |
 | A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames one after another ([0036](adr/0036-frames-render-one-after-another.md)) | Devices of any speed share the work of a product without a scheduler, and a display shows the whole image as its samples accumulate. |
 | Films count samples per pixel, and each var folds by its kind ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)) | Every film, partial film and checkpoint starts with a count plane, each pixel's samples, the weight of every fold and merge of it; each var of `render`'s layout says whether it folds as running means or as ranked entries, and every fold dispatches on it; a partial film's chunks end on a pixel, so that no fold splits a pixel's floats. |
-| The path tracer is a wavefront of single-source stages ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | Decided and not built: the integrator is a placeholder. Its stages, joined by path queues in each device's memory, are written once for clang and nvcc; only intersection (Embree, OptiX) and OSL shading differ per backend. |
+| The path tracer is a wavefront of single-source stages ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | Decided and not built: the integrator is a placeholder. Its stages are joined by path queues in each device's memory, and what each computes for a path is written once for clang and nvcc; only intersection (Embree, OptiX) and OSL shading differ per backend. |
+| CPU and GPU devices run their own execution strategy, and share the math ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | Decided and not built: a GPU device runs a wavefront over queues of a fixed capacity, a CPU device one per thread over a tile that stays in its caches; a batch lasts about 100 ms on either, and a GPU that fails as it renders sits the run out. |
 | Densities are typed by their measure ([0068](adr/0068-densities-are-typed-by-their-measure.md)) | Decided and not built: the path tracer is unidirectional, and its densities, per unit solid angle, area or wavelength, carry their measure and space in `sampling`'s types, so that MIS compares only densities of one measure, and a delta is no density. |
 | Quantities carry their unit ([0069](adr/0069-quantities-carry-their-unit.md)) | A value with a unit or an identity is a type (`core::Quantity`, `Index`, `Count`, `Fraction`, an `enum class` identity), written with its unit by its `std::formatter`; raw numbers stand only as locals, at a dependency's or a format's boundary, or where they have no dimension. The modules use it for angles and lengths: render data and the devices hold `Radians` and `Meters`, the delegate converts the degrees and the stage's units as it reads them, a ray's `t` is a `math::RayParameter`, and the bridges of Embree and OptiX take and return typed values. The other quantities are raw until each module is migrated, and the clang-query rules `umbra-unit-*` warn of them. |
 | Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
@@ -388,6 +389,13 @@ GPU device builds OptiX GAS and IAS, and renders a batch of passes per
 launch over the whole data window. Both run the same
 single-source code for camera rays, the pixel filter, the sampler and the
 film, compiled by clang for the CPU and by nvcc for the GPU.
+
+That the two walk the pixels alike is the placeholder's. It is decided and
+not built that each kind of device runs the path tracer its own way
+([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)):
+a CPU device cuts a batch's data window into tiles of 16×16 pixels, each
+rendered by one thread through a wavefront over a buffer that stays in its
+L2; a GPU device runs one wavefront over queues of about a million paths.
 
 ### Level 2: a coordinator and its render nodes
 
@@ -1112,6 +1120,11 @@ each pixel's count of them; the merge into a partial film, and the
 coordinator's fold of the partial films, weigh each pixel by its counts,
 which makes the mean of every sample of it.
 
+A batch has a fixed number of passes today, one for each kind of device
+(`kPassesPerBatch`, `kPassesPerLaunch`). It is decided and not built that it
+lasts about 100 ms instead, its passes following the time the device
+measures per pass ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
+
 The products of a frame overlap on the devices:
 
 ```text
@@ -1136,7 +1149,10 @@ product's render phase starts on the first device that reaches it, and its
 line shows once the products before it are finished, so one line is drawn at
 a time; its time runs from that start to the last device's return. A device
 that fails halts the frame: every product's counter stops, and no device
-starts a product it has not started; the error names the device.
+starts a product it has not started; the error names the device. It is
+decided and not built that a GPU that fails sits out the rest of the run
+instead, its lost passes going back to the coordinator
+([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
 
 Frames do not overlap on the devices
 ([0036](adr/0036-frames-render-one-after-another.md)):
@@ -1618,7 +1634,9 @@ asked for. Within a batch of sample passes, the render of a row of pixels,
 from its first pixel to its last, is declared `[[clang::nonblocking]]`
 (`src/device/cpu/render.cc`), with every function it calls; the hand-out of
 a batch's rows to a device's threads is the scheduler's work, outside the
-hot path. clang rejects a call to anything not declared so, and the `rtsan`
+hot path, as the hand-out of its tiles will be
+([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
+clang rejects a call to anything not declared so, and the `rtsan`
 preset fails if one allocates, locks or blocks at run time
 ([0003](adr/0003-no-allocations-on-the-hot-path.md)). A bridge redeclares
 nonblocking the library functions the hot path calls.
@@ -1740,9 +1758,12 @@ the same image. It lives in modules of its own, `sampling`, `camera`,
 `film`, `light`, `material` and `integrator`, between `device` and the
 devices' backends; each backend supplies only the trace of a ray
 ([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)). The path tracer will be written so too, as
-wavefront stages joined by path queues, with intersection and OSL shading
-the only stages each backend implements apart
-([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)).
+wavefront stages joined by path queues
+([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)):
+what a stage computes for one path is single-source, but for intersection
+and OSL shading, and how the paths are laid out, queued and scheduled is
+each backend's own code
+([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
 
 ### Determinism
 
@@ -1783,6 +1804,9 @@ its node, and OpenImageIO and Open Image Denoise run on oneTBB too
 on oneTBB, and the sync of a subdivision mesh refines its faces in parallel
 within it. On a render node, every device commits and renders from a host
 thread of its own, which lives for the whole render (`frames` runs them);
+it is decided and not built that a GPU's sleeps while a batch runs, rather
+than spin on a core the CPU device could use
+([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md));
 the render node reads its connection on the thread that serves the run,
 syncs and commits each frame from a second (`frame`), sends its partial
 films from a third (`films`), posts its heartbeats from a fourth
