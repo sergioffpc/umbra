@@ -365,10 +365,10 @@ struct Buffers {
 };
 
 // Renders the scene committed to `device` into new buffers, with the
-// device alone taking every pass, at 4 samples per pixel over a shutter
-// from −0.25 to 0.25, and its film merged into the buffers as the render
-// pass merges it.
-Buffers Render(device::Device& device) {
+// device alone taking every pass, as the frame `number` of a run, at 4
+// samples per pixel over a shutter from −0.25 to 0.25, and its film merged into
+// the buffers as the render pass merges it.
+Buffers Render(device::Device& device, std::uint32_t number = 0) {
   Buffers buffers;
   const std::array vars = {
       device::FilmVar{
@@ -393,6 +393,7 @@ Buffers Render(device::Device& device) {
       },
   };
   const device::FrameParameters frame{
+      .number = number,
       .shutter = {.open = -0.25, .close = 0.25},
       .camera = device::CameraId{0},
       .image =
@@ -476,7 +477,8 @@ TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
 
 // Through a thin lens, by a moving camera, the GPU's depth and colors match
 // the CPU's within kAgreement: both devices cast the same camera rays, from
-// the same points of the lens at the same times.
+// the same points of the lens at the same times, at the first frame of a run
+// and at a later one, whose rays are others.
 TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();
@@ -493,13 +495,21 @@ TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
   ASSERT_TRUE(cpu_committed.has_value()) << cpu_committed.error().message();
   const auto gpu_committed = gpu->Commit(changes);
   ASSERT_TRUE(gpu_committed.has_value()) << gpu_committed.error().message();
-  const Buffers expected = Render(cpu);
-  const Buffers actual = Render(*gpu);
   using integrator::testing::FilmsAgree;
-  EXPECT_TRUE(FilmsAgree(expected.depth, actual.depth, 1, kAgreement));
-  EXPECT_TRUE(FilmsAgree(expected.color, actual.color, 3, kAgreement));
-  // Not an empty image: the depth varies over it, as the scene does.
-  EXPECT_NE(std::ranges::min(expected.depth), std::ranges::max(expected.depth));
+  std::vector<std::vector<float>> depths;
+  for (const std::uint32_t number : {0U, 5U}) {
+    const Buffers expected = Render(cpu, number);
+    const Buffers actual = Render(*gpu, number);
+    EXPECT_TRUE(FilmsAgree(expected.depth, actual.depth, 1, kAgreement))
+        << "frame " << number;
+    EXPECT_TRUE(FilmsAgree(expected.color, actual.color, 3, kAgreement))
+        << "frame " << number;
+    // Not an empty image: the depth varies over it, as the scene does.
+    EXPECT_NE(std::ranges::min(expected.depth),
+              std::ranges::max(expected.depth));
+    depths.push_back(actual.depth);
+  }
+  EXPECT_FALSE(FilmsAgree(depths.front(), depths.back(), 1, kAgreement));
 }
 
 }  // namespace

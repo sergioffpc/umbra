@@ -109,7 +109,7 @@ code and the GitHub issues:
 | Feature | What it does | Manuka | RenderMan | Arnold | umbra |
 |---|---|---|---|---|---|
 | Low-discrepancy samplers | Places samples on well-stratified sequences, which converge faster than independent random samples. | — | [✓][rm-rixrng] | [✓][a-whatsnew] (dithered progressive samples, 7.3) | DONE (OpenQMC `PmjBnSampler`, #100) |
-| Sampling pattern locked across frames | Seeds the sampler by pixel and pass, not by frame, so noise does not crawl like film grain. | — | — | [✓][a-adv] (Lock Sampling Pattern) | DONE ([architecture *Determinism*][arch-det]) |
+| Sampling pattern locked across frames | Seeds the sampler by pixel and pass, not by frame, so noise does not crawl like film grain. | — | — | [✓][a-adv] (Lock Sampling Pattern) | MISSING (the frame's number in the run seeds the sampler too, [architecture *Determinism*][arch-det]) |
 | Adaptive sampling | Stops sampling a pixel once its estimated error is below a target. | [✓][M] §3.4 (image space sampling) | [✓][rm-sampling] | [✓][a-adaptive] | ISSUE #233 |
 | Per-object sampling weight | Scales the adaptive threshold for one object. | — | [✓][rm-27] (relative pixel variance) | — | MISSING (an extension of #233) |
 | Progressive rendering | Renders every pixel a sample at a time, so a noisy whole image appears first and refines. | [✓][M] §5 ("progressions") | [✓][rm-sampling] (incremental) | [✓][a-adaptive] | DONE (sample passes, [ADR 0021][adr21]) |

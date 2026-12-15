@@ -47,6 +47,9 @@ struct CommitInputs {
   // The frame's time code, or none for the default time; it fills the frame
   // number in the products' file names.
   std::optional<double> time_code;
+  // The frame's number in the run, which the devices draw its samples by
+  // (device::FrameParameters).
+  std::uint32_t number = 0;
 };
 
 // Builds the change set of what changed in the synced prims since the

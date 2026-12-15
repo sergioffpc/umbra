@@ -78,7 +78,7 @@ class TakingStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::optional<double> /*time_code*/) override {
+      std::uint32_t /*number*/, std::optional<double> /*time_code*/) override {
     feed_ = passes_->FeedOf(0);
     return std::vector<std::string>{"/beauty"};
   }

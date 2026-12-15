@@ -71,17 +71,17 @@ comparing the host copies with the ledger, and updates the ledger to match
 
 **Frame parameters**:
 What a device receives for each render product of a frame besides render
-data: the shutter, the active camera, the image (its resolution, data
-window, pixel aspect ratio and how the aperture conforms to it), whether it
-renders motion blur and depth of field, the samples per pixel and the render
-buffers to fill
+data: the frame's number in the run, the shutter, the active camera, the
+image (its resolution, data window, pixel aspect ratio and how the aperture
+conforms to it), whether it renders motion blur and depth of field, the
+samples per pixel and the render buffers to fill
 (docs/adr/0013-devices-render-from-their-own-memory.md).
 
 **Sample pass**:
 One sample of every pixel of a render product's data window; pass s draws
-sample s of each pixel's sequence. The unit of work devices take, in
-batches, from the counter they share while the product renders, until the
-product's samples per pixel are taken
+sample s of each pixel's sequence at the frame. The unit of work devices
+take, in batches, from the counter they share while the product renders,
+until the product's samples per pixel are taken
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 
 **Batch**:

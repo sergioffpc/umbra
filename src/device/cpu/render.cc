@@ -12,8 +12,8 @@
 // 2. StartProduct, on the arena, initializes the sampler's cache at the
 //    first render and grows the film when the product needs more floats,
 //    each first touched, so placed, on the node, logs where it lies, and
-//    copies the product's camera model, film layout and data window into
-//    the batch's inputs.
+//    copies the product's camera model, film layout, data window and
+//    frame number into the batch's inputs.
 // 3. RenderBatches takes batches of kPassesPerBatch passes from the
 //    counter and writes each batch's passes and counts into the inputs;
 //    within a batch, oneTBB renders the data window's rows in parallel on
@@ -94,6 +94,7 @@ void RenderRow(const RenderState& state, std::span<float> film,
   const integrator::PixelSampling sampling{
       .camera = &inputs.camera,
       .sampler_cache = state.film.sampler_cache.data(),
+      .frame = inputs.frame,
       .passes = inputs.passes,
   };
   const auto trace =
@@ -160,11 +161,12 @@ std::unique_ptr<RenderState> MakeRenderState(std::string_view name) {
 
 void StartProduct(RenderState& state, const camera::CameraModel& camera,
                   const device::FilmLayout& layout,
-                  const device::PixelWindow& window, std::string_view name) {
+                  const device::FrameParameters& frame, std::string_view name) {
   PrepareFilm(state.film, layout, name);
   state.inputs.camera = camera;
   state.inputs.layout = layout;
-  state.inputs.window = window;
+  state.inputs.window = frame.image.window;
+  state.inputs.frame = frame.number;
 }
 
 std::expected<void, core::Error> RenderBatches(

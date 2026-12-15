@@ -175,10 +175,10 @@ std::expected<void, Error> CpuDevice::Render(
   Status status;
   // On the arena: the film and the sampler's cache are first touched, so
   // allocated, on the node, and the passes render on its threads, from the
-  // device's own copy of the product's camera model, layout and window.
+  // device's own copy of the product's camera model, layout, window and frame
+  // number.
   state.arena.Execute([&] {
-    internal::StartProduct(render, *camera, *layout, frame.image.window,
-                           state.name);
+    internal::StartProduct(render, *camera, *layout, frame, state.name);
     status = internal::RenderBatches(
         render, frame, {.counter = &passes, .log = &batches}, film);
   });

@@ -13,8 +13,9 @@ for is its caller's (`docs/adr/0066-single-source-rendering-code-lives-apart-fro
 
 Public headers (`include/umbra/sampling/`):
 
-- `sampler.h`: `Sampler`, the sampler of one sample of one pixel;
-  `kSamplerCacheSize` and `InitializeSamplerCache`, the tables each
-  device initializes once, in its own memory; and `SampleDomain`, the
-  domains a camera ray's samples are drawn in, each a pattern independent
-  of the others'.
+- `sampler.h`: `Sampler`, the sampler of one sample of one pixel at one
+  frame; `SamplerNumber`, the checked conversion of a frame's or a pass's
+  number into the one it takes; `kSamplerCacheSize` and
+  `InitializeSamplerCache`, the tables each device initializes once, in its
+  own memory; and `SampleDomain`, the domains a camera ray's samples are
+  drawn in, each a pattern independent of the others'.

@@ -132,7 +132,7 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
       state.SkipWithError(std::string(session.error().message()));
       return;
     }
-    if (auto started = (*session)->StartFrame(1.0); !started.has_value()) {
+    if (auto started = (*session)->StartFrame(0, 1.0); !started.has_value()) {
       state.SkipWithError(std::string(started.error().message()));
       return;
     }

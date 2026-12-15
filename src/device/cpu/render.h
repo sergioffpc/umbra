@@ -76,6 +76,9 @@ struct BatchInputs {
   device::FilmLayout layout;
   // The product's data window, which the film covers.
   device::PixelWindow window;
+  // The frame's number in the run, which its samples are drawn by; fixed
+  // while the product renders.
+  std::uint32_t frame = 0;
   // The batch's passes: each pixel draws one sample per pass.
   device::PassBatch passes{.first = 0, .end = 0};
   // The passes the film holds before the batch, and the batch's.
@@ -101,14 +104,15 @@ struct RenderState {
 [[nodiscard]] std::unique_ptr<RenderState> MakeRenderState(
     std::string_view name);
 
-// Readies `state`, on the device's arena, to render a product of `camera`,
-// with a film of `layout` over the data window `window`: initializes the
-// sampler's cache the first time, grows the film when it is too small, and
-// copies the three into its inputs. Logs, as the device `name` at debug
-// level, the NUMA node of what it allocates.
+// Readies `state`, on the device's arena, to render the product `frame`
+// describes, of `camera`, with a film of `layout` over its data window:
+// initializes the sampler's cache the first time, grows the film when it is
+// too small, and copies the camera, the layout, the window and the frame's
+// number into its inputs. Logs, as the device `name` at debug level, the
+// NUMA node of what it allocates.
 void StartProduct(RenderState& state, const camera::CameraModel& camera,
                   const device::FilmLayout& layout,
-                  const device::PixelWindow& window, std::string_view name);
+                  const device::FrameParameters& frame, std::string_view name);
 
 // Where a device takes its batches of passes from, and records them.
 struct BatchSource {

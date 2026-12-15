@@ -1102,15 +1102,15 @@ go to the debug log, one line per device.
 ```
 
 A sample pass is one sample of every pixel; pass s draws sample s of each
-pixel's sequence, so a pass computes the same on any device and on any
-render node
+pixel's sequence at the frame, so a pass computes the same on any device
+and on any render node
 ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)). Each
-device takes batches of passes from its product's counter, fed by the blocks
-the coordinator hands its render node, so a faster device simply takes more.
-Each film holds the running mean of its device's samples and each pixel's
-count of them; the merge into a partial film, and the coordinator's fold of
-the partial films, weigh each pixel by its counts, which makes the mean of
-every sample of it.
+device takes batches of passes from its product's counter, fed by the
+blocks the coordinator hands its render node, so a faster device simply
+takes more. Each film holds the running mean of its device's samples and
+each pixel's count of them; the merge into a partial film, and the
+coordinator's fold of the partial films, weigh each pixel by its counts,
+which makes the mean of every sample of it.
 
 The products of a frame overlap on the devices:
 
@@ -1746,14 +1746,21 @@ the only stages each backend implements apart
 
 ### Determinism
 
-A frame's image depends on the stage and the frame alone, not on the
-history of the session that renders it: a frame synced after the frames
-before it, in order, and one jumped straight to give the same image on one
-CPU device, up to the order of the running means
-(`tests/delegate/session_test.cc`). The sampler is seeded by the pixel and
-the pass alone, and dicing is a function of the frame's view. An id means
-something only inside the process that gave it, and nothing a pass computes
-depends on its value or its order.
+A frame's image depends on the stage, the frame and the frame's number in
+the run alone, not on the history of the session that renders it: a frame
+synced after the frames before it, in order, and one jumped straight to
+give the same image on one CPU device, up to the order of the running means
+(`tests/delegate/session_test.cc`). The sampler is seeded by the pixel, the
+pass and the frame's number alone: the coordinator numbers the run's frames
+from 0, in the order of their time codes, and announces each by its number,
+so every render node and a resumed run draw the same samples of a frame,
+and two frames of a run draw different ones. The number is the run's own:
+the first frame of every run is number 0, so the first frames of two runs,
+such as two tasks of a penumbra job, of one frame each by default, draw the
+same samples, and a frame rendered by a run over other frames may draw
+others. Dicing is a function of the frame's view. An id means something
+only inside the process that gave it, and nothing a pass computes depends
+on its value or its order.
 
 OpenUSD names a stage's native instance prototypes (`/__Prototype_1`, ...)
 in the order composition registers them, which varies from process to

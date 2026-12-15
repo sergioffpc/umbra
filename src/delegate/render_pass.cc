@@ -83,15 +83,16 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The frame parameters of `product`, with the shutter of `frame`, rendering
-// `vars` and asked to hand their films over through `copies`: the frame's
-// are per settings, and the product's own camera, image, motion blur, depth
-// of field and samples replace them.
+// The frame parameters of `product`, with the number and the shutter of
+// `frame`, rendering `vars` and asked to hand their films over through
+// `copies`: the frame's are per settings, and the product's own camera, image,
+// motion blur, depth of field and samples replace them.
 device::FrameParameters FrameOf(const RenderProduct& product,
                                 const device::FrameParameters& frame,
                                 std::span<const device::FilmVar> vars,
                                 const device::CopyRequest& copies) {
   return {
+      .number = frame.number,
       .shutter = frame.shutter,
       .camera = product.camera,
       .image = render::ImageOf(product),

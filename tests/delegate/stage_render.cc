@@ -289,9 +289,10 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
 }
 
 std::expected<void, Error> StageRender::RenderFrame(
-    std::optional<double> time_code) {
+    std::optional<double> time_code, std::uint32_t number) {
   passes_->End();
-  if (auto started = session().StartFrame(time_code); !started.has_value()) {
+  if (auto started = session().StartFrame(number, time_code);
+      !started.has_value()) {
     return std::unexpected(started.error());
   }
   settings_ = session().synced();

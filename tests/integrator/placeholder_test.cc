@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 #include "umbra/camera/camera_rays.h"
@@ -70,6 +71,7 @@ TEST(PlaceholderPixelTest, HasNoNormalWhereEveryRayMeetsNothing) {
   const PixelSampling sampling{
       .camera = &camera,
       .sampler_cache = cache.data(),
+      .frame = 0,
       .passes = {.first = 0, .end = 4},
   };
   const auto trace = [](const camera::CameraRay&) { return FirstHit{}; };
@@ -86,6 +88,7 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   const PixelSampling sampling{
       .camera = &camera,
       .sampler_cache = cache.data(),
+      .frame = 0,
       .passes = {.first = 0, .end = 4},
   };
   int traced = 0;
@@ -123,6 +126,7 @@ TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
   const PixelSampling sampling{
       .camera = &camera,
       .sampler_cache = cache.data(),
+      .frame = 0,
       .passes = {.first = 0, .end = 4},
   };
   int traced = 0;
@@ -146,6 +150,7 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
   const PixelSampling sampling{
       .camera = &camera,
       .sampler_cache = cache.data(),
+      .frame = 0,
       .passes = {.first = 0, .end = 3},
   };
   int traced = 0;
@@ -161,15 +166,17 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
   EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).depth, light::kNoHit);
 }
 
-// The RGB color of the pixel's samples over `passes`, with every ray
-// hitting a surface whose base color is 0.5·ω + 0.5 of the ray's direction
-// ω, so that each sample's color tells which ray it traced.
-std::array<float, 3> ColorOver(const device::PassBatch& passes) {
+// The RGB color of the pixel's samples over `passes` of the run's frame
+// `frame`, with every ray hitting a surface whose base color is 0.5·ω + 0.5 of
+// the ray's direction ω, so that each sample's color tells which ray it traced.
+std::array<float, 3> ColorOver(const device::PassBatch& passes,
+                               std::uint32_t frame = 0) {
   const camera::CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
   const PixelSampling sampling{
       .camera = &camera,
       .sampler_cache = cache.data(),
+      .frame = frame,
       .passes = passes,
   };
   const auto trace = [](const camera::CameraRay& ray) {
@@ -202,6 +209,16 @@ TEST(PlaceholderPixelTest, DrawsTheSamplesOfItsPasses) {
             ColorOver({.first = 1, .end = 2}));
 }
 
+// Consecutive frames of a run draw other samples for the same pixel and the
+// same pass.
+TEST(PlaceholderPixelTest, DrawsOtherSamplesAtAnotherFrame) {
+  for (const std::uint32_t pass : {0U, 1U, 7U}) {
+    const device::PassBatch passes{.first = pass, .end = pass + 1};
+    EXPECT_NE(ColorOver(passes, 0), ColorOver(passes, 1)) << "pass " << pass;
+    EXPECT_NE(ColorOver(passes, 1), ColorOver(passes, 2)) << "pass " << pass;
+  }
+}
+
 // An empty batch traces nothing and gives zeros, which device::UpdateMean
 // ignores.
 TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
@@ -210,6 +227,7 @@ TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
   const PixelSampling sampling{
       .camera = &camera,
       .sampler_cache = cache.data(),
+      .frame = 0,
       .passes = {.first = 4, .end = 4},
   };
   int traced = 0;

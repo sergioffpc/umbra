@@ -8,10 +8,10 @@
 // Why it holds. The rendering code is single-source
 // (docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md):
 // clang compiles it into the CPU devices and nvcc into the GPU's kernels,
-// and both draw each sample from the same sampler, seeded by the pixel and
-// the pass (include/umbra/sampling/sampler.h), so each sample's camera ray,
-// and each path, is the same on both. What differs is each device's own
-// part, its trace of a ray (Embree on a CPU, OptiX on a GPU), its compilers
+// and both draw each sample from the same sampler, seeded by the pixel,
+// the pass and the frame (include/umbra/sampling/sampler.h), so each sample's
+// camera ray, and each path, is the same on both. What differs is each device's
+// own part, its trace of a ray (Embree on a CPU, OptiX on a GPU), its compilers
 // and their float arithmetic. So the films agree, but for the rounding of
 // float32 in two implementations, and for the pixels some of whose samples
 // graze an edge, which the two ray tracers may split between two triangles,

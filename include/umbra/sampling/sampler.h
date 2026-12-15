@@ -87,6 +87,16 @@
 // any pixel's error, but it looks finer, and a spatial filter such as the
 // denoiser (see include/umbra/render/denoiser.h) removes more of it.
 //
+// Frames. A sequence of frames whose pixels all drew the same points would
+// repeat one error in every frame: noise that stands still on the screen
+// while the scene moves under it, and that averaging frames does not lower.
+// So a frame's number seeds its points too: OpenQMC hashes it into the
+// randomization every domain starts from, which makes the errors of two
+// frames independent. It hashes the sum of the frame and the number of the
+// block of 2¹⁶ samples an index lies in, so block b of frame f draws the
+// points of block 0 of frame f + b: beyond 2¹⁶ samples per pixel, and only
+// there, consecutive frames have whole blocks of points in common.
+//
 // Sources:
 // - Per Christensen, Andrew Kensler and Charlie Kilpatrick, "Progressive
 //   Multi-Jittered Sample Sequences", Computer Graphics Forum 37(4)
@@ -109,19 +119,35 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 #include "umbra/core/safety.h"
+#include "umbra/core/single_source.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::sampling {
 
 // The sampler of one sample of one pixel, made from the pixel's column and
-// row, a frame index and the sample's index within the pixel, from 0 up,
-// and the device's cache. It is a few words of state, cheap to make and to
-// copy; the sample draws each of its quantities in a domain of its own.
+// row, the frame's number and the sample's index within the pixel, from 0 up,
+// each as SamplerNumber gives it, and the device's cache. It is a few words of
+// state, cheap to make and to copy; the sample draws each of its quantities in
+// a domain of its own.
 using Sampler = oqmc::PmjBnSampler;
+
+// `number`, a frame's or a pass's, as the int a Sampler takes for its frame
+// and for its index, which must not be negative. Wide enough for a number of
+// any unsigned type, so that none narrows before the check.
+UMBRA_HOST_DEVICE [[nodiscard]] inline int SamplerNumber(std::uint64_t number)
+    UMBRA_NONBLOCKING {
+  constexpr auto kMost =
+      static_cast<std::uint64_t>(std::numeric_limits<int>::max());
+  UMBRA_DEBUG_ASSERT(number <= kMost,
+                     "a film counts at most 2^24 passes, and the time codes "
+                     "of a run's frames fit one message of 1 MiB");
+  return static_cast<int>(number);
+}
 
 // The size, in bytes, of a sampler's cache: the PMJ02 pattern, 2¹⁶ indices
 // of 4 dimensions of 32 bits, and the two blue-noise tables of 256 × 256
