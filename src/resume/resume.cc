@@ -152,6 +152,9 @@ std::optional<std::vector<render::FileStamp>> FilesOf(std::string_view text) {
   std::vector<render::FileStamp> files;
   for (const std::string_view line : LinesOf(text)) {
     const std::size_t first = line.find(' ');
+    if (first == std::string_view::npos) {
+      return std::nullopt;
+    }
     const std::size_t second = line.find(' ', first + 1);
     if (second == std::string_view::npos) {
       return std::nullopt;
@@ -203,10 +206,35 @@ render::CheckpointProduct& ProductAt(render::CheckpointFrame& frame,
   return frame.products.at(index);
 }
 
-// Adds `part`, one var of one product or its counts, to `frame`, the
-// product's figures with it. Gives why it cannot, when the part lacks one
-// of them.
+// Adds the values of `part`, the counts of `product` when `var` is
+// kSamplesVar, or else its var of that name, to `product`. Gives why it
+// cannot, when the part's channels are not those of counts.
+std::expected<void, std::string> AddValues(std::string var,
+                                           ext::oiio::ExrReadPart part,
+                                           render::CheckpointProduct& product) {
+  if (var == kSamplesVar) {
+    if (part.channels.size() != 1) {
+      return std::unexpected(std::format(
+          "its part '{}' holds counts of more than one channel", part.name));
+    }
+    product.samples = std::move(part.pixels);
+    return {};
+  }
+  product.vars.push_back({
+      .name = std::move(var),
+      .channels = static_cast<std::uint32_t>(part.channels.size()),
+      .means = std::move(part.pixels),
+  });
+  return {};
+}
+
+// Adds `part`, one var of one product or its counts, of a file of `parts`
+// parts, to `frame`, the product's figures with it. Gives why it cannot,
+// when the part lacks one of them, or is of a product the file cannot hold:
+// each product has a part of its own at least, so its index is below
+// `parts`, and an index beyond must not make room for billions of products.
 std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
+                                         std::size_t parts,
                                          render::CheckpointFrame& frame) {
   const auto index = AttributeOf<std::int32_t>(part, "umbra:product");
   const auto samples = AttributeOf<std::int32_t>(part, "umbra:samplesPerPixel");
@@ -222,6 +250,12 @@ std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
                     "passes or var",
                     part.name));
   }
+  if (std::cmp_greater_equal(*index, parts)) {
+    return std::unexpected(
+        std::format("its part '{}' is of product {}, which a file of {} parts "
+                    "cannot hold",
+                    part.name, *index, parts));
+  }
   render::CheckpointProduct& product =
       ProductAt(frame, static_cast<std::size_t>(*index));
   product.file = AttributeOf<std::string>(part, "umbra:file").value_or("");
@@ -230,20 +264,7 @@ std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
   product.data_size = part.data_size;
   product.samples_per_pixel = static_cast<std::uint32_t>(*samples);
   product.ranges = *ranges;
-  if (*var == kSamplesVar) {
-    if (part.channels.size() != 1) {
-      return std::unexpected(std::format(
-          "its part '{}' holds counts of more than one channel", part.name));
-    }
-    product.samples = std::move(part.pixels);
-    return {};
-  }
-  product.vars.push_back({
-      .name = *std::move(var),
-      .channels = static_cast<std::uint32_t>(part.channels.size()),
-      .means = std::move(part.pixels),
-  });
-  return {};
+  return AddValues(*std::move(var), std::move(part), product);
 }
 
 // The identity of the run, and the frame's time code and textures, from
@@ -370,7 +391,7 @@ std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
           path, std::format("its part '{}' is of another frame than its first",
                             part.name)));
     }
-    if (auto added = AddPart(std::move(part), stored->frame);
+    if (auto added = AddPart(std::move(part), parts->size(), stored->frame);
         !added.has_value()) {
       return std::unexpected(NotACheckpoint(path, added.error()));
     }
