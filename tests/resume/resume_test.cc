@@ -71,14 +71,14 @@ render::FileStamp StampOf(const std::filesystem::path& path) {
   };
 }
 
-// A checkpoint of the run `identity`, whose frame in progress is `frame`,
-// the devices holding `files`.
+// A checkpoint of the run `identity`, whose frame in progress is at
+// `time_code`, the devices holding `files`.
 StoredCheckpoint CheckpointOf(const CheckpointIdentity& identity,
-                              std::optional<double> frame,
+                              std::optional<double> time_code,
                               const std::vector<render::FileStamp>& files) {
   return {
       .identity = identity,
-      .frame = {.frame = frame, .products = {}, .files = files},
+      .frame = {.time_code = time_code, .products = {}, .files = files},
   };
 }
 
@@ -203,7 +203,8 @@ TEST(CheckSameRunTest, RefusesATextureGoneSince) {
                 std::format("the texture {} changed", texture.string()));
 }
 
-// The frames 1001 to 1010, one apart, as FirstFrameToRender reads them.
+// The time codes of the frames 1001 to 1010, one apart, as FirstFrameToRender
+// reads them.
 std::optional<double> TenFrames(std::uint64_t index) {
   return 1001.0 + static_cast<double>(index);
 }

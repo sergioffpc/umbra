@@ -57,7 +57,7 @@ using ::umbra::render::SecondsOf;
 // about its own machine: its time, its peak RSS and each product's write.
 render::FrameStatistics CoordinatorStatisticsOf(const FrameReport& report) {
   render::FrameStatistics frame;
-  frame.frame = report.time_code;
+  frame.time_code = report.time_code;
   frame.time = report.time;
   frame.peak_rss_bytes = report.peak_rss_bytes;
   for (const ProductReport& product : report.products) {

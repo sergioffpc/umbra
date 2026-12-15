@@ -121,7 +121,7 @@ class Session {
   [[nodiscard]] const render::LoadStatistics& load_statistics() const
       UMBRA_LIFETIMEBOUND;
 
-  // Starts the stage at `frame`, or at the default time for none: syncs it
+  // Starts the stage at `time_code`, or at the default time for none: syncs it
   // through Hydra and holds it from the devices, which may still render the
   // frame before, until CommitFrame hands it to them. At most two frames
   // are in progress, from their StartFrame to their FinishFrame: with two,
@@ -229,7 +229,7 @@ class Session {
   // the errors of the sync and the commit's build; FinishFrame with the
   // others.
   [[nodiscard]] std::expected<void, core::Error> StartFrame(
-      std::optional<double> frame);
+      std::optional<double> time_code);
 
   // Hands the frame started last to the devices, and waits until every
   // device has committed it or sat it out; gives the commit's figures, each

@@ -391,7 +391,7 @@ struct ProductStatistics {
 // last write.
 struct FrameStatistics {
   // The frame's time code; none for the default time.
-  std::optional<double> frame;
+  std::optional<double> time_code;
   // The frame's whole time, from the start of its sync to the end of its
   // last write: its phases and what runs between them.
   PhaseTime time{};

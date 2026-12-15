@@ -199,7 +199,8 @@ void ExpectConvertedAlike(std::string_view usda) {
                                      umbra::render::kSamplesPerPixelName);
     ASSERT_TRUE(read.has_value()) << read.error().message();
     const auto converted = coordinator::ProductsOf(
-        *read, {.scene = scene, .directory = directory, .frame = time_code});
+        *read,
+        {.scene = scene, .directory = directory, .time_code = time_code});
     ASSERT_TRUE(converted.has_value()) << converted.error().message();
     const RenderSettings& committed = (*render)->settings();
     EXPECT_EQ(committed.path, read->path);

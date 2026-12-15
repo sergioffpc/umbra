@@ -195,7 +195,7 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {std::nullopt},
+                                      .time_codes = {std::nullopt},
                                       .display = &display,
                                       .writing = {},
                                       .frame_ended = {},

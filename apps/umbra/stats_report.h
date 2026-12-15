@@ -62,9 +62,9 @@ struct RunIdentity {
   std::string settings;
 };
 
-// The name of the report of `frame`, or of the default time for none:
-// "stats.0012.json", "stats.0012.5.json", or "stats.json".
-[[nodiscard]] std::string StatsFileName(std::optional<double> frame);
+// The name of the report of the frame at `time_code`, or at the default time
+// for none: "stats.0012.json", "stats.0012.5.json", or "stats.json".
+[[nodiscard]] std::string StatsFileName(std::optional<double> time_code);
 
 // The report of a render, which writes each frame's file in its run
 // directory.

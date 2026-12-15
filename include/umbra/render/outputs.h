@@ -21,24 +21,25 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render {
 
-// `product_name` with $FF, $F4 and $F expanded for `frame`, none for the
-// default time: $FF to the frame as given ("12", "12.5"), $F to its whole
-// part ("12") and $F4 to that part zero-padded to 4 digits ("0012"). At the
-// default time they expand to frame 0.
+// `product_name` with $FF, $F4 and $F expanded for the frame at `time_code`,
+// none for the default time: $FF to the time code as given ("12", "12.5"),
+// $F to its whole part ("12") and $F4 to that part zero-padded to 4 digits
+// ("0012"). At the default time they expand to time code 0.
 [[nodiscard]] std::string ExpandFrame(std::string_view product_name,
-                                      std::optional<double> frame);
+                                      std::optional<double> time_code);
 
-// The number the files of `frame` carry: its whole part zero-padded to 4
-// digits, and its fraction, if any, kept ("0012", "0012.5"). The implicit
-// product's file and the stats report of a frame both carry it.
-[[nodiscard]] std::string FrameNumber(double frame);
+// The number the files of the frame at `time_code` carry: the time code's
+// whole part zero-padded to 4 digits, and its fraction, if any, kept
+// ("0012", "0012.5"). The implicit product's file and the stats report of a
+// frame both carry it.
+[[nodiscard]] std::string FrameNumber(double time_code);
 
 // The file of the implicit product of settings without products:
-// "<scene-stem>.<frame>.exr", the frame's whole part zero-padded to 4 digits
-// and its fraction kept ("scene.0012.exr", "scene.0012.5.exr"), or
-// "<scene-stem>.exr" at the default time.
+// "<scene-stem>.<frame>.exr", <frame> being the FrameNumber of `time_code`
+// ("scene.0012.exr", "scene.0012.5.exr"), or "<scene-stem>.exr" at the
+// default time.
 [[nodiscard]] std::string ImplicitProductFile(std::string_view scene_path,
-                                              std::optional<double> frame);
+                                              std::optional<double> time_code);
 
 // `file` resolved against `directory`: `file` itself when it is absolute
 // or `directory` is empty, else "<directory>/<file>".

@@ -116,8 +116,9 @@ render::SettingsDescription DescriptionOf(
 
 std::expected<std::vector<RenderProduct>, Error> ProductsOf(
     const ext::usd::SettingsPrim& settings, const ProductPlace& place) {
-  auto converted = render::ProductsOf(
-      DescriptionOf(settings), {.scene = place.scene, .frame = place.frame});
+  auto converted =
+      render::ProductsOf(DescriptionOf(settings),
+                         {.scene = place.scene, .time_code = place.time_code});
   if (!converted.has_value()) {
     return std::unexpected(converted.error());
   }

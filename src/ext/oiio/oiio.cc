@@ -203,9 +203,9 @@ OIIO::ImageSpec SpecOf(const ExrImage& image) {
   spec.attribute("worldtoNDC", OIIO::TypeMatrix44, image.world_to_ndc.data());
   spec.attribute("PixelAspectRatio", image.pixel_aspect_ratio);
   spec.attribute("software", image.software);
-  if (image.frame.has_value()) {
-    const double frame = *image.frame;
-    spec.attribute("frame", OIIO::TypeDesc::DOUBLE, &frame);
+  if (image.time_code.has_value()) {
+    const double time_code = *image.time_code;
+    spec.attribute("frame", OIIO::TypeDesc::DOUBLE, &time_code);
   }
   if (image.frames_per_second.has_value()) {
     // OpenImageIO's rational: two ints, the denominator's bits unsigned.
@@ -344,7 +344,7 @@ ExrHeader HeaderOf(const OIIO::ImageSpec& spec) {
       .data_size = {spec.width, spec.height},
       .pixel_aspect_ratio = spec.get_float_attribute("PixelAspectRatio", 1.0F),
       .layers = {},
-      .frame = NumberAttribute(spec, "frame"),
+      .time_code = NumberAttribute(spec, "frame"),
       .frames_per_second = RateAttribute(spec),
   };
   for (const std::string& channel : spec.channelnames) {
@@ -530,7 +530,7 @@ std::vector<float> InterleavedOf(const ExrPart& part, std::size_t channels) {
       .world_to_ndc = {},
       .pixel_aspect_ratio = 1.0F,
       .software = {},
-      .frame = std::nullopt,
+      .time_code = std::nullopt,
       .frames_per_second = std::nullopt,
   };
   return Interleaved(image, channels);

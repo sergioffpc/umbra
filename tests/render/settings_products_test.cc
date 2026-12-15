@@ -50,7 +50,8 @@ SettingsDescription OneProduct() {
 }
 
 // The naming of frame 12 of shots/shot010.usda.
-constexpr ProductNaming kFrame12{.scene = "shots/shot010.usda", .frame = 12.0};
+constexpr ProductNaming kFrame12{.scene = "shots/shot010.usda",
+                                 .time_code = 12.0};
 
 // An int authored on a prim.
 AuthoredSamples Samples(std::int32_t value) {

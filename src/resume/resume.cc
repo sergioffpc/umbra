@@ -363,9 +363,9 @@ std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
   if (!stored.has_value()) {
     return std::unexpected(NotACheckpoint(path, stored.error()));
   }
-  stored->frame.frame = AttributeOf<double>(parts->front(), "umbra:frame");
+  stored->frame.time_code = AttributeOf<double>(parts->front(), "umbra:frame");
   for (ext::oiio::ExrReadPart& part : *parts) {
-    if (AttributeOf<double>(part, "umbra:frame") != stored->frame.frame) {
+    if (AttributeOf<double>(part, "umbra:frame") != stored->frame.time_code) {
       return std::unexpected(NotACheckpoint(
           path, std::format("its part '{}' is of another frame than its first",
                             part.name)));
@@ -401,9 +401,9 @@ std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
 
 std::expected<std::uint64_t, Error> FirstFrameToRender(
     const StoredCheckpoint& stored, std::uint64_t count,
-    const FrameAt& frame_at) {
+    const TimeCodeAt& time_code_at) {
   for (std::uint64_t index = 0; index < count; ++index) {
-    if (frame_at(index) == stored.frame.frame) {
+    if (time_code_at(index) == stored.frame.time_code) {
       return index;
     }
   }

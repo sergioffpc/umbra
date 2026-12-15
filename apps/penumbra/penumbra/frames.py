@@ -55,31 +55,31 @@ def frames_name(first: float, last: float, step: float) -> str:
     return name
 
 
-def frame_number(frame: float) -> str:
+def frame_number(time_code: float) -> str:
     """Returns a frame's number as umbra's file names hold it.
 
     Args:
-        frame: The frame's time code.
+        time_code: The frame's time code.
 
     Returns:
         The whole part, padded to 4 digits, then the fraction as the
         shortest text gives it: ``0001``, ``0012.5``, ``-005``.
     """
-    text = time_code_text(frame)
+    text = time_code_text(time_code)
     point = text.find(".")
     fraction = "" if point < 0 else text[point:]
-    return f"{math.trunc(frame):04d}{fraction}"
+    return f"{math.trunc(time_code):04d}{fraction}"
 
 
-def stats_file(frame: float | None) -> str:
+def stats_file(time_code: float | None) -> str:
     """Returns the name of the stats file umbra writes for a frame.
 
     Args:
-        frame: The frame's time code; None for the default time.
+        time_code: The frame's time code; None for the default time.
     """
-    if frame is None:
+    if time_code is None:
         return "stats.json"
-    return f"stats.{frame_number(frame)}.json"
+    return f"stats.{frame_number(time_code)}.json"
 
 
 def render_arguments(
@@ -116,14 +116,16 @@ def render_arguments(
     return arguments
 
 
-def chunks(frames: Sequence[float], size: int) -> list[list[float]]:
+def chunks(time_codes: Sequence[float], size: int) -> list[list[float]]:
     """Splits frames, in their order, into chunks of consecutive frames.
 
     Args:
-        frames: The time codes of a job.
+        time_codes: The time codes of a job.
         size: The frames of a chunk, above 0; the last may hold fewer.
 
     Returns:
         The chunks, each a list of time codes.
     """
-    return [list(frames[i : i + size]) for i in range(0, len(frames), size)]
+    return [
+        list(time_codes[i : i + size]) for i in range(0, len(time_codes), size)
+    ]

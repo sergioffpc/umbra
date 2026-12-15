@@ -4,9 +4,9 @@
 // The frames `umbra render` renders: the time codes of --frames and --step,
 // or of the stage, one apart by default, or the default time alone.
 //
-// A frame is a USD time code, at which the render delegate syncs the stage
-// and the devices render every render product once; within a frame, motion
-// blur spans the camera's shutter around it (see src/delegate/motion.h).
+// A frame renders at a USD time code, at which the render delegate syncs the
+// stage and the devices render every render product once; within a frame,
+// motion blur spans the camera's shutter around it (see src/delegate/motion.h).
 // The stage's timeCodesPerSecond maps time codes to seconds; its rate, as a
 // file stores it, is an exact fraction of frames over seconds.
 
@@ -60,7 +60,8 @@ class Frames {
   // The number of frames: at least 1, at most 2⁵³. Cheap.
   [[nodiscard]] std::uint64_t count() const { return count_; }
 
-  // The frame at `index`, below count(): none for the default time.
+  // The time code of the frame at `index`, below count(): none for the
+  // default time.
   [[nodiscard]] std::optional<double> At(std::uint64_t index) const;
 
   // The range the frames are of, as --frames or the stage gave it, not

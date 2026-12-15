@@ -9,7 +9,7 @@
 //    where the 10⁻⁹ lets a step that misses the end only by rounding still
 //    reach it; refuse n above 2⁵³, past which a double no longer holds
 //    every frame index exactly.
-// 3. Give frame i as start + i × step, rounded to the nearest 10⁻⁹.
+// 3. Give frame i the time code start + i × step, rounded to the nearest 10⁻⁹.
 
 #include "frames.h"
 
@@ -119,10 +119,10 @@ std::optional<double> Frames::At(std::uint64_t index) const {
   if (!range_.has_value()) {
     return std::nullopt;
   }
-  // Nanoframes per time code: the precision a frame is rounded to.
+  // Nanoframes per time code: the precision a time code is rounded to.
   constexpr double kNanoframes = 1e9;
-  const double frame = range_->start + (static_cast<double>(index) * step_);
-  return std::round(frame * kNanoframes) / kNanoframes;
+  const double time_code = range_->start + (static_cast<double>(index) * step_);
+  return std::round(time_code * kNanoframes) / kNanoframes;
 }
 
 std::expected<Frames, Error> FramesOf(

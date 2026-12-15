@@ -40,9 +40,9 @@ struct ProductPlace {
   // The directory relative productNames resolve against; empty for the
   // current directory.
   std::string_view directory;
-  // The frame, which expands the files' frame tokens; none for the default
-  // time.
-  std::optional<double> frame;
+  // The frame's time code, which expands the files' frame tokens; none for
+  // the default time.
+  std::optional<double> time_code;
 };
 
 // The products of `settings` at a frame placed by `place`, as

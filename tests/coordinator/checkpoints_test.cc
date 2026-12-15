@@ -313,7 +313,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
            .settings = "/Render/final",
            .layers = {{.identifier = "shot.usda", .sha1 = "0"}}},
           render::CheckpointFrame{
-              .frame = 1.0,
+              .time_code = 1.0,
               .products = {{.file = "beauty.exr",
                             .resolution = {2, 2},
                             .data_origin = {0, 0},

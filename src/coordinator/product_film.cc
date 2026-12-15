@@ -200,7 +200,7 @@ render::CheckpointFrame CheckpointOf(
     std::optional<double> time_code,
     const std::vector<std::unique_ptr<ProductFilm>>& films) {
   render::CheckpointFrame frame{
-      .frame = time_code,
+      .time_code = time_code,
       .products = {},
       .files = {},
   };

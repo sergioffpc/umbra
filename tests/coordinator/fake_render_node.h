@@ -572,14 +572,14 @@ class CoordinatorRun {
         .scene = stage_->scene().string(),
         .settings = {},
         .directory = out.string(),
-        .frames = std::vector<std::optional<double>>(frames),
+        .time_codes = std::vector<std::optional<double>>(frames),
         .display = nullptr,
         .writing = {},
         .frame_ended = {},
         .cluster = cluster,
     };
     for (std::size_t frame = 0; frame < frames; ++frame) {
-      request_.frames.at(frame) = static_cast<double>(frame + 1);
+      request_.time_codes.at(frame) = static_cast<double>(frame + 1);
     }
     if (configure) {
       configure(request_);

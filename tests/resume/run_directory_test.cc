@@ -193,7 +193,7 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .vars = {{.name = "color", .channels = 1, .means = {0.5F}}},
   };
   const render::CheckpointFrame frame{
-      .frame = 1001.0, .products = {product}, .files = {}};
+      .time_code = 1001.0, .products = {product}, .files = {}};
   const CheckpointIdentity identity{
       .umbra = "1.4.0",
       .commit = "8bf805a",

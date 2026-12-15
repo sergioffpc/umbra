@@ -185,7 +185,7 @@ struct FileStamp {
 // A frame in progress of a run, as a checkpoint holds it.
 struct CheckpointFrame {
   // The frame's time code; none for the default time.
-  std::optional<double> frame;
+  std::optional<double> time_code;
   // Each product of the render settings committed last, in their order.
   std::vector<CheckpointProduct> products;
   // The files the devices hold besides the layers: the textures; none on a

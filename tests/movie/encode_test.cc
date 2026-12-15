@@ -62,8 +62,8 @@ constexpr ExrRational kFilm{.numerator = 24, .denominator = 1};
 // A frame to write: where it lies in time and how it is framed, and the
 // value of all its pixels.
 struct FrameSpec {
-  // Its frame attribute; none to write none.
-  std::optional<double> frame;
+  // Its time code, written as its frame attribute; none to write none.
+  std::optional<double> time_code;
   // Its framesPerSecond attribute; none to write none.
   std::optional<ExrRational> rate = kFilm;
   // Its display window, from (0, 0).
@@ -143,21 +143,21 @@ class EncodeTest : public ::testing::Test {
         .world_to_ndc = {},
         .pixel_aspect_ratio = spec.pixel_aspect_ratio,
         .software = "umbra tests",
-        .frame = spec.frame,
+        .time_code = spec.time_code,
         .frames_per_second = spec.rate,
     });
     EXPECT_TRUE(written.has_value()) << written.error().message();
     return file;
   }
 
-  // Writes one file per frame of `frames`, named after it, each as `spec`
-  // says but for its frame, and returns their paths in that order.
+  // Writes one file per time code of `time_codes`, named after it, each as
+  // `spec` says but for its time code, and returns their paths in that order.
   [[nodiscard]] std::vector<std::string> WriteFrames(
-      const std::vector<double>& frames, FrameSpec spec = {}) const {
+      const std::vector<double>& time_codes, FrameSpec spec = {}) const {
     std::vector<std::string> files;
-    for (const double frame : frames) {
-      spec.frame = frame;
-      files.push_back(Write(std::format("beauty.{}.exr", frame), spec));
+    for (const double time_code : time_codes) {
+      spec.time_code = time_code;
+      files.push_back(Write(std::format("beauty.{}.exr", time_code), spec));
     }
     return files;
   }
@@ -207,7 +207,7 @@ TEST_F(EncodeTest, PlaysFramesOfEverySecondTimeCodeAtHalfTheRate) {
 
 TEST_F(EncodeTest, KeepsAnNtscRateExact) {
   const FrameSpec ntsc{
-      .frame = std::nullopt,
+      .time_code = std::nullopt,
       .rate = ExrRational{.numerator = 24000, .denominator = 1001},
   };
 
@@ -236,7 +236,7 @@ TEST_F(EncodeTest, ReadsASingleFrameAtTheStagesRate) {
 
 TEST_F(EncodeTest, FramesThePictureByTheDisplayWindowAndItsAspect) {
   const FrameSpec anamorphic{
-      .frame = std::nullopt,
+      .time_code = std::nullopt,
       .resolution = {10, 4},
       .data_origin = {2, 1},
       .data_size = {4, 2},
@@ -277,7 +277,7 @@ TEST_F(EncodeTest, RefusesAFileWithNoFrame) {
 
 TEST_F(EncodeTest, RefusesAFileWithNoRate) {
   const std::vector<std::string> files = {
-      Write("frame.exr", {.frame = 1.0, .rate = std::nullopt})};
+      Write("frame.exr", {.time_code = 1.0, .rate = std::nullopt})};
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
                 "has no framesPerSecond attribute");
@@ -285,8 +285,8 @@ TEST_F(EncodeTest, RefusesAFileWithNoRate) {
 
 TEST_F(EncodeTest, RefusesFramesAtAnotherRate) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.frame = 1.0}),
-      Write("b.exr", {.frame = 2.0,
+      Write("a.exr", {.time_code = 1.0}),
+      Write("b.exr", {.time_code = 2.0,
                       .rate = ExrRational{.numerator = 25, .denominator = 1}}),
   };
 
@@ -296,9 +296,9 @@ TEST_F(EncodeTest, RefusesFramesAtAnotherRate) {
 
 TEST_F(EncodeTest, RefusesFramesOfAnotherDisplayWindow) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.frame = 1.0}),
+      Write("a.exr", {.time_code = 1.0}),
       Write("b.exr",
-            {.frame = 2.0, .resolution = {10, 6}, .data_size = {10, 6}}),
+            {.time_code = 2.0, .resolution = {10, 6}, .data_size = {10, 6}}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -307,8 +307,8 @@ TEST_F(EncodeTest, RefusesFramesOfAnotherDisplayWindow) {
 
 TEST_F(EncodeTest, RefusesFramesOfAnotherPixelAspectRatio) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.frame = 1.0}),
-      Write("b.exr", {.frame = 2.0, .pixel_aspect_ratio = 2.0F}),
+      Write("a.exr", {.time_code = 1.0}),
+      Write("b.exr", {.time_code = 2.0, .pixel_aspect_ratio = 2.0F}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -318,7 +318,7 @@ TEST_F(EncodeTest, RefusesFramesOfAnotherPixelAspectRatio) {
 TEST_F(EncodeTest, RefusesAnOddWidthOrHeight) {
   const std::vector<std::string> files = {
       Write("odd.exr",
-            {.frame = 1.0, .resolution = {7, 6}, .data_size = {7, 6}}),
+            {.time_code = 1.0, .resolution = {7, 6}, .data_size = {7, 6}}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -327,7 +327,7 @@ TEST_F(EncodeTest, RefusesAnOddWidthOrHeight) {
 
 TEST_F(EncodeTest, RefusesAPixelAspectRatioNoMovieHolds) {
   const std::vector<std::string> files = {
-      Write("odd.exr", {.frame = 1.0, .pixel_aspect_ratio = 0.0001234567F}),
+      Write("odd.exr", {.time_code = 1.0, .pixel_aspect_ratio = 0.0001234567F}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -336,8 +336,8 @@ TEST_F(EncodeTest, RefusesAPixelAspectRatioNoMovieHolds) {
 
 TEST_F(EncodeTest, RefusesAFrameWithoutTheLayer) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.frame = 1.0}),
-      Write("b.exr", {.frame = 2.0, .layer = "albedo"}),
+      Write("a.exr", {.time_code = 1.0}),
+      Write("b.exr", {.time_code = 2.0, .layer = "albedo"}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -346,8 +346,8 @@ TEST_F(EncodeTest, RefusesAFrameWithoutTheLayer) {
 
 TEST_F(EncodeTest, RefusesTwoFilesOfOneFrame) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.frame = 1.0}),
-      Write("b.exr", {.frame = 1.0}),
+      Write("a.exr", {.time_code = 1.0}),
+      Write("b.exr", {.time_code = 1.0}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
@@ -398,7 +398,8 @@ TEST_F(EncodeTest, MeasuresTheLightOfTheFrames) {
   const auto dim = Encode(*grey, PathOf("grey.mp4"));
   ASSERT_TRUE(dim.has_value()) << dim.error().message();
   const auto bright_frames = ReadSequence(
-      WriteFrames({3.0, 4.0}, {.frame = std::nullopt, .value = 0.72F}), kLayer);
+      WriteFrames({3.0, 4.0}, {.time_code = std::nullopt, .value = 0.72F}),
+      kLayer);
   ASSERT_TRUE(bright_frames.has_value()) << bright_frames.error().message();
   const auto bright = Encode(*bright_frames, PathOf("bright.mp4"));
   ASSERT_TRUE(bright.has_value()) << bright.error().message();
@@ -413,7 +414,8 @@ TEST_F(EncodeTest, MeasuresTheLightOfTheFrames) {
 
 TEST_F(EncodeTest, MeasuresNoLightInBlackFrames) {
   const auto sequence = ReadSequence(
-      WriteFrames({1.0, 2.0}, {.frame = std::nullopt, .value = 0.0F}), kLayer);
+      WriteFrames({1.0, 2.0}, {.time_code = std::nullopt, .value = 0.0F}),
+      kLayer);
   ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
 
   const auto encoded = Encode(*sequence, PathOf("black.mp4"));
@@ -425,7 +427,7 @@ TEST_F(EncodeTest, MeasuresNoLightInBlackFrames) {
 
 TEST_F(EncodeTest, EncodesADataWindowSmallerThanThePicture) {
   const FrameSpec cropped{
-      .frame = std::nullopt,
+      .time_code = std::nullopt,
       .resolution = {8, 6},
       .data_origin = {2, 2},
       .data_size = {4, 2},
@@ -451,7 +453,7 @@ TEST_F(EncodeTest, EncodesADataWindowSmallerThanThePicture) {
 
 TEST_F(EncodeTest, EncodesADataWindowOutsideThePictureAsBlack) {
   const FrameSpec outside{
-      .frame = std::nullopt,
+      .time_code = std::nullopt,
       .resolution = {8, 6},
       .data_origin = {20, 20},
       .data_size = {4, 2},

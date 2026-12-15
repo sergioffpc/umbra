@@ -156,11 +156,11 @@ std::expected<void, Error> WriteFile(const std::filesystem::path& path,
 
 }  // namespace
 
-std::string StatsFileName(std::optional<double> frame) {
-  if (!frame.has_value()) {
+std::string StatsFileName(std::optional<double> time_code) {
+  if (!time_code.has_value()) {
     return "stats.json";
   }
-  return std::format("stats.{}.json", render::FrameNumber(*frame));
+  return std::format("stats.{}.json", render::FrameNumber(*time_code));
 }
 
 std::expected<void, Error> StatsReport::Write(
