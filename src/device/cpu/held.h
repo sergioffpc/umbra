@@ -3,11 +3,11 @@
 //
 // What a CPU device holds of the prims committed to it, in the tables by id of
 // include/umbra/device/id_table.h, in its node's memory: its copies of the
-// prims, the BVHs built from them, and the top level that instances them
+// prims, the BVHs built from them, and the TLAS that instances them
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
 // The BVHs are the two levels a ray traces: one per prototype and per
-// shaped light, and the top level of their instances; see
+// shaped light, and the TLAS of their instances; see
 // src/device/cpu/trace.h. A BVH reads its prototype's points and
 // triangles, or its light's shape, in place, from the record it is held
 // with, so a record must stay where it is while its BVH lives: the id
@@ -36,7 +36,7 @@ namespace umbra::device::cpu::internal {
 struct PrototypeRecord {
   // The device's own copy, in the node's memory, which the BVH reads.
   PrototypeCopy copy;
-  // The bottom-level BVH of its triangles, in object space.
+  // The BLAS of its triangles, in object space.
   ext::embree::Scene bvh;
   // How the BVH was built: static until its points first change, then
   // refittable (device::PlanAccelUpdate).
@@ -58,7 +58,7 @@ struct LightRecord {
   // Its shape in its own space, in meters; none for a distant light, a
   // dome or a portal, which no ray meets.
   std::optional<light::LightShape> shape;
-  // The bottom-level BVH of its one user primitive; null without a shape.
+  // The BLAS of its one user primitive; null without a shape.
   ext::embree::Scene bvh;
 };
 
@@ -83,7 +83,7 @@ struct Held {
   // Every texture, by file and color space; the placeholder integrator
   // reads none.
   device::IdTable<Copy<device::Texture>, device::TextureId> textures;
-  // The top level, rebuilt at every commit, that instances every
+  // The TLAS, rebuilt at every commit, that instances every
   // prototype's and shaped light's BVH; null before the first commit and
   // after one failed.
   ext::embree::Scene top;

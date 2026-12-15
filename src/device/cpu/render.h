@@ -87,7 +87,7 @@ struct BatchInputs {
 // device's arena, as everything it points at is, so that a batch reads only
 // memory the device allocated on its NUMA node.
 struct RenderState {
-  // Its copies of the prims, their BVHs and the top level.
+  // Its copies of the prims, their BVHs and the TLAS.
   Held held;
   // Its film and sampler's cache, kept across renders.
   Film film;

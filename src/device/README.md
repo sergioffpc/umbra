@@ -130,7 +130,7 @@ Public headers (`include/umbra/device/`):
   finished. The render delegate drives a render node's devices with it.
 - `commit_figures.h`: `CommitFigures`, what a device counts of its own
   commit: the bytes its allocations hold after it, those it copied, its
-  bottom-level structures kept, refitted and rebuilt, its top level's
+  BLASes kept, refitted and rebuilt, its TLAS's
   instances, and the time of each part
   (`docs/adr/0023-phases-are-timed-and-reported.md`). Plain data, which
   crosses the GPU module's ABI as it is.

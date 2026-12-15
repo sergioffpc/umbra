@@ -152,8 +152,8 @@ Value DeviceCommitOf(const DeviceCommitStatistics& device) {
           .name = "structures_seconds",
           .value = SecondsOf(figures.structures_time),
       },
-      {.name = "top_level_instances", .value = figures.top_level_instances},
-      {.name = "top_level_seconds", .value = SecondsOf(figures.top_level_time)},
+      {.name = "tlas_instances", .value = figures.tlas_instances},
+      {.name = "tlas_seconds", .value = SecondsOf(figures.tlas_time)},
   };
 }
 

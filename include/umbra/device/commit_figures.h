@@ -11,11 +11,11 @@
 //
 // A commit copies the change set into the device's memory, then updates
 // its acceleration structures: one per prototype and per light with a
-// shape, the bottom levels, each kept, refitted or rebuilt as
-// include/umbra/device/accel_update.h decides, then the top level that
+// shape, the BLASes, each kept, refitted or rebuilt as
+// include/umbra/device/accel_update.h decides, then the TLAS that
 // instances them, rebuilt at every commit. Each part has a cost of its own,
 // and calls for its own remedy: bytes copied cost bandwidth, rebuilds cost
-// O(n log n) in a prototype's triangles, and the top level grows with the
+// O(n log n) in a prototype's triangles, and the TLAS grows with the
 // instances. The figures say which part a commit spent its time on.
 //
 // Every figure is counted by the device in its own memory during its commit,
@@ -52,10 +52,10 @@ struct CommitFigures {
   // almost none.
   std::uint64_t copied_bytes = 0;
   // The time of the rest of the commit: the commit's whole time less that
-  // of its structures and its top level, so its copies, its uploads and
+  // of its structures and its TLAS, so its copies, its uploads and
   // the waits for them, and its bookkeeping of ids.
   std::chrono::duration<double> copy_time{};
-  // The bottom-level structures the device holds after the commit that it
+  // The BLASes the device holds after the commit that it
   // neither refitted nor rebuilt.
   std::uint64_t structures_kept = 0;
   // Those it refitted to new points.
@@ -66,22 +66,22 @@ struct CommitFigures {
   // The time the refits and the builds took, on the host's clock: those
   // that run in parallel count once.
   std::chrono::duration<double> structures_time{};
-  // The instances of the top level, of prototypes and of lights.
-  std::uint64_t top_level_instances = 0;
-  // The time of the top level's build.
-  std::chrono::duration<double> top_level_time{};
+  // The instances of the TLAS, of prototypes and of lights.
+  std::uint64_t tlas_instances = 0;
+  // The time of the TLAS's build.
+  std::chrono::duration<double> tlas_time{};
 
-  // The commit's whole time: its copies', its structures' and its top
-  // level's, which add up to it.
+  // The commit's whole time: its copies', its structures' and its
+  // TLAS's, which add up to it.
   [[nodiscard]] std::chrono::duration<double> time() const {
-    return copy_time + structures_time + top_level_time;
+    return copy_time + structures_time + tlas_time;
   }
 
   // Sets copy_time to what `total`, the commit's whole time on the host's
-  // clock, leaves once structures_time and top_level_time are counted, so
+  // clock, leaves once structures_time and tlas_time are counted, so
   // that time() gives `total` back.
   void SetTotalTime(std::chrono::duration<double> total) {
-    copy_time = total - structures_time - top_level_time;
+    copy_time = total - structures_time - tlas_time;
   }
 };
 

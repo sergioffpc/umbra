@@ -2,11 +2,11 @@
 // Copyright The Umbra Authors
 //
 // The Embree BVHs of a CPU device: one per prototype, one per light with a
-// shape, and the top level that instances them. The commit builds them in
+// shape, and the TLAS that instances them. The commit builds them in
 // the device's NUMA node's memory; the hot path only traces them.
 //
-// A bottom-level BVH holds a prototype's triangles, or a light's one
-// analytic shape, in object space; the top level instances them in world
+// A BLAS holds a prototype's triangles, or a light's one
+// analytic shape, in object space; the TLAS instances them in world
 // space, one instance per placement, with one transform per motion sample.
 // See src/device/cpu/trace.h for how a ray traces these two levels, and
 // include/umbra/device/accel_update.h for BVHs and when one is built,
@@ -75,7 +75,7 @@ enum class BvhKind : std::uint8_t {
 [[nodiscard]] std::expected<Scene, core::Error> BuildLight(
     RTCDevice device, light::LightShape& shape);
 
-// What a top-level instance places: the record a hit's instance id indexes
+// What a TLAS instance places: the record a hit's instance id indexes
 // to name what the ray met.
 struct Placement {
   // Whether the instance places a prototype's BVH or a light's.
@@ -86,28 +86,28 @@ struct Placement {
   std::uint32_t instance = 0;
   // A prototype's materials and the index into them of each triangle's,
   // views of its copy, which stays put until the next commit rebuilds the
-  // top level; empty for a light.
+  // TLAS; empty for a light.
   std::span<const device::MaterialId> materials;
   std::span<const std::uint32_t> triangle_materials;
 };
 
-// The top level being built: an instance of a BVH per placement. It is
+// The TLAS being built: an instance of a BVH per placement. It is
 // built anew at every commit, and the instance ids Embree reports are the
 // order of Add.
-class TopLevel {
+class Tlas {
  public:
-  // An empty top level, of Embree's `device`.
-  explicit TopLevel(RTCDevice device);
+  // An empty TLAS, of Embree's `device`.
+  explicit Tlas(RTCDevice device);
 
   // Places `bvh` with the transforms of `instance`, a prototype's or a
   // light's, one time step per motion sample, and records `placement` for its
-  // instance id. Does nothing when `bvh` or the top level is null; an Embree
+  // instance id. Does nothing when `bvh` or the TLAS is null; an Embree
   // failure shows at Build.
   template <typename Space>
   void Add(const Scene& bvh, const device::Placement<Space>& instance,
            const Placement& placement);
 
-  // The top level, built, and what each of its instances places, by
+  // The TLAS, built, and what each of its instances places, by
   // instance id. Its BVH bounds each instance's world-space box over the
   // shutter. Fails with kUnavailable, with Embree's error.
   [[nodiscard]] std::expected<std::pair<Scene, std::vector<Placement>>,

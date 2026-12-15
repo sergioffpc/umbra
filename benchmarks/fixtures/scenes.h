@@ -14,7 +14,7 @@
 //   rays pass through several triangles' bounds before they hit one;
 // - the instanced cloud, one cloud placed many times on a grid, each
 //   instance turned and scaled at random: a scene of instanced assets, as a
-//   forest or a crowd, whose top-level BVH holds the instances.
+//   forest or a crowd, whose TLAS holds the instances.
 //
 // The camera stands at 3 m on +Z and looks down -Z at the origin, with a
 // 35 mm lens and a 36 × 24 mm film: it sees about 3 m across at the plane,
@@ -70,7 +70,7 @@ class Scene {
   }
 
   // The triangles of the prototype, held once: what a device builds its
-  // bottom-level BVH over.
+  // BLAS over.
   [[nodiscard]] std::uint64_t prototype_triangles() const {
     return triangles_.size();
   }

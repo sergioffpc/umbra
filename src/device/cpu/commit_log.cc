@@ -11,7 +11,7 @@
 // 2. After the commit, unless trace logging is off, each prototype added or
 //    updated is logged with what happened to its BVH, its triangles and its
 //    time steps, and each light with a shape with the shape's name.
-// 3. The top level is logged with its count of prototype and light
+// 3. The TLAS is logged with its count of prototype and light
 //    instances, from its placements.
 
 #include "commit_log.h"
@@ -91,13 +91,13 @@ void LogLight(std::string_view name, const Held& held, device::LightId prim) {
   }
 }
 
-// Logs the top level of `held`: its prototype and light instances.
-void LogTopLevel(std::string_view name, const Held& held) {
+// Logs the TLAS of `held`: its prototype and light instances.
+void LogTlas(std::string_view name, const Held& held) {
   const auto lights = static_cast<std::size_t>(
       std::ranges::count(held.placements, HitKind::kLight, &Placement::kind));
   const std::size_t prototypes = held.placements.size() - lights;
   UMBRA_LOG_TRACE(kDevice,
-                  "{}: top level rebuilt: {} prototype instances, {} light "
+                  "{}: TLAS rebuilt: {} prototype instances, {} light "
                   "instances",
                   name, core::FormatCount(prototypes),
                   core::FormatCount(lights));
@@ -134,7 +134,7 @@ void LogCommit(std::string_view name, const Held& held,
       LogLight(name, held, light.id);
     }
   }
-  LogTopLevel(name, held);
+  LogTlas(name, held);
 }
 
 }  // namespace umbra::device::cpu::internal

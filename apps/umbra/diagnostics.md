@@ -101,14 +101,14 @@ debug: usd: host copies: 186.6 MiB: points 35.6 MiB, indices 124.3 MiB, primvars
 The `device` component breaks the commit and each product down per device
 at `debug`. The commit has one line per device: the bytes it holds after the
 commit, the bytes it copied into its memory, its acceleration structures
-kept, refitted and rebuilt, and its top level, each with its time. Each
+kept, refitted and rebuilt, and its TLAS, each with its time. Each
 product's render gives each device's sample passes, its share of them and
 its time. These and the `usd` component's are a render node's lines, which
 the render node `umbra render` starts writes beside the coordinator's:
 
 ```text
-debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; top level 8 instances in 0 ms
-debug: device: commit gpu0: 24.3 KiB held, 2.5 KiB copied in 1 ms; 0 structures kept, 0 refit, 8 rebuilt in 1 ms; top level 8 instances in 1 ms
+debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; TLAS 8 instances in 0 ms
+debug: device: commit gpu0: 24.3 KiB held, 2.5 KiB copied in 1 ms; 0 structures kept, 0 refit, 8 rebuilt in 1 ms; TLAS 8 instances in 1 ms
 debug: device: render renders/cornell_box/final/default/cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
 debug: device: render renders/cornell_box/final/default/cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
 ```
@@ -276,8 +276,8 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].devices[].commit.structures_refit` | Those it refitted to points that moved. |
 | `render_nodes[].devices[].commit.structures_rebuilt` | Those it built anew, for the first time or again. |
 | `render_nodes[].devices[].commit.structures_seconds` | The time of the refits and builds. |
-| `render_nodes[].devices[].commit.top_level_instances` | The instances of the top-level structure, which the device rebuilds at every commit. |
-| `render_nodes[].devices[].commit.top_level_seconds` | The time of that rebuild. |
+| `render_nodes[].devices[].commit.tlas_instances` | The instances of the TLAS, which the device rebuilds at every commit. |
+| `render_nodes[].devices[].commit.tlas_seconds` | The time of that rebuild. |
 | `render_nodes[].film_wait_seconds` | The time its devices waited for passes while a film of theirs was still being sent, summed over its devices: what `network-buffer` reads. |
 | `render_nodes[].system` | Its machine over the frame: `major_faults`, `memory_stalled_seconds`, `memory_limit_bytes`, `memory_limit_reached`, `cpu_limit`, `throttled_seconds` and `cpus`, as the hints read them; null where it cannot be read. |
 | `render_nodes[].scene_file_system` | The network file system the scene's file is on, as the render node sees it (`nfs`, `smb`); null on a local one. |

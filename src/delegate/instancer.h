@@ -10,7 +10,7 @@
 // Instancing. A forest of a million trees need not hold a million trees: it
 // holds one tree, the prototype, and a million instances, each only a
 // transform and a few primvars of its own. A device builds the prototype's
-// acceleration structure once and a top-level structure over the instances;
+// acceleration structure once and a TLAS over the instances;
 // a ray reaching an instance is carried into the prototype's object space by
 // the inverse of the instance's transform, and intersects the one prototype
 // there. Memory grows with the instances' transforms, not their triangles.

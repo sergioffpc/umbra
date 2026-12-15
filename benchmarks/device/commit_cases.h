@@ -13,15 +13,15 @@
 // scenes.h) on a device made for the iteration, outside the timed region,
 // on the host's clock around Commit alone (manual time):
 //
-// - Build, the first commit of the scene: one bottom-level structure built
-//   over the prototype's triangles, for tracing alone, and the top level
+// - Build, the first commit of the scene: one BLAS built
+//   over the prototype's triangles, for tracing alone, and the TLAS
 //   over its instances. What every render pays at its first commit, and
 //   the cost of every structure an edit to the topology rebuilds.
-// - Rebuild, the next commit, which moves the points: the bottom level is
-//   rebuilt to be refitted (AccelUpdate::kRebuildToRefit), and the top level
+// - Rebuild, the next commit, which moves the points: the BLAS is
+//   rebuilt to be refitted (AccelUpdate::kRebuildToRefit), and the TLAS
 //   rebuilt. What an animated mesh pays at its first frame that moves.
-// - Refit, the commit after it, which moves the points again: the bottom
-//   level refitted (AccelUpdate::kRefit), the top level rebuilt. What an
+// - Refit, the commit after it, which moves the points again: the BLAS
+//   refitted (AccelUpdate::kRefit), the TLAS rebuilt. What an
 //   animated mesh pays at every later frame, up to kMaxRefits in a row.
 //
 // The points move by a translation of a centimetre per commit: a refit
@@ -50,12 +50,12 @@
 // case otherwise.
 //
 // Each case reports, per commit:
-// - structures_seconds and top_level_seconds, the device's own
-//   CommitFigures::structures_time and top_level_time;
+// - structures_seconds and tlas_seconds, the device's own
+//   CommitFigures::structures_time and tlas_time;
 // - held_bytes, what the device holds after the commit;
-// - mtris_per_second, the prototype's triangles, the ones the bottom level
+// - mtris_per_second, the prototype's triangles, the ones the BLAS
 //   is built or refitted over, per second of the whole commit (each
-//   instance only adds a leaf to the top level).
+//   instance only adds a leaf to the TLAS).
 // The copy case reports commit_seconds, the whole commit's time, and
 // held_bytes.
 //

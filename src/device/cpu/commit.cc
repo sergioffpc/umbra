@@ -20,7 +20,7 @@
 //    material networks and textures, whole.
 // 5. It builds, refits or rebuilds the BVH of each prototype as planned,
 //    in parallel on the arena, then builds the BVH of each light's shape.
-// 6. It rebuilds the top level from every prototype's and shaped light's
+// 6. It rebuilds the TLAS from every prototype's and shaped light's
 //    instances, each placement with the prototype's materials.
 // 7. It resolves the base color of every material network held, and takes
 //    every light's color, into tables by id (device::ValuesById), as the
@@ -362,7 +362,7 @@ Status CommitCopies(device::IdTable<Copy<View>, Id>& table,
 // `top`, numbering them in the order of its instances.
 template <typename Record>
 void PlaceInstances(const Record& record, HitKind kind, std::uint32_t prim,
-                    TopLevel& top) {
+                    Tlas& top) {
   Placement placement{
       .kind = kind,
       .id = prim,
@@ -384,7 +384,7 @@ void PlaceInstances(const Record& record, HitKind kind, std::uint32_t prim,
 // Places every instance of the records of `table` in `top`.
 template <typename Record, typename Id>
 void PlaceAll(const device::IdTable<Record, Id>& table, HitKind kind,
-              TopLevel& top) {
+              Tlas& top) {
   table.ForEach([&](Id prim, const Record& record) {
     PlaceInstances(record, kind, std::to_underlying(prim), top);
   });
@@ -405,10 +405,10 @@ void ResolveColors(Held& held, const device::IdCounts& ids) {
       [](const LightRecord& light) { return light.copy.view.color; });
 }
 
-// Builds a new top level of every instance of every prototype and shaped
+// Builds a new TLAS of every instance of every prototype and shaped
 // light held, and replaces the old one with it and its placements.
-Status RebuildTopLevel(Held& held, RTCDevice device) {
-  TopLevel top(device);
+Status RebuildTlas(Held& held, RTCDevice device) {
+  Tlas top(device);
   PlaceAll(held.prototypes, HitKind::kPrototype, top);
   PlaceAll(held.lights, HitKind::kLight, top);
   auto built = std::move(top).Build();
@@ -420,7 +420,7 @@ Status RebuildTopLevel(Held& held, RTCDevice device) {
   return {};
 }
 
-// The bottom-level BVHs of `prototypes`, added or updated, that the commit
+// The BLASes of `prototypes`, added or updated, that the commit
 // refitted and built: those it planned, of the prototypes with triangles.
 template <typename Prototypes>
 void CountBuilt(const Held& held, const Prototypes& prototypes,
@@ -440,7 +440,7 @@ void CountBuilt(const Held& held, const Prototypes& prototypes,
   }
 }
 
-// The bottom-level BVHs `held` holds: one per prototype with triangles and
+// The BLASes `held` holds: one per prototype with triangles and
 // one per light with a shape.
 std::uint64_t CountStructures(const Held& held) {
   std::uint64_t structures = 0;
@@ -455,7 +455,7 @@ std::uint64_t CountStructures(const Held& held) {
 }
 
 // Counts into `figures` what the commit of `changes` built in `held`: the
-// BVHs refitted, rebuilt and kept, and the top level's instances.
+// BVHs refitted, rebuilt and kept, and the TLAS's instances.
 void CountCommit(const Held& held, const device::ChangeSet& changes,
                  device::CommitFigures& figures) {
   CountBuilt(held, changes.prototypes.added, figures);
@@ -472,7 +472,7 @@ void CountCommit(const Held& held, const device::ChangeSet& changes,
       figures.structures_refit + figures.structures_rebuilt;
   const std::uint64_t structures = CountStructures(held);
   figures.structures_kept = structures > built ? structures - built : 0;
-  figures.top_level_instances = held.placements.size();
+  figures.tlas_instances = held.placements.size();
 }
 
 // The bytes of the records of `table`, and of the copies they hold.
@@ -537,13 +537,13 @@ Status Commit(Held& held, const device::ChangeSet& changes, RTCDevice device,
                         figures.structures_time = built - copied;
                         return structures;
                       })
-                      .and_then([&] { return RebuildTopLevel(held, device); });
+                      .and_then([&] { return RebuildTlas(held, device); });
       !done.has_value()) {
     return done;
   }
   ResolveColors(held, changes.ids);
   const Clock::time_point end = Clock::now();
-  figures.top_level_time = end - built;
+  figures.tlas_time = end - built;
   figures.SetTotalTime(end - start);
   CountCommit(held, changes, figures);
   LogCommit(name, held, changes);

@@ -6,7 +6,7 @@
 //
 // A device holds a mesh's triangles once, as a prototype with its own
 // acceleration structure, and every placement of it as an instance in the
-// top level (src/delegate/instancer.h owns instancing); a mesh that is not
+// TLAS (src/delegate/instancer.h owns instancing); a mesh that is not
 // instanced is a prototype with one instance. A mesh is committed only
 // while it is converted and placed at least once, and an update gives the
 // devices only the members its change flags name, so that a device refits

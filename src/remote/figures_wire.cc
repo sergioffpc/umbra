@@ -185,8 +185,8 @@ void PutCommit(WireWriter& out, const device::CommitFigures& commit) {
   out.Put(commit.structures_refit);
   out.Put(commit.structures_rebuilt);
   PutTime(out, commit.structures_time);
-  out.Put(commit.top_level_instances);
-  PutTime(out, commit.top_level_time);
+  out.Put(commit.tlas_instances);
+  PutTime(out, commit.tlas_time);
 }
 
 device::CommitFigures GetCommit(WireReader& wire) {
@@ -198,8 +198,8 @@ device::CommitFigures GetCommit(WireReader& wire) {
   commit.structures_refit = wire.Get<std::uint64_t>();
   commit.structures_rebuilt = wire.Get<std::uint64_t>();
   commit.structures_time = GetTime(wire);
-  commit.top_level_instances = wire.Get<std::uint64_t>();
-  commit.top_level_time = GetTime(wire);
+  commit.tlas_instances = wire.Get<std::uint64_t>();
+  commit.tlas_time = GetTime(wire);
   return commit;
 }
 

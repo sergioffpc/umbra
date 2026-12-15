@@ -6,7 +6,7 @@
 // BM_CommitPlane times the first commit of the plane fixture, two triangles
 // and a camera, on a device that holds nothing: what a commit costs beyond
 // its geometry, the copy of the change set into the device's memory and
-// the build of one bottom-level and one top-level BVH. Every render pays it
+// the build of one BLAS and one TLAS. Every render pays it
 // at its first commit whatever the scene, so it is the floor under the
 // commit time of any scene.
 //
@@ -21,7 +21,7 @@
 //
 // The build, rebuild and refit cases of benchmarks/device/commit_cases.h
 // run on a CPU device of NUMA node 0, as BM_CpuBuild, BM_CpuRebuild and
-// BM_CpuRefit: Embree's BVHs, the bottom levels built in parallel over the
+// BM_CpuRefit: Embree's BVHs, the BLASes built in parallel over the
 // device's arena.
 
 #include <benchmark/benchmark.h>

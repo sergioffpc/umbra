@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How a CPU device traces a ray: it converts it to Embree's, intersects it
-// with its top level, and turns Embree's hit into a Hit, on the hot path
+// with its TLAS, and turns Embree's hit into a Hit, on the hot path
 // (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns the
 // theory of ray tracing on the CPU with Embree; every other file of the CPU
 // device points here.
@@ -22,22 +22,22 @@
 // primitives umbra intersects itself, and instances of other scenes);
 // committing it builds its BVH. A CPU device builds two levels of them:
 //
-// - The bottom level, in object space: one scene per prototype, of its
+// - The BLASes, in object space: one scene per prototype, of its
 //   triangles, and one per light with a shape (sphere, rect, disk or
 //   cylinder), of a single user primitive whose bounds and intersection
 //   are the analytic ones of include/umbra/light/light_shapes.h, so a
 //   light is its exact surface, not a tessellation of it.
-// - The top level, in world space: one scene whose geometries are
-//   instances, each a bottom-level scene placed by an object-to-world
+// - The TLAS, in world space: one scene whose geometries are
+//   instances, each a BLAS placed by an object-to-world
 //   transform M, one per instance of every prototype and every shaped
 //   light. Its BVH bounds each instance's world-space box. A prototype is
 //   held once however many instances place it (see
 //   src/delegate/instancer.h for instancing).
 //
-// A ray descends the top level's BVH; at an instance it reaches, Embree
+// A ray descends the TLAS; at an instance it reaches, Embree
 // carries it into the instance's object space, o' = M⁻¹(o) and d' = M⁻¹(d)
 // with d' transformed as a vector, without translation and not normalized,
-// and descends that bottom-level BVH. An affine map sends r(t) to
+// and descends that BLAS. An affine map sends r(t) to
 // r'(t) = o' + t·d' for the same t, so the distance found in object space
 // is the distance in world space: no conversion back, and the reason a
 // ray's direction need not be of unit length. The nearest hit so far
@@ -55,13 +55,13 @@
 // segment, so a ray at any τ finds it.
 //
 // What a hit records. Embree reports the nearest hit's distance (tfar), the
-// id of the instance in the top level (instID[0]), the id of the geometry
+// id of the instance in the TLAS (instID[0]), the id of the geometry
 // within the instanced scene (geomID, always 0 here: one geometry per
-// bottom-level scene), the primitive within it (primID, the triangle's
+// BLAS), the primitive within it (primID, the triangle's
 // index; always 0 for a light's one primitive), and the geometric normal Ng
 // in the space of the instanced scene, an object's or a light's, not
 // normalized. The CPU device maps the instance id through a table of
-// Placement, filled as the top level is built, to the prototype or light
+// Placement, filled as the TLAS is built, to the prototype or light
 // and which of its instances it is, and carries the normal into world
 // space with M's inverse transpose.
 //
@@ -91,17 +91,17 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device::cpu::internal {
 
 // What `ray` meets first in `top`, whose instances place `placements`, by
-// instance id; none when it meets nothing, or when there is no top level
+// instance id; none when it meets nothing, or when there is no TLAS
 // (before the first commit, or after one failed). `placements` must hold an
-// entry for every instance id of `top`, as TopLevel::Build returns them. The
+// entry for every instance id of `top`, as Tlas::Build returns them. The
 // hit's distance is in units of the ray's direction, and its normal faces the
-// ray. Never allocates or locks; threads may call it at once on the same top
-// level.
+// ray. Never allocates or locks; threads may call it at once on the same
+// TLAS.
 [[nodiscard]] std::optional<Hit> Intersect(
     RTCScene UMBRA_NULLABLE top, std::span<const Placement> placements,
     const Ray& ray) [[clang::nonblocking]];
 
-// The base color of what `hit` met, which Intersect found in the top level
+// The base color of what `hit` met, which Intersect found in the TLAS
 // of `held` since its last commit, linear RGB in ACEScg: its material's,
 // resolved at the commit; the fallback material's for a prototype with no
 // material or an unknown one; a light's own color, and black for an

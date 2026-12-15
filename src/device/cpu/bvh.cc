@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device builds its Embree BVHs at a commit: the bottom level of
-// each prototype and of each shaped light, and the top level that instances
+// How a CPU device builds its Embree BVHs at a commit: the BLAS of
+// each prototype and of each shaped light, and the TLAS that instances
 // them. See src/device/cpu/trace.h for the two levels and how a ray traces
 // them, and include/umbra/device/accel_update.h for build versus refit.
 //
@@ -29,7 +29,7 @@
 // 3. A light: a scene with one user geometry of one primitive, whose bounds,
 //    intersect and occluded functions call the single-source light shapes,
 //    on the shape the geometry's user data points to.
-// 4. The top level: a scene with one instance geometry per placement, each
+// 4. The TLAS: a scene with one instance geometry per placement, each
 //    with one transform per motion sample of the instance, attached under
 //    the id of its placement's index.
 //
@@ -264,12 +264,12 @@ std::expected<Scene, Error> BuildLight(RTCDevice device,
   return scene;
 }
 
-TopLevel::TopLevel(RTCDevice device)
+Tlas::Tlas(RTCDevice device)
     : device_(device), scene_(NewRobustScene(device)) {}
 
 template <typename Space>
-void TopLevel::Add(const Scene& bvh, const device::Placement<Space>& instance,
-                   const Placement& placement) {
+void Tlas::Add(const Scene& bvh, const device::Placement<Space>& instance,
+               const Placement& placement) {
   if (scene_.get() == nullptr || bvh.get() == nullptr) {
     return;
   }
@@ -300,22 +300,21 @@ void TopLevel::Add(const Scene& bvh, const device::Placement<Space>& instance,
   placements_.push_back(placement);
 }
 
-// The placements a top level holds: of prototypes and of lights.
-template void TopLevel::Add(const Scene& bvh,
-                            const device::Placement<math::Object>& instance,
-                            const Placement& placement);
+// The placements a TLAS holds: of prototypes and of lights.
+template void Tlas::Add(const Scene& bvh,
+                        const device::Placement<math::Object>& instance,
+                        const Placement& placement);
 // See the placements of prototypes.
-template void TopLevel::Add(const Scene& bvh,
-                            const device::Placement<math::Light>& instance,
-                            const Placement& placement);
+template void Tlas::Add(const Scene& bvh,
+                        const device::Placement<math::Light>& instance,
+                        const Placement& placement);
 
 std::expected<std::pair<Scene, std::vector<Placement>>, Error>
-TopLevel::Build() && {
+Tlas::Build() && {
   if (scene_.get() != nullptr) {
     rtcCommitScene(scene_.get());
   }
-  if (auto checked = CheckBuild(device_, "the top level");
-      !checked.has_value()) {
+  if (auto checked = CheckBuild(device_, "the TLAS"); !checked.has_value()) {
     return std::unexpected(std::move(checked.error()));
   }
   return std::pair(std::move(scene_), std::move(placements_));

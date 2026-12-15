@@ -145,7 +145,7 @@ fixtures::Scene MakeScene(const benchmark::State& state, SceneKind kind) {
 }
 
 // Whether `figures`, of a commit of a scene of one prototype, did what
-// `step` names to its bottom level.
+// `step` names to its BLAS.
 bool DidStep(const CommitFigures& figures, Step step) {
   if (step == Step::kRefit) {
     return figures.structures_refit == 1 && figures.structures_rebuilt == 0;
@@ -212,7 +212,7 @@ void RunCommitCase(benchmark::State& state, const DeviceMaker& make,
   }
 
   std::chrono::duration<double> structures_time{};
-  std::chrono::duration<double> top_level_time{};
+  std::chrono::duration<double> tlas_time{};
   std::chrono::duration<double> commit_time{};
   std::uint64_t held_bytes = 0;
   for (auto _ : state) {
@@ -238,15 +238,15 @@ void RunCommitCase(benchmark::State& state, const DeviceMaker& make,
       return;
     }
     structures_time += figures.structures_time;
-    top_level_time += figures.top_level_time;
+    tlas_time += figures.tlas_time;
     commit_time += elapsed;
     held_bytes = figures.held_bytes;
   }
 
   state.counters["structures_seconds"] = benchmark::Counter(
       structures_time.count(), benchmark::Counter::kAvgIterations);
-  state.counters["top_level_seconds"] = benchmark::Counter(
-      top_level_time.count(), benchmark::Counter::kAvgIterations);
+  state.counters["tlas_seconds"] =
+      benchmark::Counter(tlas_time.count(), benchmark::Counter::kAvgIterations);
   state.counters["held_bytes"] = benchmark::Counter(
       static_cast<double>(held_bytes), benchmark::Counter::kDefaults,
       benchmark::Counter::kIs1024);

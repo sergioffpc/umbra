@@ -3,13 +3,13 @@
 //
 // How a CPU device commits a change set: it applies its ids to what it
 // holds, copies the prims it adds and updates, builds, refits or rebuilds
-// their BVHs, and rebuilds its top level
+// their BVHs, and rebuilds its TLAS
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
 // A change set names the prims added, updated and removed by id; see
 // include/umbra/device/change_set.h. Whether a prototype's BVH is kept,
-// refitted or rebuilt follows include/umbra/device/accel_update.h; the top
-// level is always rebuilt, since it is cheap beside the bottom levels and
+// refitted or rebuilt follows include/umbra/device/accel_update.h; the TLAS
+// is always rebuilt, since it is cheap beside the BLASes and
 // any placement may have changed. See src/device/cpu/trace.h for the two
 // levels, and include/umbra/device/commit_figures.h for what a commit
 // counts.
@@ -42,7 +42,7 @@ namespace umbra::device::cpu::internal {
                             RTCDevice device, std::string_view name,
                             device::CommitFigures& figures);
 
-// The bytes of the copies and records `held` holds, and of its top level's
+// The bytes of the copies and records `held` holds, and of its TLAS's
 // placements: what the device allocates itself, besides its film and what
 // Embree allocates for it.
 [[nodiscard]] std::uint64_t HeldBytes(const Held& held);
