@@ -732,12 +732,12 @@ by mDNS, so `umbra join` takes no `--port`.
 umbra render scene.usda --cluster=studio --port=7300
 ```
 
-Multicast does not cross Docker's bridge network, so umbra in a container
+Multicast does not cross a container's own network, so umbra in a container
 takes part in a cluster only on the host's network, with `--network host`:
 
 ```sh
-docker run --rm --network host -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
-  join --cluster=studio
+podman run --rm --network host --userns=keep-id:uid=65532,gid=65532 \
+  -v "$PWD:/work:z" ghcr.io/sergioffpc/umbra:X.Y.Z join --cluster=studio
 ```
 
 Any program that browses DNS-SD sees the coordinators on the network, such
