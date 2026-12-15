@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <memory>
@@ -74,11 +75,12 @@ class StageRender {
   // commit. Fails as their initialization does.
   [[nodiscard]] static std::expected<void, core::Error> Initialize();
 
-  // Renders the frame at `time_code`, or at the default time for none, with
-  // no other frame in progress: Session::StartFrame, every pass of each product
+  // Renders the frame at `time_code`, or at the default time for none, as the
+  // frame `number` of a run, which its samples are drawn by, with no other
+  // frame in progress: Session::StartFrame, every pass of each product
   // handed out, then Session::CommitFrame and Session::FinishFrame.
   [[nodiscard]] std::expected<void, core::Error> RenderFrame(
-      std::optional<double> time_code = std::nullopt);
+      std::optional<double> time_code = std::nullopt, std::uint32_t number = 0);
 
   // The pixels of the var named `var` of product `product`, in the
   // product's order, as the frame rendered last left them: the means of

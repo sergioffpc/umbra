@@ -584,7 +584,9 @@ std::expected<std::string, Error> SyncPhase(Session::State& state,
 
 // See Session::StartFrame.
 std::expected<void, Error> StartFrameOf(Session::State& state,
+                                        std::uint32_t number,
                                         std::optional<double> time_code) {
+  state.inputs.number = number;
   if (const auto begun = state.in_progress.Begin(time_code);
       !begun.has_value()) {
     return std::unexpected(begun.error());
@@ -664,6 +666,7 @@ std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
       .settings = *settings,
       .scene_path = std::string(path),
       .time_code = std::nullopt,
+      .number = 0,
   };
   return std::make_unique<Session>(std::move(state));
 }
@@ -674,9 +677,9 @@ std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
 // turns an exception into an error (src/delegate/edge.h).
 
 std::expected<void, Error> Session::StartFrame(
-    std::optional<double> time_code) {
-  return internal::AtEdge("Hydra",
-                          [&] { return StartFrameOf(*state_, time_code); });
+    std::uint32_t number, std::optional<double> time_code) {
+  return internal::AtEdge(
+      "Hydra", [&] { return StartFrameOf(*state_, number, time_code); });
 }
 
 std::expected<void, Error> Session::FinishFrame() {

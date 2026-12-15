@@ -221,7 +221,7 @@ class FakeStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::optional<double> /*time_code*/) override {
+      std::uint32_t /*number*/, std::optional<double> /*time_code*/) override {
     synced_.feed = passes_->FeedOf(0);
     synced_.render = std::make_unique<ProductRender>();
     synced_.schedule = &passes_->Rendering(0, synced_.render->partial);
@@ -1060,7 +1060,7 @@ class IdentifiedStage final : public NodeStage {
     return identity_;
   }
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::optional<double> /*time_code*/) override {
+      std::uint32_t /*number*/, std::optional<double> /*time_code*/) override {
     return std::vector<std::string>{};
   }
   std::expected<std::vector<DeviceCommit>, core::Error> CommitFrame() override {

@@ -3,12 +3,12 @@
 //
 // The frame parameters: what a device renders a render product with, besides
 // its render data. They are everything that may change from one product to the
-// next while the render data stays committed: the shutter, the camera, the
-// image, whether motion blur and depth of field are on, the samples per pixel,
-// the render vars to fill and what asks the device for copies of its film. See
-// include/umbra/device/device.h for devices and frames, and
-// include/umbra/device/pass_counter.h for the sample passes a product renders
-// in.
+// next while the render data stays committed: the frame's number, the shutter,
+// the camera, the image, whether motion blur and depth of field are on, the
+// samples per pixel, the render vars to fill and what asks the device for
+// copies of its film. See include/umbra/device/device.h for devices and frames,
+// and include/umbra/device/pass_counter.h for the sample passes a product
+// renders in.
 //
 // A device reads them only during its render of the product, so they
 // cross the boundary of the GPU module as views
@@ -74,6 +74,11 @@ struct FilmVar {
 // everything that may change from one product to the next while the
 // render data stays committed. It is valid during Device::Render only.
 struct FrameParameters {
+  // The frame's number in the run, from 0, in the order of the run's time
+  // codes: the same on every render node and in a resumed run, since the
+  // coordinator numbers the frames. Its samples are drawn by it, so that two
+  // frames' noise differs (see include/umbra/sampling/sampler.h).
+  std::uint32_t number = 0;
   // The interval the product integrates.
   Shutter shutter;
   // The camera it sees through: a camera the devices hold from the commits

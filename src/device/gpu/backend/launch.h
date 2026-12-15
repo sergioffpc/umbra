@@ -76,6 +76,9 @@ struct LaunchParams {
   device::FilmLayout layout;
   // The data window, which the film covers and the launch spans.
   device::PixelWindow window;
+  // The frame's number in the run, which its samples are drawn by
+  // (device::FrameParameters).
+  std::uint32_t frame = 0;
   // The passes of the batch: each pixel draws one sample per pass.
   device::PassBatch passes{};
   // The passes the film holds before the batch: 0 when it holds none, and

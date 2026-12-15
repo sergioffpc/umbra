@@ -316,7 +316,7 @@ std::expected<std::vector<std::string>, core::Error> FrameService::Sync(
     std::uint32_t number) {
   feeds_->Prepare(number);
   next_span_.emplace();
-  return stage_->SyncFrame(run_->time_codes.at(number));
+  return stage_->SyncFrame(number, run_->time_codes.at(number));
 }
 
 RenderNodeFigures FrameService::FiguresOf(

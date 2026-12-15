@@ -160,7 +160,9 @@ What umbra renders:
   aperture, f-stop and focus distance), physical exposure and shutter; prims
   that move within the shutter are sampled over it.
 - **Frames**: `--frames` and `--step` choose the time codes; by default, the
-  stage's start to end time codes.
+  stage's start to end time codes. Each frame has noise of its own, drawn by
+  its place among the run's frames, so that two runs over different frames
+  may give the same time code different noise.
 
 ## Where a render writes
 

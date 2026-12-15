@@ -123,7 +123,7 @@ class LoggedStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::optional<double> time_code) override {
+      std::uint32_t /*number*/, std::optional<double> time_code) override {
     synced_ = static_cast<std::uint32_t>(time_code.value_or(0.0));
     log_->Add(std::format("sync {}", synced_));
     // Its figures name the frame they are of: a sync of frame N counts

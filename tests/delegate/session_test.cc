@@ -390,6 +390,38 @@ TEST(SessionTest, PinholeDepthIsTheDistanceAlongTheRay) {
   EXPECT_LE(corner, along(offset + kReach, offset + kReach) * (1.0 + 1e-5));
 }
 
+// The frames of a run over a scene that does not move each draw samples of
+// their own, by the frame's number in the run: the depth of the pinhole's
+// plane, which varies with where in its pixel a ray leaves, differs between
+// two frames in every pixel off the axis, each of one sample, the same
+// pass. The number alone tells them apart, as the time code is the same; and
+// a session that renders frame 1 alone, as a render node that joins there or
+// a resumed run does, draws its samples as the one that rendered frame 0
+// before.
+TEST(SessionTest, FramesOfARunDrawOtherSamplesOfAStillScene) {
+  const std::string stage = StageText(Projection::kPerspective, -1000.0, 1);
+  auto run = StageRender::Open(stage);
+  ASSERT_TRUE(run.has_value()) << run.error().message();
+  ASSERT_TRUE((*run)->RenderFrame(1.0, 0).has_value());
+  const std::vector<float> first = PixelsOf(**run, "depth");
+  ASSERT_TRUE((*run)->RenderFrame(1.0, 1).has_value());
+  const std::vector<float> second = PixelsOf(**run, "depth");
+  auto joined = StageRender::Open(stage);
+  ASSERT_TRUE(joined.has_value()) << joined.error().message();
+  ASSERT_TRUE((*joined)->RenderFrame(1.0, 1).has_value());
+  const std::vector<float> alone = PixelsOf(**joined, "depth");
+
+  ASSERT_EQ(first.size(), kResolution * kResolution);
+  ASSERT_EQ(second.size(), first.size());
+  ASSERT_EQ(alone.size(), first.size());
+  for (std::size_t pixel = 0; pixel < first.size(); ++pixel) {
+    if (pixel != IndexOf(kMiddle, kMiddle, 1)) {
+      EXPECT_NE(first.at(pixel), second.at(pixel)) << "pixel " << pixel;
+    }
+    EXPECT_FLOAT_EQ(alone.at(pixel), second.at(pixel)) << "pixel " << pixel;
+  }
+}
+
 // The stage the edits change: an orthographic camera at the origin, looking
 // down -Z over 20 × 20 units, renders the color, albedo, normal and depth
 // vars at 16 × 16 pixels and 16 samples per pixel. Before it, from the
@@ -554,11 +586,12 @@ bool AgreeUpToRounding(float a, float b) {
 // (docs/adr/0013-devices-render-from-their-own-memory.md). Then renders the
 // edited stage at frame 2 from scratch, in a session of its own, whose device
 // builds its render data whole. Both frames 2 draw the same samples, since a
-// sample depends on its pixel, its index and the frame alone
-// (include/umbra/sampling/sampler.h), so their images agree up to rounding only
-// if the change set left the device holding the edited scene, no more and no
-// less. The edit must show: frame 1, of the stage before it, differs from the
-// fresh render somewhere, or the test would pass with the edit dropped.
+// sample depends on its pixel, its index and the frame's number in the run
+// alone, 0 for both (include/umbra/sampling/sampler.h), so their images agree
+// up to rounding only if the change set left the device holding the edited
+// scene, no more and no less. The edit must show: frame 1, of the stage before
+// it, differs from the fresh render somewhere, or the test would pass with the
+// edit dropped.
 void ExpectEditedFrameMatchesFreshRender(Edit edit) {
   auto edited = StageRender::Open(kEditedStage);
   ASSERT_TRUE(edited.has_value()) << edited.error().message();
@@ -870,9 +903,9 @@ def Scope "Render"
 // docs/architecture.md): a render node joins a distributed render at any
 // frame, and its passes are merged with those of render nodes that synced
 // every frame before. The images agree up to rounding, as a sample depends
-// on its pixel, its index and the frame alone
-// (include/umbra/sampling/sampler.h) and only the order of the running means
-// varies. Frame 1 must differ from frame 3, or the test would pass on a
+// on its pixel, its index and the frame's number in the run alone, 0 for all
+// of them (include/umbra/sampling/sampler.h), and only the order of the running
+// means varies. Frame 1 must differ from frame 3, or the test would pass on a
 // stage that does not move.
 TEST(SessionTest, FrameSyncedInOrderMatchesFrameJumpedTo) {
   auto in_order = StageRender::Open(kAnimatedStage);

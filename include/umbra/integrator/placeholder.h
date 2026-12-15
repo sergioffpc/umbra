@@ -63,6 +63,9 @@ struct PixelSampling {
   // The device's sampler cache, initialized (see
   // include/umbra/sampling/sampler.h).
   const void* sampler_cache;
+  // The frame's number in the run (see device::FrameParameters). Without a
+  // default, so that no backend leaves it out and draws every frame alike.
+  std::uint32_t frame;
   // The passes of the batch: each pixel draws one sample per pass.
   device::PassBatch passes;
 };
@@ -70,10 +73,10 @@ struct PixelSampling {
 // The placeholder integrator's value of the pixel at `column` and `row` over
 // the passes of `sampling`, whose camera rays `trace`, callable as
 // FirstHit(const CameraRay&), finds the first hits of: the mean of the
-// batch's samples, summed in registers. Pass s draws from the sampler of
-// (column, row, frame 0, index s), so a pixel gets the same samples on
-// every device, whichever renders the pass. An empty batch gives zeros,
-// which UpdateMean then ignores.
+// batch's samples, summed in registers. Pass s of frame f draws from the
+// sampler of (column, row, frame f, index s), so a pixel gets the same
+// samples on every device, whichever renders the pass, and others at
+// another frame. An empty batch gives zeros, which UpdateMean then ignores.
 template <typename Trace>
 UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
     const PixelSampling& sampling, std::int32_t column, std::int32_t row,
@@ -88,9 +91,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
   for (std::uint32_t index = sampling.passes.first; index < sampling.passes.end;
        ++index) {
     // The sampler of sample `index` of this pixel: the PMJ02 sequence's
-    // index-th point, randomized for this pixel.
-    const sampling::Sampler sampler(column, row, 0, static_cast<int>(index),
-                                    sampling.sampler_cache);
+    // index-th point, randomized for this pixel and this frame.
+    const sampling::Sampler sampler(
+        column, row, sampling::SamplerNumber(sampling.frame),
+        sampling::SamplerNumber(index), sampling.sampler_cache);
     const camera::CameraRay ray = camera::GenerateRay(
         *sampling.camera, column, row, DrawCameraSamples(sampler));
     const FirstHit hit = trace(ray);

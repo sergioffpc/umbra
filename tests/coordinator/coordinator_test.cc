@@ -275,9 +275,9 @@ class SessionStage final : public remote::NodeStage {
   }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::optional<double> time_code) override {
+      std::uint32_t number, std::optional<double> time_code) override {
     const std::scoped_lock lock(OpenUsdWork());
-    if (auto started = session_->StartFrame(time_code); !started) {
+    if (auto started = session_->StartFrame(number, time_code); !started) {
       return std::unexpected(started.error());
     }
     std::vector<std::string> paths;
@@ -629,6 +629,12 @@ std::string MovingStage() {
   return stage;
 }
 
+// Renders frame `frame` of MovingStage with `local`, as a run of the frames
+// from 1 on numbers it, from 0: its samples are those of the run's frame.
+std::expected<void, core::Error> RenderAsInRun(StageRender& local, int frame) {
+  return local.RenderFrame(frame, static_cast<std::uint32_t>(frame - 1));
+}
+
 // Expects the files the coordinator wrote in `out` of frame `frame`, the
 // beauty's and the aux's, to hold `local`'s images, a local render of the
 // same frame.
@@ -676,7 +682,7 @@ TEST_F(CoordinatorTest, RendersEachOfSeveralFramesAsALocalRenderDoes) {
   EXPECT_EQ(figures->render_nodes.front().commits.size(), 3U);
 
   for (const int frame : {1, 2, 3}) {
-    ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
+    ASSERT_TRUE(RenderAsInRun(**local, frame).has_value());
     ExpectFrameOf(out, frame, **local);
   }
 }
@@ -846,7 +852,7 @@ TEST_F(CoordinatorTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
     EXPECT_EQ(product.passes_folded, samples) << product.file;
   }
   for (const int frame : {1, 2, 3}) {
-    ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
+    ASSERT_TRUE(RenderAsInRun(**local, frame).has_value());
     ExpectFrameOf(out, frame, **local);
   }
 }
@@ -1314,7 +1320,7 @@ TEST_F(CoordinatorTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
         << product.file;
   }
   for (const int frame : {1, 2}) {
-    ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
+    ASSERT_TRUE(RenderAsInRun(**local, frame).has_value());
     ExpectFrameOf(out, frame, **local);
   }
 }
@@ -1478,7 +1484,7 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
   }
   EXPECT_FALSE(std::filesystem::exists(out / "checkpoint"));
   for (const int frame : {1, 2}) {
-    ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
+    ASSERT_TRUE(RenderAsInRun(**local, frame).has_value());
     ExpectFrameOf(out, frame, **local);
   }
 }
@@ -1567,7 +1573,7 @@ TEST_F(CoordinatorTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_FALSE(std::filesystem::exists(out / "checkpoint"));
   for (const int frame : {1, 2, 3}) {
-    ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
+    ASSERT_TRUE(RenderAsInRun(**local, frame).has_value());
     ExpectFrameOf(out, frame, **local);
   }
 }

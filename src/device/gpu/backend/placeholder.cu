@@ -189,6 +189,7 @@ extern "C" __global__ void __raygen__placeholder() {
   const umbra::integrator::PixelSampling sampling{
       .camera = &params.camera,
       .sampler_cache = reinterpret_cast<const void*>(params.sampler_cache),
+      .frame = params.frame,
       .passes = params.passes,
   };
   // A lambda, which the program calls directly, as OptiX requires.

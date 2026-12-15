@@ -147,6 +147,7 @@ Result<void> Renderer::Prepare(const device::FrameParameters& frame,
             .film = film_.address(),
             .layout = *layout,
             .window = frame.image.window,
+            .frame = frame.number,
             .passes = {},
             .rendered = 0,
         };

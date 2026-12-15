@@ -180,12 +180,12 @@ std::expected<Committed, Error> FrameCommit::CommitSettings(
           },
       .frame =
           {
+              .number = inputs_->number,
               .shutter = prims_->shutter,
               .camera = *camera,
               .image = {},
               .motion_blur = MotionBlur::kEnabled,
               .depth_of_field = DepthOfField::kEnabled,
-              .samples_per_pixel = 1,
               .vars = {},
           },
       .description = {},

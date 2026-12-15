@@ -19,6 +19,7 @@
 
 #include "node_stage.h"
 
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -57,8 +58,8 @@ class SessionStage final : public remote::NodeStage {
   }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::optional<double> time_code) override {
-    if (auto started = session_->StartFrame(time_code); !started) {
+      std::uint32_t number, std::optional<double> time_code) override {
+    if (auto started = session_->StartFrame(number, time_code); !started) {
       return std::unexpected(started.error());
     }
     std::vector<std::string> paths;

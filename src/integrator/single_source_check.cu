@@ -47,7 +47,8 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
                                  const light::LightShape* shape,
                                  const device::FilmLayout* layout, float* out) {
   const auto column = static_cast<std::int32_t>(threadIdx.x);
-  const sampling::Sampler sampler(column, 0, 0, 0, cache);
+  const sampling::Sampler sampler(column, 0, sampling::SamplerNumber(0U),
+                                  sampling::SamplerNumber(0U), cache);
   const camera::CameraRay ray =
       camera::GenerateRay(*model, column, 0, DrawCameraSamples(sampler));
   // The camera ray in the space of a light placed at the identity.
@@ -68,6 +69,7 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
   const PixelSampling sampling{
       .camera = model,
       .sampler_cache = cache,
+      .frame = 0,
       .passes = {.first = 0, .end = 1},
   };
   const auto trace = [&](const camera::CameraRay&) {

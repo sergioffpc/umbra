@@ -121,13 +121,14 @@ class Session {
   [[nodiscard]] const render::LoadStatistics& load_statistics() const
       UMBRA_LIFETIMEBOUND;
 
-  // Starts the stage at `time_code`, or at the default time for none: syncs it
-  // through Hydra and holds it from the devices, which may still render the
-  // frame before, until CommitFrame hands it to them. At most two frames
-  // are in progress, from their StartFrame to their FinishFrame: with two,
-  // or with the frame started before still held, it fails with kInternal.
-  // It first waits until every device has committed the frame started
-  // before, if any.
+  // Starts the stage at `time_code`, or at the default time for none, the
+  // run's frame `number`, from 0, which the devices draw its samples by
+  // (include/umbra/device/frame_parameters.h): syncs it through Hydra and holds
+  // it from the devices, which may still render the frame before, until
+  // CommitFrame hands it to them. At most two frames are in progress, from
+  // their StartFrame to their FinishFrame: with two, or with the frame started
+  // before still held, it fails with kInternal. It first waits until every
+  // device has committed the frame started before, if any.
   //
   // Hydra syncs the stage into the host copies of the delegate's prims, as
   // a phase of the render: "Syncing scene" for the first frame, which adds
@@ -229,7 +230,7 @@ class Session {
   // the errors of the sync and the commit's build; FinishFrame with the
   // others.
   [[nodiscard]] std::expected<void, core::Error> StartFrame(
-      std::optional<double> time_code);
+      std::uint32_t number, std::optional<double> time_code);
 
   // Hands the frame started last to the devices, and waits until every
   // device has committed it or sat it out; gives the commit's figures, each

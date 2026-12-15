@@ -80,7 +80,8 @@ Public headers (`include/umbra/device/`):
   `Device::last_commit` hands back the figures a device counted of its last
   commit.
 - `frame_parameters.h`: the frame parameters a device receives for each
-  product besides render data: its shutter, its camera, its image, its
+  product besides render data: the frame's number in the run, which its
+  samples are drawn by, its shutter, its camera, its image, its
   samples per pixel, the vars it renders and when it copies its film to the
   host. It is apart from `device.h` so that the GPU module's ABI includes it
   without the `Device` interface.

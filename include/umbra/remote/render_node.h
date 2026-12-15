@@ -168,13 +168,14 @@ class NodeStage {
   [[nodiscard]] virtual std::expected<render::StageIdentity, core::Error>
   Identity() const = 0;
 
-  // Syncs the stage at `time_code`, none for the default time, on the host
-  // alone: the devices, which may render the frame before, are not
-  // touched. Its products take their feeds from the service's
-  // ProductPasses as it syncs. Gives the prim paths of its products, in the
-  // RenderSettings' order: the settings' own path for their implicit one.
+  // Syncs the run's frame `number`, from 0 (kFrame), the stage at
+  // `time_code`, none for the default time, on the host alone: the devices,
+  // which may render the frame before, are not touched. Its products take their
+  // feeds from the service's ProductPasses as it syncs. Gives the prim paths of
+  // its products, in the RenderSettings' order: the settings' own path for
+  // their implicit one.
   [[nodiscard]] virtual std::expected<std::vector<std::string>, core::Error>
-  SyncFrame(std::optional<double> time_code) = 0;
+  SyncFrame(std::uint32_t number, std::optional<double> time_code) = 0;
 
   // How each product's camera sees the frame synced last, in the
   // RenderSettings' order, which the render node gives the coordinator with
