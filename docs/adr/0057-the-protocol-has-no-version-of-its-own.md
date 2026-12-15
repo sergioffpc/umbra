@@ -3,6 +3,10 @@
 Revised by docs/adr/0069-quantities-carry-their-unit.md: the protocol
 carries every duration as an `int64` of nanoseconds.
 
+Revised by docs/adr/0070-the-txt-record-says-the-build.md: the TXT record
+holds `version=` and `commit=` in place of `umbra=`, and its keys, which no
+program reads, are no longer a one-way door.
+
 This decision supersedes what three decisions say of the protocol's
 version: docs/adr/0031-a-cluster-runs-one-build-of-umbra.md, under which
 the version stays 1 and keeps its place in the greeting;

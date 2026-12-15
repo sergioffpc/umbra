@@ -1465,7 +1465,7 @@ before 1.0.0 or after, and takes nothing but a new build.
 A few formats outlive a build, read by another build or by another
 program; they are listed in
 [docs/architecture.md](docs/architecture.md#formats-that-outlive-a-build).
-The greeting's layout and the mDNS service type and TXT key do not
+The greeting's layout, the mDNS service type and the TXT keys do not
 change without an ADR of their own. The stats file and the line of
 `umbra render --dry-run` carry a `schema` field: adding a field keeps it;
 renaming or removing one, or changing what it holds, bumps it, and the
