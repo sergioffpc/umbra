@@ -25,9 +25,11 @@
 
 #include <array>
 #include <span>
+#include <string_view>
 
 #include "gf.h"
 #include "host_copy.h"
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
@@ -35,6 +37,25 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
+
+// The stage's own unit of length, `metersPerUnit` meters long: what Hydra
+// gives every length in. It stands in the delegate's reads only.
+struct SceneUnit {
+  static constexpr core::UnitScaling kScaling = core::UnitScaling::kFixed;
+  static constexpr std::string_view kSymbol = "units";
+};
+
+// A length in the stage's units.
+template <typename T>
+using SceneUnits = core::Quantity<SceneUnit, T>;
+
+// `length`, as Hydra gives it, in meters: k ℓ, with k `meters_per_unit`,
+// computed in double.
+[[nodiscard]] constexpr core::Meters<double> ToMeters(SceneUnits<float> length,
+                                                      double meters_per_unit) {
+  return core::Meters<double>(static_cast<double>(length.Value()) *
+                              meters_per_unit);
+}
 
 // The motion samples of a transform from `Space` to the world in the
 // stage's units converted to meters, one for one: the translation of each,

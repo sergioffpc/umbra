@@ -173,7 +173,9 @@ device::Light::Shape ChangeSetBuilder::ShapeOf(
               .radius = held.radius,
           };
         } else if constexpr (std::is_same_v<T, host::Light::Distant>) {
-          return device::Light::Distant{.angle = held.angle};
+          return device::Light::Distant{
+              .angular_diameter = held.angular_diameter,
+          };
         } else if constexpr (std::is_same_v<T, host::Light::Dome>) {
           return device::Light::Dome{
               .texture = TextureIdOf(held.texture),

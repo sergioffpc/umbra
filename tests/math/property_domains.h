@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstddef>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/rotation.h"
@@ -65,7 +66,7 @@ fuzztest::Domain<double> Scales();
 
 // An angle of rotation, in radians, over a whole turn, with the quarter
 // turns, whose sines and cosines are 0 and ±1.
-fuzztest::Domain<double> Angles();
+fuzztest::Domain<core::Radians<double>> Angles();
 
 // A vector of `Space`, each of its coordinates drawn from Coordinates.
 template <typename Space, typename T = double>
@@ -123,7 +124,7 @@ template <typename From, typename To, typename T = double>
 fuzztest::Domain<Transform<From, To, T>> InvertibleTransforms() {
   return fuzztest::Map(
       [](double scale_x, double scale_y, double scale_z,
-         const Direction<From, double>& axis, double angle,
+         const Direction<From, double>& axis, core::Radians<double> angle,
          const Point<To, double>& offset) {
         const auto scale =
             Transform<From, From, double>::Scaling(scale_x, scale_y, scale_z);

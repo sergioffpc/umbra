@@ -54,17 +54,22 @@
 #include "chi_square.h"
 #include "property_domains.h"
 #include "umbra/camera/frame_camera.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/device.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/plane.h"
+#include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
 
 namespace umbra::camera {
 namespace {
+
+// A length of a camera, as render data holds it.
+using Meters = core::Meters<double>;
 
 // A camera's transform, as render data holds it.
 using CameraToWorld = math::Transformd<math::Camera, math::World>;
@@ -87,12 +92,12 @@ device::Camera PinholeCamera(
       .path = "/cam",
       .projection = device::Projection::kPerspective,
       .camera_to_world = camera_to_world,
-      .focal_length = 1.0,
-      .aperture = {2.0, 1.0},
-      .aperture_offset = {0.0, 0.0},
-      .clipping_range = {0.5, 100.0},
+      .focal_length = Meters(1.0),
+      .aperture = {Meters(2.0), Meters(1.0)},
+      .aperture_offset = {Meters(0.0), Meters(0.0)},
+      .clipping_range = {Meters(0.5), Meters(100.0)},
       .f_stop = 0.0,
-      .focus_distance = 0.0,
+      .focus_distance = Meters(0.0),
       .exposure_scale = 1.0F,
   };
 }
@@ -251,7 +256,7 @@ TEST(ConformApertureTest, AdjustsThePixelAspectRatio) {
   // An aperture of aspect 2 over 8 × 2 pixels: each pixel is half as wide as
   // it is high.
   const device::ConformedAperture conformed = ConformAperture(
-      {2.0, 1.0}, {8, 2}, 1.0,
+      {Meters(2.0), Meters(1.0)}, {8, 2}, 1.0,
       device::AspectRatioConformPolicy::kAdjustPixelAspectRatio);
 
   EXPECT_DOUBLE_EQ(conformed.pixel_aspect_ratio, 0.5);
@@ -274,7 +279,7 @@ TEST(GenerateRayTest, TakesThePixelAspectRatio) {
 // offset itself.
 TEST(GenerateRayTest, ShiftsByTheApertureOffset) {
   device::Camera camera = PinholeCamera();
-  camera.aperture_offset = {0.5, 0.25};
+  camera.aperture_offset = {Meters(0.5), Meters(0.25)};
   const device::FrameParameters frame = FrameOf(ImageOf(
       {8, 2}, device::AspectRatioConformPolicy::kAdjustPixelAspectRatio));
 
@@ -292,12 +297,12 @@ TEST(GenerateRayTest, ClipsToTheClippingRange) {
   const CameraRay center = RayAt(PinholeCamera(), frame, 1, 1, kBottomRight);
   const CameraRay corner = RayAt(PinholeCamera(), frame, 0, 0, kTopLeft);
 
-  EXPECT_FLOAT_EQ(center.t_min, 0.5F);
-  EXPECT_FLOAT_EQ(center.t_max, 100.0F);
+  EXPECT_FLOAT_EQ(center.t_min.Value(), 0.5F);
+  EXPECT_FLOAT_EQ(center.t_max.Value(), 100.0F);
   // The corner's direction is (−1, 1, −1): its planes are √3 times as
   // far along it.
-  EXPECT_FLOAT_EQ(corner.t_min, 0.5F * std::sqrt(3.0F));
-  EXPECT_FLOAT_EQ(corner.t_max, 100.0F * std::sqrt(3.0F));
+  EXPECT_FLOAT_EQ(corner.t_min.Value(), 0.5F * std::sqrt(3.0F));
+  EXPECT_FLOAT_EQ(corner.t_max.Value(), 100.0F * std::sqrt(3.0F));
 }
 
 // An orthographic ray leaves from its screen point, in meters, parallel to
@@ -313,7 +318,7 @@ TEST(GenerateRayTest, ProjectsOrthographically) {
 
   ExpectVector(ray.origin, {-2.0F, 0.5F, 0.0F});
   ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
-  EXPECT_FLOAT_EQ(ray.t_min, 0.5F);
+  EXPECT_FLOAT_EQ(ray.t_min.Value(), 0.5F);
 }
 
 // A camera whose lens, of f-number 1 and focal length 1, is 0.5 in radius,
@@ -321,7 +326,7 @@ TEST(GenerateRayTest, ProjectsOrthographically) {
 device::Camera LensCamera() {
   device::Camera camera = PinholeCamera();
   camera.f_stop = 1.0;
-  camera.focus_distance = 10.0;
+  camera.focus_distance = Meters(10.0);
   return camera;
 }
 
@@ -363,7 +368,7 @@ TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
     const CameraRay ray = RayAt(LensCamera(), frame, 0, 0, samples);
     // The pinhole ray of the corner, (-1, 1, -1), meets the plane in focus at
     // (-10, 10, -10).
-    const float distance = -10.0F / ray.direction.z();
+    const core::Meters<float> distance(-10.0F / ray.direction.z());
     ExpectVector(ray.origin + (distance * ray.direction),
                  {-10.0F, 10.0F, -10.0F});
   }
@@ -439,7 +444,7 @@ TEST(GenerateRayTest, GivesWorldDirectionsOfUnitLength) {
       RayAt(PinholeCamera(camera_to_world), frame, 1, 1, kBottomRight);
 
   ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
-  EXPECT_FLOAT_EQ(ray.t_min, 1.0F);
+  EXPECT_FLOAT_EQ(ray.t_min.Value(), 1.0F);
 }
 
 // A thin lens of radius 1 m, focused 1 m away, at the world's origin, whose
@@ -450,10 +455,10 @@ CameraModel UnitLens() {
       .resolution = {1.0F, 1.0F},
       .screen_min = {-1.0F, -1.0F},
       .screen_size = {2.0F, 2.0F},
-      .lens_radius = 1.0F,
-      .focus_distance = 1.0F,
-      .near = 0.1F,
-      .far = 10.0F,
+      .lens_radius = core::Meters<float>(1.0F),
+      .focus_distance = core::Meters<float>(1.0F),
+      .near = core::Meters<float>(0.1F),
+      .far = core::Meters<float>(10.0F),
       .motion_blur = device::MotionBlur::kDisabled,
   };
 }
@@ -606,9 +611,10 @@ struct Axial {
   float scale = 0.0F;
 };
 
-// Where the point of `ray` at the distance `along` lies along the axis of
-// the camera of `model`, at the ray's time.
-Axial AxialOf(const CameraModel& model, const CameraRay& ray, float along) {
+// Where the point of `ray` at `along` lies along the axis of the camera of
+// `model`, at the ray's time.
+Axial AxialOf(const CameraModel& model, const CameraRay& ray,
+              math::RayParameter<float> along) {
   const math::Pointf<math::World> point =
       ray.origin + (along * ray.direction.AsVector());
   const math::Pointf<math::Camera> local = math::Inverse(
@@ -628,16 +634,16 @@ void ClipsAtTheNearAndFarPlanes(const CameraModel& model, std::int32_t column,
                                 std::int32_t row,
                                 const CameraSamples& samples) {
   const CameraRay ray = GenerateRay(model, column, row, samples);
-  EXPECT_GT(ray.t_min, 0.0F);
+  EXPECT_GT(ray.t_min, math::RayParameter<float>());
   EXPECT_LT(ray.t_min, ray.t_max);
   const float unit = kClippingUlps *
                      math::testing::ConditionNumber(
                          camera_rays_internal::CameraToWorld(model, ray.time)) *
                      std::numeric_limits<float>::epsilon();
   const Axial near = AxialOf(model, ray, ray.t_min);
-  EXPECT_NEAR(near.distance, model.near, unit * near.scale);
+  EXPECT_NEAR(near.distance, model.near.Value(), unit * near.scale);
   const Axial far = AxialOf(model, ray, ray.t_max);
-  EXPECT_NEAR(far.distance, model.far, unit * far.scale);
+  EXPECT_NEAR(far.distance, model.far.Value(), unit * far.scale);
 }
 FUZZ_TEST(GenerateRayTest, ClipsAtTheNearAndFarPlanes)
     .WithDomains(testing::CameraModels(), testing::PixelIndices(),

@@ -41,6 +41,7 @@
 
 #include <type_traits>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/math/direction.h"
@@ -69,13 +70,14 @@ class Rotation {
     return FromImath(Imath::Quat<T>(real, i_part, j_part, k_part).normalized());
   }
 
-  // The rotation by `angle`, in radians, about `axis`, counterclockwise
-  // looking down the axis toward the origin: cos(θ/2) + sin(θ/2) a, as
-  // Imath's setAxisAngle makes it.
+  // The rotation by `angle` about `axis`, counterclockwise looking down the
+  // axis toward the origin: cos(θ/2) + sin(θ/2) a, as Imath's setAxisAngle
+  // makes it.
   UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Rotation AboutAxis(
-      const Direction<From, T>& axis, T angle) UMBRA_NONBLOCKING {
+      const Direction<From, T>& axis,
+      core::Radians<T> angle) UMBRA_NONBLOCKING {
     Imath::Quat<T> quaternion;
-    quaternion.setAxisAngle(imath_internal::ToImath(axis), angle);
+    quaternion.setAxisAngle(imath_internal::ToImath(axis), angle.Value());
     return FromImath(quaternion);
   }
 

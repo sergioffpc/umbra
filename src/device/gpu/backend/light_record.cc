@@ -9,12 +9,12 @@
 
 #include <array>
 #include <cstdint>
-#include <numbers>
 #include <optional>
 #include <utility>
 #include <variant>
 
 #include "rows.h"
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/render_data.h"
 
@@ -27,35 +27,29 @@ std::uint32_t TextureOf(const std::optional<device::TextureId>& texture) {
   return texture.has_value() ? std::to_underlying(*texture) : kNoTexture;
 }
 
-// The angle of `degrees` degrees, in radians, rounded to float: a half turn,
-// 180 degrees, is π radians.
-float RadiansOf(double degrees) {
-  return static_cast<float>(degrees * std::numbers::pi / 180.0);
-}
-
-// Fills the record of a light with what its shape gives: its sizes, in
-// meters, a distant light's angular diameter, in radians, and the texture,
-// format and orientation of a rect or a dome.
+// Fills the record of a light with what its shape gives: its sizes, a
+// distant light's angular diameter, and the texture, format and orientation
+// of a rect or a dome.
 class ShapeVisitor {
  public:
   explicit ShapeVisitor(LightRecord& record UMBRA_LIFETIMEBOUND)
       : record_(&record) {}
 
   void operator()(const device::Light::Sphere& sphere) const {
-    Size(sphere.radius, 0.0);
+    Size(sphere.radius, {});
   }
   void operator()(const device::Light::Rect& rect) const {
     Size(rect.width, rect.height);
     record_->texture = TextureOf(rect.texture);
   }
   void operator()(const device::Light::Disk& disk) const {
-    Size(disk.radius, 0.0);
+    Size(disk.radius, {});
   }
   void operator()(const device::Light::Cylinder& cylinder) const {
     Size(cylinder.length, cylinder.radius);
   }
   void operator()(const device::Light::Distant& distant) const {
-    record_->angular_diameter = RadiansOf(distant.angle);
+    record_->angular_diameter = core::Radians<float>(distant.angular_diameter);
   }
   void operator()(const device::Light::Dome& dome) const {
     record_->texture = TextureOf(dome.texture);
@@ -67,9 +61,9 @@ class ShapeVisitor {
   }
 
  private:
-  // Sets the record's two sizes, in meters, rounded to float.
-  void Size(double first, double second) const {
-    record_->size = {static_cast<float>(first), static_cast<float>(second)};
+  // Sets the record's two sizes, rounded to float.
+  void Size(core::Meters<double> first, core::Meters<double> second) const {
+    record_->size = {core::Meters<float>(first), core::Meters<float>(second)};
   }
 
   // The record it fills, which outlives it.

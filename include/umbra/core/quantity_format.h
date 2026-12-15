@@ -13,14 +13,16 @@
 //   1.5 KiB   900 B   3 GiB    binary prefixes, a step of 1024
 //   250 ms   1 min 30 s        the divisions of time: ns, µs, ms, s, then
 //   2 h 5 min                  minutes and seconds, then hours and minutes
-//   6500 K   550 nm            no prefix at all
+//   6500 K   550 nm   90°      no prefix at all
 //
 // A number has three significant digits, as many as a person compares at a
 // glance, and never fewer than the digits of its whole part ("1023 B"); the
 // zeros that end a decimal are left out ("1.5 KiB", not "1.50 KiB"). Below
 // a minute, a duration takes an SI prefix of the second; from a minute, it
 // is written in whole seconds, and from an hour in whole minutes. A unit of
-// time divisions holds seconds.
+// time divisions holds seconds. An angle is written in degrees, whatever it
+// holds, since few people read radians, and its sign follows the number at
+// once.
 //
 // A column of values that must align fixes its unit in the format:
 // std::format("{:MiB}", size) writes "1024 MiB" for a GiB. The unit is
@@ -42,6 +44,7 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <format>
 #include <string>
 #include <string_view>
@@ -180,6 +183,19 @@ struct std::formatter<umbra::core::Quantity<U, Rep>, char> {
   std::string_view fixed_;
   // How many of the quantity's units one of `fixed_` holds.
   double factor_ = 1.0;
+};
+
+// An angle in radians as the same angle in degrees, with its options.
+template <std::floating_point Rep>
+struct std::formatter<umbra::core::Radians<Rep>, char>
+    : std::formatter<umbra::core::Degrees<Rep>, char> {
+  // Writes `angle` into the context's output.
+  template <typename Context>
+  Context::iterator format(umbra::core::Radians<Rep> angle,
+                           Context& context) const {
+    return std::formatter<umbra::core::Degrees<Rep>, char>::format(
+        umbra::core::ToDegrees(angle), context);
+  }
 };
 
 // A fraction as a percentage.

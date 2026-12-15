@@ -47,6 +47,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -54,6 +55,7 @@
 #include <vector>
 
 #include "ies_tilt.h"
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/frame_parameters.h"
@@ -281,14 +283,14 @@ struct MeshMemberFlags {
 // The one grouping of a mesh's members, which views.cc reads.
 inline constexpr MeshMemberFlags kMeshMembers{};
 
-// An IES profile, in type C photometry, its angles in radians: the host
-// copy behind device::IesProfile, whose members say the units and ranges.
-// See src/delegate/ies_profile.h.
+// An IES profile, in type C photometry: the host copy behind
+// device::IesProfile, whose members say the units and ranges. See
+// src/delegate/ies_profile.h.
 struct IesProfile {
   // Ascending, within 0 and π: 0 is the profile's nadir.
-  HostBuffer<float> vertical_angles;
+  HostBuffer<core::Radians<float>> vertical_angles;
   // Ascending, within 0 and 2π.
-  HostBuffer<float> horizontal_angles;
+  HostBuffer<core::Radians<float>> horizontal_angles;
   // The luminous intensity, in candelas, at each angle: as many as vertical
   // angles for each horizontal angle, one horizontal angle after another.
   HostBuffer<float> candelas;
@@ -304,40 +306,37 @@ struct IesProfile {
   std::optional<IesTilt> tilt;
 };
 
-// A light, an emitter of one of six shapes or a portal, in meters: the host
-// copy behind device::Light, whose shapes and members say their axes and
-// units in full (include/umbra/device/light.h). How UsdLux's
-// intensity, exposure and normalize make its emission is in
-// src/delegate/light.h; how a ray meets each shape is in
-// include/umbra/light/light_shapes.h.
+// A light, an emitter of one of six shapes or a portal: the host copy behind
+// device::Light, whose shapes and members say their axes and units in full
+// (include/umbra/device/light.h). How UsdLux's intensity, exposure and
+// normalize make its emission is in src/delegate/light.h; how a ray meets each
+// shape is in include/umbra/light/light_shapes.h.
 struct Light {
-  // A sphere around its origin; its radius in meters.
+  // A sphere around its origin.
   struct Sphere {
-    double radius = 0.0;
+    core::Meters<double> radius{0.0};
   };
   // A rectangle in its XY plane, centered on its origin, emitting toward
-  // -Z; its sides in meters, along X then Y.
+  // -Z; its sides along X then Y.
   struct Rect {
-    double width = 0.0;
-    double height = 0.0;
+    core::Meters<double> width{0.0};
+    core::Meters<double> height{0.0};
     // The texture that colors it, if any.
     std::optional<Texture> texture;
   };
-  // A disk in its XY plane, centered on its origin, emitting toward -Z;
-  // its radius in meters.
+  // A disk in its XY plane, centered on its origin, emitting toward -Z.
   struct Disk {
-    double radius = 0.0;
+    core::Meters<double> radius{0.0};
   };
-  // A cylinder along its X axis, centered on its origin, without caps; its
-  // length and radius in meters.
+  // A cylinder along its X axis, centered on its origin, without caps.
   struct Cylinder {
-    double length = 0.0;
-    double radius = 0.0;
+    core::Meters<double> length{0.0};
+    core::Meters<double> radius{0.0};
   };
-  // A light infinitely far away, shining toward -Z; `angle` is the
-  // diameter it subtends, in degrees, 0 for parallel light.
+  // A light infinitely far away, shining toward -Z, by the diameter it
+  // subtends: 0 for parallel light.
   struct Distant {
-    double angle = 0.0;
+    core::Radians<double> angular_diameter{0.0};
   };
   // The environment, infinitely far away.
   struct Dome {
@@ -374,9 +373,9 @@ struct Light {
   // The temperature, in kelvin, of the blackbody that multiplies its color;
   // none for its color alone.
   std::optional<float> color_temperature;
-  // The half-angle, in degrees, of the cone around -Z outside which it
-  // emits nothing, from 0 to 180; 180 for no cone.
-  float cone_angle = 180.0F;
+  // The half-angle of the cone around -Z outside which it emits nothing,
+  // from 0 to π; π for no cone.
+  core::Radians<float> cone_angle{std::numbers::pi_v<float>};
   // The candela distribution that shapes its emission, if any.
   std::optional<IesProfile> ies_profile;
   // Its placements, without primvars.
@@ -386,7 +385,7 @@ struct Light {
   HostBuffer<float> tilt_factors;
 };
 
-// A camera, in meters: the host copy behind device::Camera. The camera
+// A camera: the host copy behind device::Camera. The camera
 // model these members describe, pinhole or thin lens, is in
 // include/umbra/camera/camera_rays.h.
 struct Camera {
@@ -396,19 +395,18 @@ struct Camera {
   Projection projection = Projection::kPerspective;
   // Its transform, one per motion sample.
   HostBuffer<math::Transformd<math::Camera, math::World>> camera_to_world;
-  // The distance from the lens to the film, in meters.
-  double focal_length = 0.0;
-  // The film's size, in meters, horizontal then vertical.
-  std::array<double, 2> aperture{};
-  // The film's offset from the lens axis, in meters, horizontal then
-  // vertical.
-  std::array<double, 2> aperture_offset{};
-  // The near and far clipping distances, in meters along -Z.
-  std::array<double, 2> clipping_range{};
+  // The distance from the lens to the film.
+  core::Meters<double> focal_length{0.0};
+  // The film's size, horizontal then vertical.
+  std::array<core::Meters<double>, 2> aperture{};
+  // The film's offset from the lens axis, horizontal then vertical.
+  std::array<core::Meters<double>, 2> aperture_offset{};
+  // The near and far clipping distances, along -Z.
+  std::array<core::Meters<double>, 2> clipping_range{};
   // The lens's f-number; 0 for a pinhole, with no depth of field.
   double f_stop = 0.0;
-  // The distance in focus, in meters along -Z.
-  double focus_distance = 0.0;
+  // The distance in focus, along -Z.
+  core::Meters<double> focus_distance{0.0};
   // The linear scale of its physical exposure at the frame; 1 with the
   // default exposure attributes.
   float exposure_scale = 1.0F;

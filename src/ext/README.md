@@ -63,8 +63,8 @@ traces its rays through Embree's API.
 The CUDA and OptiX bridges, `umbra::ext::cuda` and `umbra::ext::optix`, are
 linked only into the GPU module (`src/device/gpu/backend/`), which links no
 umbra module: they are built position-independent with
-`umbra_add_ext_module(... LOADABLE ...)`, see core's headers without
-linking it, return their errors as messages, as the module does, and log
+`umbra_add_ext_module(... LOADABLE ...)`, see core's headers, and
+OptiX's math's too, without linking them, return their errors as messages, as the module does, and log
 what they cannot return through the function and threshold the module
 hands them (`SetLog`). Each of their calls takes the message of its error
 as a format string and its arguments, core's `LazyFormat`
@@ -78,7 +78,9 @@ defines its function table (`optix.h`), translates its errors
 (`errors.h`), owns its context, modules, program groups and pipelines
 (`owners.h`), routes the context's messages and those of its compiles into
 the log, and wraps the host calls the module makes (`host.h`). The GPU
-module's programs call OptiX's device intrinsics directly.
+module's programs trace rays and report hits through its inline functions
+(`programs.h`), which take and give umbra's typed ray parameters, and call
+OptiX's other device intrinsics directly.
 
 The OSL bridge, `umbra::ext::osl`, creates the error handler that routes
 the messages of OSL's shading systems into the log, logs OSL's version,

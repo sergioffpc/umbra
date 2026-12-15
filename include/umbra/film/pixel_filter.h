@@ -85,11 +85,13 @@
 #include <limits>
 #include <numbers>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/math/plane.h"
 #include "umbra/math/scalar.h"
 #include "umbra/math/spaces.h"
+#include "umbra/math/trigonometry.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -118,9 +120,9 @@ inline constexpr float kTwoPi = 2.0F * std::numbers::pi_v<float>;
 // The window w(s) at s = `across`, from 0 to 1 across its width: 1 at its
 // center, about 6·10⁻⁵ at either edge. Unitless.
 UMBRA_HOST_DEVICE inline float Window(float across) UMBRA_NONBLOCKING {
-  return kA0 - (kA1 * std::cos(kTwoPi * across)) +
-         (kA2 * std::cos(2.0F * kTwoPi * across)) -
-         (kA3 * std::cos(3.0F * kTwoPi * across));
+  return kA0 - (kA1 * math::Cos(core::Radians<float>(kTwoPi * across))) +
+         (kA2 * math::Cos(core::Radians<float>(2.0F * kTwoPi * across))) -
+         (kA3 * math::Cos(core::Radians<float>(3.0F * kTwoPi * across)));
 }
 
 // Where Cumulative hands over from its series about s = 0 to the closed
@@ -201,9 +203,12 @@ UMBRA_HOST_DEVICE inline float Cumulative(float across) UMBRA_NONBLOCKING {
     return across * sum;
   }
   const float integral =
-      (kA0 * across) - (kA1 / kTwoPi * std::sin(kTwoPi * across)) +
-      (kA2 / (2.0F * kTwoPi) * std::sin(2.0F * kTwoPi * across)) -
-      (kA3 / (3.0F * kTwoPi) * std::sin(3.0F * kTwoPi * across));
+      (kA0 * across) -
+      (kA1 / kTwoPi * math::Sin(core::Radians<float>(kTwoPi * across))) +
+      (kA2 / (2.0F * kTwoPi) *
+       math::Sin(core::Radians<float>(2.0F * kTwoPi * across))) -
+      (kA3 / (3.0F * kTwoPi) *
+       math::Sin(core::Radians<float>(3.0F * kTwoPi * across)));
   return integral / kA0;
 }
 

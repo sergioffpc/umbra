@@ -16,12 +16,13 @@
 // choosing; the render delegate scales every length by the stage's
 // metersPerUnit as it syncs (see src/delegate/meters.h), so that a light's
 // radius, a camera's focal length and a mesh's points agree whatever the
-// stage's unit. Angles are in degrees where UsdLux gives them in degrees
-// (a light's cone angle, a distant light's angle) and in radians elsewhere
-// (an IES profile's angles). Times are relative to the frame: the shutter
-// runs from its open to its close, and a prim that moves gives one value
-// per motion sample, equally spaced over the shutter (see
-// src/delegate/motion.h).
+// stage's unit. Angles are in radians: the delegate converts the degrees
+// UsdLux and IES files author as it reads them. Both are typed by their
+// unit, core::Meters and core::Radians (include/umbra/core/quantity.h), but
+// for the coordinates of points and transforms, typed by their space. Times are
+// relative to the frame: the shutter runs from its open to its close, and a
+// prim that moves gives one value per motion sample, equally spaced over the
+// shutter (see src/delegate/motion.h).
 //
 // Colors are in ACEScg, the reference color space: linear RGB on the AP1
 // primaries with the D60 white point, in which the renderer works and

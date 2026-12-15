@@ -25,7 +25,8 @@
 // meters is no area by itself; a product that means something in a
 // renderer is a named function where it is written, as a change of unit
 // is (ToRadians, ToDegrees). A quantity of one Rep and the same quantity of
-// another do not mix either: a change of precision is a conversion too.
+// another do not mix either: a change of precision is a conversion too, an
+// explicit one, as it is between umbra::math's values.
 //
 // A raw number stands only at a boundary: a call into a dependency, the
 // encoders of the wire and the files. There a quantity is made from its
@@ -45,6 +46,7 @@
 #include <compare>
 #include <concepts>
 #include <cstdint>
+#include <numbers>
 #include <string_view>
 #include <type_traits>
 
@@ -66,7 +68,7 @@ enum class UnitScaling : std::uint8_t {
   // The divisions of time, from seconds: ns, µs, ms, s, then minutes and
   // hours.
   kTime,
-  // No prefix at all: kelvin, nanometers, stops.
+  // No prefix at all: degrees, kelvin, nanometers, stops.
   kFixed,
 };
 
@@ -100,6 +102,13 @@ class Quantity {
     static_assert(sizeof(Quantity) == sizeof(Rep));
     static_assert(std::is_trivially_copyable_v<Quantity>);
   }
+
+  // The quantity `other` is, its number in the type Rep, rounded where Rep
+  // is narrower: an explicit conversion, which keeps the unit.
+  template <typename Other>
+    requires(!std::same_as<Other, Rep>)
+  UMBRA_HOST_DEVICE constexpr explicit Quantity(const Quantity<U, Other>& other)
+      : Quantity(static_cast<Rep>(other.Value())) {}
 
   // The raw number, in the unit `U`, for a boundary to hand over.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Rep Value() const { return value_; }
@@ -187,6 +196,60 @@ using Bytes = Quantity<Byte, std::uint64_t>;
 inline constexpr Bytes kKiB(std::uint64_t{1} << 10U);
 inline constexpr Bytes kMiB(std::uint64_t{1} << 20U);
 inline constexpr Bytes kGiB(std::uint64_t{1} << 30U);
+
+// Meters, the unit of every length in render data: the delegate converts a
+// stage's own units into them as it syncs (src/delegate/meters.h).
+struct Meter {
+  static constexpr UnitScaling kScaling = UnitScaling::kSi;
+  static constexpr std::string_view kSymbol = "m";
+};
+
+// A length in meters.
+template <typename Rep>
+using Meters = Quantity<Meter, Rep>;
+
+// Radians, the unit of every angle in render data and the only one the
+// trigonometric functions take (include/umbra/math/trigonometry.h): the
+// length of the arc an angle cuts from a circle of radius 1, so that a half
+// turn is π. An angle is written for a person in degrees, whatever it holds
+// (include/umbra/core/quantity_format.h).
+struct Radian {
+  static constexpr UnitScaling kScaling = UnitScaling::kFixed;
+  static constexpr std::string_view kSymbol = "rad";
+};
+
+// An angle in radians. Which angle it is, a diameter or a half-angle, is in
+// the name and the documentation of what holds it.
+template <typename Rep>
+using Radians = Quantity<Radian, Rep>;
+
+// Degrees, 180 to the half turn: the unit UsdLux and IES files author
+// angles in, and people read them in. They stand only at those boundaries.
+struct Degree {
+  static constexpr UnitScaling kScaling = UnitScaling::kFixed;
+  static constexpr std::string_view kSymbol = "°";
+};
+
+// An angle in degrees.
+template <typename Rep>
+using Degrees = Quantity<Degree, Rep>;
+
+// `angle` in radians: 180 degrees are π. Computed in double, and rounded
+// once to Rep, so that a half turn is exactly the π of Rep.
+template <std::floating_point Rep>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Radians<Rep> ToRadians(
+    Degrees<Rep> angle) {
+  return Radians<Rep>(static_cast<Rep>(static_cast<double>(angle.Value()) *
+                                       std::numbers::pi / 180.0));
+}
+
+// `angle` in degrees, computed as ToRadians computes it.
+template <std::floating_point Rep>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Degrees<Rep> ToDegrees(
+    Radians<Rep> angle) {
+  return Degrees<Rep>(static_cast<Rep>(static_cast<double>(angle.Value()) *
+                                       180.0 / std::numbers::pi));
+}
 
 }  // namespace umbra::core
 

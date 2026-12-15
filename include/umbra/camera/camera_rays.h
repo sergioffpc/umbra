@@ -116,6 +116,7 @@
 #include <iterator>
 #include <numbers>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/device/image.h"
@@ -123,8 +124,10 @@
 #include "umbra/math/direction.h"
 #include "umbra/math/plane.h"
 #include "umbra/math/projection.h"
+#include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
+#include "umbra/math/trigonometry.h"
 #include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -158,21 +161,23 @@ struct CameraModel {
   math::Point2f<math::Screen> screen_min;
   // The screen window's width and height, in the units of screen_min.
   math::Vector2f<math::Screen> screen_size;
-  // The lens's radius r = F / (2N), in meters: 0 for a pinhole.
-  float lens_radius = 0.0F;
-  // The distance d from the lens to the plane in focus, in meters along the
-  // camera's -Z axis; read only when lens_radius is positive.
-  float focus_distance = 0.0F;
-  // The near clipping distance n, in meters along the camera's -Z axis.
-  float near = 0.0F;
-  // The far clipping distance f, in meters along the camera's -Z axis.
-  float far = 0.0F;
+  // The lens's radius r = F / (2N): 0 for a pinhole.
+  core::Meters<float> lens_radius{0.0F};
+  // The distance d from the lens to the plane in focus, along the camera's
+  // -Z axis; read only when lens_radius is positive.
+  core::Meters<float> focus_distance{0.0F};
+  // The near clipping distance n, along the camera's -Z axis.
+  core::Meters<float> near{0.0F};
+  // The far clipping distance f, along the camera's -Z axis.
+  core::Meters<float> far{0.0F};
   // Whether rays take their time from their samples or the frame's.
   device::MotionBlur motion_blur = device::MotionBlur::kEnabled;
   // When the frame is, from 0 when the shutter opens to 1 when it closes:
   // the time of every ray without motion blur.
   float frame_time = 0.0F;
 };
+// A program reads it as the host writes it.
+static_assert(sizeof(CameraModel) == 1080);
 
 // The projection of `camera`, its aperture conformed to `image`, from its
 // own space to the NDC of OpenEXR's worldToNDC: the screen window from
@@ -204,14 +209,14 @@ struct CameraRay {
   // Where it leaves the camera: the lens point, the lens's center for a
   // pinhole, or the screen point for an orthographic camera.
   math::Pointf<math::World> origin;
-  // Its direction, which makes distances along it, t_min and t_max among
-  // them, distances in meters (see include/umbra/math/direction.h).
+  // Its direction, of unit length, which makes its t a distance in meters
+  // (math::DistanceAlong in include/umbra/math/ray.h).
   math::Directionf<math::World> direction;
-  // The distances along it, in meters, at which it crosses the near and
-  // the far clipping planes: it sees only what lies from t_min to t_max.
-  float t_min = 0.0F;
+  // The t at which it crosses the near and the far clipping planes: it sees
+  // only what lies from t_min to t_max.
+  math::RayParameter<float> t_min{0.0F};
   // See t_min.
-  float t_max = 0.0F;
+  math::RayParameter<float> t_max{0.0F};
   // When it is cast, from 0 when the shutter opens to 1 when it closes.
   float time = 0.0F;
 };
@@ -237,10 +242,10 @@ UMBRA_HOST_DEVICE inline math::Point2f<math::Lens> ConcentricDisk(
   // center, which covers the opposite wedge with the same formula.
   const bool wide = std::fabs(across) > std::fabs(down);
   const float radius = wide ? across : down;
-  const float angle =
-      wide ? kQuarterPi * (down / across)
-           : (2.0F * kQuarterPi) - (kQuarterPi * (across / down));
-  return {radius * std::cos(angle), radius * std::sin(angle)};
+  const core::Radians<float> angle(wide ? kQuarterPi * (down / across)
+                                        : (2.0F * kQuarterPi) -
+                                              (kQuarterPi * (across / down)));
+  return {radius * math::Cos(angle), radius * math::Sin(angle)};
 }
 
 // The camera-to-world transform of `model` at `time`, from 0 when the
@@ -304,16 +309,19 @@ UMBRA_HOST_DEVICE inline LocalRay CameraSpaceRay(
   }
   // The pinhole ray's direction, to the screen point on the plane z = −1.
   const math::Vectorf<math::Camera> pinhole(screen.x(), screen.y(), -1.0F);
-  if (model.lens_radius <= 0.0F) {
+  if (model.lens_radius <= core::Meters<float>()) {
     return {.origin = {}, .direction = pinhole};
   }
   const math::Point2f<math::Lens> disk = ConcentricDisk(lens);
-  const math::Pointf<math::Camera> origin(model.lens_radius * disk.x(),
-                                          model.lens_radius * disk.y(), 0.0F);
+  // Coordinates are numbers, in meters.
+  const float lens_radius = model.lens_radius.Value();
+  const math::Pointf<math::Camera> origin(lens_radius * disk.x(),
+                                          lens_radius * disk.y(), 0.0F);
   // Toward where the pinhole ray meets the plane in focus, P = d·pinhole,
-  // on the plane z = −d.
+  // on the plane z = −d: `pinhole` is 1 long along the axis, not along
+  // itself, so d is a multiple of it here, not a distance along it.
   const math::Pointf<math::Camera> in_focus =
-      math::Pointf<math::Camera>() + (model.focus_distance * pinhole);
+      math::Pointf<math::Camera>() + (model.focus_distance.Value() * pinhole);
   return {
       .origin = origin,
       .direction = in_focus - origin,
@@ -354,8 +362,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
   return {
       .origin = camera_to_world(local.origin),
       .direction = in_world.direction,
-      .t_min = in_world.length * model.near / axial,
-      .t_max = in_world.length * model.far / axial,
+      .t_min = math::ParameterAt(in_world.direction,
+                                 in_world.length * model.near / axial),
+      .t_max = math::ParameterAt(in_world.direction,
+                                 in_world.length * model.far / axial),
       .time = time,
   };
 }

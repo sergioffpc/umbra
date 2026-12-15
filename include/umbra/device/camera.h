@@ -15,6 +15,7 @@
 #include <string_view>
 #include <tuple>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/prim_id.h"
 #include "umbra/math/spaces.h"
@@ -47,27 +48,27 @@ struct Camera {
   // Its transform, one per motion sample. The camera looks down its -Z
   // axis, +Y up.
   std::span<const math::Transformd<math::Camera, math::World>> camera_to_world;
-  // The distance from the lens to the film, in meters, for an object at
-  // infinity: with the aperture, it sets the field of view of a perspective
-  // camera. Unused by an orthographic one.
-  double focal_length = 0.0;
-  // The size of the film, horizontal then vertical, in meters: the window
+  // The distance from the lens to the film, for an object at infinity: with the
+  // aperture, it sets the field of view of a perspective camera. Unused by an
+  // orthographic one.
+  core::Meters<double> focal_length{0.0};
+  // The size of the film, horizontal then vertical: the window
   // a perspective camera sees through at the focal length, or the extent of
   // the world an orthographic camera sees.
-  std::array<double, 2> aperture{};
+  std::array<core::Meters<double>, 2> aperture{};
   // How far the film's center lies from the lens's axis, horizontal then
-  // vertical, in meters: a shift of the view without a turn of the camera.
-  std::array<double, 2> aperture_offset{};
-  // The near and far clipping distances, in meters along the camera's -Z
-  // axis: it sees only what lies between the two planes across that axis.
-  std::array<double, 2> clipping_range{};
+  // vertical: a shift of the view without a turn of the camera.
+  std::array<core::Meters<double>, 2> aperture_offset{};
+  // The near and far clipping distances, along the camera's -Z axis: it sees
+  // only what lies between the two planes across that axis.
+  std::array<core::Meters<double>, 2> clipping_range{};
   // The f-number of the lens, N = focal length over the diameter of the
   // lens's opening; 0 for a pinhole, with no depth of field.
   double f_stop = 0.0;
-  // The distance from the lens to the plane in focus, in meters along the
-  // camera's -Z axis; points on that plane image to a single point. Read
+  // The distance from the lens to the plane in focus, along the camera's
+  // -Z axis; points on that plane image to a single point. Read
   // only with depth of field.
-  double focus_distance = 0.0;
+  core::Meters<double> focus_distance{0.0};
   // The linear scale of its physical exposure at the frame, from its
   // exposure attributes: responsivity · (time · ISO / 100 · 2ᴱ) / N², with E
   // exposure in stops and N exposure:fStop; 1 with their defaults. That

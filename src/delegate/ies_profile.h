@@ -67,7 +67,7 @@ namespace umbra::delegate::internal {
 
 // A profile read, with its TILT data or why it is not read.
 struct ReadProfile {
-  // The profile, angles in radians, its normalization left kUnnormalized
+  // The profile, its normalization left kUnnormalized
   // for the light to set.
   host::IesProfile profile;
   // Why its TILT data is not read: its TILT file does not resolve, cannot

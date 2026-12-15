@@ -78,6 +78,7 @@ class RenderBuffer final : public pxr::HdRenderBuffer {
   [[nodiscard]] unsigned int GetWidth() const override;
   [[nodiscard]] unsigned int GetHeight() const override;
   // Always 1: a render buffer is a 2D image.
+  // NOLINTNEXTLINE(umbra-unit-geometry): Hydra's interface, in pixels.
   [[nodiscard]] unsigned int GetDepth() const override;
   [[nodiscard]] pxr::HdFormat GetFormat() const override;
   // Always false: each pixel holds one value per channel, already filtered.

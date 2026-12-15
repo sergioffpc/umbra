@@ -24,49 +24,55 @@
 #include <string_view>
 
 #include "gf.h"
+#include "umbra/core/quantity.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 
 namespace umbra::delegate::internal {
 namespace {
 
+// The angle of `degrees`, as a file and these tests write it.
+constexpr core::Radians<double> Angle(double degrees) {
+  return core::ToRadians(core::Degrees<double>(degrees));
+}
+
 // A lamp whose output falls from 1 when hanging down to 0.6 when level and
 // 0.2 when pointing up.
 const IesTilt kTilt{
     .geometry = 1,
-    .angles = {0.0F, 90.0F, 180.0F},
+    .angles = {Angle(0.0), Angle(90.0), Angle(180.0)},
     .factors = {1.0F, 0.6F, 0.2F},
 };
 
 // At a tilt angle the factor is the file's, with no interpolation error.
 TEST(IesTiltFactorTest, IsTheFactorOfATiltAngle) {
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 0.0), 1.0F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 90.0), 0.6F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 180.0), 0.2F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(0.0)), 1.0F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(90.0)), 0.6F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(180.0)), 0.2F);
 }
 
 // Midway and a quarter of the way between two angles, the factor is
 // midway and a quarter of the way between theirs.
 TEST(IesTiltFactorTest, InterpolatesLinearlyBetweenTiltAngles) {
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 45.0), 0.8F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 135.0), 0.4F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 22.5), 0.9F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(45.0)), 0.8F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(135.0)), 0.4F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(22.5)), 0.9F);
 }
 
 TEST(IesTiltFactorTest, HoldsTheFactorOfTheFirstOrLastAngleBeyondThem) {
   const IesTilt tilt{
       .geometry = 1,
-      .angles = {30.0F, 60.0F},
+      .angles = {Angle(30.0), Angle(60.0)},
       .factors = {0.5F, 0.7F},
   };
-  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, 0.0), 0.5F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, 180.0), 0.7F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, Angle(0.0)), 0.5F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, Angle(180.0)), 0.7F);
 }
 
 TEST(IesTiltFactorTest, IsConstantForASingleAngle) {
-  const IesTilt tilt{.geometry = 2, .angles = {45.0F}, .factors = {0.8F}};
-  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, 0.0), 0.8F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, 120.0), 0.8F);
+  const IesTilt tilt{.geometry = 2, .angles = {Angle(45.0)}, .factors = {0.8F}};
+  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, Angle(0.0)), 0.8F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, Angle(120.0)), 0.8F);
 }
 
 // A light's placement in the world, as the delegate samples it.
@@ -107,23 +113,32 @@ constexpr std::array<double, 16> kRotateYBy60{
     0.0,    0.0, 0.0,     1.0,
 };
 
+// The inclination, in degrees, of a light placed by `light_to_world` on a
+// stage whose up is `up_axis`.
+double InclinationInDegrees(const LightToWorld& light_to_world,
+                            UpAxis up_axis) {
+  return core::ToDegrees(IesInclination(light_to_world, up_axis)).Value();
+}
+
 // An unrotated light's -Z axis is the down direction of a Z-up stage.
 TEST(IesInclinationTest, IsZeroForALightFacingDownAZUpStage) {
-  EXPECT_NEAR(IesInclination(kIdentity, UpAxis::kZ), 0.0, 1e-9);
+  EXPECT_NEAR(InclinationInDegrees(kIdentity, UpAxis::kZ), 0.0, 1e-9);
 }
 
 // On a Y-up stage, -Z is horizontal: the light aims level.
 TEST(IesInclinationTest, IsLevelForAnUnrotatedLightOnAYUpStage) {
-  EXPECT_NEAR(IesInclination(kIdentity, UpAxis::kY), 90.0, 1e-9);
+  EXPECT_NEAR(InclinationInDegrees(kIdentity, UpAxis::kY), 90.0, 1e-9);
 }
 
 // Rotations whose inclination is known by hand, one of them scaled and
 // translated: the nadir is a direction, so only the rotation counts.
 TEST(IesInclinationTest, FollowsTheLightsRotation) {
-  EXPECT_NEAR(IesInclination(Rows(kRotateXBy90), UpAxis::kY), 180.0, 1e-9);
-  EXPECT_NEAR(IesInclination(Rows(kRotateXByMinus90), UpAxis::kY), 0.0, 1e-9);
-  EXPECT_NEAR(IesInclination(Rows(kRotateYBy60), UpAxis::kZ), 60.0, 1e-9);
-  EXPECT_NEAR(IesInclination(Rows(kRotateYBy60), UpAxis::kY), 90.0, 1e-9);
+  EXPECT_NEAR(InclinationInDegrees(Rows(kRotateXBy90), UpAxis::kY), 180.0,
+              1e-9);
+  EXPECT_NEAR(InclinationInDegrees(Rows(kRotateXByMinus90), UpAxis::kY), 0.0,
+              1e-9);
+  EXPECT_NEAR(InclinationInDegrees(Rows(kRotateYBy60), UpAxis::kZ), 60.0, 1e-9);
+  EXPECT_NEAR(InclinationInDegrees(Rows(kRotateYBy60), UpAxis::kY), 90.0, 1e-9);
 }
 
 // A degenerate matrix gives 0 rather than the NaN of acos(0 / 0).
@@ -135,7 +150,7 @@ TEST(IesInclinationTest, IsZeroWhenTheNadirHasNoLength) {
       0.0, 0.0, 0.0, 0.0,  //
       0.0, 0.0, 0.0, 1.0,
   };
-  EXPECT_EQ(IesInclination(Rows(kFlat), UpAxis::kY), 0.0);
+  EXPECT_EQ(IesInclination(Rows(kFlat), UpAxis::kY), Angle(0.0));
 }
 
 // The header of a profile, before its TILT line.

@@ -101,17 +101,14 @@ Checked CheckIesProfile(const std::optional<IesProfile>& profile,
         std::format("{}: its IES profile has {} candelas for {} angles", owner,
                     profile->candelas.size(), angles));
   }
-  for (const auto& [numbers, what] : {
-           std::pair{profile->vertical_angles, "IES vertical angles"},
-           std::pair{profile->horizontal_angles, "IES horizontal angles"},
-           std::pair{profile->candelas, "IES candelas"},
-       }) {
-    if (auto aligned = CheckAligned(numbers, owner, what);
-        !aligned.has_value()) {
-      return aligned;
-    }
-  }
-  return {};
+  return CheckAligned(profile->vertical_angles, owner, "IES vertical angles")
+      .and_then([&] {
+        return CheckAligned(profile->horizontal_angles, owner,
+                            "IES horizontal angles");
+      })
+      .and_then([&] {
+        return CheckAligned(profile->candelas, owner, "IES candelas");
+      });
 }
 
 }  // namespace

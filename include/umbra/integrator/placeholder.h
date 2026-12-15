@@ -25,6 +25,7 @@
 #include <cstdint>
 
 #include "umbra/camera/camera_rays.h"
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/device/color.h"
@@ -40,10 +41,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::integrator {
 
+// The distance of a camera ray that meets nothing: infinite, as the t of one
+// is (light::kNoHit).
+inline constexpr core::Meters<float> kNoHitDistance(__builtin_huge_valf());
+
 // The first hit of a camera ray, as a device's trace finds it.
 struct FirstHit {
-  // Along the ray, in meters; kNoHit when it meets nothing.
-  float distance = light::kNoHit;
+  // Along the ray; kNoHitDistance when it meets nothing.
+  core::Meters<float> distance = kNoHitDistance;
   // The geometric normal, facing the ray: its dot product with the ray's
   // direction is not positive. When it meets nothing, which the distance
   // tells, a placeholder nothing reads: +Z, of unit length as every normal
@@ -87,7 +92,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
   float blue = 0.0F;
   // A sum of normals, not one.
   math::Vectorf<math::World> normal;
-  float depth = 0.0F;
+  core::Meters<float> depth{0.0F};
   for (std::uint32_t index = sampling.passes.first; index < sampling.passes.end;
        ++index) {
     // The sampler of sample `index` of this pixel: the PMJ02 sequence's
@@ -98,7 +103,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
     const camera::CameraRay ray = camera::GenerateRay(
         *sampling.camera, column, row, DrawCameraSamples(sampler));
     const FirstHit hit = trace(ray);
-    if (hit.distance != light::kNoHit) {
+    if (hit.distance != kNoHitDistance) {
       red += std::get<0>(hit.base_color.rgb);
       green += std::get<1>(hit.base_color.rgb);
       blue += std::get<2>(hit.base_color.rgb);
@@ -107,7 +112,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
     } else {
       // Infinite from now on: a later finite distance added to it leaves
       // it infinite, and so does the mean.
-      depth = light::kNoHit;
+      depth = kNoHitDistance;
     }
   }
   // Every sample weighs 1 (filter importance sampling): the mean.

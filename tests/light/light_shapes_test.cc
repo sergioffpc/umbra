@@ -24,37 +24,46 @@
 
 #include <array>
 
+#include "umbra/core/quantity.h"
 #include "umbra/math/box.h"
+#include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
 namespace umbra::light {
 namespace {
 
+// A length of a shape.
+using Meters = core::Meters<float>;
+// How far along a ray a point lies.
+using RayParameter = math::RayParameter<float>;
+
 // A sphere of radius 1 m.
-constexpr LightShape kSphere{.kind = LightShapeKind::kSphere, .radius = 1.0F};
+constexpr LightShape kSphere{.kind = LightShapeKind::kSphere,
+                             .radius = Meters(1.0F)};
 // A rect 2 m wide along X and 1 m high along Y.
 constexpr LightShape kRect{
     .kind = LightShapeKind::kRect,
-    .width = 2.0F,
-    .height = 1.0F,
+    .width = Meters(2.0F),
+    .height = Meters(1.0F),
 };
 // A disk of radius 1 m.
-constexpr LightShape kDisk{.kind = LightShapeKind::kDisk, .radius = 1.0F};
+constexpr LightShape kDisk{.kind = LightShapeKind::kDisk,
+                           .radius = Meters(1.0F)};
 // A cylinder of radius 0.5 m, from x = −1 to x = 1.
 constexpr LightShape kCylinder{
     .kind = LightShapeKind::kCylinder,
-    .radius = 0.5F,
-    .length = 2.0F,
+    .radius = Meters(0.5F),
+    .length = Meters(2.0F),
 };
 
-// A ray from `origin` along `direction`, over every distance ahead.
+// A ray from `origin` along `direction`, over every parameter ahead.
 ShapeRay RayFrom(const math::Pointf<math::Light>& origin,
                  const math::Vectorf<math::Light>& direction) {
   return {
       .origin = origin,
       .direction = direction,
-      .t_min = 0.0F,
+      .t_min = RayParameter(0.0F),
       .t_max = kNoHit,
   };
 }
@@ -74,7 +83,7 @@ void ExpectNormal(const ShapeHit& hit, const std::array<float, 3>& normal) {
   EXPECT_FLOAT_EQ(actual.z(), normal.at(2));
 }
 
-// A miss is told by its distance; its normal is a placeholder, of unit
+// A miss is told by its parameter; its normal is a placeholder, of unit
 // length as every normal is.
 TEST(ShapeHitTest, AMissHasANormalOfUnitLength) {
   EXPECT_FLOAT_EQ(math::Length(ShapeHit{}.normal.AsVector()), 1.0F);
@@ -90,7 +99,7 @@ TEST(IntersectSphereTest, MeetsItsNearSide) {
       Intersect(kSphere, RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ));
 
   ASSERT_TRUE(IsHit(hit));
-  EXPECT_FLOAT_EQ(hit.distance, 4.0F);
+  EXPECT_FLOAT_EQ(hit.parameter.Value(), 4.0F);
   ExpectNormal(hit, {0.0F, 0.0F, -1.0F});
 }
 
@@ -99,16 +108,16 @@ TEST(IntersectSphereTest, MeetsItsFarSideFromInside) {
       Intersect(kSphere, RayFrom(math::Pointf<math::Light>(), kAlongZ));
 
   ASSERT_TRUE(IsHit(hit));
-  EXPECT_FLOAT_EQ(hit.distance, 1.0F);
+  EXPECT_FLOAT_EQ(hit.parameter.Value(), 1.0F);
   ExpectNormal(hit, {0.0F, 0.0F, 1.0F});
 }
 
-// A direction twice as long halves the distance: t is in units of it.
+// A direction twice as long halves the parameter: t counts lengths of it.
 TEST(IntersectSphereTest, TakesTheLengthOfTheDirection) {
   const ShapeHit hit =
       Intersect(kSphere, RayFrom({0.0F, 0.0F, -5.0F}, {0.0F, 0.0F, 2.0F}));
 
-  EXPECT_FLOAT_EQ(hit.distance, 2.0F);
+  EXPECT_FLOAT_EQ(hit.parameter.Value(), 2.0F);
 }
 
 TEST(IntersectSphereTest, MeetsAGrazingRayAtItsTangent) {
@@ -116,7 +125,7 @@ TEST(IntersectSphereTest, MeetsAGrazingRayAtItsTangent) {
       Intersect(kSphere, RayFrom({1.0F, 0.0F, -5.0F}, kAlongZ));
 
   ASSERT_TRUE(IsHit(hit));
-  EXPECT_FLOAT_EQ(hit.distance, 5.0F);
+  EXPECT_FLOAT_EQ(hit.parameter.Value(), 5.0F);
   ExpectNormal(hit, {1.0F, 0.0F, 0.0F});
 }
 
@@ -128,7 +137,8 @@ TEST(IntersectSphereTest, MissesARayJustOutside) {
 // A sphere of radius 0 has no surface: a ray through its center, where
 // the outward normal would be the zero vector, does not meet it.
 TEST(IntersectSphereTest, NeverMeetsASphereOfNoRadius) {
-  constexpr LightShape kPoint{.kind = LightShapeKind::kSphere, .radius = 0.0F};
+  constexpr LightShape kPoint{.kind = LightShapeKind::kSphere,
+                              .radius = Meters(0.0F)};
 
   EXPECT_FALSE(IsHit(Intersect(kPoint, RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ))));
 }
@@ -139,19 +149,19 @@ TEST(IntersectSphereTest, NeverMeetsASphereOfNoRadius) {
 TEST(IntersectSphereTest, KeepsItsPrecisionFarAway) {
   constexpr LightShape kSmall{
       .kind = LightShapeKind::kSphere,
-      .radius = 0.01F,
+      .radius = Meters(0.01F),
   };
 
   const ShapeHit hit =
       Intersect(kSmall, RayFrom({0.0F, 0.0F, -1.0e4F}, kAlongZ));
 
   ASSERT_TRUE(IsHit(hit));
-  EXPECT_NEAR(hit.distance, 1.0e4F - 0.01F, 1.0e-3F);
+  EXPECT_NEAR(hit.parameter.Value(), 1.0e4F - 0.01F, 1.0e-3F);
 }
 
 TEST(IntersectSphereTest, MeetsNothingBeyondTheRaysRange) {
   ShapeRay ray = RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ);
-  ray.t_max = 3.9F;
+  ray.t_max = RayParameter(3.9F);
 
   EXPECT_FALSE(IsHit(Intersect(kSphere, ray)));
 }
@@ -159,9 +169,9 @@ TEST(IntersectSphereTest, MeetsNothingBeyondTheRaysRange) {
 // With t_min past the near side, the far root is the hit.
 TEST(IntersectSphereTest, MeetsTheFarSideBeyondTheRaysStart) {
   ShapeRay ray = RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ);
-  ray.t_min = 4.5F;
+  ray.t_min = RayParameter(4.5F);
 
-  EXPECT_FLOAT_EQ(Intersect(kSphere, ray).distance, 6.0F);
+  EXPECT_FLOAT_EQ(Intersect(kSphere, ray).parameter.Value(), 6.0F);
 }
 
 TEST(IntersectRectTest, FacesItsEmittingSideFromEitherSide) {
@@ -170,9 +180,9 @@ TEST(IntersectRectTest, FacesItsEmittingSideFromEitherSide) {
   const ShapeHit below =
       Intersect(kRect, RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ));
 
-  EXPECT_FLOAT_EQ(above.distance, 5.0F);
+  EXPECT_FLOAT_EQ(above.parameter.Value(), 5.0F);
   ExpectNormal(above, {0.0F, 0.0F, -1.0F});
-  EXPECT_FLOAT_EQ(below.distance, 5.0F);
+  EXPECT_FLOAT_EQ(below.parameter.Value(), 5.0F);
   ExpectNormal(below, {0.0F, 0.0F, -1.0F});
 }
 
@@ -195,14 +205,14 @@ TEST(IntersectRectTest, MeetsAGrazingRayAtItsCenter) {
       Intersect(kRect, RayFrom({-5.0F, 0.0F, 0.001F}, {1.0F, 0.0F, -0.0002F}));
 
   ASSERT_TRUE(IsHit(hit));
-  EXPECT_NEAR(hit.distance, 5.0F, 1.0e-3F);
+  EXPECT_NEAR(hit.parameter.Value(), 5.0F, 1.0e-3F);
 }
 
 TEST(IntersectDiskTest, IncludesItsRim) {
   const ShapeHit hit = Intersect(kDisk, RayFrom({1.0F, 0.0F, 5.0F}, kAgainstZ));
 
   ASSERT_TRUE(IsHit(hit));
-  EXPECT_FLOAT_EQ(hit.distance, 5.0F);
+  EXPECT_FLOAT_EQ(hit.parameter.Value(), 5.0F);
   ExpectNormal(hit, {0.0F, 0.0F, -1.0F});
 }
 
@@ -221,7 +231,7 @@ TEST(IntersectCylinderTest, MeetsItsSide) {
       Intersect(kCylinder, RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ));
 
   ASSERT_TRUE(IsHit(hit));
-  EXPECT_FLOAT_EQ(hit.distance, 4.5F);
+  EXPECT_FLOAT_EQ(hit.parameter.Value(), 4.5F);
   ExpectNormal(hit, {0.0F, 0.0F, -1.0F});
 }
 
@@ -236,7 +246,7 @@ TEST(IntersectCylinderTest, MeetsItsInsideThroughAnOpenEnd) {
       Intersect(kCylinder, RayFrom({-3.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.2F}));
 
   ASSERT_TRUE(IsHit(hit));
-  EXPECT_FLOAT_EQ(hit.distance, 2.5F);
+  EXPECT_FLOAT_EQ(hit.parameter.Value(), 2.5F);
   ExpectNormal(hit, {0.0F, 0.0F, 1.0F});
 }
 
@@ -245,8 +255,8 @@ TEST(IntersectCylinderTest, MeetsItsInsideThroughAnOpenEnd) {
 TEST(IntersectCylinderTest, NeverMeetsACylinderOfNoRadius) {
   constexpr LightShape kLine{
       .kind = LightShapeKind::kCylinder,
-      .radius = 0.0F,
-      .length = 2.0F,
+      .radius = Meters(0.0F),
+      .length = Meters(2.0F),
   };
 
   EXPECT_FALSE(IsHit(Intersect(kLine, RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ))));
@@ -263,7 +273,7 @@ TEST(IntersectCylinderTest, MeetsAGrazingRayAtItsTangent) {
       Intersect(kCylinder, RayFrom({0.0F, 0.5F, -5.0F}, kAlongZ));
 
   ASSERT_TRUE(IsHit(hit));
-  EXPECT_FLOAT_EQ(hit.distance, 5.0F);
+  EXPECT_FLOAT_EQ(hit.parameter.Value(), 5.0F);
   ExpectNormal(hit, {0.0F, 1.0F, 0.0F});
 }
 

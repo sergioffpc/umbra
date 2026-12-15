@@ -18,8 +18,8 @@
 // include/umbra/math/transform.h), which is normalized again where a
 // direction is needed; the length that normalization gives is the factor
 // by which distances along a ray grow from one space to the other. A ray
-// whose distances are in units of its direction, as a ray a device traces
-// is, keeps a vector.
+// whose parameter counts lengths of its direction, as a ray a device traces
+// is, keeps a vector (include/umbra/math/ray.h).
 //
 // A direction and a normal are the two values of unit length, and length
 // matters most for a cosine. The dot product of two vectors is the product
@@ -37,8 +37,8 @@
 #include <Imath/ImathVec.h>
 
 #include <limits>
-#include <type_traits>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/math/spaces.h"
@@ -170,21 +170,21 @@ using Directionf = Direction<Space, float>;
 template <typename Space>
 using Directiond = Direction<Space, double>;
 
-// The vector of length |`scale`| along `direction`: where a ray of that
-// direction is at the distance `scale` from its origin.
+// The vector `distance` long along `direction`: from the origin of a ray of
+// that direction to its point at that distance, behind it when negative.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator*(
-    std::type_identity_t<T> scale,
+    core::Meters<T> distance,
     const Direction<Space, T>& direction) UMBRA_NONBLOCKING {
-  return scale * direction.AsVector();
+  return distance.Value() * direction.AsVector();
 }
 
-// See the scale times a direction.
+// See the distance times a direction.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator*(
     const Direction<Space, T>& direction,
-    std::type_identity_t<T> scale) UMBRA_NONBLOCKING {
-  return direction.AsVector() * scale;
+    core::Meters<T> distance) UMBRA_NONBLOCKING {
+  return distance * direction;
 }
 
 // `vector` normalized: its direction and its length (see Normalization).

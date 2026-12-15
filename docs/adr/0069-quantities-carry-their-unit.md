@@ -9,9 +9,10 @@ meanings mix only through a named conversion. It revises
 docs/adr/0057-the-protocol-has-no-version-of-its-own.md on one point: the
 protocol carries every duration as nanoseconds.
 
-It is decided and not built: umbra's code holds about 500 declarations of a
-raw `float`, `double`, integer or `std::string` that carry a unit or an
-identity.
+It is built module by module: at the decision, umbra's code held about 500
+declarations of a raw `float`, `double`, integer or `std::string` that
+carry a unit or an identity. The angles and the lengths are the first to be
+typed (#851), which revised rule 2 on the calls into a dependency.
 
 A raw number says nothing of what it is. umbra's light holds the diameter
 of a distant light and the half-angle of a spot's cone, both in degrees,
@@ -40,12 +41,21 @@ bug today, and every one of them compiles when it becomes one.
 2. **Where a raw number may stand.** A raw arithmetic type or string is a
    member, a parameter or a return type only where its value has neither a
    unit nor an identity. It stands as a local within a function, at a
-   boundary (a call into Hydra, OpenUSD, Embree, OptiX, OpenQMC, CUDA,
-   pxrIES, OIDN, FFmpeg or POSIX, and the encoders of the wire and of the
-   files), converted there in one named place, never in a member of
-   umbra's own types, and where the value has no dimension by nature (a
-   coefficient, a uniform number before it is used, a ratio of two
-   quantities of one unit). This is the line CLAUDE.md draws for `bool`.
+   boundary (a dependency, and the encoders of the wire and of the files),
+   converted there in one named place, never in a member of umbra's own
+   types, and where the value has no dimension by nature (a coefficient, a
+   uniform number before it is used, a ratio of two quantities of one
+   unit). This is the line CLAUDE.md draws for `bool`.
+
+   Where the conversion is depends on the dependency. One that has a bridge
+   in `ext/` is converted by the bridge: its functions take and return
+   typed values, convert inside, and document the unit the dependency
+   wants, and no module outside `ext/` calls `.Value()` to feed it. On the
+   hot path, in Embree's callbacks and OptiX's programs, the bridge's
+   functions are inline in its header, so that the type costs nothing. A
+   dependency without a bridge (POSIX, Imath under `umbra::math`, Hydra's
+   values), or a call its bridge does not wrap, as some of the CUDA
+   runtime's, is converted at its call, in one named function. An exception is listed by its `NOLINT` and its reason.
 3. **Identities, indices and counts.** An identity, which only compares (a
    render node, a CUDA ordinal, a NUMA node, a port, a prim), is an `enum
    class` with an explicit underlying type, as `device`'s prim ids are. An
@@ -106,13 +116,16 @@ bug today, and every one of them compiles when it becomes one.
    their boundary. The AV1 encoder's quality and speed are two types, each
    asserted within its range.
 10. **The lint keeps it so, in two steps.** First, clang-query matchers
-    `umbra-unit-field`, `umbra-unit-parameter` and `umbra-unit-return` warn
-    of a raw arithmetic or string member, parameter or return type whose
-    name says a unit or a role (an angle, a distance, a duration, bytes, a
-    percentage, a frame, a pass, an index, an ordinal, a session, a port, a
-    host, a commit, a version, an intensity, an exposure...); `ext/` and
-    the encoders are exempt, and an exception elsewhere is a `NOLINT` with
-    its reason. Each module's warnings become errors once it is migrated.
+    warn of a raw member, parameter or return type whose name says a unit
+    or a role: `umbra-unit-geometry` for the angles and the lengths (an
+    angle, a distance, a radius, a depth, an aperture...), and
+    `umbra-unit-field`, `umbra-unit-parameter` and `umbra-unit-return` for
+    the others (a duration, bytes, a percentage, a frame, a pass, an index,
+    an ordinal, a session, a port, a host, a commit, a version, an
+    intensity, an exposure...); `ext/` and the encoders are exempt, and an
+    exception elsewhere is a `NOLINT` with its reason. Each module's
+    warnings become errors once it is migrated, the angles and the lengths
+    apart from the rest.
     Last, once every module is, no public header of `include/umbra/` holds
     a raw arithmetic member or parameter outside a listed set of
     exceptions.

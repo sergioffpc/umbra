@@ -55,6 +55,7 @@
 #include <vector>
 
 #include "host_copy.h"
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
@@ -80,10 +81,10 @@ struct ImageScale {
   // perspective camera (R f / A above), per meter for an orthographic one
   // (R / A). 0 when there is no camera: every edge is then one segment.
   double pixels_per_unit = 0.0;
-  // The distance from the camera, in meters, below which nothing is seen:
-  // its near clipping plane. The least d a perspective length is divided
-  // by, so that a point at the eye gives a finite length.
-  double near = 0.0;
+  // The distance from the camera below which nothing is seen: its near clipping
+  // plane. The least d a perspective length is divided by, so that a point at
+  // the eye gives a finite length.
+  core::Meters<double> near{0.0};
 
   friend bool operator==(const ImageScale&, const ImageScale&) = default;
 };
@@ -105,6 +106,7 @@ struct Viewpoint {
 // p = pixels_per_unit · ℓ for an orthographic one. Foreshortening is
 // ignored, so that a surface seen at a grazing angle, or in a reflection,
 // is diced as finely as one that faces the camera.
+// NOLINTNEXTLINE(umbra-unit-geometry): in pixels.
 [[nodiscard]] double PixelLength(const ImageScale& scale,
                                  const math::Pointd<math::World>& eye,
                                  const math::Pointd<math::World>& from,

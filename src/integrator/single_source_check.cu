@@ -17,7 +17,6 @@
 // only so that no call is left unused.
 
 #include <cstdint>
-#include <string_view>
 
 #include "umbra/camera/camera_rays.h"
 #include "umbra/core/fraction.h"
@@ -31,8 +30,10 @@
 #include "umbra/integrator/placeholder.h"
 #include "umbra/light/light_shapes.h"
 #include "umbra/math/direction.h"
+#include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
+#include "umbra/math/trigonometry.h"
 #include "umbra/sampling/sampler.h"
 
 namespace umbra::integrator {
@@ -63,7 +64,7 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
   const light::ShapeHit hit = light::Intersect(*shape, local);
   const auto down =
       math::Directionf<math::World>::FromUnit({0.0F, 0.0F, -1.0F});
-  out[threadIdx.x] = hit.distance +
+  out[threadIdx.x] = hit.parameter.Value() +
                      film::SamplePixelFilter({ray.time, ray.time}).x() +
                      math::Cosine(ray.direction, -down);
   const PixelSampling sampling{
@@ -74,7 +75,7 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
   };
   const auto trace = [&](const camera::CameraRay&) {
     return FirstHit{
-        .distance = hit.distance,
+        .distance = math::DistanceAlong(ray.direction, hit.parameter),
         .normal = light_to_world(hit.normal),
     };
   };
@@ -93,13 +94,6 @@ struct LaunchThread {
   using Rep = std::uint32_t;
 };
 
-// A length, the unit of CallQuantities' float quantity, of this check's
-// own until a rendering module holds one.
-struct LaunchMeter {
-  static constexpr core::UnitScaling kScaling = core::UnitScaling::kSi;
-  static constexpr std::string_view kSymbol = "m";
-};
-
 // Calls the operations of core's quantities, indices, counts and
 // fractions once per thread, writing a number they give at `out`.
 __global__ void CallQuantities(float* out) {
@@ -107,16 +101,19 @@ __global__ void CallQuantities(float* out) {
   core::Index<LaunchThread> next = thread;
   ++next;
   const core::Count<LaunchThread> step = next - thread;
-  const core::Quantity<LaunchMeter, float> length(0.5F);
+  const core::Meters<float> length(0.5F);
   const float ratio = (-length * 2.0F + length) / length;
   const bool shorter = length / 2.0F < length && (length <=> length) == 0;
   const core::Bytes size = core::kKiB * 2U + core::kKiB - core::kKiB;
   const core::Fraction share(0.5F);
   const bool ordered = thread < next && step == core::Count<LaunchThread>(1U) &&
                        size > core::kKiB && share <= core::Fraction(1.0F);
+  const core::Radians<float> angle =
+      core::ToRadians(core::ToDegrees(math::Acos(ratio * share.Value())));
   out[thread.Position()] =
       ordered && shorter
-          ? share.Value() * static_cast<float>(size / core::kKiB) + ratio
+          ? share.Value() * static_cast<float>(size / core::kKiB) + ratio +
+                math::Sin(angle) + math::Cos(angle)
           : 0.0F;
 }
 

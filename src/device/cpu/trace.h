@@ -8,8 +8,9 @@
 // device points here.
 //
 // A ray is the half-line r(t) = o + t·d for t in [t_min, t_max], with o its
-// origin, in meters in world space, d its direction, and t a distance in
-// units of |d|: d need not be of unit length. Tracing it means finding the
+// origin, in meters in world space, d its direction, and t its parameter,
+// which counts lengths of d: d need not be of unit length (see
+// include/umbra/math/ray.h). Tracing it means finding the
 // smallest t in that interval at which r(t) lies on a surface, and which
 // surface that is. Testing every triangle is O(n) per ray; an acceleration
 // structure, a bounding volume hierarchy (BVH) of nested boxes, makes it
@@ -38,9 +39,9 @@
 // carries it into the instance's object space, o' = M⁻¹(o) and d' = M⁻¹(d)
 // with d' transformed as a vector, without translation and not normalized,
 // and descends that BLAS. An affine map sends r(t) to
-// r'(t) = o' + t·d' for the same t, so the distance found in object space
-// is the distance in world space: no conversion back, and the reason a
-// ray's direction need not be of unit length. The nearest hit so far
+// r'(t) = o' + t·d' for the same t, so the t found in object space is the t
+// in world space: no conversion back, and the reason a ray's direction need
+// not be of unit length. The nearest hit so far
 // becomes the ray's t_max, so a box that lies beyond it is skipped.
 //
 // Motion blur. A frame integrates over its shutter, and each ray carries a
@@ -54,7 +55,7 @@
 // in the same way. The BVHs of moving geometry bound it over each time
 // segment, so a ray at any τ finds it.
 //
-// What a hit records. Embree reports the nearest hit's distance (tfar), the
+// What a hit records. Embree reports the nearest hit's t (tfar), the
 // id of the instance in the TLAS (instID[0]), the id of the geometry
 // within the instanced scene (geomID, always 0 here: one geometry per
 // BLAS), the primitive within it (primID, the triangle's
@@ -94,9 +95,8 @@ namespace umbra::device::cpu::internal {
 // instance id; none when it meets nothing, or when there is no TLAS
 // (before the first commit, or after one failed). `placements` must hold an
 // entry for every instance id of `top`, as Tlas::Build returns them. The
-// hit's distance is in units of the ray's direction, and its normal faces the
-// ray. Never allocates or locks; threads may call it at once on the same
-// TLAS.
+// hit's normal faces the ray. Never allocates or locks; threads may call it at
+// once on the same TLAS.
 [[nodiscard]] std::optional<Hit> Intersect(
     RTCScene UMBRA_NULLABLE top, std::span<const Placement> placements,
     const Ray& ray) [[clang::nonblocking]];

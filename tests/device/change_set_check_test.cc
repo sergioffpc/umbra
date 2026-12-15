@@ -36,6 +36,7 @@
 #include "faulty_change_sets.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/spaces.h"
@@ -53,8 +54,14 @@ struct alignas(kBufferAlignment) Transforms {
 // The transforms every camera of these tests views.
 const Transforms kTransforms;
 
-// A camera at `path`, under `id`, of focal length `focal_length`, in meters.
-Camera CameraAt(CameraId id, std::string_view path, double focal_length) {
+// A length of a camera or a light, as render data holds it.
+using Meters = core::Meters<double>;
+// The sun's angular diameter.
+constexpr core::Radians<double> kSunDiameter =
+    core::ToRadians(core::Degrees<double>(0.53));
+
+// A camera at `path`, under `id`, of focal length `focal_length`.
+Camera CameraAt(CameraId id, std::string_view path, Meters focal_length) {
   return {
       .id = id,
       .path = path,
@@ -132,16 +139,19 @@ TEST(ChangeSetCheckTest, FailsAMaterialThatReadsATextureNotHeld) {
 // is unchanged, and a change set that applies to what it held then passes.
 TEST(ChangeSetCheckTest, HoldsWhatItHeldBeforeAChangeSetThatFails) {
   ChangeSetCheck check;
-  const std::array<Camera, 1> first = {CameraAt(CameraId{0}, "/cam", 0.05)};
+  const std::array<Camera, 1> first = {
+      CameraAt(CameraId{0}, "/cam", Meters(0.05))};
   ASSERT_TRUE(check.Check(Adding(first, 1)).has_value());
   const std::uint64_t held = check.HeldDigest();
   // Camera 0 is held: adding it again does not apply.
-  const std::array<Camera, 1> again = {CameraAt(CameraId{0}, "/other", 0.05)};
+  const std::array<Camera, 1> again = {
+      CameraAt(CameraId{0}, "/other", Meters(0.05))};
   ASSERT_FALSE(check.Check(Adding(again, 1)).has_value());
   EXPECT_EQ(check.HeldDigest(), held);
   ChangeSet update;
   update.ids.cameras = 1;
-  const std::array<Camera, 1> updated = {CameraAt(CameraId{0}, "/cam", 0.035)};
+  const std::array<Camera, 1> updated = {
+      CameraAt(CameraId{0}, "/cam", Meters(0.035))};
   update.cameras.updated = updated;
   EXPECT_TRUE(check.Check(update).has_value());
   EXPECT_NE(check.HeldDigest(), held);
@@ -152,16 +162,16 @@ TEST(ChangeSetCheckTest, HoldsWhatItHeldBeforeAChangeSetThatFails) {
 // length digests apart.
 TEST(ChangeSetCheckTest, DigestsThePrimsWhateverTheirIds) {
   const std::array<Camera, 2> ordered = {
-      CameraAt(CameraId{0}, "/a", 0.05),
-      CameraAt(CameraId{1}, "/b", 0.035),
+      CameraAt(CameraId{0}, "/a", Meters(0.05)),
+      CameraAt(CameraId{1}, "/b", Meters(0.035)),
   };
   const std::array<Camera, 2> swapped = {
-      CameraAt(CameraId{1}, "/a", 0.05),
-      CameraAt(CameraId{0}, "/b", 0.035),
+      CameraAt(CameraId{1}, "/a", Meters(0.05)),
+      CameraAt(CameraId{0}, "/b", Meters(0.035)),
   };
   const std::array<Camera, 2> refocused = {
-      CameraAt(CameraId{0}, "/a", 0.05),
-      CameraAt(CameraId{1}, "/b", 0.085),
+      CameraAt(CameraId{0}, "/a", Meters(0.05)),
+      CameraAt(CameraId{1}, "/b", Meters(0.085)),
   };
   ChangeSetCheck first;
   ChangeSetCheck second;
@@ -798,9 +808,12 @@ class LightCheckTest : public ::testing::Test {
   // The one instance's transform, the identity.
   alignas(kBufferAlignment)
       std::array<math::Transformd<math::Light, math::World>, 1> transforms_{};
-  // Ones, for tilt factors, IES angles and candelas, and primvar values.
+  // Ones, for tilt factors, IES candelas, and primvar values.
   alignas(kBufferAlignment) std::array<float, 4> numbers_ = {1.0F, 1.0F, 1.0F,
                                                              1.0F};
+  // The angles of an IES profile.
+  alignas(kBufferAlignment) std::array<core::Radians<float>, 2> angles_ = {
+      core::Radians<float>(1.0F), core::Radians<float>(1.0F)};
   // One tilt factor, for the one instance: no tilt.
   std::span<const float> tilt_factors_ = std::span(numbers_).first(1);
   // Where each light is placed: once, at the identity.
@@ -812,23 +825,26 @@ class LightCheckTest : public ::testing::Test {
 
 TEST_F(LightCheckTest, PassesALightOfEachShape) {
   const std::array<Light, 5> lights = {
-      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5}),
-      LightAt(LightId{1}, "/disk", Light::Disk{.radius = 0.5}),
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)}),
+      LightAt(LightId{1}, "/disk", Light::Disk{.radius = Meters(0.5)}),
       LightAt(LightId{2}, "/cylinder",
-              Light::Cylinder{.length = 1.0, .radius = 0.1}),
-      LightAt(LightId{3}, "/sun", Light::Distant{.angle = 0.53}),
-      LightAt(
-          LightId{4}, "/rect",
-          Light::Rect{.width = 1.0, .height = 1.0, .texture = std::nullopt}),
+              Light::Cylinder{.length = Meters(1.0), .radius = Meters(0.1)}),
+      LightAt(LightId{3}, "/sun",
+              Light::Distant{.angular_diameter = kSunDiameter}),
+      LightAt(LightId{4}, "/rect",
+              Light::Rect{.width = Meters(1.0),
+                          .height = Meters(1.0),
+                          .texture = std::nullopt}),
   };
   ExpectPassed(Add(lights, 5));
 }
 
 TEST_F(LightCheckTest, FailsARectWhoseTextureIsNotHeld) {
   const std::array<Light, 1> lights = {
-      LightAt(
-          LightId{0}, "/rect",
-          Light::Rect{.width = 1.0, .height = 1.0, .texture = TextureId{0}}),
+      LightAt(LightId{0}, "/rect",
+              Light::Rect{.width = Meters(1.0),
+                          .height = Meters(1.0),
+                          .texture = TextureId{0}}),
   };
   ChangeSet changes;
   changes.ids.lights = 1;
@@ -843,16 +859,17 @@ TEST_F(LightCheckTest, FailsAnInstanceWithPrimvars) {
       PrimvarOf("tint", PrimvarRate::kConstant, 1U, numbers_)};
   instances_.front().primvars = primvars;
   const std::array<Light, 1> lights = {
-      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5})};
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)})};
   ExpectInconsistent(Add(lights),
                      "light 0 (/sphere): an instance has primvars");
 }
 
 TEST_F(LightCheckTest, FailsAnIesProfileOfTooFewCandelas) {
-  Light light = LightAt(LightId{0}, "/spot", Light::Sphere{.radius = 0.1});
+  Light light =
+      LightAt(LightId{0}, "/spot", Light::Sphere{.radius = Meters(0.1)});
   light.ies_profile = IesProfile{
-      .vertical_angles = std::span(numbers_).first(2),
-      .horizontal_angles = std::span(numbers_).first(1),
+      .vertical_angles = std::span(angles_).first(2),
+      .horizontal_angles = std::span(angles_).first(1),
       .candelas = std::span(numbers_).first(1),
   };
   const std::array<Light, 1> lights = {light};
@@ -862,10 +879,11 @@ TEST_F(LightCheckTest, FailsAnIesProfileOfTooFewCandelas) {
 }
 
 TEST_F(LightCheckTest, PassesAnIesProfileThatFillsItsAngles) {
-  Light light = LightAt(LightId{0}, "/spot", Light::Sphere{.radius = 0.1});
+  Light light =
+      LightAt(LightId{0}, "/spot", Light::Sphere{.radius = Meters(0.1)});
   light.ies_profile = IesProfile{
-      .vertical_angles = std::span(numbers_).first(2),
-      .horizontal_angles = std::span(numbers_).first(1),
+      .vertical_angles = std::span(angles_).first(2),
+      .horizontal_angles = std::span(angles_).first(1),
       .candelas = std::span(numbers_).first(2),
   };
   const std::array<Light, 1> lights = {light};
@@ -873,7 +891,8 @@ TEST_F(LightCheckTest, PassesAnIesProfileThatFillsItsAngles) {
 }
 
 TEST_F(LightCheckTest, FailsATiltFactorMissing) {
-  Light light = LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5});
+  Light light =
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)});
   light.tilt_factors = {};
   const std::array<Light, 1> lights = {light};
   ExpectInconsistent(Add(lights),
@@ -881,7 +900,8 @@ TEST_F(LightCheckTest, FailsATiltFactorMissing) {
 }
 
 TEST_F(LightCheckTest, FailsALightWithoutInstance) {
-  Light light = LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5});
+  Light light =
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)});
   light.instances = {};
   light.tilt_factors = {};
   const std::array<Light, 1> lights = {light};
@@ -893,7 +913,7 @@ TEST_F(LightCheckTest, PassesADomeGuidedByAPortal) {
   const std::array<Light, 2> lights = {
       LightAt(LightId{0}, "/dome", DomeGuidedBy(portals)),
       LightAt(LightId{1}, "/window",
-              Light::Portal{.width = 1.0, .height = 2.0}),
+              Light::Portal{.width = Meters(1.0), .height = Meters(2.0)}),
   };
   ExpectPassed(Add(lights, 2));
 }
@@ -902,7 +922,7 @@ TEST_F(LightCheckTest, FailsADomeGuidedByALightNotAPortal) {
   const std::array portals = {LightId{1}};
   const std::array<Light, 2> lights = {
       LightAt(LightId{0}, "/dome", DomeGuidedBy(portals)),
-      LightAt(LightId{1}, "/sphere", Light::Sphere{.radius = 0.5}),
+      LightAt(LightId{1}, "/sphere", Light::Sphere{.radius = Meters(0.5)}),
   };
   ExpectInconsistent(Add(lights, 2),
                      "light 0 (/dome): its portal 1 is not a portal held");
@@ -913,7 +933,7 @@ TEST_F(LightCheckTest, FailsAPortalRemovedThatADomeKeptReads) {
   const std::array<Light, 2> lights = {
       LightAt(LightId{0}, "/dome", DomeGuidedBy(portals)),
       LightAt(LightId{1}, "/window",
-              Light::Portal{.width = 1.0, .height = 2.0}),
+              Light::Portal{.width = Meters(1.0), .height = Meters(2.0)}),
   };
   ASSERT_TRUE(Add(lights, 2).has_value());
   ChangeSet changes;
@@ -925,7 +945,7 @@ TEST_F(LightCheckTest, FailsAPortalRemovedThatADomeKeptReads) {
 
 TEST_F(LightCheckTest, FailsALightUpdatedTwice) {
   const std::array<Light, 1> light = {
-      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5})};
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)})};
   ASSERT_TRUE(Add(light).has_value());
   const std::array<Light, 2> twice = {light.front(), light.front()};
   ChangeSet changes;
@@ -936,7 +956,7 @@ TEST_F(LightCheckTest, FailsALightUpdatedTwice) {
 
 TEST_F(LightCheckTest, FailsALightStillHeldPastItsCount) {
   const std::array<Light, 1> light = {
-      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5})};
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)})};
   ASSERT_TRUE(Add(light).has_value());
   ChangeSet changes;
   changes.ids.lights = 0;
@@ -959,7 +979,7 @@ TEST_F(PrimCheckTest, LogsWhatItChecksAtTrace) {
       Camera{.id = CameraId{0},
              .path = "/cam",
              .camera_to_world = kTransforms.matrices,
-             .focal_length = 0.05}};
+             .focal_length = Meters(0.05)}};
   alignas(kBufferAlignment)
       const std::array<math::Transformd<math::Light, math::World>, 1>
           sun_at{};
@@ -968,7 +988,7 @@ TEST_F(PrimCheckTest, LogsWhatItChecksAtTrace) {
   Light sun;
   sun.id = LightId{0};
   sun.path = "/sun";
-  sun.shape = Light::Distant{.angle = 0.53};
+  sun.shape = Light::Distant{.angular_diameter = kSunDiameter};
   sun.instances = sun_instances;
   sun.tilt_factors = std::span(quad_.floats).first(1);
   const std::array<Light, 1> lights = {sun};

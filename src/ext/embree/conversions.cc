@@ -45,15 +45,6 @@ std::span<const int> Lanes(const int* valid, unsigned int count)
   UMBRA_UNSAFE_BUFFER_END
 }
 
-light::ShapeRay ShapeRayOf(const RTCRay& ray) [[clang::nonblocking]] {
-  return {
-      .origin = {ray.org_x, ray.org_y, ray.org_z},
-      .direction = {ray.dir_x, ray.dir_y, ray.dir_z},
-      .t_min = ray.tnear,
-      .t_max = ray.tfar,
-  };
-}
-
 RTCHit HitOf(const light::ShapeHit& shape_hit,
              const RTCIntersectFunctionNArguments& args)
     [[clang::nonblocking]] {

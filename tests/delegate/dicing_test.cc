@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "gf.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
@@ -49,7 +50,7 @@ ObjectToWorld Translation(double offset_x, double offset_y, double offset_z) {
 constexpr ImageScale kPerspective{
     .projection = device::Projection::kPerspective,
     .pixels_per_unit = 1000.0,
-    .near = 0.1,
+    .near = core::Meters<double>(0.1),
 };
 
 // p = 1000 · ℓ / d: halving the distance doubles the pixels.
@@ -83,7 +84,7 @@ TEST(PixelLengthTest, IsTheLengthTimesThePixelsPerMeterWhenOrthographic) {
   const ImageScale orthographic{
       .projection = device::Projection::kOrthographic,
       .pixels_per_unit = 200.0,
-      .near = 0.1,
+      .near = core::Meters<double>(0.1),
   };
   EXPECT_DOUBLE_EQ(PixelLength(orthographic, {0.0, 0.0, 0.0},
                                {0.0, 0.0, -100.0}, {0.5, 0.0, -100.0}),

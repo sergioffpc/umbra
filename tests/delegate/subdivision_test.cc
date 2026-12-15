@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/core/quantity.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
@@ -185,7 +186,7 @@ Surface SurfaceOf(const CageArrays& arrays) {
                   {
                       .projection = device::Projection::kPerspective,
                       .pixels_per_unit = 200.0,
-                      .near = 0.1,
+                      .near = core::Meters<double>(0.1),
                   },
               .viewpoint =
                   {

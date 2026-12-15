@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# umbra-unit-geometry: no raw number, nor an array, a span, a vector or an
+# optional of raw numbers, as a member, a parameter or a return type whose
+# name says an angle or a length (an angle, degrees, radians, a distance, a
+# radius, a diameter, a depth, an aperture, a focal length, a near, far or
+# clipping distance, the t_min or t_max of a ray): use core::Radians,
+# core::Meters or math::RayParameter
+# (docs/adr/0069-quantities-carry-their-unit.md, rules 4 and 5). A name says
+# one when one of its words, between underscores in snake_case or capitalized
+# in CamelCase, is one of them. A template's own parameter, T, is a number
+# too: a quantity of it is a Radians<T>. A length, a width or a height is one
+# only as a floating-point number, since an integer one counts pixels or
+# elements. An error in the modules
+# checks/clang_query.py lists, a warning in the others, which are not
+# migrated.
+set traversal IgnoreUnlessSpelledInSource
+set bind-root false
+set output diag
+let number qualType(hasCanonicalType(builtinType()), unless(hasCanonicalType(booleanType())), unless(hasCanonicalType(asString("void"))))
+let dependent qualType(hasCanonicalType(templateTypeParmType()))
+let real qualType(hasCanonicalType(realFloatingPointType()))
+let numbers qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::array", "::std::span", "::std::vector", "::std::optional"), hasTemplateArgument(0, refersToType(number))))))
+let raw qualType(anyOf(number, numbers, dependent))
+let typed qualType(anyOf(raw, references(raw)))
+let named matchesName("::(([^:]*_)?(angles?|inclinations?|degrees?|radians?|distances?|radius|radii|diameters?|depths?|apertures?|focal|near|far|clipping|t_min|t_max)(_[^:]*)?|[^:]*(Angle|Inclination|Degree|Radian|Distance|Radius|Radii|Diameter|Depth|Aperture|Focal|Near|Far|Clipping)(s|es)?([^a-z:][^:]*)?)$")
+let sized qualType(anyOf(real, references(real)))
+let measured matchesName("::(([^:]*_)?(lengths?|widths?|heights?)(_[^:]*)?|[^:]*(Length|Width|Height)(s)?([^a-z:][^:]*)?)$")
+match fieldDecl(anyOf(allOf(hasType(typed), named), allOf(hasType(sized), measured)), unless(isExpansionInSystemHeader())).bind("umbra-unit-geometry")
+match parmVarDecl(anyOf(allOf(hasType(typed), named), allOf(hasType(sized), measured)), unless(isExpansionInSystemHeader())).bind("umbra-unit-geometry")
+match functionDecl(anyOf(allOf(returns(typed), named), allOf(returns(sized), measured)), unless(isImplicit()), unless(isExpansionInSystemHeader())).bind("umbra-unit-geometry")

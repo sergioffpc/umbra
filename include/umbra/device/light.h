@@ -11,12 +11,14 @@
 
 #include <array>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string_view>
 #include <tuple>
 #include <variant>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/color.h"
 #include "umbra/device/emission.h"
@@ -47,11 +49,11 @@ enum class DomeTextureFormat : std::uint8_t {
 // the luminous intensity a light emits in each direction, sampled over a
 // grid of vertical and horizontal angles, as the file measures it.
 struct IesProfile {
-  // The vertical angles, in radians, ascending, within 0 and π: 0 is the
-  // profile's nadir.
-  std::span<const float> vertical_angles;
-  // The horizontal angles, in radians, ascending, within 0 and 2π.
-  std::span<const float> horizontal_angles;
+  // The vertical angles, ascending, within 0 and π: 0 is the profile's
+  // nadir.
+  std::span<const core::Radians<float>> vertical_angles;
+  // The horizontal angles, ascending, within 0 and 2π.
+  std::span<const core::Radians<float>> horizontal_angles;
   // The intensity, in candelas, at each angle: as many as vertical angles
   // for each horizontal angle, one horizontal angle after another.
   std::span<const float> candelas;
@@ -84,16 +86,16 @@ struct Light {
   // surface (see include/umbra/light/light_shapes.h for how rays meet the
   // shapes).
   struct Sphere {
-    // In meters.
-    double radius = 0.0;
+    // From its center to its surface.
+    core::Meters<double> radius{0.0};
   };
   // A rectangle in its XY plane, centered on its origin, that emits toward
   // its -Z axis, with the texture that colors it, if any.
   struct Rect {
-    // Along X, in meters.
-    double width = 0.0;
-    // Along Y, in meters.
-    double height = 0.0;
+    // Along X.
+    core::Meters<double> width{0.0};
+    // Along Y.
+    core::Meters<double> height{0.0};
     // The texture across it, which multiplies its color; none for a
     // uniform color.
     std::optional<TextureId> texture;
@@ -101,23 +103,23 @@ struct Light {
   // A disk in its XY plane, centered on its origin, that emits toward its
   // -Z axis.
   struct Disk {
-    // In meters.
-    double radius = 0.0;
+    // From its center to its rim.
+    core::Meters<double> radius{0.0};
   };
   // A cylinder along its X axis, centered on its origin, without caps, that
   // emits outwards from its side.
   struct Cylinder {
-    // Along X, from one end to the other, in meters.
-    double length = 0.0;
-    // In meters.
-    double radius = 0.0;
+    // Along X, from one end to the other.
+    core::Meters<double> length{0.0};
+    // From its axis to its side.
+    core::Meters<double> radius{0.0};
   };
   // A light infinitely far away, toward its +Z axis, that shines toward
   // -Z, such as the sun.
   struct Distant {
-    // The diameter of the disk it subtends, in degrees: 0.53 for the sun
-    // seen from the Earth; 0 for parallel light, which casts hard shadows.
-    double angle = 0.0;
+    // The diameter of the disk it subtends: 0.53° for the sun seen from the
+    // Earth; 0 for parallel light, which casts hard shadows.
+    core::Radians<double> angular_diameter{0.0};
   };
   // The environment, infinitely far away, colored by its texture if any.
   struct Dome {
@@ -139,10 +141,10 @@ struct Light {
   // that transmits toward its -Z axis. It only guides their sampling, and
   // emits nothing.
   struct Portal {
-    // Along X, in meters.
-    double width = 0.0;
-    // Along Y, in meters.
-    double height = 0.0;
+    // Along X.
+    core::Meters<double> width{0.0};
+    // Along Y.
+    core::Meters<double> height{0.0};
   };
   // Its shape and the sizes of that shape, in the light's own space.
   using Shape =
@@ -152,7 +154,7 @@ struct Light {
   LightId id{};
   // The path of its prim ("/World/key").
   std::string_view path;
-  // Its shape, in meters.
+  // Its shape.
   Shape shape;
   // Its luminance, in nits (cd/m²), before its color: L = intensity ·
   // 2ᴱ, E the exposure below (see src/delegate/light.h).
@@ -169,9 +171,9 @@ struct Light {
   // so that 6500 K is white, multiplies its color; none for its color alone.
   // It is never turned into RGB.
   std::optional<float> color_temperature;
-  // The half-angle, in degrees, of the cone around its -Z axis outside which
-  // it emits nothing, from 0 to 180; 180 for no cone.
-  float cone_angle = 180.0F;
+  // The half-angle of the cone around its -Z axis outside which it emits
+  // nothing, from 0 to π; π for no cone.
+  core::Radians<float> cone_angle{std::numbers::pi_v<float>};
   // The IES profile that shapes its emission, if any.
   std::optional<IesProfile> ies_profile;
   // Its placements, without primvars: at least one.
@@ -214,8 +216,8 @@ struct Light {
 // The members of a distant light's shape, in order (see
 // include/umbra/device/members.h).
 [[nodiscard]] inline auto Members(const Light::Distant& distant) {
-  const auto& [angle] = distant;
-  return std::tie(angle);
+  const auto& [angular_diameter] = distant;
+  return std::tie(angular_diameter);
 }
 
 // The members of a dome light's shape, in order (see

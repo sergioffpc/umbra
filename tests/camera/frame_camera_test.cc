@@ -12,6 +12,7 @@
 #include <optional>
 
 #include "umbra/camera/camera_rays.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/camera.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/id_table.h"
@@ -50,7 +51,7 @@ TEST(FrameCameraModelTest, MakesTheModelOfTheFramesCamera) {
   device::Camera camera;
   camera.id = device::CameraId{1};
   camera.projection = device::Projection::kOrthographic;
-  camera.aperture = {2.0, 2.0};
+  camera.aperture = {core::Meters<double>(2.0), core::Meters<double>(2.0)};
   ASSERT_TRUE(cameras.Add(camera.id, camera).has_value());
 
   const std::optional<CameraModel> model =

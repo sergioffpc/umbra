@@ -10,7 +10,8 @@ target_link_libraries(umbra_math_test_support PUBLIC fuzztest::fuzztest)
 # FUZZTEST: a transform's inverse is checked as a property test.
 umbra_add_test(umbra_math_tests FUZZTEST SOURCES box_test.cc
                decomposition_test.cc direction_test.cc plane_test.cc
-               projection_test.cc random_test.cc rotation_test.cc
-               scalar_test.cc spaces_test.cc transform_test.cc
+               projection_test.cc random_test.cc ray_test.cc
+               rotation_test.cc scalar_test.cc spaces_test.cc
+               transform_test.cc trigonometry_test.cc
                DEPENDS math)
 target_link_libraries(umbra_math_tests PRIVATE umbra_math_test_support)

@@ -31,6 +31,7 @@
 #include <numbers>
 
 #include "property_domains.h"
+#include "umbra/core/quantity.h"
 #include "umbra/math/box.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
@@ -39,6 +40,9 @@ namespace umbra::math {
 namespace {
 
 using ObjectToWorld = Transformd<Object, World>;
+
+// A quarter turn.
+constexpr core::Radians<double> kQuarterTurn(0.5 * std::numbers::pi);
 
 // The transform that scales by `scale`, then translates by `offset`.
 ObjectToWorld ScaleThenTranslate(const std::array<double, 3>& scale,
@@ -162,8 +166,8 @@ TEST(TransformTest, TranslatesScalesAndTurns) {
       ObjectToWorld::Scaling(2.0, 3.0, 4.0)(Vectord<Object>(1.0, 1.0, 1.0)),
       {2.0, 3.0, 4.0});
   // A quarter turn about Z carries +X to +Y, for row vectors.
-  ExpectNear(ObjectToWorld::EulerRotation(0.0, 0.0, 0.5 * std::numbers::pi)(
-                 Vectord<Object>(1.0, 0.0, 0.0)),
+  ExpectNear(ObjectToWorld::EulerRotation(
+                 {}, {}, kQuarterTurn)(Vectord<Object>(1.0, 0.0, 0.0)),
              {0.0, 1.0, 0.0});
 }
 
@@ -182,7 +186,7 @@ TEST(TransformTest, BoundsTheImageOfABox) {
   EXPECT_EQ(moved.Max(), Pointd<World>(3.0, 4.0, 6.0));
   // A quarter turn about Z: the box of the turned corners.
   const Boxd<World> turned =
-      ObjectToWorld::EulerRotation(0.0, 0.0, 0.5 * std::numbers::pi)(box);
+      ObjectToWorld::EulerRotation({}, {}, kQuarterTurn)(box);
   EXPECT_NEAR(turned.Min().x(), -2.0, 1e-12);
   EXPECT_NEAR(turned.Max().y(), 1.0, 1e-12);
 }

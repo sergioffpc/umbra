@@ -15,4 +15,5 @@ Public headers (`include/umbra/light/`):
 - `light_shapes.h`: `LightShape` and `ShapeOf`, a light's shape as a
   device holds it; `BoundsOf`, the box that bounds it; and `Intersect`,
   where a `ShapeRay` first meets it, its point, vector and normal typed by
-  the light's space, as a `ShapeHit`, or `kNoHit`.
+  the light's space and how far along the ray by its parameter, as a
+  `ShapeHit`, or `kNoHit`.

@@ -42,6 +42,7 @@
 #include <span>
 
 #include "umbra/camera/frame_camera.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
@@ -72,9 +73,10 @@ struct ScreenWindow {
 };
 
 // The screen window of `camera` over `image`, on the plane at a distance of
-// 1 for a perspective camera, in meters for an orthographic one. A
+// 1 for a perspective camera, in meters for an orthographic one: its unit
+// depends on the projection, so its coordinates are plain numbers. A
 // perspective camera with no focal length is taken as one of focal length
-// 1, so that the window stays finite.
+// 1 m, so that the window stays finite.
 ScreenWindow ScreenWindowOf(const device::Camera& camera,
                             const device::Image& image) {
   const device::ConformedAperture conformed =
@@ -82,14 +84,14 @@ ScreenWindow ScreenWindowOf(const device::Camera& camera,
                               static_cast<double>(image.pixel_aspect_ratio),
                               image.aspect_ratio_conform_policy);
   const double scale = camera.projection == device::Projection::kPerspective &&
-                               camera.focal_length > 0.0
-                           ? 1.0 / camera.focal_length
+                               camera.focal_length > core::Meters<double>()
+                           ? 1.0 / camera.focal_length.Value()
                            : 1.0;
-  const auto scaled = [scale](double value) {
-    return static_cast<float>(scale * value);
+  const auto scaled = [scale](core::Meters<double> length) {
+    return static_cast<float>(scale * length.Value());
   };
-  const double width = conformed.aperture.at(0);
-  const double height = conformed.aperture.at(1);
+  const core::Meters<double> width = conformed.aperture.at(0);
+  const core::Meters<double> height = conformed.aperture.at(1);
   return {
       .min =
           {
@@ -107,16 +109,16 @@ void SetLens(const device::Camera& camera, device::DepthOfField depth_of_field,
              CameraModel& model) {
   if (camera.projection == device::Projection::kPerspective &&
       depth_of_field == device::DepthOfField::kEnabled && camera.f_stop > 0.0 &&
-      camera.focus_distance > 0.0) {
+      camera.focus_distance > core::Meters<double>()) {
     model.lens_radius =
-        static_cast<float>(camera.focal_length / (2.0 * camera.f_stop));
-    model.focus_distance = static_cast<float>(camera.focus_distance);
+        core::Meters<float>(camera.focal_length / (2.0 * camera.f_stop));
+    model.focus_distance = core::Meters<float>(camera.focus_distance);
   }
 }
 
 // A camera's screen window, its bottom left and size, on the plane at a
-// distance of 1 for a perspective camera, and its clipping range, in
-// meters along the camera's axis: what CameraToNdc maps onto NDC's unit
+// distance of 1 for a perspective camera, and its clipping range, along the
+// camera's axis: what CameraToNdc maps onto NDC's unit
 // cube.
 struct ScreenDepth {
   // The window's left edge, the least camera-space x it spans: unitless (a
@@ -129,29 +131,33 @@ struct ScreenDepth {
   double min_y = 0.0;
   // The window's width along camera-space x, in the units of min_x;
   // positive.
+  // NOLINTNEXTLINE(umbra-unit-geometry): its unit is the projection's.
   double width = 1.0;
   // The window's height along camera-space y, in the units of min_x;
   // positive.
+  // NOLINTNEXTLINE(umbra-unit-geometry): its unit is the projection's.
   double height = 1.0;
-  // The near clipping distance, in meters along the camera's −Z axis;
-  // NDC depth 0. Non-negative.
-  double near = 0.0;
-  // The far clipping distance, in meters along the camera's −Z axis;
-  // NDC depth 1. Above near, or DepthOf treats the range as empty.
-  double far = 1.0;
+  // The near clipping distance, along the camera's −Z axis; NDC depth 0.
+  // Non-negative.
+  core::Meters<double> near{0.0};
+  // The far clipping distance, along the camera's −Z axis; NDC depth 1.
+  // Above near, or DepthOf treats the range as empty.
+  core::Meters<double> far{1.0};
 };
 
-// The span of `window`'s clipping range, far − near; 1 for an empty one,
+// The span of `window`'s clipping range, far − near; 1 m for an empty one,
 // so that the projection never divides by 0.
-double DepthOf(const ScreenDepth& window) {
-  return window.far > window.near ? window.far - window.near : 1.0;
+core::Meters<double> DepthOf(const ScreenDepth& window) {
+  return window.far > window.near ? window.far - window.near
+                                  : core::Meters<double>(1.0);
 }
 
 // The projection to NDC of an orthographic camera: NDC's y runs down from
 // its top. x' = (x − min_x) / width, y' = (min_y + height − y) / height,
 // z' = (−z − near) / depth, w = 1.
 math::Projectiond<math::Camera> OrthographicToNdc(const ScreenDepth& window) {
-  const double depth = DepthOf(window);
+  // A matrix holds numbers, of meters here.
+  const double depth = DepthOf(window).Value();
   const std::array<double, 16> numbers{
       1.0 / window.width,
       0.0,
@@ -167,7 +173,7 @@ math::Projectiond<math::Camera> OrthographicToNdc(const ScreenDepth& window) {
       0.0,
       -window.min_x / window.width,
       (window.min_y + window.height) / window.height,
-      -window.near / depth,
+      -window.near.Value() / depth,
       1.0,
   };
   return math::Projectiond<math::Camera>::FromRows(numbers);
@@ -180,7 +186,8 @@ math::Projectiond<math::Camera> OrthographicToNdc(const ScreenDepth& window) {
 // height, and z' / w = far (q − near) / ((far − near) q), which is 0 at
 // q = near and 1 at q = far.
 math::Projectiond<math::Camera> PerspectiveToNdc(const ScreenDepth& window) {
-  const double depth = DepthOf(window);
+  // A matrix holds numbers, of meters here.
+  const double depth = DepthOf(window).Value();
   const std::array<double, 16> numbers{
       1.0 / window.width,
       0.0,
@@ -192,11 +199,11 @@ math::Projectiond<math::Camera> PerspectiveToNdc(const ScreenDepth& window) {
       0.0,
       window.min_x / window.width,
       -(window.min_y + window.height) / window.height,
-      -window.far / depth,
+      -window.far.Value() / depth,
       -1.0,
       0.0,
       0.0,
-      -window.far * window.near / depth,
+      -window.far.Value() * window.near.Value() / depth,
       0.0,
   };
   return math::Projectiond<math::Camera>::FromRows(numbers);
@@ -218,10 +225,10 @@ CameraModel MakeCameraModel(const device::Camera& camera,
           },
       .screen_min = screen.min,
       .screen_size = screen.size,
-      .lens_radius = 0.0F,
-      .focus_distance = 0.0F,
-      .near = static_cast<float>(camera.clipping_range.at(0)),
-      .far = static_cast<float>(camera.clipping_range.at(1)),
+      .lens_radius = {},
+      .focus_distance = {},
+      .near = core::Meters<float>(camera.clipping_range.at(0)),
+      .far = core::Meters<float>(camera.clipping_range.at(1)),
       .motion_blur = frame.motion_blur,
       .frame_time = FrameTime(frame.shutter),
   };

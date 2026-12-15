@@ -32,11 +32,13 @@ fuzztest::Domain<double> Scales() {
                        magnitude, fuzztest::ElementOf<double>({1.0, -1.0}));
 }
 
-fuzztest::Domain<double> Angles() {
+fuzztest::Domain<core::Radians<double>> Angles() {
   constexpr double kQuarter = 0.5 * std::numbers::pi;
-  return fuzztest::OneOf(fuzztest::ElementOf<double>(
-                             {0.0, kQuarter, 2.0 * kQuarter, 3.0 * kQuarter}),
-                         fuzztest::InRange(0.0, 2.0 * std::numbers::pi));
+  return fuzztest::Map(
+      [](double radians) { return core::Radians<double>(radians); },
+      fuzztest::OneOf(fuzztest::ElementOf<double>(
+                          {0.0, kQuarter, 2.0 * kQuarter, 3.0 * kQuarter}),
+                      fuzztest::InRange(0.0, 2.0 * std::numbers::pi)));
 }
 
 }  // namespace umbra::math::testing

@@ -24,6 +24,7 @@
 #include <variant>
 #include <vector>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/wrapping.h"
 #include "umbra/device/members.h"
@@ -105,9 +106,9 @@ struct Digested {
 };
 
 // Digests a value of the change set, member by member through the member
-// lists of its structs, each member by its type alone: a number or an enum
-// as its bytes, an id as its place among the ids met, a string, an array,
-// an optional and a variant with their count, presence or index first, a
+// lists of its structs, each member by its type alone: a number, a quantity
+// or an enum as its bytes, an id as its place among the ids met, a string, an
+// array, an optional and a variant with their count, presence or index first, a
 // fixed array element by element, a matrix row by row, and a struct
 // member by member. The counts, presences and indices keep two values from
 // running into each other and hashing alike.
@@ -118,6 +119,12 @@ class Digester {
     requires(std::is_arithmetic_v<T> || (std::is_enum_v<T> && !PrimId<T>))
   void Hash(T value) {
     hasher_.Value(value);
+  }
+
+  // A quantity, as its number: its unit is its member's, always the same.
+  template <core::Unit U, typename Rep>
+  void Hash(core::Quantity<U, Rep> quantity) {
+    Hash(quantity.Value());
   }
 
   // An id, as its place among the ids met, which keeps it.

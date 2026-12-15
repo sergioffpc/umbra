@@ -46,6 +46,7 @@
 #include <vector>
 
 #include "device_agreement.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
@@ -60,6 +61,9 @@
 
 namespace umbra::device::gpu {
 namespace {
+
+// A length of a camera or a light, as render data holds it.
+using Meters = core::Meters<double>;
 
 using device::Float3;
 using device::Triangle;
@@ -255,10 +259,11 @@ class Scene {
     prototypes_.at(1).materials = kCubeMaterials;
     prototypes_.at(1).triangle_materials = kCubeTriangleMaterials;
     lights_ = {
-        Light(0, "/sphere", device::Light::Sphere{.radius = 0.4},
+        Light(0, "/sphere", device::Light::Sphere{.radius = Meters(0.4)},
               sphere_instances_),
         Light(1, "/rect",
-              device::Light::Rect{.width = 2.0, .height = 1.0, .texture = {}},
+              device::Light::Rect{
+                  .width = Meters(2.0), .height = Meters(1.0), .texture = {}},
               rect_instances_),
     };
     lights_.at(0).color = {.rgb = {1.0F, 0.9F, 0.7F}};
@@ -266,9 +271,9 @@ class Scene {
     device::Camera camera;
     camera.path = "/camera";
     camera.camera_to_world = camera_at_;
-    camera.focal_length = 35.0;
-    camera.aperture = {36.0, 24.0};
-    camera.clipping_range = {0.1, 1000.0};
+    camera.focal_length = Meters(35.0);
+    camera.aperture = {Meters(36.0), Meters(24.0)};
+    camera.clipping_range = {Meters(0.1), Meters(1000.0)};
     cameras_ = {camera};
     device::ChangeSet changes;
     changes.ids = {.prototypes = 3, .lights = 2, .materials = 2, .cameras = 1};
@@ -285,10 +290,10 @@ class Scene {
     device::ChangeSet changes = Changes();
     device::Camera& camera = cameras_.front();
     camera.camera_to_world = moving_camera_at_;
-    camera.focal_length = 0.035;
-    camera.aperture = {0.036, 0.024};
+    camera.focal_length = Meters(0.035);
+    camera.aperture = {Meters(0.036), Meters(0.024)};
     camera.f_stop = 1.0;
-    camera.focus_distance = 7.0;
+    camera.focus_distance = Meters(7.0);
     return changes;
   }
 
