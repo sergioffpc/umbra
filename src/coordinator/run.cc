@@ -325,12 +325,12 @@ std::expected<void, Error> Run::AwaitLastFigures() {
 void Run::KeepFigures(Member& member, const cluster::Received& received) {
   if (received.kind == MessageKind::kFigures) {
     if (auto figures = remote::ReadFigures(received.payload)) {
-      book_.Keep(member.figures.number, *std::move(figures));
+      book_.Keep(*std::move(figures), member.figures.number);
     }
   } else if (received.kind == MessageKind::kLeave) {
     if (auto left = remote::ReadLeave(received.payload);
         left.has_value() && left->figures.has_value()) {
-      book_.Keep(member.figures.number, *std::move(left->figures));
+      book_.Keep(*std::move(left->figures), member.figures.number);
     }
     members_->Remove(member);
   }

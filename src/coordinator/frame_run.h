@@ -54,22 +54,22 @@ namespace umbra::coordinator {
 // frame's report takes them.
 class FrameBook {
  public:
-  // Keeps `figures`, of render node `number`.
-  void Keep(std::uint32_t number, remote::RenderNodeFigures figures) {
+  // Keeps `figures`, of the frame they name, of render node `render_node`.
+  void Keep(remote::RenderNodeFigures figures, std::uint32_t render_node) {
     const std::uint32_t frame = figures.frame;
-    figures_.insert_or_assign({frame, number}, std::move(figures));
+    figures_.insert_or_assign({frame, render_node}, std::move(figures));
   }
 
-  // Whether render node `number` has sent its figures of frame `frame`.
-  [[nodiscard]] bool Has(std::uint32_t frame, std::uint32_t number) const {
-    return figures_.contains({frame, number});
+  // Whether the figures of frame `frame` of render node `render_node` are in.
+  [[nodiscard]] bool Has(std::uint32_t frame, std::uint32_t render_node) const {
+    return figures_.contains({frame, render_node});
   }
 
-  // The figures of frame `frame` of render node `number`, which it keeps
-  // no more; none when it sent none.
+  // The figures of frame `frame` of render node `render_node`, which it
+  // keeps no more; none when it sent none.
   [[nodiscard]] std::optional<remote::RenderNodeFigures> Take(
-      std::uint32_t frame, std::uint32_t number) {
-    const auto found = figures_.find({frame, number});
+      std::uint32_t frame, std::uint32_t render_node) {
+    const auto found = figures_.find({frame, render_node});
     if (found == figures_.end()) {
       return std::nullopt;
     }
