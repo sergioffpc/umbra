@@ -63,8 +63,8 @@ traces its rays through Embree's API.
 The CUDA and OptiX bridges, `umbra::ext::cuda` and `umbra::ext::optix`, are
 linked only into the GPU module (`src/device/gpu/backend/`), which links no
 umbra module: they are built position-independent with
-`umbra_add_ext_module(... LOADABLE ...)`, see core's headers without
-linking it, return their errors as messages, as the module does, and log
+`umbra_add_ext_module(... LOADABLE ...)`, see core's headers, and
+OptiX's math's too, without linking them, return their errors as messages, as the module does, and log
 what they cannot return through the function and threshold the module
 hands them (`SetLog`). Each of their calls takes the message of its error
 as a format string and its arguments, core's `LazyFormat`

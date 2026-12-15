@@ -77,7 +77,8 @@ std::optional<std::string> ReadAsset(const std::string& resolved) {
 }
 
 // The angles of `values`, in radians as pxrIES gives them.
-host::HostBuffer<core::Radians<float>> AnglesOf(std::span<const float> values) {
+host::HostBuffer<core::Radians<float>> AnglesOfRadians(
+    std::span<const float> values) {
   host::HostBuffer<core::Radians<float>> angles;
   angles.reserve(values.size());
   for (const float value : values) {
@@ -136,11 +137,12 @@ class Profile final : public pxr::PxrIESFile {
   // forgives files outside the standard) and the devices rely on.
   [[nodiscard]] std::expected<host::IesProfile, std::string> Table() const {
     constexpr core::Radians<float> kHalfTurn(std::numbers::pi_v<float>);
-    host::HostBuffer<core::Radians<float>> vertical = AnglesOf(v_angles);
+    host::HostBuffer<core::Radians<float>> vertical = AnglesOfRadians(v_angles);
     if (!IsAscendingWithin(vertical, kHalfTurn)) {
       return Failure("its vertical angles do not ascend within 0 and 180");
     }
-    host::HostBuffer<core::Radians<float>> horizontal = AnglesOf(h_angles);
+    host::HostBuffer<core::Radians<float>> horizontal =
+        AnglesOfRadians(h_angles);
     if (!IsAscendingWithin(horizontal, 2.0F * kHalfTurn)) {
       return Failure("its horizontal angles do not ascend within 0 and 360");
     }

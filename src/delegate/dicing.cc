@@ -80,6 +80,7 @@ Viewpoint ClosestEye(
 
 }  // namespace
 
+// NOLINTNEXTLINE(umbra-unit-geometry): in pixels.
 double PixelLength(const ImageScale& scale,
                    const math::Pointd<math::World>& eye,
                    const math::Pointd<math::World>& from,

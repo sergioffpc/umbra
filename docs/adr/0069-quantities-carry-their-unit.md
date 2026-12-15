@@ -53,9 +53,9 @@ bug today, and every one of them compiles when it becomes one.
    wants, and no module outside `ext/` calls `.Value()` to feed it. On the
    hot path, in Embree's callbacks and OptiX's programs, the bridge's
    functions are inline in its header, so that the type costs nothing. A
-   dependency without a bridge (POSIX, the CUDA runtime, Imath under
-   `umbra::math`, Hydra's values) is converted at its call, in one named
-   function. An exception is listed by its `NOLINT` and its reason.
+   dependency without a bridge (POSIX, Imath under `umbra::math`, Hydra's
+   values), or a call its bridge does not wrap, as some of the CUDA
+   runtime's, is converted at its call, in one named function. An exception is listed by its `NOLINT` and its reason.
 3. **Identities, indices and counts.** An identity, which only compares (a
    render node, a CUDA ordinal, a NUMA node, a port, a prim), is an `enum
    class` with an explicit underlying type, as `device`'s prim ids are. An

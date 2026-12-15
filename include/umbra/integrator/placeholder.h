@@ -43,7 +43,7 @@ namespace umbra::integrator {
 
 // The distance of a camera ray that meets nothing: infinite, as the t of one
 // is (light::kNoHit).
-inline constexpr core::Meters<float> kNoHitDistance(light::kNoHit.Value());
+inline constexpr core::Meters<float> kNoHitDistance(__builtin_huge_valf());
 
 // The first hit of a camera ray, as a device's trace finds it.
 struct FirstHit {

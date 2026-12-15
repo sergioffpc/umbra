@@ -79,8 +79,14 @@ __device__ integrator::FirstHit TraceRay(const camera::CameraRay& ray) {
   unsigned int red = 0;
   unsigned int green = 0;
   unsigned int blue = 0;
-  ext::optix::Trace(params.top, Float3Of(ray.origin), Float3Of(ray.direction),
-                    ray.t_min, ray.t_max, ray.time,
+  ext::optix::Trace(params.top,
+                    {
+                        .origin = Float3Of(ray.origin),
+                        .direction = Float3Of(ray.direction),
+                        .t_min = ray.t_min,
+                        .t_max = ray.t_max,
+                        .time = ray.time,
+                    },
                     {
                         .mask = OptixVisibilityMask(0xFF),
                         .flags = OPTIX_RAY_FLAG_DISABLE_ANYHIT,

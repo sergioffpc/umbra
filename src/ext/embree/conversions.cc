@@ -19,7 +19,6 @@
 #include "umbra/core/safety.h"
 #include "umbra/light/light_shapes.h"
 #include "umbra/math/box.h"
-#include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -44,15 +43,6 @@ std::span<const int> Lanes(const int* valid, unsigned int count)
   UMBRA_UNSAFE_BUFFER_BEGIN
   return {valid, count};
   UMBRA_UNSAFE_BUFFER_END
-}
-
-light::ShapeRay ShapeRayOf(const RTCRay& ray) [[clang::nonblocking]] {
-  return {
-      .origin = {ray.org_x, ray.org_y, ray.org_z},
-      .direction = {ray.dir_x, ray.dir_y, ray.dir_z},
-      .t_min = math::RayParameter<float>(ray.tnear),
-      .t_max = math::RayParameter<float>(ray.tfar),
-  };
 }
 
 RTCHit HitOf(const light::ShapeHit& shape_hit,

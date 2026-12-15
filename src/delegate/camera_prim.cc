@@ -73,8 +73,8 @@ host::Camera CameraPrim::Converted(
   // Lengths are in the stage's units, the apertures and focal length too once
   // Hydra has read them: UsdGeomCamera authors those in tenths of a scene
   // unit, and usdImaging divides them by 10 as it hands them to Hydra.
-  const auto meters = [this](float length) {
-    return ToMeters(SceneUnits<float>(length), meters_per_unit_);
+  const auto meters = [this](float units) {
+    return ToMeters(SceneUnits<float>(units), meters_per_unit_);
   };
   const pxr::GfRange1f& clipping = GetClippingRange();
   return {

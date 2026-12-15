@@ -131,9 +131,11 @@ struct ScreenDepth {
   double min_y = 0.0;
   // The window's width along camera-space x, in the units of min_x;
   // positive.
+  // NOLINTNEXTLINE(umbra-unit-geometry): its unit is the projection's.
   double width = 1.0;
   // The window's height along camera-space y, in the units of min_x;
   // positive.
+  // NOLINTNEXTLINE(umbra-unit-geometry): its unit is the projection's.
   double height = 1.0;
   // The near clipping distance, along the camera's −Z axis; NDC depth 0.
   // Non-negative.

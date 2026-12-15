@@ -76,6 +76,7 @@ using ::umbra::ext::embree::Geometry;
 using ::umbra::ext::embree::HitOf;
 using ::umbra::ext::embree::Lanes;
 using ::umbra::ext::embree::SetHitParameter;
+using ::umbra::ext::embree::SetOccluded;
 using ::umbra::ext::embree::ShapeRayOf;
 
 // Gives the points of each motion sample of `prototype` to `geometry`, which
@@ -161,8 +162,7 @@ void LightIntersect(const RTCIntersectFunctionNArguments* const args)
 
 // Embree's occluded function of a light geometry, on the hot path: a
 // shadow ray needs only whether something lies within its [tnear, tfar],
-// not what is nearest, and Embree's convention for "occluded" is a tfar of
-// −∞.
+// not what is nearest.
 void LightOccluded(const RTCOccludedFunctionNArguments* const args)
     [[clang::nonblocking]] {
   const light::LightShape& shape = ShapeOf(args->geometryUserPtr);
@@ -171,7 +171,7 @@ void LightOccluded(const RTCOccludedFunctionNArguments* const args)
     if (valid != 0 &&
         light::IsHit(light::Intersect(
             shape, ShapeRayOf(rtcGetRayFromRayN(args->ray, args->N, lane))))) {
-      RTCRayN_tfar(args->ray, args->N, lane) = -__builtin_huge_valf();
+      SetOccluded(args->ray, args->N, lane);
     }
     ++lane;
   }

@@ -461,7 +461,7 @@ void Refiner::Tessellate() {
   // The longest edge of all faces: what the caller reports against the rate.
   out_.longest_edge = std::ranges::fold_left(
       face_longest_, 0.0,
-      [](double longest, double length) { return std::max(longest, length); });
+      [](double longest, double pixels) { return std::max(longest, pixels); });
 }
 
 }  // namespace umbra::delegate::internal::subdivision

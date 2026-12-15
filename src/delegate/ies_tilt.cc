@@ -165,7 +165,8 @@ std::expected<std::vector<float>, std::string> ReadValues(Values& reader,
 }
 
 // The angles of `values`, in degrees as every IES file gives them.
-std::vector<core::Radians<double>> AnglesOf(const std::vector<float>& values) {
+std::vector<core::Radians<double>> AnglesOfDegrees(
+    const std::vector<float>& values) {
   std::vector<core::Radians<double>> angles;
   angles.reserve(values.size());
   for (const float value : values) {
@@ -266,7 +267,7 @@ std::expected<IesTilt, std::string> ParseData(std::string_view text,
   }
   IesTilt tilt{
       .geometry = header->geometry,
-      .angles = AnglesOf(*angles),
+      .angles = AnglesOfDegrees(*angles),
       .factors = std::move(*factors),
   };
   if (auto checked = CheckTable(tilt); !checked.has_value()) {

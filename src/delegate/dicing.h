@@ -106,6 +106,7 @@ struct Viewpoint {
 // p = pixels_per_unit · ℓ for an orthographic one. Foreshortening is
 // ignored, so that a surface seen at a grazing angle, or in a reflection,
 // is diced as finely as one that faces the camera.
+// NOLINTNEXTLINE(umbra-unit-geometry): in pixels.
 [[nodiscard]] double PixelLength(const ImageScale& scale,
                                  const math::Pointd<math::World>& eye,
                                  const math::Pointd<math::World>& from,

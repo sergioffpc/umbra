@@ -25,6 +25,7 @@
 #include <embree4/rtcore_ray.h>
 
 #include <array>
+#include <limits>
 #include <span>
 
 #include "umbra/core/safety.h"
@@ -79,6 +80,13 @@ inline void SetHitParameter(RTCRayN* rays, unsigned int count,
   RTCRayN_tfar(rays, count, lane) = parameter.Value();
 }
 
+// Records that something blocks the shadow ray in `lane` of the packet
+// `rays`, of `count` rays: Embree reads a tfar of −∞ as occluded.
+inline void SetOccluded(RTCRayN* rays, unsigned int count, unsigned int lane)
+    [[clang::nonblocking]] {
+  RTCRayN_tfar(rays, count, lane) = -std::numeric_limits<float>::infinity();
+}
+
 // The lanes of a packet of `count` rays, nonzero where a ray is valid, from
 // the mask Embree passes a user geometry's callbacks.
 [[nodiscard]] std::span<const int> Lanes(const int* valid UMBRA_LIFETIMEBOUND,
@@ -89,8 +97,15 @@ inline void SetHitParameter(RTCRayN* rays, unsigned int count,
 // space: Embree has carried it through the instance's inverse transform, so
 // its direction may not be of unit length, and its [tnear, tfar] is the range
 // of t still open, tfar the nearest hit so far.
-[[nodiscard]] light::ShapeRay ShapeRayOf(const RTCRay& ray)
-    [[clang::nonblocking]];
+[[nodiscard]] inline light::ShapeRay ShapeRayOf(const RTCRay& ray)
+    [[clang::nonblocking]] {
+  return {
+      .origin = {ray.org_x, ray.org_y, ray.org_z},
+      .direction = {ray.dir_x, ray.dir_y, ray.dir_z},
+      .t_min = math::RayParameter<float>(ray.tnear),
+      .t_max = math::RayParameter<float>(ray.tfar),
+  };
+}
 
 // The hit of `shape_hit` on the user primitive `args` intersects, for Embree
 // to record: the shape's normal as the geometric normal, in the light's own

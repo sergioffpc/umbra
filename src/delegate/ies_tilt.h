@@ -6,10 +6,10 @@
 // on its TILT line: NONE when the output does not change, INCLUDE when the
 // data follows that line, or the name of a file that holds it. The data is
 // the lamp-to-luminaire geometry (1, 2 or 3), the count of tilt angles, the
-// angles, in degrees, ascending within 0 and 180, and as many multiplying
-// factors. Each instance of a light scales its emission by the tilt factor
-// at its own inclination. It holds no OpenUSD type. This file owns TILT
-// data and the tilt factor.
+// angles, in degrees in the file, ascending within 0 and 180, and as many
+// multiplying factors. Each instance of a light scales its emission by the
+// tilt factor at its own inclination. It holds no OpenUSD type. This file
+// owns TILT data and the tilt factor.
 //
 // A profile's candelas (see src/delegate/ies_profile.h) are measured with the
 // luminaire aimed straight down. Some lamps, metal halide ones among them, emit

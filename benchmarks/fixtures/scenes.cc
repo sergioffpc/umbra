@@ -35,6 +35,7 @@
 #include "umbra/math/random.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
+#include "umbra/math/trigonometry.h"
 #include "umbra/math/values.h"
 
 namespace umbra::fixtures {
@@ -46,9 +47,9 @@ constexpr core::Meters<double> kCameraDistance(3.0);
 constexpr core::Meters<double> kFocalLength(0.035);
 constexpr core::Meters<double> kFilmWidth(0.036);
 constexpr core::Meters<double> kFilmHeight(0.024);
-// The half side of the plane, in meters: past the 1.54 m the camera sees on
+// The half side of the plane: past the 1.54 m the camera sees on
 // each side at 3 m, so that it fills the view.
-constexpr float kPlaneHalfSide = 2.0F;
+constexpr core::Meters<float> kPlaneHalfSide(2.0F);
 
 // A rotation by Euler angles drawn uniformly in [0, 2π) from `random`.
 math::Transformd<math::Object, math::Object> RandomRotation(
@@ -72,10 +73,10 @@ std::pair<std::vector<device::Float3>, std::vector<device::Triangle>> CloudMesh(
   const double radius = edge / std::sqrt(3.0);
   std::array<math::Vectord<math::Object>, 3> corners;
   for (std::size_t corner = 0; corner < corners.size(); ++corner) {
-    const double angle =
-        2.0 * std::numbers::pi * static_cast<double>(corner) / 3.0;
+    const core::Radians<double> angle(2.0 * std::numbers::pi *
+                                      static_cast<double>(corner) / 3.0);
     corners.at(corner) = math::Vectord<math::Object>(
-        radius * std::cos(angle), radius * std::sin(angle), 0.0);
+        radius * math::Cos(angle), radius * math::Sin(angle), 0.0);
   }
 
   std::vector<device::Float3> points;
@@ -159,7 +160,7 @@ Scene::Scene(
 }
 
 Scene Plane() {
-  const float side = kPlaneHalfSide;
+  const float side = kPlaneHalfSide.Value();
   return Scene(
       {
           device::Float3{.value = {-side, -side, 0.0F}, .padding = 0.0F},

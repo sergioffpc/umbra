@@ -221,6 +221,10 @@ host::DomeTextureFormat DomeFormat(const pxr::TfToken& format) {
   return kAutomatic;
 }
 
+// The half-angle of a cone that shapes nothing: half a turn, the whole
+// sphere of directions.
+constexpr core::Radians<double> kNoCone(std::numbers::pi);
+
 // Reads one light into its host copy, noting what it authors that umbra
 // does not take.
 class Reader {
@@ -266,6 +270,11 @@ class Reader {
       const pxr::TfToken& name, core::Degrees<float> fallback) const {
     return core::ToRadians(core::Degrees<double>(
         core::Degrees<float>(params_->Get(name, fallback.Value()))));
+  }
+  // The half-angle of the light's cone, kNoCone when it authors none.
+  [[nodiscard]] core::Radians<double> ConeAngle() const {
+    return Angle(pxr::HdLightTokens->shapingConeAngle,
+                 core::Degrees<float>(180.0F));
   }
   // Notes `issue`, with what its warning says of it.
   void Note(LightIssue issue, std::string detail = {}) {
@@ -432,11 +441,9 @@ void Reader::ReadEmission(Emitter& emitter) {
 }
 
 void Reader::ReadShaping(host::Light& light) {
-  const pxr::HdLightTokens_StaticTokenType& tokens = *pxr::HdLightTokens;
   // Without ShapingAPI a light has no cone: a half-angle of half a turn.
-  light.cone_angle = core::Radians<float>(std::clamp(
-      Angle(tokens.shapingConeAngle, core::Degrees<float>(180.0F)),
-      core::Radians<double>(), core::Radians<double>(std::numbers::pi)));
+  light.cone_angle = core::Radians<float>(
+      std::clamp(ConeAngle(), core::Radians<double>(), kNoCone));
   if (!params_->Get(pxr::HdTokens->filters, pxr::SdfPathVector()).empty()) {
     Note(LightIssue::kFilters);
   }
@@ -486,7 +493,7 @@ void Reader::NoteArtisticControls() {
   }
   // Softness has no effect without a cone.
   if (params_->Get(tokens.shapingConeSoftness, 0.0F) != 0.0F &&
-      params_->Get(tokens.shapingConeAngle, 180.0F) < 180.0F) {
+      ConeAngle() < kNoCone) {
     Note(LightIssue::kConeSoftness);
   }
   // The angle scale has no effect without a profile.

@@ -208,7 +208,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint32_t SamplesOf(float count)
 // μ + (x − μ)·m / (n + m). With n = 0 it is x, whatever μ held before, so a
 // film need not be cleared between products; with m = 0 it is μ. An
 // infinite mean stays infinite, as the mean of samples one of which is
-// infinite is: a depth is kNoHit once any sample's ray meets nothing.
+// infinite is: a depth is infinite once any sample's ray meets nothing.
 UMBRA_HOST_DEVICE [[nodiscard]] inline float UpdateMean(
     float mean, float batch, const PassCounts& counts) UMBRA_NONBLOCKING {
   if (counts.batch == 0) {

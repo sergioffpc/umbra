@@ -746,7 +746,7 @@ clang-tidy families and the function limits below) or different
 - Every `NOLINT` names the check and gives a reason, for example
   `// NOLINT(bugprone-narrowing-conversions): <reason>`. The clang-query
   rules (`checks/queries/`: `umbra-bool-parameter`, `umbra-bool-field`,
-  `umbra-predicate-name`, and the unit rules, which only warn) honor
+  `umbra-predicate-name`, and the unit rules, `umbra-unit-*`) honor
   `NOLINT(umbra-<rule>)` on the line, or `NOLINTNEXTLINE(umbra-<rule>)` on
   the line above, only when it carries a reason.
 - The namespace matches the directory: `umbra::<module>` in

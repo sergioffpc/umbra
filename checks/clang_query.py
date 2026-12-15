@@ -12,9 +12,9 @@ The unit rules, umbra-unit-field, umbra-unit-parameter, umbra-unit-return and
 umbra-unit-geometry, warn instead of failing until every module carries its
 quantities' units (docs/adr/0069-quantities-carry-their-unit.md, rule 10).
 umbra-unit-geometry, the angles and the lengths, fails in the modules of
-GEOMETRY_MODULES, which are migrated. They exempt the bridges of ext/ and the
-encoders of the wire and of the files, where a raw number is the boundary's
-own.
+GEOMETRY_MODULES, which are migrated. The unit rules exempt the bridges of
+ext/ and the encoders of the wire and of the files, where a raw number is the
+boundary's own.
 
 Usage: python3 -m checks.clang_query [-p BUILD_DIR] TU...
 """
@@ -56,7 +56,7 @@ MESSAGES = {
 }
 # The rule of the angles and the lengths.
 GEOMETRY_RULE = "umbra-unit-geometry"
-# The rules that warn rather than fail, until every module is migrated.
+# The rules that warn rather than fail until a module is migrated.
 UNIT_RULES = frozenset(
     {
         "umbra-unit-field",
