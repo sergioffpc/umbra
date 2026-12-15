@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Writes the seed corpora of the fuzz targets (see fuzz/fuzz.h): the
-// messages a peer really sends, each written by the encoder its parser
-// answers, one file per message, into <dir>/<target>/. The fuzz-seeds
-// target of fuzz/CMakeLists.txt runs it on fuzz/corpus/; run it
-// again when an encoder changes.
+// Writes the seed corpora of the fuzz targets (see fuzz/fuzz.h), one file
+// per input, into <dir>/<target>/: the messages a peer really sends and the
+// checkpoints a run writes, each written by the encoder its parser answers,
+// and IES files, those of the delegate's tests (tests/delegate/) and one of
+// each symmetry, written out here, since umbra writes none. The fuzz-seeds
+// target of fuzz/CMakeLists.txt runs it on fuzz/corpus/; run it again when an
+// encoder changes.
 //
 // 1. mdns_records_fuzzer: the query for kServiceType, and the probe, the
 //    announcement and the goodbye of an instance, with TXT strings and two
@@ -23,6 +25,13 @@
 //    commit with a product's view, a request, a block, a film's readiness
 //    and grant, its header and a chunk, a heartbeat, the figures of a
 //    frame, and a leave with them and one without.
+// 4. ies_profile_fuzzer: an IES profile of each photometric type umbra
+//    reads, and of each symmetry, and one with included TILT data.
+// 5. ies_tilt_fuzzer: a profile of each form of the TILT line, and a TILT
+//    file.
+// 6. checkpoint_fuzzer: the checkpoint of tests/resume/, of three products,
+//    and one of a single product at the default time, as WriteCheckpoint
+//    writes them into the file in memory of fuzz/memory_exr.h.
 //
 // Usage: umbra_fuzz_seeds DIR
 
@@ -32,16 +41,19 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <optional>
 #include <print>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "fuzz.h"
 #include "handshake.h"
+#include "memory_exr.h"
 #include "replay_connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
@@ -51,7 +63,9 @@
 #include "umbra/ext/mdns/records.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"
+#include "umbra/render/checkpoint.h"
 #include "umbra/render/frame_statistics.h"
+#include "umbra/resume/checkpoint_file.h"
 
 namespace umbra::fuzz {
 namespace {
@@ -288,6 +302,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                   remote::NodeLeave{.reason = "a device failed",
                                     .message = "out of memory",
                                     .figures = std::nullopt});
+  const std::vector<float> counts(2, 4.0F);
   std::vector<float> means(8, 0.5F);
   const std::array planes = {device::FilmVar{
       .source = device::VarSource::kColor,
@@ -297,7 +312,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   remote::FilmSender film(
       product,
       device::PassRanges{{.first = 0, .end = 2}, {.first = 4, .end = 6}},
-      planes);
+      counts, planes);
   for (const auto& [name, kind] :
        {std::pair{"film-header", MessageKind::kFilmHeader},
         std::pair{"film-chunk", MessageKind::kFilmChunk}}) {
@@ -305,6 +320,138 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
     Require(film.SendNext(connection).has_value(), "a film's message is sent");
     WriteMessageSeed(dir, name, kind, connection.SentPayload());
   }
+}
+
+// Writes `text` to the file `name` of `dir`, which exists.
+void WriteTextSeed(const std::filesystem::path& dir, std::string_view name,
+                   std::string_view text) {
+  WriteSeed(dir, name, std::as_bytes(std::span(text)));
+}
+
+// The header of a profile, before its TILT line, as tests/delegate/ writes it.
+constexpr std::string_view kIesHeader =
+    "IESNA:LM-63-2002\r\n[TEST] tilt\r\n[MANUFAC] umbra\r\n";
+
+// What follows the TILT data of a profile: its photometry.
+constexpr std::string_view kIesPhotometry =
+    "1 1000 1 2 1 1 2 0 0 0\n1 1 100\n0 90\n0\n100 50\n";
+
+// Writes the IES profiles into `dir`.
+void WriteIesProfileSeeds(const std::filesystem::path& dir) {
+  // One horizontal angle: symmetric about its axis.
+  WriteTextSeed(dir, "axis",
+                "IESNA:LM-63-2002\n[TEST] umbra\nTILT=NONE\n"
+                "1 1000 1 3 1 1 2 0 0 0\n1 1 100\n0 45 90\n0\n100 80 50\n");
+  WriteTextSeed(dir, "quadrant",
+                "IESNA:LM-63-2002\nTILT=NONE\n"
+                "1 1000 1 2 3 1 2 0 0 0\n1 1 100\n0 90\n0 45 90\n"
+                "100 50\n90 40\n80 30\n");
+  WriteTextSeed(dir, "plane",
+                "IESNA:LM-63-2002\nTILT=NONE\n"
+                "1 1000 1 2 3 1 2 0 0 0\n1 1 100\n0 180\n0 90 180\n"
+                "100 50\n90 40\n80 30\n");
+  WriteTextSeed(dir, "rotated-plane",
+                "IESNA:LM-63-2002\nTILT=NONE\n"
+                "1 1000 1 2 3 1 2 0 0 0\n1 1 100\n0 90\n90 180 270\n"
+                "100 50\n90 40\n80 30\n");
+  // 0 to 270 degrees: the step to 360 is missing.
+  WriteTextSeed(dir, "full",
+                "IESNA:LM-63-2002\nTILT=NONE\n"
+                "1 1000 1 2 4 1 2 0 0 0\n1 1 100\n0 90\n0 90 180 270\n"
+                "100 50\n90 40\n80 30\n90 40\n");
+  WriteTextSeed(dir, "type-b",
+                "IESNA:LM-63-2002\nTILT=NONE\n"
+                "1 1000 1 2 3 2 2 0 0 0\n1 1 100\n0 90\n-90 0 90\n"
+                "100 50\n90 40\n80 30\n");
+  WriteTextSeed(
+      dir, "included-tilt",
+      std::format("{}TILT=INCLUDE\r\n1\r\n3\r\n0, 90 ,180\r\n1.0 0.6\r\n"
+                  "0.2\r\n{}",
+                  kIesHeader, kIesPhotometry));
+}
+
+// Writes the profiles of each form of the TILT line, and a TILT file, into
+// `dir`.
+void WriteIesTiltSeeds(const std::filesystem::path& dir) {
+  WriteTextSeed(dir, "none",
+                std::format("{}TILT=NONE\r\n{}", kIesHeader, kIesPhotometry));
+  WriteTextSeed(dir, "included",
+                std::format("{}TILT=INCLUDE\r\n1\r\n3\r\n0, 90 ,180\r\n"
+                            "1.0 0.6\r\n0.2\r\n{}",
+                            kIesHeader, kIesPhotometry));
+  WriteTextSeed(
+      dir, "file-name",
+      std::format("{}TILT= lamp tilt.dat \r\n{}", kIesHeader, kIesPhotometry));
+  WriteTextSeed(dir, "file", "1\n3\n0 90 180\n1 0.6 0.2\n");
+}
+
+// A var of `channels` values per pixel over `pixels` pixels, which differ.
+render::CheckpointVar CheckpointVarOf(std::string name, std::uint32_t channels,
+                                      std::size_t pixels) {
+  render::CheckpointVar var{
+      .name = std::move(name), .channels = channels, .means = {}};
+  for (std::size_t index = 0; index < pixels * channels; ++index) {
+    var.means.push_back(0.25F * static_cast<float>(index));
+  }
+  return var;
+}
+
+// Writes into `dir`, as `name`, the checkpoint of `frame`.
+void WriteCheckpointSeed(const std::filesystem::path& dir,
+                         std::string_view name,
+                         const render::CheckpointFrame& frame) {
+  const resume::CheckpointIdentity identity{
+      .umbra = "1.4.0",
+      .commit = "8bf805a",
+      .scene = "/shots/shot010.usda",
+      .settings = "/Render/final",
+      .layers = {{.identifier = "/shots/shot010.usda",
+                  .sha1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709"},
+                 {.identifier = "anon:0x5634:session.usda",
+                  .sha1 = "a9993e364706816aba3e25717850c26c9cd0d89d"}},
+  };
+  Require(resume::WriteCheckpoint(name, identity, frame).has_value(),
+          "a checkpoint is written");
+  WriteSeed(dir, name, ExrFile());
+}
+
+// Writes the checkpoints into `dir`.
+void WriteCheckpointSeeds(const std::filesystem::path& dir) {
+  const render::CheckpointProduct beauty{
+      .file = "beauty.1001.exr",
+      .resolution = {4, 2},
+      .data_origin = {0, 0},
+      .data_size = {4, 2},
+      .samples_per_pixel = 16,
+      .ranges = {{.first = 0, .end = 4}, {.first = 8, .end = 12}},
+      .samples = std::vector<float>(8, 8.0F),
+      .vars = {CheckpointVarOf("color", 4, 8), CheckpointVarOf("albedo", 3, 8)},
+  };
+  const render::CheckpointProduct depth{
+      .file = "depth.1001.exr",
+      .resolution = {2, 3},
+      .data_origin = {1, 1},
+      .data_size = {1, 2},
+      .samples_per_pixel = 8,
+      .ranges = {{.first = 0, .end = 8}},
+      .samples = std::vector<float>(2, 8.0F),
+      .vars = {CheckpointVarOf("depth", 1, 2)},
+  };
+  render::CheckpointProduct waiting = depth;
+  waiting.file.clear();
+  waiting.ranges = {};
+  WriteCheckpointSeed(
+      dir, "frame",
+      {.time_code = 1001.0,
+       .products = {beauty, depth, waiting},
+       .files = {
+           {.path = "/textures/wood.exr",
+            .bytes = 1'048'576,
+            .modified_ns = 1'700'000'000'123'456'789},
+           {.path = "/textures/<UDIM>.exr", .bytes = 0, .modified_ns = 0}}});
+  WriteCheckpointSeed(
+      dir, "default-time",
+      {.time_code = std::nullopt, .products = {depth}, .files = {}});
 }
 
 // Writes the corpus of `target` into `root`/`target` with `write`.
@@ -335,5 +482,11 @@ int main(int argc, char** argv) {
                            umbra::fuzz::WriteClusterSeeds);
   umbra::fuzz::WriteCorpus(root, "remote_protocol_fuzzer",
                            umbra::fuzz::WriteRemoteSeeds);
+  umbra::fuzz::WriteCorpus(root, "ies_profile_fuzzer",
+                           umbra::fuzz::WriteIesProfileSeeds);
+  umbra::fuzz::WriteCorpus(root, "ies_tilt_fuzzer",
+                           umbra::fuzz::WriteIesTiltSeeds);
+  umbra::fuzz::WriteCorpus(root, "checkpoint_fuzzer",
+                           umbra::fuzz::WriteCheckpointSeeds);
   return 0;
 }

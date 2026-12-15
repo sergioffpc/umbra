@@ -121,7 +121,7 @@ and fails only when the build or a test does: it writes the coverage per
 module to the job's summary and keeps the HTML report as the
 `coverage-report` artifact of the run. Nor is `bench`, which runs on the
 same events (see [Benchmarks](../benchmarks/README.md)). A pull request that changes a
-network parser, its fuzz targets or their build also runs the `fuzz`
+fuzzed parser, its fuzz targets or their build also runs the `fuzz`
 workflow (see [Fuzz targets](../CONTRIBUTING.md#fuzz-targets)).
 
 On a pull request, `lint` analyzes only what it changes: clang-tidy and the

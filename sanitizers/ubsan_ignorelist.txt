@@ -41,6 +41,15 @@ src:*/oneapi/tbb/*
 [unsigned-shift-base]
 src:*/c++/v1/__random/*
 
+# libc++ <charconv>: std::from_chars reads the digits of a negative integer
+# as unsigned, checks them against the type's range, then negates them modulo
+# 2^N, ~x + 1, which wraps for "-0", and converts the result to the signed
+# type, which gives the negative number by design.
+[unsigned-integer-overflow]
+src:*/c++/v1/__charconv/*
+[implicit-conversion]
+src:*/c++/v1/__charconv/*
+
 # Abseil's random distributions, which FuzzTest's domains draw the inputs of
 # the property tests with: uniform_int_distribution takes the length of its
 # range modulo 2^N, hi - lo and R + 1, which wrap by design for the full

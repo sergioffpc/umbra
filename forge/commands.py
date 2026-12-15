@@ -74,12 +74,15 @@ GPU_PRESETS = (Preset.DEBUG, Preset.RELEASE)
 # The checks of the ELF files of a build tree, shared with the deps workflow.
 ELF_CHECKS = ("forge.no_gcc_runtime", "forge.no_libcuda")
 
-# The fuzz targets of the network parsers (fuzz/), each with its seed
+# The fuzz targets of umbra's own parsers (fuzz/), each with its seed
 # corpus in fuzz/corpus/<target>/.
 FUZZ_TARGETS = (
     "mdns_records_fuzzer",
     "cluster_connection_fuzzer",
     "remote_protocol_fuzzer",
+    "ies_profile_fuzzer",
+    "ies_tilt_fuzzer",
+    "checkpoint_fuzzer",
 )
 # How long fuzz runs each target by default, in seconds.
 FUZZ_SECONDS = 60
@@ -862,7 +865,8 @@ def fuzz_oss_fuzz(options: Options) -> list[Step]:
     Each dependency of OSS_FUZZ_DEPENDENCIES is built in WORK/<name> and
     installed in WORK/prefix, then umbra, from its checkout in SRC/umbra, is
     configured in WORK/umbra with UMBRA_FUZZ, which builds the targets alone,
-    against the engine of LIB_FUZZING_ENGINE. Each target goes to OUT with
+    with the IES parser of the OpenUSD sources in SRC/deps/OpenUSD, against
+    the engine of LIB_FUZZING_ENGINE. Each target goes to OUT with
     its seed corpus zipped beside it, as <target>_seed_corpus.zip, where
     ClusterFuzzLite finds it. The builds run as many jobs as the process may
     use processors.
@@ -909,6 +913,7 @@ def fuzz_oss_fuzz(options: Options) -> list[Step]:
                 f"-DCMAKE_PREFIX_PATH={prefix}",
                 "-DUMBRA_FUZZ=ON",
                 f"-DUMBRA_FUZZ_ENGINE={engine}",
+                f"-DUMBRA_OPENUSD_SOURCE_DIR={src}/deps/OpenUSD",
             ]
         ),
         Program(["cmake", "--build", tree, *jobs, "--target", *FUZZ_TARGETS]),
@@ -1718,10 +1723,10 @@ COVERAGE = Command(
 
 FUZZ = Command(
     "fuzz",
-    "Fuzz the network parsers.",
+    "Fuzz umbra's own parsers.",
     (
         Flavor(
-            "Build the fuzz targets of the network parsers and fuzz each"
+            "Build the fuzz targets of umbra's own parsers and fuzz each"
             " one, or the one given, for a while.",
             fuzz,
             f"{FUZZ_TARGETS[0]} --seconds 300",
