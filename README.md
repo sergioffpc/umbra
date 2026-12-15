@@ -85,9 +85,9 @@ UIDs on the host, so it cannot write to a directory of yours mounted on
 instead, and umbra's outputs belong to you:
 
 ```sh
-podman run --rm ghcr.io/sergioffpc/umbra:X.Y.Z devices
+podman run --rm ghcr.io/sergioffpc/umbra:latest devices
 podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work:z" \
-  ghcr.io/sergioffpc/umbra:X.Y.Z render scene.usda
+  ghcr.io/sergioffpc/umbra:latest render scene.usda
 ```
 
 `-t` gives the container a terminal, on which umbra redraws its progress line
@@ -102,7 +102,7 @@ GPUs and their driver:
 
 ```sh
 podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work:z" \
-  --device nvidia.com/gpu=all ghcr.io/sergioffpc/umbra:X.Y.Z \
+  --device nvidia.com/gpu=all ghcr.io/sergioffpc/umbra:latest \
   render scene.usda --devices=gpu0
 ```
 
@@ -128,9 +128,9 @@ cores and memory, then run umbra from the directory of your scenes:
 ```sh
 podman machine init --cpus <cores> --memory <MiB>
 podman machine start
-podman run --rm ghcr.io/sergioffpc/umbra:X.Y.Z devices
+podman run --rm ghcr.io/sergioffpc/umbra:latest devices
 podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work" \
-  ghcr.io/sergioffpc/umbra:X.Y.Z render scene.usda
+  ghcr.io/sergioffpc/umbra:latest render scene.usda
 ```
 
 `devices` lists the CPU device of the machine, and no GPU. The image Podman
@@ -138,7 +138,7 @@ pulled is the arm64 one:
 
 ```sh
 podman image inspect --format '{{.Architecture}}' \
-  ghcr.io/sergioffpc/umbra:X.Y.Z    # arm64
+  ghcr.io/sergioffpc/umbra:latest    # arm64
 ```
 
 The image holds the license texts of Umbra and of every component in it in
@@ -158,7 +158,7 @@ of its SPDX SBOM. To check the signature of the manifest list, with
 [cosign](https://docs.sigstore.dev/cosign/):
 
 ```sh
-cosign verify ghcr.io/sergioffpc/umbra:X.Y.Z \
+cosign verify ghcr.io/sergioffpc/umbra:latest \
   --certificate-identity-regexp \
   '^https://github\.com/sergioffpc/umbra/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
@@ -167,7 +167,7 @@ cosign verify ghcr.io/sergioffpc/umbra:X.Y.Z \
 and its build provenance, with the [GitHub CLI](https://cli.github.com/):
 
 ```sh
-gh attestation verify oci://ghcr.io/sergioffpc/umbra:X.Y.Z \
+gh attestation verify oci://ghcr.io/sergioffpc/umbra:latest \
   --repo sergioffpc/umbra
 ```
 
@@ -175,12 +175,12 @@ A platform image is verified by its digest, which the manifest list names
 for each platform:
 
 ```sh
-podman manifest inspect ghcr.io/sergioffpc/umbra:X.Y.Z
+podman manifest inspect ghcr.io/sergioffpc/umbra:latest
 ```
 
 prints, in each entry of `manifests`, the platform image's `digest` and its
-`platform`, `linux/amd64` or `linux/arm64`. With that digest, check the platform image's signature, its
-build provenance and its SBOM:
+`platform`, `linux/amd64` or `linux/arm64`. With that digest, check the
+platform image's signature, its build provenance and its SBOM:
 
 ```sh
 cosign verify ghcr.io/sergioffpc/umbra@sha256:<digest> \
