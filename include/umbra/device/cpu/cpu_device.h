@@ -7,7 +7,7 @@
 // hits it traces them with.
 //
 // A ray is traced through two levels of BVH: one per prototype and per
-// shaped light, in object space, and a top level that instances them in
+// shaped light, in object space, and a TLAS that instances them in
 // world space, with one transform per motion sample. See
 // src/device/cpu/trace.h for how Embree traces a ray,
 // include/umbra/device/device.h for devices and frames, and
@@ -103,7 +103,7 @@ struct Hit {
 // one Embree BVH per prototype, with one time step per motion sample of
 // its points, and one BVH per light with a shape (sphere, rect, disk and
 // cylinder), of one user primitive that the light shape functions
-// intersect. A top-level BVH, rebuilt at every commit, instances them,
+// intersect. A TLAS, rebuilt at every commit, instances them,
 // with one transform per motion sample of an instance that moves.
 //
 // It renders a product with a placeholder integrator: a few sample passes in

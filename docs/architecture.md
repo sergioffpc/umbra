@@ -1042,7 +1042,7 @@ be the first run's.
                                    copy what changed into its own memory
                                    keep, refit or rebuild each
                                      acceleration structure
-                                   rebuild the top level
+                                   rebuild the TLAS
                                    count its figures; the last device
                                      ends the commit's phase and has the
                                      frame release the host copies
@@ -1068,7 +1068,7 @@ before its sync writes them.
 As it commits, each device counts its own figures
 (`include/umbra/device/commit_figures.h`): the bytes its allocations hold
 after the commit, those it copied, its structures kept, refitted and
-rebuilt, its top level's instances, and the time of each part. A CPU device
+rebuilt, its TLAS's instances, and the time of each part. A CPU device
 counts what Embree allocates for it through Embree's memory monitor, which
 charges each allocation to the device whose arena makes it, and to none
 once that device has gone, though a oneTBB pool thread of its arena lingers; a

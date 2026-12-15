@@ -129,8 +129,8 @@ Illustrative output, at debug (`UMBRA_LOG=debug`), of the commit and the
 render of a product on a CPU device, a GPU and a remote worker:
 
 ```
-debug: device: commit cpu0: 1.2 GiB held; 412 structures kept, 3 refit, 1 rebuilt in 210 ms; top level 4 ms
-debug: device: commit gpu0: 2.3 GiB held; 412 structures kept, 3 refit, 1 rebuilt in 31 ms; top level 1 ms
+debug: device: commit cpu0: 1.2 GiB held; 412 structures kept, 3 refit, 1 rebuilt in 210 ms; TLAS 4 ms
+debug: device: commit gpu0: 2.3 GiB held; 412 structures kept, 3 refit, 1 rebuilt in 31 ms; TLAS 1 ms
 debug: device: commit render02: sent 3.4 GiB in 1.70 s; worker 1.40 s (copy 310 ms, structures 1.09 s)
 debug: device: render beauty.exr cpu0: 96 passes in 1 min 11 s
 debug: device: render beauty.exr gpu0: 416 passes in 1 min 11 s

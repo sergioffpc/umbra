@@ -91,9 +91,10 @@ the cause.
 
 ## Acceleration structures
 
-Each device builds one acceleration structure per prototype, and one top
-level that holds the instances: Embree's geometry BVHs and instance scene on
-a CPU device, the GASes and the IAS on a GPU. Devices never share them.
+Each device builds one acceleration structure per prototype, and one TLAS
+(top-level acceleration structure) that holds the instances: Embree's
+geometry BVHs and instance scene on a CPU device, the GASes and the IAS on
+a GPU. Devices never share them.
 Instancing has one level: nested instancers are flattened into instances of
 the prototypes they place, with their transforms composed, and the
 prototypes' geometry stays shared.
@@ -108,7 +109,7 @@ What a device rebuilds follows the change flags:
   shading reads, and a GPU's shader binding table.
 - `kEmission` rebuilds no structure and no material, only the device's
   sampling of its emitters.
-- The top level is rebuilt at every commit that changes an instance.
+- The TLAS is rebuilt at every commit that changes an instance.
 
 A GPU builds a GAS without `OPTIX_BUILD_FLAG_ALLOW_UPDATE`, which slows
 tracing, and adds it at the first rebuild of a prototype that received
@@ -208,7 +209,7 @@ OpenImageIO.
   and each GPU holds it once. On a machine with several sockets, that is
   the price of a hot path with no remote reads.
 - With P prototypes, a render on `cpu0` and `gpu0` builds P + 1
-  acceleration structures on each. Instances are entries of the top level,
+  acceleration structures on each. Instances are entries of the TLAS,
   not structures of their own.
 - On a GPU, an instance that moves within the shutter needs an
   `OptixMatrixMotionTransform` between the IAS and its GAS. That adds a

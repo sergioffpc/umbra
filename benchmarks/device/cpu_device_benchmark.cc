@@ -6,7 +6,7 @@
 // BM_CommitPlane times the first commit of the plane fixture, two triangles
 // and a camera, on a device that holds nothing: what a commit costs beyond
 // its geometry, the copy of the change set into the device's memory and
-// the build of one bottom-level and one top-level BVH. Every render pays it
+// the build of one bottom-level BVH and one TLAS. Every render pays it
 // at its first commit whatever the scene, so it is the floor under the
 // commit time of any scene.
 //

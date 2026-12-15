@@ -366,8 +366,7 @@ Result<void> ModuleDevice::UploadAndBuild(const device::ChangeSet& changes) {
           .and_then([&] {
             const auto start = std::chrono::steady_clock::now();
             Result<void> built = BuildIas();
-            last_commit_.top_level_time =
-                std::chrono::steady_clock::now() - start;
+            last_commit_.tlas_time = std::chrono::steady_clock::now() - start;
             return built;
           })
           .and_then([&] { return UploadLightShapes(changes.ids.lights); })
@@ -519,7 +518,7 @@ Result<void> ModuleDevice::ApplyPrototypes(
 Result<void> ModuleDevice::BuildIas() {
   const IasCounts counts = CountIas(prototypes_, lights_);
   const std::uint32_t total = counts.instances + counts.lights;
-  last_commit_.top_level_instances = total;
+  last_commit_.tlas_instances = total;
   if (total == 0) {
     ias_ = {};
     Log(core::LogLevel::kTrace, "{}: the IAS is empty", name_);
@@ -540,7 +539,7 @@ Result<void> ModuleDevice::BuildIas() {
           .instanceArray = instances,
       },
   };
-  // Not tallied with the GASes: the figures time the top level apart.
+  // Not tallied with the GASes: the figures time the TLAS apart.
   backend::Gpu untallied = gpu();
   untallied.tally = nullptr;
   return backend::BuildAccel(untallied, StaticBuild(), inputs, ias_)

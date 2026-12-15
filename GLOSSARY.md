@@ -786,8 +786,8 @@ graphics systems and algorithms.
 ACM SIGGRAPH Symposium on Interactive 3D Graphics and Games.
 
 **IAS**:
-Instance acceleration structure: OptiX's BVH over the instances, each
-pointing at its prototype's GAS (src/device/gpu/backend/accel.h).
+Instance acceleration structure: OptiX's TLAS, a BVH over the instances,
+each pointing at its prototype's GAS (src/device/gpu/backend/accel.h).
 
 **IES**:
 Illuminating Engineering Society: the North American lighting society. An
@@ -1057,6 +1057,13 @@ Not an acronym: the keyword of the line of an IES profile that says whether
 a lamp's output changes with the inclination of its luminaire, as `NONE`,
 `INCLUDE` or the name of a file, and the data that line points at, from
 which the tilt factor comes (src/delegate/ies_tilt.h).
+
+**TLAS**:
+Top-level acceleration structure: the BVH over a device's instances,
+whose leaves each place a prototype's or a shaped light's BVH in world
+space with its transform. A device rebuilds it at every commit: Embree's
+instance scene on a CPU device, OptiX's IAS on a GPU
+(include/umbra/device/accel_update.h).
 
 **TOG**:
 ACM Transactions on Graphics: the journal in which SIGGRAPH and SIGGRAPH

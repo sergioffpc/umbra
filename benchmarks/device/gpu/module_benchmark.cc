@@ -17,7 +17,7 @@
 // The build, rebuild and refit cases of benchmarks/device/commit_cases.h
 // run on the first usable GPU as BM_GpuBuild, BM_GpuRebuild and
 // BM_GpuRefit: OptiX's geometry acceleration structures (GAS), the bottom
-// levels, and its instance acceleration structure (IAS), the top level,
+// levels, and its instance acceleration structure (IAS), the TLAS,
 // built in the GPU's memory. A commit's time includes the upload of what
 // changed and the waits for the GPU, so it is what a render waits for.
 // Without a usable GPU they are skipped too. Every case here needs a GPU,

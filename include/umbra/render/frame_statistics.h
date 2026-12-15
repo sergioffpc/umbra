@@ -29,7 +29,7 @@
 //       HostCopyStatistics   bytes                    by kind
 //     CommitStatistics   devices
 //       DeviceCommitStatistics  bytes held and copied,    once per device
-//                               structures, top level
+//                               structures, TLAS
 //     ProductStatistics                               once per product
 //       RenderStatistics   samples per pixel, pixels
 //         DeviceRenderStatistics  passes              once per device

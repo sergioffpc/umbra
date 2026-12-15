@@ -9,11 +9,11 @@
 //
 // How Intersect traces a ray:
 //
-// 1. With no top level, nothing is committed: the ray meets nothing.
+// 1. With no TLAS, nothing is committed: the ray meets nothing.
 // 2. It fills Embree's RTCRayHit from the ray: origin, direction, [t_min,
 //    t_max], time, a mask that sees every geometry, and invalid ids, which
 //    stay invalid unless something is hit.
-// 3. rtcIntersect1 descends the top level, and the bottom levels of the
+// 3. rtcIntersect1 descends the TLAS, and the bottom levels of the
 //    instances it reaches, and leaves the nearest hit in the record, its
 //    distance in tfar.
 // 4. A geometry id still invalid is a miss.
@@ -133,7 +133,7 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
   if (ray_hit.hit.geomID == RTC_INVALID_GEOMETRY_ID) {
     return std::nullopt;
   }
-  // The instance id is the index of its placement, as TopLevel attached
+  // The instance id is the index of its placement, as Tlas attached
   // it. at() may throw: the hardened span checks the bounds and aborts.
   const Placement& placement =
       placements.subspan(ray_hit.hit.instID[0], 1).front();

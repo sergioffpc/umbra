@@ -10,9 +10,9 @@
 // How it works:
 //
 // 1. Commit applies the change set on the arena (src/device/cpu/commit.h):
-//    ids, copies, BVHs and the top level, and counts its figures, then adds
+//    ids, copies, BVHs and the TLAS, and counts its figures, then adds
 //    to them the bytes it holds: its copies, its film and what Embree holds
-//    for it. On failure it drops the top level, on the arena too, whose
+//    for it. On failure it drops the TLAS, on the arena too, whose
 //    instances may point to BVHs or copies the failed commit replaced; out
 //    of memory (kResourceExhausted, from Embree), it drops all it holds,
 //    since it is given nothing more in the run. Out of memory outside
@@ -138,7 +138,7 @@ std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
     if (status.error().code() == ErrorCode::kResourceExhausted) {
       // Out of memory: the device sits out the rest of the run, given
       // nothing more (include/umbra/device/device.h), so it drops the
-      // rest of what it holds too, the top level gone first.
+      // rest of what it holds too, the TLAS gone first.
       render.held = internal::Held();
     }
   });

@@ -215,7 +215,7 @@ RenderNodeFigures SomeFigures() {
                     .waiting = {}}},
       .waiting = std::chrono::duration<double>(0.375)};
   cpu.commit.held_bytes = 1'288'490'188;
-  cpu.commit.top_level_time = std::chrono::duration<double>(0.004);
+  cpu.commit.tlas_time = std::chrono::duration<double>(0.004);
   figures.devices = {cpu, DeviceFigures{.name = "gpu0",
                                         .fit = render::CommitFit::kSatOut,
                                         .commit = {},
@@ -253,8 +253,7 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(cpu.name, "cpu0");
   EXPECT_EQ(cpu.fit, render::CommitFit::kFits);
   EXPECT_EQ(cpu.commit.held_bytes, 1'288'490'188U);
-  EXPECT_EQ(cpu.commit.top_level_time,
-            sent.devices.at(0).commit.top_level_time);
+  EXPECT_EQ(cpu.commit.tlas_time, sent.devices.at(0).commit.tlas_time);
   ASSERT_EQ(cpu.products.size(), 2U);
   EXPECT_EQ(cpu.products.at(0).passes, 12U);
   EXPECT_EQ(cpu.products.at(0).waiting,

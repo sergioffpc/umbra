@@ -48,10 +48,10 @@
 // Each device holds two levels
 // (docs/adr/0013-devices-render-from-their-own-memory.md): one structure per
 // prototype, in the prototype's object space, built over its triangles; and a
-// top level whose leaves are the instances, each a prototype's structure under
+// TLAS whose leaves are the instances, each a prototype's structure under
 // the instance's transform. A ray that reaches an instance's leaf is moved into
 // the prototype's object space and traced through its structure. This file
-// decides only for a prototype's structure; the device rebuilds the top level
+// decides only for a prototype's structure; the device rebuilds the TLAS
 // at every commit that changes an instance. When a prototype's points move over
 // the shutter, its structure is built over all its motion samples: each box
 // bounds its triangles at each sample, and a ray at time t uses the boxes

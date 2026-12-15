@@ -26,7 +26,7 @@ namespace umbra::ext::embree {
 [[nodiscard]] RTCDevice UMBRA_NULLABLE ProcessDevice();
 
 // An Embree scene, released when it is destroyed: a BVH once committed,
-// bottom level or top level.
+// a bottom level or a TLAS.
 using Scene = core::HandleOwner<RTCScene, rtcReleaseScene>;
 
 // An Embree geometry, released when it is destroyed. A scene it is attached
