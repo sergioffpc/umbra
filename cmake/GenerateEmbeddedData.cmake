@@ -39,6 +39,10 @@ file(CONFIGURE OUTPUT "${OUTPUT}" @ONLY CONTENT [[
 #include <span>
 
 namespace @NAMESPACE@ {
+
+// Declared here too, since no header does: its caller declares it itself.
+std::span<const char> @FUNCTION@();
+
 namespace {
 
 constexpr std::array<char, @size@> kData{
