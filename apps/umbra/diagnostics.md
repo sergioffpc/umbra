@@ -315,7 +315,6 @@ fired it, and each line starts with `hint:`, its remedy indented under it:
 hint: the container's CPU limit, 4 CPUs, held umbra back 12.00 s of the frame's 40.00 s (30%); its threads may run on 32 CPUs.
       Give the container the CPUs umbra runs on:
       podman run --cpus=32 ...
-      docker run --cpus=32 ...
 ```
 
 A hint fires only when a figure of the render and a figure of the system
@@ -325,8 +324,8 @@ them:
 
 | Rule | Fires when | Remedy |
 | --- | --- | --- |
-| `memory-limit` | The frame took 1,000 major page faults or more while umbra's cgroup reached its memory limit. | A memory limit for the container of 1.5 times the larger of the peak RSS and the limit, in GiB: `podman run --memory=24g` or `docker run --memory=24g`. |
-| `cpu-limit` | The cgroup's CPU limit, below the CPUs umbra may run on, throttled umbra 10% of the frame or more. | A CPU limit of the CPUs umbra may run on: `podman run --cpus=32` or `docker run --cpus=32`. |
+| `memory-limit` | The frame took 1,000 major page faults or more while umbra's cgroup reached its memory limit. | A memory limit for the container of 1.5 times the larger of the peak RSS and the limit, in GiB: `podman run --memory=24g`. |
+| `cpu-limit` | The cgroup's CPU limit, below the CPUs umbra may run on, throttled umbra 10% of the frame or more. | A CPU limit of the CPUs umbra may run on: `podman run --cpus=32`. |
 | `load-io` | Loading the stage was blocked on IO half its time or more. | On a network mount, the commands that measure its throughput (`dd`) and the link's speed (`ethtool`); on a disk, `iostat -x 1`, whose `r_await` is the disk's latency. |
 | `write-io` | Writing a product was blocked on IO half its time or more. | As `load-io`, for the file written; on a disk, `w_await`. |
 | `network-buffer` | A render node's devices waited for passes, while a film of theirs was still being sent, 10% of their render time or more, while the render node's kernel or the coordinator's caps the connection's buffer below the size umbra wants for it. | The kernel's limits raised to that size, on the coordinator's machine and the render node's: `sysctl -w net.core.rmem_max=6250000 net.core.wmem_max=6250000`. |

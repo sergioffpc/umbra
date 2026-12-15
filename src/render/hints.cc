@@ -106,12 +106,11 @@ HintFigure SecondsFigure(std::string name, PhaseTime time) {
   return {.name = std::move(name), .value = time.count()};
 }
 
-// A remedy that sets `option` of a container to `value`, for each of the
-// two engines that run one.
+// A remedy that sets `option` of a container to `value`, as Podman runs
+// one.
 std::string ContainerRemedy(std::string_view why, std::string_view option,
                             std::string_view value) {
-  return std::format("{}\npodman run {}={} ...\ndocker run {}={} ...", why,
-                     option, value, option, value);
+  return std::format("{}\npodman run {}={} ...", why, option, value);
 }
 
 // What the memory-limit hint found, for a frame whose peak RSS is
