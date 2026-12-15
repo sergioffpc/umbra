@@ -3,8 +3,8 @@
 //
 // How a GPU uploads a light or a camera. See light.h for what each holds.
 //
-// 1. A light's parameters are flattened into a LightRecord: those every
-//    light has, then those its shape gives, by visiting the variant.
+// 1. A light's parameters are flattened into a LightRecord
+//    (light_record.h).
 // 2. The record, the placements and the tilt factors are uploaded.
 // 3. For a light with a shape: build a GAS of one custom primitive, the
 //    box BoundsOf gives the shape in the light's space, and the records of
@@ -25,14 +25,13 @@
 #include <optional>
 #include <span>
 #include <utility>
-#include <variant>
 
 #include "accel.h"
 #include "held.h"
 #include "instances.h"
+#include "light_record.h"
 #include "support.h"
 #include "umbra/core/log.h"
-#include "umbra/core/safety.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
@@ -47,75 +46,12 @@ using ext::cuda::Replace;
 
 namespace {
 
-// The id of `texture`, or kNoTexture when there is none.
-std::uint32_t TextureOf(const std::optional<device::TextureId>& texture) {
-  return texture.has_value() ? std::to_underlying(*texture) : kNoTexture;
-}
-
 // `values`, as floats, rounded to nearest.
 std::array<float, 2> FloatsOf(const std::array<double, 2>& values) {
   return {
       static_cast<float>(values.at(0)),
       static_cast<float>(values.at(1)),
   };
-}
-
-// Fills the record of a light with what its shape gives: its sizes, and
-// the texture, format and orientation of a rect or a dome. Each shape's
-// sizes are in meters, but for a distant light's angle, in degrees.
-class ShapeVisitor {
- public:
-  explicit ShapeVisitor(LightRecord& record UMBRA_LIFETIMEBOUND)
-      : record_(&record) {}
-
-  void operator()(const device::Light::Sphere& sphere) const {
-    Size(sphere.radius, 0.0);
-  }
-  void operator()(const device::Light::Rect& rect) const {
-    Size(rect.width, rect.height);
-    record_->texture = TextureOf(rect.texture);
-  }
-  void operator()(const device::Light::Disk& disk) const {
-    Size(disk.radius, 0.0);
-  }
-  void operator()(const device::Light::Cylinder& cylinder) const {
-    Size(cylinder.length, cylinder.radius);
-  }
-  void operator()(const device::Light::Distant& distant) const {
-    Size(distant.angle, 0.0);
-  }
-  void operator()(const device::Light::Dome& dome) const {
-    record_->texture = TextureOf(dome.texture);
-    record_->dome_format = dome.format;
-    record_->orientation = RowsOf(dome.orientation);
-  }
-  void operator()(const device::Light::Portal& portal) const {
-    Size(portal.width, portal.height);
-  }
-
- private:
-  // Sets the record's two sizes, in float.
-  void Size(double first, double second) const {
-    record_->size = FloatsOf(std::array{first, second});
-  }
-
-  // The record it fills, which outlives it.
-  LightRecord* record_;
-};
-
-// The parameters of `light` but those of its shape. A color temperature
-// that is not given becomes 0.
-LightRecord RecordOf(const device::Light& light) {
-  LightRecord record{};
-  record.shape = static_cast<std::uint32_t>(light.shape.index());
-  record.normalization = light.normalization;
-  record.intensity = light.intensity;
-  record.exposure = light.exposure;
-  record.color = light.color.rgb;
-  record.color_temperature = light.color_temperature.value_or(0.0F);
-  record.cone_angle = light.cone_angle;
-  record.instance_count = static_cast<std::uint32_t>(light.instances.size());
-  return record;
 }
 
 // The GAS of a light whose shape has `bounds`, in the light's space: one
@@ -192,9 +128,7 @@ Result<void> BuildShape(const device::Light& light, GpuLight& held,
 }  // namespace
 
 Result<GpuLight> UploadLight(const device::Light& light, const Gpu& gpu) {
-  LightRecord record = RecordOf(light);
-  std::visit(ShapeVisitor(record), light.shape);
-  const std::array records = {record};
+  const std::array records = {RecordOf(light)};
   GpuLight held;
   held.id = light.id;
   held.path = light.path;

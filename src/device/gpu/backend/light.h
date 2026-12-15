@@ -11,7 +11,7 @@
 // L = intensity · 2ᴱ, in nits, E its exposure in stops, times its color (see
 // src/delegate/light.h for the units of light). A GPU holds it; the placeholder
 // integrator does not shade with it, and shows only its color where a ray meets
-// its shape.
+// its shape. What a program reads of a light's parameters is light_record.h's.
 
 #pragma once
 
@@ -26,6 +26,7 @@
 #include "accel.h"
 #include "held.h"
 #include "instances.h"
+#include "light_record.h"
 #include "support.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/color.h"
@@ -39,45 +40,6 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
-// The texture id of a light that has no texture: the largest id, which no
-// texture has.
-inline constexpr std::uint32_t kNoTexture = ~std::uint32_t{0};
-
-// A light's parameters, in a GPU's memory: device::Light without its
-// variant and spans, in plain fields a program can read. See device::Light
-// (include/umbra/device/light.h) for each field's meaning and units.
-struct LightRecord {
-  // The index of its shape in device::Light::Shape.
-  std::uint32_t shape = 0;
-  // The texture of a rect or a dome, or kNoTexture.
-  std::uint32_t texture = kNoTexture;
-  // Whether its emission is divided by its area, or a distant light's by
-  // its solid angle.
-  device::Normalization normalization = device::Normalization::kUnnormalized;
-  // How a dome's texture maps onto directions; unused by other shapes.
-  device::DomeTextureFormat dome_format = device::DomeTextureFormat::kAutomatic;
-  // In meters: the radius of a sphere or a disk, the width and height of a
-  // rect or a portal, the length and radius of a cylinder; in degrees, the
-  // angle a distant light subtends. A size the shape lacks is 0.
-  std::array<float, 2> size{};
-  // Its luminance before its color and exposure, in nits.
-  float intensity = 1.0F;
-  // The power of 2 that scales its intensity, in stops.
-  float exposure = 0.0F;
-  // The color it emits, in ACEScg.
-  std::array<float, 3> color{};
-  // The temperature of the blackbody that multiplies its color, in kelvin;
-  // 0 for none.
-  float color_temperature = 0.0F;
-  // The half-angle of its cone around its -Z axis, in degrees; 180 for no
-  // cone.
-  float cone_angle = 180.0F;
-  // The number of its placements.
-  std::uint32_t instance_count = 0;
-  // A dome's orientation, as RowsOf gives it.
-  std::array<float, 12> orientation{};
-};
-
 // A light in a GPU's memory: its parameters, its placements, the tilt
 // factor of each, and, for a light with a shape, its GAS and the records of
 // its instances in the IAS.
@@ -86,7 +48,7 @@ struct GpuLight {
   device::LightId id{};
   // For the messages.
   std::string path;
-  // Its LightRecord.
+  // Its LightRecord (light_record.h).
   ext::cuda::DeviceBuffer record;
   // Its light-to-world transforms, a key range per instance.
   HeldPlacements placements;
