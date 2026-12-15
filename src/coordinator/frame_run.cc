@@ -304,7 +304,7 @@ std::expected<void, Fault> FrameRun::Figures(
   }
   UMBRA_LOG_DEBUG(kCluster, "figures: {}, frame {}", member.Name(),
                   figures->frame);
-  book_->Keep(member.figures.number, *std::move(figures));
+  book_->Keep(*std::move(figures), member.figures.number);
   return {};
 }
 
@@ -315,7 +315,7 @@ std::expected<void, Fault> FrameRun::Left(Member& member,
     return std::unexpected(Fault(left.error().message()));
   }
   if (left->figures.has_value()) {
-    book_->Keep(member.figures.number, *std::move(left->figures));
+    book_->Keep(*std::move(left->figures), member.figures.number);
   }
   std::string why = left->reason;
   if (!left->message.empty()) {
