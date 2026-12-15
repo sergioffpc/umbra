@@ -31,7 +31,11 @@ coordinator's own peak memory:
 Rendering renders/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 1.70 s, done.
 Denoising renders/cornell_box/final/default/cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
 Wrote renders/cornell_box/final/default/cornell_box.exr
-Frame default: 256 passes on 1 render node, 2 devices in 1.70 s; slowest sync 15 ms, render node 1 (render-01); slowest commit 4 ms, render node 1 (render-01); peak RSS 668.7 MiB, render node 1 (render-01); coordinator's peak RSS 212.4 MiB
+Frame default: 256 passes on 1 render node, 2 devices in 1.70 s
+  slowest sync: 15 ms, render node 1 (render-01)
+  slowest commit: 4 ms, render node 1 (render-01)
+  peak RSS: 668.7 MiB, render node 1 (render-01)
+  coordinator's peak RSS: 212.4 MiB
 ```
 
 A frame is named by its time code; the one frame of a stage without time

@@ -23,10 +23,11 @@
 //   figures of N            ◄── kFigures ──    ├─► the report of N:
 //                                              ┘   summary, file, hints
 //
-// The summary line (info) names the render nodes and devices that rendered
-// the frame and its passes, the slowest sync and commit with their render
-// node, the largest peak RSS of a render node and the coordinator's own,
-// and the render nodes lost. The hints (include/umbra/render/hints.h) are
+// The summary (info) names, on its first line, the render nodes and devices
+// that rendered the frame and its passes; then, each on an indented line of
+// its own, the slowest sync and commit with their render node, the largest
+// peak RSS of a render node, the coordinator's own, and the render nodes
+// lost. The hints (include/umbra/render/hints.h) are
 // evaluated once for the coordinator, on its own figures: memory-limit,
 // cpu-limit and write-io; once per render node, on its figures and system:
 // memory-limit, cpu-limit and load-io; once per render node's connection:

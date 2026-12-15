@@ -350,9 +350,9 @@ std::vector<Sent> SentOf(const std::vector<RenderNodeFrame>& nodes) {
   return sent;
 }
 
-// "; <what> <value>, <render node>" of the render node of `sent` whose
-// figures `measure` reads largest, `format` writing the value; empty when
-// none sent figures.
+// "\n  <what>: <value>, <render node>", a line of its own, of the render
+// node of `sent` whose figures `measure` reads largest, `format` writing
+// the value; empty when none sent figures.
 template <typename Measure, typename Format>
 std::string LargestOf(const std::vector<Sent>& sent, std::string_view what,
                       const Measure& measure, const Format& format) {
@@ -361,7 +361,7 @@ std::string LargestOf(const std::vector<Sent>& sent, std::string_view what,
   if (largest == sent.end()) {
     return {};
   }
-  return std::format("; {} {}, {}", what, format(measure(*largest->figures)),
+  return std::format("\n  {}: {}, {}", what, format(measure(*largest->figures)),
                      largest->node->Name());
 }
 
@@ -383,7 +383,7 @@ std::uint64_t DevicesThatRendered(const std::vector<Sent>& sent) {
   return devices;
 }
 
-// "; lost <render node>, ..." of the render nodes of `nodes` lost during
+// "\n  lost: <render node>, ..." of the render nodes of `nodes` lost during
 // the frame; empty when none was.
 std::string LostOf(const std::vector<RenderNodeFrame>& nodes) {
   std::string names;
@@ -392,7 +392,7 @@ std::string LostOf(const std::vector<RenderNodeFrame>& nodes) {
       names += (names.empty() ? "" : ", ") + node.Name();
     }
   }
-  return names.empty() ? names : "; lost " + names;
+  return names.empty() ? names : "\n  lost: " + names;
 }
 
 // The members of `node`'s entry past what the coordinator measured:
@@ -466,7 +466,7 @@ std::string SummaryLine(const FrameReport& report) {
     return core::FormatDuration(time);
   };
   return std::format(
-      "{}: {} {} on {} {}{} in {}{}{}{}; coordinator's peak RSS {}{}",
+      "{}: {} {} on {} {}{} in {}{}{}{}\n  coordinator's peak RSS: {}{}",
       report.time_code.has_value() ? std::format("Frame {}", *report.time_code)
                                    : std::string("Frame default"),
       core::FormatCount(passes), core::Plural(passes, "pass", "passes"),
