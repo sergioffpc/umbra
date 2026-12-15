@@ -13,6 +13,7 @@ umbra_add_module(core
     memory_policy.cc
     number_format.cc
     progress.cc
+    quantity_format.cc
     signal_stack.cc
     system_figures.cc
     thread_setup.cc

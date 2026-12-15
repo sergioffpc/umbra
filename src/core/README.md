@@ -47,6 +47,17 @@ Public headers (`include/umbra/core/`):
   are found and parsed once, for it and `io_wait.h`, in `src/core/cgroup.h`.
 - `number_format.h`: the durations, rates, sizes and counts umbra shows on
   stderr, whatever the locale.
+- `quantity.h`: `Quantity<Unit, Rep>`, a number typed by its unit, and what
+  a unit is; `Bytes`, with `kKiB`, `kMiB` and `kGiB` (see
+  `docs/adr/0069-quantities-carry-their-unit.md`). Single-source.
+- `index.h`: `Index<Tag>` and `Count<Tag>`, a position in a sequence and how
+  many of a thing there are, typed by what they number. Single-source.
+- `fraction.h`: `Fraction`, a share of a whole, asserted within [0, 1].
+  Single-source.
+- `quantity_format.h`: the `std::formatter` of each, host-only: a quantity
+  with its unit, scaled by SI or binary prefixes or the divisions of time,
+  or in the unit its format fixes; a fraction as a percentage; an index and
+  a count as numbers.
 - `apportion.h`: shares of a whole rounded to whole numbers that still add
   up, by Hamilton's method: the devices' percentages of a product's passes
   and the cluster map's percentages.

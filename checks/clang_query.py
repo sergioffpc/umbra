@@ -8,11 +8,17 @@ line carries ``// NOLINT(umbra-<rule>): <reason>`` or the line before it
 ``// NOLINTNEXTLINE(umbra-<rule>): <reason>``; a suppression without a reason
 does not count.
 
+The unit rules, umbra-unit-field, umbra-unit-parameter and umbra-unit-return,
+warn instead of failing until every module carries its quantities' units
+(docs/adr/0069-quantities-carry-their-unit.md, rule 10). They exempt the
+bridges of ext/ and the encoders of the wire and of the files, where a raw
+number is the boundary's own.
+
 Usage: python3 -m checks.clang_query [-p BUILD_DIR] TU...
 """
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 import concurrent.futures
 import os
 import pathlib
@@ -37,7 +43,30 @@ MESSAGES = {
     "with an explicit underlying type",
     "umbra-predicate-name": "a function returning bool is a predicate named "
     "Is, Has, Can, Should, Contains or Equals...",
+    "umbra-unit-field": "raw number or string data member named for a unit "
+    "or a role; use a Quantity, an Index, a Count or an enum class",
+    "umbra-unit-parameter": "raw number or string parameter named for a unit "
+    "or a role; use a Quantity, an Index, a Count or an enum class",
+    "umbra-unit-return": "function named for a unit or a role returns a raw "
+    "number or string; return a Quantity, an Index, a Count or an enum class",
 }
+# The rules that warn rather than fail, until every module is migrated.
+UNIT_RULES = frozenset(
+    {"umbra-unit-field", "umbra-unit-parameter", "umbra-unit-return"}
+)
+# What the unit rules exempt: the bridges, and the encoders of the wire and
+# of the files, where a raw number is what the boundary takes.
+UNIT_EXEMPT = (
+    "src/ext/",
+    "include/umbra/ext/",
+    "include/umbra/cluster/frame.h",
+    "src/cluster/bytes.h",
+    "src/cluster/frame.cc",
+    "src/remote/figures_wire.",
+    "src/remote/protocol.cc",
+    "src/remote/wire.h",
+    "src/resume/checkpoint_file.cc",
+)
 # Code that is not umbra's own: the build trees and the dependencies.
 FOREIGN_DIRS = ("build/", "third_party/")
 
@@ -102,6 +131,20 @@ def is_suppressed(path: str, line: int, rule: str) -> bool:
     return nolint.suppresses(current, previous, rule)
 
 
+def is_exempt(path: str, rule: str) -> bool:
+    """Returns whether a rule leaves a file of umbra's out."""
+    return rule in UNIT_RULES and path.startswith(UNIT_EXEMPT)
+
+
+def partition(
+    found: Iterable[report.Failure],
+) -> tuple[list[report.Failure], list[report.Failure]]:
+    """Returns the failures and the warnings among matches, each sorted."""
+    errors = [f for f in found if f.rule not in UNIT_RULES]
+    warnings = [f for f in found if f.rule in UNIT_RULES]
+    return sorted(errors, key=str), sorted(warnings, key=str)
+
+
 def violations(output: str) -> set[report.Failure]:
     """Returns the unsuppressed matches in umbra's code of clang-query output.
 
@@ -118,7 +161,11 @@ def violations(output: str) -> set[report.Failure]:
         line = int(match.group("line"))
         rule = match.group("rule")
         column = int(match.group("column"))
-        if path is None or is_suppressed(path, line, rule):
+        if (
+            path is None
+            or is_exempt(path, rule)
+            or is_suppressed(path, line, rule)
+        ):
             continue
         message = MESSAGES.get(rule, "matched")
         errors.add(
@@ -135,17 +182,20 @@ def run(translation_units: Sequence[str], build_dir: pathlib.Path) -> int:
         build_dir: The build tree holding compile_commands.json.
 
     Returns:
-        The process exit status: 0 when no rule matches, 1 otherwise.
+        The process exit status: 0 when no rule but a unit rule matches, 1
+        otherwise.
     """
-    errors: set[report.Failure] = set()
+    found: set[report.Failure] = set()
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for output, error in pool.map(
             lambda tu: query(tu, build_dir), translation_units
         ):
-            errors |= violations(output)
+            found |= violations(output)
             if error:
-                errors.add(error)
-    return report.fail("clang-query rules violated", sorted(errors, key=str))
+                found.add(error)
+    errors, warnings = partition(found)
+    report.warn("clang-query unit rules matched", warnings)
+    return report.fail("clang-query rules violated", errors)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
