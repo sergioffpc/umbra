@@ -83,11 +83,13 @@ class Count {
   // The raw number, for a boundary to hand over.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Rep Value() const { return value_; }
 
+  // Adds `other`, of this tag.
   UMBRA_HOST_DEVICE constexpr Count& operator+=(Count other) {
     value_ = static_cast<Rep>(value_ + other.value_);
     return *this;
   }
 
+  // The sum of two counts of one tag.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr Count operator+(Count lhs,
                                                                    Count rhs) {
     return lhs += rhs;

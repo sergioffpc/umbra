@@ -104,21 +104,25 @@ class Quantity {
   // The raw number, in the unit `U`, for a boundary to hand over.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Rep Value() const { return value_; }
 
+  // Adds `other`, of this unit.
   UMBRA_HOST_DEVICE constexpr Quantity& operator+=(Quantity other) {
     value_ = static_cast<Rep>(value_ + other.value_);
     return *this;
   }
 
+  // Takes away `other`, of this unit.
   UMBRA_HOST_DEVICE constexpr Quantity& operator-=(Quantity other) {
     value_ = static_cast<Rep>(value_ - other.value_);
     return *this;
   }
 
+  // The sum of two quantities of one unit.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr Quantity operator+(
       Quantity lhs, Quantity rhs) {
     return lhs += rhs;
   }
 
+  // The difference of two quantities of one unit.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr Quantity operator-(
       Quantity lhs, Quantity rhs) {
     return lhs -= rhs;

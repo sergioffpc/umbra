@@ -26,7 +26,8 @@
 // std::format("{:MiB}", size) writes "1024 MiB" for a GiB. The unit is
 // one the quantity's own scales to (a prefix of its symbol, or ns, µs, ms,
 // s, min and h for a duration); any other is a broken invariant, and a
-// compile error when the format string is a constant.
+// compile error when the format string is a constant; at run time, as
+// with std::vformat, it aborts, since umbra throws no exception.
 //
 // A fraction (include/umbra/core/fraction.h) is written as a percentage,
 // with three significant digits ("12.5 %"); an index and a count
@@ -128,7 +129,7 @@ template <std::size_t N>
     case UnitScaling::kFixed:
       return unit == symbol ? 1.0 : 0.0;
   }
-  return 0.0;
+  UMBRA_UNREACHABLE("the switch names every scaling");
 }
 
 // `value`, in the unit `symbol`, scaled as `scaling` says, with its unit.

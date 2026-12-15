@@ -91,8 +91,7 @@ std::string WritePrefixed(double value, std::string_view symbol,
 
 // `seconds` with the divisions of time: an SI prefix of the second below a
 // minute, then whole minutes and seconds, then whole hours and minutes.
-// The formatter is where a quantity of time becomes text.
-// NOLINTNEXTLINE(umbra-unit-return,umbra-unit-parameter): see above.
+// NOLINTNEXTLINE(umbra-unit-return,umbra-unit-parameter): time becomes text.
 std::string WriteDuration(double seconds) {
   constexpr double kMinute = 60.0;
   constexpr double kHour = 3600.0;

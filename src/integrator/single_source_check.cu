@@ -17,6 +17,7 @@
 // only so that no call is left unused.
 
 #include <cstdint>
+#include <string_view>
 
 #include "umbra/camera/camera_rays.h"
 #include "umbra/core/fraction.h"
@@ -90,18 +91,31 @@ struct LaunchThread {
   using Rep = std::uint32_t;
 };
 
+// A length, the unit of CallQuantities' float quantity, of this check's
+// own until a rendering module holds one.
+struct LaunchMeter {
+  static constexpr core::UnitScaling kScaling = core::UnitScaling::kSi;
+  static constexpr std::string_view kSymbol = "m";
+};
+
 // Calls the operations of core's quantities, indices, counts and
 // fractions once per thread, writing a number they give at `out`.
 __global__ void CallQuantities(float* out) {
   const core::Index<LaunchThread> thread(threadIdx.x);
-  const core::Index<LaunchThread> next = thread + core::Count<LaunchThread>(1U);
+  core::Index<LaunchThread> next = thread;
+  ++next;
   const core::Count<LaunchThread> step = next - thread;
+  const core::Quantity<LaunchMeter, float> length(0.5F);
+  const float ratio = (-length * 2.0F + length) / length;
+  const bool shorter = length / 2.0F < length && (length <=> length) == 0;
   const core::Bytes size = core::kKiB * 2U + core::kKiB - core::kKiB;
   const core::Fraction share(0.5F);
   const bool ordered = thread < next && step == core::Count<LaunchThread>(1U) &&
                        size > core::kKiB && share <= core::Fraction(1.0F);
   out[thread.Position()] =
-      ordered ? share.Value() * static_cast<float>(size / core::kKiB) : 0.0F;
+      ordered && shorter
+          ? share.Value() * static_cast<float>(size / core::kKiB) + ratio
+          : 0.0F;
 }
 
 }  // namespace umbra::integrator
