@@ -105,7 +105,8 @@ Sources (`src/delegate/`):
   going back to one it left that is given passes later, frames one after
   another, and each product finished in order on the host; a device that
   fails halts the render.
-- `ies_profile.h`, `ies_tilt.h`: IES profiles and their TILT data.
+- `ies_profile.h`, `ies_photometry.h`, `ies_tilt.h`: IES profiles, the parse
+  of their photometry and that of their TILT data.
 - `motion.h`, `motion_samples.h`: motion within the shutter.
 - `subdivision.h`, `dicing.h`: the refinement of subdivision surfaces
   through OpenSubdiv, diced to the dicing rate for the view of the active
