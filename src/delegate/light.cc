@@ -15,7 +15,8 @@
 //   2. Convert sorts out the types umbra does not take (PluginLight, and
 //      the generic lights that are not PortalLights), then reads the shape
 //      for the sprim type, its lengths in meters, its texture resolved and
-//      given its color space.
+//      given its color space. An angle, which UsdLux authors in degrees,
+//      is converted into radians as it is read.
 //   3. For an emitter, it reads the emission (intensity, exposure,
 //      normalize, the color converted into ACEScg, the color temperature),
 //      the shaping (the cone, clamped to [0°, 180°], and the IES profile
@@ -52,6 +53,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -67,11 +69,13 @@
 #include "ies_profile.h"
 #include "ies_tilt.h"
 #include "instancer.h"
+#include "meters.h"
 #include "motion.h"
 #include "scene_index.h"
 #include "sync_counter.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/spaces.h"
@@ -249,10 +253,19 @@ class Reader {
   [[nodiscard]] std::optional<Error> TakeFatal() { return std::move(fatal_); }
 
  private:
-  // The length `name`, in meters: its value in the stage's units, or
-  // `fallback` (UsdLux's default, in those units), times meters per unit.
-  [[nodiscard]] double Meters(const pxr::TfToken& name, float fallback) const {
-    return static_cast<double>(params_->Get(name, fallback)) * meters_per_unit_;
+  // The length `name`: its value in the stage's units, or `fallback`
+  // (UsdLux's default, in those units), converted into meters.
+  [[nodiscard]] core::Meters<double> Length(const pxr::TfToken& name,
+                                            float fallback) const {
+    return ToMeters(SceneUnits<float>(params_->Get(name, fallback)),
+                    meters_per_unit_);
+  }
+  // The angle `name`: its value in degrees, as UsdLux authors every angle,
+  // or `fallback` (UsdLux's default), converted into radians.
+  [[nodiscard]] core::Radians<double> Angle(
+      const pxr::TfToken& name, core::Degrees<float> fallback) const {
+    return core::ToRadians(core::Degrees<double>(
+        core::Degrees<float>(params_->Get(name, fallback.Value()))));
   }
   // Notes `issue`, with what its warning says of it.
   void Note(LightIssue issue, std::string detail = {}) {
@@ -288,28 +301,28 @@ std::optional<host::Light::Shape> Reader::Shape(const pxr::TfToken& type) {
   const pxr::HdPrimTypeTokens_StaticTokenType& types = *pxr::HdPrimTypeTokens;
   const pxr::HdLightTokens_StaticTokenType& tokens = *pxr::HdLightTokens;
   if (type == types.sphereLight) {
-    return host::Light::Sphere{.radius = Meters(tokens.radius, 0.5F)};
+    return host::Light::Sphere{.radius = Length(tokens.radius, 0.5F)};
   }
   if (type == types.rectLight) {
     return host::Light::Rect{
-        .width = Meters(tokens.width, 1.0F),
-        .height = Meters(tokens.height, 1.0F),
+        .width = Length(tokens.width, 1.0F),
+        .height = Length(tokens.height, 1.0F),
         .texture = Texture(),
     };
   }
   if (type == types.diskLight) {
-    return host::Light::Disk{.radius = Meters(tokens.radius, 0.5F)};
+    return host::Light::Disk{.radius = Length(tokens.radius, 0.5F)};
   }
   if (type == types.cylinderLight) {
     return host::Light::Cylinder{
-        .length = Meters(tokens.length, 1.0F),
-        .radius = Meters(tokens.radius, 0.5F),
+        .length = Length(tokens.length, 1.0F),
+        .radius = Length(tokens.radius, 0.5F),
     };
   }
   if (type == types.distantLight) {
-    // The angle is the angular diameter, in degrees; 0.53 is the sun's.
+    // UsdLux's angle is the angular diameter; 0.53° is the sun's.
     return host::Light::Distant{
-        .angle = static_cast<double>(params_->Get(tokens.angle, 0.53F)),
+        .angular_diameter = Angle(tokens.angle, core::Degrees<float>(0.53F)),
     };
   }
   if (type == types.domeLight) {
@@ -318,8 +331,8 @@ std::optional<host::Light::Shape> Reader::Shape(const pxr::TfToken& type) {
   if (type == types.light) {
     // A generic light that reaches its shape is a PortalLight.
     return host::Light::Portal{
-        .width = Meters(tokens.width, 1.0F),
-        .height = Meters(tokens.height, 1.0F),
+        .width = Length(tokens.width, 1.0F),
+        .height = Length(tokens.height, 1.0F),
     };
   }
   return std::nullopt;
@@ -420,9 +433,10 @@ void Reader::ReadEmission(Emitter& emitter) {
 
 void Reader::ReadShaping(host::Light& light) {
   const pxr::HdLightTokens_StaticTokenType& tokens = *pxr::HdLightTokens;
-  // Without ShapingAPI a light has no cone.
-  light.cone_angle = std::clamp(
-      params_->Get(tokens.shapingConeAngle, light.cone_angle), 0.0F, 180.0F);
+  // Without ShapingAPI a light has no cone: a half-angle of half a turn.
+  light.cone_angle = core::Radians<float>(std::clamp(
+      Angle(tokens.shapingConeAngle, core::Degrees<float>(180.0F)),
+      core::Radians<double>(), core::Radians<double>(std::numbers::pi)));
   if (!params_->Get(pxr::HdTokens->filters, pxr::SdfPathVector()).empty()) {
     Note(LightIssue::kFilters);
   }

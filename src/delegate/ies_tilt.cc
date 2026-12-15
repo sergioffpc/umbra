@@ -15,14 +15,15 @@
 //      geometry (an integer from 1 to 3), the count (an unsigned integer
 //      above 0), then count angles and count factors. A TILT file must end
 //      there.
-//   4. Check that the angles strictly ascend within 0 and 180 and that the
-//      factors are finite and not negative.
+//   4. Convert the angles, in degrees in the file, into radians, and check
+//      that they strictly ascend within 0 and π and that the factors are
+//      finite and not negative.
 // How a tilt factor is found:
 //   1. Transform the nadir (0, 0, −1) by the light-to-world matrix as a
 //      direction, so its translation drops out and its scale is divided
 //      away below.
 //   2. The inclination is α = acos(n · d / |n|), with n the nadir in world
-//      space and d the stage's down direction, in degrees.
+//      space and d the stage's down direction.
 //   3. Find the first tilt angle above α by binary search, and interpolate
 //      the factors of the two angles around it linearly, holding the first
 //      or the last factor outside them.
@@ -48,8 +49,10 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/core/quantity.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
+#include "umbra/math/trigonometry.h"
 #include "umbra/math/values.h"
 
 namespace umbra::delegate::internal {
@@ -161,14 +164,28 @@ std::expected<std::vector<float>, std::string> ReadValues(Values& reader,
   return values;
 }
 
+// The angles of `values`, in degrees as every IES file gives them.
+std::vector<core::Radians<double>> AnglesOf(const std::vector<float>& values) {
+  std::vector<core::Radians<double>> angles;
+  angles.reserve(values.size());
+  for (const float value : values) {
+    angles.push_back(
+        core::ToRadians(core::Degrees<double>(core::Degrees<float>(value))));
+  }
+  return angles;
+}
+
 // Checks the angles and factors of `tilt`: the angles strictly ascend
-// within 0 and 180 degrees, which the binary search of IesTiltFactor and
+// within 0 and π, which the binary search of IesTiltFactor and
 // its interpolation need, and the factors are finite and not negative, as
 // a scale of emission must be.
 std::expected<void, std::string> CheckTable(const IesTilt& tilt) {
-  const bool within = std::ranges::all_of(tilt.angles, [](float angle) {
-    return std::isfinite(angle) && angle >= 0.0F && angle <= 180.0F;
-  });
+  // A NaN is within nothing.
+  const bool within =
+      std::ranges::all_of(tilt.angles, [](core::Radians<double> angle) {
+        return angle >= core::Radians<double>() &&
+               angle <= core::Radians<double>(std::numbers::pi);
+      });
   if (!within ||
       std::ranges::adjacent_find(tilt.angles, std::ranges::greater_equal{}) !=
           tilt.angles.end()) {
@@ -249,7 +266,7 @@ std::expected<IesTilt, std::string> ParseData(std::string_view text,
   }
   IesTilt tilt{
       .geometry = header->geometry,
-      .angles = std::move(*angles),
+      .angles = AnglesOf(*angles),
       .factors = std::move(*factors),
   };
   if (auto checked = CheckTable(tilt); !checked.has_value()) {
@@ -291,7 +308,7 @@ std::expected<IesTilt, std::string> ParseIesTiltFile(std::string_view text) {
   return ParseData(text, Rest::kNothing);
 }
 
-double IesInclination(
+core::Radians<double> IesInclination(
     const math::Transformd<math::Light, math::World>& light_to_world,
     UpAxis up_axis) {
   // The nadir, -Z, a vector: the translation does not move it.
@@ -299,22 +316,20 @@ double IesInclination(
       light_to_world(math::Vectord<math::Light>(0.0, 0.0, -1.0));
   const double length = Length(nadir);
   if (!(length > 0.0)) {
-    return 0.0;
+    return {};
   }
   // The nadir's component along the down direction.
   const double down = -(up_axis == UpAxis::kY ? nadir.y() : nadir.z());
   // Clamped, since rounding may push the cosine just beyond ±1, where acos
   // is NaN.
   const double cosine = std::clamp(down / length, -1.0, 1.0);
-  return std::acos(cosine) * 180.0 / std::numbers::pi;
+  return math::Acos(cosine);
 }
 
-float IesTiltFactor(const IesTilt& tilt, double inclination) {
+float IesTiltFactor(const IesTilt& tilt, core::Radians<double> inclination) {
   // The first tilt angle strictly above the inclination: the inclination
   // lies between it and the one before.
-  const auto after = std::ranges::upper_bound(
-      tilt.angles, inclination, std::ranges::less{},
-      [](float angle) { return static_cast<double>(angle); });
+  const auto after = std::ranges::upper_bound(tilt.angles, inclination);
   const auto next =
       static_cast<std::size_t>(std::distance(tilt.angles.begin(), after));
   if (next == 0) {
@@ -323,8 +338,8 @@ float IesTiltFactor(const IesTilt& tilt, double inclination) {
   if (next == tilt.angles.size()) {
     return tilt.factors.back();
   }
-  const auto start = static_cast<double>(tilt.angles.at(next - 1));
-  const auto end = static_cast<double>(tilt.angles.at(next));
+  const core::Radians<double> start = tilt.angles.at(next - 1);
+  const core::Radians<double> end = tilt.angles.at(next);
   const double weight = (inclination - start) / (end - start);
   return static_cast<float>(
       std::lerp(static_cast<double>(tilt.factors.at(next - 1)),

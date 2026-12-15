@@ -74,7 +74,7 @@ host::Camera CameraPrim::Converted(
   // Hydra has read them: UsdGeomCamera authors those in tenths of a scene
   // unit, and usdImaging divides them by 10 as it hands them to Hydra.
   const auto meters = [this](float length) {
-    return static_cast<double>(length) * meters_per_unit_;
+    return ToMeters(SceneUnits<float>(length), meters_per_unit_);
   };
   const pxr::GfRange1f& clipping = GetClippingRange();
   return {

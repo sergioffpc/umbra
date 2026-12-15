@@ -109,6 +109,13 @@ std::string WriteDuration(double seconds) {
   return std::format("{}{} h {} min", sign, minutes / 60U, minutes % 60U);
 }
 
+// `value` followed by `unit`, a space between them, but for degrees, whose
+// sign stands against its number ("90°").
+std::string WriteIn(double value, std::string_view unit) {
+  return std::format("{}{}{}", WriteNumber(value),
+                     unit == Degree::kSymbol ? "" : " ", unit);
+}
+
 }  // namespace
 
 std::string FormatScaled(double value, UnitScaling scaling,
@@ -121,13 +128,13 @@ std::string FormatScaled(double value, UnitScaling scaling,
     case UnitScaling::kTime:
       return WriteDuration(value);
     case UnitScaling::kFixed:
-      return std::format("{} {}", WriteNumber(value), symbol);
+      return WriteIn(value, symbol);
   }
   UMBRA_UNREACHABLE("the switch names every scaling");
 }
 
 std::string FormatIn(double value, double factor, std::string_view unit) {
-  return std::format("{} {}", WriteNumber(value / factor), unit);
+  return WriteIn(value / factor, unit);
 }
 
 // NOLINTNEXTLINE(umbra-unit-return): the text a fraction is written as.

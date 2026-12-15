@@ -78,7 +78,9 @@ defines its function table (`optix.h`), translates its errors
 (`errors.h`), owns its context, modules, program groups and pipelines
 (`owners.h`), routes the context's messages and those of its compiles into
 the log, and wraps the host calls the module makes (`host.h`). The GPU
-module's programs call OptiX's device intrinsics directly.
+module's programs trace rays and report hits through its inline functions
+(`programs.h`), which take and give umbra's typed ray parameters, and call
+OptiX's other device intrinsics directly.
 
 The OSL bridge, `umbra::ext::osl`, creates the error handler that routes
 the messages of OSL's shading systems into the log, logs OSL's version,

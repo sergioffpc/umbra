@@ -619,11 +619,15 @@ clang-query, the hooks and CI.
   a share a `Fraction` (`include/umbra/core/fraction.h`), and an identity an
   `enum class`. A raw number or string stands only as a local, at a boundary
   (a dependency, the encoders of the wire and of the files), or where the
-  value has no dimension by nature. The clang-query rules
-  `umbra-unit-field`, `umbra-unit-parameter` and `umbra-unit-return` warn of
-  a raw member, parameter or return type whose name says a unit or a role;
-  they exempt `ext/` and the encoders, and do not fail `forge lint` until
-  the modules are migrated. An exception is a `NOLINT` with its reason.
+  value has no dimension by nature. A dependency with a bridge in `ext/` is
+  fed typed values, which the bridge converts: no module outside `ext/`
+  calls `.Value()` for it. The clang-query rules warn of a raw member,
+  parameter or return type whose name says a unit or a role:
+  `umbra-unit-geometry` of an angle or a length, and `umbra-unit-field`,
+  `umbra-unit-parameter` and `umbra-unit-return` of the others. They exempt
+  `ext/` and the encoders, and do not fail `forge lint`, but for
+  `umbra-unit-geometry` in `math`, `camera`, `light`, `film`, `integrator`,
+  `sampling` and `delegate`. An exception is a `NOLINT` with its reason.
 
 #### Shadowed names
 

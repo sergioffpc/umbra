@@ -21,10 +21,10 @@
 #include <vector>
 
 #include "umbra/camera/camera_rays.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/color.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/film/accumulation.h"
-#include "umbra/light/light_shapes.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 #include "umbra/sampling/sampler.h"
@@ -38,8 +38,8 @@ camera::CameraModel TestCamera() {
       .resolution = {4.0F, 4.0F},
       .screen_min = {-1.0F, -1.0F},
       .screen_size = {2.0F, 2.0F},
-      .near = 0.1F,
-      .far = 100.0F,
+      .near = core::Meters<float>(0.1F),
+      .far = core::Meters<float>(100.0F),
   };
 }
 
@@ -59,7 +59,7 @@ math::Normalf<math::World> Up() {
 // length as every normal is, which nothing reads.
 TEST(FirstHitTest, AMissHasANormalOfUnitLength) {
   const FirstHit miss;
-  EXPECT_EQ(miss.distance, light::kNoHit);
+  EXPECT_EQ(miss.distance, kNoHitDistance);
   EXPECT_FLOAT_EQ(math::Length(miss.normal.AsVector()), 1.0F);
 }
 
@@ -99,7 +99,7 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
     // Half the hits at 1, half at 3, with normals along X and then Y.
     const bool first = traced % 2 == 1;
     return FirstHit{
-        .distance = first ? 1.0F : 3.0F,
+        .distance = core::Meters<float>(first ? 1.0F : 3.0F),
         .normal = math::Normalf<math::World>::Along(
             first ? math::Vectorf<math::World>(1.0F, 0.0F, 0.0F)
                   : math::Vectorf<math::World>(0.0F, 1.0F, 0.0F)),
@@ -110,7 +110,7 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   const film::PixelValue value = PlaceholderPixel(sampling, 1, 2, trace);
   EXPECT_EQ(traced, 4);
   EXPECT_LT(towards, 0.0F);
-  EXPECT_FLOAT_EQ(value.depth, 2.0F);
+  EXPECT_FLOAT_EQ(value.depth.Value(), 2.0F);
   EXPECT_FLOAT_EQ(value.normal.at(0), 0.5F);
   EXPECT_FLOAT_EQ(value.normal.at(1), 0.5F);
   EXPECT_FLOAT_EQ(value.normal.at(2), 0.0F);
@@ -132,7 +132,7 @@ TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
   int traced = 0;
   const auto trace = [&traced](const camera::CameraRay&) {
     ++traced;
-    return traced == 1 ? FirstHit{.distance = 1.0F,
+    return traced == 1 ? FirstHit{.distance = core::Meters<float>(1.0F),
                                   .normal = Up(),
                                   .base_color = {.rgb = {1.0F, 1.0F, 1.0F}}}
                        : FirstHit{};
@@ -158,12 +158,12 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
     ++traced;
     return traced == 2 ? FirstHit{}
                        : FirstHit{
-                             .distance = 1.0F,
+                             .distance = core::Meters<float>(1.0F),
                              .normal = Up(),
                              .base_color = {.rgb = {0.0F, 0.0F, 0.0F}},
                          };
   };
-  EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).depth, light::kNoHit);
+  EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).depth, kNoHitDistance);
 }
 
 // The RGB color of the pixel's samples over `passes` of the run's frame
@@ -181,7 +181,7 @@ std::array<float, 3> ColorOver(const device::PassBatch& passes,
   };
   const auto trace = [](const camera::CameraRay& ray) {
     return FirstHit{
-        .distance = 1.0F,
+        .distance = core::Meters<float>(1.0F),
         .normal = Up(),
         .base_color = {.rgb = {(0.5F * ray.direction.x()) + 0.5F,
                                (0.5F * ray.direction.y()) + 0.5F,
@@ -234,12 +234,13 @@ TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
   const auto trace = [&traced](const camera::CameraRay&) {
     ++traced;
     return FirstHit{
-        .distance = 2.0F,
+        .distance = core::Meters<float>(2.0F),
         .normal = Up(),
         .base_color = {.rgb = {0.0F, 0.0F, 0.0F}},
     };
   };
-  EXPECT_EQ(PlaceholderPixel(sampling, 3, 3, trace).depth, 0.0F);
+  EXPECT_EQ(PlaceholderPixel(sampling, 3, 3, trace).depth,
+            core::Meters<float>());
   EXPECT_EQ(traced, 0);
 }
 

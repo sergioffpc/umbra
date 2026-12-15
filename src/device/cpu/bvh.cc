@@ -75,6 +75,7 @@ using ::umbra::ext::embree::EmbreeMatrix;
 using ::umbra::ext::embree::Geometry;
 using ::umbra::ext::embree::HitOf;
 using ::umbra::ext::embree::Lanes;
+using ::umbra::ext::embree::SetHitParameter;
 using ::umbra::ext::embree::ShapeRayOf;
 
 // Gives the points of each motion sample of `prototype` to `geometry`, which
@@ -150,7 +151,7 @@ void LightIntersect(const RTCIntersectFunctionNArguments* const args)
     // Intersect only reports hits within the ray's [tnear, tfar], so a hit
     // is always nearer than the nearest so far.
     if (light::IsHit(hit)) {
-      RTCRayN_tfar(rays, args->N, lane) = hit.distance;
+      SetHitParameter(rays, args->N, lane, hit.parameter);
       const RTCHit out = HitOf(hit, *args);
       rtcCopyHitToHitN(hits, &out, args->N, lane);
     }

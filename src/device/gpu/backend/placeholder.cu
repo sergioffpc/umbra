@@ -27,10 +27,12 @@
 #include "umbra/camera/camera_rays.h"
 #include "umbra/device/color.h"
 #include "umbra/device/film_layout.h"
+#include "umbra/ext/optix/programs.h"
 #include "umbra/film/accumulation.h"
 #include "umbra/integrator/placeholder.h"
 #include "umbra/light/light_shapes.h"
 #include "umbra/material/base_color.h"
+#include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -60,7 +62,7 @@ __device__ Value ValueOf(float3 numbers) {
   return Value(numbers.x, numbers.y, numbers.z);
 }
 
-// The first hit of `ray` in the IAS: its distance, kNoHit when it meets
+// The first hit of `ray` in the IAS: its distance, infinite when it meets
 // nothing, its normal in world space, facing the ray, and its base color. The
 // payload starts as a miss, with FirstHit's placeholder normal +Z, of unit
 // length as every normal is; the miss program leaves it alone, and a
@@ -70,19 +72,26 @@ __device__ Value ValueOf(float3 numbers) {
 // SBT offset 0, stride 1 and miss record 0, so the hit record is the instance's
 // SBT offset.
 __device__ integrator::FirstHit TraceRay(const camera::CameraRay& ray) {
-  unsigned int distance = __float_as_uint(light::kNoHit);
+  unsigned int parameter = ext::optix::PayloadOf(light::kNoHit);
   unsigned int normal_x = 0;
   unsigned int normal_y = 0;
   unsigned int normal_z = __float_as_uint(1.0F);
   unsigned int red = 0;
   unsigned int green = 0;
   unsigned int blue = 0;
-  optixTrace(params.top, Float3Of(ray.origin), Float3Of(ray.direction),
-             ray.t_min, ray.t_max, ray.time, OptixVisibilityMask(0xFF),
-             OPTIX_RAY_FLAG_DISABLE_ANYHIT, 0, 1, 0, distance, normal_x,
-             normal_y, normal_z, red, green, blue);
+  ext::optix::Trace(params.top, Float3Of(ray.origin), Float3Of(ray.direction),
+                    ray.t_min, ray.t_max, ray.time,
+                    {
+                        .mask = OptixVisibilityMask(0xFF),
+                        .flags = OPTIX_RAY_FLAG_DISABLE_ANYHIT,
+                        .sbt_offset = 0,
+                        .sbt_stride = 1,
+                        .miss_record = 0,
+                    },
+                    parameter, normal_x, normal_y, normal_z, red, green, blue);
   return {
-      .distance = __uint_as_float(distance),
+      .distance = math::DistanceAlong(ray.direction,
+                                      ext::optix::ParameterOf(parameter)),
       .normal = math::Normalf<math::World>::Along({
           __uint_as_float(normal_x),
           __uint_as_float(normal_y),
@@ -142,13 +151,11 @@ __device__ device::Color TriangleBaseColor() {
 // Reports the hit at the current distance, whose normal is along `normal`
 // in OptiX's object space, the space of the prim of the instance hit (an
 // object's or a light's), into the payload: in world space, of unit length,
-// facing the ray. optixGetRayTmax is the accepted hit's t, the same in every
-// space and a distance in meters, since camera rays have a unit direction in
-// world space. The normal reaches world space by the inverse transpose of the
-// instance's transform at the ray's time
-// (include/umbra/math/transform.h), and is flipped when it points along
-// the ray, so the geometric normal faces the viewer whichever way the
-// triangle winds. `color` is the base color of what it hit.
+// facing the ray. RayMax is the accepted hit's t, the same in every space. The
+// normal reaches world space by the inverse transpose of the instance's
+// transform at the ray's time (include/umbra/math/transform.h), and is flipped
+// when it points along the ray, so the geometric normal faces the viewer
+// whichever way the triangle winds. `color` is the base color of what it hit.
 __device__ void ReportHit(float3 normal, const device::Color& color) {
   const auto world =
       math::Normalf<math::World>::Along(ValueOf<math::Vectorf<math::World>>(
@@ -158,7 +165,7 @@ __device__ void ReportHit(float3 normal, const device::Color& color) {
   // Handed over as its components, which the payload carries.
   const math::Vectorf<math::World> faced =
       (math::Dot(world, direction) > 0.0F ? -world : world).AsVector();
-  optixSetPayload_0(__float_as_uint(optixGetRayTmax()));
+  optixSetPayload_0(ext::optix::PayloadOf(ext::optix::RayMax()));
   optixSetPayload_1(__float_as_uint(faced.x()));
   optixSetPayload_2(__float_as_uint(faced.y()));
   optixSetPayload_3(__float_as_uint(faced.z()));
@@ -242,8 +249,8 @@ extern "C" __global__ void __intersection__light_shape() {
       .direction = umbra::device::gpu::backend::ValueOf<
           umbra::math::Vectorf<umbra::math::Light>>(
           optixGetObjectRayDirection()),
-      .t_min = optixGetRayTmin(),
-      .t_max = optixGetRayTmax(),
+      .t_min = umbra::ext::optix::RayMin(),
+      .t_max = umbra::ext::optix::RayMax(),
   };
   const umbra::light::ShapeHit hit =
       umbra::light::Intersect(shapes[optixGetInstanceId()], ray);
@@ -251,9 +258,9 @@ extern "C" __global__ void __intersection__light_shape() {
     // Handed over as its components, which OptiX's attributes carry.
     const umbra::math::Vectorf<umbra::math::Light> normal =
         hit.normal.AsVector();
-    optixReportIntersection(hit.distance, 0, __float_as_uint(normal.x()),
-                            __float_as_uint(normal.y()),
-                            __float_as_uint(normal.z()));
+    umbra::ext::optix::ReportIntersection(
+        hit.parameter, 0, __float_as_uint(normal.x()),
+        __float_as_uint(normal.y()), __float_as_uint(normal.z()));
   }
 }
 

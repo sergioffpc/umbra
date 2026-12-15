@@ -33,6 +33,7 @@
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -41,8 +42,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device::cpu {
 
 // A ray, r(t) = origin + t·direction for t in [t_min, t_max]. Its direction
-// is a vector, not a direction: distances along it are in units of its
-// length, the same in every instance's object space (see
+// is a vector, not a direction: t counts its lengths, and is the same in
+// every instance's object space (see include/umbra/math/ray.h and
 // src/device/cpu/trace.h).
 struct Ray {
   // Where it starts, in meters.
@@ -52,11 +53,11 @@ struct Ray {
   // When it is cast, from 0 when the shutter opens to 1 when it closes: the
   // time at which moving instances and points are interpolated.
   float time = 0.0F;
-  // The nearest and the farthest distances it meets something at, in units
-  // of its direction, both included; a t_min above 0 keeps a ray that
-  // leaves a surface from meeting that surface again at its origin.
-  float t_min = 0.0F;
-  float t_max = __builtin_huge_valf();
+  // The nearest and the farthest t it meets something at, both included; a
+  // t_min above 0 keeps a ray that leaves a surface from meeting that
+  // surface again at its origin.
+  math::RayParameter<float> t_min{0.0F};
+  math::RayParameter<float> t_max{__builtin_huge_valf()};
 };
 
 // What a ray meets first.
@@ -79,9 +80,9 @@ struct Hit {
   // The triangle of a prototype, by index into its triangles; 0 for a
   // light, whose shape is one primitive.
   std::uint32_t primitive = 0;
-  // The distance along the ray, in units of its direction: in meters when
-  // the direction is of unit length.
-  float distance = 0.0F;
+  // t, where along the ray it is: a distance in meters when the ray's
+  // direction is of unit length (math::DistanceAlong).
+  math::RayParameter<float> parameter{0.0F};
   // The geometric normal there, facing the ray; until a trace fills it
   // in, a placeholder nothing reads: +Z, of unit length as every normal
   // is.

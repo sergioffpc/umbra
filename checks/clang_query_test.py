@@ -38,7 +38,7 @@ class ViolationsTest(unittest.TestCase):
 
 
 class PartitionTest(unittest.TestCase):
-    """The unit rules warn; the others fail."""
+    """The unit rules warn, but for a migrated module's; the others fail."""
 
     def test_the_unit_rules_are_warnings(self):
         found = clang_query.violations(
@@ -51,6 +51,26 @@ class PartitionTest(unittest.TestCase):
         self.assertEqual(
             sorted(f.rule for f in warnings),
             ["umbra-unit-parameter", "umbra-unit-return"],
+        )
+
+    def test_the_geometry_rule_fails_in_the_migrated_modules(self):
+        found = clang_query.violations(
+            note("src/delegate/light.cc", "umbra-unit-geometry")
+            + note("include/umbra/light/light_shapes.h", "umbra-unit-geometry")
+            + note("src/device/image.cc", "umbra-unit-geometry")
+            + note("src/delegate/light.cc", "umbra-unit-field")
+        )
+        errors, warnings = clang_query.partition(found)
+        self.assertEqual(
+            [f.file for f in errors],
+            ["include/umbra/light/light_shapes.h", "src/delegate/light.cc"],
+        )
+        self.assertEqual(
+            [(f.file, f.rule) for f in warnings],
+            [
+                ("src/delegate/light.cc", "umbra-unit-field"),
+                ("src/device/image.cc", "umbra-unit-geometry"),
+            ],
         )
 
 

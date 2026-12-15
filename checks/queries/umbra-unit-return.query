@@ -2,9 +2,9 @@
 # Copyright The Umbra Authors
 #
 # umbra-unit-return: no function whose name says a unit or a role returns a
-# raw number or string (an angle, a distance, a duration, bytes, a percentage, a frame, a
-# pass, an index, an ordinal, a session, a port, a host, a commit, a version,
-# an intensity, an exposure): use a core::Quantity of its unit, an Index, a
+# raw number or string (a duration, bytes, a percentage, a frame, a pass, an
+# index, an ordinal, a session, a port, a host, a commit, a version, an
+# intensity, an exposure; angles and lengths are umbra-unit-geometry's): use a core::Quantity of its unit, an Index, a
 # Count or an enum class (docs/adr/0069-quantities-carry-their-unit.md, rule
 # 10). A name says one when one of its words, between underscores in
 # snake_case or capitalized in CamelCase, is one of them. A warning until every
@@ -13,4 +13,4 @@ set traversal IgnoreUnlessSpelledInSource
 set bind-root false
 set output diag
 let raw qualType(hasCanonicalType(anyOf(qualType(builtinType(), unless(booleanType()), unless(asString("void"))), hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::basic_string", "::std::basic_string_view"))), pointsTo(isAnyCharacter()))))
-match functionDecl(returns(qualType(anyOf(raw, references(raw)))), matchesName("::(([^:]*_)?(angles?|degrees?|radians?|distances?|durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage|frames?|pass|passes|index|indices|ordinals?|sessions?|ports?|hosts?|commits?|versions?|intensity|exposure)(_[^:]*)?|[^:]*(Angle|Degree|Radian|Distance|Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent|Frame|Pass|Index|Indices|Ordinal|Session|Port|Host|Commit|Version|Intensity|Exposure)(s|es)?([^a-z:][^:]*)?)$"), unless(isImplicit()), unless(isExpansionInSystemHeader())).bind("umbra-unit-return")
+match functionDecl(returns(qualType(anyOf(raw, references(raw)))), matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage|frames?|pass|passes|index|indices|ordinals?|sessions?|ports?|hosts?|commits?|versions?|intensity|exposure)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent|Frame|Pass|Index|Indices|Ordinal|Session|Port|Host|Commit|Version|Intensity|Exposure)(s|es)?([^a-z:][^:]*)?)$"), unless(isImplicit()), unless(isExpansionInSystemHeader())).bind("umbra-unit-return")

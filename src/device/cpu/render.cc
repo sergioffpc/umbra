@@ -55,6 +55,7 @@
 #include "umbra/film/accumulation.h"
 #include "umbra/integrator/placeholder.h"
 #include "umbra/math/direction.h"
+#include "umbra/math/ray.h"
 #include "umbra/sampling/sampler.h"
 
 namespace umbra::device::cpu::internal {
@@ -79,7 +80,7 @@ integrator::FirstHit TraceFirstHit(const Held& held,
     return {};
   }
   return {
-      .distance = hit->distance,
+      .distance = math::DistanceAlong(ray.direction, hit->parameter),
       .normal = hit->normal,
       .base_color = BaseColorOf(held, *hit),
   };

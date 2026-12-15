@@ -19,6 +19,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/light/light_shapes.h"
 #include "umbra/math/box.h"
+#include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -49,8 +50,8 @@ light::ShapeRay ShapeRayOf(const RTCRay& ray) [[clang::nonblocking]] {
   return {
       .origin = {ray.org_x, ray.org_y, ray.org_z},
       .direction = {ray.dir_x, ray.dir_y, ray.dir_z},
-      .t_min = ray.tnear,
-      .t_max = ray.tfar,
+      .t_min = math::RayParameter<float>(ray.tnear),
+      .t_max = math::RayParameter<float>(ray.tfar),
   };
 }
 

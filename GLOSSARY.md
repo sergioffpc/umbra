@@ -570,6 +570,12 @@ length too, or by a construction that checks it. A cosine is taken between
 directions and normals only. A transform carries it as a vector, and its
 image is a vector, since the transform may scale it.
 
+**Ray parameter**:
+How far along a ray a point lies, t in o + t·d, in lengths of the ray's
+direction d: a distance in meters only when d is a direction, of unit
+length.
+_Avoid:_ distance, for a ray whose direction may have any length
+
 **Normal**:
 The unit vector perpendicular to a surface at a point. A transform carries
 it by the inverse transpose of its linear part, so that it stays

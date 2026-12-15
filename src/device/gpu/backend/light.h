@@ -28,6 +28,7 @@
 #include "instances.h"
 #include "light_record.h"
 #include "support.h"
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/color.h"
 #include "umbra/device/render_data.h"
@@ -82,25 +83,27 @@ struct GpuLight {
                                          std::uint32_t first,
                                          cudaStream_t stream);
 
-// A camera's parameters, in a GPU's memory, in float, every length in
-// meters. See device::Camera (include/umbra/device/camera.h) for each,
-// and include/umbra/camera/camera_rays.h for the camera model they make.
+// A camera's parameters, in a GPU's memory, in float. See device::Camera
+// (include/umbra/device/camera.h) for each, and
+// include/umbra/camera/camera_rays.h for the camera model they make.
 struct CameraRecord {
   // Perspective or orthographic.
   device::Projection projection = device::Projection::kPerspective;
   // From the lens to the film for an object at infinity.
-  float focal_length = 0.0F;
+  core::Meters<float> focal_length{0.0F};
   // The film's size, horizontal then vertical.
-  std::array<float, 2> aperture{};
+  std::array<core::Meters<float>, 2> aperture{};
   // The film's shift from the lens's axis, horizontal then vertical.
-  std::array<float, 2> aperture_offset{};
+  std::array<core::Meters<float>, 2> aperture_offset{};
   // The near and far clipping distances along the camera's -Z axis.
-  std::array<float, 2> clipping_range{};
+  std::array<core::Meters<float>, 2> clipping_range{};
   // The lens's f-number; 0 for a pinhole.
   float f_stop = 0.0F;
   // The distance to the plane in focus.
-  float focus_distance = 0.0F;
+  core::Meters<float> focus_distance{0.0F};
 };
+// A program reads it as the host writes it.
+static_assert(sizeof(CameraRecord) == 40);
 
 // A camera in a GPU's memory: its parameters and its transform's keys,
 // and the host's copy of them, which the camera model of each render

@@ -15,9 +15,11 @@
 #include <cmath>
 #include <numbers>
 
+#include "umbra/core/quantity.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
+#include "umbra/math/trigonometry.h"
 #include "umbra/math/values.h"
 
 namespace umbra::math {
@@ -25,10 +27,13 @@ namespace {
 
 using ObjectToWorld = Rotationd<Object, World>;
 
-// The rotation by `angle`, in radians, about +Z: cos(θ/2) + sin(θ/2) k.
-ObjectToWorld AboutZ(double angle) {
-  return ObjectToWorld::OfQuaternion(std::cos(0.5 * angle), 0.0, 0.0,
-                                     std::sin(0.5 * angle));
+// A quarter turn.
+constexpr core::Radians<double> kQuarterTurn(0.5 * std::numbers::pi);
+
+// The rotation by `angle` about +Z: cos(θ/2) + sin(θ/2) k.
+ObjectToWorld AboutZ(core::Radians<double> angle) {
+  return ObjectToWorld::OfQuaternion(Cos(0.5 * angle), 0.0, 0.0,
+                                     Sin(0.5 * angle));
 }
 
 // Expects `actual` to equal (`x`, `y`, `z`) within double rounding.
@@ -52,21 +57,19 @@ TEST(RotationTest, TakesTheZeroQuaternionAsTheIdentity) {
 }
 
 TEST(RotationTest, CarriesXToYByAQuarterTurnAboutZ) {
-  const Transformd<Object, World> turn =
-      AboutZ(0.5 * std::numbers::pi).AsTransform();
+  const Transformd<Object, World> turn = AboutZ(kQuarterTurn).AsTransform();
   ExpectNear(turn(Vectord<Object>(1.0, 0.0, 0.0)), 0.0, 1.0, 0.0);
   ExpectNear(turn(Vectord<Object>(0.0, 0.0, 1.0)), 0.0, 0.0, 1.0);
 }
 
 TEST(RotationTest, TurnsAboutAnAxis) {
   const ObjectToWorld turn = ObjectToWorld::AboutAxis(
-      Directiond<Object>::FromUnit({0.0, 0.0, 1.0}), 0.5 * std::numbers::pi);
+      Directiond<Object>::FromUnit({0.0, 0.0, 1.0}), kQuarterTurn);
   ExpectNear(turn.AsTransform()(Vectord<Object>(1.0, 0.0, 0.0)), 0.0, 1.0, 0.0);
 }
 
 TEST(RotationTest, SlerpsHalfWayAlongTheArc) {
-  const ObjectToWorld half =
-      Slerp(ObjectToWorld(), AboutZ(0.5 * std::numbers::pi), 0.5);
+  const ObjectToWorld half = Slerp(ObjectToWorld(), AboutZ(kQuarterTurn), 0.5);
   const double cosine = std::cos(0.25 * std::numbers::pi);
   ExpectNear(half.AsTransform()(Vectord<Object>(1.0, 0.0, 0.0)), cosine, cosine,
              0.0);

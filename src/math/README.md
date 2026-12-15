@@ -27,6 +27,11 @@ Public headers (`include/umbra/math/`):
   normalization, which gives the length it divided by too, or by a
   construction checked in debug builds; and the cosine, between directions
   and normals only.
+- `ray.h`: `RayParameter`, how far along a ray a point lies, in lengths of
+  the ray's direction; and `DistanceAlong` and `ParameterAt`, between it and
+  meters, for a ray whose direction is a `Direction`.
+- `trigonometry.h`: `Sin`, `Cos` and `Acos`, which take and give
+  `core::Radians`.
 - `transform.h`: `Transform<From, To>`, an affine transform for row
   vectors, made from its numbers row by row or as a translation, a scale or
   Euler angles, which carries a point, a vector, a direction (into a

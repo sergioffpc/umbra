@@ -32,6 +32,7 @@
 #include "light_record.h"
 #include "support.h"
 #include "umbra/core/log.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
@@ -46,11 +47,12 @@ using ext::cuda::Replace;
 
 namespace {
 
-// `values`, as floats, rounded to nearest.
-std::array<float, 2> FloatsOf(const std::array<double, 2>& values) {
+// `lengths`, in float, rounded to nearest.
+std::array<core::Meters<float>, 2> FloatsOf(
+    const std::array<core::Meters<double>, 2>& lengths) {
   return {
-      static_cast<float>(values.at(0)),
-      static_cast<float>(values.at(1)),
+      core::Meters<float>(lengths.at(0)),
+      core::Meters<float>(lengths.at(1)),
   };
 }
 
@@ -166,12 +168,12 @@ Result<GpuCamera> UploadCamera(const device::Camera& camera,
   const std::array records = {
       CameraRecord{
           .projection = camera.projection,
-          .focal_length = static_cast<float>(camera.focal_length),
+          .focal_length = core::Meters<float>(camera.focal_length),
           .aperture = FloatsOf(camera.aperture),
           .aperture_offset = FloatsOf(camera.aperture_offset),
           .clipping_range = FloatsOf(camera.clipping_range),
           .f_stop = static_cast<float>(camera.f_stop),
-          .focus_distance = static_cast<float>(camera.focus_distance),
+          .focus_distance = core::Meters<float>(camera.focus_distance),
       },
   };
   const std::array placement = {

@@ -8,11 +8,13 @@ line carries ``// NOLINT(umbra-<rule>): <reason>`` or the line before it
 ``// NOLINTNEXTLINE(umbra-<rule>): <reason>``; a suppression without a reason
 does not count.
 
-The unit rules, umbra-unit-field, umbra-unit-parameter and umbra-unit-return,
-warn instead of failing until every module carries its quantities' units
-(docs/adr/0069-quantities-carry-their-unit.md, rule 10). They exempt the
-bridges of ext/ and the encoders of the wire and of the files, where a raw
-number is the boundary's own.
+The unit rules, umbra-unit-field, umbra-unit-parameter, umbra-unit-return and
+umbra-unit-geometry, warn instead of failing until every module carries its
+quantities' units (docs/adr/0069-quantities-carry-their-unit.md, rule 10).
+umbra-unit-geometry, the angles and the lengths, fails in the modules of
+GEOMETRY_MODULES, which are migrated. They exempt the bridges of ext/ and the
+encoders of the wire and of the files, where a raw number is the boundary's
+own.
 
 Usage: python3 -m checks.clang_query [-p BUILD_DIR] TU...
 """
@@ -49,10 +51,36 @@ MESSAGES = {
     "or a role; use a Quantity, an Index, a Count or an enum class",
     "umbra-unit-return": "function named for a unit or a role returns a raw "
     "number or string; return a Quantity, an Index, a Count or an enum class",
+    "umbra-unit-geometry": "raw number named for an angle or a length; use "
+    "core::Radians, core::Meters or math::RayParameter",
 }
+# The rule of the angles and the lengths.
+GEOMETRY_RULE = "umbra-unit-geometry"
 # The rules that warn rather than fail, until every module is migrated.
 UNIT_RULES = frozenset(
-    {"umbra-unit-field", "umbra-unit-parameter", "umbra-unit-return"}
+    {
+        "umbra-unit-field",
+        "umbra-unit-parameter",
+        "umbra-unit-return",
+        GEOMETRY_RULE,
+    }
+)
+# The modules whose angles and lengths are migrated, where GEOMETRY_RULE
+# fails.
+GEOMETRY_MODULES = (
+    "camera",
+    "delegate",
+    "film",
+    "integrator",
+    "light",
+    "math",
+    "sampling",
+)
+# The directories of those modules' sources and public headers.
+GEOMETRY_PATHS = tuple(
+    f"{parent}/{module}/"
+    for module in GEOMETRY_MODULES
+    for parent in ("src", "include/umbra")
 )
 # What the unit rules exempt: the bridges, and the encoders of the wire and
 # of the files, where a raw number is what the boundary takes.
@@ -136,12 +164,23 @@ def is_exempt(path: str, rule: str) -> bool:
     return rule in UNIT_RULES and path.startswith(UNIT_EXEMPT)
 
 
+def is_warning(failure: report.Failure) -> bool:
+    """Returns whether a match warns rather than fails."""
+    if failure.rule not in UNIT_RULES:
+        return False
+    migrated = failure.file is not None and failure.file.startswith(
+        GEOMETRY_PATHS
+    )
+    return not (failure.rule == GEOMETRY_RULE and migrated)
+
+
 def partition(
     found: Iterable[report.Failure],
 ) -> tuple[list[report.Failure], list[report.Failure]]:
     """Returns the failures and the warnings among matches, each sorted."""
-    errors = [f for f in found if f.rule not in UNIT_RULES]
-    warnings = [f for f in found if f.rule in UNIT_RULES]
+    matches = list(found)
+    errors = [f for f in matches if not is_warning(f)]
+    warnings = [f for f in matches if is_warning(f)]
     return sorted(errors, key=str), sorted(warnings, key=str)
 
 
@@ -182,8 +221,7 @@ def run(translation_units: Sequence[str], build_dir: pathlib.Path) -> int:
         build_dir: The build tree holding compile_commands.json.
 
     Returns:
-        The process exit status: 0 when no rule but a unit rule matches, 1
-        otherwise.
+        The process exit status: 0 when every match is a warning, 1 otherwise.
     """
     found: set[report.Failure] = set()
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -206,7 +244,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             None.
 
     Returns:
-        The process exit status: 0 when no rule matches, 1 otherwise.
+        The process exit status: 0 when every match is a warning, 1 otherwise.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(

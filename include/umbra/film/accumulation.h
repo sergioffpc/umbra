@@ -26,6 +26,7 @@
 #include <iterator>
 #include <span>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/device/film_layout.h"
@@ -43,27 +44,49 @@ struct PixelValue {
   std::array<float, 4> color{};
   // The same mean, as the albedo the denoiser reads: RGB alone.
   std::array<float, 3> albedo{};
-  // The mean distance to the first hit, in meters along the ray; kNoHit,
-  // infinite, when any sample's ray meets nothing.
-  float depth = 0.0F;
+  // The mean distance to the first hit, along the ray; infinite when any
+  // sample's ray meets nothing.
+  core::Meters<float> depth{0.0F};
   // The sum of the hits' geometric normals, in world space, each facing its
   // ray, over the number of samples: not renormalized, so shorter than 1
   // where the normals differ or some rays miss, and 0 where all miss.
   std::array<float, 3> normal{};
 };
 
-// The channels a pixel's value gives a var of `source`, viewing `value`.
-UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<const float> ChannelsOf(
+// What a pixel's value gives one var, as the film holds it: plain numbers,
+// a channel each, in the unit its var is documented in
+// (include/umbra/device/image.h).
+struct PixelChannels {
+  // The channels, `count` of them, then zeros.
+  std::array<float, 4> values{};
+  // How many the var has.
+  std::uint32_t count = 0;
+};
+
+// The channels `value` gives a var of `source`: where its quantities become
+// the numbers of the film, a depth its meters.
+UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
     const PixelValue& value, device::VarSource source) UMBRA_NONBLOCKING {
+  const auto three = [](const std::array<float, 3>& values) {
+    return PixelChannels{
+        .values =
+            {
+                std::get<0>(values),
+                std::get<1>(values),
+                std::get<2>(values),
+            },
+        .count = 3,
+    };
+  };
   switch (source) {
     case device::VarSource::kColor:
-      return value.color;
+      return {.values = value.color, .count = 4};
     case device::VarSource::kDepth:
-      return {&value.depth, 1};
+      return {.values = {value.depth.Value()}, .count = 1};
     case device::VarSource::kNormal:
-      return value.normal;
+      return three(value.normal);
     case device::VarSource::kAlbedo:
-      return value.albedo;
+      return three(value.albedo);
   }
   return {};
 }
@@ -99,7 +122,9 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
     const device::FilmPlane& plane = *std::next(layout.storage.begin(), index);
     const std::span<float> out =
         film.subspan(plane.offset + (pixel * plane.channels), plane.channels);
-    const std::span<const float> given = ChannelsOf(value, plane.source);
+    const PixelChannels channels = ChannelsOf(value, plane.source);
+    const std::span<const float> given =
+        std::span(channels.values).first(channels.count);
     // Every plane a device renders holds means: PlanFilm refuses one of
     // ranked entries.
     auto next = out.begin();

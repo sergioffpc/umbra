@@ -29,6 +29,7 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/core/quantity.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/random.h"
@@ -39,12 +40,12 @@
 namespace umbra::fixtures {
 namespace {
 
-// The camera's distance from the origin along +Z, in meters.
-constexpr double kCameraDistance = 3.0;
-// A 35 mm lens over a 36 × 24 mm film, in meters: about 54° across.
-constexpr double kFocalLength = 0.035;
-constexpr double kFilmWidth = 0.036;
-constexpr double kFilmHeight = 0.024;
+// The camera's distance from the origin along +Z.
+constexpr core::Meters<double> kCameraDistance(3.0);
+// A 35 mm lens over a 36 × 24 mm film: about 54° across.
+constexpr core::Meters<double> kFocalLength(0.035);
+constexpr core::Meters<double> kFilmWidth(0.036);
+constexpr core::Meters<double> kFilmHeight(0.024);
 // The half side of the plane, in meters: past the 1.54 m the camera sees on
 // each side at 3 m, so that it fills the view.
 constexpr float kPlaneHalfSide = 2.0F;
@@ -54,9 +55,9 @@ math::Transformd<math::Object, math::Object> RandomRotation(
     math::Random48& random) {
   const double turn = 2.0 * std::numbers::pi;
   // Drawn in order: an argument list's order of evaluation is unspecified.
-  const double x_angle = random.Next(0.0, turn);
-  const double y_angle = random.Next(0.0, turn);
-  const double z_angle = random.Next(0.0, turn);
+  const core::Radians<double> x_angle(random.Next(0.0, turn));
+  const core::Radians<double> y_angle(random.Next(0.0, turn));
+  const core::Radians<double> z_angle(random.Next(0.0, turn));
   return math::Transformd<math::Object, math::Object>::EulerRotation(
       x_angle, y_angle, z_angle);
 }
@@ -135,8 +136,8 @@ Scene::Scene(
   prototype.instances = instances_;
 
   camera_to_world_.at(0) =
-      math::Transformd<math::Camera, math::World>::Translation(0.0, 0.0,
-                                                               kCameraDistance);
+      math::Transformd<math::Camera, math::World>::Translation(
+          0.0, 0.0, kCameraDistance.Value());
   cameras_.at(0) = device::Camera{
       .id = device::CameraId{0},
       .path = "/Bench/Camera",
@@ -144,8 +145,9 @@ Scene::Scene(
       .camera_to_world = camera_to_world_,
       .focal_length = kFocalLength,
       .aperture = {kFilmWidth, kFilmHeight},
-      .aperture_offset = {0.0, 0.0},
-      .clipping_range = {0.01, 100.0},
+      .aperture_offset = {},
+      .clipping_range = {core::Meters<double>(0.01),
+                         core::Meters<double>(100.0)},
       .f_stop = 0.0,
       .focus_distance = kCameraDistance,
       .exposure_scale = 1.0F,

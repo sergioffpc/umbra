@@ -17,6 +17,7 @@
 #include <array>
 #include <numbers>
 
+#include "umbra/core/quantity.h"
 #include "umbra/device/render_data.h"
 
 namespace umbra::device::gpu::backend {
@@ -32,19 +33,23 @@ LightRecord RecordOfShape(const device::Light::Shape& shape) {
 // The sun's angle, 0.53 degrees, is 0.53·π/180 radians, in a field of its
 // own.
 TEST(LightRecordTest, HoldsADistantLightsAngleInRadiansApartFromTheSizes) {
-  const LightRecord record =
-      RecordOfShape(device::Light::Distant{.angle = 0.53});
-  EXPECT_FLOAT_EQ(record.angular_diameter,
+  const LightRecord record = RecordOfShape(device::Light::Distant{
+      .angular_diameter = core::ToRadians(core::Degrees<double>(0.53))});
+  EXPECT_FLOAT_EQ(record.angular_diameter.Value(),
                   static_cast<float>(0.53 * std::numbers::pi / 180.0));
-  EXPECT_EQ(record.size, (std::array{0.0F, 0.0F}));
+  EXPECT_EQ(record.size,
+            (std::array{core::Meters<float>(), core::Meters<float>()}));
 }
 
 // A cylinder's length and radius are its sizes, and it has no angle.
 TEST(LightRecordTest, HoldsAShapesDimensionsInMetersAndNoAngle) {
-  const LightRecord record =
-      RecordOfShape(device::Light::Cylinder{.length = 2.0, .radius = 0.25});
-  EXPECT_EQ(record.size, (std::array{2.0F, 0.25F}));
-  EXPECT_EQ(record.angular_diameter, 0.0F);
+  const LightRecord record = RecordOfShape(device::Light::Cylinder{
+      .length = core::Meters<double>(2.0),
+      .radius = core::Meters<double>(0.25),
+  });
+  EXPECT_EQ(record.size, (std::array{core::Meters<float>(2.0F),
+                                     core::Meters<float>(0.25F)}));
+  EXPECT_EQ(record.angular_diameter, core::Radians<float>());
 }
 
 }  // namespace

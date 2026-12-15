@@ -14,6 +14,7 @@
 
 #include "property_domains.h"
 #include "umbra/camera/camera_rays.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/camera.h"
 #include "umbra/device/image.h"
 #include "umbra/film/pixel_filter.h"
@@ -31,10 +32,10 @@ using math::testing::Uniforms;
 struct OpticalSetup {
   // Perspective or orthographic.
   device::Projection projection = device::Projection::kPerspective;
-  // In meters: 0, a pinhole, among them.
-  float lens_radius = 0.0F;
-  // In meters.
-  float focus_distance = 1.0F;
+  // 0, a pinhole, among them.
+  core::Meters<float> lens_radius{0.0F};
+  // The distance of the plane in focus.
+  core::Meters<float> focus_distance{1.0F};
 };
 
 // The image and the window of the screen it covers.
@@ -47,12 +48,12 @@ struct Screen {
   math::Vector2f<math::Screen> screen_size{1.0F, 1.0F};
 };
 
-// The clipping range, in meters.
+// The clipping range.
 struct Clipping {
   // The near distance.
-  float near = 1.0F;
+  core::Meters<float> near{1.0F};
   // The far distance, beyond the near one.
-  float far = 2.0F;
+  core::Meters<float> far{2.0F};
 };
 
 // The camera's transforms over the shutter.
@@ -72,14 +73,21 @@ struct Shutter {
   float frame_time = 0.0F;
 };
 
+// A length from `min` to `max` meters.
+fuzztest::Domain<core::Meters<float>> Lengths(float min, float max) {
+  return fuzztest::Map([](float meters) { return core::Meters<float>(meters); },
+                       fuzztest::InRange(min, max));
+}
+
 // Either projection, a lens of radius 0 or up to 10 cm, and a plane in
 // focus from 10 cm to 100 m.
 fuzztest::Domain<OpticalSetup> OpticalSetups() {
   return fuzztest::StructOf<OpticalSetup>(
       fuzztest::ElementOf({device::Projection::kPerspective,
                            device::Projection::kOrthographic}),
-      fuzztest::OneOf(fuzztest::Just(0.0F), fuzztest::InRange(0.0F, 0.1F)),
-      fuzztest::InRange(0.1F, 100.0F));
+      fuzztest::OneOf(fuzztest::Just(core::Meters<float>()),
+                      Lengths(0.0F, 0.1F)),
+      Lengths(0.1F, 100.0F));
 }
 
 // An image of 1 to 4096 pixels a side, and a screen window from a
@@ -104,10 +112,10 @@ fuzztest::Domain<Screen> Screens() {
 // to 10⁵ times as far.
 fuzztest::Domain<Clipping> Clippings() {
   return fuzztest::Map(
-      [](float near, float depth) {
-        return Clipping{.near = near, .far = near * depth};
+      [](core::Meters<float> near, float ratio) {
+        return Clipping{.near = near, .far = near * ratio};
       },
-      fuzztest::InRange(1e-3F, 10.0F), fuzztest::InRange(1.001F, 1e5F));
+      Lengths(1e-3F, 10.0F), fuzztest::InRange(1.001F, 1e5F));
 }
 
 // The translation by `offset`, within the world.

@@ -47,6 +47,7 @@
 
 #include "host_copy.h"
 #include "ies_tilt.h"
+#include "umbra/core/quantity.h"
 
 namespace umbra::delegate::internal {
 
@@ -57,8 +58,8 @@ namespace {
 // Why a profile, or its TILT data, is not read.
 using Failure = std::unexpected<std::string>;
 
-// How far outside its range an angle may be, in radians: pxrIES's tolerance.
-constexpr float kAngleTolerance = 1e-4F;
+// How far outside its range an angle may be: pxrIES's tolerance.
+constexpr core::Radians<float> kAngleTolerance(1e-4F);
 
 // The text of the asset at `resolved`, or none when it cannot be opened or
 // read whole. Through Ar, so a profile inside a package reads too.
@@ -75,14 +76,29 @@ std::optional<std::string> ReadAsset(const std::string& resolved) {
   return text;
 }
 
-// Whether `angles`, in radians, are finite, do not descend, and are within
+// The angles of `values`, in radians as pxrIES gives them.
+host::HostBuffer<core::Radians<float>> AnglesOf(std::span<const float> values) {
+  host::HostBuffer<core::Radians<float>> angles;
+  angles.reserve(values.size());
+  for (const float value : values) {
+    angles.emplace_back(value);
+  }
+  return angles;
+}
+
+// Whether `angles` are finite, do not descend, and are within
 // 0 and `limit`, give or take kAngleTolerance: what a lookup by angle into
 // the table needs.
-bool IsAscendingWithin(std::span<const float> angles, float limit) {
-  return !angles.empty() && std::ranges::all_of(angles, [&](float angle) {
-    return std::isfinite(angle) && angle >= -kAngleTolerance &&
-           angle <= limit + kAngleTolerance;
-  }) && std::ranges::is_sorted(angles);
+bool IsAscendingWithin(std::span<const core::Radians<float>> angles,
+                       core::Radians<float> limit) {
+  // A NaN is within nothing.
+  return !angles.empty() &&
+         std::ranges::all_of(angles,
+                             [&](core::Radians<float> angle) {
+                               return angle >= -kAngleTolerance &&
+                                      angle <= limit + kAngleTolerance;
+                             }) &&
+         std::ranges::is_sorted(angles);
 }
 
 // Whether every one of `candelas` is finite and not negative: an
@@ -119,15 +135,18 @@ class Profile final : public pxr::PxrIESFile {
   // Its table, once loaded, checked: what pxrIES does not check (it
   // forgives files outside the standard) and the devices rely on.
   [[nodiscard]] std::expected<host::IesProfile, std::string> Table() const {
-    if (!IsAscendingWithin(v_angles, std::numbers::pi_v<float>)) {
+    constexpr core::Radians<float> kHalfTurn(std::numbers::pi_v<float>);
+    host::HostBuffer<core::Radians<float>> vertical = AnglesOf(v_angles);
+    if (!IsAscendingWithin(vertical, kHalfTurn)) {
       return Failure("its vertical angles do not ascend within 0 and 180");
     }
-    if (!IsAscendingWithin(h_angles, 2.0F * std::numbers::pi_v<float>)) {
+    host::HostBuffer<core::Radians<float>> horizontal = AnglesOf(h_angles);
+    if (!IsAscendingWithin(horizontal, 2.0F * kHalfTurn)) {
       return Failure("its horizontal angles do not ascend within 0 and 360");
     }
     host::IesProfile profile{
-        .vertical_angles = v_angles,
-        .horizontal_angles = h_angles,
+        .vertical_angles = std::move(vertical),
+        .horizontal_angles = std::move(horizontal),
         .candelas = {},
         .power = power(),
         .normalization = host::Normalization::kUnnormalized,

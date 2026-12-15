@@ -15,7 +15,7 @@
 //    stay invalid unless something is hit.
 // 3. rtcIntersect1 descends the TLAS, and the BLASes of the
 //    instances it reaches, and leaves the nearest hit in the record, its
-//    distance in tfar.
+//    t in tfar.
 // 4. A geometry id still invalid is a miss.
 // 5. The instance id of the hit indexes the placements, which name the
 //    prototype or light and which of its instances was hit.
@@ -45,6 +45,7 @@
 #include "umbra/device/color.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/render_data.h"
+#include "umbra/ext/embree/conversions.h"
 #include "umbra/ext/embree/nonblocking.h"
 #include "umbra/material/base_color.h"
 #include "umbra/math/spaces.h"
@@ -66,8 +67,7 @@ RTCRayHit RayHitOf(const Ray& ray) [[clang::nonblocking]] {
   ray_hit.ray.dir_x = ray.direction.x();
   ray_hit.ray.dir_y = ray.direction.y();
   ray_hit.ray.dir_z = ray.direction.z();
-  ray_hit.ray.tnear = ray.t_min;
-  ray_hit.ray.tfar = ray.t_max;
+  ext::embree::SetRange(ray_hit.ray, ray.t_min, ray.t_max);
   ray_hit.ray.time = ray.time;
   ray_hit.ray.mask = ~0U;
   ray_hit.hit.geomID = RTC_INVALID_GEOMETRY_ID;
@@ -144,9 +144,7 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
       .instance = placement.instance,
       // A light's user geometry has one primitive.
       .primitive = prototype ? ray_hit.hit.primID : 0U,
-      // Embree shortened tfar to the hit, in units of the ray's direction,
-      // the same in object and in world space.
-      .distance = ray_hit.ray.tfar,
+      .parameter = ext::embree::HitParameterOf(ray_hit.ray),
       // In the object's space for a prototype, the light's for a light.
       .normal = prototype ? WorldNormal<math::Object>(top, ray_hit, ray)
                           : WorldNormal<math::Light>(top, ray_hit, ray),

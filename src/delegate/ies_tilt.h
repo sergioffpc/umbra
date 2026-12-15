@@ -16,8 +16,8 @@
 // a flux that depends on the position they burn in; the TILT data gives, for
 // such a lamp, the factor F(α) (dimensionless, 1 for no change) by which the
 // luminaire's whole distribution scales when it is mounted at the inclination
-// α, in degrees: the angle between its nadir and the direction of gravity, 0
-// when it hangs aimed down, 90 when it aims level, 180 when it aims up. The
+// α: the angle between its nadir and the direction of gravity, 0 when it
+// hangs aimed down, 90° when it aims level, 180° when it aims up. The
 // intensity of an instance mounted at α is I(θ, φ) · F(α), at every angle
 // (θ, φ) of the profile alike: F changes the luminaire's output, not its shape.
 // The geometry says how the lamp sits in the luminaire (1 for a lamp vertical
@@ -47,6 +47,7 @@
 #include <variant>
 #include <vector>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
@@ -60,8 +61,9 @@ struct IesTilt {
   // The lamp-to-luminaire geometry: 1, 2 or 3. The tilt factor does not
   // depend on it.
   std::uint8_t geometry = 1;
-  // The tilt angles, in degrees, strictly ascending within 0 and 180.
-  std::vector<float> angles;
+  // The tilt angles, strictly ascending within 0 and π: the file's degrees,
+  // converted as it is parsed.
+  std::vector<core::Radians<double>> angles;
   // The multiplying factor at each angle, finite and not negative.
   std::vector<float> factors;
 
@@ -104,19 +106,20 @@ using IesTiltLine = std::variant<IesTiltNone, IesTilt, IesTiltFile>;
 // in world space, as UsdGeom's upAxis gives it.
 enum class UpAxis : std::uint8_t { kY, kZ };
 
-// The inclination, in degrees within 0 and 180, of a light placed by
+// The inclination, within 0 and π, of a light placed by
 // `light_to_world`: the angle between the nadir of its profile, its -Z axis,
 // carried into the world, and the stage's down direction, the opposite of
 // `up_axis`. 0 when its -Z axis has no length.
-[[nodiscard]] double IesInclination(
+[[nodiscard]] core::Radians<double> IesInclination(
     const math::Transformd<math::Light, math::World>& light_to_world,
     UpAxis up_axis);
 
-// The factor that `tilt` gives at `inclination`, in degrees: linear between
-// the two tilt angles around it, and the factor of the first or the last
-// angle before or beyond them. `tilt` holds one angle or more, and as many
-// factors, as the parsers give it.
-[[nodiscard]] float IesTiltFactor(const IesTilt& tilt, double inclination);
+// The factor that `tilt` gives at `inclination`: linear between the two tilt
+// angles around it, and the factor of the first or the last angle before or
+// beyond them. `tilt` holds one angle or more, and as many factors, as the
+// parsers give it.
+[[nodiscard]] float IesTiltFactor(const IesTilt& tilt,
+                                  core::Radians<double> inclination);
 
 }  // namespace umbra::delegate::internal
 

@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <format>
+#include <numbers>
 #include <string_view>
 
 #include "umbra/core/fraction.h"
@@ -20,12 +21,6 @@
 
 namespace umbra::core {
 namespace {
-
-// A length, scaled by SI prefixes.
-struct Meter {
-  static constexpr UnitScaling kScaling = UnitScaling::kSi;
-  static constexpr std::string_view kSymbol = "m";
-};
 
 // A duration, in seconds, scaled by the divisions of time.
 struct Second {
@@ -44,23 +39,23 @@ struct Frame {
   using Rep = std::uint32_t;
 };
 
-using Meters = Quantity<Meter, double>;
+using Length = Meters<double>;
 using Seconds = Quantity<Second, double>;
 using Temperature = Quantity<Kelvin, float>;
 
 TEST(QuantityFormatTest, ScalesBySiPrefixes) {
-  EXPECT_EQ(std::format("{}", Meters(0.001)), "1 mm");
-  EXPECT_EQ(std::format("{}", Meters(10000.0)), "10 km");
-  EXPECT_EQ(std::format("{}", Meters(1.0)), "1 m");
-  EXPECT_EQ(std::format("{}", Meters(0.0)), "0 m");
-  EXPECT_EQ(std::format("{}", Meters(-2.5e-6)), "-2.5 µm");
+  EXPECT_EQ(std::format("{}", Length(0.001)), "1 mm");
+  EXPECT_EQ(std::format("{}", Length(10000.0)), "10 km");
+  EXPECT_EQ(std::format("{}", Length(1.0)), "1 m");
+  EXPECT_EQ(std::format("{}", Length(0.0)), "0 m");
+  EXPECT_EQ(std::format("{}", Length(-2.5e-6)), "-2.5 µm");
 }
 
 TEST(QuantityFormatTest, KeepsThreeSignificantDigits) {
-  EXPECT_EQ(std::format("{}", Meters(1.23456)), "1.23 m");
-  EXPECT_EQ(std::format("{}", Meters(123.456)), "123 m");
+  EXPECT_EQ(std::format("{}", Length(1.23456)), "1.23 m");
+  EXPECT_EQ(std::format("{}", Length(123.456)), "123 m");
   // Rounded up to a thousand, it takes the next prefix.
-  EXPECT_EQ(std::format("{}", Meters(999.7)), "1 km");
+  EXPECT_EQ(std::format("{}", Length(999.7)), "1 km");
 }
 
 TEST(QuantityFormatTest, ScalesBytesByBinaryPrefixes) {
@@ -84,10 +79,18 @@ TEST(QuantityFormatTest, LeavesAFixedUnitUnscaled) {
   EXPECT_EQ(std::format("{}", Temperature(0.5F)), "0.5 K");
 }
 
+// An angle is read in degrees, whichever unit holds it.
+TEST(QuantityFormatTest, WritesAnglesInDegrees) {
+  EXPECT_EQ(std::format("{}", Degrees<double>(0.53)), "0.53°");
+  EXPECT_EQ(std::format("{}", Radians<double>(0.5 * std::numbers::pi)), "90°");
+  EXPECT_EQ(std::format("{:°}", Radians<float>(std::numbers::pi_v<float>)),
+            "180°");
+}
+
 TEST(QuantityFormatTest, WritesInTheUnitTheFormatFixes) {
   EXPECT_EQ(std::format("{:KiB}", kMiB), "1024 KiB");
-  EXPECT_EQ(std::format("{:m}", Meters(10000.0)), "10000 m");
-  EXPECT_EQ(std::format("{:mm}", Meters(0.25)), "250 mm");
+  EXPECT_EQ(std::format("{:m}", Length(10000.0)), "10000 m");
+  EXPECT_EQ(std::format("{:mm}", Length(0.25)), "250 mm");
   EXPECT_EQ(std::format("{:ms}", Seconds(90.0)), "90000 ms");
   EXPECT_EQ(std::format("{:min}", Seconds(90.0)), "1.5 min");
   EXPECT_EQ(std::format("{:K}", Temperature(6500.0F)), "6500 K");

@@ -72,6 +72,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/math/box.h"
@@ -214,13 +215,14 @@ class Transform {
     };
     return FromRows(numbers);
   }
-  // The rotation by the Euler angles `x_angle`, `y_angle` and `z_angle`, in
-  // radians: about X, then Y, then Z, as Imath's setEulerAngles builds it.
-  // Host code.
-  [[nodiscard]] static Transform EulerRotation(T x_angle, T y_angle,
-                                               T z_angle) {
+  // The rotation by the Euler angles `x_angle`, `y_angle` and `z_angle`:
+  // about X, then Y, then Z, as Imath's setEulerAngles builds it. Host code.
+  [[nodiscard]] static Transform EulerRotation(core::Radians<T> x_angle,
+                                               core::Radians<T> y_angle,
+                                               core::Radians<T> z_angle) {
     Imath::Matrix44<T> matrix;
-    matrix.setEulerAngles(Imath::Vec3<T>(x_angle, y_angle, z_angle));
+    matrix.setEulerAngles(
+        Imath::Vec3<T>(x_angle.Value(), y_angle.Value(), z_angle.Value()));
     return Transform(matrix);
   }
 

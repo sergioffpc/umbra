@@ -76,8 +76,9 @@ Sources (`src/delegate/`):
   the delegate converts what Hydra hands over to them, and computes with
   them past that read
   (`docs/adr/0063-points-vectors-and-transforms-carry-their-space.md`).
-- `meters.h`: lengths in the stage's units in meters, as the host copies
-  hold them.
+- `meters.h`: `SceneUnits`, a length in the stage's units, as Hydra gives
+  it, and `ToMeters`, which converts one into meters, as the host copies
+  hold lengths; and transforms with their translation in meters.
 - `scene_index.h`: a prim's data source in the terminal scene index, for
   what the scene delegate API does not give.
 - `commit.h`, `views.h`: the commit of the host copies to the devices, as

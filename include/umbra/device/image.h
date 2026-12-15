@@ -58,6 +58,7 @@
 #include <array>
 #include <cstdint>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 
@@ -189,9 +190,8 @@ struct Image {
 // The aperture a camera sees an image through once conformed, and the
 // aspect ratio of the image's pixels.
 struct ConformedAperture {
-  // Its width and height, in the units of the camera's aperture (meters in
-  // render data), with the image's aspect ratio.
-  std::array<double, 2> aperture{};
+  // Its width and height, with the image's aspect ratio.
+  std::array<core::Meters<double>, 2> aperture{};
   // The width of a pixel over its height: the image's own, but under
   // kAdjustPixelAspectRatio, where it is what makes the image's aspect
   // ratio the aperture's.
@@ -203,7 +203,7 @@ struct ConformedAperture {
 // the file's description for each policy). The aperture's height and the
 // resolution must be positive.
 [[nodiscard]] ConformedAperture ConformAperture(
-    const std::array<double, 2>& aperture,
+    const std::array<core::Meters<double>, 2>& aperture,
     const std::array<std::int32_t, 2>& resolution, double pixel_aspect_ratio,
     AspectRatioConformPolicy policy);
 

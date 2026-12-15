@@ -17,6 +17,7 @@
 #include <span>
 #include <vector>
 
+#include "umbra/core/quantity.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/image.h"
@@ -63,7 +64,7 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
   const PixelValue value{
       .color = {0.1F, 0.2F, 0.3F, 1.0F},
       .albedo = {0.4F, 0.5F, 0.6F},
-      .depth = 5.0F,
+      .depth = core::Meters<float>(5.0F),
       .normal = {0.0F, 1.0F, 0.0F},
   };
   // The first batch: the film takes the value as it is, and the pixel
@@ -85,9 +86,15 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
   const device::FilmLayout layout =
       Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
   std::vector<float> film(layout.floats, 0.0F);
-  AccumulatePixel({.color = {}, .albedo = {}, .depth = 2.0F, .normal = {}},
+  AccumulatePixel({.color = {},
+                   .albedo = {},
+                   .depth = core::Meters<float>(2.0F),
+                   .normal = {}},
                   {.before = 0, .batch = 4}, 0, layout, film);
-  AccumulatePixel({.color = {}, .albedo = {}, .depth = 4.0F, .normal = {}},
+  AccumulatePixel({.color = {},
+                   .albedo = {},
+                   .depth = core::Meters<float>(4.0F),
+                   .normal = {}},
                   {.before = 4, .batch = 4}, 0, layout, film);
   EXPECT_EQ(film, (std::vector<float>{8.0F, 3.0F}));
 }
@@ -99,7 +106,10 @@ TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
   const device::FilmLayout layout =
       Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
   std::vector<float> film = {1.0F, 4.0F};
-  AccumulatePixel({.color = {}, .albedo = {}, .depth = 0.0F, .normal = {}},
+  AccumulatePixel({.color = {},
+                   .albedo = {},
+                   .depth = core::Meters<float>(0.0F),
+                   .normal = {}},
                   {.before = 9, .batch = 3}, 0, layout, film);
   EXPECT_EQ(film, (std::vector<float>{4.0F, 1.0F}));
 }

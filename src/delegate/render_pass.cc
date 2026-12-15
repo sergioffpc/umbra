@@ -262,6 +262,7 @@ unsigned int RenderBuffer::GetWidth() const { return width_; }
 
 unsigned int RenderBuffer::GetHeight() const { return height_; }
 
+// NOLINTNEXTLINE(umbra-unit-geometry): Hydra's interface, in pixels.
 unsigned int RenderBuffer::GetDepth() const { return 1; }
 
 pxr::HdFormat RenderBuffer::GetFormat() const { return format_; }

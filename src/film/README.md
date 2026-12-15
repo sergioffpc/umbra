@@ -16,6 +16,6 @@ Public headers (`include/umbra/film/`):
   sampled by filter importance sampling, so every sample weighs the same.
 - `accumulation.h`: `PixelValue`, the mean of a batch of a pixel's
   samples, one value per quantity a render var holds; `ChannelsOf`, the
-  channels it gives a var; and `AccumulatePixel`, which takes it into
+  channels it gives a var, as `PixelChannels`; and `AccumulatePixel`, which takes it into
   each plane of the film by the running mean, weighted by the pixel's own
   count.

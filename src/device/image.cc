@@ -22,6 +22,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "umbra/core/quantity.h"
+
 namespace umbra::device {
 namespace {
 
@@ -60,12 +62,12 @@ PixelWindow PixelWindowOf(const std::array<std::int32_t, 2>& resolution,
   };
 }
 
-ConformedAperture ConformAperture(const std::array<double, 2>& aperture,
-                                  const std::array<std::int32_t, 2>& resolution,
-                                  double pixel_aspect_ratio,
-                                  AspectRatioConformPolicy policy) {
-  const double width = aperture.at(0);
-  const double height = aperture.at(1);
+ConformedAperture ConformAperture(
+    const std::array<core::Meters<double>, 2>& aperture,
+    const std::array<std::int32_t, 2>& resolution, double pixel_aspect_ratio,
+    AspectRatioConformPolicy policy) {
+  const core::Meters<double> width = aperture.at(0);
+  const core::Meters<double> height = aperture.at(1);
   const double image_aspect = static_cast<double>(resolution.at(0)) *
                               pixel_aspect_ratio /
                               static_cast<double>(resolution.at(1));
