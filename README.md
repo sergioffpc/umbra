@@ -27,7 +27,7 @@ How umbra works inside is described in
 - [About this project](#about-this-project)
 - [Status](#status)
 - [Install](#install)
-  - [With Podman](#with-podman)
+  - [On a Mac](#on-a-mac)
   - [Verify the image](#verify-the-image)
 - [Usage](#usage)
 - [penumbra, umbra's render farm](#penumbra-umbras-render-farm)
@@ -60,8 +60,8 @@ may break compatibility**: breaking changes bump the minor version.
 
 Each release of Umbra is a container image, `ghcr.io/sergioffpc/umbra`,
 tagged `X.Y.Z`, `X.Y`, `X` and `latest`. Each tag names a manifest list of
-two platform images, and `docker run` and `podman run` pull the one of the
-machine's architecture:
+two platform images, and `podman run` pulls the one of the machine's
+architecture:
 
 | Platform | CPUs | Devices |
 | --- | --- | --- |
@@ -77,28 +77,7 @@ an RTX 50 series card, renders on it as an amd64 machine does. A Mac has no
 NVIDIA GPU, so there `umbra devices` lists CPU devices only. Both images run
 natively, never under emulation. The entrypoint is `umbra`, which runs as
 user and group 65532 in `/work`, the directory to mount scenes and outputs
-on:
-
-```sh
-docker run --rm -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z devices
-docker run --rm -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
-  render scene.usda
-```
-
-On a host with an NVIDIA GPU, amd64 or arm64, with the NVIDIA Container
-Toolkit installed, `--gpus all` gives the container the GPU and its driver:
-
-```sh
-docker run --rm --gpus all -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
-  render scene.usda --devices=gpu0
-```
-
-On a machine with several NUMA nodes, each CPU device keeps its memory on its
-node by binding the memory policy of its threads, which Docker's default
-seccomp profile allows only with `--cap-add SYS_NICE`. Without it, umbra
-warns once per device and renders with its memory where the kernel places it.
-
-### With Podman
+on.
 
 On rootless Podman, the image's user, UID 65532, is one of your subordinate
 UIDs on the host, so it cannot write to a directory of yours mounted on
@@ -106,19 +85,41 @@ UIDs on the host, so it cannot write to a directory of yours mounted on
 instead, and umbra's outputs belong to you:
 
 ```sh
-podman run --rm --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work:z" \
+podman run --rm ghcr.io/sergioffpc/umbra:X.Y.Z devices
+podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work:z" \
   ghcr.io/sergioffpc/umbra:X.Y.Z render scene.usda
 ```
 
-On SELinux hosts, `:z` relabels the mounted directory so the container can
-read it: run the command from the directory of your scenes, never from your
-home directory. With the NVIDIA Container Toolkit, give the container the
-GPUs with `--device nvidia.com/gpu=all`. To list the published tags (Podman
-shows at most 25 unless `--limit` says otherwise):
+`-t` gives the container a terminal, on which umbra redraws its progress line
+in place; without it, umbra prints a new line at every 10%. On SELinux
+hosts, `:z` relabels the mounted directory so the container can read it:
+run the command from the directory of your scenes, never from your home
+directory.
+
+On a host with an NVIDIA GPU, amd64 or arm64, with the NVIDIA Container
+Toolkit installed, `--device nvidia.com/gpu=all` gives the container the
+GPUs and their driver:
+
+```sh
+podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work:z" \
+  --device nvidia.com/gpu=all ghcr.io/sergioffpc/umbra:X.Y.Z \
+  render scene.usda --devices=gpu0
+```
+
+On a machine with several NUMA nodes, each CPU device keeps its memory on its
+node by binding the memory policy of its threads, which the container's
+default seccomp profile allows only with `--cap-add SYS_NICE`. Without it,
+umbra warns once per device and renders with its memory where the kernel
+places it.
+
+To list the published tags (Podman shows at most 25 unless `--limit` says
+otherwise):
 
 ```sh
 podman search --list-tags --limit 100 ghcr.io/sergioffpc/umbra
 ```
+
+### On a Mac
 
 On a Mac with Apple M1 or later, Podman runs the arm64 image natively in its
 Linux virtual machine, without Rosetta. Give the machine most of the Mac's
@@ -128,7 +129,7 @@ cores and memory, then run umbra from the directory of your scenes:
 podman machine init --cpus <cores> --memory <MiB>
 podman machine start
 podman run --rm ghcr.io/sergioffpc/umbra:X.Y.Z devices
-podman run --rm --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work" \
+podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work" \
   ghcr.io/sergioffpc/umbra:X.Y.Z render scene.usda
 ```
 
@@ -174,14 +175,11 @@ A platform image is verified by its digest, which the manifest list names
 for each platform:
 
 ```sh
-docker buildx imagetools inspect ghcr.io/sergioffpc/umbra:X.Y.Z
+podman manifest inspect ghcr.io/sergioffpc/umbra:X.Y.Z
 ```
 
-prints, under `Manifests:`, each platform's `Name:`,
-`ghcr.io/sergioffpc/umbra:X.Y.Z@sha256:<digest>`, and its `Platform:`,
-`linux/amd64` or `linux/arm64` (Podman: `podman manifest inspect
-ghcr.io/sergioffpc/umbra:X.Y.Z`, the `digest` of each entry of
-`manifests`). With that digest, check the platform image's signature, its
+prints, in each entry of `manifests`, the platform image's `digest` and its
+`platform`, `linux/amd64` or `linux/arm64`. With that digest, check the platform image's signature, its
 build provenance and its SBOM:
 
 ```sh

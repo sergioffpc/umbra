@@ -1496,7 +1496,7 @@ user's.
   ([0005](adr/0005-releases-are-a-chiseled-image.md)). It is a manifest
   list of two platform images, `linux/amd64` and `linux/arm64`, each built
   natively by the release workflow on a runner of its architecture, from
-  which `docker run` and `podman run` pull the one of their machine
+  which `podman run` pulls the one of its machine
   ([0029](adr/0029-linux-arm64-is-a-native-target.md)). Each platform image
   is signed with cosign and carries its SLSA provenance and SPDX SBOM; the
   manifest list, which the tags name, is signed and carries its SLSA
@@ -1539,8 +1539,8 @@ user's.
   ([0062](adr/0062-gpu-devices-on-both-architectures.md)).
 - **CPU devices**: one per NUMA node. Each binds the memory policy of its
   oneTBB arena's threads to its node, so its copies, BVHs, film and
-  everything else its batches read live in the node's memory; Docker's
-  default seccomp profile allows it only with `--cap-add SYS_NICE`, and
+  everything else its batches read live in the node's memory; a
+  container's default seccomp profile allows it only with `--cap-add SYS_NICE`, and
   without it umbra warns and renders with its memory where the kernel
   places it.
 - **GPU devices**: one per usable GPU. umbra links only the loader; the
@@ -1572,7 +1572,7 @@ user's.
   at its end. Every render node opens the scene itself, by the path the
   coordinator gives, so the scene's files must be at the same paths on
   every machine, on a file system they share; the coordinator alone writes
-  the images. Multicast does not cross Docker's bridge network, so umbra
+  the images. Multicast does not cross a container's own network, so umbra
   in a container joins a cluster with `--network host`.
 
 ## 8. Crosscutting concepts
