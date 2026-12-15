@@ -41,12 +41,12 @@ class TaskStart(enum.StrEnum):
     REFUSED = "refused"
 
 
-def classify(directory: pathlib.Path, frames: Sequence[float]) -> TaskStart:
+def classify(directory: pathlib.Path, time_codes: Sequence[float]) -> TaskStart:
     """Returns what a task's run directory decides.
 
     Args:
         directory: The task's run directory.
-        frames: The time codes of the task's frames.
+        time_codes: The time codes of the task's frames.
     """
     if not directory.exists():
         return TaskStart.STARTS
@@ -57,8 +57,8 @@ def classify(directory: pathlib.Path, frames: Sequence[float]) -> TaskStart:
     if not any(directory.iterdir()):
         return TaskStart.STARTS
     if all(
-        (directory / frames_module.stats_file(frame)).is_file()
-        for frame in frames
+        (directory / frames_module.stats_file(time_code)).is_file()
+        for time_code in time_codes
     ):
         return TaskStart.COMPLETED
     return TaskStart.REFUSED

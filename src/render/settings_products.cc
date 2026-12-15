@@ -174,8 +174,8 @@ std::expected<RenderProduct, Error> Convert(const ProductDescription& product,
   if (!samples.has_value()) {
     return std::unexpected(samples.error());
   }
-  auto framed =
-      Framed(ExpandFrame(product.name, naming.frame), product.framing, owner);
+  auto framed = Framed(ExpandFrame(product.name, naming.time_code),
+                       product.framing, owner);
   if (!framed.has_value()) {
     return std::unexpected(framed.error());
   }
@@ -199,7 +199,7 @@ std::expected<RenderProduct, Error> Implicit(
   if (!samples.has_value()) {
     return std::unexpected(samples.error());
   }
-  auto framed = Framed(ImplicitProductFile(naming.scene, naming.frame),
+  auto framed = Framed(ImplicitProductFile(naming.scene, naming.time_code),
                        settings.framing, owner);
   if (!framed.has_value()) {
     return std::unexpected(framed.error());

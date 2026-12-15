@@ -146,9 +146,9 @@ struct SettingsDescription {
 struct ProductNaming {
   // The scene's file, whose stem names the implicit product's file.
   std::string_view scene;
-  // The frame, which expands the files' frame tokens; none for the default
-  // time.
-  std::optional<double> frame;
+  // The frame's time code, which expands the files' frame tokens; none for
+  // the default time.
+  std::optional<double> time_code;
 };
 
 // A var a product orders that umbra does not render, and so leaves out.

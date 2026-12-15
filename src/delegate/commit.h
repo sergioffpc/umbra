@@ -44,9 +44,9 @@ struct CommitInputs {
   // The scene's file, which names the implicit product, the one a render
   // settings prim with no products writes.
   std::string scene_path;
-  // The frame, or none for the default time; it fills the frame number in
-  // the products' file names.
-  std::optional<double> frame;
+  // The frame's time code, or none for the default time; it fills the frame
+  // number in the products' file names.
+  std::optional<double> time_code;
 };
 
 // Builds the change set of what changed in the synced prims since the

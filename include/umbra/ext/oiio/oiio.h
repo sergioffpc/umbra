@@ -104,8 +104,9 @@ struct ExrImage {
   float pixel_aspect_ratio = 1.0F;
   // What wrote it: its software attribute.
   std::string_view software;
-  // Its frame attribute, none at the default time.
-  std::optional<double> frame;
+  // Its USD time code, written as its frame attribute; none at the default
+  // time.
+  std::optional<double> time_code;
   // Its framesPerSecond attribute, OpenEXR's standard rate of a sequence of
   // frames, in frames per second; none to write none.
   std::optional<ExrRational> frames_per_second;
@@ -146,8 +147,8 @@ struct ExrHeader {
   // order of their first channel, sorted by name as OpenEXR keeps them; a
   // channel without a dot is in the layer "".
   std::vector<std::string> layers;
-  // Its frame attribute, if it has one.
-  std::optional<double> frame;
+  // Its USD time code, read from its frame attribute, if it has one.
+  std::optional<double> time_code;
   // Its framesPerSecond attribute, if it has one.
   std::optional<ExrRational> frames_per_second;
 };

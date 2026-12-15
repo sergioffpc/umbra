@@ -105,9 +105,10 @@ struct FrameProduct {
 // commit and its products through ProductEvents.
 class FrameInProgress final : public ProductEvents {
  public:
-  // Frame `time`, none for the default time, of `owner`, starting now.
+  // The frame at `time_code`, none for the default time, of `owner`, starting
+  // now.
   FrameInProgress(FramesInProgress& owner UMBRA_LIFETIMEBOUND,
-                  std::optional<double> time);
+                  std::optional<double> time_code);
   FrameInProgress(const FrameInProgress&) = delete;
   FrameInProgress& operator=(const FrameInProgress&) = delete;
   FrameInProgress(FrameInProgress&&) = delete;
@@ -265,15 +266,15 @@ class FramesInProgress {
   FramesInProgress& operator=(FramesInProgress&&) = delete;
   ~FramesInProgress();
 
-  // Begins frame `time`, none for the default time, before its sync: first
-  // waits until every device has committed the frame begun last, if any, or
-  // never will, and frees the host copies its change set views, if they
+  // Begins the frame at `time_code`, none for the default time, before its
+  // sync: first waits until every device has committed the frame begun last, if
+  // any, or never will, and frees the host copies its change set views, if they
   // are not yet, so that the sync may rewrite them. Fails with kInternal
   // while kFramesInProgress frames are in progress: the next frame waits
   // until the oldest has ended (End), and while the frame begun last is
   // held from the devices.
   [[nodiscard]] std::expected<FrameInProgress*, core::Error> Begin(
-      std::optional<double> time) UMBRA_EXCLUDES(mutex_);
+      std::optional<double> time_code) UMBRA_EXCLUDES(mutex_);
 
   // The frame begun last; null when no frame is in progress.
   [[nodiscard]] FrameInProgress* UMBRA_NULLABLE Newest() UMBRA_EXCLUDES(mutex_);

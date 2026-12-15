@@ -139,8 +139,9 @@ std::vector<ext::oiio::ExrAttribute> AttributesOf(
     const RunTexts& run UMBRA_LIFETIMEBOUND) {
   const render::CheckpointProduct& product = *part.product;
   std::vector<ext::oiio::ExrAttribute> attributes;
-  if (part.frame->frame.has_value()) {
-    attributes.push_back({.name = "umbra:frame", .value = *part.frame->frame});
+  if (part.frame->time_code.has_value()) {
+    attributes.push_back(
+        {.name = "umbra:frame", .value = *part.frame->time_code});
   }
   attributes.push_back({.name = "umbra:product", .value = IntOf(part.index)});
   if (!product.file.empty()) {

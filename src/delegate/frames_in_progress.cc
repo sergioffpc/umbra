@@ -211,9 +211,9 @@ render::CommitStatistics CommitTally::Read() {
 }
 
 FrameInProgress::FrameInProgress(FramesInProgress& owner,
-                                 std::optional<double> time)
+                                 std::optional<double> time_code)
     : owner_(&owner) {
-  statistics_.frame = time;
+  statistics_.time_code = time_code;
 }
 
 // FreeHostCopies calls the function only when it is not empty, so it never
@@ -366,7 +366,7 @@ bool FramesInProgress::IsRetired(const device::Device& device) const {
 FramesInProgress::~FramesInProgress() = default;
 
 std::expected<FrameInProgress*, core::Error> FramesInProgress::Begin(
-    std::optional<double> time) {
+    std::optional<double> time_code) {
   // The frame before's change set views the host copies the sync rewrites.
   if (FrameInProgress* const UMBRA_NULLABLE newest = Newest();
       newest != nullptr) {
@@ -386,7 +386,7 @@ std::expected<FrameInProgress*, core::Error> FramesInProgress::Begin(
                     frames_.size())));
   }
   Entry& begun = frames_.emplace_back();
-  begun.frame = std::make_unique<FrameInProgress>(*this, time);
+  begun.frame = std::make_unique<FrameInProgress>(*this, time_code);
   return begun.frame.get();
 }
 

@@ -123,7 +123,7 @@ render::CheckpointFrame AFrame() {
     std::ranges::fill(var.means, 0.0F);
   }
   return {
-      .frame = 1001.0,
+      .time_code = 1001.0,
       .products = {beauty, depth, waiting},
       .files = files,
   };
@@ -132,7 +132,7 @@ render::CheckpointFrame AFrame() {
 // Expects `read` to be `written`, product by product and var by var.
 void ExpectSameFrame(const render::CheckpointFrame& read,
                      const render::CheckpointFrame& written) {
-  EXPECT_EQ(read.frame, written.frame);
+  EXPECT_EQ(read.time_code, written.time_code);
   ASSERT_EQ(read.files.size(), written.files.size());
   for (std::size_t index = 0; index < read.files.size(); ++index) {
     EXPECT_EQ(read.files.at(index).path, written.files.at(index).path);
@@ -196,7 +196,7 @@ TEST(CheckpointFileTest, ReadsBackTheDefaultTime) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
   render::CheckpointFrame frame = AFrame();
-  frame.frame = std::nullopt;
+  frame.time_code = std::nullopt;
 
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
   const auto stored = ReadCheckpoint(path);
@@ -223,7 +223,7 @@ TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
 TEST(CheckpointFileTest, RefusesAFrameWithNoVar) {
   const ScratchDirectory scratch;
   const render::CheckpointFrame frame{
-      .frame = 1.0, .products = {}, .files = {}};
+      .time_code = 1.0, .products = {}, .files = {}};
 
   const auto written = WriteCheckpoint((scratch.path() / "checkpoint").string(),
                                        RunIdentity(), frame);
@@ -315,10 +315,11 @@ TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
       .format = ext::oiio::ChannelFormat::kFloat,
       .pixels = pixels,
   }}};
-  // The attributes of a part of frame `frame`, with the run's identity.
-  const auto attributes_of = [](double frame) {
+  // The attributes of a part of the frame at `time_code`, with the run's
+  // identity.
+  const auto attributes_of = [](double time_code) {
     return std::vector<ext::oiio::ExrAttribute>{
-        {.name = "umbra:frame", .value = frame},
+        {.name = "umbra:frame", .value = time_code},
         {.name = "umbra:product", .value = 0},
         {.name = "umbra:var", .value = "depth"},
         {.name = "umbra:resolution", .value = "1 1"},

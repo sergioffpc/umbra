@@ -512,7 +512,7 @@ TEST_F(CoordinatorTest, OneRenderNodeRendersTheImagesOfALocalRender) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {std::nullopt},
+                                      .time_codes = {std::nullopt},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended = {},
@@ -555,7 +555,7 @@ TEST_F(CoordinatorTest, FoldsEveryPassOfEveryProductFrameOnce) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {std::nullopt, 1.0},
+                                      .time_codes = {std::nullopt, 1.0},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended = {},
@@ -597,7 +597,7 @@ TEST_F(CoordinatorTest, ARenderNodePreparesNoProductFile) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {std::nullopt},
+                                      .time_codes = {std::nullopt},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended = {},
@@ -663,7 +663,7 @@ TEST_F(CoordinatorTest, RendersEachOfSeveralFramesAsALocalRenderDoes) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {1.0, 2.0, 3.0},
+                                      .time_codes = {1.0, 2.0, 3.0},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended = {},
@@ -702,7 +702,7 @@ TEST_F(CoordinatorTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {1.0, 2.0},
+                                      .time_codes = {1.0, 2.0},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended =
@@ -817,7 +817,7 @@ TEST_F(CoordinatorTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {1.0, 2.0, 3.0},
+                                      .time_codes = {1.0, 2.0, 3.0},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended = {},
@@ -876,7 +876,7 @@ TEST_F(CoordinatorTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {1.0, 2.0, 3.0},
+                                      .time_codes = {1.0, 2.0, 3.0},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended = {},
@@ -912,7 +912,7 @@ TEST_F(CoordinatorTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {std::nullopt},
+                                      .time_codes = {std::nullopt},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended = {},
@@ -950,7 +950,7 @@ TEST_F(CoordinatorTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {1.0, 2.0},
+                                      .time_codes = {1.0, 2.0},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended = {},
@@ -1073,7 +1073,7 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
                              .scene = (*local)->scene().string(),
                              .settings = {},
                              .directory = out.string(),
-                             .frames = {std::nullopt},
+                             .time_codes = {std::nullopt},
                              .display = nullptr,
                              .writing = {},
                              .frame_ended = {},
@@ -1188,7 +1188,7 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
                              .scene = (*local)->scene().string(),
                              .settings = {},
                              .directory = out.string(),
-                             .frames = {1.0, 2.0},
+                             .time_codes = {1.0, 2.0},
                              .display = nullptr,
                              .writing = hold,
                              .frame_ended = {},
@@ -1290,7 +1290,7 @@ TEST_F(CoordinatorTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {1.0, 2.0},
+                                      .time_codes = {1.0, 2.0},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended = {},
@@ -1399,7 +1399,7 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
                        .scene = (*local)->scene().string(),
                        .settings = {},
                        .directory = out.string(),
-                       .frames = {1.0, 2.0},
+                       .time_codes = {1.0, 2.0},
                        .display = nullptr,
                        .writing = {},
                        .frame_ended = {},
@@ -1415,7 +1415,7 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
     ASSERT_EQ(figures->products.size(), 2U);
     const auto stored = resume::ReadCheckpoint((out / "checkpoint").string());
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
-    EXPECT_EQ(stored->frame.frame, 2.0);
+    EXPECT_EQ(stored->frame.time_code, 2.0);
     std::uint64_t held = 0;
     for (const render::CheckpointProduct& product : stored->frame.products) {
       held += product.ranges.passes();
@@ -1451,7 +1451,7 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
                      .scene = (*local)->scene().string(),
                      .settings = {},
                      .directory = out.string(),
-                     .frames = {1.0, 2.0},
+                     .time_codes = {1.0, 2.0},
                      .display = nullptr,
                      .writing = {},
                      .frame_ended = {},
@@ -1508,7 +1508,7 @@ TEST_F(CoordinatorTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
                        .scene = (*local)->scene().string(),
                        .settings = {},
                        .directory = out.string(),
-                       .frames = {1.0, 2.0, 3.0},
+                       .time_codes = {1.0, 2.0, 3.0},
                        .display = nullptr,
                        .writing =
                            [&blocked](std::uint32_t frame) {
@@ -1538,7 +1538,7 @@ TEST_F(CoordinatorTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
 
     const auto stored = resume::ReadCheckpoint((out / "checkpoint").string());
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
-    EXPECT_EQ(stored->frame.frame, 1.0);
+    EXPECT_EQ(stored->frame.time_code, 1.0);
     ASSERT_EQ(stored->frame.products.size(), 2U);
     EXPECT_EQ(stored->frame.products.front().ranges.passes(), 0U);
     EXPECT_EQ(stored->frame.products.back().ranges.passes(), 3U);
@@ -1555,7 +1555,7 @@ TEST_F(CoordinatorTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
                      .scene = (*local)->scene().string(),
                      .settings = {},
                      .directory = out.string(),
-                     .frames = {1.0, 2.0, 3.0},
+                     .time_codes = {1.0, 2.0, 3.0},
                      .display = nullptr,
                      .writing = {},
                      .frame_ended = {},
@@ -1589,7 +1589,7 @@ TEST_F(CoordinatorTest, FailsWithoutAClusterOnceTheRenderNodeAwaitedIsGone) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {std::nullopt},
+                                      .time_codes = {std::nullopt},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended = {},
@@ -1659,7 +1659,7 @@ def Sphere "ball"
           .scene = scene.string(),
           .settings = {},
           .directory = directory.string(),
-          .frames = {std::nullopt},
+          .time_codes = {std::nullopt},
           .display = nullptr,
           .writing = {},
           .frame_ended = {},
@@ -1705,7 +1705,7 @@ TEST_F(CoordinatorTest, AJoiningRenderNodeHoldsARunWhoseAwaitedIsGone) {
                              .scene = (*local)->scene().string(),
                              .settings = {},
                              .directory = out.string(),
-                             .frames = {std::nullopt},
+                             .time_codes = {std::nullopt},
                              .display = nullptr,
                              .writing = {},
                              .frame_ended = {},
@@ -1801,7 +1801,7 @@ TEST_F(CoordinatorTest, ARenderNodeWhoseDeviceFailsLeavesAndTheRenderGoesOn) {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
                                       .directory = out.string(),
-                                      .frames = {std::nullopt},
+                                      .time_codes = {std::nullopt},
                                       .display = nullptr,
                                       .writing = {},
                                       .frame_ended = {},
@@ -1846,7 +1846,7 @@ class CoordinatorThread {
                                     .scene = scene,
                                     .settings = {},
                                     .directory = directory,
-                                    .frames = {std::nullopt},
+                                    .time_codes = {std::nullopt},
                                     .display = nullptr,
                                     .writing = {},
                                     .frame_ended = {},
@@ -2041,7 +2041,7 @@ TEST_F(CoordinatorTest, ARenderNodeOutlastsALastWriteLongerThanTheSilence) {
                              .scene = (*local)->scene().string(),
                              .settings = {},
                              .directory = out.string(),
-                             .frames = {std::nullopt},
+                             .time_codes = {std::nullopt},
                              .display = nullptr,
                              .writing = hold,
                              .frame_ended = {},

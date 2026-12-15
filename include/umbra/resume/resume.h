@@ -68,14 +68,15 @@ struct StoredCheckpoint {
 
 // The time code of the frame at an index among the frames a run renders,
 // below their count; none for the default time.
-using FrameAt = std::function<std::optional<double>(std::uint64_t)>;
+using TimeCodeAt = std::function<std::optional<double>(std::uint64_t)>;
 
-// The index, among the `count` frames a run renders, which `frame_at`
-// gives, of the frame in progress of `stored`: where the resumed run
-// starts. Fails with kInvalidArgument when that frame is not among them.
+// The index, among the `count` frames a run renders, at the time codes
+// `time_code_at` gives, of the frame in progress of `stored`: where the
+// resumed run starts. Fails with kInvalidArgument when that frame is not
+// among them.
 [[nodiscard]] std::expected<std::uint64_t, core::Error> FirstFrameToRender(
     const StoredCheckpoint& stored, std::uint64_t count,
-    const FrameAt& frame_at);
+    const TimeCodeAt& time_code_at);
 
 }  // namespace umbra::resume
 

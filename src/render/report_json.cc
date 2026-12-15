@@ -99,16 +99,17 @@ Value BlockedOf(const core::IoFigures& figures) {
   return figures.blocked.has_value() ? SecondsOf(*figures.blocked) : Value();
 }
 
-Value TimeCodeOf(std::optional<double> frame) {
-  if (!frame.has_value()) {
+Value TimeCodeOf(std::optional<double> time_code) {
+  if (!time_code.has_value()) {
     return {};
   }
   // Beyond 2⁵³ a double holds only integers, and those convert exactly.
   constexpr double kLargestExact = 9007199254740992.0;
-  if (std::trunc(*frame) == *frame && std::abs(*frame) <= kLargestExact) {
-    return static_cast<std::int64_t>(*frame);
+  if (std::trunc(*time_code) == *time_code &&
+      std::abs(*time_code) <= kLargestExact) {
+    return static_cast<std::int64_t>(*time_code);
   }
-  return *frame;
+  return *time_code;
 }
 
 Value LoadOf(const LoadStatistics& load) {

@@ -42,7 +42,7 @@ namespace umbra::render {
 
 // A frame's time code: an integer when it is one (1001), else a number,
 // and null for the default time.
-[[nodiscard]] ext::json::Value TimeCodeOf(std::optional<double> frame);
+[[nodiscard]] ext::json::Value TimeCodeOf(std::optional<double> time_code);
 
 // The array of `value_of` of each of `items`, in their order.
 template <typename Item, typename ValueOf>

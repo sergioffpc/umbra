@@ -9,7 +9,7 @@
 //      frame and rate present, the same rate, display window and pixel
 //      aspect ratio, and an even width and height.
 //   2. Check that every file has the layer.
-//   3. Sort the files by frame; the spacing is the least gap between two
+//   3. Sort the files by time code; the spacing is the least gap between two
 //      frames. Every frame must lie a whole number of spacings after the
 //      first; the whole numbers no file has are the missing frames.
 //   4. The rate is framesPerSecond over the spacing, both exact fractions,
@@ -87,8 +87,8 @@ const ext::ffmpeg::MasteringDisplay kMasteringDisplay{
     .max_luminance = 1000.0,
 };
 
-// A frame as umbra names it: "12", or "12.5".
-std::string FrameText(double frame) { return std::format("{}", frame); }
+// The text of `time_code`, as umbra names the frame at it: "12", or "12.5".
+std::string FrameText(double time_code) { return std::format("{}", time_code); }
 
 // A fraction of two integers, not reduced.
 struct Fraction {
@@ -176,8 +176,8 @@ struct Frame {
   std::string file;
   // Its header.
   ExrHeader header;
-  // Its frame attribute.
-  double frame = 0.0;
+  // Its time code, from its frame attribute.
+  double time_code = 0.0;
   // Its framesPerSecond attribute.
   ExrRational rate;
 };
@@ -232,7 +232,7 @@ std::expected<void, Error> CheckEven(const Frame& frame) {
 // The frame of `file`, whose header is `header`. Fails when it has no frame
 // or no rate.
 std::expected<Frame, Error> FrameOf(const std::string& file, ExrHeader header) {
-  if (!header.frame.has_value()) {
+  if (!header.time_code.has_value()) {
     return std::unexpected(
         Refused(file, "has no frame attribute: it is no frame of a sequence"));
   }
@@ -243,12 +243,12 @@ std::expected<Frame, Error> FrameOf(const std::string& file, ExrHeader header) {
                 "stage's timeCodesPerSecond is a frame rate, since a version "
                 "that encodes movies"));
   }
-  const double frame = *header.frame;
+  const double time_code = *header.time_code;
   const ExrRational rate = *header.frames_per_second;
   return Frame{
       .file = file,
       .header = std::move(header),
-      .frame = frame,
+      .time_code = time_code,
       .rate = rate,
   };
 }
@@ -326,36 +326,36 @@ std::optional<Error> MissingFrames(std::span<const std::size_t> steps,
                   count == 1 ? "frame" : "frames", list));
 }
 
-// Checks that `frames`, sorted by frame, lie `spacing` apart from the first
+// Checks that `frames`, sorted by time code, lie `spacing` apart from the first
 // to the last, with none missing. Fails when a frame lies off that grid, or
 // listing the frames missing.
 std::expected<void, Error> CheckSpacing(std::span<const Frame> frames,
                                         double spacing) {
-  const double first = frames.front().frame;
+  const double first = frames.front().time_code;
   std::vector<std::size_t> steps_of_frames;
   steps_of_frames.reserve(frames.size());
   for (const Frame& frame : frames) {
-    const double steps = (frame.frame - first) / spacing;
+    const double steps = (frame.time_code - first) / spacing;
     if (std::abs(steps - std::round(steps)) > kTolerance * (1.0 + steps)) {
       return std::unexpected(Refused(
           frame.file,
           std::format("holds frame {}, which is not a whole number of {} "
                       "time codes after the first, {}: the frames are not "
                       "evenly spaced",
-                      FrameText(frame.frame), FrameText(spacing),
+                      FrameText(frame.time_code), FrameText(spacing),
                       FrameText(first))));
     }
     steps_of_frames.push_back(static_cast<std::size_t>(std::llround(steps)));
   }
-  if (auto missing =
-          MissingFrames(steps_of_frames, first, frames.back().frame, spacing);
+  if (auto missing = MissingFrames(steps_of_frames, first,
+                                   frames.back().time_code, spacing);
       missing.has_value()) {
     return std::unexpected(*missing);
   }
   return {};
 }
 
-// The time codes between two frames of `frames`, sorted by frame: the least
+// The time codes between two frames of `frames`, sorted by time code: the least
 // gap between two of them, or 1 for a single frame. Fails when two files
 // hold the same frame.
 std::expected<double, Error> SpacingOf(std::span<const Frame> frames) {
@@ -366,11 +366,11 @@ std::expected<double, Error> SpacingOf(std::span<const Frame> frames) {
   for (std::size_t index = 1; index < frames.size(); ++index) {
     const Frame& before = frames.subspan(index - 1, 1).front();
     const Frame& frame = frames.subspan(index, 1).front();
-    const double gap = frame.frame - before.frame;
+    const double gap = frame.time_code - before.time_code;
     if (gap <= kTolerance) {
       return std::unexpected(Refused(
           frame.file, std::format("holds frame {}, as '{}' does",
-                                  FrameText(frame.frame), before.file)));
+                                  FrameText(frame.time_code), before.file)));
     }
     spacing = std::min(spacing, gap);
   }
@@ -577,7 +577,7 @@ std::expected<ext::ffmpeg::MovieWritten, Error> EncodePictures(
   return written;
 }
 
-// The sequence of `frames`, sorted by frame and checked, showing `layer`.
+// The sequence of `frames`, sorted by time code and checked, showing `layer`.
 std::expected<Sequence, Error> SequenceOf(std::vector<Frame> frames,
                                           std::string layer) {
   const auto spacing = SpacingOf(frames);
@@ -625,7 +625,7 @@ std::expected<Sequence, Error> ReadSequence(std::span<const std::string> files,
   if (auto checked = CheckLayer(*frames, layer); !checked.has_value()) {
     return std::unexpected(checked.error());
   }
-  std::ranges::sort(*frames, {}, &Frame::frame);
+  std::ranges::sort(*frames, {}, &Frame::time_code);
   return SequenceOf(std::move(*frames), std::string(layer));
 }
 

@@ -274,7 +274,7 @@ struct RunRequest {
   std::string directory;
   // The time code of each frame, in the order they render; none for the
   // default time. At least one.
-  std::vector<std::optional<double>> frames;
+  std::vector<std::optional<double>> time_codes;
   // What shows the products while they render, if anything: see Display
   // and progress above.
   render::Display* UMBRA_NULLABLE display = nullptr;

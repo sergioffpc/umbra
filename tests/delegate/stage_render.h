@@ -74,11 +74,11 @@ class StageRender {
   // commit. Fails as their initialization does.
   [[nodiscard]] static std::expected<void, core::Error> Initialize();
 
-  // Renders frame `frame`, or the default time for none, with no other
-  // frame in progress: Session::StartFrame, every pass of each product
+  // Renders the frame at `time_code`, or at the default time for none, with
+  // no other frame in progress: Session::StartFrame, every pass of each product
   // handed out, then Session::CommitFrame and Session::FinishFrame.
   [[nodiscard]] std::expected<void, core::Error> RenderFrame(
-      std::optional<double> frame = std::nullopt);
+      std::optional<double> time_code = std::nullopt);
 
   // The pixels of the var named `var` of product `product`, in the
   // product's order, as the frame rendered last left them: the means of

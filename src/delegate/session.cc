@@ -191,10 +191,10 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The time of `frame`: the default time for none.
-pxr::UsdTimeCode TimeOf(std::optional<double> frame) {
-  return frame.has_value() ? pxr::UsdTimeCode(*frame)
-                           : pxr::UsdTimeCode::Default();
+// `time_code` as OpenUSD takes it: the default time for none.
+pxr::UsdTimeCode TimeOf(std::optional<double> time_code) {
+  return time_code.has_value() ? pxr::UsdTimeCode(*time_code)
+                               : pxr::UsdTimeCode::Default();
 }
 
 // The name of `time` in the log and the phases: "frame 12", "frame 12.5"
@@ -338,7 +338,7 @@ std::expected<internal::Committed, Error> CommitPhase(
   // The phase ends, failed, before the error is reported.
   auto phase = std::make_unique<core::ProgressPhase>(
       std::format("Committing {}",
-                  FrameName(state.frames, TimeOf(state.inputs.frame))),
+                  FrameName(state.frames, TimeOf(state.inputs.time_code))),
       "devices", devices, core::ProgressRate::kHidden,
       state.in_progress.Unfinished() > 1 ? core::ProgressLine::kLater
                                          : core::ProgressLine::kWritten);
@@ -426,13 +426,13 @@ std::expected<std::string, Error> Execute(Session::State& state) {
   return *std::move(handed);
 }
 
-// Syncs the stage at `frame` through Hydra, in `phase`, builds the change
+// Syncs the stage at `time_code` through Hydra, in `phase`, builds the change
 // set of what changed, and hands it and the products to the devices.
 std::expected<std::string, Error> Sync(Session::State& state,
-                                       std::optional<double> frame,
+                                       std::optional<double> time_code,
                                        core::ProgressPhase& phase) {
-  const pxr::UsdTimeCode time = TimeOf(frame);
-  state.inputs.frame = frame;
+  const pxr::UsdTimeCode time = TimeOf(time_code);
+  state.inputs.time_code = time_code;
   if (state.index == nullptr) {
     if (auto built = BuildRenderIndex(state, time, phase); !built.has_value()) {
       return std::unexpected(built.error());
@@ -552,13 +552,13 @@ const RenderSettings& Session::synced() const {
 
 namespace {
 
-// Syncs the stage at `frame`, the frame `state` began last, as the
+// Syncs the stage at `time_code`, that of the frame `state` began last, as the
 // phase "Syncing scene" or "Syncing frame <frame>", builds its change set
 // and hands it and the products to the devices. Gives what the debug line
 // says was committed.
 std::expected<std::string, Error> SyncPhase(Session::State& state,
-                                            std::optional<double> frame) {
-  const pxr::UsdTimeCode time = TimeOf(frame);
+                                            std::optional<double> time_code) {
+  const pxr::UsdTimeCode time = TimeOf(time_code);
   std::expected<std::string, Error> committed;
   // The phase ends, failed, before the error is reported; it ends as the
   // commit starts.
@@ -577,23 +577,25 @@ std::expected<std::string, Error> SyncPhase(Session::State& state,
   // refers to this phase, is forgotten before the phase is destroyed,
   // whether the sync threw or not.
   committed =
-      internal::AtEdge("Hydra", [&] { return Sync(state, frame, phase); });
+      internal::AtEdge("Hydra", [&] { return Sync(state, time_code, phase); });
   state.end_sync = {};
   return committed;
 }
 
 // See Session::StartFrame.
 std::expected<void, Error> StartFrameOf(Session::State& state,
-                                        std::optional<double> frame) {
-  if (const auto begun = state.in_progress.Begin(frame); !begun.has_value()) {
+                                        std::optional<double> time_code) {
+  if (const auto begun = state.in_progress.Begin(time_code);
+      !begun.has_value()) {
     return std::unexpected(begun.error());
   }
-  const std::expected<std::string, Error> committed = SyncPhase(state, frame);
+  const std::expected<std::string, Error> committed =
+      SyncPhase(state, time_code);
   if (!committed.has_value()) {
     return std::unexpected(committed.error());
   }
   UMBRA_LOG_DEBUG(kUsd, "{} committed: {}",
-                  FrameName(state.frames, TimeOf(frame)), *committed);
+                  FrameName(state.frames, TimeOf(time_code)), *committed);
   ++state.frames;
   return {};
 }
@@ -661,7 +663,7 @@ std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
   state->inputs = {
       .settings = *settings,
       .scene_path = std::string(path),
-      .frame = std::nullopt,
+      .time_code = std::nullopt,
   };
   return std::make_unique<Session>(std::move(state));
 }
@@ -671,9 +673,10 @@ std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
 // Each public function below runs its body at the delegate's edge, which
 // turns an exception into an error (src/delegate/edge.h).
 
-std::expected<void, Error> Session::StartFrame(std::optional<double> frame) {
+std::expected<void, Error> Session::StartFrame(
+    std::optional<double> time_code) {
   return internal::AtEdge("Hydra",
-                          [&] { return StartFrameOf(*state_, frame); });
+                          [&] { return StartFrameOf(*state_, time_code); });
 }
 
 std::expected<void, Error> Session::FinishFrame() {

@@ -92,13 +92,13 @@ std::expected<std::string, Error> RunSettingsPath(const ext::usd::Scene& stage,
 std::expected<std::vector<render::RenderProduct>, Error> FrameProductsOf(
     const ext::usd::Scene& stage, const std::string& settings,
     const RunRequest& request, std::uint32_t frame) {
-  const std::optional<double> time_code = request.frames.at(frame);
+  const std::optional<double> time_code = request.time_codes.at(frame);
   return stage.ReadSettings(settings, time_code, render::kSamplesPerPixelName)
       .and_then([&](const ext::usd::SettingsPrim& read) {
         return ProductsOf(read, {
                                     .scene = request.scene,
                                     .directory = request.directory,
-                                    .frame = time_code,
+                                    .time_code = time_code,
                                 });
       });
 }
@@ -173,7 +173,7 @@ std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
     return std::unexpected(settings.error());
   }
   read.settings = *std::move(settings);
-  for (std::size_t frame = 0; frame < request.frames.size(); ++frame) {
+  for (std::size_t frame = 0; frame < request.time_codes.size(); ++frame) {
     auto products = FrameProductsOf(*stage, read.settings, request,
                                     static_cast<std::uint32_t>(frame));
     if (!products.has_value()) {
@@ -209,8 +209,8 @@ std::expected<RunStartAt, Error> StartOf(
     return std::unexpected(NotResumable(same.error().message()));
   }
   const auto first = resume::FirstFrameToRender(
-      *stored, request.frames.size(),
-      [&request](std::uint64_t index) { return request.frames.at(index); });
+      *stored, request.time_codes.size(),
+      [&request](std::uint64_t index) { return request.time_codes.at(index); });
   if (!first.has_value()) {
     return std::unexpected(NotResumable(first.error().message()));
   }
@@ -219,8 +219,8 @@ std::expected<RunStartAt, Error> StartOf(
                  "Resuming the run in '{}' from its checkpoint, at {}, which "
                  "holds {}",
                  request.directory,
-                 in_progress.frame.has_value()
-                     ? std::format("frame {}", *in_progress.frame)
+                 in_progress.time_code.has_value()
+                     ? std::format("frame {}", *in_progress.time_code)
                      : std::string("the default time"),
                  HeldPasses(in_progress));
   return RunStartAt{
@@ -284,7 +284,7 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
       {
           .scene = request.scene,
           .settings = read->settings,
-          .time_codes = request.frames,
+          .time_codes = request.time_codes,
           .current_frame = start.frame,
       },
       read->identity);

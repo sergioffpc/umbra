@@ -160,12 +160,12 @@ std::expected<render::DenoiseStatistics, Error> DenoiseFilm(
   };
 }
 
-// Writes `film`'s product, of frame `frame`, from `buffers`, whose stage
-// counts `time_codes_per_second`; gives the write's figures, its time and
+// Writes `film`'s product, of the frame at `time_code`, from `buffers`, whose
+// stage counts `time_codes_per_second`; gives the write's figures, its time and
 // IO measured over it.
 std::expected<render::WriteStatistics, Error> Write(
     const ProductFilm& film, const FrameBuffers& buffers,
-    std::optional<double> frame, double time_codes_per_second) {
+    std::optional<double> time_code, double time_codes_per_second) {
   const core::IoMeter meter;
   const auto start = std::chrono::steady_clock::now();
   render::RenderedProduct rendered{.product = &film.product, .vars = {}};
@@ -176,7 +176,7 @@ std::expected<render::WriteStatistics, Error> Write(
     });
   }
   const auto written =
-      render::WriteProduct(rendered, frame, time_codes_per_second);
+      render::WriteProduct(rendered, time_code, time_codes_per_second);
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }

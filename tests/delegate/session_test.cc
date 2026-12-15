@@ -878,10 +878,10 @@ TEST(SessionTest, FrameSyncedInOrderMatchesFrameJumpedTo) {
   auto in_order = StageRender::Open(kAnimatedStage);
   ASSERT_TRUE(in_order.has_value()) << in_order.error().message();
   std::vector<std::vector<float>> first;
-  for (const double frame : {1.0, 2.0, 3.0}) {
-    const auto rendered = (*in_order)->RenderFrame(frame);
+  for (const double time_code : {1.0, 2.0, 3.0}) {
+    const auto rendered = (*in_order)->RenderFrame(time_code);
     ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
-    if (frame == 1.0) {
+    if (time_code == 1.0) {
       first = ImageOf(**in_order);
     }
   }

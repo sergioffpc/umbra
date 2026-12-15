@@ -251,16 +251,20 @@ def tasks_of(
             " split into tasks: render it with umbra render",
         )
     tasks = []
-    for frames in frames_module.chunks([float(c) for c in time_codes], chunk):
-        name = frames_module.frames_name(frames[0], frames[-1], step)
+    for task_time_codes in frames_module.chunks(
+        [float(c) for c in time_codes], chunk
+    ):
+        name = frames_module.frames_name(
+            task_time_codes[0], task_time_codes[-1], step
+        )
         task = models.TaskSubmission(
             name=name,
-            first=frames[0],
-            last=frames[-1],
+            first=task_time_codes[0],
+            last=task_time_codes[-1],
             step=step,
             directory=str(pathlib.PurePosixPath(resolved["directory"]) / name),
         )
-        tasks.append((task, frames))
+        tasks.append((task, task_time_codes))
     return tasks
 
 
@@ -278,8 +282,10 @@ def classify(
             named.
     """
     queued, resumes, completed, refused = [], 0, 0, []
-    for task, frames in tasks:
-        start = run_directory.classify(pathlib.Path(task.directory), frames)
+    for task, task_time_codes in tasks:
+        start = run_directory.classify(
+            pathlib.Path(task.directory), task_time_codes
+        )
         if start == run_directory.TaskStart.REFUSED:
             refused.append(task.directory)
         elif start == run_directory.TaskStart.COMPLETED:

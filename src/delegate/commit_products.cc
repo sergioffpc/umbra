@@ -158,7 +158,7 @@ std::expected<std::vector<RenderProduct>, Error> ProductConverter::Products(
     const RenderSettingsPrim& settings, device::CameraId camera) {
   auto converted = render::ProductsOf(
       DescriptionOf(settings),
-      {.scene = inputs_->scene_path, .frame = inputs_->frame});
+      {.scene = inputs_->scene_path, .time_code = inputs_->time_code});
   if (!converted.has_value()) {
     return std::unexpected(converted.error());
   }
