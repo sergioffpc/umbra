@@ -111,8 +111,7 @@ TEST(HintsTest, AMemoryLimitReachedWithMajorFaultsFires) {
   // Half again above the limit, the larger of the two: 24 GiB.
   EXPECT_EQ(hints.at(0).remedy,
             "Raise the container's memory limit half again above the larger "
-            "of the two:\npodman run --memory=24g ...\ndocker run "
-            "--memory=24g ...");
+            "of the two:\npodman run --memory=24g ...");
 }
 
 // Reaching the limit without reading pages back from the disk held the
@@ -137,7 +136,7 @@ TEST(HintsTest, ACpuLimitThatThrottledTheFrameFires) {
             "the frame's 40.00 s (30%); its threads may run on 32 CPUs.");
   EXPECT_EQ(hints.at(0).remedy,
             "Give the container the CPUs umbra runs on:\npodman run "
-            "--cpus=32 ...\ndocker run --cpus=32 ...");
+            "--cpus=32 ...");
 }
 
 // A limit of every CPU umbra may run on throttles only work no CPU was
