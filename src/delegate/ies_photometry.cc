@@ -6,14 +6,18 @@
 // power are explained in src/delegate/ies_profile.h.
 //
 // How the photometry is parsed:
-//   1. Parse the text with pxrIES, refuse type A photometry, convert type B
+//   1. Read the counts the photometry starts with as pxrIES reads them, and
+//      refuse those the text has too few values for, and a photometric type
+//      LM-63 does not have. pxrIES refuses them too, but only after it has
+//      made room for as many values as the counts say, however many.
+//   2. Parse the text with pxrIES, refuse type A photometry, convert type B
 //      to type C and unfold the symmetries into the full 0 to 360°, angles in
 //      radians (PxrIESFile's process), then integrate its power
 //      (pxr_extra_process).
-//   2. Check the table: angles finite and ascending within their ranges,
+//   3. Check the table: angles finite and ascending within their ranges,
 //      one candela per pair of angles, each finite and not negative, and a
 //      power above 0.
-//   3. Flatten pxrIES's rows, one per horizontal angle, into one array.
+//   4. Flatten pxrIES's rows, one per horizontal angle, into one array.
 // Every exception pxrIES throws is caught and becomes the reason the profile
 // is not read.
 
@@ -25,18 +29,26 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <expected>
 #include <format>
+#include <iterator>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "host_copy.h"
 #include "umbra/core/quantity.h"
+#include "umbra/core/safety.h"
 
 namespace umbra::delegate::internal {
 
@@ -49,6 +61,125 @@ using Failure = std::unexpected<std::string>;
 
 // How far outside its range an angle may be: pxrIES's tolerance.
 constexpr core::Radians<float> kAngleTolerance(1e-4F);
+
+// Why a text that does not read as a profile at all is refused.
+constexpr std::string_view kNotAProfile = "it is not an IES (LM-63) profile";
+
+// Reads the numbers of a profile one after another, as pxrIES does: with
+// strtod and strtol, commas taken as spaces.
+class Numbers {
+ public:
+  // Reads from `offset` of `text`, at most its size.
+  Numbers(std::string_view text, std::size_t offset)
+      : text_(text), offset_(offset) {
+    std::ranges::replace(text_, ',', ' ');
+  }
+
+  // The next number, read as a Number, a double or an int64; 0 when there
+  // is none.
+  template <typename Number>
+  Number Next() {
+    // SAFETY: offset_ is at most the size of text_, which a NUL ends, and both
+    // functions stop at what is no part of a number, so at the NUL at the
+    // latest: `end` is within text_.
+    UMBRA_UNSAFE_BUFFER_BEGIN
+    const char* const from =
+        std::next(text_.c_str(), static_cast<std::ptrdiff_t>(offset_));
+    char* end = nullptr;
+    Number number{};
+    if constexpr (std::is_same_v<Number, double>) {
+      number = std::strtod(from, &end);
+    } else {
+      number = std::strtol(from, &end, 10);
+    }
+    if (end == from) {
+      state_ = State::kMissing;
+    }
+    offset_ += static_cast<std::size_t>(end - from);
+    UMBRA_UNSAFE_BUFFER_END
+    return number;
+  }
+  // Skips one character.
+  void SkipCharacter() { offset_ = std::min(offset_ + 1, text_.size()); }
+
+  // Whether every number so far was there.
+  [[nodiscard]] bool IsWhole() const { return state_ == State::kWhole; }
+  // The characters left, which hold at most as many numbers.
+  [[nodiscard]] std::int64_t left() const {
+    return static_cast<std::int64_t>(text_.size() - offset_);
+  }
+
+ private:
+  // Whether every number so far was there, or one was missing.
+  enum class State : std::uint8_t { kWhole, kMissing };
+
+  // The text, its commas replaced.
+  std::string text_;
+  // Where the next number is read from.
+  std::size_t offset_;
+  // See IsWhole().
+  State state_ = State::kWhole;
+};
+
+// Why a profile whose counts announce more values than it has is refused.
+constexpr std::string_view kTooFewValues = "it has fewer values than it counts";
+
+// The numbers of the profile `text` from its photometry on, past its TILT
+// line and the TILT data that line may include. Fails with why when it has no
+// TILT line, or too few values for its count of TILT angles.
+std::expected<Numbers, std::string> NumbersOfPhotometry(std::string_view text) {
+  constexpr std::string_view kTilt = "\nTILT=";
+  constexpr std::string_view kInclude = "INCLUDE";
+  const std::size_t line = text.find(kTilt);
+  if (line == std::string_view::npos) {
+    return Failure(kNotAProfile);
+  }
+  const std::size_t value = line + kTilt.size();
+  if (!text.substr(value).starts_with(kInclude)) {
+    Numbers numbers(text, std::min(text.find('\n', value), text.size()));
+    numbers.SkipCharacter();
+    return numbers;
+  }
+  Numbers numbers(text, value + kInclude.size());
+  numbers.Next<double>();  // The lamp-to-luminaire geometry.
+  // pxrIES doubles the count in an int, and takes a negative one as 0: the
+  // profile is read, and its TILT data refused by its own parser.
+  const auto angles = numbers.Next<std::int64_t>();
+  if (angles < std::numeric_limits<int>::min() / 2 ||
+      angles > numbers.left() / 2) {
+    return Failure(kTooFewValues);
+  }
+  for (std::int64_t index = 0; index < 2 * angles; ++index) {
+    numbers.Next<double>();
+  }
+  numbers.SkipCharacter();
+  return numbers;
+}
+
+// Checks that the profile `text` has a value for each that its counts of
+// TILT angles, and of vertical and horizontal angles, announce, and a
+// photometric type of LM-63's. Fails with why when it does not.
+std::expected<void, std::string> CheckCounts(std::string_view text) {
+  auto numbers = NumbersOfPhotometry(text);
+  if (!numbers.has_value()) {
+    return Failure(std::move(numbers.error()));
+  }
+  numbers->Next<std::int64_t>();  // The count of lamps.
+  numbers->Next<double>();        // The lumens per lamp.
+  numbers->Next<double>();        // The candela multiplier.
+  const auto vertical = numbers->Next<std::int64_t>();
+  const auto horizontal = numbers->Next<std::int64_t>();
+  const auto type = numbers->Next<std::int64_t>();
+  if (!numbers->IsWhole() || type < 1 || type > 3) {
+    return Failure(kNotAProfile);
+  }
+  // A candela for each pair of angles, and a character or more for each.
+  if (vertical < 0 || horizontal < 0 || vertical > numbers->left() ||
+      horizontal > numbers->left() / std::max<std::int64_t>(vertical, 1)) {
+    return Failure(kTooFewValues);
+  }
+  return {};
+}
 
 // The angles of `values`, in radians as pxrIES gives them.
 host::HostBuffer<core::Radians<float>> AnglesOfRadians(
@@ -94,8 +225,11 @@ class Profile final : public pxr::PxrIESFile {
   // process on a table without angles.
   std::expected<void, std::string> Load(const std::string& text) {
     clear();
+    if (auto counts = CheckCounts(text); !counts.has_value()) {
+      return counts;
+    }
     if (!parse(text)) {
-      return Failure("it is not an IES (LM-63) profile");
+      return Failure(kNotAProfile);
     }
     if (type == TYPE_A) {
       return Failure("its photometry is of type A, which umbra does not read");
