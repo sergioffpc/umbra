@@ -27,6 +27,8 @@
 //                                   "fit": "fits", "commit": {...},
 //                                   "passes": 512,
 //                                   "products": [{"passes": 512,
+//                                                 "batches": 705,
+//                                                 "batch_seconds": 0.102,
 //                                                 "seconds": 72.0,
 //                                                 "waiting_seconds": 0.2}],
 //                                   "waiting_seconds": 0.2}],

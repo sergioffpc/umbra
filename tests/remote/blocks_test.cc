@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -23,6 +24,7 @@
 #include <vector>
 
 #include "umbra/core/error.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
 
@@ -75,7 +77,7 @@ class RenderNode {
       devices.emplace_back([this, &taken] {
         device::BatchLog log;
         const auto rendered = passes_.ForEachBatch(
-            kBatchSize, log,
+            device::BatchSize::Fixed(kBatchSize), log,
             [&taken](PassBatch batch) -> std::expected<void, core::Error> {
               taken.push_back(batch);
               return {};
@@ -144,6 +146,25 @@ TEST(BlockFeedTest, HandsOutEveryPassOnceAcrossLocalDevicesAndRenderNodes) {
 // A batch's first pass and end, as a test compares them.
 using Range = std::pair<std::uint32_t, std::uint32_t>;
 Range RangeOf(PassBatch batch) { return {batch.first, batch.end}; }
+
+// A device sizes its batches by the time it measures, here 10 ms a pass, so
+// 10 passes in the target's 100 ms: the first is one pass, the end of a
+// block cuts one short, never joining it to the next block, and the next
+// is whole again, for the cut one measured the same time per pass.
+TEST(BlockFeedTest, TheEndOfABlockCutsABatchSizedByItsTime) {
+  BlockFeed feed;
+  feed.Give({.first = 0, .end = 14});
+  feed.Give({.first = 20, .end = 32});
+  device::BatchSize size;
+  std::vector<Range> batches;
+  for (int taken = 0; taken < 5; ++taken) {
+    const PassBatch batch = feed.Take(size.Next());
+    size.Rendered(batch.size(), std::chrono::milliseconds(10) * batch.size());
+    batches.push_back(RangeOf(batch));
+  }
+  EXPECT_EQ(batches, (std::vector<Range>{
+                         {0, 1}, {1, 11}, {11, 14}, {20, 30}, {30, 32}}));
+}
 
 // The feeds of one frame's products share a board of the passes each holds:
 // a device whose feed holds nothing leaves it, without waiting, while

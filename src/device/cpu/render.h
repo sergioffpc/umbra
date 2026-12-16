@@ -13,7 +13,7 @@
 // include/umbra/device/pass_counter.h for sample passes and the counter devices
 // share, include/umbra/camera/camera_rays.h for the camera rays,
 // include/umbra/sampling/sampler.h for the sampler and src/device/cpu/trace.h
-// for how a ray is traced. A batch is a few passes over every pixel, cut
+// for how a ray is traced. A batch is one pass or more over every pixel, cut
 // into square tiles of the data window, each rendered by one of the arena's
 // threads through every pass of the batch before it takes another: its rays
 // start side by side, so they meet the same nodes of the BVHs, and the
@@ -49,12 +49,6 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
-
-// The passes a CPU device takes in each batch: a few, so that a batch, its
-// tiles spread over every thread of the arena, keeps the node busy for a
-// while yet leaves the other devices the rest of the passes. Tuned by
-// measuring.
-inline constexpr std::uint32_t kPassesPerBatch = 4;
 
 // What a CPU device renders with, besides its BVHs: the sampler's cache,
 // empty until the first render, and the film, the planes of the render

@@ -8,13 +8,13 @@
 // The test refines one cage on one thread and on several, and requires
 // every array of the refinement to be equal bit for bit.
 //
-// Equality, not closeness, is the property: ADR 0021 promises that one
-// device renders the same image bit for bit, run to run, and a refinement
+// Equality, not closeness, is the property: an image is the same from run
+// to run but for the rounding of its means (ADR 0071), and a refinement
 // that differs by one ulp in one point, or that numbers its points in
-// another order, moves the hits of the rays that graze it, and with them
-// the image. Nor is closeness meaningful for the indices: a triangle that
-// indexes another point is a different triangle. Only identical arrays
-// show that which face owns a shared point, which face's surface it is
+// another order, moves the hits of the rays that graze it, which no
+// rounding of a mean accounts for. Nor is closeness meaningful for the indices:
+// a triangle that indexes another point is a different triangle. Only identical
+// arrays show that which face owns a shared point, which face's surface it is
 // evaluated on, and where every value is written depend on the faces'
 // order alone, never on the threads.
 

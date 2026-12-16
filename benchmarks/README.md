@@ -51,8 +51,8 @@ They are informative only, with no threshold and no gate: that policy is in
   with nothing else running.
 - `BM_PassTail` (`benchmarks/device/device_benchmark.cc`) has 2 to 64
   simulated devices of different speeds, threads that sleep for each
-  batch, take a product's passes from one `PassCounter`, and reports their
-  occupancy: the share of the product's wall time the devices spent on
+  batch, take a product's passes from one `PassCounter`, in batches of a fixed
+  size and in batches sized as a render's, and reports their occupancy: the share of the product's wall time the devices spent on
   batches, which the tail, the devices waiting for the last batches, lowers.
   A ratio of times, it stays stable on a shared CI runner.
 

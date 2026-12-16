@@ -14,7 +14,7 @@
 //    each first touched, so placed, on the node, logs where it lies, and
 //    copies the product's camera model, film layout, data window and
 //    frame number into the batch's inputs.
-// 3. RenderBatches takes batches of kPassesPerBatch passes from the
+// 3. RenderBatches takes batches of about device::kBatchTarget from the
 //    counter and writes each batch's passes and counts into the inputs;
 //    within a batch, oneTBB hands the data window's tiles out to the
 //    arena's threads, each reading only the device's state. It splits the
@@ -53,6 +53,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/memory_policy.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/host_film.h"
@@ -231,7 +232,7 @@ std::expected<void, core::Error> RenderBatches(
       0, TilesAcross(state.inputs.window.height(), state.tile_size), 0,
       TilesAcross(state.inputs.window.width(), state.tile_size));
   auto result = passes.counter->ForEachBatch(
-      kPassesPerBatch, *passes.log,
+      device::BatchSize(), *passes.log,
       [&](const device::PassBatch& batch) -> std::expected<void, core::Error> {
         // Between two batches: the tiles read the batch's passes and counts
         // from the device's render state, not from this thread's stack.

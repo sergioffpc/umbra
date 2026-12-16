@@ -156,15 +156,6 @@ inline std::span<const GpuDescription> DescribedGpus(
                       kMaxGpus));
 }
 
-// The passes a GPU renders in one launch, which it takes from the
-// product's counter as one batch: enough for a launch over every pixel of
-// the data window to run for a few tens of milliseconds, so that the
-// launch's own cost is small beside it, yet the batch leaves the other
-// devices the rest of the passes
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
-// Tuned by measuring.
-inline constexpr std::uint32_t kPassesPerLaunch = 16;
-
 // A device the module created on a GPU, which only the module reads.
 class ModuleDevice;
 

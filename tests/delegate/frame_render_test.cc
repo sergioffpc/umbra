@@ -48,6 +48,7 @@
 #include "diagnostics_capture.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
@@ -142,7 +143,7 @@ class PassDevice final : public device::Device {
     device::PassRanges held;
     double sum = 0.0;
     auto rendered = passes.ForEachBatch(
-        batch_, batches,
+        device::BatchSize::Fixed(batch_), batches,
         [&](device::PassBatch batch) -> std::expected<void, Error> {
           held.Add(batch);
           for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {

@@ -47,6 +47,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
@@ -264,7 +265,7 @@ class FakeStage final : public NodeStage {
     };
     device::BatchLog unrecorded;
     auto rendered = counter.ForEachBatch(
-        rendering_.batch, unrecorded,
+        device::BatchSize::Fixed(rendering_.batch), unrecorded,
         [&](device::PassBatch batch) -> std::expected<void, core::Error> {
           for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
             const device::PassCounts counts{

@@ -51,6 +51,9 @@ namespace umbra::remote {
 struct DeviceProductFigures {
   // The passes it rendered of it.
   std::uint32_t passes = 0;
+  // The batches it took them in, and the time of one, the mean over them.
+  std::uint32_t batches = 0;
+  render::PhaseTime batch_time{};
   // Its time rendering it, from its first batch taken to its film handed
   // over, its waits for passes included.
   render::PhaseTime time{};

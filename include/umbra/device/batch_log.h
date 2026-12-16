@@ -6,9 +6,10 @@
 // while it renders, and read by the host once the device has returned, for the
 // trace the render pass writes and the time of the render
 // (docs/adr/0023-phases-are-timed-and-reported.md). Traced or not, it also
-// counts the passes the device rendered and the time it waited for passes its
-// feed did not have yet, which a render node reports to its coordinator for
-// each device (include/umbra/remote/render_node_figures.h). See
+// counts the batches, their passes and their time, and the time the device
+// waited for passes its feed did not have yet, which a render node reports to
+// its coordinator for each device
+// (include/umbra/remote/render_node_figures.h). See
 // include/umbra/device/pass_counter.h for sample passes and the batches devices
 // take them in.
 
@@ -47,57 +48,58 @@ struct BatchRecord {
 // thread that drives it, which on a CPU device runs in its arena, so the
 // records lie on its NUMA node
 // (docs/adr/0013-devices-render-from-their-own-memory.md). Recording a batch is
-// two reads of the clock and a store into those records, which the host reads
-// once the device has returned
-// (docs/adr/0023-phases-are-timed-and-reported.md); a log of no capacity
-// records nothing and reads no clock, for a render nobody traces. A log smaller
-// than that keeps the first batches, and still sums the time of every batch:
-// what a host that needs only the render's time sizes, when the samples per
-// pixel are not its own to trust.
+// a few adds and a store into those records, which the host reads once the
+// device has returned (docs/adr/0023-phases-are-timed-and-reported.md); the
+// loop reads the clock for each batch whether it is recorded or not, to size
+// the next one (include/umbra/device/batch_size.h). A log of no capacity keeps
+// no record, for a render nobody traces, and one smaller than the batches
+// keeps the first ones; both still count every batch, its passes and its time.
 class BatchLog {
  public:
-  // A log that records nothing.
+  // A log that keeps no record, only its counts.
   BatchLog() = default;
   // A log of room for `capacity` batches, which Allocate allocates.
   explicit BatchLog(std::size_t capacity) : capacity_(capacity) {}
 
-  // Whether it records the batches: whether it has room for any.
-  [[nodiscard]] bool IsRecording() const [[clang::nonblocking]] {
-    return capacity_ > 0;
-  }
-
   // Allocates and first touches its records on the calling thread, once,
   // before the device's first batch: what the thread first touches lies in
   // the memory the thread is bound to. Does nothing once they are
-  // allocated, or for a log that records nothing.
+  // allocated, or for a log of no capacity.
   void Allocate() {
     if (records_.size() < capacity_) {
       records_.resize(capacity_);
     }
   }
 
-  // Keeps `record` after those already kept; drops it once full, or before
-  // Allocate.
+  // Counts `record`, and keeps it after those already kept, unless it is
+  // full, or not allocated yet.
   void Record(const BatchRecord& record) [[clang::nonblocking]] {
+    ++batches_;
+    passes_ += record.passes;
+    time_ += record.time;
     if (count_ < records_.size()) {
       std::span(records_).subspan(count_, 1).front() = record;
       ++count_;
     }
   }
 
-  // The batches recorded, in the order the device rendered them.
+  // The batches it kept, in the order the device rendered them.
   [[nodiscard]] std::span<const BatchRecord> records() const
       UMBRA_LIFETIMEBOUND {
     return std::span(records_).first(count_);
   }
 
-  // Counts `passes` more rendered, whether it records or not: an add, no
-  // clock.
-  void Count(std::uint32_t passes) [[clang::nonblocking]] { passes_ += passes; }
-
   // Adds `wait` to the time the device waited for passes, its feed empty
-  // (PassFeed::TakeOrIdle), whether it records or not.
+  // (PassFeed::TakeOrIdle).
   void Waited(std::chrono::steady_clock::duration wait) { waited_ += wait; }
+
+  // The batches the device rendered of the product, kept or not.
+  [[nodiscard]] std::uint32_t batches() const { return batches_; }
+
+  // The time of those batches, summed: each one's as BatchRecord::time says.
+  [[nodiscard]] std::chrono::steady_clock::duration time() const {
+    return time_;
+  }
 
   // The passes the device rendered of the product, every batch counted.
   [[nodiscard]] std::uint32_t passes() const { return passes_; }
@@ -116,6 +118,10 @@ class BatchLog {
   std::vector<BatchRecord> records_;
   // How many of `records_` are kept.
   std::size_t count_ = 0;
+  // See batches().
+  std::uint32_t batches_ = 0;
+  // See time().
+  std::chrono::steady_clock::duration time_{};
   // See passes().
   std::uint32_t passes_ = 0;
   // See waited().

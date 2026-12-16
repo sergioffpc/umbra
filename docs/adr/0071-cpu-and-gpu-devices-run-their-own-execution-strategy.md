@@ -15,8 +15,8 @@ docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md,
 under which all of a path but the trace of its rays is the same code on
 both kinds of device, and the path queues belong to the rendering modules.
 
-Of it, a CPU device renders its batches in tiles, with the placeholder
-integrator. The rest is decided and not built: the path tracer (#102, #103),
+Of it, a batch lasts about 100 ms on every device, and a CPU device renders
+its batches in tiles, with the placeholder integrator. The rest is decided and not built: the path tracer (#102, #103),
 and what the other issues of map #873 build.
 
 ## Why

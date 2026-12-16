@@ -34,8 +34,8 @@ namespace {
 // numbers, its products' count and its waiting, at least.
 constexpr std::uint64_t kDeviceFiguresBytes =
     std::uint64_t{8} + 1 + (std::uint64_t{9} * 8) + 8 + 8;
-// Of a device's render of a product: its passes and two times.
-constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{3} * 8;
+// Of a device's render of a product: its passes, its batches and three times.
+constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{5} * 8;
 
 // A time of the figures: its seconds.
 void PutTime(WireWriter& out, std::chrono::duration<double> time) {
@@ -236,6 +236,8 @@ DeviceFigures GetDevice(WireReader& wire) {
        ++product) {
     DeviceProductFigures& rendered = device.products.emplace_back();
     rendered.passes = wire.GetPasses();
+    rendered.batches = wire.GetPasses();
+    rendered.batch_time = GetTime(wire);
     rendered.time = GetTime(wire);
     rendered.waiting = GetTime(wire);
   }
@@ -261,6 +263,8 @@ void PutFigures(WireWriter& out, const RenderNodeFigures& figures) {
     out.Put<std::uint64_t>(device.products.size());
     for (const DeviceProductFigures& product : device.products) {
       out.PutPasses(product.passes);
+      out.PutPasses(product.batches);
+      PutTime(out, product.batch_time);
       PutTime(out, product.time);
       PutTime(out, product.waiting);
     }

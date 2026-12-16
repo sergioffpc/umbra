@@ -208,9 +208,13 @@ RenderNodeFigures SomeFigures() {
       .fit = render::CommitFit::kFits,
       .commit = {},
       .products = {{.passes = 12,
+                    .batches = 5,
+                    .batch_time = std::chrono::duration<double>(0.5),
                     .time = std::chrono::duration<double>(3.0),
                     .waiting = std::chrono::duration<double>(0.125)},
                    {.passes = 4,
+                    .batches = 1,
+                    .batch_time = std::chrono::duration<double>(1.0),
                     .time = std::chrono::duration<double>(1.0),
                     .waiting = {}}},
       .waiting = std::chrono::duration<double>(0.375)};
@@ -256,6 +260,9 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(cpu.commit.tlas_time, sent.devices.at(0).commit.tlas_time);
   ASSERT_EQ(cpu.products.size(), 2U);
   EXPECT_EQ(cpu.products.at(0).passes, 12U);
+  EXPECT_EQ(cpu.products.at(0).batches, 5U);
+  EXPECT_EQ(cpu.products.at(0).batch_time,
+            sent.devices.at(0).products.at(0).batch_time);
   EXPECT_EQ(cpu.products.at(0).waiting,
             sent.devices.at(0).products.at(0).waiting);
   EXPECT_EQ(cpu.products.at(1).time, sent.devices.at(0).products.at(1).time);
