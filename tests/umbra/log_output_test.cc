@@ -2,12 +2,14 @@
 // Copyright The Umbra Authors
 //
 // Checks the log as a user sees it on stderr (apps/umbra/log_output.h,
-// docs/adr/0002-cli-diagnostics-on-stderr.md): each line of a message
-// carries its level's prefix, none for info, and a trace line its time and
-// origin up to column 40; UMBRA_LOG enables debug and trace per component
-// and sends them to a file; and a bad UMBRA_LOG or a file that cannot be
-// opened is refused, saying why. Each test reads stderr back from a file in
-// memory (stderr_capture.h).
+// docs/adr/0002-cli-diagnostics-on-stderr.md). The tests check that:
+// - each line of a message carries its level's prefix, and info has none;
+// - a trace line carries its time and origin, up to column 40;
+// - UMBRA_LOG enables debug and trace per component, and sends them to a
+//   file;
+// - a bad UMBRA_LOG, or a file that cannot be opened, is refused with the
+//   reason.
+// Each test reads stderr back from a file in memory (stderr_capture.h).
 
 #include "log_output.h"
 
@@ -35,8 +37,8 @@ using ::umbra::diagnostics::ConfigureLogging;
 using ::umbra::diagnostics::LogSettings;
 using ::umbra::diagnostics::ParseLogSettings;
 
-// Puts the log's default settings back after each test, which sets its
-// own, so that the tests do not see each other's settings.
+// Puts the log's default settings back after each test. Each test sets its
+// own, so the tests do not see each other's settings.
 class LogOutputTest : public testing::Test {
  protected:
   void TearDown() override {
@@ -44,9 +46,10 @@ class LogOutputTest : public testing::Test {
   }
 };
 
-// Fatal errors, errors and warnings are prefixed with their level; info,
-// which is for the user, has none; debug names its component. Each line
-// of a message gets the prefix, and a trailing newline adds no empty line.
+// Each line carries the prefix of its level. Fatal errors, errors and
+// warnings start with their level's name. Info is for the user and has no
+// prefix. Debug names its component too. A warning of two lines gets the
+// prefix on each line, and its trailing newline adds no empty line.
 TEST_F(LogOutputTest, EachLineCarriesItsLevelsPrefix) {
   ASSERT_TRUE(ConfigureLogging(LogSettings(LogLevel::kDebug)).has_value());
   const StderrCapture capture;
@@ -66,7 +69,8 @@ TEST_F(LogOutputTest, EachLineCarriesItsLevelsPrefix) {
             "debug: gpu: device 0: RTX 5090 (sm_120)\n");
 }
 
-// -q shows errors only: warnings, info and debug are not even formatted.
+// The -q option shows only errors. A warning and an info message at the
+// threshold of -q write nothing, and an error shows.
 TEST_F(LogOutputTest, QuietShowsErrorsOnly) {
   ASSERT_TRUE(ConfigureLogging(LogSettings(LogLevel::kError)).has_value());
   const StderrCapture capture;
@@ -77,9 +81,9 @@ TEST_F(LogOutputTest, QuietShowsErrorsOnly) {
   EXPECT_EQ(capture.Text(), "error: shown\n");
 }
 
-// A trace line starts with the local time to the microsecond and the
-// source line it comes from, its message from column 40; a longer origin
-// pushes its message right rather than being cut.
+// A trace line starts with the local time to the microsecond and its
+// source line. Its message starts at column 40. A short origin is padded to
+// that column. A longer origin pushes its message right, and is not cut.
 TEST_F(LogOutputTest, ATraceLineNamesItsTimeAndOrigin) {
   ASSERT_TRUE(ConfigureLogging(LogSettings(LogLevel::kTrace)).has_value());
   const StderrCapture capture;
@@ -96,9 +100,10 @@ TEST_F(LogOutputTest, ATraceLineNamesItsTimeAndOrigin) {
   EXPECT_TRUE(std::regex_match(capture.Text(), line)) << capture.Text();
 }
 
-// UMBRA_LOG enables debug per component, and its destination takes that
-// component's debug and trace lines, appended to a file; the other
-// levels stay on stderr.
+// UMBRA_LOG enables debug per component, and a destination takes that
+// component's debug and trace lines. Here gpu's debug line is appended to
+// a file. usd's debug line and gpu's warning stay on stderr. core's debug
+// line, not enabled, shows nowhere.
 TEST_F(LogOutputTest, UmbraLogSendsDebugToAFile) {
   const std::filesystem::path file =
       std::filesystem::temp_directory_path() /
@@ -122,9 +127,10 @@ TEST_F(LogOutputTest, UmbraLogSendsDebugToAFile) {
   std::filesystem::remove(file);
 }
 
-// UMBRA_LOG names debug and trace only, the components umbra knows, and
-// destinations that are a descriptor from 2 to 9 or an absolute path; it
-// is refused otherwise, quoting the bad entry.
+// UMBRA_LOG accepts only debug and trace, the components umbra knows, and
+// a destination that is a descriptor from 2 to 9 or an absolute path. A bad
+// level, component or destination is refused, quoting the entry. Empty
+// entries change nothing.
 TEST(ParseLogSettingsTest, RefusesWhatItDoesNotKnow) {
   for (const auto& [spec, reason] :
        {std::pair{"info", "levels are debug and trace"},
@@ -142,8 +148,9 @@ TEST(ParseLogSettingsTest, RefusesWhatItDoesNotKnow) {
   EXPECT_EQ(empty->filter().threshold(LogComponent::kCore), LogLevel::kInfo);
 }
 
-// A destination that cannot be opened fails the configuration, and the
-// log keeps the settings it had.
+// A destination that cannot be opened fails the configuration, and the log
+// keeps the settings it had. Here a file in a missing directory fails with
+// kUnavailable, and debug stays off.
 TEST_F(LogOutputTest, AFileThatCannotBeOpenedChangesNothing) {
   const auto settings = ParseLogSettings("debug:/nonexistent/dir/x.log");
   ASSERT_TRUE(settings.has_value());

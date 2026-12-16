@@ -2,9 +2,9 @@
 // Copyright The Umbra Authors
 //
 // How `umbra render` reads its request from its options and checks it,
-// before anything is started: it runs before the fork, so nothing here may
-// start a thread or initialize a library (see
-// apps/umbra/commands/render.cc, which owns that rule).
+// before anything starts. This code runs before the fork. So nothing here
+// may start a thread or initialize a library. See
+// apps/umbra/commands/render.cc, which owns that rule.
 
 #include "commands/render_request.h"
 
@@ -36,8 +36,8 @@ std::expected<std::optional<umbra::TevAddress>, Error> DisplayOf(
   return umbra::ParseDisplay(render.Value("display"));
 }
 
-// Reads `render`'s --frames and --step into `request`. Fails when either is
-// malformed, or they give more frames than one process renders.
+// Reads the --frames and --step of `render` into `request`. Fails when
+// either is malformed, or they give more frames than one process renders.
 std::expected<void, Error> ParseFrameOptions(const cli::ParsedCommand& render,
                                              RenderRequest& request) {
   if (render.Count("frames") > 0) {
@@ -54,8 +54,8 @@ std::expected<void, Error> ParseFrameOptions(const cli::ParsedCommand& render,
     }
     request.step = *step;
   }
-  // A requested range is checked now, so that too many frames is a usage
-  // error; the stage's range is known only once the scene is open.
+  // A requested range is checked now, so too many frames is a usage error.
+  // The stage's range is known only once the scene is open.
   if (!request.frames.has_value()) {
     return {};
   }
@@ -63,7 +63,8 @@ std::expected<void, Error> ParseFrameOptions(const cli::ParsedCommand& render,
       .transform([](const umbra::Frames&) {});
 }
 
-// Checks `request`'s run directory root. Fails when it is empty.
+// Checks the root of the run directories of `request`. Fails when the
+// root is empty.
 std::expected<void, Error> CheckRoot(const RenderRequest& request) {
   if (request.root.empty()) {
     return std::unexpected(
@@ -72,10 +73,10 @@ std::expected<void, Error> CheckRoot(const RenderRequest& request) {
   return {};
 }
 
-// Checks `request`'s --devices against its --cluster: without devices of
-// its own, the coordinator renders only with the render nodes that join
-// it, which need a cluster to find it. Fails when --devices=none comes
-// without --cluster.
+// Checks the --devices of `request` against its --cluster. Without
+// devices of its own, the coordinator renders only with the render nodes
+// that join it. Those render nodes need a cluster to find the coordinator.
+// Fails when --devices=none comes without --cluster.
 std::expected<void, Error> ParseRenderNodeOptions(
     const RenderRequest& request) {
   if (!HasOwnRenderNode(request) && !request.cluster.cluster.has_value()) {

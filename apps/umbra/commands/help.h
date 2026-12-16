@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra help [<command>]`, or -h before or after a command: the help of
-// umbra, its usage and commands then how to choose its diagnostics, or the
-// help of one command, its usage and options, on stdout. Both are
-// generated from the commands' tables (apps/umbra/command_line.h), which
-// apps/umbra/main.cc gathers. It touches neither the hardware nor the
-// libraries.
+// `umbra help [<command>]` prints a help on stdout. So does -h, before or
+// after a command. umbra's help gives its usage and commands, then how to
+// choose its diagnostics. A command's help gives its usage and options.
+// Both come from the commands' tables (apps/umbra/command_line.h), which
+// apps/umbra/main.cc gathers. The command touches neither the hardware nor
+// the libraries.
 
 #pragma once
 
@@ -30,15 +30,15 @@ inline constexpr cli::CommandSpec kHelpCommand = {
     .argument_choices = {},
 };
 
-// The help of `program`, whose commands are `commands`: its usage and
-// commands, then how to choose its diagnostics.
+// The help of `program`, whose commands are `commands`. It gives the
+// usage and the commands, then how to choose the diagnostics.
 [[nodiscard]] std::string ProgramHelp(
     const cli::CommandSpec& program,
     std::span<const cli::CommandSpec> commands);
 
-// Runs `help`, the command `umbra help` of `program`, whose commands are
-// `commands`: the help of umbra, or of the command it names. Gives umbra's
-// exit status: a usage error for a name that is no command.
+// Runs `help`, the command line of `umbra help`. It prints the help of
+// `program`, or of the one of `commands` that it names. Returns umbra's
+// exit status. A name that is not a command is a usage error.
 int Help(const cli::ParsedCommand& help, const cli::CommandSpec& program,
          std::span<const cli::CommandSpec> commands);
 

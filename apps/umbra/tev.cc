@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the umbra app shows render products in tev.
+// How the umbra app shows render products in tev. See tev.h.
 //
-// 1. At the first Begin, resolve tev's host and try each of its addresses
-//    with a nonblocking connect, waiting at most kTevTimeoutMs for each.
-// 2. At each Begin, name the product's channels "<var>.<channel>" and send
-//    a create-image packet sized to its data window.
-// 3. At each Update, send an update-image packet for the region: the
-//    region's offset in the data window and its size, then for every shown
-//    channel the offset of its first value and its stride, then each var's
-//    values row by row, all channels of a pixel together, as its render
-//    buffer holds them, the packet sized for them all once. Half vars are
-//    rounded to half first, a block at a time.
-// 4. Every send waits at most kTevTimeoutMs for room; a timeout or an error
-//    warns once and closes the connection for the rest of the render, so a
+// 1. At the first Begin, the display resolves tev's host. It tries each of
+//    the host's addresses with a nonblocking connect, and waits at most
+//    kTevTimeoutMs for each.
+// 2. At each Begin, the display names the product's channels
+//    "<var>.<channel>". It sends a create-image packet sized to the data
+//    window.
+// 3. At each Update, the display sends an update-image packet for the
+//    region. The packet holds, in order:
+//    a. the region's offset in the data window, and its size;
+//    b. for every shown channel, the offset of its first value and its
+//       stride;
+//    c. each var's values row by row, as its render buffer holds them, with
+//       all channels of a pixel together.
+//    The display sizes the packet once for all the values. It rounds half
+//    vars to half first, a block at a time.
+// 4. Every send waits at most kTevTimeoutMs for room. A timeout or an error
+//    warns once, and closes the connection for the rest of the render. So a
 //    slow or closed tev never holds the render back.
 
 #include "tev.h"
@@ -62,9 +67,9 @@ constexpr std::string_view kTev = "tev";
 // The scheme and the "//" that open a tev URL, which names its host.
 constexpr std::string_view kTevUrl = "tev://";
 
-// Whether `text` starts with `prefix`, of lowercase letters and
-// punctuation, in any case: a URL's scheme is case-insensitive (RFC 3986,
-// section 3.1), "TEV://" as "tev://".
+// Whether `text` starts with `prefix` in any case. `prefix` holds lowercase
+// letters and punctuation. A URL's scheme is case-insensitive (RFC 3986,
+// section 3.1), so "TEV://" matches "tev://".
 bool HasPrefixInAnyCase(std::string_view text, std::string_view prefix) {
   return text.size() >= prefix.size() &&
          std::ranges::equal(
@@ -76,14 +81,14 @@ bool HasPrefixInAnyCase(std::string_view text, std::string_view prefix) {
 
 // The host and port of a tev URL's authority, unparsed.
 struct HostPort {
-  // Never empty; an IPv6 host without its brackets.
+  // The host, never empty. An IPv6 host is without its brackets.
   std::string_view host;
   // The text after the colon that ends the host, if there is one.
   std::optional<std::string_view> port;
 };
 
-// The kInvalidArgument error of --display's `text`, for the reason `why`; it
-// names the forms --display takes.
+// The kInvalidArgument error of --display's `text`, for the reason `why`.
+// The error names the forms that --display takes.
 Error InvalidDisplay(std::string_view text, std::string_view why) {
   return {ErrorCode::kInvalidArgument,
           std::format("invalid --display '{}': {}; the display is tev, or "
@@ -91,13 +96,13 @@ Error InvalidDisplay(std::string_view text, std::string_view why) {
                       text, why)};
 }
 
-// The host and port of `authority`, the part of --display's `text` after
-// "tev://": "<host>[:<port>]", as a URL's authority (RFC 3986, section 3.2)
-// without its user part. An IPv6 address has colons of its own, so it goes
-// in brackets, "[::1]:14158" (section 3.2.2); without them the colon that
-// ends the host would be ambiguous, so more than one colon outside brackets
-// is refused. The brackets are dropped, since getaddrinfo takes the bare
-// address.
+// Splits `authority` into its host and port. `authority` is the part of
+// --display's `text` after "tev://", "<host>[:<port>]". It parses as a URL's
+// authority without its user part (RFC 3986, section 3.2). An IPv6 address
+// has colons of its own, so it goes in brackets: "[::1]:14158" (section
+// 3.2.2). Without brackets, the colon that ends the host is ambiguous. So
+// more than one colon outside brackets is refused. The result drops the
+// brackets, since getaddrinfo takes the bare address.
 std::expected<HostPort, Error> SplitHostPort(std::string_view text,
                                              std::string_view authority) {
   HostPort parts;
@@ -130,9 +135,9 @@ std::expected<HostPort, Error> SplitHostPort(std::string_view text,
   return parts;
 }
 
-// Waits until `descriptor` can be written to, for at most kTevTimeoutMs: 0,
-// or the errno of why it cannot. A wait interrupted by a signal is waited
-// again, for the whole time, so a signal may lengthen it.
+// Waits at most kTevTimeoutMs until `descriptor` can be written to. Returns
+// 0, or the errno of why it cannot. A signal that interrupts the wait starts
+// it again for the whole time, so a signal may lengthen the wait.
 int AwaitWritable(int descriptor) {
   pollfd writable{.fd = descriptor, .events = POLLOUT, .revents = 0};
   int ready = poll(&writable, 1, kTevTimeoutMs);
@@ -146,9 +151,9 @@ int AwaitWritable(int descriptor) {
 }
 
 // Sends what `descriptor` takes of `bytes` once it has room, within
-// kTevTimeoutMs: how many bytes it took, possibly 0 when interrupted, or
-// the errno of why it cannot. MSG_NOSIGNAL keeps a closed tev from raising
-// SIGPIPE, which would kill umbra.
+// kTevTimeoutMs. Returns how many bytes it took, which is 0 when a signal
+// interrupts the send. Otherwise returns the errno of why it cannot.
+// MSG_NOSIGNAL keeps a closed tev from raising SIGPIPE, which ends umbra.
 std::expected<std::size_t, int> SendSome(int descriptor,
                                          std::span<const std::byte> bytes) {
   if (const int waited = AwaitWritable(descriptor); waited != 0) {
@@ -167,8 +172,8 @@ std::expected<std::size_t, int> SendSome(int descriptor,
   return std::unexpected(errno);
 }
 
-// Connects `descriptor`, a nonblocking socket, to `info`'s address within
-// kTevTimeoutMs: 0, or the errno of the failure.
+// Connects the nonblocking socket `descriptor` to `info`'s address within
+// kTevTimeoutMs. Returns 0, or the errno of the failure.
 int ConnectWithin(int descriptor, const addrinfo& info) {
   if (connect(descriptor, info.ai_addr, info.ai_addrlen) == 0) {
     return 0;
@@ -187,8 +192,8 @@ int ConnectWithin(int descriptor, const addrinfo& info) {
   return errno;
 }
 
-// A nonblocking socket of `info`'s, connected to its address, or the errno
-// of the failure.
+// A nonblocking socket of `info`'s kind, connected to `info`'s address, or
+// the errno of the failure.
 std::expected<int, int> ConnectTo(const addrinfo& info) {
   const int descriptor =
       socket(info.ai_family,
@@ -205,9 +210,8 @@ std::expected<int, int> ConnectTo(const addrinfo& info) {
   return descriptor;
 }
 
-// A nonblocking socket connected to `address`, trying each of its
-// resolved addresses in turn, or why there is none: the error of the last
-// one tried.
+// A nonblocking socket connected to `address`. It tries each resolved
+// address in turn. When none connects, the error is the last one tried.
 std::expected<int, Error> Connect(const TevAddress& address) {
   addrinfo hints{};
   hints.ai_family = AF_UNSPEC;
@@ -236,8 +240,8 @@ std::expected<int, Error> Connect(const TevAddress& address) {
   return connected;
 }
 
-// `address` as a tev URL's authority, "<host>:<port>", with an IPv6 host
-// back in the brackets SplitHostPort took off, so that the port stands
+// `address` as a tev URL's authority, "<host>:<port>". An IPv6 host goes
+// back in the brackets that SplitHostPort took off, so the port stands
 // apart.
 std::string Endpoint(const TevAddress& address) {
   if (address.host.contains(':')) {
@@ -246,7 +250,8 @@ std::string Endpoint(const TevAddress& address) {
   return std::format("{}:{}", address.host, address.port);
 }
 
-// How many channels of `var` have a name and are shown: its first ones.
+// How many channels of `var` have a name and are shown. They are the var's
+// first channels.
 std::size_t ShownChannels(const render::RenderedVar& var) {
   return render::ChannelNames(var.var->source, var.var->channels).size();
 }
@@ -266,7 +271,7 @@ std::expected<TevAddress, Error> ParseDisplay(std::string_view text) {
   }
   const std::string_view authority = text.substr(kTevUrl.size());
   // A URL's authority ends at its path, query or fragment, and a user part
-  // ends at '@': tev's URL has none of them.
+  // ends at '@'. tev's URL has none of them.
   if (authority.find_first_of("/?#@") != std::string_view::npos) {
     return std::unexpected(
         InvalidDisplay(text, "a tev URL has only a host and a port"));
@@ -306,9 +311,9 @@ void Packet::PutFloats(std::span<const float> values) {
 }
 
 void Packet::PutHalves(std::span<const float> values) {
-  // Rounded a block at a time into a buffer small enough to stay in the
-  // cache, where the loop, free of the packet's growth, compiles to the
-  // processor's vector conversions; then each block goes in one append.
+  // Rounds a block at a time into a buffer small enough to stay in the
+  // cache. Free of the packet's growth, the loop compiles to the processor's
+  // vector conversions. Each block then goes in one append.
   while (!values.empty()) {
     const std::size_t count = std::min(values.size(), halves_.size());
     std::ranges::transform(
@@ -415,15 +420,15 @@ void TevDisplay::Update(const device::PixelWindow& region) {
   for (const std::string& channel : channels_) {
     packet_.PutString(channel);
   }
-  // tev's image is the data window, so the region goes relative to its top
-  // left pixel.
+  // tev's image is the data window, so the region goes relative to the
+  // window's top left pixel.
   const device::PixelWindow& window = product_->window;
   packet_.Put(static_cast<std::int32_t>(region.x_min - window.x_min));
   packet_.Put(static_cast<std::int32_t>(region.y_min - window.y_min));
   packet_.Put(static_cast<std::int32_t>(region.width()));
   packet_.Put(static_cast<std::int32_t>(region.height()));
   PutLayout(region);
-  // Every var's values, sized for at once.
+  // Sizes the packet for every var's values at once.
   const auto count = static_cast<std::size_t>(region.width()) *
                      static_cast<std::size_t>(region.height());
   std::size_t values = 0;
@@ -438,11 +443,11 @@ void TevDisplay::Update(const device::PixelWindow& region) {
 }
 
 void TevDisplay::PutLayout(const device::PixelWindow& region) {
-  // Each var's pixels as its render buffer holds them, its channels
-  // interleaved, row by row, after the last var's. So channel c of a var
-  // whose values start at value o has its first value at o + c and the next
-  // pixel's `channels` values later. Every channel of a var is sent, named
-  // or not, so the offsets count them all.
+  // Each var's pixels follow the previous var's, row by row, as its render
+  // buffer holds them, with the channels interleaved. Take a var whose values
+  // start at value o. Its channel c has its first value at o + c, and the
+  // next pixel's value `channels` values later. Every channel of a var is
+  // sent, named or not, so the offsets count them all.
   const auto count = static_cast<std::size_t>(region.width()) *
                      static_cast<std::size_t>(region.height());
   std::size_t first_value = 0;
@@ -467,9 +472,9 @@ void TevDisplay::PutPixels(const render::RenderedVar& var,
   const std::size_t values =
       static_cast<std::size_t>(region.width()) * channels;
   const bool is_half = var.var->type == render::ChannelType::kHalf;
-  // The render buffer covers the whole data window, so each row of the
-  // region is a contiguous run of `values` floats, found from the row's
-  // and the region's offsets in the window.
+  // The render buffer covers the whole data window. So each row of the
+  // region is a contiguous run of `values` floats. The row's and the
+  // region's offsets in the window locate it.
   for (std::int32_t row = region.y_min; row < region.y_end; ++row) {
     const std::size_t first =
         (static_cast<std::size_t>(row - window.y_min) * window_width) +

@@ -1,37 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stats report every `umbra render` writes: one file per frame,
-// `stats.<frame>.json` in the run directory
-// (include/umbra/resume/run_directory.h), beside the frame's images, each
-// the coordinator's report of its frame
-// (include/umbra/coordinator/frame_report.h) as one JSON object, written as
-// the frame's report is made (docs/adr/0023-phases-are-timed-and-reported.md).
-// `<frame>` is the number the frame's files carry, `0012` or `0012.5` (see
-// FrameNumber in include/umbra/render/outputs.h), so that `stats.0012.json`
-// sorts beside `beauty.0012.exr`; a run of the default time alone writes
-// `stats.json`. This file owns the report's schema; apps/umbra/diagnostics.md
-// documents it for its readers.
+// The stats report that every `umbra render` writes
+// (docs/adr/0023-phases-are-timed-and-reported.md). It is one file per
+// frame, `stats.<frame>.json`, in the run directory beside the frame's
+// images (include/umbra/resume/run_directory.h). Each file holds the
+// coordinator's report of its frame as one JSON object
+// (include/umbra/coordinator/frame_report.h). The file is written when the
+// frame's report is made.
 //
-// A file stands alone: besides its frame's figures it carries the schema's
-// version and the run's identity (umbra's version and commit, the scene and
-// the render settings prim), so that a file copied out of its run directory,
-// or the files of several runs gathered, still say what they measured. Each
-// render node's entry carries its own load of the stage with the first
-// frame it rendered. Sizes and counts are integers and times are seconds
-// as numbers; a field's name gives its unit (`…_bytes`, `seconds`). Adding
-// a field keeps the schema's version; renaming or removing one, or changing
-// its type or where it is, bumps it.
+// `<frame>` is the number that the frame's files carry, such as `0012` or
+// `0012.5` (see FrameNumber in include/umbra/render/outputs.h). So
+// `stats.0012.json` sorts beside `beauty.0012.exr`. A run of the default
+// time alone writes `stats.json`. This file owns the report's schema.
+// apps/umbra/diagnostics.md documents the schema for its readers.
 //
-// A frame's file is built and written on the coordinator's thread once the
-// frame's report is made, its products written. It is written whole to a
-// temporary file beside it, `stats.<frame>.json.tmp`, then renamed over its
-// name: rename(2) replaces a name in one step, so no reader ever finds half
-// a frame under a frame's name, even of a run killed while it writes, which
-// leaves at most the temporary file; and rendering a frame again, as a resumed
-// run does with the frame it was suspended in, replaces that frame's file
-// alone. The render farm tasks that share a root never share a file, since
-// each writes in a run directory of its own.
+// A file stands alone. Besides its frame's figures, it holds the schema's
+// version and the run's identity: umbra's version and commit, the scene,
+// and the render settings prim. A file copied out of its run directory then
+// still says what it measured, and so do the files of several runs put
+// together. Each render node's entry holds its own load of the stage, with
+// the first frame that the render node rendered.
+//
+// Sizes and counts are integers, and times are seconds, as numbers. A
+// field's name gives its unit (`…_bytes`, `seconds`). A new field keeps the
+// schema's version. Renaming or removing a field, or changing its type or
+// its place, raises the version.
+//
+// The coordinator's thread builds and writes a frame's file once the frame's
+// report is made and its products are written:
+// 1. The file is written whole to a temporary file beside it,
+//    `stats.<frame>.json.tmp`.
+// 2. The temporary file is renamed over the file's name. rename(2) replaces
+//    a name in one step.
+// So no reader ever finds half a frame under a frame's name. A run killed
+// while it writes leaves at most the temporary file. Rendering a frame
+// again replaces only that frame's file, as a resumed run does with the
+// frame it was suspended in. The render farm tasks that share a root never
+// share a file, because each writes in its own run directory.
 
 #pragma once
 
@@ -49,35 +55,39 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra {
 
-// What a render is, the same in each of its frames' files.
+// What a run is. It is the same in the file of each of the run's frames.
 struct RunIdentity {
-  // umbra's version ("0.1.0").
+  // umbra's version, such as "0.1.0".
   std::string umbra;
-  // The commit umbra was built from, abbreviated, with "-dirty" when its
-  // tree had changes; empty when unknown, and written as null then.
+  // The commit that umbra is built from, abbreviated. It ends with "-dirty"
+  // when the built tree has changes. It is empty when unknown, and then
+  // written as null.
   std::string commit;
   // The scene's path, as the command line gave it.
   std::string scene;
-  // The path of the RenderSettings prim it renders with.
+  // The path of the RenderSettings prim that the run renders with.
   std::string settings;
 };
 
-// The name of the report of the frame at `time_code`, or at the default time
-// for none: "stats.0012.json", "stats.0012.5.json", or "stats.json".
+// The name of the report file of the frame at `time_code`, such as
+// "stats.0012.json" or "stats.0012.5.json". With no time code, the frame is
+// at the default time, and the name is "stats.json".
 [[nodiscard]] std::string StatsFileName(std::optional<double> time_code);
 
-// The report of a render, which writes each frame's file in its run
-// directory.
+// The report of a run. It writes each frame's file in the run directory.
 class StatsReport {
  public:
-  // The report of a run whose run directory is `directory`, which exists.
+  // The report of the run whose run directory is `directory`. The directory
+  // must exist.
   explicit StatsReport(std::filesystem::path directory)
       : directory_(std::move(directory)) {}
 
-  // Writes the file of the frame `report` reports, of the run `run`,
-  // replacing the file of that frame if there is one. Fails with
-  // kUnavailable, naming the file and the cause, when it cannot be built
-  // or written; the frame then has no file, and no temporary file is left.
+  // Writes the file of the frame that `report` reports, of the run `run`.
+  // It replaces that frame's file if there is one. Fails, naming the file
+  // and the cause, when the file cannot be built or written. A file that
+  // cannot be written fails with kUnavailable. A file that cannot be built
+  // keeps the serializer's error code. On failure, no temporary file is
+  // left.
   [[nodiscard]] std::expected<void, core::Error> Write(
       const RunIdentity& run, const coordinator::FrameReport& report) const;
 

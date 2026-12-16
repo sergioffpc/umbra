@@ -1,41 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the crash report is written; what a report holds, see
-// crash_report.h.
+// How umbra writes the crash report. See crash_report.h for what a report
+// holds.
 //
-// A signal handler runs at any point of the interrupted code, which may
-// hold a lock or be inside malloc, so the report uses only calls that are
-// safe there, but the few that stack_trace.h lists, which may wait on a
-// lock that another thread holds. So a watchdog bounds the report:
-// SIGALRM, ten seconds after it starts, ends the process with the fatal
-// signal whether the report is done or not.
+// A signal handler runs at any point of the interrupted code. That code may
+// hold a lock or be inside malloc. So the report uses only calls that are
+// safe there, except the few that stack_trace.h lists. Those may wait on a
+// lock that another thread holds. A watchdog bounds the report: SIGALRM,
+// ten seconds after the report starts, ends the process with the fatal
+// signal. It does so whether the report is done or not.
 //
-// Installing it:
-//
+// Installing the report:
 // 1. Prepare what writing a stack needs and a handler cannot do
-//    (PrepareStackTraces, stack_trace.h): the version text, the program's
-//    path, the symbolizer and the unwinder's tables.
+//    (PrepareStackTraces, stack_trace.h). That is the version text, the
+//    program's path, the symbolizer and the unwinder's tables.
 // 2. Give the calling thread its alternate stack
-//    (include/umbra/core/signal_stack.h), and install the handler
-//    on each fatal signal with SA_ONSTACK, to run on that stack, and every
-//    fatal signal blocked while it runs, so that a fault inside it is
-//    delivered with nothing to catch it: the kernel ends the process with
-//    the default action instead of entering the handler again.
+//    (include/umbra/core/signal_stack.h).
+// 3. Install the handler on each fatal signal:
+//    a. SA_ONSTACK makes the handler run on the alternate stack.
+//    b. Every fatal signal is blocked while the handler runs. A fault
+//       inside the handler then has nothing to catch it. The kernel ends
+//       the process with the default action, and does not enter the
+//       handler again.
 //
-// On a fatal signal, in the handler:
-//
-// 1. Claim the report with an atomic flag; a thread that finds it claimed
-//    waits for the first report to end the process, for two seconds at
-//    most, and then dies of its own signal. Start the watchdog.
+// On a fatal signal, the handler does this:
+// 1. Claim the report with an atomic flag, and start the watchdog. A thread
+//    that finds the flag claimed waits up to two seconds for the first
+//    report to end the process. Then it dies of its own signal.
 // 2. Write the signal, its reason, the fault address and the program
 //    counter, then the version line. The report starts with a newline,
 //    which ends a progress line drawn in place.
 // 3. Walk the stack and write its frames, then the objects they lie in
 //    (stack_trace.h).
-// 4. Restore the signal's default action and raise it again: delivered as
-//    the handler returns, it dumps core and ends the process as it would
-//    have without the report.
+// 4. Restore the signal's default action and raise the signal again. The
+//    kernel delivers it as the handler returns. It dumps core and ends the
+//    process as it would have without the report.
 
 #include "crash_report.h"
 
@@ -72,20 +72,21 @@ constexpr std::array kFatalSignals = {
 };
 
 // How long a second crashing thread waits for the first report, in steps
-// of 10 ms: two seconds.
+// of 10 ms. The 200 steps make two seconds.
 constexpr int kWaitSteps = 200;
 
 // How long a report may take before its watchdog ends the process anyway,
-// in seconds: the report may wait for a dlopen in another thread
+// in seconds. The report may wait for a dlopen in another thread
 // (stack_trace.h).
 constexpr unsigned kWatchdogSeconds = 10;
 
-// Set by the first thread that reports; global, since the handler reaches
-// nothing but globals.
+// Whether a thread has claimed the report. The first thread that reports
+// sets it. It is global, since the handler reaches nothing but globals.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
 std::atomic<bool> reporting{false};
 
-// The name of a fatal signal.
+// The name of a fatal signal, as in "SIGSEGV". Any signal outside
+// kFatalSignals' first four reads as SIGABRT.
 std::string_view SignalName(int signal) {
   switch (signal) {
     case SIGSEGV:
@@ -101,8 +102,8 @@ std::string_view SignalName(int signal) {
   }
 }
 
-// Why a signal was sent, when a process sent it, from its si_code, or empty
-// when the kernel sent it for a fault (signal(7)).
+// Why a process sent a signal, from its si_code (signal(7)). Empty when the
+// kernel sent the signal for a fault.
 std::string_view SenderReason(int code) {
   switch (code) {
     case SI_USER:
@@ -172,7 +173,8 @@ std::string_view FpeReason(int code) {
   }
 }
 
-// Why `signal` was sent, from its si_code.
+// Why `signal` was sent, from its si_code. A sender's reason wins over the
+// fault's.
 std::string_view Reason(int signal, int code) {
   if (const std::string_view sender = SenderReason(code); !sender.empty()) {
     return sender;
@@ -195,15 +197,17 @@ std::string_view Reason(int signal, int code) {
 // and ssize_t through internal headers.
 // NOLINTBEGIN(misc-include-cleaner): see above.
 
-// The first lines: the signal, its reason, the addresses and the version.
+// Writes the report's first lines: the signal, its reason, the addresses
+// and the version.
 void WriteHeader(ReportText& text, int signal, const siginfo_t& info,
                  const ucontext_t& context) {
   text.Append("\numbra crashed: ");
   text.Append(SignalName(signal));
   text.Append(": ");
   text.Append(Reason(signal, info.si_code));
-  // A signal a process sent (si_code SI_USER, SI_TKILL, SI_QUEUE: zero or
-  // below) has no fault address; its sender's process ID takes its place.
+  // A signal a process sent has an si_code of zero or below: SI_USER,
+  // SI_TKILL or SI_QUEUE. It has no fault address. The sender's process ID
+  // takes its place.
   if (info.si_code <= 0) {
     text.Append("\n  sent by process ");
     text.AppendDecimal(static_cast<std::size_t>(info.si_pid));
@@ -218,9 +222,10 @@ void WriteHeader(ReportText& text, int signal, const siginfo_t& info,
   text.Append("\n");
 }
 
-// Writes the report of `signal` on stderr.
+// Writes the report of `signal` on stderr: the header, the frames and the
+// objects.
 void WriteReport(int signal, const siginfo_t& info, const ucontext_t& context) {
-  // Static: the alternate stack is small, and only one thread reports.
+  // Static, since the alternate stack is small and only one thread reports.
   static Walk walk;
   static ObjectList objects;
   ReportText text;
@@ -232,18 +237,18 @@ void WriteReport(int signal, const siginfo_t& info, const ucontext_t& context) {
   objects.Write(text);
 }
 
-// The fatal signal being reported, for the watchdog.
+// The fatal signal the report is for. The watchdog raises it.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
 std::atomic<int> reported_signal{0};
 
-// The watchdog's handler: ends the process with the reported signal, on
+// The watchdog's handler. Ends the process with the reported signal, on
 // whichever thread SIGALRM reaches.
 void EndReport(int /*alarm*/) {
   RaiseDefault(reported_signal.load(std::memory_order_acquire));
 }
 
-// Has SIGALRM end the process with `signal` in kWatchdogSeconds, should the
-// report not have ended it by then.
+// Arms SIGALRM to end the process with `signal` in kWatchdogSeconds. The
+// alarm fires only if the report has not ended the process by then.
 void StartWatchdog(int signal) {
   reported_signal.store(signal, std::memory_order_release);
   struct sigaction action{};
@@ -261,7 +266,8 @@ void WaitForReport() {
   }
 }
 
-// The handler of every fatal signal, with sigaction's signature.
+// The handler of every fatal signal, with sa_sigaction's signature. Keeps
+// errno as the interrupted code left it.
 // NOLINTNEXTLINE(misc-const-correctness): sa_sigaction's signature.
 void Report(int signal, siginfo_t* info, void* context) {
   const int saved_errno = errno;

@@ -5,17 +5,19 @@
 // initialize the libraries. See apps/umbra/commands/command.h for what
 // they share.
 //
-// The cluster token is read before any thread starts, `umbra render`'s
-// before its fork:
-// 1. From --cluster-token-file: the file is opened, then checked through
-//    its descriptor, so that the file checked is the file read: a regular
-//    file that neither its group nor others may read, write or run, as
-//    OpenSSH asks of a private key; then read, kMaxTokenBytes and a line
-//    break at most.
-// 2. Or from UMBRA_CLUSTER_TOKEN; both at once are refused, so that a
-//    stray variable never silently stands for the file or against it.
-// 3. The text becomes a token (cluster::ClusterToken::FromText), and the
-//    buffer it was read into is wiped.
+// A command reads the cluster token before any thread starts. `umbra
+// render` reads it before its fork.
+// 1. Read --cluster-token-file, when given:
+//    a. Open the file.
+//    b. Check the file through its descriptor, so the file checked is the
+//       file read. It must be a regular file that neither its group nor
+//       others may read, write or run. OpenSSH asks the same of a private
+//       key.
+//    c. Read at most kMaxTokenBytes and a line break.
+// 2. Otherwise, read UMBRA_CLUSTER_TOKEN. Both at once are refused. So a
+//    stray variable never silently replaces the file, or conflicts with it.
+// 3. Turn the text into a cluster token (cluster::ClusterToken::FromText),
+//    and wipe the buffer that held the file's text.
 
 #include "commands/command.h"
 
@@ -115,7 +117,7 @@ std::expected<std::string_view, Error> SceneOf(
 
 namespace {
 
-// `error` of `command`'s option, led by the command's name.
+// The error `error` of an option of `command`, led by the command's name.
 Error OptionError(const cli::ParsedCommand& command, std::string_view error) {
   return {ErrorCode::kInvalidArgument,
           std::format("{}: {}", command.name(), error)};
@@ -124,13 +126,13 @@ Error OptionError(const cli::ParsedCommand& command, std::string_view error) {
 // Closes a file descriptor when it goes out of scope.
 class FileDescriptor {
  public:
-  // Owns `descriptor`, which may be -1, none.
+  // Owns `descriptor`, which may be -1 for none.
   explicit FileDescriptor(int descriptor) : descriptor_(descriptor) {}
   FileDescriptor(const FileDescriptor&) = delete;
   FileDescriptor& operator=(const FileDescriptor&) = delete;
   FileDescriptor(FileDescriptor&&) = delete;
   FileDescriptor& operator=(FileDescriptor&&) = delete;
-  // Closes it, unless it is none.
+  // Closes the descriptor, unless it is -1.
   ~FileDescriptor() {
     if (descriptor_ >= 0) {
       close(descriptor_);
@@ -145,9 +147,9 @@ class FileDescriptor {
   int descriptor_;
 };
 
-// Why the file open as `descriptor` may not hold a token: it is not a
-// regular file, or its group or others have any permission on it; none
-// when only its owner may access it.
+// Why the file open as `descriptor` may not hold a cluster token. The
+// file is not a regular file, or its group or others have some permission
+// on it. The result is none when only the file's owner may access it.
 std::optional<std::string> WhyNotOwnersAlone(int descriptor) {
   struct stat status{};
   if (fstat(descriptor, &status) != 0) {
@@ -166,9 +168,9 @@ std::optional<std::string> WhyNotOwnersAlone(int descriptor) {
   return std::nullopt;
 }
 
-// Reads the file open as `descriptor` into `buffer`, until it ends or
-// `buffer` is full: how many bytes it read. Fails with the system's
-// message.
+// Reads the file open as `descriptor` into `buffer`, until the file ends
+// or `buffer` is full. Returns how many bytes it read. Fails with the
+// system's message.
 std::expected<std::size_t, std::string> ReadInto(int descriptor,
                                                  std::span<char> buffer) {
   std::size_t length = 0;
@@ -189,9 +191,10 @@ std::expected<std::size_t, std::string> ReadInto(int descriptor,
   return length;
 }
 
-// The token of the file at `path`, which only its owner may access. Fails
-// with kInvalidArgument, naming the path, when it cannot be opened or
-// read, WhyNotOwnersAlone has a reason, or it holds no token.
+// The cluster token in the file at `path`, which only its owner may
+// access. Fails with kInvalidArgument, naming the path, when the file
+// cannot be opened or read, WhyNotOwnersAlone gives a reason, or the file
+// holds no valid cluster token.
 std::expected<cluster::ClusterToken, Error> ReadTokenFile(
     std::string_view path) {
   const auto failed = [path](std::string_view why) {
@@ -200,8 +203,8 @@ std::expected<cluster::ClusterToken, Error> ReadTokenFile(
               std::format("--cluster-token-file: {}: {}", path, why)));
   };
   const std::string name(path);
-  // POSIX's open takes a file's mode as a variadic argument, only when it
-  // creates the file, which O_RDONLY never does.
+  // POSIX's open takes a file's mode as a variadic argument only when it
+  // creates the file, and O_RDONLY never does.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): see above.
   const FileDescriptor file(open(name.c_str(), O_RDONLY | O_CLOEXEC));
   if (file.get() < 0) {
@@ -210,8 +213,8 @@ std::expected<cluster::ClusterToken, Error> ReadTokenFile(
   if (const auto why = WhyNotOwnersAlone(file.get()); why.has_value()) {
     return failed(*why);
   }
-  // The longest token, a line break of two bytes, and one byte more, which
-  // tells a file too long from one that fits.
+  // The buffer holds the longest token, a line break of two bytes, and one
+  // byte more. The extra byte tells a file too long from one that fits.
   std::array<char, cluster::kMaxTokenBytes + 3> buffer{};
   const auto length = ReadInto(file.get(), buffer);
   if (!length.has_value()) {
@@ -226,9 +229,9 @@ std::expected<cluster::ClusterToken, Error> ReadTokenFile(
   return std::move(*token);
 }
 
-// The cluster token of `command`, of `cluster` or none: of
-// --cluster-token-file, of UMBRA_CLUSTER_TOKEN, or none. Fails as
-// ParseClusterOptions.
+// The cluster token of `command`, whose cluster is `cluster` or none. The
+// cluster token comes from --cluster-token-file or UMBRA_CLUSTER_TOKEN, or
+// is none. Fails as ParseClusterOptions does.
 std::expected<std::optional<cluster::ClusterToken>, Error> ParseToken(
     const cli::ParsedCommand& command,
     const std::optional<std::string_view>& cluster) {
@@ -264,7 +267,7 @@ std::expected<std::optional<cluster::ClusterToken>, Error> ParseToken(
 }
 
 // Reads the --interface and --port of `command` into `options`, whose
-// cluster is already read. Fails as ParseClusterOptions.
+// cluster is already read. Fails as ParseClusterOptions does.
 std::expected<void, Error> ParseNetworkOptions(
     const cli::ParsedCommand& command, ClusterOptions& options) {
   if (command.Count("interface") > 0) {

@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the umbra app finds and creates its render devices.
+// How the umbra app finds and creates its render devices. See devices.h.
 //
-// 1. ReadHardware reads the CPU nodes from sysfs and asks the GPU module,
-//    from its default path, to describe the GPUs; a missing module or driver
-//    leaves the GPUs as the error, not a failure. amd64 and arm64 ask
+// 1. ReadHardware reads the CPU nodes from sysfs. It asks the GPU module,
+//    from its default path, to describe the GPUs. A missing module or driver
+//    leaves the GPUs as the error, and is not a failure. amd64 and arm64 ask
 //    alike (docs/adr/0062-gpu-devices-on-both-architectures.md).
-// 2. RenderDevices names a device for every CPU node, then for every GPU
-//    the module calls usable, in CUDA ordinal order.
+// 2. RenderDevices names a device for every CPU node. Then it names one for
+//    every GPU that the module calls usable, in CUDA ordinal order.
 // 3. ResolveDevices takes "all", or no value, for every device a render may
-//    use, and "none" for no device. Otherwise it splits --devices at commas and
-//    looks each name up, in the order given. It rejects empty, unknown and
-//    repeated names, and the GPUs, which compute no light (CanRender).
+//    use. It takes "none" for no device. Otherwise it splits --devices at
+//    commas, and looks each name up in the order given. It rejects empty,
+//    unknown and repeated names. It rejects the GPUs too, which compute no
+//    light (CanRender).
 // 4. CreateDevices makes a CPU device per chosen node and a GPU device per
-//    chosen GPU, loading the GPU module on the first GPU only.
+//    chosen GPU. It loads the GPU module at the first GPU only.
 
 #include "devices.h"
 
@@ -50,8 +51,9 @@ using ::umbra::core::ErrorCode;
 using ::umbra::device::gpu::GpuDevice;
 using ::umbra::device::gpu::GpuUsability;
 
-// A device error: a --devices value that names no device, or one twice,
-// which main reports as a usage error.
+// The error of a --devices value that names no device, a device twice, or a
+// device that cannot render. Its code, kInvalidArgument, makes it a usage
+// error.
 Error DeviceError(std::string message) {
   return {ErrorCode::kInvalidArgument, std::move(message)};
 }
@@ -62,7 +64,7 @@ bool IsEveryDevice(std::string_view spec) {
 }
 
 // The device of `devices` named `name`. Fails when there is none, or when a
-// render may not use it.
+// render may not use the device.
 std::expected<RenderDevice, Error> FindDevice(
     std::string_view name, std::span<const RenderDevice> devices) {
   const auto found = std::ranges::find(devices, name, &RenderDevice::name);
@@ -79,15 +81,15 @@ std::expected<RenderDevice, Error> FindDevice(
   return *found;
 }
 
-// The GPUs the GPU module describes, from its default path, or why there are
-// none.
+// The GPUs that the GPU module at its default path describes, or why there
+// are none.
 std::expected<device::gpu::GpuDevices, Error> ReadGpus() {
   return device::gpu::DefaultModulePath().and_then(device::gpu::DescribeGpus);
 }
 
-// The GPU module `module` holds, loaded into it unless it holds one, so
-// that a render with only CPU devices never loads it. The pointer lives as
-// long as `module`.
+// The GPU module that `module` holds. Loads the module into `module` when
+// it holds none, so a render with only CPU devices never loads it. The
+// pointer lives as long as `module`.
 std::expected<device::gpu::Module*, Error> LoadOnce(
     std::optional<device::gpu::Module>& module UMBRA_LIFETIMEBOUND) {
   if (module.has_value()) {
@@ -100,10 +102,10 @@ std::expected<device::gpu::Module*, Error> LoadOnce(
       });
 }
 
-// The device `device` names: a CPU device on its node, or a GPU device
-// made through the GPU module, which `module` holds once loaded. Fails with
-// the cause, naming the device, when the module cannot be loaded or the GPU
-// cannot be used.
+// Creates the device that `device` names: a CPU device on its node, or a
+// GPU device made through the GPU module. `module` holds the module once it
+// is loaded. Fails with the cause, naming the device, when the module cannot
+// be loaded or the GPU cannot be used.
 std::expected<std::unique_ptr<device::Device>, Error> Create(
     const RenderDevice& device,
     std::optional<device::gpu::Module>& module UMBRA_LIFETIMEBOUND) {
@@ -120,8 +122,8 @@ std::expected<std::unique_ptr<device::Device>, Error> Create(
       });
 }
 
-// Adds `device` to the devices of `created`, which owns it, keeping
-// `devices` and `owned` in the same order.
+// Adds `device` to the devices of `created`, which owns it. Keeps `devices`
+// and `owned` in the same order.
 void Own(std::unique_ptr<device::Device> device, CreatedDevices& created) {
   created.devices.push_back(device.get());
   created.owned.push_back(std::move(device));
@@ -208,8 +210,8 @@ std::expected<std::vector<RenderDevice>, Error> ResolveDevices(
     return std::vector<RenderDevice>();
   }
   std::vector<RenderDevice> chosen;
-  // `start <= size` lets a trailing comma yield one last, empty, name,
-  // which is rejected below.
+  // `start <= size` lets a trailing comma yield one last, empty name. The
+  // loop rejects that name.
   for (std::size_t start = 0; start <= spec.size();) {
     const std::size_t comma = std::min(spec.find(',', start), spec.size());
     const std::string_view name = spec.substr(start, comma - start);

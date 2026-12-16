@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the umbra app parses its command line and formats its help.
+// How the umbra app parses its command line and formats its help. See
+// command_line.h.
 //
 // 1. A Parser for the program's global options consumes options until the
-//    first argument that is not one, which names the command.
-// 2. A second Parser, for that command's spec, consumes the rest: options
-//    and arguments in any order, until "--" makes every later argument a
-//    plain argument.
-// 3. Each option is looked up by long name (--name, --name=value) or, for a
-//    run of short flags (-qh), one letter at a time; a value option among
-//    short ones takes the rest of the run, or the next argument, as its
-//    value, which must be among its choices when it has any; so must an
-//    argument be among the command's argument choices, when it has any.
-// 4. The help lays out the usage line from the specs, wrapping at 80
-//    columns under its first token, lists the choices of the arguments
-//    when they have any, and each option with its help starting at column
-//    28, or on the next line when its names are wider.
+//    first argument that is not an option. That argument names the command.
+// 2. A second Parser, for that command's spec, consumes the rest. Options
+//    and arguments come in any order. After "--", every argument is a plain
+//    argument.
+// 3. The Parser looks up each option:
+//    a. A long option goes by its name: --name or --name=value.
+//    b. A run of short flags (-qh) goes one letter at a time. A value option
+//       in the run takes the rest of the run, or the next argument, as its
+//       value.
+//    c. A value must be among the option's choices, when it has any. An
+//       argument must be among the command's argument choices, when it has
+//       any.
+// 4. The help lays out the usage line from the specs. The line wraps at 80
+//    columns, under its first token. The help lists the choices of the
+//    arguments, when they have any. It lists each option with its help at
+//    column 28, or on the next line when the option's names are wider.
 
 #include "command_line.h"
 
@@ -56,11 +60,11 @@ std::string_view ParsedCommand::Value(std::string_view long_name) const {
                                                  : last->value;
 }
 
-// Parses the arguments of one command at a time. Kept as a class so that
+// Parses the arguments of one command at a time. It is a class so that
 // ParsedCommand can grant it access to its fields.
 class Parser {
  public:
-  // `command` names the command in messages; it is empty for the global
+  // `command` names the command in messages. It is empty for the global
   // options.
   Parser(const CommandSpec& spec, std::vector<std::string_view> args,
          std::string_view command)
@@ -68,13 +72,14 @@ class Parser {
     parsed_.name_ = spec.name;
   }
 
-  // Parses options and arguments until the end, or, when `commands` is not
-  // empty, until the first argument, which names a command and is left for
-  // its own parser. Returns how many arguments it consumed.
+  // Parses options and arguments until the end. When `commands` is not
+  // empty, it stops at the first argument instead. That argument names a
+  // command, and is left for the command's own parser. Returns how many
+  // arguments it consumed.
   std::expected<std::size_t, Error> Run(std::span<const CommandSpec> commands);
 
-  // What it parsed, valid while the arguments passed to Parse are; moved
-  // out once Run has succeeded.
+  // What the parser parsed, valid while the arguments passed to Parse are.
+  // The caller moves it out once Run has succeeded.
   [[nodiscard]] ParsedCommand& parsed() { return parsed_; }
 
  private:
@@ -83,30 +88,31 @@ class Parser {
   // Consumes `arg`, the argument at the current position, as an option or as
   // an argument of the command.
   std::expected<void, Error> Step(std::string_view arg);
-  // Consumes the option `arg`, already stepped past: "--" ends the options,
-  // "--..." is a long option, "-..." a run of short ones.
+  // Consumes the option `arg`, already stepped past. "--" ends the options,
+  // "--..." is a long option, and "-..." is a run of short ones.
   std::expected<void, Error> ParseOption(std::string_view arg);
-  // Adds `arg` as an argument of the command, and steps past it; fails when
-  // the command takes none.
+  // Adds `arg` as an argument of the command, and steps past it. Fails when
+  // the command takes no argument, or `arg` is not among its choices.
   std::expected<void, Error> AddArgument(std::string_view arg);
   // Consumes a long option, `arg` without its "--": "name" or "name=value".
   // Fails on an unknown name, or a value given to a flag.
   std::expected<void, Error> ParseLong(std::string_view arg);
-  // Consumes a run of short options, `arg` without its "-": each letter a
+  // Consumes a run of short options, `arg` without its "-". Each letter is a
   // flag, until a value option takes the rest of the run as its value.
   std::expected<void, Error> ParseShorts(std::string_view arg);
-  // The option whose short name is `name`; fails when there is none.
+  // The option whose short name is `name`. Fails when there is none.
   [[nodiscard]] std::expected<const OptionSpec*, Error> FindShort(
       char name) const;
   // Adds a kValue option, with its value from TakeValue.
   std::expected<void, Error> AddValue(
       const OptionSpec& option, std::optional<std::string_view> inline_value);
-  // The value of a kValue option: `inline_value` when it was given after '='
-  // or in the same short argument, otherwise the next argument.
+  // The value of a kValue option. It is `inline_value` when it was given
+  // after '=' or in the same short argument. Otherwise it is the next
+  // argument.
   std::expected<std::string_view, Error> TakeValue(
       const OptionSpec& option, std::optional<std::string_view> inline_value);
-  // Records one occurrence of `option`, with `value` (empty for a flag);
-  // fails when the value is not among the option's choices.
+  // Records one occurrence of `option`, with `value` (empty for a flag).
+  // Fails when the value is not among the option's choices.
   std::expected<void, Error> Add(const OptionSpec& option,
                                  std::string_view value);
   // A kInvalidArgument error of `message`, prefixed by the command's name
@@ -121,11 +127,11 @@ class Parser {
     kEnded,
   };
 
-  // The command it parses, or the program for the global options; outlives
-  // the parser.
+  // The command that the parser parses, or the program for the global
+  // options. It outlives the parser.
   const CommandSpec* spec_;
-  // The arguments left to it: after the program's name for the global
-  // options, after the command's name for a command.
+  // The arguments left to the parser. For the global options, they follow
+  // the program's name. For a command, they follow the command's name.
   std::vector<std::string_view> args_;
   // See the constructor.
   std::string_view command_;
@@ -133,14 +139,13 @@ class Parser {
   std::size_t next_ = 0;
   // Whether options are still recognized.
   Options options_ = Options::kOpen;
-  // What it has parsed so far.
+  // What the parser has parsed so far.
   ParsedCommand parsed_;
 };
 
 namespace {
 
-// How an option is written in messages: --long, or -s when it has no long
-// name.
+// How messages write an option: --long, or -s when it has no long name.
 std::string OptionName(const OptionSpec& option) {
   return option.long_name.empty() ? std::format("-{}", option.short_name)
                                   : std::format("--{}", option.long_name);
@@ -346,16 +351,16 @@ namespace {
 
 // The width of a usage line before it wraps.
 constexpr std::size_t kUsageWidth = 80;
-// The widest an option's names may be for its help to follow on the same
-// line; wider names put the help on the next line.
+// The widest that an option's names may be for its help to follow on the
+// same line. Wider names put the help on the next line.
 constexpr std::size_t kOptionsWidth = 26;
-// The spaces between an option's names and its help, at least.
+// The fewest spaces between an option's names and its help.
 constexpr std::size_t kOptionsGap = 2;
 // The indent of an option's line in a command's help.
 constexpr std::string_view kOptionsIndent = "    ";
 
-// Whether `option` is -h, --help, which every command takes and whose help
-// leaves it out.
+// Whether `option` is -h, --help. Every command takes it, and a command's
+// help leaves it out.
 bool IsHelp(const OptionSpec& option) { return option.long_name == "help"; }
 
 // An option in a usage line: "[-q | --quiet]", "[--devices=<list>]".
@@ -392,8 +397,8 @@ std::string UsageLines(std::string_view prefix,
   return text + '\n';
 }
 
-// The usage tokens of a command's options, and of its arguments; the help
-// option named `help_name`, if any, is left out.
+// The usage tokens of a command's options and arguments. The help option
+// named `help_name`, if any, is left out.
 std::vector<std::string> OptionTokens(const CommandSpec& spec,
                                       std::string_view help_name) {
   std::vector<std::string> tokens;
@@ -427,8 +432,8 @@ std::string OptionHelpLine(const OptionSpec& option) {
                      option.help);
 }
 
-// The line of a command's arguments in its help, when they have choices:
-// "    <shell>                   bash".
+// The line of a command's arguments in its help, when they have choices,
+// such as "    <shell>                   bash".
 std::string ArgumentHelpLine(const CommandSpec& command) {
   return std::format("{}{:<{}}{}\n", kOptionsIndent, command.arguments,
                      kOptionsWidth + kOptionsGap - kOptionsIndent.size(),
@@ -485,8 +490,8 @@ std::string FormatCommandHelp(const CommandSpec& program,
 
 std::expected<std::uint16_t, Error> ParsePort(std::string_view text,
                                               std::string_view option) {
-  // Read into a wider integer, so that a number above 65535 is caught by the
-  // range check rather than wrapped; the whole text must be the number.
+  // Reads into a wider integer, so the range check catches a number above
+  // 65535 rather than wrapping it. The whole text must be the number.
   std::uint32_t port = 0;
   const char* const first = std::to_address(text.begin());
   const char* const last = std::to_address(text.end());

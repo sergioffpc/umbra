@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the umbra app works out the frames of a render.
+// How the umbra app works out the frames of a render. See frames.h.
 //
-// 1. Parse each time code of --frames and --step as a fixed-point decimal,
-//    rejecting a leading dot, an exponent, trailing text and infinities.
-// 2. Count the frames of a range, n = ⌊(end − start) / step + 10⁻⁹⌋ + 1,
-//    where the 10⁻⁹ lets a step that misses the end only by rounding still
-//    reach it; refuse n above 2⁵³, past which a double no longer holds
-//    every frame index exactly.
-// 3. Give frame i the time code start + i × step, rounded to the nearest 10⁻⁹.
+// 1. Parse each time code of --frames and --step as a fixed-point decimal.
+//    Reject a leading dot, an exponent, trailing text and infinities.
+// 2. Count the frames n of a range:
+//
+//      n = ⌊(end − start) / step + 10⁻⁹⌋ + 1
+//
+//    The 10⁻⁹ lets a step that misses the end only by rounding still reach
+//    it. Refuse n above 2⁵³, past which a double no longer holds every frame
+//    index exactly.
+// 3. Give frame i the time code start + i × step, rounded to the nearest
+//    10⁻⁹.
 
 #include "frames.h"
 
@@ -32,11 +36,11 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// A time code: an integer or a decimal fraction ("12", "12.5", "-3"),
-// without an exponent. Fails naming `what` and `text`.
+// Parses a time code: an integer or a decimal fraction without an exponent
+// ("12", "12.5", "-3"). Fails naming `what` and `text`.
 std::expected<double, Error> ParseTimeCode(std::string_view text,
                                            std::string_view what) {
-  // A digit leads, after the sign: ".5" and "1...3" are malformed.
+  // A digit leads, after the sign. So ".5" and "1...3" are malformed.
   const std::string_view digits = text.starts_with('-') ? text.substr(1) : text;
   const bool leads_with_digit =
       !digits.empty() && digits.front() >= '0' && digits.front() <= '9';
@@ -98,10 +102,11 @@ std::expected<double, Error> ParseStep(std::string_view text) {
 }
 
 std::expected<Frames, Error> Frames::Of(const FrameRange& range, double step) {
-  // The most frames a range gives: its frame indices stay exact.
+  // The most frames that a range gives, so that its frame indices stay
+  // exact.
   constexpr double kMaxCount = 9007199254740992.0;  // 2⁵³
-  // A step that does not divide the range exactly still reaches its end
-  // when it misses it by rounding alone.
+  // A step that does not divide the range exactly still reaches the end
+  // when it misses the end by rounding alone.
   constexpr double kTolerance = 1e-9;
   const double count =
       std::floor(((range.end - range.start) / step) + kTolerance) + 1.0;
@@ -119,7 +124,7 @@ std::optional<double> Frames::At(std::uint64_t index) const {
   if (!range_.has_value()) {
     return std::nullopt;
   }
-  // Nanoframes per time code: the precision a time code is rounded to.
+  // Nanoframes per time code, the precision that a time code is rounded to.
   constexpr double kNanoframes = 1e9;
   const double time_code = range_->start + (static_cast<double>(index) * step_);
   return std::round(time_code * kNanoframes) / kNanoframes;
@@ -128,8 +133,8 @@ std::optional<double> Frames::At(std::uint64_t index) const {
 std::expected<Frames, Error> FramesOf(
     const std::optional<FrameRange>& requested,
     const std::optional<FrameRange>& stage, double step) {
-  // ParseFrames has already ordered a requested range; the stage's is
-  // checked here.
+  // ParseFrames has already checked the order of a requested range. This
+  // function checks the stage's range.
   if (requested.has_value()) {
     return Frames::Of(*requested, step);
   }

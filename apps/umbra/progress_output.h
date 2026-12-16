@@ -2,27 +2,30 @@
 // Copyright The Umbra Authors
 //
 // How umbra shows the progress of its work on stderr
-// (docs/adr/0002-cli-diagnostics-on-stderr.md): the sink of core's phases
-// (include/umbra/core/progress.h), which draws one line per phase,
+// (docs/adr/0002-cli-diagnostics-on-stderr.md). This file holds the sink of
+// core's phases (include/umbra/core/progress.h). The sink draws one line
+// per phase:
 //
 //   Loading stage: 100% (3/3 layers), 412 ms, 1,204 prims, done.
 //   Syncing scene:  42% (2,100,000/5,000,000 prims) | 1.2 Mprims/s, ETA 2.40 s
 //   Rendering a.exr:  12% (8/64 passes) | Ctrl-C again within 3 s to cancel
 //
-// A phase's line shows its name, the work done and, once it knows it, the
-// total, in its unit. A timer thread per phase shown reads the phase's
-// counters and draws the line. On a terminal the line is redrawn in place,
-// at most every 100 ms, with the phase's rate and time left when it
-// measures them; otherwise a line is written at every 10%. A phase ends
-// with its "done." line, which adds the time core measured and the sizes
-// it was given, or its "failed." line. One phase shows its line at a time:
-// core begins a phase that runs beside it only once its line may show.
+// A phase's line shows its name and the work done, in the phase's unit. It
+// shows the total too, once the phase knows it. Each phase shown has a timer
+// thread that reads the phase's counters and draws the line:
+// - On a terminal, the line is redrawn in place, at most every 100 ms. It
+//   adds the phase's rate and time left when the phase measures them.
+// - Elsewhere, a new line is written at every 10%.
+// A phase ends with its "done." line or its "failed." line. The "done."
+// line adds the time that core measured and the sizes the phase was given.
+// One phase shows its line at a time. Core begins a phase that runs beside
+// it only once its line may show.
 //
-// A notice of core's (core::SetProgressNotice), such as the countdown of a
-// cancel, ends the line drawn in place after " | ", whichever phase draws
-// it, so that log lines cannot scroll it away; off a terminal, or with
-// progress hidden, it is one info line of the cluster's, once per notice
-// set.
+// A notice is a message of core's (core::SetProgressNotice), such as the
+// countdown of a cancel. On a terminal, it ends the line drawn in place,
+// after " | ", whichever phase draws the line. Log lines then cannot scroll
+// it away. Off a terminal, or with progress hidden, a notice is one info
+// line of the cluster component, once each time a notice is set.
 
 #pragma once
 
@@ -34,20 +37,20 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::diagnostics {
 
-// Whether progress is shown: -q hides it.
+// Whether progress is shown. The -q option hides it.
 enum class ProgressDisplay : std::uint8_t {
-  // No progress line and no timer thread per phase: core's phases are only
-  // timed. A notice is still its info line, which -q hides unless UMBRA_LOG
-  // enables the cluster's.
+  // No progress line and no timer thread per phase. Core still times its
+  // phases. A notice is still an info line, which -q hides unless UMBRA_LOG
+  // enables the cluster component.
   kHidden,
-  // Shown in place on a terminal, at every 10% otherwise.
+  // Shown in place on a terminal, and at every 10% elsewhere.
   kShown,
 };
 
-// Shows the progress of core's phases from now on as `display` asks, in
-// place when stderr is a terminal and at every 10% otherwise, by
-// installing the sink. Call it at startup, before a phase begins; until
-// then nothing is shown, not even a notice.
+// Installs the sink that shows the progress of core's phases, as `display`
+// asks. The line is drawn in place when stderr is a terminal, and at every
+// 10% elsewhere. Call it at startup, before a phase begins. Until then
+// nothing is shown, not even a notice.
 void ConfigureProgress(ProgressDisplay display);
 
 }  // namespace umbra::diagnostics
