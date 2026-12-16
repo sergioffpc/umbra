@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra stop <job|task>``: suspends the running tasks of a job, or a
-task, and takes the rest out of the queue.
+"""``penumbra stop <job|task>`` stops a job, or one task of it.
 
-Each running task's umbra receives SIGTERM, writes its checkpoint and exits
-with 75; nothing is deleted, and rendering the job again resumes it. A job
-or a task with nothing to stop is refused, saying why.
+The command suspends the running tasks and takes the queued ones out of
+the queue. The umbra of each running task receives SIGTERM, writes its
+checkpoint and exits with 75. Nothing is deleted, and rendering the job
+again resumes it. The engine refuses a job or a task with nothing to stop,
+and its message says why.
 """
 
 import argparse

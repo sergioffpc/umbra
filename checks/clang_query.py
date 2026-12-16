@@ -3,18 +3,22 @@
 """The clang-query rules of checks/queries/ over translation units.
 
 Each rule file checks/queries/umbra-<rule>.query binds its matches to the
-rule's name, umbra-<rule>. A match in umbra's own code is an error unless the
-line carries ``// NOLINT(umbra-<rule>): <reason>`` or the line before it
-``// NOLINTNEXTLINE(umbra-<rule>): <reason>``; a suppression without a reason
-does not count.
+rule's name, umbra-<rule>. A match in umbra's own code is an error, unless
+a NOLINT suppresses it:
 
-The unit rules, umbra-unit-field, umbra-unit-parameter, umbra-unit-return and
-umbra-unit-geometry, warn instead of failing until every module carries its
-quantities' units (docs/adr/0069-quantities-carry-their-unit.md, rule 10).
-umbra-unit-geometry, the angles and the lengths, fails in the modules of
-GEOMETRY_MODULES, which are migrated. The unit rules exempt the bridges of
-ext/ and the encoders of the wire and of the files, where a raw number is the
-boundary's own.
+- ``// NOLINT(umbra-<rule>): <reason>`` on the line;
+- ``// NOLINTNEXTLINE(umbra-<rule>): <reason>`` on the line before it.
+
+A suppression without a reason does not count.
+
+The unit rules are umbra-unit-field, umbra-unit-parameter, umbra-unit-return
+and umbra-unit-geometry. They warn instead of failing while some modules
+carry raw numbers for their quantities
+(docs/adr/0069-quantities-carry-their-unit.md, rule 10). umbra-unit-geometry
+covers the angles and the lengths. It fails in the migrated modules,
+GEOMETRY_MODULES, whose angles and lengths carry their units. The unit rules
+exempt the bridges of ext/ and the encoders of the wire and of the files. A
+raw number is what those boundaries take.
 
 Usage: python3 -m checks.clang_query [-p BUILD_DIR] TU...
 """
@@ -56,7 +60,8 @@ MESSAGES = {
 }
 # The rule of the angles and the lengths.
 GEOMETRY_RULE = "umbra-unit-geometry"
-# The rules that warn rather than fail until a module is migrated.
+# The unit rules. They warn rather than fail, except GEOMETRY_RULE in the
+# migrated modules.
 UNIT_RULES = frozenset(
     {
         "umbra-unit-field",
@@ -65,8 +70,8 @@ UNIT_RULES = frozenset(
         GEOMETRY_RULE,
     }
 )
-# The modules whose angles and lengths are migrated, where GEOMETRY_RULE
-# fails.
+# The migrated modules: their angles and lengths carry their units, and
+# GEOMETRY_RULE fails in them.
 GEOMETRY_MODULES = (
     "camera",
     "delegate",

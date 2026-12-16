@@ -114,7 +114,7 @@ def _starts_literal(text: str, start: int) -> bool:
     """Returns whether a literal can start at start.
 
     A quote inside a number is a digit separator, as in ``1'000`` or
-    ``0xFF'FF``. A number starts with a digit; a literal's prefix, as in
+    ``0xFF'FF``. A number starts with a digit. A literal's prefix, as in
     ``u8'a'``, does not.
     """
     word = start
@@ -243,9 +243,9 @@ LINK_DEFINITION = re.compile(r"^\s*\[[^\]]+\]:\s")
 def markdown_prose(text: str) -> list[Line]:
     """Returns the text lines of a Markdown file.
 
-    Left out are: a front matter block, code blocks, fenced or indented,
-    HTML comments and link reference definitions. Headings and tables are
-    kept; ``is_running_text`` tells them apart.
+    The lines leave out a front matter block, code blocks (fenced or
+    indented), HTML comments and link reference definitions. Headings and
+    tables stay. ``is_running_text`` tells them apart.
 
     Args:
         text: The content of the file.
@@ -294,8 +294,8 @@ def _is_indented_code(lines: list[str], index: int) -> bool:
     """Returns whether a line belongs to an indented code block.
 
     A code block is indented by four spaces or more, and follows a blank
-    line. Above that blank line is either more of the block or text that
-    is neither indented nor a list item: inside a list, an indented line
+    line. Above that blank line is either more of the block, or text that
+    is neither indented nor a list item. Inside a list, an indented line
     continues the item.
     """
     while True:

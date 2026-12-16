@@ -2,9 +2,9 @@
 # Copyright The Umbra Authors
 """Source files within their limit of lines.
 
-A file a reader cannot take in whole is read in pieces, and the invariants
-in the part not read are lost; a limit names the files that grew past what
-one reading holds (CONTRIBUTING.md, Style and lint):
+A reader reads a long file in pieces, and loses the invariants of the part
+not read. A limit names the files longer than one reading holds
+(CONTRIBUTING.md, Style and lint):
 
 - a ``.cc`` or ``.cu`` of src/ and apps/umbra/, or the ``.cc.in`` a
   build configures into one: 800 lines;
@@ -13,9 +13,9 @@ one reading holds (CONTRIBUTING.md, Style and lint):
 - tests/, benchmarks/, fuzz/ and every other tree: no limit.
 
 Every line counts, comments and blank lines included, since the reader takes
-them in too; the count is that of ``wc -l``, the line feeds, plus a last line
-left without one. A file that is one concept and cannot be cut cleanly is
-listed in ``EXCEPTIONS`` with the reason it cannot be split; any other file
+them in too. The count is that of ``wc -l``, the line feeds, plus a last
+line left without one. Some files are one concept and cannot be cut cleanly.
+``EXCEPTIONS`` lists each with the reason it cannot be split. Any other file
 over its limit is split along clean boundaries.
 
 Usage: python3 -m checks.file_length [--staged] [--json FILE] [PATH...]

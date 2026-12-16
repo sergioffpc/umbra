@@ -2,22 +2,29 @@
 # Copyright The Umbra Authors
 """The SPDX 2.3 SBOM of the release image.
 
-The SBOM describes the image, which contains umbra and the Ubuntu packages
-that Chisel cut into it; umbra contains the submodules whose license texts it
-installs in /opt/umbra/share/licenses/<component>/, the components of the
-image. Each Ubuntu package comes from Chisel's manifest in the image,
-/var/lib/chisel/manifest.wall, with its version, architecture and copyright
-file, and the license that the Ubuntu table of third_party/versions.md
-declares, if any. Each submodule comes from the table of submodules of that
-file, with its tag, commit, upstream repository (.gitmodules) and license;
-the text of a LicenseRef- license is read from the image. umbra's version is
-the CMake project version, its commit HEAD, and the repository the image's
-org.opencontainers.image.source label.
+The SBOM describes the image. The image contains umbra and the Ubuntu
+packages that Chisel cut into it. umbra contains the submodules whose license
+texts it installs in /opt/umbra/share/licenses/<component>/. Those submodules
+are the components of the image.
 
-The output is deterministic: the creation time is HEAD's commit time, the
-namespace is made of the repository, the version and the image ID, and the
-packages and relationships are sorted. Needs docker, with the image loaded,
-and git.
+- Each Ubuntu package comes from Chisel's manifest in the image,
+  /var/lib/chisel/manifest.wall. The manifest gives its version,
+  architecture and copyright file. Its license is the one that the Ubuntu
+  table of third_party/versions.md declares, if any.
+- Each submodule comes from the table of submodules of that file, with its
+  tag, commit, upstream repository (.gitmodules) and license. The text of a
+  LicenseRef- license is read from the image.
+- umbra's version is the CMake project version, and its commit is HEAD. Its
+  repository is the image's org.opencontainers.image.source label.
+
+The output is deterministic:
+
+- The creation time is HEAD's commit time.
+- The namespace is made of the repository, the version and the image ID.
+- The packages and relationships are sorted.
+
+The command needs docker and git. It pulls the image when docker does not
+have it.
 
 Usage: python3 -m forge image --sbom IMAGE --output FILE
 """
@@ -49,7 +56,8 @@ NOASSERTION = "NOASSERTION"
 LICENSE_REF = re.compile(r"LicenseRef-[A-Za-z0-9.-]+")
 # The characters that an SPDX identifier may not contain.
 NOT_IN_ID = re.compile(r"[^A-Za-z0-9.-]")
-# A row of the Ubuntu packages table: | Name | Needed by | Packages | License |
+# The heading of the Ubuntu packages table. A row of that table reads:
+# | Name | Needed by | Packages | License |
 UBUNTU_SECTION = "## Ubuntu packages"
 
 
@@ -263,7 +271,8 @@ def submodule_packages(
             submodule path.
 
     Returns:
-        The packages, and the errors: a component that is no submodule.
+        The packages, and the errors. An error is a component that is no
+        submodule.
     """
     entries, errors = third_party.read_manifest()
     by_component = {pathlib.PurePosixPath(e.path).name: e for e in entries}
@@ -304,13 +313,13 @@ def extracted_licenses(
     SPDX identifier, that declares the license.
 
     Args:
-        packages: The SPDX packages; those of submodules have the identifier
+        packages: The SPDX packages. Those of submodules have the identifier
             SPDXRef-Submodule-<component>.
         texts: The license files of the image, by path.
 
     Returns:
-        The extracted licensing information, and the errors: a license
-        without a text in the image.
+        The extracted licensing information, and the errors. An error is a
+        license without a text in the image.
     """
     found: dict[str, dict[str, str]] = {}
     for spdx in sorted(packages, key=lambda spdx: spdx["SPDXID"]):

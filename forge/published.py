@@ -2,10 +2,11 @@
 # Copyright The Umbra Authors
 """Whether an image is published in its registry, and its digest there.
 
-Writes the step output ``exists``, ``true`` or ``false``, so that the steps
-that build the image run only when it is missing, and, when it is published,
-``sha256``, the digest a Dockerfile built on the image pins it by. Needs
-docker, logged in to the registry.
+The command writes the step output ``exists``, ``true`` or ``false``. The
+steps that build the image then run only when it is missing. When the image
+is published, the command also writes ``sha256``. A Dockerfile built on the
+image pins it by that digest. The command needs docker, logged in to the
+registry.
 
 Usage: python3 -m forge image --published REF
 """
@@ -26,9 +27,9 @@ def is_published(ref: str) -> bool:
 def digest_of(ref: str) -> str | None:
     """Returns the hex SHA-256 digest of the image ``ref`` in its registry.
 
-    The digest is that of the manifest the tag names, an image index for a
-    multi-platform image, so ``image@sha256:<digest>`` names exactly the image
-    the tag names now.
+    The digest is that of the manifest the tag names. For a multi-platform
+    image, that manifest is an image index. So ``image@sha256:<digest>`` names
+    exactly the image the tag names at this moment.
 
     Returns:
         The 64 hex digits, or None when the registry has no such image.

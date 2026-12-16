@@ -3,8 +3,8 @@
 """Whether a build tree has the GPU module.
 
 The image carries nvcc and the OptiX headers, so UMBRA_GPU (AUTO) builds the
-GPU module, lib/libumbra-gpu.so; its tests need a GPU and run on GPU hosts
-only.
+GPU module, lib/libumbra-gpu.so. The module's tests need a GPU, so they run
+on GPU hosts only.
 
 Usage: python3 -m forge audit --preset (debug | release)
 """

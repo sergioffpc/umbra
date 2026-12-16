@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``python3 -m penumbra``: the penumbra command, as its script runs it."""
+"""``python3 -m penumbra`` runs the penumbra command, as its script does."""
 
-# Python fixes the name of a package's entry point, which is not a valid
-# module name.
+# Python fixes the name of a package's entry point. That name is not a
+# valid module name.
 # pylint: disable=invalid-name
 
 import sys

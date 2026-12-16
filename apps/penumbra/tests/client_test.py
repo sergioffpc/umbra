@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the engine's public API, through the command line's client,
-against SQLite."""
+"""Tests of the engine's public API, against SQLite.
+
+The tests go through the command line's client.
+"""
 
 import inspect
 import re
@@ -22,8 +24,10 @@ TOKEN = "s3cret"
 
 
 class ClientTestCase(fixtures.FarmTestCase):
-    """A test with the API over a farm of its own, and a client of it that
-    records every call it makes."""
+    """A test with the API over a farm of its own.
+
+    The test's client records every call it makes.
+    """
 
     def setUp(self):
         super().setUp()
@@ -55,6 +59,13 @@ class PublicCallsTest(ClientTestCase):
     """Each public call, as the command line makes it."""
 
     def test_each_public_call(self):
+        """Each method of the client makes its public call.
+
+        The client reads each answer into its model.
+
+        The test submits a job, runs one task, reads every view, stops a task
+        and the job, and disables and enables the host.
+        """
         farm = self.client.farm()
         self.assertEqual(farm.mounts, list(self.configuration.mounts))
         job = self.client.submit(fixtures.job(frames=(1, 2, 3)))
@@ -91,6 +102,10 @@ class PublicCallsTest(ClientTestCase):
         )
 
     def test_a_task_name_with_a_step_and_a_fraction(self):
+        """A task's name reaches the engine whole, as one segment of the path.
+
+        The name ``1-2.5x0.5`` holds dots and a step.
+        """
         submission = fixtures.job(frames=(1,))
         submission.tasks[0].name = "1-2.5x0.5"
         job = self.client.submit(submission)
@@ -100,15 +115,23 @@ class PublicCallsTest(ClientTestCase):
 
 
 class RefusalTest(ClientTestCase):
-    """The engine refuses only what its state shows: 401 and 409."""
+    """The engine refuses a call without the token, and what its state shows.
+
+    It does not check a resolved job again.
+    """
 
     def test_a_call_without_the_farm_token_is_401(self):
+        """The engine answers 401 to a call without the farm token."""
         anonymous = client_module.Client(testclient.TestClient(self.app))
         with self.assertRaises(client_module.ClientError) as refused:
             anonymous.jobs()
         self.assertEqual(refused.exception.status, 401)
 
     def test_a_job_of_a_queued_jobs_run_directories_is_409(self):
+        """A job whose run directories a queued job holds gets 409.
+
+        The message names the queued job.
+        """
         first = self.client.submit(fixtures.job())
         with self.assertRaises(client_module.ClientError) as refused:
             self.client.submit(fixtures.job())
@@ -116,6 +139,11 @@ class RefusalTest(ClientTestCase):
         self.assertIn(f"job {first.id}", refused.exception.message)
 
     def test_a_job_is_not_checked_again(self):
+        """The engine does not check a resolved job again.
+
+        A job with a missing scene and an image the engine never resolves is
+        queued.
+        """
         submission = fixtures.job()
         submission.scene = "/nowhere/missing.usda"
         submission.image = "an image the engine never resolves"
@@ -124,6 +152,10 @@ class RefusalTest(ClientTestCase):
         )
 
     def test_stopping_what_cannot_stop_is_409_saying_why(self):
+        """The engine answers 409 to a stop with nothing to stop, and says why.
+
+        The message of a completed job says that it is completed.
+        """
         job = self.client.submit(fixtures.job(frames=(1,)))
         self.introduce()
         self.run_a_task(0)
@@ -143,6 +175,10 @@ class OpenApiTest(ClientTestCase):
         return response.json()["paths"]
 
     def test_it_lists_every_public_call_and_no_agent_call(self):
+        """The OpenAPI description lists every public call, and no agent's.
+
+        The listed methods and paths equal the public calls exactly.
+        """
         paths = self.paths()
         self.assertFalse([path for path in paths if "/agent" in path])
         public = {
@@ -170,11 +206,17 @@ class OpenApiTest(ClientTestCase):
         self.assertEqual(listed, routes)
 
     def test_every_error_is_described(self):
+        """Every call of the OpenAPI description describes its 401."""
         for path, operations in self.paths().items():
             for method, operation in operations.items():
                 self.assertIn("401", operation["responses"], (method, path))
 
     def test_the_client_calls_nothing_outside_the_public_api(self):
+        """The client calls nothing outside the public API.
+
+        Every public method of the client runs, the stream included. Each call
+        it makes matches a path of the OpenAPI description.
+        """
         PublicCallsTest.test_each_public_call(self)
         with server.serve(self.app) as url:
             http = httpx.Client(
@@ -230,9 +272,15 @@ class OpenApiTest(ClientTestCase):
 
 
 class StreamTest(fixtures.FarmTestCase):
-    """The output of a job, streamed as it comes, by a real server."""
+    """A real server streams the output of a job as it comes."""
 
     def test_the_output_of_a_job_streams_as_it_comes(self):
+        """The stream of a job's output gives its lines and events as they come.
+
+        Output from before the call and from another job stays out. The first
+        line is the job's new output, and the next is the event of its
+        completion.
+        """
         app = api.create_app(self.farm, TOKEN)
         job = self.farm.submit(fixtures.job(frames=(1,))).id
         other = self.farm.submit(fixtures.job("other", (1,))).id

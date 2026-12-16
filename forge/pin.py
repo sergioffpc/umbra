@@ -2,8 +2,9 @@
 # Copyright The Umbra Authors
 """The devcontainer must pin the deps image built from the current inputs.
 
-The deps workflow builds that image and commits the pin; image --layer
-computes its reference from the inputs, which deps --pin is given.
+The deps workflow builds that image and commits the pin. image --layer
+computes the image's reference from the inputs. deps --pin takes that
+reference and compares it with the pin.
 
 Usage: python3 -m forge deps --pin IMAGE
 """

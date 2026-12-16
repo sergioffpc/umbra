@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the user commands, against a fake engine, an engine's API over
-a farm in the test's process, and a fake dry-run."""
+"""Tests of the user commands.
+
+The commands reach the engine's API over a farm in the test's process. A
+fake podman gives the dry-run.
+"""
 
 import contextlib
 import io
@@ -24,9 +27,11 @@ TOKEN = "s3cret"
 
 
 class FakePodman:
-    """podman on the submitting machine: an image resolves to IMAGE, and the
-    dry-run gives the time codes the test sets, in a line of the schema the
-    test sets, or of none."""
+    """podman on the submitting machine, faked.
+
+    Every image resolves to IMAGE. The dry-run gives the time codes that the
+    test sets. Its line has the schema that the test sets, or none.
+    """
 
     def __init__(self):
         self.time_codes: list[float | None] = [1, 2, 3]
@@ -57,8 +62,10 @@ class FakePodman:
 
 
 class CommandTestCase(fixtures.FarmTestCase):
-    """A test whose commands reach a farm through its API, and whose farm
-    mounts are directories of the test's."""
+    """A test whose commands reach a farm through its API.
+
+    The farm's mounts are directories of the test.
+    """
 
     def configure(self):
         self.mount = self.directory / "mnt"
@@ -101,6 +108,11 @@ class RenderTest(CommandTestCase):
     """penumbra render checks a job, then queues it."""
 
     def test_tasks_are_chunks_named_as_umbra_names_run_directories(self):
+        """A task holds --chunk frames, named as umbra names its run directory.
+
+        Five frames with --chunk=2 give the tasks 1-2, 3-4 and 5-5, each in its
+        own run directory under the root.
+        """
         self.podman.time_codes = [1, 2, 3, 4, 5]
         status, out, err = self.render("--chunk=2")
         self.assertEqual(status, 0, err)
@@ -110,6 +122,11 @@ class RenderTest(CommandTestCase):
         self.assertEqual(tasks[0].directory, str(self.run_directory("1-2")))
 
     def test_a_step_names_its_tasks(self):
+        """A step other than 1 names the tasks, and reaches umbra.
+
+        The frames 1, 3 and 5 with a step of 2 give the tasks 1-3x2 and 5-5x2.
+        Both the dry-run and the assignment carry --step=2.
+        """
         self.podman.time_codes = [1, 3, 5]
         status, _, err = self.render("--frames=1..5", "--step=2", "--chunk=2")
         self.assertEqual(status, 0, err)
@@ -121,6 +138,10 @@ class RenderTest(CommandTestCase):
         self.assertIn("--step=2", self.take().arguments)
 
     def test_a_scene_outside_the_mounts_is_refused(self):
+        """A scene outside the farm's mounts is a usage error.
+
+        The command refuses it before any dry-run.
+        """
         status, _, err = self.penumbra(
             "render", "/elsewhere/shot.usda", f"--root={self.root}"
         )
@@ -129,6 +150,7 @@ class RenderTest(CommandTestCase):
         self.assertEqual(self.podman.dry_runs, [])
 
     def test_a_root_outside_the_mounts_is_refused(self):
+        """A root outside the farm's mounts is a usage error, which names it."""
         status, _, err = self.penumbra(
             "render", str(self.scene), "--root=/elsewhere"
         )
@@ -136,6 +158,10 @@ class RenderTest(CommandTestCase):
         self.assertIn("the root '/elsewhere'", err)
 
     def test_a_dry_run_refused_is_umbras_message(self):
+        """A dry-run that umbra refuses is a usage error, with umbra's message.
+
+        No job reaches the engine.
+        """
         self.podman.refusal = "error: render: no RenderSettings prim"
         status, _, err = self.render()
         self.assertEqual(status, 2)
@@ -143,6 +169,10 @@ class RenderTest(CommandTestCase):
         self.assertEqual(self.farm.jobs(), [])
 
     def test_a_dry_run_of_another_schema_is_refused(self):
+        """A dry-run line of another schema is a usage error.
+
+        A line of schema 2 queues no job, and the message names the schema.
+        """
         self.podman.schema = 2
         status, _, err = self.render()
         self.assertEqual(status, 2)
@@ -150,6 +180,10 @@ class RenderTest(CommandTestCase):
         self.assertEqual(self.farm.jobs(), [])
 
     def test_a_dry_run_without_a_schema_is_refused(self):
+        """A dry-run line without a schema is a usage error.
+
+        The message says the line has no schema, and no job is queued.
+        """
         self.podman.schema = None
         status, _, err = self.render()
         self.assertEqual(status, 2)
@@ -157,6 +191,10 @@ class RenderTest(CommandTestCase):
         self.assertEqual(self.farm.jobs(), [])
 
     def test_a_job_of_a_queued_jobs_run_directories_is_refused(self):
+        """A job whose run directories a queued job holds is a usage error.
+
+        Rendering the same job twice refuses the second, naming job 1.
+        """
         self.assertEqual(self.render()[0], 0)
         status, _, err = self.render()
         self.assertEqual(status, 2)
@@ -167,6 +205,11 @@ class RunDirectoryTest(CommandTestCase):
     """Each task's run directory decides whether it is queued."""
 
     def test_the_run_directory_rule(self):
+        """Each task's run directory decides whether the task is queued.
+
+        Of four tasks, the completed one is not queued. The one with a
+        checkpoint resumes, and the empty and missing ones start.
+        """
         self.podman.time_codes = [1, 2, 3, 4]
         completed = self.run_directory("1-1")
         completed.mkdir(parents=True)
@@ -186,6 +229,11 @@ class RunDirectoryTest(CommandTestCase):
         )
 
     def test_a_directory_it_cannot_tell_refuses_the_job_naming_each(self):
+        """A run directory that refuses its task refuses the job.
+
+        Two run directories that hold only a user's file are both named. No job
+        reaches the engine.
+        """
         for name in ("1-1", "3-3"):
             refused = self.run_directory(name)
             refused.mkdir(parents=True)
@@ -197,6 +245,11 @@ class RunDirectoryTest(CommandTestCase):
         self.assertEqual(self.farm.jobs(), [])
 
     def test_a_frame_without_its_stats_file_is_not_completed(self):
+        """A task completes only when every frame has its stats file.
+
+        The stats file of frame 1 completes a task of frame 1. It refuses a task
+        of frames 1 and 2.
+        """
         directory = self.directory / "run"
         directory.mkdir()
         (directory / "stats.0001.json").write_text("{}")
@@ -210,6 +263,7 @@ class RunDirectoryTest(CommandTestCase):
         )
 
     def test_every_task_completed_queues_nothing(self):
+        """A job whose every task completed queues nothing, and succeeds."""
         self.podman.time_codes = [1]
         done = self.run_directory("1-1")
         done.mkdir(parents=True)
@@ -224,8 +278,11 @@ class WaitTest(CommandTestCase):
     """--wait exits as umbra render would."""
 
     def wait_for(self, status: int | None, stop: bool = False) -> int:
-        """Renders a job of one task with --wait, while a host runs it to
-        an exit status, or it is stopped."""
+        """Renders a job of one task with --wait.
+
+        Meanwhile a host runs the task to an exit status, or the job is
+        stopped.
+        """
         self.podman.time_codes = [1]
         self.introduce()
         calls = []
@@ -246,23 +303,39 @@ class WaitTest(CommandTestCase):
         return self.render("--wait")[0]
 
     def test_wait_exits_as_umbra_render_would(self):
+        """--wait exits with 0 when every task completed."""
         self.assertEqual(self.wait_for(0), 0)
 
     def test_a_failed_task_exits_with_one(self):
+        """--wait exits with 1 when a task failed.
+
+        The task fails with a usage error, 2.
+        """
         self.assertEqual(self.wait_for(2), 1)
 
     def test_a_stopped_job_exits_with_seventy_five(self):
+        """--wait exits with 75 when the job was stopped."""
         self.assertEqual(self.wait_for(None, stop=True), 75)
 
     def test_a_refused_job_exits_with_two(self):
+        """--wait exits with 2 when the job is refused.
+
+        umbra refuses the dry-run.
+        """
         self.podman.refusal = "error: bad"
         self.assertEqual(self.render("--wait")[0], 2)
 
 
 class OtherCommandsTest(CommandTestCase):
-    """status, log, stop and host."""
+    """The commands status, log, stop and host."""
 
     def test_status_stop_log_and_host(self):
+        """status, log, stop and host show and change the farm.
+
+        While a task runs, status, log and host show it. stop stops a task and
+        the job, then refuses a task with nothing to stop. host disable refuses
+        a host disabled already.
+        """
         self.assertEqual(self.render()[0], 0)
         self.introduce()
         assignment = self.take()
@@ -296,6 +369,10 @@ class OtherCommandsTest(CommandTestCase):
         self.assertIn("disabled already", err)
 
     def test_a_target_that_is_neither_job_nor_task_is_a_usage_error(self):
+        """A target that is neither a job nor a task is a usage error.
+
+        argparse exits with 2 for ``shot010``.
+        """
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as exited:
                 cli.main(["stop", "shot010"])

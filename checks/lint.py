@@ -2,38 +2,50 @@
 # Copyright The Umbra Authors
 """Lints the repository: clang-tidy, the clang-query rules, pylint, actionlint.
 
-clang-tidy (through LLVM's run-clang-tidy, in parallel) and the clang-query
-rules analyse the translation units of the compilation database: all of them,
-or only those the given files affect. pylint lints the Python files and
-actionlint (with shellcheck) the workflows, all of them or those given. The
-Python embedded in the workflows (see ``checks.embedded``) is checked for
-formatting and linted with pylint too.
+clang-tidy and the clang-query rules analyse the translation units of the
+compilation database: all of them, or only those the given files affect.
+LLVM's run-clang-tidy runs clang-tidy in parallel. pylint lints the Python
+files. actionlint, with shellcheck, lints the workflows. Each lints all of
+its files, or those given. The Python embedded in the workflows (see
+``checks.embedded``) gets a formatting check and pylint too.
 
 When the image provides ctcache, clang-tidy runs through it, by way of
-``checks/clang_tidy_cache.py``: a translation unit whose inputs match those
-of an earlier clean run is not analyzed again. The inputs are the
-preprocessed translation unit, with its comments (so a NOLINT counts) and
-its #define and #include directives, clang-tidy's arguments and its
-configuration (``--dump-config``). The cache lives under
-``$XDG_CACHE_HOME/umbra/clang-tidy`` (``~/.cache`` by default), in a
-directory per clang-tidy binary, so that another clang-tidy starts from an
-empty cache; the directories of other binaries are removed. Only clean runs
-are cached: a translation unit with findings is always analyzed again.
+``checks/clang_tidy_cache.py``. ctcache skips a translation unit whose
+inputs match those of an earlier clean run. The inputs are:
 
-With --since BASE, the files are those changed between BASE and HEAD,
-renames counted by both names, as a pull request's CI lints them against its
-base. A change to a file every translation unit depends on, the build's
-configuration, the image's toolchain and dependencies, or the rules and the
-scripts that run them, lints the whole repository instead.
+- the preprocessed translation unit, with its comments, so a NOLINT counts;
+- its #define and #include directives;
+- clang-tidy's arguments;
+- clang-tidy's configuration (``--dump-config``).
 
-The compilation database is this module's: it comes from the debug preset,
-which ``run`` configures (``cmake --preset debug``) so the database is
+The cache lives under ``$XDG_CACHE_HOME/umbra/clang-tidy`` (``~/.cache`` by
+default). Each clang-tidy binary has its own directory, so another
+clang-tidy starts from an empty cache. This module removes the directories
+of other binaries. ctcache caches only clean runs, so it analyzes a
+translation unit with findings again every time.
+
+With --since BASE, the files are those changed between BASE and HEAD. A
+renamed file counts by both names. A pull request's CI lints its changes
+against its base this way. Some changes lint the whole repository instead:
+
+- a file every translation unit depends on;
+- the build's configuration;
+- the image's toolchain and dependencies;
+- the rules and the scripts that run them.
+
+This module owns its compilation database. The database comes from the
+debug preset, which ``run`` configures (``cmake --preset debug``) to keep it
 current. Another build tree given with -p must already have one.
 
-Each tool prints its findings as it always does, and they are read back from
-its output as failures (see ``checks.report``): a clang-tidy diagnostic's rule
-is its check, a pylint message's its symbol, an actionlint error's its rule.
-With --json FILE they are also written as JSON records.
+Each tool prints its findings as it always does. This module reads them
+back from the output as failures (see ``checks.report``). The rule of a
+failure is:
+
+- a clang-tidy diagnostic's check;
+- a pylint message's symbol;
+- an actionlint error's rule.
+
+--json FILE also writes the failures as JSON records.
 
 Usage: python3 -m checks.lint [-p BUILD_DIR] [--json FILE]
                               [--since BASE | PATH...]
@@ -63,11 +75,12 @@ CTCACHE_CLIENT = pathlib.Path("/opt/ctcache/clang_tidy_cache.py")
 # The script through which run-clang-tidy runs clang-tidy and ctcache.
 CLANG_TIDY_CACHE = git.PACKAGE_ROOT / "checks" / "clang_tidy_cache.py"
 
-# The files a change to which may change what a linter reports on files the
-# change does not touch: the build's configuration (every CMakeLists.txt
-# among them), the toolchain and the dependencies the image pins, the
-# linters' configurations and rules, and the scripts that select the files
-# and run the linters. A directory ends with a slash.
+# The files whose change may change what a linter reports on other files:
+# - the build's configuration, every CMakeLists.txt among it;
+# - the toolchain and the dependencies the image pins;
+# - the linters' configurations and rules;
+# - the scripts that select the files and run the linters.
+# A directory ends with a slash.
 WIDE_PATHS = (
     "CMakePresets.json",
     "cmake/",
@@ -163,8 +176,8 @@ def prepare_clang_tidy_cache() -> ClangTidyCache:
     binaries.
 
     Returns:
-        How run-clang-tidy runs clang-tidy through the cache; empty when the
-        image has no ctcache, and clang-tidy then runs uncached.
+        How run-clang-tidy runs clang-tidy through the cache. It is empty
+        when the image has no ctcache. clang-tidy then runs uncached.
     """
     found = shutil.which("clang-tidy")
     if not CTCACHE_CLIENT.is_file() or found is None:
@@ -253,10 +266,10 @@ def changed_since(base: str) -> list[str]:
 def with_dependents(changed: Sequence[str]) -> list[str]:
     """Returns changed files with those a linter must check again with them.
 
-    A Python file may break the modules that import it, and a workflow the
-    ones that call it, so a change to one of them lints every one of its
-    kind; a C++ file's dependents are the translation units that include it,
-    which run finds.
+    A Python file may break the modules that import it. A workflow may break
+    the workflows that call it. So a change to one of them lints every file
+    of its kind. A C++ file's dependents are the translation units that
+    include it, which ``run`` finds.
 
     Args:
         changed: The changed files, relative to the repository root.
@@ -278,8 +291,8 @@ def with_dependents(changed: Sequence[str]) -> list[str]:
 def ensure_compile_database(build_dir: pathlib.Path) -> int:
     """Makes the compilation database of a build tree current.
 
-    Configures the debug preset when the build tree is its own; any other
-    build tree must already hold compile_commands.json.
+    Configures the debug preset when the build tree is the preset's own.
+    Any other build tree must already hold compile_commands.json.
 
     Args:
         build_dir: The build tree holding compile_commands.json.

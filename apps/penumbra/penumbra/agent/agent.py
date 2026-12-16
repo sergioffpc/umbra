@@ -1,37 +1,41 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""What the agent does on its host, one step at a time
+"""The agent runs its host's tasks, one step at a time
 (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
 
-Each step, every heartbeat period H:
+The agent takes one step every heartbeat period H:
 
-1. **Introduce** the host to the engine, if it has not yet: its name,
-   CPUs, GPUs and memory, and the agent's version, which the engine refuses
-   when it is not its own. The engine answers H, the fencing F, the grace
-   period and the farm's mounts.
-2. **Report** each invocation's container that exited, with its exit
-   status, after the output it wrote since its last heartbeat, and remove
-   it once the engine acknowledged it; adopt a running
-   one, the one invocation the host runs. So an agent that restarts finds
-   its invocations by their labels, and loses no exit status.
-3. **Beat**: send the invocation's new output, as ``podman logs
-   --timestamps`` gives it, and the farm's mounts the host lacks. The
-   answer may order the invocation stopped, which the agent does with
+1. **Introduce.** Until the engine knows the host, the agent introduces
+   it. The introduction gives the host's name, CPUs, GPUs and memory, and
+   the agent's version. The engine refuses an agent of another version.
+   The engine answers with H, the fencing F, the grace period and the
+   farm's mounts.
+2. **Report.** The agent reports each invocation whose container exited,
+   with its exit status. It first sends the output the invocation wrote
+   since the last heartbeat. Once the engine acknowledges the report, the
+   agent removes the container. A running container becomes the host's
+   one invocation. An agent that restarts thus finds its invocations by
+   their labels, and loses no exit status.
+3. **Beat.** The agent sends the invocation's new output, as ``podman logs
+   --timestamps`` gives it. It also sends the farm's mounts that the host
+   lacks. The answer may order the invocation stopped. The agent then runs
    ``podman stop``: SIGTERM, which suspends umbra with 75, then SIGKILL
-   after the grace period. It also names the images of the active jobs:
-   the agent removes the others of the repositories it ran.
-4. **Fence**: after F seconds without reaching the engine, stop the
-   invocation as above, and start nothing until the engine answers again.
-   The engine queues the task again only after L, longer than F, H and
-   the grace period together, so by then the host has stopped writing into
-   the task's run directory.
-5. **Take** a task when the host runs none, is not fenced and lacks no
-   mount: pull the job's image, by digest, and start its container. A pull
-   or a start that fails is reported as the host's own fault, which the
-   engine counts toward its quarantine.
+   after the grace period. The answer also names the images of the
+   unfinished jobs. The agent removes the other images of the repositories
+   it ran.
+4. **Fence.** After F seconds without reaching the engine, the agent stops
+   the invocation as above. It starts nothing until the engine answers
+   again. The engine queues the task again only after L. L is longer than
+   F, H and the grace period together. By then the host has stopped writing
+   into the task's run directory.
+5. **Take.** The agent takes a task when the host runs no container, is
+   not fenced and lacks no mount. It pulls the job's image, by digest, and
+   starts its container. A pull or a start that fails is the host's own
+   fault. The agent reports it, and the engine counts it toward the host's
+   quarantine.
 
-On SIGTERM the agent stops its invocation, which suspends, reports it and
-says goodbye (shutdown).
+On SIGTERM, the agent shuts down (shutdown). It stops its invocation, which
+suspends, reports the invocation and says goodbye.
 """
 
 from collections.abc import Callable
@@ -46,20 +50,20 @@ from penumbra.agent import podman as podman_module
 
 log = logging.getLogger("penumbra.agent")
 
-# The fencing F and the grace period of an agent that has not reached the
-# engine since it started, and so does not know the engine's: its
-# configuration's defaults (penumbra.config).
+# The fencing F and the grace period that an agent uses before it first
+# reaches the engine. They are the defaults of the configuration
+# (penumbra.config).
 DEFAULT_FENCE = 60.0
 DEFAULT_GRACE = 300.0
 
 
 class AgentError(Exception):
-    """The agent cannot go on: the engine refused it."""
+    """The engine refused the agent, which cannot go on."""
 
 
 @dataclasses.dataclass(frozen=True)
 class Host:
-    """The host the agent runs on, as it introduces it."""
+    """The host the agent runs on, as the agent introduces it."""
 
     name: str
     cpus: int
@@ -74,14 +78,14 @@ class Running:
     invocation: int
     name: str
     image: str | None
-    # The lines of its output sent to the engine.
+    # How many lines of its output the agent sent to the engine.
     sent: int = 0
     # Whether the agent stopped it already.
     stopped: bool = False
 
 
 class Agent:
-    """An agent, stepped by its caller."""
+    """An agent. Its caller runs each step."""
 
     def __init__(
         self,
@@ -91,10 +95,10 @@ class Agent:
         clock: Callable[[], float],
         exists: Callable[[str], bool] = os.path.isdir,
     ):
-        """Runs an agent.
+        """Makes an agent.
 
         Args:
-            engine: The engine's agents' calls.
+            engine: The calls of the engine's API for agents.
             podman: The host's containers and images.
             host: The host.
             clock: A monotonic clock, in seconds.
@@ -114,8 +118,10 @@ class Agent:
 
     @property
     def period(self) -> float:
-        """How long to wait between two steps: H, or 1 s before the engine
-        said it."""
+        """How long to wait between two steps.
+
+        The period is H, or 1 s until the engine sends H.
+        """
         return self._welcome.heartbeat if self._welcome else 1.0
 
     @property
@@ -149,8 +155,10 @@ class Agent:
             self._take()
 
     def shutdown(self) -> None:
-        """Stops the invocation, which suspends, reports it, and says
-        goodbye."""
+        """Stops the invocation, reports it, and says goodbye.
+
+        The invocation suspends when it stops.
+        """
         if self._current is not None and not self._current.stopped:
             self._stop()
         try:
@@ -187,8 +195,12 @@ class Agent:
         log.info("introduced %s to the engine", self._host.name)
 
     def _report_exited(self) -> None:
-        """Reports each exited container, removing it once acknowledged, and
-        adopts a running one."""
+        """Reports each exited container, and adopts a running one.
+
+        The agent removes an exited container once the engine acknowledges
+        its report. A running container becomes the current invocation,
+        when there is none.
+        """
         try:
             containers = self._podman.containers()
         except podman_module.PodmanError as error:
@@ -240,8 +252,11 @@ class Agent:
                 self._current = None
 
     def _send_rest(self) -> bool:
-        """Sends the output an exited invocation wrote since its last
-        heartbeat, before it is reported and its container removed.
+        """Sends the output an exited invocation wrote since the last
+        heartbeat.
+
+        The agent sends it before it reports the invocation and removes its
+        container.
 
         Returns:
             Whether the engine has it all, so the report may follow.
@@ -311,8 +326,11 @@ class Agent:
         self._remove_images(answer.images)
 
     def _fence(self) -> None:
-        """Fences the agent once the engine was silent for F: stops its
-        invocation, and starts nothing until it answers."""
+        """Fences the agent once the engine was silent for F.
+
+        A fenced agent stops its invocation. It starts nothing until the
+        engine answers.
+        """
         fence = self._welcome.fence if self._welcome else DEFAULT_FENCE
         if self._clock() - self._contact <= fence:
             return
@@ -327,7 +345,11 @@ class Agent:
             self._stop()
 
     def _take(self) -> None:
-        """Takes a task, and starts its invocation, when the host may."""
+        """Takes a task, and starts its invocation, when the host may.
+
+        The host may when it is not fenced, lacks no mount and has no
+        container.
+        """
         if self._fenced or self._current is not None:
             return
         if self._missing:
@@ -352,8 +374,10 @@ class Agent:
             self._start(assignment)
 
     def _start(self, assignment: models.Assignment) -> None:
-        """Pulls an assignment's image and starts its container, reporting a
-        failure as the host's own fault."""
+        """Pulls an assignment's image and starts its container.
+
+        A failure is the host's own fault, and the agent reports it.
+        """
         self._repositories.add(podman_module.repository_of(assignment.image))
         try:
             self._podman.pull(assignment.image)
@@ -405,8 +429,10 @@ class Agent:
             log.warning("cannot report the fault: %s", error)
 
     def _stop(self) -> None:
-        """Stops the invocation: SIGTERM, then SIGKILL after the grace
-        period."""
+        """Stops the invocation.
+
+        Podman sends SIGTERM, then SIGKILL after the grace period.
+        """
         current = self._current
         grace = self._welcome.grace if self._welcome else DEFAULT_GRACE
         try:
@@ -417,8 +443,11 @@ class Agent:
         current.stopped = True
 
     def _remove_images(self, active: list[str]) -> None:
-        """Removes the images of the repositories the agent ran that no
-        active job uses."""
+        """Removes the images that no active job uses.
+
+        Only the repositories the agent ran lose images. The image of the
+        current invocation stays.
+        """
         keep = set(active)
         if self._current is not None and self._current.image:
             keep.add(self._current.image)

@@ -2,13 +2,17 @@
 # Copyright The Umbra Authors
 """The forge command line, parsed and helped from the table of commands.
 
-Each command of ``commands.COMMANDS`` is a subcommand, and each of its
-flavors that a flag selects is in a mutually exclusive group, so that two
-flavors, or a flavor and an option it does not take, are a usage error (exit
-2) that names both. The listing of the commands (``python3 -m forge``,
-``--help`` or ``help``) and the help of each (``help COMMAND`` or ``COMMAND
---help``) are written from the same table, as is the shell completion
-(forge.completion).
+Each command of ``commands.COMMANDS`` is a subcommand. The flavors that a
+flag selects sit in a mutually exclusive group. So two flavors, or a flavor
+and an option it does not take, are a usage error that names both. A usage
+error exits 2.
+
+The same table writes these:
+
+- the listing of the commands: ``python3 -m forge``, ``--help`` or
+  ``help``;
+- the help of each command: ``help COMMAND`` or ``COMMAND --help``;
+- the shell completion (forge.completion).
 """
 
 import argparse
@@ -34,8 +38,8 @@ EPILOG = (
     " lines on stderr. What is marked (CI) needs the variables of a GitHub"
     " Actions run, and fails when they are not set. A usage error exits 2."
 )
-# The width the help is wrapped to, and the column its descriptions start
-# at.
+# The width that the help is wrapped to, and the column where its
+# descriptions start.
 WIDTH = 79
 COLUMN = 26
 # The Options fields, which the options of the command line fill.
@@ -57,8 +61,11 @@ def wrap(text: str, indent: str = "") -> str:
 
 
 def arg_usage(arg: commands.Arg) -> str:
-    """Returns how an argument is written in a usage line, with its short
-    flag, bracketed unless it is required."""
+    """Returns how an argument is written in a usage line.
+
+    The argument shows its short flag. It is bracketed unless it is
+    required.
+    """
     text = arg.usage()
     if not arg.flags:
         return text
@@ -67,8 +74,10 @@ def arg_usage(arg: commands.Arg) -> str:
 
 
 def flavor_usage(command: commands.Command, flavor: commands.Flavor) -> str:
-    """Returns the usage of a flavor, after the program: the arguments of
-    which exactly one is needed are grouped."""
+    """Returns the usage of a flavor, after the program.
+
+    The arguments of which exactly one is needed are grouped.
+    """
     parts = [command.name]
     if flavor.flag is not None:
         parts.append(flavor.flag.usage())
@@ -106,8 +115,11 @@ def ci_mark(ci: bool) -> str:
 
 
 def flavors_line(command: commands.Command) -> str:
-    """Returns the flavors of a command for the listing: the options of its
-    default flavor, then the flag of each other flavor."""
+    """Returns the flavors of a command for the listing.
+
+    The options of its default flavor come first, then the flag of each
+    other flavor.
+    """
     parts = []
     for flavor in command.flavors:
         if flavor.flag is None:
@@ -124,8 +136,7 @@ def flavors_line(command: commands.Command) -> str:
 
 
 def listing() -> str:
-    """Returns the listing of the commands, each with its summary and its
-    flavors."""
+    """Returns the listing of the commands, their summaries and flavors."""
     lines = [f"usage: {USAGE}", "", wrap(DESCRIPTION), "", "commands:"]
     indent = " " * 15
     for command in commands.COMMANDS:
@@ -180,8 +191,11 @@ def arg_help(arg: commands.Arg) -> str:
 
 
 def command_help(command: commands.Command) -> str:
-    """Returns the help of a command: its usage, then each flavor with what
-    it does and derives, its options and an example."""
+    """Returns the help of a command.
+
+    The help gives the command's usage, then each flavor. A flavor shows
+    what it does and derives, its options and an example.
+    """
     lines = [f"usage: {usage(command)}", ""]
     lines.append(wrap(command.summary + ci_mark(command.ci)))
     for flavor in command.flavors:
@@ -231,13 +245,14 @@ class HelpAction(argparse.Action):
 def left_out_or(
     choices: Sequence[str], parse: Callable[[str], object]
 ) -> Callable[[str], object]:
-    """Returns the type of a positional that may be left out: it refuses a
-    value outside the choices, as argparse's choices do, and converts the
-    others with parse.
+    """Returns the type of a positional that may be left out.
 
-    argparse before Python 3.12 runs the type of a positional left out on
-    its default too, which is SUPPRESS, a string: that one is passed through,
-    neither checked nor converted.
+    The type refuses a value outside the choices, as argparse's choices do.
+    It converts the other values with parse.
+
+    argparse before Python 3.12 also runs the type of a positional left out
+    on its default. That default is SUPPRESS, a string. The type passes it
+    through, neither checked nor converted.
     """
 
     def checked(value: str) -> object:
@@ -257,16 +272,16 @@ def left_out_or(
 def add_argument(target, arg: commands.Arg) -> None:
     """Adds an argument of the table to a parser or a group.
 
-    Its value is left out of the namespace when it is not given, so that
-    what was given can be told from what was not.
+    The argument's value is left out of the namespace when it is not given.
+    So what was given can be told from what was not.
     """
     kwargs: dict = {"default": argparse.SUPPRESS, "help": arg.help}
     if arg.switch:
         kwargs["action"] = "store_true"
     else:
-        # A positional that may be left out is checked against its choices
-        # by its type: argparse before Python 3.12 checks the default of one
-        # left out too, which SUPPRESS is not among.
+        # The type checks a positional that may be left out against its
+        # choices. argparse before Python 3.12 also checks the default of a
+        # positional left out, and SUPPRESS is not among the choices.
         optional_positional = arg.nargs == "?" and not arg.flags
         if arg.choices and not optional_positional:
             kwargs["choices"] = arg.choices
@@ -335,8 +350,11 @@ def check_flavor(
     flavor: commands.Flavor,
     namespace: argparse.Namespace,
 ) -> None:
-    """Fails with a usage error when the options given do not fit the
-    flavor: one it does not take, one it needs missing."""
+    """Fails with a usage error when the options given do not fit the flavor.
+
+    An option does not fit when the flavor does not take it. The options
+    also do not fit when one that the flavor needs is missing.
+    """
     taken = {key(arg) for arg in flavor.args}
     if flavor.flag is not None:
         taken.add(key(flavor.flag))
@@ -387,8 +405,8 @@ def options_of(
 def steps(argv: Sequence[str]) -> list[commands.Step]:
     """Returns the steps of a command line, without running them.
 
-    Exits 2 with a usage error when the command line is invalid, and 0 after
-    printing a help it asks for.
+    Exits 2 with a usage error when the command line is invalid. Exits 0
+    after printing a help that the command line asks for.
     """
     root = parser()
     namespace = root.parse_args(argv)
@@ -409,10 +427,13 @@ def main(
         execute: Runs the steps of the command and returns the exit status.
 
     Returns:
-        The process exit status: 0 when every step passed, otherwise the
-        status of the step that failed; 1, reported as an error, when the
-        steps cannot be written (``github.StepError``), such as a flavor
-        whose variables are not set; 2 for a usage error.
+        The process exit status:
+        - 0 when every step passes;
+        - the status of the step that fails;
+        - 1, reported as an error, when the steps cannot be written
+          (``github.StepError``), such as for a flavor whose variables are
+          not set;
+        - 2 for a usage error.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args == ["help"]:

@@ -2,15 +2,21 @@
 # Copyright The Umbra Authors
 """No ELF file may need a GCC runtime: umbra uses the LLVM runtimes only.
 
-Fails when an ELF file under the given files or directories needs a GCC
-runtime (libstdc++, libgcc_s or GCC's libatomic), directly (NEEDED) or
-through its dependencies (ldd), or has a dependency that does not resolve,
-and when there is no ELF file at all (a wrong path). The CUDA driver,
-libcuda.so.1, may stay unresolved in a module loaded at run time
-(no_libcuda.RUNTIME_MODULES): it comes from the host, which CI runners
-lack. Needs llvm-readelf and ldd. ``python3 -m forge audit`` checks the
-build trees with it, the deps workflow the toolchain and deps images, and
-verify-toolchain its test programs.
+The check fails in three cases, for the ELF files under the given files or
+directories:
+
+- An ELF file needs a GCC runtime: libstdc++, libgcc_s or GCC's libatomic.
+  It may need it directly (NEEDED) or through its dependencies (ldd).
+- An ELF file has a dependency that does not resolve.
+- There is no ELF file at all, as for a wrong path.
+
+The CUDA driver, libcuda.so.1, may stay unresolved in a module loaded at run
+time (no_libcuda.RUNTIME_MODULES). The driver comes from the host, which CI
+runners lack. The check needs llvm-readelf and ldd. Three callers run it:
+
+- ``python3 -m forge audit`` checks the build trees;
+- the deps workflow checks the toolchain and deps images;
+- verify-toolchain checks its test programs.
 
 Usage: python3 -m forge audit --no-gcc-runtime PATH...
 """
@@ -22,8 +28,8 @@ import re
 from forge import elf
 from forge import no_libcuda
 
-# compiler-rt's own atomics library is libclang_rt.atomic.so, which this does
-# not match.
+# compiler-rt's own atomics library is libclang_rt.atomic.so, which this
+# pattern does not match.
 GCC_RUNTIME = re.compile(
     r"libstdc\+\+\.so|libgcc_s\.so|(^|[^_.0-9A-Za-z])libatomic\.so"
 )

@@ -2,17 +2,19 @@
 # Copyright The Umbra Authors
 """The host's containers and images, through the podman command line.
 
-The agent runs in a container of its own, with the rootless podman socket
-of a user of the host's own; ``podman --url`` reaches it. Each invocation is
-a container named ``penumbra-<invocation>`` and labeled with its
-invocation, job and task, so that an agent that restarts finds its
-invocations again. A container keeps its exit status until it is removed,
-which the agent does only once the engine acknowledged it.
+The agent runs in a container of its own. It gets the rootless podman
+socket of a user of the host, and ``podman --url`` reaches that socket.
 
-Each invocation runs as the container's root, which rootless podman maps to
-the host's user: so the files umbra writes on the farm's mounts are that
-user's. It runs on the host's network, with the host's GPUs through their
-CDI specification, and with the farm's mounts at the same paths.
+Each invocation is a container named ``penumbra-<invocation>``. Its labels
+give its invocation, job and task. An agent that restarts thus finds its
+invocations again. A container keeps its exit status until it is removed.
+The agent removes it only once the engine acknowledges its report.
+
+Each invocation runs as the container's root. Rootless podman maps that
+root to the host's user, so the files umbra writes on the farm's mounts
+belong to that user. The container runs on the host's network. It gets the
+host's GPUs through their CDI specification, and the farm's mounts at the
+same paths.
 """
 
 from collections.abc import Sequence
@@ -29,7 +31,7 @@ GPUS = "nvidia.com/gpu=all"
 
 
 class PodmanError(Exception):
-    """A podman command failed, with what it said."""
+    """A podman command that failed, with what podman said."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -49,8 +51,11 @@ def container_name(invocation: int) -> str:
 
 
 def repository_of(image: str) -> str:
-    """Returns an image reference's repository, without tag or digest:
-    ``registry:5000/umbra`` for ``registry:5000/umbra:0.3.0``."""
+    """Returns an image reference's repository, without tag or digest.
+
+    The repository of ``registry:5000/umbra:0.3.0`` is
+    ``registry:5000/umbra``.
+    """
     image = image.split("@", 1)[0]
     head, _, last = image.rpartition("/")
     last = last.split(":", 1)[0]
@@ -58,7 +63,7 @@ def repository_of(image: str) -> str:
 
 
 class Podman:
-    """podman's command line, on the socket of a URL."""
+    """podman's command line, on the socket at a URL."""
 
     def __init__(self, url: str | None = None, program: str = "podman"):
         """Runs podman, against the service at a URL when one is given."""
@@ -145,7 +150,10 @@ class Podman:
         return done.splitlines()
 
     def stop(self, name: str, grace: float) -> None:
-        """Stops a container: SIGTERM, then SIGKILL after the grace period."""
+        """Stops a container.
+
+        podman sends SIGTERM, then SIGKILL after the grace period.
+        """
         self._run("stop", f"--time={round(grace)}", name)
 
     def remove(self, name: str) -> None:

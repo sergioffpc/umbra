@@ -27,8 +27,8 @@ from checks import sources
 RULE = "namespace"
 
 MODULE_TREES = (("include", "umbra"), ("src",), ("tests",), ("benchmarks",))
-# Comments, string and character literals, and preprocessor lines: blanked out
-# before the namespaces and braces are read.
+# Comments, string and character literals, and preprocessor lines. The
+# validator blanks them out before it reads the namespaces and braces.
 NOISE = re.compile(
     r"//[^\n]*"
     r"|/\*.*?\*/"

@@ -5,18 +5,24 @@
 The release image (docker/umbra.Dockerfile) runs umbra as user and group
 65532, from /work, with ``--help`` as its default command. Its file system
 holds umbra's tree under /opt/umbra, its bash completion and the Ubuntu
-libraries it needs, with no shell, no package manager and no other program.
+libraries it needs. It has no shell, no package manager and no other program.
 The image of each architecture carries the GPU module
 (docs/adr/0062-gpu-devices-on-both-architectures.md).
 
-The contract is read from the image configuration and from the file system of
-a container created from it. umbra then runs with no network: with no
-argument, ``version --build-options``, ``devices`` (where the GPU module must
-load, though without a GPU it finds no device) and ``render`` of
-the repository's Cornell box, mounted read-only, into /work.
+The command reads the contract from the image configuration. It also reads
+the file system of a container created from the image. Then it runs umbra
+with no network, four times:
+
+1. with no argument;
+2. ``version --build-options``;
+3. ``devices``, where the GPU module must load, though without a GPU it
+   finds no device;
+4. ``render`` of the repository's Cornell box, mounted read-only, into
+   /work.
+
 The image is one platform image, which runs on a machine of its
-architecture. It needs docker, and pulls the image when docker does not have
-it.
+architecture. The command needs docker. It pulls the image when docker does
+not have it.
 
 Usage: python3 -m forge release --image IMAGE
 """
@@ -55,8 +61,9 @@ REQUIRED = (
 )
 GPU_MODULE = "opt/umbra/lib/libumbra-gpu.so"
 PROGRAM = re.compile(r"^(usr/)?s?bin/.")
-# A shell or package manager program, matched on files only: base-files
-# ships /etc/dpkg/origins, the vendor of the release, which is no program.
+# A shell or package manager program, matched on files only. base-files
+# ships /etc/dpkg/origins, the vendor of the release. So the directory
+# /etc/dpkg exists, and it is no program.
 SHELL_OR_PACKAGE_MANAGER = re.compile(
     r"(^|/)(sh|bash|dash|busybox|apt|apt-get|dpkg)$"
 )

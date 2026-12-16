@@ -9,9 +9,9 @@
     [footers]
 
 - type: one of TYPES;
-- scope: optional; a module (a directory directly under src/) or one of
-  FIXED_SCOPES, among them penumbra, the application of apps/penumbra, and
-  release, the release's images and assets;
+- scope: optional. A module (a directory directly under src/), or one of
+  FIXED_SCOPES. Among those are penumbra, the application of apps/penumbra,
+  and release, the release's images and assets;
 - description: English (ASCII), imperative, starting with a lowercase letter,
   no trailing period;
 - header: at most MAX_HEADER_LENGTH characters;
@@ -19,13 +19,16 @@
 - sign-off: a ``Signed-off-by: Name <email>`` trailer whose email is the
   author's (the Developer Certificate of Origin), when an author is given.
 
-A message read from FILE is checked without a sign-off, as for a pull request
-title; with --sign-off it must carry the sign-off of the author git would
-record (``git var GIT_AUTHOR_IDENT``). With --since BASE, the commits of
-BASE..HEAD are validated instead, sign-off included, as CI validates those of
-a pull request: merge commits are skipped, and nothing is validated when BASE
-does not exist (a shallow clone, for example). With --json FILE the failures
-are also written as JSON records (see ``checks.report``).
+This module checks a message read from FILE without a sign-off, as for a pull
+request title. With --sign-off, the message must carry the sign-off of the
+author git would record (``git var GIT_AUTHOR_IDENT``).
+
+With --since BASE, this module validates the commits of BASE..HEAD instead,
+sign-off included. CI validates the commits of a pull request this way. It
+skips merge commits. It validates nothing when BASE does not exist, as in a
+shallow clone.
+
+--json FILE also writes the failures as JSON records (see ``checks.report``).
 
 Usage: python3 -m checks.commit_message [--allow-autosquash] [--sign-off] FILE
        (FILE is ``-`` to read the message from stdin)
@@ -181,7 +184,7 @@ def _validate_description(description: str) -> list[str]:
 
 
 def validate_header(header: str, scopes: frozenset[str]) -> list[str]:
-    """Validates a commit header; also used for pull request titles.
+    """Validates a commit header, or a pull request title.
 
     Args:
         header: The first line of the commit message.

@@ -2,13 +2,15 @@
 # Copyright The Umbra Authors
 """Checks out the submodules that a layer image is built from.
 
-Only the submodules among the layer's inputs (see ``layer_image``) are
-checked out, at depth 1, with the nested submodules a layer needs
-(``NESTED``) and the Git LFS files of those that keep them there (``LFS``),
-which need git-lfs. With --touch, every file of each checked-out
-submodule then gets the time of the submodule's commit as its modification
-time, so that a build tree restored from a cache is newer than the sources
-and ninja resumes instead of rebuilding everything. Needs git.
+The command checks out only the submodules among the layer's inputs (see
+``layer_image``), at depth 1. It adds the nested submodules a layer needs
+(``NESTED``). It pulls the Git LFS files of the submodules that keep files
+there (``LFS``), which needs git-lfs.
+
+With --touch, every file of each checked-out submodule then gets the time of
+the submodule's commit as its modification time. A build tree restored from
+a cache is then newer than the sources, so ninja resumes instead of
+rebuilding everything. The command needs git.
 
 Usage: python3 -m forge deps --checkout-submodules LAYER [--touch]
 """
@@ -23,8 +25,8 @@ from forge import github
 from forge import layer_image
 
 # The nested submodules a build needs, by the submodule that holds them. Open
-# Image Denoise's external/composable_kernel is left out: only its HIP device
-# uses it.
+# Image Denoise's external/composable_kernel is left out, since only its HIP
+# device uses it.
 NESTED = {
     "third_party/oidn": ("weights", "external/cutlass"),
 }
@@ -65,8 +67,8 @@ def checked_out() -> list[pathlib.Path]:
 def touch(submodule: pathlib.Path) -> None:
     """Sets the times of a submodule's files to its commit time.
 
-    The submodule's .git is left alone; symbolic links get the time
-    themselves, not their target.
+    The function leaves the submodule's .git alone. A symbolic link gets the
+    time itself, and its target keeps its own.
     """
     commit_time = int(
         git.run("-C", str(submodule), "log", "-1", "--format=%ct")

@@ -3,8 +3,8 @@
 """NOLINT suppressions that name their checks and give a reason.
 
 Every NOLINT, NOLINTNEXTLINE and NOLINTBEGIN in C++ names each suppressed
-check in full (no wildcard) and gives a reason after a colon; NOLINTEND names
-the checks of its NOLINTBEGIN::
+check in full, with no wildcard. It gives a reason after a colon. NOLINTEND
+names the checks of its NOLINTBEGIN::
 
     // NOLINT(bugprone-narrowing-conversions): <reason>
     // NOLINTNEXTLINE(umbra-bool-parameter): <reason>

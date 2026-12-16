@@ -2,11 +2,14 @@
 # Copyright The Umbra Authors
 """The ELF files under some paths, and the libraries they need.
 
-The helpers of the ELF rules ``no_gcc_runtime``, ``no_libcuda`` and
-``no_sve``, and the driver they share (audit). An ELF file is a regular file,
-not a symbolic link, that starts with the ELF magic number. Its machine is
-read from its header, its NEEDED entries with llvm-readelf, and the libraries
-it loads, through its dependencies too, with ldd.
+The module holds the helpers of the ELF rules ``no_gcc_runtime``,
+``no_libcuda`` and ``no_sve``, and the driver they share (audit). An ELF file
+is a regular file, not a symbolic link, that starts with the ELF magic number.
+The module reads three things of an ELF file:
+
+- its machine, from its header;
+- its NEEDED entries, with llvm-readelf;
+- the libraries it loads, through its dependencies too, with ldd.
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -30,7 +33,7 @@ EM_AARCH64 = 183
 def files(paths: Sequence[str]) -> Iterator[str]:
     """Yields the ELF files under the given files or directories.
 
-    A path that does not exist is reported on stderr and skipped; symbolic
+    A path that does not exist is reported on stderr and skipped. Symbolic
     links are not followed.
 
     Args:
@@ -65,8 +68,9 @@ def is_elf(path: str) -> bool:
 
 
 def machine(path: str) -> int | None:
-    """Returns the e_machine of an ELF file's header, or None when the
-    header cannot be read.
+    """Returns the e_machine of an ELF file's header.
+
+    Returns None when the header cannot be read.
 
     e_machine is in the byte order that e_ident[EI_DATA] gives.
     """
@@ -87,10 +91,10 @@ def audit(
     file_errors: Callable[[str], list[str] | None],
     summary: Callable[[int, int, str], str],
 ) -> int:
-    """Checks the ELF files under the given paths with one rule, reporting
-    each error.
+    """Checks the ELF files under the given paths with one rule.
 
-    Also fails when there is no ELF file at all (a wrong path).
+    The function reports each error. It also fails when there is no ELF file
+    at all, as for a wrong path.
 
     Args:
         paths: Files or directories.
@@ -160,9 +164,9 @@ def loaded(path: str) -> list[str] | None:
     """Returns the lines of ldd for an ELF file.
 
     Returns:
-        The libraries that the file loads, one line each, or None when ldd
-        fails, as on a file that is not dynamically linked (an object, a
-        static program).
+        The libraries that the file loads, one line each. None when ldd
+        fails, as on a file that is not dynamically linked: an object, or a
+        static program.
 
     Raises:
         StepError: ldd cannot start.

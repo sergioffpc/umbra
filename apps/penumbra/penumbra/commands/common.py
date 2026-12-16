@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""What the user commands share: the engine's client, how a job or a task is
-named, how errors end a command, and tables.
+"""The helpers that the user commands share.
 
-A job is named by its id, ``12``; a task by its job's id and its name,
-``12/1-4``. An error the engine answers ends the command with its message:
-with 2 when the engine refused what was asked (a 4xx), as a usage error,
-and with 1 when it could not be reached or failed.
+They are the engine's client, the names of jobs and tasks, the errors that
+end a command, and tables.
+
+The command line names a job by its id, ``12``. It names a task by its
+job's id and its name, ``12/1-4``. An error that the engine answers ends
+the command with the engine's message. The exit status depends on the
+error:
+
+- 2, a usage error, when the engine refused the call (a 4xx);
+- 1 when the engine could not be reached, or failed.
 """
 
 import argparse
@@ -20,14 +25,17 @@ from penumbra import client as client_module
 from penumbra import exit_status
 from penumbra import token as token_module
 
-# The commands' exit statuses, umbra's (penumbra.exit_status).
+# The commands' exit statuses, which are umbra's (penumbra.exit_status).
 EXIT_SUCCESS = exit_status.SUCCESS
 EXIT_FAILURE = exit_status.FAILURE
 EXIT_USAGE = exit_status.USAGE
 
 
 class CommandError(Exception):
-    """A command that cannot go on, with its exit status and message."""
+    """A command that cannot go on.
+
+    The error carries the command's exit status and a message.
+    """
 
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -50,7 +58,7 @@ def target(text: str) -> Target:
     """Reads a job's id, ``12``, or a task's, ``12/1-4``.
 
     Raises:
-        argparse.ArgumentTypeError: It is neither.
+        argparse.ArgumentTypeError: The text names neither.
     """
     job, _, task = text.partition("/")
     if not job.isdigit() or (text.count("/") and not task):
@@ -77,8 +85,10 @@ def add_engine_options(parser: argparse.ArgumentParser) -> None:
 
 
 def client(arguments: argparse.Namespace) -> client_module.Client:
-    """Returns the engine's client: the one the caller gave, or one
-    connected to --engine with the farm token.
+    """Returns the engine's client.
+
+    The client is the one the caller gave, or else a new one. A new client
+    connects to --engine with the farm token.
 
     Raises:
         CommandError: There is no farm token.
@@ -96,14 +106,18 @@ def client(arguments: argparse.Namespace) -> client_module.Client:
 
 
 def refused(error: client_module.ClientError) -> CommandError:
-    """Returns the command's end for an error of the engine's."""
+    """Returns the error that ends a command, for an engine's error."""
     if error.status is not None and 400 <= error.status < 500:
         return CommandError(EXIT_USAGE, error.message)
     return CommandError(EXIT_FAILURE, error.message)
 
 
 def run(command, arguments: argparse.Namespace) -> int:
-    """Runs a command, and ends it with its error's status and message."""
+    """Runs a command.
+
+    An error ends the command. Its message goes to stderr, and its status
+    is the command's exit status.
+    """
     try:
         return command(arguments)
     except client_module.ClientError as error:

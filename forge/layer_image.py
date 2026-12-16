@@ -3,7 +3,7 @@
 """The content-addressed image reference of a container image layer.
 
 Every workflow that builds or pins a layer image computes its reference here,
-so that they all agree on tags. The recipe::
+so that the workflows agree on tags. The recipe::
 
     tag = first 16 hex digits of sha256 over
             "parent <parent image ref>\\n"     (layers with a parent only)
@@ -11,32 +11,50 @@ so that they all agree on tags. The recipe::
     ref = ghcr.io/<owner>/umbra-<layer>:<tag>
 
 ``git ls-tree`` lists the mode, object id and path of every tracked file
-under the input paths, and the commit of every submodule among them. The tag
-therefore changes exactly when a submodule commit, a patch, a dependency build
-file or a Dockerfile of the layer (or its parent's tag) changes, and it is
-computed from the commit alone, without checking out submodules.
+under the input paths. It also lists the commit of every submodule among
+them. The tag therefore changes exactly when one of these changes:
 
-A layer's inputs are: its Dockerfile, .dockerignore and any other file its
-Dockerfile reads (e.g. docker/python-tools.txt), the dependency build files
-every layer uses (third_party/CMakeLists.txt, third_party/cmake/), its layer
-file and its layer directory of helpers only it uses (layers/<layer>/, if
-any), and for each of its dependencies the submodule, its config/ file and
-its patches/ directory. Nothing only another layer uses may be an input, or
-that layer's changes would rebuild this one. To add a layer, add an entry to
-LAYERS with its paths and its parent layer.
+- a submodule commit;
+- a patch;
+- a dependency build file;
+- a Dockerfile of the layer;
+- the parent's tag.
+
+The tag is computed from the commit alone, without checking out submodules.
+
+A layer's inputs are:
+
+- its Dockerfile, .dockerignore, and any other file its Dockerfile reads,
+  such as docker/python-tools.txt;
+- the dependency build files every layer uses: third_party/CMakeLists.txt
+  and third_party/cmake/;
+- its layer file, and its layer directory of helpers only it uses
+  (layers/<layer>/), if any;
+- for each of its dependencies, the submodule, its config/ file and its
+  patches/ directory.
+
+A file that only another layer uses is not an input. Otherwise that other
+layer's changes rebuild this one. To add a layer, add an entry to LAYERS
+with its paths and its parent layer.
 
 Each layer is built natively for every architecture in ARCHES
-(docs/adr/0029-linux-arm64-is-a-native-target.md), and each build is pushed
-as a platform image, ``ref-<arch>``. ``ref`` itself is the manifest list that
-joins them (``python3 -m forge image --manifest-list``), from which docker
-and podman pull the image of the machine's architecture. The inputs are the
-same for every architecture, so the architectures share the tag.
+(docs/adr/0029-linux-arm64-is-a-native-target.md). Each build is pushed as a
+platform image, ``ref-<arch>``. ``ref`` itself is the manifest list that
+joins them (``python3 -m forge image --manifest-list``). From that list,
+docker and podman pull the image of the machine's architecture. The inputs
+are the same for every architecture, so the architectures share the tag.
 
-The step outputs are ``tag``, ``image`` (the reference without the tag),
-``ref`` (``image:tag``), ``submodules``, the space-separated paths of the
-submodules among the layer's inputs, to check out before building it, and,
-with ``--arch``, ``platform_ref``, the platform image of that architecture.
-Needs git and GITHUB_REPOSITORY_OWNER.
+The step outputs are:
+
+- ``tag``;
+- ``image``, the reference without the tag;
+- ``ref``, ``image:tag``;
+- ``submodules``, the space-separated paths of the submodules among the
+  layer's inputs, to check out before building the layer;
+- with ``--arch``, ``platform_ref``, the platform image of that
+  architecture.
+
+The command needs git and GITHUB_REPOSITORY_OWNER.
 
 Usage: python3 -m forge image --layer {toolchain,deps} [--arch {amd64,arm64}]
 """
@@ -56,8 +74,8 @@ OPTIONAL_INPUTS = "third_party/patches/"
 # The git mode of a submodule.
 GITLINK_MODE = "160000"
 TAG_LENGTH = 16
-# The architectures every layer is built for, as Docker names them: the
-# TARGETARCH of a build and the architecture of a platform linux/<arch>.
+# The architectures every layer is built for, as Docker names them. Each is
+# the TARGETARCH of a build and the architecture of a platform linux/<arch>.
 ARCHES = ("amd64", "arm64")
 
 

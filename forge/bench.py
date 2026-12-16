@@ -2,44 +2,60 @@
 # Copyright The Umbra Authors
 """Runs the benchmarks of the release build and files their results.
 
-Two tiers of cases run. The micro tier is the Google Benchmark cases: each
-benchmark executable of build/release/bin runs with Google Benchmark's JSON
-output. The macro tier renders whole scenes with umbra and reads the
-figures of its stats report (forge/bench_macro.py), on the scenes that
-forge/bench_scenes.py generates first, which some micro cases open too.
-Every case of both goes into one results file,
-build/bench/results/<date>-<commit>-<machine>.json:
+Two tiers of cases run:
+
+- The micro tier is the Google Benchmark cases. Each benchmark executable
+  of build/release/bin runs with Google Benchmark's JSON output.
+- The macro tier renders whole scenes with umbra, and reads the figures of
+  its stats report (forge/bench_macro.py).
+
+forge/bench_scenes.py first generates the scenes. The macro tier renders
+them, and some micro cases open them too. Every case of both tiers goes
+into one results file, build/bench/results/<date>-<commit>-<machine>.json:
 
 - ``date``: when the run started, UTC, ``YYYYMMDDTHHMMSSZ``;
-- ``commit``: the first 12 digits of the commit built, ``-dirty`` when the
-  tree had changes;
-- ``machine``: the machine key, a hash of the CPU's model, its cores, the
-  GPUs and the architecture the build targets, so that the runs of two
-  machines, or of x86-64 and arm64, never mix.
+- ``commit``: the first 12 digits of the commit built, with ``-dirty``
+  when the tree has changes;
+- ``machine``: the machine key.
 
-The file holds ``schema`` (1), ``date``, ``commit`` (in full), ``suite``,
-``machine``, the ``context`` of the run (benchmarks/main.cc) and ``cases``,
-each with its ``name``, ``tier`` (``micro`` or ``macro``), ``executable``,
-the ``seconds`` of an iteration in each repetition (of a phase in each run,
-for a macro case), their ``median``, ``q1``
-and ``q3`` (Hyndman and Fan's definition 7, as benchmarks/micro.cc), and
-the median of each counter over the repetitions. A run of the macro tier
-alone takes its context from a benchmark executable's ``--umbra_context``.
+The machine key is a hash of the CPU's model, its cores, the GPUs and the
+architecture that the build targets. The runs of two machines, or of
+x86-64 and arm64, then never mix.
+
+The file holds these fields:
+
+- ``schema``: 1;
+- ``date`` and ``commit``, the commit in full;
+- ``suite``, ``label`` and ``machine``;
+- ``context``: the context of the run (benchmarks/main.cc);
+- ``cases``: the cases.
+
+Each case holds these fields:
+
+- ``name``, ``tier`` (``micro`` or ``macro``) and ``executable``;
+- ``seconds``: the time of an iteration in each repetition, or of a phase
+  in each run for a macro case;
+- ``median``, ``q1`` and ``q3`` of those times: Hyndman and Fan's
+  definition 7, as in benchmarks/micro.cc;
+- the median of each counter over the repetitions.
+
+A run of the macro tier alone takes its context from a benchmark
+executable's ``--umbra_context``.
 
 The suites:
 
 - ``quick``: the micro defaults, 5 repetitions after a 0.5 s warm-up, and
   3 renders of each scene after one dropped;
-- ``full``: 10 repetitions, and the cases' larger sizes, and 7 renders;
+- ``full``: 10 repetitions, the cases' larger sizes, and 7 renders;
 - ``smoke``: every case once, without warm-up, to catch a case that
   crashes; its numbers mean nothing.
 
-The suite is also given to the cases as the environment variable
-UMBRA_BENCH_SUITE (benchmarks/micro.h). Only numbers of a Release build
-count: a run of another build type is refused. A CPU frequency governor
-other than ``performance`` is warned about, since it lets the clock drop
-between repetitions. A case that fails, or an executable that crashes,
-fails the command; a slower number never does.
+The cases also get the suite in the environment variable UMBRA_BENCH_SUITE
+(benchmarks/micro.h). Only the numbers of a Release build count. The
+command refuses a run of another build type. It warns of a CPU frequency
+governor other than ``performance``, which lets the clock drop between
+repetitions. A case that fails, or an executable that crashes, fails the
+command. A slower number never does.
 
 Usage: python3 -m forge bench [--suite quick|full|smoke] [--label gpu]
     [--tier micro|macro] [--filter REGEX]
@@ -71,8 +87,8 @@ SCHEMA = 1
 SUITES = ("quick", "full", "smoke")
 TIERS = ("micro", "macro")
 LABELS = ("gpu",)
-# The executable of the cases that need a GPU: --label gpu runs only it,
-# and without a label it is left out.
+# The executable of the cases that need a GPU. --label gpu runs only this
+# executable. A run without a label leaves it out.
 GPU_EXECUTABLE = "umbra_gpu_benchmarks"
 # The flags of each suite, on top of the defaults of benchmarks/main.cc.
 SUITE_FLAGS = {
@@ -124,8 +140,8 @@ def machine_key(context: Mapping[str, str]) -> str:
             missing.
 
     Returns:
-        12 hexadecimal digits of the SHA-256 of the fields, as JSON so that
-        no field's end slides into the next one's start.
+        12 hexadecimal digits of the SHA-256 of the fields. The fields are
+        hashed as JSON, so no field's end slides into the next one's start.
     """
     fields = [context.get(name, "unknown") for name in MACHINE_FIELDS]
     digest = hashlib.sha256(json.dumps(fields).encode())
@@ -136,7 +152,7 @@ def quartiles(values: Sequence[float]) -> tuple[float, float, float]:
     """Returns the first quartile, the median and the third of `values`.
 
     Each interpolates linearly between the order statistics around it
-    (Hyndman and Fan's definition 7); a single value is all three.
+    (Hyndman and Fan's definition 7). A single value is all three.
     """
     if len(values) == 1:
         return values[0], values[0], values[0]
@@ -156,7 +172,9 @@ class RunError(Exception):
 
 def cases(output: Mapping[str, Any], executable: str) -> list[dict[str, Any]]:
     """Returns the cases of an executable's JSON output, in the results'
-    layout, those skipped left out.
+    layout.
+
+    The cases that were skipped are left out.
 
     Args:
         output: The JSON that Google Benchmark wrote.
@@ -171,8 +189,8 @@ def cases(output: Mapping[str, Any], executable: str) -> list[dict[str, Any]]:
             name = run.get("name")
             message = run.get("error_message")
             raise RunError(f"{executable}: {name}: {message}")
-        # A case skipped with a message (SkipWithMessage) did not run: its
-        # time is 0 and it has nothing to file.
+        # A case skipped with a message (SkipWithMessage) does not run. Its
+        # time is 0, and it has nothing to file.
         if run.get("run_type", "iteration") != "iteration" or run.get(
             "skipped"
         ):
@@ -210,9 +228,9 @@ def executables(label: str | None) -> list[pathlib.Path]:
     """Returns the benchmark executables that a run with `label` runs.
 
     Raises:
-        RunError: The build has no benchmark executable, whose context the
-            Release check and the governor's warning read; or --label gpu,
-            and the build has no GPU benchmarks.
+        RunError: The build has no benchmark executable. The Release check
+            and the governor's warning read an executable's context. Or the
+            label is gpu, and the build has no GPU benchmarks.
     """
     every = sorted(BIN_DIR.glob("umbra_*_benchmarks"))
     if label == "gpu":
@@ -272,8 +290,10 @@ def run_executable(
 
 
 def machine_context(path: pathlib.Path) -> dict[str, str]:
-    """Returns the context that the benchmark executable `path` records,
-    without running a case: that of a run of the macro tier alone.
+    """Returns the context that the benchmark executable `path` records.
+
+    The executable runs no case. A run of the macro tier alone uses this
+    context.
 
     Raises:
         RunError: It failed, or its output cannot be read.

@@ -2,17 +2,18 @@
 # Copyright The Umbra Authors
 """Time codes as umbra writes them, and the command line of a task's run.
 
-umbra names a run directory after its frames, ``<first>-<last>``, with
-``x<step>`` after them when the step is not 1 (include/umbra/resume/
-run_directory.h), each time code in fixed notation, the shortest decimal
-that reads back to the same double: ``1``, ``2.5``, ``-5``. penumbra names
-its tasks, and so their run directories, the same way, so that a task's run
-directory is the one ``umbra render`` writes into.
+umbra names a run directory after its frames: ``<first>-<last>``, then
+``x<step>`` when the step is not 1 (include/umbra/resume/run_directory.h).
+Each time code is in fixed notation, the shortest decimal that reads back
+to the same double: ``1``, ``2.5``, ``-5``. penumbra names its tasks, and
+so their run directories, the same way. A task's run directory is then the
+one ``umbra render`` writes into.
 
-Its frame files carry the frame's number, the whole part padded to four
-digits and the fraction as the shortest text gives it: ``0001``,
-``0012.5`` (include/umbra/render/outputs.h); so do the stats files,
-``stats.<frame>.json``, whose presence says the frame was written in full
+umbra's frame files carry the frame's number
+(include/umbra/render/outputs.h). The number is the whole part padded to
+four digits, then the fraction as the shortest text gives it: ``0001``,
+``0012.5``. The stats files, ``stats.<frame>.json``, carry it too. A stats
+file says that its frame was written in full
 (docs/adr/0056-a-tasks-run-directory-decides-its-state.md).
 """
 
@@ -28,8 +29,8 @@ def time_code_text(time_code: float) -> str:
         time_code: The time code.
 
     Returns:
-        Its shortest round-trip decimal in fixed notation: ``1``, ``2.5``,
-        ``0.1``; ``0`` for negative zero.
+        The time code's shortest round-trip decimal in fixed notation:
+        ``1``, ``2.5``, ``0.1``. Negative zero gives ``0``.
     """
     if time_code == 0:
         return "0"
@@ -121,7 +122,8 @@ def chunks(time_codes: Sequence[float], size: int) -> list[list[float]]:
 
     Args:
         time_codes: The time codes of a job.
-        size: The frames of a chunk, above 0; the last may hold fewer.
+        size: The frames of a chunk, above 0. The last chunk may hold
+            fewer.
 
     Returns:
         The chunks, each a list of time codes.

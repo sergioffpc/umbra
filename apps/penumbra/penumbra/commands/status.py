@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra status [job]``: the jobs, or the tasks of one.
+"""``penumbra status [job]`` shows the jobs, or the tasks of one job.
 
-The jobs: id, name, user, state, tasks done of all, and failed. The tasks
-of a job: their frames, state, the host of their last invocation, and how
-many of their invocations failed with 1 or a signal.
+- For each job: its id, name, user and state, its tasks done out of all,
+  and its failed tasks.
+- For each task of a job: its frames and state, the host of its last
+  invocation, and its retries. A retry is an invocation that failed with 1,
+  a signal or another status that the engine retries.
 """
 
 import argparse

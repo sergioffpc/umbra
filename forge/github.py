@@ -3,11 +3,12 @@
 """GitHub Actions: annotations, step outputs, the event and the GitHub CLI.
 
 Under GitHub Actions (``GITHUB_ACTIONS`` set), an annotation is a workflow
-command printed to stdout, such as ``::error file=PATH::MESSAGE``; elsewhere
-it is a plain ``error: MESSAGE`` line on stderr, so that the commands also run
-outside CI. A step output is appended to the file named by ``GITHUB_OUTPUT``,
-or printed as ``NAME=VALUE`` when there is none. The job's summary, Markdown,
-is appended to the file named by ``GITHUB_STEP_SUMMARY``, or printed.
+command printed to stdout, such as ``::error file=PATH::MESSAGE``. Elsewhere
+an annotation is a plain ``error: MESSAGE`` line on stderr, so that the
+commands also run outside CI. A step output is appended to the file named by
+``GITHUB_OUTPUT``, or printed as ``NAME=VALUE`` when there is none. The job's
+summary is Markdown. It is appended to the file named by
+``GITHUB_STEP_SUMMARY``, or printed.
 """
 
 from collections.abc import Mapping
@@ -21,12 +22,11 @@ from checks import git
 
 
 class StepError(Exception):
-    """A step cannot run: a variable of the run, such as GitHub Actions' or
-    ClusterFuzzLite's, or a tool is missing.
+    """A step cannot run, because a variable of the run or a tool is missing.
 
-    A ``Call`` step that raises it, or a flavor that raises it while writing
-    its steps (forge.cli), reports it as an error and fails with exit status
-    1.
+    The variable may be GitHub Actions' or ClusterFuzzLite's. A ``Call`` step
+    may raise the error, or a flavor while it writes its steps (forge.cli).
+    Either reports it as an error and fails with exit status 1.
     """
 
 
@@ -113,8 +113,10 @@ def write_summary(markdown: str) -> None:
 
 
 def table_cell(text: str) -> str:
-    """Returns text as the content of a cell of a Markdown table: on one
-    line, its pipes escaped."""
+    """Returns text as the content of a cell of a Markdown table.
+
+    The text is joined on one line, and its pipes are escaped.
+    """
     return " ".join(text.split()).replace("|", "\\|")
 
 

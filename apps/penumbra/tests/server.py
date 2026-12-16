@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""An app served by uvicorn on the loopback, in a thread, for the tests
-that need a real server: streamed output, and the agent and command line
-against an engine."""
+"""An app served by uvicorn on the loopback, in a thread.
+
+The tests that need a real server use it: those of streamed output.
+"""
 
 from collections.abc import Iterator
 import contextlib
@@ -14,8 +15,10 @@ import uvicorn
 
 @contextlib.contextmanager
 def serve(app) -> Iterator[str]:
-    """Serves an ASGI app on a free port of the loopback while the context
-    lasts, and gives its URL."""
+    """Serves an ASGI app on a free port of the loopback.
+
+    The app is served while the context lasts. The context gives its URL.
+    """
     server = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")
     )

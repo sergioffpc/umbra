@@ -1,35 +1,42 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra render``: checks a job, then queues it, or resumes it.
+"""``penumbra render`` checks a job, then queues it, or resumes it.
 
-``penumbra render <scene> [--frames] [--step] [--settings] [--root]
-[--chunk=N] [--image=<ref>] [--name] [--wait]`` takes the options of
-``umbra render`` that choose a render's frames and where they go, and:
+The command line is ``penumbra render <scene> [--frames] [--step]
+[--settings] [--root] [--chunk=N] [--image=<ref>] [--name] [--wait]``. It
+takes the options of ``umbra render`` that choose a render's frames and
+where they go. The command then takes these steps:
 
-1. refuses a scene or a root outside the farm's mounts, which the hosts
-   would not see at the same paths;
-2. resolves the farm's current image, or --image, to its digest, and pulls
-   it: every invocation of the job runs that digest, its resumes included
-   (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md);
-3. runs ``umbra render --dry-run`` in it, with the farm's mounts, which
-   checks the render as umbra would and says its scene, settings, the
-   parent of its run directories and its time codes; a refusal is umbra's,
-   with its message, and a line of a schema other than DRY_RUN_SCHEMA is
-   refused, since its fields may mean something else;
-4. splits the time codes into tasks of --chunk consecutive frames, each
-   named as umbra names its run directory, ``<a>-<b>`` or
-   ``<a>-<b>x<step>``;
-5. reads each task's run directory (penumbra.commands.run_directory):
-   completed tasks are not queued; any directory it cannot tell refuses the
-   job, naming each;
-6. submits the job to the engine, which refuses it when its run directories
-   belong to a job still in the queue.
+1. It refuses a scene or a root outside the farm's mounts. The hosts would
+   not see them at the same paths.
+2. It resolves the farm's current image, or --image, to its digest, and
+   pulls it. Every invocation of the job runs that digest, its resumes
+   included (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+3. It runs ``umbra render --dry-run`` in the image, with the farm's mounts.
+   The dry-run checks the render as umbra would. Its line gives the scene,
+   the settings, the parent of the run directories and the time codes.
+   When umbra refuses the render, the command fails with umbra's message.
+   It refuses a line of a schema other than DRY_RUN_SCHEMA, whose fields
+   may mean something else.
+4. It splits the time codes into tasks of --chunk consecutive frames. Each
+   task is named as umbra names its run directory: ``<a>-<b>`` or
+   ``<a>-<b>x<step>``.
+5. It reads each task's run directory (penumbra.commands.run_directory).
+   Completed tasks are not queued. A run directory that refuses its task
+   refuses the job, and the error names each such directory.
+6. It submits the job to the engine. The engine refuses the job when its
+   run directories belong to a job still in the queue.
 
-With --wait, it waits for the job and exits as ``umbra render`` would: 0
-when every task completed, 75 when the job was stopped, 1 when a task
-failed, 2 when the job was refused. Rendering a job again with the same
-options and chunk resumes it wherever it stopped
-(docs/adr/0054-penumbra-is-umbras-render-farm-manager.md).
+With --wait, the command waits for the job and exits as ``umbra render``
+would:
+
+- 0 when every task completed;
+- 75 when the job was stopped;
+- 1 when a task failed;
+- 2 when the job was refused.
+
+Rendering a job again with the same options and chunk resumes it wherever
+it stopped (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md).
 """
 
 import argparse
@@ -51,17 +58,19 @@ from penumbra.commands import run_directory
 # How often --wait asks the engine for the job's state, in seconds.
 POLL = 2.0
 
-# The version of the fields of umbra render --dry-run's line that penumbra
-# reads (apps/umbra/README.md, "Checking a render without rendering it"):
-# the line is one of the formats that outlive a build
-# (docs/adr/0057-the-protocol-has-no-version-of-its-own.md), since a job's
-# image may hold another release of umbra than penumbra's.
+# The schema of the line of umbra render --dry-run that penumbra reads
+# (apps/umbra/README.md, "Checking a render without rendering it"). The
+# line is one of the formats that outlive a build
+# (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). A job's image
+# may hold another release of umbra than penumbra's.
 DRY_RUN_SCHEMA = 1
 
 
 class LocalPodman:
-    """podman on the submitting machine: it resolves the job's image and
-    runs its dry-run."""
+    """podman on the submitting machine.
+
+    It resolves the job's image and runs the job's dry-run.
+    """
 
     def __init__(self, program: str = "podman"):
         self._program = program
@@ -81,11 +90,15 @@ class LocalPodman:
             ) from error
 
     def resolve(self, image: str) -> str:
-        """Pulls an image and returns it by digest:
-        <repository>@sha256:<digest>.
+        """Pulls an image and returns it by digest.
+
+        Returns:
+            The image as <repository>@sha256:<digest>. The method prefers a
+            digest of the image's own repository.
 
         Raises:
-            common.CommandError: It cannot be pulled, or has no digest.
+            common.CommandError: The image cannot be pulled, or has no
+                digest.
         """
         pulled = self._run("pull", "--quiet", image)
         if pulled.returncode != 0:
@@ -111,8 +124,10 @@ class LocalPodman:
     def dry_run(
         self, image: str, arguments: Sequence[str], mounts: Sequence[str]
     ) -> subprocess.CompletedProcess[str]:
-        """Runs umbra in the image with arguments, with the farm's mounts at
-        the same paths."""
+        """Runs umbra in the image with arguments.
+
+        The farm's mounts are at the same paths in the container.
+        """
         return self._run(
             "run",
             "--rm",
@@ -176,7 +191,7 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
 
 
 def chunk_size(text: str) -> int:
-    """Reads --chunk: a count of frames above 0."""
+    """Reads --chunk, a count of frames above 0."""
     if not text.isdigit() or int(text) < 1:
         raise argparse.ArgumentTypeError(
             f"--chunk needs a count of frames above 0, not '{text}'"
@@ -220,7 +235,7 @@ def read_dry_run(stdout: str) -> dict:
 
     Raises:
         common.CommandError: The line is of another schema than
-            DRY_RUN_SCHEMA, or says none, as an umbra before the field did.
+            DRY_RUN_SCHEMA, or names no schema.
     """
     resolved = json.loads(stdout)
     schema = resolved.get("schema") if isinstance(resolved, dict) else None
@@ -278,8 +293,8 @@ def classify(
         completed already.
 
     Raises:
-        common.CommandError: Some run directory refuses its task, each
-            named.
+        common.CommandError: A run directory refuses its task. The
+            message names each such directory.
     """
     queued, resumes, completed, refused = [], 0, 0, []
     for task, task_time_codes in tasks:
@@ -308,7 +323,7 @@ def classify(
 
 
 def render(arguments: argparse.Namespace) -> int:
-    """Checks and queues a job; with --wait, waits for it."""
+    """Checks and queues a job. With --wait, waits for it too."""
     engine = common.client(arguments)
     podman = getattr(arguments, "podman", None) or LocalPodman()
     farm = engine.farm()

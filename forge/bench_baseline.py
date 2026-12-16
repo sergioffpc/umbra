@@ -3,23 +3,32 @@
 """Fetches the benchmark results of the last successful develop run of CI.
 
 The bench job keeps the results of each run as the ``bench-results``
-artifact, which GitHub keeps for 90 days: the history of the numbers. This
-command finds the base of a run's comparison among them. It reads the new
-run, the newest results file in build/bench/results that is not a smoke
-run, then walks the successful runs of the same workflow on develop, newest
-first, and downloads the artifact of each into build/bench/baseline/<run>/
-until one holds a results file of the new run's machine and suite. GitHub's
-runners are not all one machine, and cases are only compared on the same
-one; when none of the last MAX_RUNS runs ran on it, the newest results
-found are the base, and the comparison says that the machines differ.
+artifact. GitHub keeps an artifact for 90 days, so the artifacts are the
+history of the numbers. This command finds the base of a run's comparison
+among them:
 
-The path of the base's results file is the step output ``results``, empty
-when no run has kept results (the first run, or every artifact expired),
-with a notice. The command fails only when the GitHub API does, or the new
-run has no results.
+1. It reads the new run: the newest results file in build/bench/results
+   that is not a smoke run.
+2. It walks the successful runs of the same workflow on develop, newest
+   first.
+3. It downloads the artifact of each run into build/bench/baseline/<run>/.
+   It stops at the first run that holds a results file of the new run's
+   machine and suite.
 
-Needs the GitHub Actions variables GITHUB_API_URL, GITHUB_REPOSITORY and
-GITHUB_RUN_ID, and a token with ``actions: read`` in GH_TOKEN.
+GitHub's runners are not all one machine, and cases are only compared on
+the same machine. When none of the last MAX_RUNS runs ran on it, the
+newest results found are the base. The comparison then says that the
+machines differ.
+
+The step output ``results`` is the path of the base's results file. It is
+empty when no run has kept results: on the first run, or when every
+artifact has expired. A notice then says so. The command fails only when
+the GitHub API fails, the new run has no results, or a results file cannot
+be read.
+
+The command needs the GitHub Actions variables GITHUB_API_URL,
+GITHUB_REPOSITORY and GITHUB_RUN_ID. It also needs a token with
+``actions: read`` in GH_TOKEN.
 
 Usage: python3 -m forge bench --baseline
 """
@@ -42,7 +51,7 @@ from forge import bench_compare
 from forge import github
 
 BASELINE_DIR = git.REPO_ROOT / "build" / "bench" / "baseline"
-# The artifact the bench job uploads its results as.
+# The artifact that holds the results the bench job uploads.
 ARTIFACT = "bench-results"
 # The branch whose runs are the base.
 BRANCH = "develop"
@@ -55,8 +64,8 @@ TIMEOUT = 60
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     """Leaves a redirect to the caller instead of following it.
 
-    An artifact's archive redirects to a signed URL of blob storage, which
-    must not receive the GitHub token.
+    An artifact's archive redirects to a signed URL of blob storage. That
+    URL must not receive the GitHub token.
     """
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -141,8 +150,8 @@ def extract(archive: bytes, directory: pathlib.Path) -> list[pathlib.Path]:
     """Extracts the results files of an archive, other entries skipped.
 
     Returns:
-        The results files, oldest first; only a member named as a results
-        file at the archive's top level is written.
+        The results files, oldest first. Only a member at the archive's top
+        level, named as a results file, is written.
     """
     directory.mkdir(parents=True, exist_ok=True)
     paths = []

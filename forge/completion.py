@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The bash completion script of forge, written from the table of
-commands.
+"""The bash completion script of forge, written from the table of commands.
 
-A script completes ``forge``, the alias of ``python3 -m forge`` that the
-devcontainer defines, and ``python3 -m forge`` itself: the commands (and
-``help``), each command's flavors and options, and the values of the options
-and arguments with a fixed set, such as the presets, the CTest labels, the
-bench suites and the shells. Any other value completes as a file name.
-Functions hold the table's data, ``_forge_candidates`` picks the candidates
-of a word, and ``_forge_complete`` reads the words of the command line.
+The script completes ``forge`` and ``python3 -m forge``. The devcontainer
+defines ``forge`` as an alias of ``python3 -m forge``. The script completes
+these words:
+
+- the commands, and ``help``;
+- each command's flavors and options;
+- the values of the options and arguments that have a fixed set, such as
+  the presets, the CTest labels, the bench suites and the shells.
+
+Any other value completes as a file name. In the script, shell functions
+hold the table's data. ``_forge_candidates`` picks the candidates of a word,
+and ``_forge_complete`` reads the words of the command line.
 
 Usage: python3 -m forge completion bash
 """
@@ -24,20 +28,20 @@ SHELLS = ("bash",)
 
 
 def words(values: Sequence[str]) -> str:
-    """Returns values as one single-quoted shell word, separated by
-    spaces."""
+    """Returns values as one single-quoted shell word, separated by spaces."""
     return shlex.quote(" ".join(values))
 
 
 def command_words() -> list[str]:
-    """Returns the words that complete the command: every command, and
-    help."""
+    """Returns the words that complete the command: each command, and help."""
     return [command.name for command in commands.COMMANDS] + ["help"]
 
 
 def case_function(name: str, doc: str, cases: dict[str, Sequence[str]]) -> str:
-    """Returns a shell function that prints the words of the case its
-    arguments, joined by a space, match."""
+    """Returns a shell function that prints the words of a case.
+
+    The function's arguments, joined by a space, select the case.
+    """
     lines = [f"# {doc}", f"{name}() {{", '  case "$*" in']
     for pattern, values in cases.items():
         lines.append(f"    {shlex.quote(pattern)}) echo {words(values)} ;;")
@@ -46,8 +50,10 @@ def case_function(name: str, doc: str, cases: dict[str, Sequence[str]]) -> str:
 
 
 def shared() -> str:
-    """Returns the functions that hold the table's data and choose the
-    candidates."""
+    """Returns the shell functions that hold the table's data.
+
+    The functions also choose the candidates.
+    """
     options = {
         command.name: [flag for arg in command.args() for flag in arg.flags]
         + ["-h", "--help"]
