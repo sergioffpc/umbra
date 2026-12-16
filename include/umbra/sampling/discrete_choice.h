@@ -124,6 +124,20 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Choice Choose(
   return choice;
 }
 
+// The probability with which Choose chooses the element `index` of the running
+// sums `cumulative`: the width of its cell. 0 when there is nothing to choose.
+// `index` is below the number of elements.
+UMBRA_HOST_DEVICE [[nodiscard]] inline Probability ProbabilityOf(
+    std::span<const float> cumulative, std::uint32_t index) UMBRA_NONBLOCKING {
+  if (cumulative.empty()) {
+    return {};
+  }
+  UMBRA_EXPECTS(index + 1 < cumulative.size(),
+                "an element has a cell between two running sums");
+  const std::span<const float> cell = cumulative.subspan(index, 2);
+  return Probability(cell.back() - cell.front());
+}
+
 }  // namespace umbra::sampling
 
 UMBRA_ASSUME_NONNULL_END

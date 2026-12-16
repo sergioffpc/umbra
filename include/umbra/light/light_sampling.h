@@ -206,6 +206,41 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample SampleLight(
   };
 }
 
+// The density with which SampleLight draws, for `lit`, the point `point` of
+// the emitter `emitter` of `table`, per steradian, with the choice of the
+// emitter included. A ray from `lit` met the emitter there. This is what
+// multiple importance sampling weighs a ray that meets a light against
+// (include/umbra/sampling/mis_weight.h). 0 for an emitter that is never chosen,
+// and infinite where the light is seen edge on.
+UMBRA_HOST_DEVICE [[nodiscard]] inline sampling::SpectralDensity<
+    sampling::SolidAngleDensity<math::World>>
+DensityOf(const EmitterTable& table, const LitPoint& lit, std::uint32_t emitter,
+          const math::Pointf<math::World>& point) UMBRA_NONBLOCKING {
+  using Density = sampling::SolidAngleDensity<math::World>;
+  UMBRA_EXPECTS(math::IsFinite(lit.point) && math::IsFinite(point),
+                "a ray meets a surface, and a light, at a point");
+  const sampling::Probability probability =
+      sampling::ProbabilityOf(table.cumulative, emitter);
+  const Emitter& chosen = EmitterAt(table, emitter);
+  if (probability == sampling::Probability() || !HasArea(chosen.shape)) {
+    return sampling::SpectralDensity(Density());
+  }
+  const Placement to_world = PlacementAt(table, chosen, lit.time);
+  const math::Normalf<math::Light> normal =
+      NormalAt(chosen.shape, math::Inverse(to_world)(point));
+  const float scale = math::AreaScale(to_world, normal);
+  const sampling::AreaDensity<math::Light> drawn =
+      probability *
+      sampling::AreaDensity<math::Light>(1.0F / AreaOf(chosen.shape));
+  // SampleLight never draws on a light its transform flattens.
+  if (!(scale > 0.0F) || !math::IsFinite(drawn.Value() / scale)) {
+    return sampling::SpectralDensity(Density());
+  }
+  return sampling::SpectralDensity(
+      sampling::ToSolidAngle(sampling::ToSpace(drawn, normal, to_world),
+                             lit.point, point, EmittingSide(to_world, normal)));
+}
+
 }  // namespace umbra::light
 
 UMBRA_ASSUME_NONNULL_END

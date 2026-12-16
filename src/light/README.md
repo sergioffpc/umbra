@@ -25,6 +25,7 @@ Public headers (`include/umbra/light/`):
 - `shape_sampling.h`: `SampleShape`, a point drawn uniformly over a shape's
   surface, with its normal and its density per square meter. `AreaOf` is the
   surface's area, and `HasArea` says whether a point can be drawn on it.
+  `NormalAt` is the normal of the side that emits, at a point of the surface.
 - `emitter.h`: `Emitter`, one instance of a light, as the hot path reads it.
   `AddEmitters` and `FinishEmitters` make the `EmitterTable`, where a more
   powerful emitter is chosen more often. `PlacementAt` is where an emitter is
@@ -32,6 +33,7 @@ Public headers (`include/umbra/light/`):
   This file owns a light's radiance and its power.
 - `light_sampling.h`: `SampleLight` chooses a light for a point and draws a
   point on it. It returns the light sent and the density of its direction,
-  with the choice included.
+  with the choice included. `DensityOf` is that density for a point that a
+  ray met on a light, which multiple importance sampling weighs the ray by.
 
 Its tests are in `tests/light/`.

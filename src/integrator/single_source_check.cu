@@ -34,6 +34,7 @@
 #include "umbra/integrator/direct_light.h"
 #include "umbra/integrator/placeholder.h"
 #include "umbra/light/emitter.h"
+#include "umbra/light/light_sampling.h"
 #include "umbra/light/light_shapes.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/ray.h"
@@ -229,8 +230,12 @@ __global__ void CallDirectLight(const light::EmitterTable* lights,
                             .departure = {.normal = normal, .toward = up},
                         },
                         wavelengths, *tables);
+  const sampling::SolidAngleDensity<math::World> met =
+      light::DensityOf(*lights, {.point = *shaded, .time = 0.5F}, 0,
+                       *shaded + direct.shadow_ray.direction)
+          .Mean();
   out[threadIdx.x] = math::Length(direct.shadow_ray.direction) +
-                     std::get<0>((direct.light + seen).Lanes());
+                     std::get<0>((direct.light + seen).Lanes()) + met.Value();
 }
 
 }  // namespace umbra::integrator
