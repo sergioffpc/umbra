@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks include/umbra/sampling/sampled_density.h: a delta takes part in no
-// arithmetic of densities, so that no contribution is divided by one and no
-// MIS weight compares with one; and a sampled density is read only by
-// handling both of its cases, each of which is reached by what made it.
+// Checks include/umbra/sampling/sampled_density.h. A delta takes part in no
+// arithmetic of densities. So no contribution is divided by a delta, and no MIS
+// weight compares with one. A sampled density is read only by handling both of
+// its cases. A sampled density made from densities runs the first case, and one
+// made from a delta runs the second.
 
 #include "umbra/sampling/sampled_density.h"
 

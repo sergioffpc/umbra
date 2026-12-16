@@ -1088,6 +1088,26 @@ Words for state at run time are present tense too. "The render node no
 longer holds the pass" says what happens as the program runs. It does not
 say what the code used to do.
 
+**Shapes and details.**
+
+- **Pronouns.** "It" and "its" are fine when the sentence, or the one
+  before, has one noun they can mean. In a short comment on a member, that
+  noun is often the member's class.
+- **Lists.** A list item is a sentence or a fragment. Fragments may end
+  with a semicolon, and the last with a period. That is a list, not a chain
+  of clauses.
+- **Sub-steps.** Letter the sub-steps of a numbered step: a, b, c. Other
+  comments can then cite "step 2b".
+- **Formulas, tables and diagrams.** In a comment, give each its own
+  lines, after a blank `//` line and indented by two spaces. The
+  readability report skips them. A sentence built around a long formula
+  names it, and the formula follows on its own lines.
+- **Line breaks.** Keep a short expression, an interval, or a number and
+  its unit on one line: "[0, 1)", "256 × 256", "2 m". A `//` line never
+  ends with `\`, which splices the next line into the comment.
+- **Tests.** A test's comment says first the property it checks, then the
+  case that shows it.
+
 **Exemptions.**
 
 - ADRs, `CHANGELOG.md` and `ROADMAP.md` record the past or plan the
@@ -1126,17 +1146,15 @@ and the same step, plain:
 ```cpp
 // 2. Folding a film. A render node sends its passes back as a partial
 //    film. The coordinator receives one film of a product at a time:
-//    a. A film waits until the product film is started and no other
-//       film of the product is being received. Then the coordinator
-//       grants it.
+//    a. A film waits until the product film is started and no other film
+//       of the product is granted. Then the coordinator grants it.
 //    b. The film's header starts the fold. Each chunk that follows is
 //       added into the product film.
 //    c. After the last chunk, the render node no longer holds those
 //       passes. The coordinator measures the render node's rate from the
 //       film, and grants the next film.
-//    d. When every pass of the product is folded, the product's frame
-//       ends. The coordinator sends every render node an empty block to
-//       say so.
+//    d. When every pass of the product is folded, the product frame ends.
+//       The coordinator sends every render node an empty block to say so.
 ```
 
 ### Testing policy

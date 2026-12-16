@@ -19,18 +19,20 @@
 // cell of a number in ⌈log₂ n⌉ steps. This is the inversion method, for a
 // discrete distribution.
 //
-// Why not an alias table. An alias table finds the cell in one step, whatever
-// n is. But it shuffles the cells, so two close numbers may choose elements
-// far apart. The inversion keeps the order of the numbers, and so keeps their
-// stratification (include/umbra/sampling/sampler.h): a pixel's samples spread
-// over the elements in proportion to their weights.
+// Choose inverts the sums, and uses no alias table. An alias table finds the
+// cell in one step, whatever n is. But an alias table shuffles the cells, so
+// two close numbers may choose elements far apart. The inversion keeps the
+// order of the numbers, and so keeps their stratification
+// (include/umbra/sampling/sampler.h). A pixel's samples then spread over the
+// elements in proportion to their weights.
 //
-// The probability returned. It is the width of the cell as the table holds it,
-// cᵢ₊₁ − cᵢ in floats. It differs from wᵢ / Σⱼ wⱼ by rounding, and it is the
-// one the choice was really drawn with. Those widths add up to exactly 1. An
-// element of weight 0 has an empty cell and is never chosen. An element of
-// less than about 2⁻²⁴ of the total weight may also have an empty cell, since a
-// float cannot tell its two ends apart. What that element would add is lost.
+// The probability returned is the width of the cell as the table holds it:
+// cᵢ₊₁ − cᵢ in floats. That width differs from wᵢ / Σⱼ wⱼ by rounding. The
+// choice is really drawn with the width, and the widths add up to exactly 1.
+// An element of weight 0 has an empty cell and is never chosen. An element
+// below about 2⁻²⁴ of the total weight may also have an empty cell, because a
+// float cannot tell the cell's two ends apart. What that element would add to
+// the estimate is lost.
 //
 // Sources:
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering:
