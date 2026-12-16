@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Reads the machine's CPU topology from the text files of sysfs and procfs,
-// with no library; the vector ISA comes from CPUID through the compiler's
-// builtins on amd64, and is NEON on arm64. NUMA and why a renderer works per
-// node: see include/umbra/core/cpu_topology.h.
+// This file reads the machine's CPU topology from the text files of sysfs
+// and procfs, with no library. On amd64 the vector ISA comes from CPUID,
+// through the compiler's builtins. On arm64 it is NEON. NUMA, and why a
+// renderer works per node, are in include/umbra/core/cpu_topology.h.
 //
 // 1. Find the nodes with CPUs: each sys/devices/system/node/nodeN and its
-//    cpulist, or one node 0 with every online CPU when there is none; a
-//    node directory that cannot be read fails the read.
-// 2. Read every CPU's model from proc/cpuinfo once, for all nodes: its model
-//    name on x86-64, or on arm64 the core its implementer and part numbers
-//    stand for.
-// 3. For each node, map every CPU (hardware thread) to its core, the triple
-//    (package, die, core_id) of its topology directory, and keep one entry
-//    per core, with the caches of its first thread from its cache/indexN
-//    directories.
-// 4. Group the node's cores by the level, type and size of every cache, so
-//    that cores of different kinds (P- and E-cores) form separate groups.
-// 5. For each group, take its first core's caches and count, per level, the
-//    distinct shared_cpu_list values among its cores (the instances) and the
-//    node's cores in one of them (the cores per instance).
+//    cpulist. With no node, take one node 0 with every online CPU. A node
+//    directory that cannot be read fails the read.
+// 2. Read every CPU's model from proc/cpuinfo once, for all nodes. On
+//    x86-64 it is the model name. On arm64 it is the core that the
+//    implementer and part numbers stand for.
+// 3. For each node, map every CPU (hardware thread) to its core. The core
+//    is the triple (package, die, core_id) of the CPU's topology directory.
+//    Keep one entry per core, with the caches of its first thread. The
+//    caches come from the thread's cache/indexN directories.
+// 4. Group the node's cores by the level, type and size of every cache.
+//    Cores of different kinds (P-cores and E-cores) form separate groups.
+// 5. For each group, take its first core's caches. Per level, count the
+//    distinct shared_cpu_list values among its cores: the instances. Count
+//    too the node's cores in one of them: the cores per instance.
 // 6. Read the node's memory from its meminfo, or the machine's from
-//    proc/meminfo, and the cache line from the first CPU's L1.
+//    proc/meminfo. Read the cache line from the first CPU's L1.
 
 #include "umbra/core/cpu_topology.h"
 
@@ -58,8 +58,8 @@ namespace fs = std::filesystem;
 // Bytes per K in sysfs sizes and per kB in meminfo: both are binary.
 constexpr std::uint64_t kKibibyte = 1024;
 
-// A file's content without its trailing whitespace, or nothing when it cannot
-// be read.
+// Returns a file's content without its trailing whitespace. It returns
+// nothing when the file cannot be read.
 std::optional<std::string> ReadText(const fs::path& path) {
   const std::ifstream file(path);
   if (!file) {
@@ -74,7 +74,7 @@ std::optional<std::string> ReadText(const fs::path& path) {
   return text;
 }
 
-// The leading decimal number of `text`, or nothing.
+// Returns the leading decimal number of `text`, or nothing.
 std::optional<std::uint64_t> ParseNumber(std::string_view text) {
   std::uint64_t value = 0;
   const char* const begin = std::to_address(text.begin());
@@ -86,8 +86,8 @@ std::optional<std::uint64_t> ParseNumber(std::string_view text) {
   return value;
 }
 
-// The leading decimal number of a file, or nothing when it cannot be read or
-// starts with no digit.
+// Returns the leading decimal number of a file. It returns nothing when the
+// file cannot be read or starts with no digit.
 std::optional<int> ReadInt(const fs::path& path) {
   return ReadText(path).and_then([](const std::string& text) {
     return ParseNumber(text).transform(
@@ -95,8 +95,8 @@ std::optional<int> ReadInt(const fs::path& path) {
   });
 }
 
-// The CPUs of a sysfs CPU list ("0-3,32-35"), in order; malformed ranges are
-// skipped.
+// Returns the CPUs of a sysfs CPU list ("0-3,32-35"), in order. It skips
+// malformed ranges.
 std::vector<int> ParseCpuList(std::string_view list) {
   std::vector<int> cpus;
   while (!list.empty()) {
@@ -117,8 +117,8 @@ std::vector<int> ParseCpuList(std::string_view list) {
   return cpus;
 }
 
-// A sysfs cache size ("32K", "16384K", "1M"), in bytes; 0 for no text, as
-// a cache whose size sysfs omits.
+// Parses a sysfs cache size ("32K", "16384K", "1M") into bytes. No text,
+// as for a cache whose size sysfs omits, gives 0.
 std::uint64_t ParseCacheSize(std::string_view text) {
   const std::uint64_t value = ParseNumber(text).value_or(0);
   if (text.ends_with('K')) {
@@ -130,8 +130,8 @@ std::uint64_t ParseCacheSize(std::string_view text) {
   return value;
 }
 
-// A sysfs cache type ("Data", "Instruction", "Unified"); anything else is
-// unified.
+// Parses a sysfs cache type ("Data", "Instruction", "Unified"). Any other
+// text is unified.
 CacheType ParseCacheType(std::string_view text) {
   if (text == "Data") {
     return CacheType::kData;
@@ -148,15 +148,15 @@ fs::path CpuDirectory(const fs::path& root, int cpu) {
 }
 
 // A core, as its package, its die in the package and its core number in the
-// die: core_id restarts on each die of a multi-die package.
+// die. core_id restarts on each die of a multi-die package.
 using CoreKey = std::tuple<int, int, int>;
 
 // The core of each CPU of a node.
 using CoreMap = std::map<int, CoreKey>;
 
-// The core of logical CPU `cpu`. A missing file reads as 0, and a missing
-// core_id as the CPU's own number, so a CPU sysfs says nothing of is a core of
-// its own.
+// Returns the core of logical CPU `cpu`. A missing file reads as 0. A
+// missing core_id reads as the CPU's own number. So a CPU that sysfs says
+// nothing of is a core of its own.
 CoreKey CoreOf(const fs::path& root, int cpu) {
   const fs::path topology = CpuDirectory(root, cpu) / "topology";
   return {ReadInt(topology / "physical_package_id").value_or(0),
@@ -182,14 +182,14 @@ struct CpuCache {
   // See CacheLevel::size_bytes.
   std::uint64_t size_bytes = 0;
   // The logical CPUs sharing this instance, as sysfs's shared_cpu_list
-  // ("0-3,32-35"): equal strings on two cores mean the same instance.
+  // ("0-3,32-35"). Equal strings on two cores mean the same instance.
   std::string shared_cpus;
 };
 
 // The caches of a CPU, from L1 up, data before instruction.
 std::vector<CpuCache> CachesOf(const fs::path& root, int cpu) {
   std::vector<CpuCache> caches;
-  // sysfs numbers the caches index0, index1, ... with no gap; the first
+  // sysfs numbers the caches index0, index1, ... with no gap. The first
   // missing one ends them.
   for (int index = 0;; ++index) {
     const fs::path cache =
@@ -212,16 +212,16 @@ std::vector<CpuCache> CachesOf(const fs::path& root, int cpu) {
   return caches;
 }
 
-// The NUMA nodes with CPUs, and their CPUs: those of sysfs, or one node 0
-// with every online CPU when the kernel describes no node, its node
-// directory missing. Fails with kUnavailable when that directory is there
-// but cannot be read.
+// Returns the NUMA nodes with CPUs, and their CPUs, as sysfs lists them.
+// The kernel describes no node when the node directory is missing. Then
+// the result is one node 0 with every online CPU. Fails with kUnavailable
+// when the directory exists but cannot be read.
 std::expected<std::map<int, std::vector<int>>, Error> NodeCpus(
     const fs::path& root) {
   std::map<int, std::vector<int>> nodes;
   const fs::path directory = root / "sys/devices/system/node";
-  // The iterator advances with an error_code, as its increment would
-  // otherwise throw.
+  // The iterator advances with an error_code. Its plain increment would
+  // throw.
   std::error_code error;
   for (fs::directory_iterator entry(directory, error), end;
        error == std::error_code() && entry != end; entry.increment(error)) {
@@ -252,8 +252,8 @@ std::expected<std::map<int, std::vector<int>>, Error> NodeCpus(
   return nodes;
 }
 
-// The leading hexadecimal number of `text`, with or without its "0x", or
-// nothing.
+// Returns the leading hexadecimal number of `text`, or nothing. The "0x"
+// prefix is optional.
 std::optional<std::uint64_t> ParseHex(std::string_view text) {
   if (text.starts_with("0x") || text.starts_with("0X")) {
     text.remove_prefix(2);
@@ -268,10 +268,10 @@ std::optional<std::uint64_t> ParseHex(std::string_view text) {
   return value;
 }
 
-// The vendor an arm64 implementer code stands for, or empty. The code is the
-// top byte of the core's Main ID Register (MIDR_EL1), assigned by Arm; the
-// list is the kernel's, arch/arm64/include/asm/cputype.h, for the vendors
-// of server and desktop cores.
+// Returns the vendor an arm64 implementer code stands for, or empty. The
+// code is the top byte of the core's Main ID Register (MIDR_EL1). Arm
+// assigns it. The list is the kernel's, in arch/arm64/include/asm/cputype.h.
+// It holds the vendors of server and desktop cores.
 std::string_view ArmImplementer(std::uint64_t implementer) {
   switch (implementer) {
     case 0x41:
@@ -301,11 +301,11 @@ std::string_view ArmImplementer(std::uint64_t implementer) {
   }
 }
 
-// The core an arm64 implementer and part number stand for, or empty. The
-// part number is bits 15:4 of MIDR_EL1, assigned by the implementer; the
-// list is the kernel's (arch/arm64/include/asm/cputype.h) for the cores
-// servers are built on: Arm's Neoverse, which AWS Graviton, NVIDIA Grace and
-// Ampere Altra use, and Ampere's own.
+// Returns the core an arm64 implementer and part number stand for, or empty.
+// The part number is bits 15:4 of MIDR_EL1, and the implementer assigns it.
+// The list is the kernel's (arch/arm64/include/asm/cputype.h). It holds the
+// cores servers are built on. These are Arm's Neoverse, which AWS Graviton,
+// NVIDIA Grace and Ampere Altra use, and Ampere's own.
 std::string_view ArmPart(std::uint64_t implementer, std::uint64_t part) {
   if (implementer == 0x41) {
     switch (part) {
@@ -331,8 +331,8 @@ std::string_view ArmPart(std::uint64_t implementer, std::uint64_t part) {
   return {};
 }
 
-// What /proc/cpuinfo says of one CPU's model. x86-64 names it; arm64 gives
-// only the two numbers of MIDR_EL1 that identify the core.
+// What /proc/cpuinfo says of one CPU's model. x86-64 names the model. arm64
+// gives only the two numbers of MIDR_EL1 that identify the core.
 struct CpuInfo {
   // The model name line, or empty.
   std::string model_name;
@@ -342,7 +342,7 @@ struct CpuInfo {
   std::optional<std::uint64_t> part;
 };
 
-// The model of a CPU as CpuNode::model describes it.
+// Returns the model of a CPU as CpuNode::model describes it.
 std::string ModelOf(const CpuInfo& info) {
   if (!info.model_name.empty()) {
     return info.model_name;
@@ -363,7 +363,7 @@ std::string ModelOf(const CpuInfo& info) {
                      *info.implementer, part);
 }
 
-// The model of each CPU in /proc/cpuinfo.
+// Returns the model of each CPU in /proc/cpuinfo.
 std::map<int, std::string> CpuModels(const fs::path& root) {
   std::map<int, CpuInfo> infos;
   std::istringstream lines(ReadText(root / "proc/cpuinfo").value_or(""));
@@ -392,8 +392,8 @@ std::map<int, std::string> CpuModels(const fs::path& root) {
   return models;
 }
 
-// The MemTotal of a meminfo file (in kB, which are kibibytes), in bytes, or 0
-// when the file or the line is missing.
+// Returns the MemTotal of a meminfo file in bytes. The file gives it in kB,
+// which are kibibytes. It returns 0 when the file or the line is missing.
 std::uint64_t MemTotal(const fs::path& meminfo) {
   const std::string text = ReadText(meminfo).value_or("");
   const std::size_t label = text.find("MemTotal:");
@@ -405,8 +405,9 @@ std::uint64_t MemTotal(const fs::path& meminfo) {
   return ParseNumber(value).value_or(0) * kKibibyte;
 }
 
-// The memory of node `node`, in bytes: its own meminfo's MemTotal, or the
-// machine's when the node has none (a machine with no NUMA in sysfs).
+// Returns the memory of node `node` in bytes: its own meminfo's MemTotal.
+// A node with no meminfo, on a machine with no NUMA in sysfs, gives the
+// machine's.
 std::uint64_t NodeMemory(const fs::path& root, int node) {
   const std::uint64_t memory =
       MemTotal(root / "sys/devices/system/node" /
@@ -418,11 +419,12 @@ std::uint64_t NodeMemory(const fs::path& root, int node) {
 struct NodeCore {
   // Which core it is.
   CoreKey key;
-  // From L1 up, data before instruction; its hardware threads share them.
+  // From L1 up, data before instruction. The core's hardware threads share
+  // them.
   std::vector<CpuCache> caches;
 };
 
-// The cores of `cpus`, in order of their first thread.
+// Returns the cores of `cpus`, in order of their first thread.
 std::vector<NodeCore> CoresOf(const fs::path& root,
                               const std::vector<int>& cpus,
                               const CoreMap& core_map) {
@@ -437,8 +439,9 @@ std::vector<NodeCore> CoresOf(const fs::path& root,
   return cores;
 }
 
-// The level, type and size of each cache: what makes two cores alike. Level
-// and type pack into one key, level · 4 + type, as CacheType has 3 values.
+// Returns the level, type and size of each cache. Two cores with the same
+// signature are alike. Level and type pack into one key, level · 4 + type.
+// The 4 fits, as CacheType has 3 values.
 std::vector<std::pair<int, std::uint64_t>> SignatureOf(const NodeCore& core) {
   std::vector<std::pair<int, std::uint64_t>> signature;
   signature.reserve(core.caches.size());
@@ -449,7 +452,7 @@ std::vector<std::pair<int, std::uint64_t>> SignatureOf(const NodeCore& core) {
   return signature;
 }
 
-// The cores of the CPU list `shared` among the node's: a cache shared with
+// Counts the node's cores in the CPU list `shared`. A cache shared with
 // another node (sub-NUMA clustering) counts only this node's cores.
 int CoresSharing(const CoreMap& core_map, std::string_view shared) {
   std::set<CoreKey> cores;
@@ -462,15 +465,16 @@ int CoresSharing(const CoreMap& core_map, std::string_view shared) {
   return std::max(1, static_cast<int>(cores.size()));
 }
 
-// The caches of a group of alike cores: each level of the first core, with
-// how many cores share an instance and how many instances the group uses.
+// Returns the caches of a group of alike cores: each level of the first
+// core. Each level counts the cores that share an instance. It counts too
+// the instances the group uses.
 std::vector<CacheLevel> GroupCaches(const CoreMap& core_map,
                                     const std::vector<NodeCore>& cores) {
   const std::vector<CpuCache>& first = cores.front().caches;
   std::vector<CacheLevel> levels;
   levels.reserve(first.size());
   for (std::size_t index = 0; index < first.size(); ++index) {
-    // Cores sharing an instance list the same CPUs; the distinct lists are
+    // Cores sharing an instance list the same CPUs. The distinct lists are
     // the instances.
     std::set<std::string> instances;
     for (const NodeCore& core : cores) {
@@ -488,7 +492,7 @@ std::vector<CacheLevel> GroupCaches(const CoreMap& core_map,
   return levels;
 }
 
-// The node's cores grouped by their cache sizes, in order of their first
+// Groups the node's cores by their cache sizes, in order of their first
 // core.
 std::vector<CoreGroup> GroupCores(const CoreMap& core_map,
                                   const std::vector<NodeCore>& cores) {
@@ -517,9 +521,9 @@ std::vector<CoreGroup> GroupCores(const CoreMap& core_map,
   return result;
 }
 
-// The description of node `node`, whose logical CPUs are `cpus` (not
-// empty), with `models` the model of each CPU. The node's model is its
-// first CPU's.
+// Describes node `node`, whose logical CPUs are `cpus`, not empty.
+// `models` holds the model of each CPU. The node's model is its first
+// CPU's.
 CpuNode ReadNode(const fs::path& root, int node, const std::vector<int>& cpus,
                  const std::map<int, std::string>& models) {
   const CoreMap core_map = CoreMapOf(root, cpus);
@@ -564,8 +568,8 @@ std::expected<std::vector<CpuNode>, Error> ReadCpuNodes(
 #ifdef __x86_64__
 // Asks CPUID, through the compiler's builtins, from the widest ISA down.
 std::string_view CpuVectorIsa() {
-  // Fills the builtins' cache of CPUID; needed when called before the
-  // runtime's constructors have run, harmless after.
+  // Fills the builtins' cache of CPUID. A call before the runtime's
+  // constructors needs it, and a later call is unharmed.
   __builtin_cpu_init();
   if (__builtin_cpu_supports("avx512f")) {
     return "AVX-512";
@@ -579,15 +583,16 @@ std::string_view CpuVectorIsa() {
   return "SSE";
 }
 #elifdef __aarch64__
-// NEON is part of every arm64 CPU umbra runs on (the CPU check), and the
-// only vector ISA umbra and its libraries are built for there.
+// NEON is part of every arm64 CPU umbra runs on, as the CPU check makes
+// sure. It is the only vector ISA umbra and its libraries are built for
+// there.
 std::string_view CpuVectorIsa() { return "NEON"; }
 #else
 #error "umbra targets x86-64 and aarch64 only"
 #endif
 
-// Parsed unsigned: libc++ stores a negative int result through a conversion
-// that changes the sign, which the sanitizer builds abort on.
+// Parses the number unsigned. libc++ stores a negative int result through
+// a conversion that changes the sign. The sanitizer builds abort on that.
 std::optional<int> ParseNumaNode(std::string_view text) {
   if (text.ends_with('\n')) {
     text.remove_suffix(1);

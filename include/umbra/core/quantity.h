@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A quantity: a number typed by its unit, so that two numbers of different
-// units do not mix unseen (docs/adr/0069-quantities-carry-their-unit.md).
-// This file owns what a unit is, as include/umbra/math/spaces.h owns what a
-// coordinate space is.
+// A quantity is a number typed by its unit. Two numbers of different units
+// cannot mix unseen (docs/adr/0069-quantities-carry-their-unit.md). This
+// file owns what a unit is. include/umbra/math/spaces.h owns what a
+// coordinate space is in the same way.
 //
-// A raw number says nothing of what it is. A light's size in meters and a
-// cone's angle in degrees are both a float; a buffer's size in bytes and
-// its count of elements are both an integer. Added, compared or passed in
-// each other's place, they compile, and the image or the log comes out
-// plausibly wrong. A Quantity<Unit, Rep> holds one number, of type Rep, and
-// names its unit in its type, as an empty tag: it costs nothing at run time
-// and exists only for the compiler. So
+// A raw number does not say what it measures. A light's size in meters and
+// a cone's angle in degrees are both a float. A buffer's size in bytes and
+// its count of elements are both an integer. Code that adds, compares or
+// swaps such numbers still compiles. The image or the log then comes out
+// plausibly wrong.
+//
+// A Quantity<Unit, Rep> holds one number of type Rep. Its type names its
+// unit as an empty tag. The tag costs nothing at run time and exists only
+// for the compiler:
 //
 //   Quantity<Meter, float> size(0.5F);
 //   size + size                     // a quantity in meters: 1 m
@@ -21,25 +23,27 @@
 //   size + Quantity<Kelvin, float>(6500.0F)   // does not compile
 //   size * size                     // does not compile
 //
-// The last is deliberate: there is no dimensional analysis. Meters times
-// meters is no area by itself; a product that means something in a
-// renderer is a named function where it is written, as a change of unit
-// is (ToRadians, ToDegrees). A quantity of one Rep and the same quantity of
-// another do not mix either: a change of precision is a conversion too, an
-// explicit one, as it is between umbra::math's values.
+// The last line fails on purpose: umbra does no dimensional analysis.
+// Meters times meters is not an area by itself. A product with a meaning
+// in a renderer is a named function where it is written. A change of unit
+// is a named function too: ToRadians and ToDegrees.
 //
-// A raw number stands only at a boundary: a call into a dependency, the
-// encoders of the wire and the files. There a quantity is made from its
-// number by the explicit constructor, and its number is read by Value(), in
-// one named place, which is where a reader looks for the unit:
+// A quantity of one Rep does not mix with the same quantity of another Rep
+// either. A change of precision is an explicit conversion, as it is
+// between the values of umbra::math.
+//
+// A raw number stands only at a boundary: a call into a dependency, or the
+// encoders of the wire and the files. There the explicit constructor makes
+// a quantity from its number. Value() reads the number back. That one named
+// place is where a reader looks for the unit:
 //
 //   // The size a GPU allocation takes, in bytes as CUDA counts them.
 //   cudaMalloc(&data, size.Value());
 //
-// A Quantity is single-source (include/umbra/core/single_source.h): it is
-// laid out as its Rep, so that a GPU reads it as the host wrote it, and
-// nvcc compiles it as clang does. How a quantity is written for a person,
-// with its unit and scaled, is include/umbra/core/quantity_format.h's.
+// A Quantity is single-source (include/umbra/core/single_source.h). It is
+// laid out as its Rep, so a GPU reads it as the host wrote it. nvcc
+// compiles it as clang does. include/umbra/core/quantity_format.h writes a
+// quantity for a person, with its unit and scaled.
 
 #pragma once
 
@@ -57,22 +61,22 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::core {
 
-// How a unit is scaled for a person to read
-// (include/umbra/core/quantity_format.h): the prefixes or divisions it
-// takes as its value grows or shrinks.
+// How a unit scales for a person to read. It names the prefixes or
+// divisions a value takes as it grows or shrinks
+// (include/umbra/core/quantity_format.h).
 enum class UnitScaling : std::uint8_t {
   // SI prefixes, a step of 1000: millimeters, meters, kilometers.
   kSi,
   // Binary prefixes, a step of 1024: bytes, KiB, MiB, GiB.
   kBinary,
-  // The divisions of time, from seconds: ns, µs, ms, s, then minutes and
-  // hours.
+  // The divisions of time, from seconds: ns, µs, ms and s, then minutes
+  // and hours.
   kTime,
   // No prefix at all: degrees, kelvin, nanometers, stops.
   kFixed,
 };
 
-// A unit: an empty tag that declares its symbol, as a person reads it
+// A unit is an empty tag. It declares its symbol, which a person reads
 // after the number, and how it scales.
 template <typename Tag>
 concept Unit = std::is_empty_v<Tag> && requires {
@@ -81,36 +85,38 @@ concept Unit = std::is_empty_v<Tag> && requires {
 };
 
 // A number of type `Rep` in the unit `U`. Quantities of one unit and one
-// Rep add, subtract and compare; a quantity scales by a number without
-// unit; dividing two of one unit gives a number without unit. A default
-// quantity is zero.
+// Rep add, subtract and compare. A quantity scales by a number without a
+// unit. Two quantities of one unit divide into a number without a unit. A
+// default quantity is zero.
 template <Unit U, typename Rep>
   requires std::is_arithmetic_v<Rep>
 class Quantity {
  public:
   // The unit this quantity is in.
   using UnitType = U;
-  // The number it holds.
+  // The type of the number the quantity holds.
   using RepType = Rep;
 
   constexpr Quantity() = default;
 
-  // The quantity of `value` units: a raw number at a boundary becomes a
-  // quantity here, and nowhere implicitly.
+  // The quantity of `value` units. A raw number at a boundary becomes a
+  // quantity here, and never implicitly.
   UMBRA_HOST_DEVICE constexpr explicit Quantity(Rep value) : value_(value) {
-    // Laid out as its number, so that a GPU reads it as the host wrote it.
+    // A quantity is laid out as its number, so a GPU reads it as the host
+    // wrote it.
     static_assert(sizeof(Quantity) == sizeof(Rep));
     static_assert(std::is_trivially_copyable_v<Quantity>);
   }
 
-  // The quantity `other` is, its number in the type Rep, rounded where Rep
-  // is narrower: an explicit conversion, which keeps the unit.
+  // The quantity `other`, with its number converted to Rep. The number
+  // rounds where Rep is narrower. The conversion is explicit, and keeps the
+  // unit.
   template <typename Other>
     requires(!std::same_as<Other, Rep>)
   UMBRA_HOST_DEVICE constexpr explicit Quantity(const Quantity<U, Other>& other)
       : Quantity(static_cast<Rep>(other.Value())) {}
 
-  // The raw number, in the unit `U`, for a boundary to hand over.
+  // The raw number in the unit `U`, for a boundary to hand over.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Rep Value() const { return value_; }
 
   // Adds `other`, of this unit.
@@ -137,7 +143,7 @@ class Quantity {
     return lhs -= rhs;
   }
 
-  // The opposite quantity, of a signed number only: a size in bytes has
+  // The opposite quantity. Only a signed Rep has one: a size in bytes has
   // none.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr Quantity operator-(
       Quantity quantity)
@@ -170,10 +176,12 @@ class Quantity {
     return static_cast<Rep>(quantity.value_ / divisor.value_);
   }
 
+  // Two quantities of one unit are equal when their numbers are.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr bool operator==(
       Quantity lhs, Quantity rhs) = default;
 
-  // Ordered as their numbers are; a NaN is unordered, as a float's is.
+  // Quantities order as their numbers do. A NaN is unordered, as in a
+  // float.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr auto operator<=>(
       Quantity lhs, Quantity rhs) = default;
 
@@ -182,23 +190,25 @@ class Quantity {
   Rep value_{};
 };
 
-// Bytes, the unit of every size in memory, on disk or on the wire. It
-// scales by binary prefixes, as memory is laid out.
+// Bytes are the unit of every size in memory, on disk or on the wire. A
+// byte scales by binary prefixes, as memory is laid out.
 struct Byte {
   static constexpr UnitScaling kScaling = UnitScaling::kBinary;
   static constexpr std::string_view kSymbol = "B";
 };
 
-// A size in bytes, over 64 bits: a size of the host's memory may pass 4 GiB.
+// A size in bytes, over 64 bits. A size of the host's memory may pass
+// 4 GiB.
 using Bytes = Quantity<Byte, std::uint64_t>;
 
-// The binary multiples of a byte, named once here.
+// The binary multiples of a byte. This file names them once.
 inline constexpr Bytes kKiB(std::uint64_t{1} << 10U);
 inline constexpr Bytes kMiB(std::uint64_t{1} << 20U);
 inline constexpr Bytes kGiB(std::uint64_t{1} << 30U);
 
-// Meters, the unit of every length in render data: the delegate converts a
-// stage's own units into them as it syncs (src/delegate/meters.h).
+// Meters are the unit of every length in render data. The render delegate
+// converts a stage's own units into meters as it syncs
+// (src/delegate/meters.h).
 struct Meter {
   static constexpr UnitScaling kScaling = UnitScaling::kSi;
   static constexpr std::string_view kSymbol = "m";
@@ -208,10 +218,10 @@ struct Meter {
 template <typename Rep>
 using Meters = Quantity<Meter, Rep>;
 
-// Nanometers, the unit of every wavelength of light
-// (include/umbra/spectrum/wavelengths.h): 10⁻⁹ of a meter, a unit of its own
-// beside Meter, since a wavelength is no distance in a scene and never mixes
-// with one.
+// Nanometers are the unit of every wavelength of light
+// (include/umbra/spectrum/wavelengths.h). A nanometer is 10⁻⁹ m. It is a
+// unit apart from Meter, since a wavelength is not a distance in a scene.
+// The two never mix.
 struct Nanometer {
   static constexpr UnitScaling kScaling = UnitScaling::kFixed;
   static constexpr std::string_view kSymbol = "nm";
@@ -221,23 +231,24 @@ struct Nanometer {
 template <typename Rep>
 using Nanometers = Quantity<Nanometer, Rep>;
 
-// Radians, the unit of every angle in render data and the only one the
-// trigonometric functions take (include/umbra/math/trigonometry.h): the
-// length of the arc an angle cuts from a circle of radius 1, so that a half
-// turn is π. An angle is written for a person in degrees, whatever it holds
-// (include/umbra/core/quantity_format.h).
+// Radians are the unit of every angle in render data. The trigonometric
+// functions take only radians (include/umbra/math/trigonometry.h). An
+// angle in radians is the length of the arc it cuts from a circle of
+// radius 1. A half turn is thus π. A person reads every angle in degrees,
+// whatever unit holds it (include/umbra/core/quantity_format.h).
 struct Radian {
   static constexpr UnitScaling kScaling = UnitScaling::kFixed;
   static constexpr std::string_view kSymbol = "rad";
 };
 
-// An angle in radians. Which angle it is, a diameter or a half-angle, is in
-// the name and the documentation of what holds it.
+// An angle in radians. The name and documentation of what holds it say
+// which angle it is, such as a diameter or a half-angle.
 template <typename Rep>
 using Radians = Quantity<Radian, Rep>;
 
-// Degrees, 180 to the half turn: the unit UsdLux and IES files author
-// angles in, and people read them in. They stand only at those boundaries.
+// Degrees divide a half turn into 180. UsdLux and IES files author angles
+// in degrees, and people read angles in them. Degrees stand only at those
+// boundaries.
 struct Degree {
   static constexpr UnitScaling kScaling = UnitScaling::kFixed;
   static constexpr std::string_view kSymbol = "°";
@@ -247,8 +258,9 @@ struct Degree {
 template <typename Rep>
 using Degrees = Quantity<Degree, Rep>;
 
-// `angle` in radians: 180 degrees are π. Computed in double, and rounded
-// once to Rep, so that a half turn is exactly the π of Rep.
+// `angle` in radians, where 180 degrees are π. The product is computed in
+// double and rounded once to Rep. A half turn is thus exactly the π of
+// Rep.
 template <std::floating_point Rep>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Radians<Rep> ToRadians(
     Degrees<Rep> angle) {
@@ -256,7 +268,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Radians<Rep> ToRadians(
                                        std::numbers::pi / 180.0));
 }
 
-// `angle` in degrees, computed as ToRadians computes it.
+// `angle` in degrees, computed as ToRadians computes its result.
 template <std::floating_point Rep>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Degrees<Rep> ToDegrees(
     Radians<Rep> angle) {

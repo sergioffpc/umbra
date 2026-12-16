@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks at compile time that the algebra of include/umbra/core/quantity.h
-// rejects what has no meaning: two units added, subtracted or compared, a
-// quantity scaled by another quantity, and a raw number taken for a
-// quantity without the explicit constructor. Each check asks whether an
-// expression compiles, so that a forbidden operation that started to
-// compile fails the build. It then checks at run time the operations that
-// do compile, on values worked by hand.
+// Checks the algebra of include/umbra/core/quantity.h. At compile time,
+// the algebra rejects what has no meaning:
+//
+// - two units added, subtracted or compared;
+// - a quantity scaled by another quantity;
+// - a raw number taken for a quantity without the explicit constructor.
+//
+// Each compile-time check asks whether an expression compiles. A forbidden
+// operation that compiles thus fails the build. At run time, the tests
+// check the allowed operations on values worked by hand.
 
 #include "umbra/core/quantity.h"
 
@@ -50,47 +53,52 @@ template <typename Left, typename Right>
 concept Multipliable =
     requires(const Left& left, const Right& right) { left * right; };
 
-// Whether `left / right` compiles, and what it gives.
+// Whether `left / right` compiles.
 template <typename Left, typename Right>
 concept Divisible =
     requires(const Left& left, const Right& right) { left / right; };
 
-// Two units do not mix.
+// Two units do not mix, nor do two Reps of one unit.
 static_assert(Addable<Length, Length>);
 static_assert(!Addable<Length, Temperature>);
 static_assert(!Subtractable<Length, Temperature>);
 static_assert(!Orderable<Length, Temperature>);
 static_assert(!Addable<Length, Meters<double>>);
-// A wavelength is no length of a scene.
+// A wavelength is not a length of a scene.
 static_assert(!Addable<Nanometers<float>, Meters<float>>);
 
-// Degrees and radians, both angles, do not mix: one converts to the other.
+// Degrees and radians, both angles, do not mix. Only ToRadians and
+// ToDegrees convert one to the other.
 static_assert(!Addable<Radians<float>, Degrees<float>>);
 static_assert(!std::is_convertible_v<Degrees<float>, Radians<float>>);
-// A change of precision is explicit, and keeps the unit.
+// A change of precision is explicit, and keeps the unit. No conversion
+// changes the unit.
 static_assert(std::is_constructible_v<Length, Meters<double>>);
 static_assert(!std::is_convertible_v<Meters<double>, Length>);
 static_assert(!std::is_constructible_v<Length, Radians<double>>);
 
-// A raw number is no quantity: it neither adds to one nor converts to one.
+// A raw number is not a quantity. It neither adds to a quantity nor
+// converts to or from one.
 static_assert(!Addable<Length, float>);
 static_assert(!std::is_convertible_v<float, Length>);
 static_assert(!std::is_convertible_v<Length, float>);
 
 // A quantity scales by a number, and not by a quantity: meters times meters
-// is no area.
+// is not an area. Two quantities of one unit divide into a number.
 static_assert(Multipliable<Length, float>);
 static_assert(Multipliable<float, Length>);
 static_assert(!Multipliable<Length, Length>);
 static_assert(!Divisible<Length, Temperature>);
 static_assert(std::is_same_v<decltype(Length(1.0F) / Length(2.0F)), float>);
 
-// A quantity is laid out as its number, so that a GPU reads it as the host
+// A quantity is laid out as its number, so a GPU reads it as the host
 // wrote it.
 static_assert(sizeof(Length) == sizeof(float));
 static_assert(std::is_trivially_copyable_v<Length>);
 static_assert(sizeof(Bytes) == sizeof(std::uint64_t));
 
+// Quantities of one unit add and subtract into that unit. Sums, a
+// difference, a negation and the compound forms give the worked values.
 TEST(QuantityTest, AddsAndSubtractsInItsUnit) {
   EXPECT_EQ((Length(1.5F) + Length(2.0F)).Value(), 3.5F);
   EXPECT_EQ((Length(1.5F) - Length(2.0F)).Value(), -0.5F);
@@ -101,23 +109,30 @@ TEST(QuantityTest, AddsAndSubtractsInItsUnit) {
   EXPECT_EQ(total, Length(2.5F));
 }
 
+// A quantity scales by a number from either side, and divides by one:
+// 1.5 m times 2 is 3 m.
 TEST(QuantityTest, ScalesByANumber) {
   EXPECT_EQ(Length(1.5F) * 2.0F, Length(3.0F));
   EXPECT_EQ(2.0F * Length(1.5F), Length(3.0F));
   EXPECT_EQ(Length(3.0F) / 2.0F, Length(1.5F));
 }
 
+// Two quantities of one unit divide into a plain number: 3 m over 1.5 m
+// is 2.
 TEST(QuantityTest, DividesByItsUnitIntoANumber) {
   EXPECT_EQ(Length(3.0F) / Length(1.5F), 2.0F);
 }
 
+// Quantities order and compare as their numbers do: 1 m is less than
+// 2 m.
 TEST(QuantityTest, Compares) {
   EXPECT_LT(Length(1.0F), Length(2.0F));
   EXPECT_GE(Length(2.0F), Length(2.0F));
   EXPECT_NE(Length(1.0F), Length(2.0F));
 }
 
-// Half a turn is 180 degrees or π radians, exactly in either precision.
+// ToRadians and ToDegrees convert exactly at a half turn. 180 degrees is
+// π radians in float and in double. A quarter turn is 90 degrees.
 TEST(QuantityTest, ConvertsBetweenDegreesAndRadians) {
   EXPECT_EQ(ToRadians(Degrees<float>(180.0F)),
             Radians<float>(std::numbers::pi_v<float>));
@@ -129,6 +144,8 @@ TEST(QuantityTest, ConvertsBetweenDegreesAndRadians) {
                    90.0);
 }
 
+// The binary multiples of a byte step by 1024: a KiB is 1024 bytes, and
+// each next multiple is 1024 of the one before.
 TEST(QuantityTest, NamesTheBinaryMultiples) {
   EXPECT_EQ(kKiB.Value(), 1024U);
   EXPECT_EQ(kMiB / kKiB, 1024U);

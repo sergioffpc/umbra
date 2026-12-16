@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the assertions of the safety header: an invariant that breaks
-// ends the process at once, saying which and why, so that the crash report
-// and these tests catch it, rather than letting the state it guards be
-// corrupted silently. The debug variant, for the hot path, must cost a
-// Release build nothing: its condition is not even evaluated there. So must
-// the two that state a function's contract, whose line says which side broke
-// it: its caller, a precondition, or the function, a postcondition.
+// Tests the assertions of include/umbra/core/safety.h.
+//
+// An invariant that breaks ends the process at once, saying which and why.
+// The crash report and these tests then catch it. The state it guards is
+// never corrupted silently.
+//
+// The debug assertion, for the hot path, must cost a Release build nothing.
+// Release does not even evaluate its condition. The two contract macros
+// must cost nothing too. Their line says which side broke the contract:
+// the caller, for a precondition, or the function, for a postcondition.
 
 #include "umbra/core/safety.h"
 
@@ -21,7 +24,8 @@ namespace {
 // A choice with two values, for the exhaustive switch below.
 enum class Side : std::uint8_t { kLeft, kRight };
 
-// The name of `side`, by an exhaustive switch whose end is unreachable.
+// Gives the name of `side`, by an exhaustive switch whose end is
+// unreachable.
 const char* NameOf(Side side) {
   switch (side) {
     case Side::kLeft:
@@ -32,21 +36,21 @@ const char* NameOf(Side side) {
   UMBRA_UNREACHABLE("a Side is one of its enumerators");
 }
 
-// Half of `even`, asserted even: a debug assertion in a nonblocking
-// function, as one on the hot path is, which must compile with clang's
-// function effect analysis on.
+// Gives half of `even`, and asserts that `even` is even. The debug
+// assertion stands in a nonblocking function, as one on the hot path does.
+// It must compile with clang's function effect analysis on.
 int Halved(int even) [[clang::nonblocking]] {
   UMBRA_DEBUG_ASSERT(even % 2 == 0, "only even numbers are halved");
   return even / 2;
 }
 
-// Whether a root taken by RootOf is the right one or a wrong one, as a bug
-// of its own would give.
+// Says whether RootOf takes the right root, or a wrong one as a bug in
+// RootOf would give.
 enum class Solver : std::uint8_t { kRight, kWrong };
 
-// The whole number whose square is `square`, up to 100, by `solver`, with its
-// contract: constexpr, as many of the rendering code's functions are, and
-// nonblocking, as those of the hot path are.
+// Gives the whole number whose square is `square`, up to 100, by `solver`.
+// It states its contract. It is constexpr, as many functions of the
+// rendering code are. It is nonblocking, as those of the hot path are.
 constexpr int RootOf(int square, Solver solver) [[clang::nonblocking]] {
   UMBRA_EXPECTS(square >= 0, "a square is never negative");
   int root = 0;
@@ -63,20 +67,26 @@ constexpr int RootOf(int square, Solver solver) [[clang::nonblocking]] {
 // A contract that holds stands in a constant expression.
 static_assert(RootOf(49, Solver::kRight) == 7);
 
+// A debug assertion stands in a nonblocking function: Halved(6) gives 3.
 TEST(SafetyTest, ADebugAssertStandsInANonblockingFunction) {
   EXPECT_EQ(Halved(6), 3);
 }
 
+// A contract that holds lets the function return: the root of 64 is 8.
 TEST(SafetyTest, AContractThatHoldsCarriesOn) {
   EXPECT_EQ(RootOf(64, Solver::kRight), 8);
 }
 
+// An assertion that holds evaluates its condition once, and carries on.
+// The condition increments a counter, which ends at 1.
 TEST(SafetyTest, AnAssertThatHoldsCarriesOn) {
   int checked = 0;
   UMBRA_ASSERT(++checked == 1, "the condition is evaluated once");
   EXPECT_EQ(checked, 1);
 }
 
+// A broken assertion aborts with its reason, its condition and its line.
+// The case asserts 3 passes equal 4.
 TEST(SafetyDeathTest, ABrokenAssertAbortsWithItsMessageAndLine) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   const int passes = 3;
@@ -85,6 +95,8 @@ TEST(SafetyDeathTest, ABrokenAssertAbortsWithItsMessageAndLine) {
                "\\(passes == 4\\), at .*safety_test\\.cc:[0-9]+");
 }
 
+// An unreachable end aborts with its reason. The case first names a valid
+// Side, then casts 7 to a Side, which no enumerator holds.
 TEST(SafetyDeathTest, AnUnreachableAbortsWithItsMessage) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_STREQ(NameOf(Side::kRight), "right");
@@ -95,12 +107,16 @@ TEST(SafetyDeathTest, AnUnreachableAbortsWithItsMessage) {
 
 #ifdef NDEBUG
 
+// Release never evaluates a debug assertion's condition. The condition
+// increments a counter, which stays at 0.
 TEST(SafetyTest, ADebugAssertIsCompiledOutOfRelease) {
   int evaluated = 0;
   UMBRA_DEBUG_ASSERT(++evaluated == 0, "never evaluated in Release");
   EXPECT_EQ(evaluated, 0);
 }
 
+// Release never evaluates a contract's conditions. Both counters stay at 0,
+// and the wrong solver returns 9 for 64 without an abort.
 TEST(SafetyTest, AContractIsCompiledOutOfRelease) {
   int evaluated = 0;
   UMBRA_EXPECTS(++evaluated == 0, "never evaluated in Release");
@@ -111,6 +127,8 @@ TEST(SafetyTest, AContractIsCompiledOutOfRelease) {
 
 #else
 
+// Outside Release, a broken debug assertion aborts as UMBRA_ASSERT does.
+// The case asserts a depth of 9 is under 8.
 TEST(SafetyDeathTest, ABrokenDebugAssertAbortsOutsideRelease) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   const int depth = 9;
@@ -119,6 +137,8 @@ TEST(SafetyDeathTest, ABrokenDebugAssertAbortsOutsideRelease) {
                "\\(depth < 8\\), at .*safety_test\\.cc:[0-9]+");
 }
 
+// A broken contract says which side broke it. A negative square breaks the
+// precondition. The wrong solver breaks the postcondition.
 TEST(SafetyDeathTest, ABrokenContractSaysWhichSideBrokeIt) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_DEATH(static_cast<void>(RootOf(-4, Solver::kRight)),

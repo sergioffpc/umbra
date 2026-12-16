@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Safety annotation macros. They give clang the information its lifetime,
-// nullability, thread-safety and buffer-usage analyses need; the warnings
-// those analyses emit are errors (see cmake/UmbraSafety.cmake). Beside them,
-// the assertions check at run time what no type and no analysis can see, the
-// invariants that hold between structures and the contracts of the rendering
-// code, and end the process when one breaks
+// Safety annotation macros and run-time assertions.
+//
+// The macros give clang what its static analyses need: lifetimes,
+// nullability, thread safety and buffer usage. The warnings of those
+// analyses are errors (cmake/UmbraSafety.cmake).
+//
+// The assertions check at run time what no type and no analysis can see.
+// These are the invariants between structures, and the contracts of the
+// rendering code. A broken assertion ends the process
 // (docs/adr/0059-invariants-no-type-expresses-are-asserted.md).
 
 #pragma once
@@ -24,31 +27,32 @@
 
 // Lifetimes.
 
-// Marks a parameter (or, after a member function's parameter list, `this`)
-// whose referent the return value may refer to. Required on every function
-// that returns a reference, pointer, span or view derived from `this` or a
-// parameter.
+// Marks a parameter whose referent the return value may refer to. After a
+// member function's parameter list, it marks `this`. Every function that
+// returns a reference, pointer, span or view into `this` or a parameter
+// carries it.
 #define UMBRA_LIFETIMEBOUND [[clang::lifetimebound]]
 
-// Marks a parameter whose referent is stored in `entity` (a parameter name,
-// or `global`), so it must outlive it.
+// Marks a parameter whose referent `entity` stores. `entity` is a parameter
+// name, or `global`. The referent must outlive `entity`.
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage): wraps an attribute.
 #define UMBRA_LIFETIME_CAPTURE_BY(entity) [[clang::lifetime_capture_by(entity)]]
 
-// Marks a parameter of a member function whose referent the object stores,
-// so it must outlive the object.
+// Marks a parameter of a member function whose referent the object stores.
+// The referent must outlive the object.
 #define UMBRA_LIFETIME_CAPTURE_BY_THIS [[clang::lifetime_capture_by_this]]
 
-// Marks a class that owns the data it refers to (a container).
+// Marks a class that owns the data it refers to, such as a container.
 #define UMBRA_OWNER [[gsl::Owner]]
 
-// Marks a class that refers to data owned elsewhere (a view or iterator).
+// Marks a class that refers to data owned elsewhere, such as a view or an
+// iterator.
 #define UMBRA_POINTER [[gsl::Pointer]]
 
 // Nullability.
 
-// Pointers declared between these macros are non-null unless marked
-// UMBRA_NULLABLE. Every header wraps its declarations in them.
+// These macros make every pointer declared between them non-null, unless
+// it is marked UMBRA_NULLABLE. Every header wraps its declarations in them.
 #define UMBRA_ASSUME_NONNULL_BEGIN _Pragma("clang assume_nonnull begin")
 #define UMBRA_ASSUME_NONNULL_END _Pragma("clang assume_nonnull end")
 
@@ -57,7 +61,8 @@
 
 // Thread safety.
 
-// Marks a class as a capability (a lock) named `name` in diagnostics.
+// Marks a class as a capability, such as a lock. Diagnostics call it
+// `name`.
 #define UMBRA_CAPABILITY(name) __attribute__((capability(name)))
 
 // Marks an RAII class that holds a capability for its lifetime.
@@ -77,46 +82,55 @@
 // Marks a function that must be called without holding the capabilities.
 #define UMBRA_EXCLUDES(...) __attribute__((locks_excluded(__VA_ARGS__)))
 
-// Marks a function that acquires the capabilities (or `this`).
+// Marks a function that acquires the capabilities, or `this` when none is
+// named.
 #define UMBRA_ACQUIRE(...) __attribute__((acquire_capability(__VA_ARGS__)))
 
-// Marks a function that releases the capabilities (or `this`).
+// Marks a function that releases the capabilities, or `this` when none is
+// named.
 #define UMBRA_RELEASE(...) __attribute__((release_capability(__VA_ARGS__)))
 
 // Unsafe buffer usage.
 
-// Pointer arithmetic and raw indexing are allowed only between these macros,
-// immediately preceded by a `// SAFETY:` comment explaining why the access is
-// sound.
+// These macros enclose the only code where pointer arithmetic and raw
+// indexing are allowed. A `// SAFETY:` comment right before them says why
+// the access is sound.
 #define UMBRA_UNSAFE_BUFFER_BEGIN _Pragma("clang unsafe_buffer_usage begin")
 #define UMBRA_UNSAFE_BUFFER_END _Pragma("clang unsafe_buffer_usage end")
 
 // Invariants.
 //
-// An invariant that no type expresses, and whose violation would corrupt
-// state silently, is asserted where it lives, with a sentence that says why
-// it always holds: UMBRA_ASSERT(condition, "why it always holds"). The
-// criterion, and what is not asserted (input and failures of the system,
-// which stay std::expected), are in CONTRIBUTING.md, "Invariants".
+// Some invariants no type expresses, and breaking one would corrupt state
+// silently. The code asserts each such invariant where it lives. A sentence
+// says why the invariant always holds:
 //
-// A broken assertion writes one line on stderr, then abort()s, so that the
-// crash report of apps/umbra/crash_report.h follows it with the stack:
+//   UMBRA_ASSERT(condition, "why it always holds")
+//
+// CONTRIBUTING.md, "Invariants", gives the criterion. Input and failures of
+// the system are not asserted. They stay std::expected.
+//
+// A broken assertion writes one line on stderr, then calls abort(). The
+// crash report of apps/umbra/crash_report.h then adds the stack. The line
+// has this shape, where <f> is the function that holds the assertion:
 //
 //   fatal: invariant broken: <why> (<condition>), at <file>:<line> in <f>
 //
-// with <f> the function it stands in. The line is written straight to the
-// C library's stderr, which is unbuffered, not through the log
-// (include/umbra/core/log.h): an invariant may break where the log's own
-// lock is held, or in a module that links no log, such as the GPU module and
-// the bridges, and nothing is formatted, so nothing is allocated. The line
-// goes in pieces, so two threads that break invariants at once may mix
-// theirs; the first abort ends the process.
+// The line goes straight to the C library's stderr, not through the log
+// (include/umbra/core/log.h). There are three reasons:
+//
+// - An invariant may break while the log's own lock is held.
+// - Some modules link no log, such as the GPU module and the bridges.
+// - Nothing is formatted, so nothing is allocated.
+//
+// stderr is unbuffered. The line goes out in pieces, so two threads that
+// break invariants at once may mix their lines. The first abort ends the
+// process.
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::core::safety_internal {
 
-// Writes `text` on stderr as it is, at once: stderr is unbuffered, so it is
+// Writes `text` on stderr as it is. stderr is unbuffered, so the text is
 // out before the abort that follows.
 inline void WriteStderr(std::string_view text) {
   // SAFETY: fwrite reads text.size() bytes from text.data(), which the
@@ -127,9 +141,9 @@ inline void WriteStderr(std::string_view text) {
   UMBRA_UNSAFE_BUFFER_END
 }
 
-// Writes `number`, in decimal, on stderr: a source line, without a format
-// that may allocate. By hand rather than with std::to_chars, whose pointer
-// range would need an unsafe buffer region.
+// Writes `number`, a source line, in decimal on stderr. It uses no format,
+// which may allocate. It converts by hand, because std::to_chars takes a
+// pointer range, which needs an unsafe buffer region.
 inline void WriteDecimal(std::uint_least32_t number) {
   // The 10 digits of the largest 32-bit number, filled from the last.
   std::array<char, 10> digits{};
@@ -146,28 +160,29 @@ inline void WriteDecimal(std::uint_least32_t number) {
   WriteStderr(std::string_view(digits.data(), digits.size()).substr(first));
 }
 
-// Writes the line of a broken assertion, `what` and `why` of the code at
-// `where`, with the text of its `condition` unless empty, and ends the
-// process with abort(). Declared nonblocking, as the hot path's functions
-// are (docs/adr/0003-no-allocations-on-the-hot-path.md), so that
-// UMBRA_DEBUG_ASSERT may stand in them: the stdio it calls may block,
-// but only as the process ends, past any real-time guarantee. That makes
-// it an exception of the kind that ADR allows, marked for the
-// RealtimeSanitizer as well as for clang, so that the line written is the
-// invariant's, not RTSan's report of the first fwrite.
+// Writes the line of a broken assertion, then ends the process with
+// abort(). The line holds `what` and `why`, the text of `condition` unless
+// it is empty, and the place `where`.
+//
+// Abort is declared nonblocking, as the hot path's functions are
+// (docs/adr/0003-no-allocations-on-the-hot-path.md). UMBRA_DEBUG_ASSERT may
+// thus stand in them. The stdio that Abort calls may block, but only as the
+// process ends, past any real-time guarantee. That ADR allows this kind of
+// exception. Abort marks it for the RealtimeSanitizer (RTSan) and for
+// clang. The line written is then the invariant's, not RTSan's report of
+// the first fwrite.
 [[noreturn]] inline void Abort(std::string_view what, std::string_view why,
                                std::string_view condition,
                                std::source_location where)
     [[clang::nonblocking]] {
 #pragma clang diagnostic push
-  // Its stdio calls block, which the process ending makes harmless: see
-  // above.
+  // The stdio calls block. The process ends, so that is harmless.
 #pragma clang diagnostic ignored "-Wfunction-effects"
 #if __has_feature(realtime_sanitizer)
-  // Off for this thread until the process ends here: the disabler's
-  // destructor, which would turn RTSan back on, never runs. RTSan still checks
-  // the other threads, whose report may come first, as another thread's broken
-  // invariant may (see above).
+  // Turns RTSan off for this thread until the process ends. The
+  // disabler's destructor would turn RTSan back on, but it never runs.
+  // RTSan still checks the other threads. Their report may come first, as
+  // another thread's broken invariant may.
   const __rtsan::ScopedDisabler rtsan_off;
 #endif
   WriteStderr("fatal: ");
@@ -185,8 +200,8 @@ inline void WriteDecimal(std::uint_least32_t number) {
   WriteStderr(" in ");
   WriteStderr(where.function_name());
   WriteStderr("\n");
-  // abort() without <cstdlib>, whose POSIX types would reach every file
-  // that includes this header as if they came from it.
+  // Calls abort() without <cstdlib>. <cstdlib> would bring its POSIX types
+  // into every file that includes this header.
   __builtin_abort();
 #pragma clang diagnostic pop
 }
@@ -196,17 +211,18 @@ inline void WriteDecimal(std::uint_least32_t number) {
 UMBRA_ASSUME_NONNULL_END
 
 // NOLINTBEGIN(cppcoreguidelines-macro-usage): an assertion names its
-// condition's text and its caller's line, and the debug one must not
-// evaluate its condition in Release, which a function cannot do.
+// condition's text and its caller's line. The debug assertion must not
+// evaluate its condition in Release. A function can do neither.
 
-// Checks `condition`, an invariant no type expresses, in every build;
-// `why`, a string literal, says why it always holds. Not on the hot path:
-// use UMBRA_DEBUG_ASSERT there.
+// Checks `condition`, an invariant no type expresses, in every build.
+// `why`, a string literal, says why the invariant always holds. The hot
+// path uses UMBRA_DEBUG_ASSERT instead.
 //
-// In single-source code compiled for a GPU
-// (include/umbra/core/single_source.h), nvcc's device pass, a kernel has
-// neither stderr nor abort(): a broken assertion traps, which ends the kernel
-// with an error its launch returns to the host, without its line.
+// Single-source code can compile for a GPU, in nvcc's device pass
+// (include/umbra/core/single_source.h). There a kernel has neither stderr
+// nor abort(). A broken assertion traps instead. The trap ends the kernel
+// with an error that its launch returns to the host. The error carries no
+// line.
 #ifdef __CUDA_ARCH__
 #define UMBRA_ASSERT(condition, why) ((condition) ? void() : __trap())
 #else
@@ -217,16 +233,16 @@ UMBRA_ASSUME_NONNULL_END
                      std::source_location::current()))
 #endif
 
-// UMBRA_ASSERT for the hot path, whose cost a Release build cannot pay
-// (docs/adr/0003-no-allocations-on-the-hot-path.md): in Release, its
-// condition is type-checked but never evaluated, and nothing is checked.
-// It may stand in a nonblocking function.
+// Is UMBRA_ASSERT for the hot path, whose cost a Release build cannot pay
+// (docs/adr/0003-no-allocations-on-the-hot-path.md). In Release, the
+// condition is type-checked but never evaluated. It may stand in a
+// nonblocking function.
 //
-// The Release form names its operands only in decltype, never in a branch
-// left untaken: nvcc's front end takes the std::source_location::current()
-// of such a branch, a consteval call, to make every constexpr function that
-// holds the assertion consteval too, and a call that is not a constant
-// expression then fails to compile.
+// The Release form names its operands only in decltype. It never puts them
+// in a branch left untaken. The reason is nvcc's front end. It sees the
+// consteval call std::source_location::current() in such a branch. It
+// then makes every constexpr function that holds the assertion consteval
+// too. A call that is not a constant expression then fails to compile.
 #ifdef NDEBUG
 #define UMBRA_DEBUG_ASSERT(condition, why)                           \
   static_cast<void>(sizeof(decltype(static_cast<bool>(condition))) + \
@@ -235,14 +251,19 @@ UMBRA_ASSUME_NONNULL_END
 #define UMBRA_DEBUG_ASSERT(condition, why) UMBRA_ASSERT(condition, why)
 #endif
 
-// The contract of a public function of a rendering module, for what no type
-// expresses: UMBRA_EXPECTS, on entry, a precondition, what its caller owes
-// it; UMBRA_ENSURES, before it returns, a postcondition, what it owes its
-// caller. `why`, a string literal, says why the condition holds. What a
-// contract states, and what it does not, is in CONTRIBUTING.md, "Contracts".
+// These macros state the contract of a public function of a rendering module,
+// for what no type expresses:
 //
-// Each is an UMBRA_DEBUG_ASSERT, checked in debug and sanitizer builds and
-// free in Release, whose line says which side broke the contract:
+// - UMBRA_EXPECTS checks a precondition on entry: what the caller owes the
+//   function.
+// - UMBRA_ENSURES checks a postcondition before the function returns: what
+//   the function owes its caller.
+//
+// `why`, a string literal, says why the condition holds. CONTRIBUTING.md,
+// "Contracts", says what a contract states and what it does not.
+//
+// Each is an UMBRA_DEBUG_ASSERT. Debug and sanitizer builds check it, and
+// Release pays nothing. Its line says which side broke the contract:
 //
 //   fatal: invariant broken: precondition: <why> (<condition>), at ...
 #define UMBRA_EXPECTS(condition, why) \
@@ -251,9 +272,9 @@ UMBRA_ASSUME_NONNULL_END
 #define UMBRA_ENSURES(condition, why) \
   UMBRA_DEBUG_ASSERT(condition, "postcondition: " why)
 
-// Marks the end of an exhaustive switch, which no value reaches; `why`, a
-// string literal, says why. Reached, it ends the process as a broken
-// UMBRA_ASSERT does, in every build.
+// Marks the end of an exhaustive switch, which no value reaches. `why`, a
+// string literal, says why. If a value reaches it, it ends the process as a
+// broken UMBRA_ASSERT does, in every build.
 #define UMBRA_UNREACHABLE(why)                                    \
   ::umbra::core::safety_internal::Abort("unreachable: ", why, "", \
                                         std::source_location::current())

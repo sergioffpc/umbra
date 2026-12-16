@@ -11,8 +11,8 @@
 
 namespace umbra::core {
 
-// UMBRA_PROJECT_VERSION is the version of the CMake project, defined by
-// src/core/CMakeLists.txt.
+// UMBRA_PROJECT_VERSION is the version of the CMake project.
+// src/core/CMakeLists.txt defines it.
 std::string_view Version() { return UMBRA_PROJECT_VERSION; }
 
 }  // namespace umbra::core

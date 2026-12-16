@@ -2,12 +2,18 @@
 // Copyright The Umbra Authors
 //
 // Checks what a phase reports, and the one time it measures
-// (docs/adr/0023-phases-are-timed-and-reported.md): a phase tells the sink
-// installed when it begins and how it ends, finished with its time and
-// sizes or failed, and hands the caller that same time; a phase that runs
-// beside the one shown begins only once ShowLine is called; a phase that
-// writes no line, or any phase while no sink is installed, reports nothing
-// and is timed all the same. How a phase looks on stderr is the app's
+// (docs/adr/0023-phases-are-timed-and-reported.md). The tests check these
+// properties:
+//
+// - A phase tells the installed sink when it begins and how it ends. A
+//   finished phase reports its time and sizes, and returns the same time
+//   to its caller.
+// - A phase that runs beside the one shown begins only once ShowLine is
+//   called.
+// - A phase that writes no line, and any phase while no sink is installed,
+//   reports nothing and is timed all the same.
+//
+// How a phase looks on stderr belongs to the app
 // (tests/umbra/progress_output_test.cc).
 
 #include "umbra/core/progress.h"
@@ -30,10 +36,11 @@ using ::umbra::core::testing::ProgressEvent;
 using Kind = ::umbra::core::testing::ProgressEvent::Kind;
 using Clock = std::chrono::steady_clock;
 
-// A phase begins as it is constructed and ends finished: the sink sees its
-// name, and at its end the time Finish hands the caller, the work done
-// and the sizes it was given. The work counted from any thread is what
-// the sink reads; once finished it is the total, whatever Add counted.
+// A finished phase reports to the sink the same time that Finish returns.
+// The phase begins as it is constructed, counts 7 of 12 prims, and
+// finishes with two sizes. The sink sees the name at the start. At the end
+// it sees the time, the work done and the sizes. Work() is then the total,
+// 12, whatever Add counted.
 TEST(ProgressPhaseTest, ReportsItsBeginningAndItsFinishWithItsTime) {
   const ProgressCapture capture;
   std::chrono::duration<double> time{};
@@ -62,9 +69,10 @@ TEST(ProgressPhaseTest, ReportsItsBeginningAndItsFinishWithItsTime) {
   EXPECT_GE(time, milliseconds{20});
 }
 
-// A phase left without Finish, as on an error, fails as it is destroyed,
-// at the work done so far; once ended it reports nothing more, and a
-// second Finish gives the time it ended with, zero for a failed phase.
+// A phase left without Finish fails as it is destroyed, at the work done
+// so far. That happens on an error. The first phase is destroyed after 1
+// of 3 layers, and fails. The second fails by hand. A later Finish
+// reports nothing more, and returns zero, the time of a failed phase.
 TEST(ProgressPhaseTest, FailsWhenDestroyedUnfinished) {
   const ProgressCapture capture;
   {
@@ -84,11 +92,11 @@ TEST(ProgressPhaseTest, FailsWhenDestroyedUnfinished) {
   EXPECT_EQ(events[3].text, "Writing a.exr");
 }
 
-// Two phases side by side, as the renders of two products whose devices
-// overlap them: the second, ProgressLine::kLater, begins only once
-// ShowLine is called, with the work it counted meanwhile, though its time
-// runs from its construction. One ended before ShowLine reports its end
-// alone.
+// A phase of ProgressLine::kLater begins only at ShowLine, yet its time
+// runs from its construction. Two products render side by side, as when
+// the devices overlap them. The second phase counts 5 spp before
+// ShowLine, and its Began carries them. A second ShowLine does nothing. A
+// third phase that ends before ShowLine reports only its end.
 TEST(ProgressPhaseTest, ALaterPhaseBeginsAtShowLine) {
   const ProgressCapture capture;
   const auto before = Clock::now();
@@ -121,10 +129,10 @@ TEST(ProgressPhaseTest, ALaterPhaseBeginsAtShowLine) {
   EXPECT_LE(time, Clock::now() - before);
 }
 
-// A phase whose work ended on another thread is finished later by its
-// owner: FinishAt is given the clock reading taken as the work ended, and
-// the phase reports the time from its construction to then, not to the
-// call. Asked again, it keeps that time.
+// FinishAt measures the time up to the end it is given, not up to the
+// call. The work ends 120 ms after the start, and the owner calls FinishAt
+// at 300 ms. The time is between 100 and 120 ms. A later Finish returns
+// that same time and reports nothing.
 TEST(ProgressPhaseTest, FinishAtReportsTheTimeTheWorkEnded) {
   const ProgressCapture capture;
   const auto before = Clock::now();
@@ -139,8 +147,9 @@ TEST(ProgressPhaseTest, FinishAtReportsTheTimeTheWorkEnded) {
   EXPECT_EQ(capture.Events().size(), 2U);
 }
 
-// A phase too short to show (ProgressLine::kNone), and any phase while no
-// sink is installed, report nothing, and are timed all the same.
+// A silent phase still measures its time. One phase is of
+// ProgressLine::kNone, with a sink installed. The other runs while no sink
+// is installed. Neither reports, and both measure at least their 20 ms.
 TEST(ProgressPhaseTest, IsTimedWithoutReporting) {
   std::chrono::duration<double> quiet{};
   {
@@ -157,8 +166,9 @@ TEST(ProgressPhaseTest, IsTimedWithoutReporting) {
   EXPECT_GE(quiet, milliseconds{20});
 }
 
-// A notice reaches the sink as it is set and as it is taken away; with no
-// sink installed it goes nowhere.
+// A notice reaches the sink as it is set and as it is taken away. A notice
+// set with no sink installed goes nowhere. Then the sink sees a countdown
+// and an empty notice that takes the countdown away.
 TEST(ProgressNoticeTest, ReachesTheSink) {
   SetProgressNotice("dropped");
   const ProgressCapture capture;

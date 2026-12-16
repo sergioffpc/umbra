@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Gives the calling thread its alternate signal stack, as
+// This file gives the calling thread its alternate signal stack, as
 // include/umbra/core/signal_stack.h describes:
 //
-// 1. Leave a thread that has one already as it is: a sanitizer's runtime,
-//    say, gives each thread its own.
-// 2. Map the stack with a guard page below it, made inaccessible, so that
-//    an overflow of the handler itself faults instead of writing over the
-//    memory below.
-// 3. Make it the thread's alternate stack (sigaltstack(2)). As the thread
-//    ends, disable it and unmap it, in that order, so that no signal is
-//    delivered onto unmapped memory.
+// 1. Leave a thread that has one already as it is. A sanitizer's runtime,
+//    for one, gives each thread its own.
+// 2. Map the stack with an inaccessible guard page below it. An overflow
+//    of the handler itself then faults instead of writing over the memory
+//    below.
+// 3. Make the mapping the thread's alternate stack (sigaltstack(2)). As the
+//    thread ends, disable the stack, then unmap it. In that order, no
+//    signal is delivered onto unmapped memory.
 
 #include "umbra/core/signal_stack.h"
 
-// sigaltstack, stack_t and SS_DISABLE are POSIX's, which <csignal> does not
-// declare.
+// sigaltstack, stack_t and SS_DISABLE are POSIX's. <csignal> does not
+// declare them.
 // NOLINTNEXTLINE(modernize-deprecated-headers): see above.
 #include <signal.h>
 #include <sys/mman.h>
@@ -31,13 +31,13 @@
 namespace umbra::core {
 namespace {
 
-// The size of each thread's alternate stack: a crash report's frames, the
-// unwinder's cursor and dladdr, with room to spare.
+// The size of each thread's alternate stack. It holds a crash report's
+// frames, the unwinder's cursor and dladdr, with room to spare.
 constexpr std::size_t kSignalStackSize = std::size_t{64} * 1024;
 
-// The calling thread's alternate stack, mapped with a guard page below it
-// as the thread first configures it, unless the thread has one already,
-// and unmapped when the thread ends.
+// The calling thread's alternate stack. The thread's first configuration
+// maps it, with a guard page below it, unless the thread has one already.
+// The stack is unmapped when the thread ends.
 // NOLINTBEGIN(misc-include-cleaner): glibc's <signal.h> declares stack_t
 // through an internal header.
 class SignalStack {
@@ -93,8 +93,8 @@ class SignalStack {
   // The size of the mapping: the guard page and the stack.
   static std::size_t Size() { return Page() + kSignalStackSize; }
 
-  // The mapping, or null when the thread kept another stack or none could
-  // be mapped.
+  // The mapping, or null when the thread kept another stack or no stack
+  // could be mapped.
   void* UMBRA_NULLABLE mapping_ = nullptr;
 };
 // NOLINTEND(misc-include-cleaner)
@@ -102,7 +102,8 @@ class SignalStack {
 }  // namespace
 
 void ConfigureThreadSignalStack() {
-  // Constructed on the thread's first call, destroyed as it ends.
+  // The stack is constructed on the thread's first call, and destroyed as
+  // the thread ends.
   thread_local const SignalStack kStack;
 }
 

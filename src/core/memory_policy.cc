@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A thread's NUMA memory policy through the get_mempolicy(2) and
-// set_mempolicy(2) system calls, called directly rather than through
-// libnuma. Why a device binds its memory to its node: see
+// This file sets a thread's NUMA memory policy through the get_mempolicy(2)
+// and set_mempolicy(2) system calls. It calls them directly, not through
+// libnuma. Why a device binds its memory to its node is in
 // include/umbra/core/memory_policy.h.
 //
-// 1. BindThreadMemory checks the node fits the mask, reads the thread's
-//    policy, then sets MPOL_BIND with a mask of that one node's bit.
-// 2. RestoreThreadMemory sets the saved policy again, with no mask when it
-//    is the default.
+// 1. BindThreadMemory checks that the node fits the mask. It reads the
+//    thread's policy. Then it sets MPOL_BIND with a mask of that one node's
+//    bit.
+// 2. RestoreThreadMemory sets the saved policy again. The default policy
+//    gets no mask.
 // 3. NodeOfPage asks get_mempolicy for the node of the page at an address
-//    (MPOL_F_NODE | MPOL_F_ADDR), which the kernel returns in place of the
-//    mode.
+//    (MPOL_F_NODE | MPOL_F_ADDR). The kernel returns the node in place of
+//    the mode.
 
 #include "umbra/core/memory_policy.h"
 
@@ -37,22 +38,22 @@
 namespace umbra::core {
 namespace {
 
-// The kernel's node masks are of unsigned longs, 64 bits on x86-64 and
-// aarch64.
+// The bits of one word of a node mask. The kernel's masks are of unsigned
+// longs, 64 bits on x86-64 and aarch64.
 constexpr std::size_t kWordBits = sizeof(std::uint64_t) * CHAR_BIT;
 // The bits of a node mask: the highest node it can name, plus one.
 constexpr std::size_t kMaskBits =
     std::tuple_size_v<decltype(MemoryPolicy::nodes)> * kWordBits;
 
-// The error of a system call `call` that set errno.
+// Returns the error of a system call `call` that set errno.
 Error KernelError(std::string_view call) {
   return {ErrorCode::kUnavailable,
           std::format("{}: {}", call, std::generic_category().message(errno))};
 }
 
-// get_mempolicy(2), without libnuma: reads into `mode` and `nodes` (a mask
-// of kMaskBits) the policy of the thread, or with MPOL_F_ADDR that of the
-// page at `address`; each pointer may be null to skip it.
+// Calls get_mempolicy(2), without libnuma. It reads the thread's policy into
+// `mode` and `nodes`, a mask of kMaskBits. With MPOL_F_ADDR it reads the
+// policy of the page at `address` instead. A null pointer skips its part.
 std::expected<void, Error> GetMempolicy(int* UMBRA_NULLABLE mode,
                                         std::uint64_t* UMBRA_NULLABLE nodes,
                                         const void* UMBRA_NULLABLE address,
@@ -64,10 +65,10 @@ std::expected<void, Error> GetMempolicy(int* UMBRA_NULLABLE mode,
   return {};
 }
 
-// set_mempolicy(2), without libnuma: sets the calling thread's policy to
-// `mode` over the nodes of `nodes` (a mask of kMaskBits, null for
-// MPOL_DEFAULT). The kernel reads one bit fewer than it is told, hence the
-// + 1.
+// Calls set_mempolicy(2), without libnuma. It sets the calling thread's
+// policy to `mode` over the nodes of `nodes`. `nodes` is a mask of
+// kMaskBits, or null for MPOL_DEFAULT. The kernel reads one bit fewer than
+// it is told, so the call passes kMaskBits + 1.
 std::expected<void, Error> SetMempolicy(
     int mode, const std::uint64_t* UMBRA_NULLABLE nodes) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): syscall(2) is variadic.
@@ -98,7 +99,8 @@ std::expected<MemoryPolicy, Error> BindThreadMemory(int node) {
 }
 
 void RestoreThreadMemory(const MemoryPolicy& policy) {
-  // The policy was the thread's own, which the kernel took before.
+  // The policy was the thread's own, and the kernel took it before. So the
+  // call cannot fail for the policy's sake.
   std::ignore = SetMempolicy(
       policy.mode, policy.mode == MPOL_DEFAULT ? nullptr : policy.nodes.data());
 }

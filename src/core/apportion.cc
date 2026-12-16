@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Hamilton's method, as include/umbra/core/apportion.h describes it: each
-// part rounded down first, in whole seats, then the seats left given in
-// the order of the remainders, the largest first, a stable sort keeping a
-// tie in the parts' order. The remainders are kept exact, in units of
-// 1/whole of a seat, so that no float decides a tie.
+// Hamilton's method, as include/umbra/core/apportion.h describes it.
+//
+// 1. Round each part down to whole seats.
+// 2. Sort the parts by their remainders, the largest first. The sort is
+//    stable, so a tie keeps the parts' order.
+// 3. Give the seats left in that order, one each.
+//
+// The remainders are kept exact, in units of 1/whole of a seat. No float
+// decides a tie.
 
 #include "umbra/core/apportion.h"
 
@@ -24,7 +28,7 @@ std::vector<std::uint64_t> Apportion(std::span<const std::uint64_t> parts,
   if (whole == 0) {
     return given;
   }
-  // What each part loses in the rounding down, in 1/whole of a seat.
+  // Holds what each part loses in the rounding down, in 1/whole of a seat.
   std::vector<std::uint64_t> remainders;
   remainders.reserve(parts.size());
   std::uint64_t handed = 0;

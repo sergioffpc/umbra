@@ -2,16 +2,16 @@
 // Copyright The Umbra Authors
 //
 // A phase's counters, its time and its reports to the sink. What a phase
-// reports and when: see include/umbra/core/progress.h.
+// reports, and when, is in include/umbra/core/progress.h.
 //
-// 1. The constructor reads the clock and the sink installed, which the
-//    phase keeps to the end, and reports that it began, unless it reports
-//    nothing or begins at ShowLine.
-// 2. Add, SetTotal and Remove touch only the relaxed counters, which the
-//    sink reads at its own pace.
-// 3. Finish reads the clock first, so that the time it gives excludes the
-//    sink's work, then reports it; Fail reports the failure. Either ends the
-//    phase once.
+// 1. The constructor reads the clock and the installed sink. The phase
+//    keeps that sink to its end. The constructor reports that the phase
+//    began, unless the phase reports nothing or begins at ShowLine.
+// 2. Add, SetTotal and Remove touch only the relaxed counters. The sink
+//    reads them at its own pace.
+// 3. Finish reads the clock first, so the time excludes the sink's work.
+//    Then it reports the time. Fail reports the failure. Either one ends
+//    the phase, once.
 
 #include "umbra/core/progress.h"
 
@@ -27,7 +27,7 @@
 namespace umbra::core {
 namespace {
 
-// The sink phases report to; null when none is installed.
+// The sink that phases report to. Null when no sink is installed.
 std::atomic<ProgressSink*>& InstalledSink() {
   static std::atomic<ProgressSink*> sink{nullptr};
   return sink;

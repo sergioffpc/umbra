@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The version of umbra, which `umbra version` prints and the release
-// process checks against git-cliff's and the branch's.
+// The version of umbra. `umbra version` prints it. The release process
+// checks it against the release branch's name and git-cliff's bumped
+// version.
 
 #pragma once
 
@@ -14,8 +15,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::core {
 
-// Returns the version of umbra, "MAJOR.MINOR.PATCH", as declared in the CMake
-// project. Cheap; the view is of a string literal.
+// Returns the version of umbra, "MAJOR.MINOR.PATCH", as the CMake project
+// declares it. The call is cheap, and the view is of a string literal.
 std::string_view Version();
 
 }  // namespace umbra::core
