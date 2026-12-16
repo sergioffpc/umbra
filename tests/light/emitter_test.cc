@@ -3,12 +3,12 @@
 //
 // Tests of the table of emitters (see include/umbra/light/emitter.h).
 //
-// - Each term of a light scales its radiance as defined: a stop of exposure
-//   doubles it, and the tilt factor and an IES profile's mean multiply it.
+// - Each term of a light scales its radiance as defined. A stop of exposure
+//   doubles it. The tilt factor and an IES profile's mean multiply it.
 // - A light that normalizes its power divides it by its area in the world. A
 //   rect and an evenly scaled sphere have simple areas. A sphere stretched
-//   along one axis is a spheroid, whose area has an exact formula to compare
-//   with.
+//   along one axis is a spheroid. The spheroid's area has an exact formula to
+//   compare with.
 // - A rect emits from its −Z side only, mirrored or not, and only within its
 //   cone.
 // - A moving light follows its motion samples over the shutter.
@@ -70,13 +70,15 @@ EmitterArrays ArraysOf(std::initializer_list<const device::Light*> lights) {
   return arrays;
 }
 
-// The luminance, per unit of white, the one emitter of `light` holds.
+// Returns the luminance, per unit of white, that the one emitter of `light`
+// holds.
 float LuminanceOf(const device::Light& light) {
   return ArraysOf({&light}).emitters.at(0).light.rgb.at(0);
 }
 
-// What the one emitter of `light`, at `time`, sends along `toward` from its
-// center, over the light of white: its luminance there, for a white light.
+// Returns what the one emitter of `light`, at `time`, sends along `toward`
+// from its center, over the light of white. For a white light, that is its
+// luminance there.
 float SentAlong(const device::Light& light, const Direction& toward,
                 float time = 0.0F) {
   const auto tables = std::make_unique<spectrum::SpectralTables>();
@@ -99,6 +101,9 @@ float SentAlong(const device::Light& light, const Direction& toward,
          spectrum::WhiteAt(wavelengths, *tables).Lanes().front();
 }
 
+// Each term multiplies the light: intensity 3, then 2 stops of exposure, a
+// tilt factor of 0.5 and an IES profile's mean of 100. A normalized profile
+// multiplies by 1.
 TEST(EmitterTest, ScalesItsLightByItsTerms) {
   PlacedLight rect(kRect, {ToWorld()});
   rect.light.intensity = 3.0F;
@@ -115,8 +120,8 @@ TEST(EmitterTest, ScalesItsLightByItsTerms) {
   EXPECT_FLOAT_EQ(LuminanceOf(rect.light), 6.0F);
 }
 
-// A light a scene makes absurdly bright, or of a NaN, still holds finite
-// numbers.
+// An emitter holds finite light. A light too bright counts as kBrightest. A
+// NaN exposure or a negative intensity gives 0.
 TEST(EmitterTest, HoldsFiniteLight) {
   PlacedLight rect(kRect, {ToWorld()});
   rect.light.exposure = 1000.0F;
@@ -128,8 +133,9 @@ TEST(EmitterTest, HoldsFiniteLight) {
   EXPECT_EQ(LuminanceOf(rect.light), 0.0F);
 }
 
-// The luminance of a light of intensity 1 that normalizes its power is one over
-// its area.
+// A light that normalizes its power divides by its area in the world. So the
+// luminance of such a light of intensity 1 is one over that area. The cases
+// are a rect, scaled or not, and a sphere, scaled evenly or stretched.
 TEST(EmitterTest, NormalizesByItsAreaInTheWorld) {
   const auto area_of = [](const device::Light::Shape& shape,
                           const ToWorld& to_world) {
@@ -154,7 +160,8 @@ TEST(EmitterTest, NormalizesByItsAreaInTheWorld) {
               0.0025 * spheroid);
 }
 
-// A rect emits along its −Z, which a transform that mirrors Z turns around.
+// A rect emits from one side only, along its −Z. A transform that mirrors Z
+// turns that side around. A mirror in the rect's own plane does not.
 TEST(EmitterTest, EmitsFromOneSide) {
   const Direction up = Direction::FromUnit({0.0F, 0.0F, 1.0F});
   const PlacedLight rect(kRect, {ToWorld()});
@@ -168,7 +175,8 @@ TEST(EmitterTest, EmitsFromOneSide) {
   EXPECT_FLOAT_EQ(SentAlong(flipped.light, -up), 1.0F);
 }
 
-// Within its cone, and not outside, also when its transform scales it unevenly.
+// A light emits within its cone and not outside. That holds also when its
+// transform scales it unevenly. The cone's half-angle is 0.5 rad.
 TEST(EmitterTest, EmitsWithinItsCone) {
   for (const ToWorld& to_world : {ToWorld(), ToWorld::Scaling(1.0, 1.0, 5.0)}) {
     PlacedLight rect(kRect, {to_world});
@@ -182,8 +190,8 @@ TEST(EmitterTest, EmitsWithinItsCone) {
   }
 }
 
-// Its motion samples are equally spaced over the shutter, and it moves in a
-// straight line from each to the next.
+// A moving light follows its motion samples. They are equally spaced over the
+// shutter, and the light moves in a straight line from each to the next.
 TEST(EmitterTest, MovesWithinTheShutter) {
   const PlacedLight rect(kRect, {
                                     ToWorld::Translation(0.0, 0.0, 0.0),
@@ -204,8 +212,9 @@ TEST(EmitterTest, MovesWithinTheShutter) {
   EXPECT_EQ(x_and_y_at(1.0F), (std::array{4.0F, 8.0F}));
 }
 
-// Φ = π Y A f: a rect of 6 m² and luminance 2, within a cone of 30°, has sin²
-// 30° = 1/4 of 12π; a sphere of π m² and luminance 1 has π².
+// A light is chosen in proportion to its power, Φ = π Y A f. A rect of 6 m²
+// and luminance 2, within a cone of 30°, has sin² 30° = 1/4 of 12π. A sphere
+// of π m² and luminance 1 has π².
 TEST(EmitterTest, IsChosenByItsPower) {
   PlacedLight rect(kRect, {ToWorld()});
   rect.light.intensity = 2.0F;
@@ -219,6 +228,9 @@ TEST(EmitterTest, IsChosenByItsPower) {
               1e-6);
 }
 
+// An emitter without power is never chosen, though the table holds it. The
+// cases are a black light, a sphere of radius 0, a sphere flattened to a line
+// and a rect whose cone is closed.
 TEST(EmitterTest, IsNeverChosenWithoutLightOrArea) {
   PlacedLight black(kRect, {ToWorld()});
   black.light.color = {};
@@ -233,7 +245,8 @@ TEST(EmitterTest, IsNeverChosenWithoutLightOrArea) {
   EXPECT_TRUE(none.cumulative.empty());
 }
 
-// A light without a shape rays meet adds no emitter.
+// Only a light with a shape that rays meet adds an emitter. A distant light
+// and a dome add none.
 TEST(EmitterTest, HoldsOnlyLightsWithAShape) {
   const PlacedLight sun(device::Light::Distant{}, {ToWorld()});
   const PlacedLight sky(device::Light::Dome{}, {ToWorld()});

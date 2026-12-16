@@ -4,18 +4,21 @@
 // Tests of what a path carries and how its lights are weighed (see
 // include/umbra/integrator/path_throughput.h).
 //
-// - The balance heuristic gives one direction the same light whichever
-//   strategy drew it: f |cos θ| L over the sum of the two mixed densities. A
-//   light drawn by next event estimation, and the same light met by the ray
-//   the BSDF drew, must add the same, for any ratios of the path before.
+// - The balance heuristic gives one direction the same light, whichever
+//   strategy drew it. The light is f |cos θ| L over the sum of the two mixed
+//   densities. Next event estimation can draw a light. The ray the BSDF drew
+//   can also meet that light. Both add the same, for any ratios of the path
+//   before.
 // - The ratios after a vertex follow from what its ray keeps.
-// - A light that only one strategy can draw counts whole for it.
+// - A light that only one strategy can draw counts whole for that strategy.
 // - A delta divides by the mean of the ratios alone.
-// - Russian roulette keeps the mean of the throughput: summed over its uniform
-//   number by the midpoint rule, β / q times the chance q to go on is β. It
-//   never ends a path before kBouncesBeforeRoulette, ends one that carries
-//   nothing, and goes on at most kMostSurvival of the time.
-// - Nothing that leaves the floats, nor a NaN, reaches the light.
+// - Russian roulette keeps the mean of the throughput. The test sums over the
+//   roulette's uniform by the midpoint rule. β / q times the chance q to go
+//   on is β.
+// - Russian roulette never ends a path before kBouncesBeforeRoulette. It
+//   ends a path that carries nothing. It goes on at most kMostSurvival of
+//   the time.
+// - Nothing that leaves the range of a float, nor a NaN, reaches the light.
 
 #include "umbra/integrator/path_throughput.h"
 
@@ -68,7 +71,8 @@ material::BsdfSample<math::World> Drawn(
   };
 }
 
-// Whether `actual` is `expected` at each wavelength, within a float's rounding.
+// Expects `actual` to be `expected` at each wavelength, within 10⁻⁵ of
+// `expected`.
 void ExpectNear(const Spectrum& actual, const Spectrum& expected) {
   for (std::size_t lane = 0; lane < 4; ++lane) {
     EXPECT_NEAR(actual.Lanes().at(lane), expected.Lanes().at(lane),
@@ -77,6 +81,9 @@ void ExpectNear(const Spectrum& actual, const Spectrum& expected) {
   }
 }
 
+// The balance heuristic weighs both strategies alike. For two pairs of
+// densities, the light drawn by next event estimation equals the light the
+// BSDF's ray meets. Both equal f |cos θ| L β over the two mixed densities.
 TEST(PathThroughputTest, WeighsBothStrategiesAlike) {
   const PathWeight path = Uneven();
   const Spectrum value({0.3F, 0.1F, 0.2F, 0.25F});
@@ -102,6 +109,9 @@ TEST(PathThroughputTest, WeighsBothStrategiesAlike) {
   }
 }
 
+// The scattering of a vertex keeps the ratios its ray carries on. A drawn
+// direction gives the bounce's new ratios. A delta leaves the ratios before
+// the vertex.
 TEST(PathThroughputTest, KeepsTheRatiosInItsScattering) {
   const PathWeight path = Uneven();
   const std::optional<Bounce> drawn =
@@ -113,6 +123,10 @@ TEST(PathThroughputTest, KeepsTheRatiosInItsScattering) {
             path.ratios.Lanes());
 }
 
+// A strategy counts whole where the other strategy cannot draw. Where the
+// BSDF's density is 0, a drawn light divides by the light's mixed density
+// alone. Where the light's density is 0, a met light divides by the mean of
+// the ratios alone.
 TEST(PathThroughputTest, CountsAStrategyWholeWhereTheOtherCannotDraw) {
   const PathWeight path = Uneven();
   const Spectrum carried(1.0F);
@@ -128,6 +142,10 @@ TEST(PathThroughputTest, CountsAStrategyWholeWhereTheOtherCannotDraw) {
              1.0F / bounce->path.ratios.Mean() * bounce->path.throughput);
 }
 
+// A delta divides by the mean of the ratios alone. The case is a delta
+// light drawn by next event estimation, and a light met after a delta
+// bounce. The delta bounce scales the throughput by f |cos θ| = 0.3 and
+// keeps the ratios.
 TEST(PathThroughputTest, DividesADeltaByTheRatiosAlone) {
   const PathWeight path = Uneven();
   const Spectrum carried(2.0F);
@@ -145,6 +163,10 @@ TEST(PathThroughputTest, DividesADeltaByTheRatiosAlone) {
   ExpectNear(LightMet(PathWeight{}, Scattering{}, carried, any), carried);
 }
 
+// No light beyond the range of a float is added. A light of 10³⁰
+// over a density of 10⁻³⁰ gives nothing. So does an infinite density, such
+// as a light seen edge-on. A bounce whose throughput leaves the range, or
+// is 0, ends the path.
 TEST(PathThroughputTest, GivesNoLightBeyondTheFloats) {
   const PathWeight path;
   const Densities tiny = Of({1e-30F, 1e-30F, 1e-30F, 1e-30F});
@@ -159,6 +181,9 @@ TEST(PathThroughputTest, GivesNoLightBeyondTheFloats) {
   EXPECT_FALSE(Scatter(path, Drawn(Spectrum(), tiny)).has_value());
 }
 
+// Russian roulette keeps the mean of the throughput, and goes on at most
+// kMostSurvival of the time. The test walks the roulette's uniform over
+// 100000 midpoints for three paths. One path carries 0 at two wavelengths.
 TEST(PathThroughputTest, RouletteKeepsTheMean) {
   for (const PathWeight& path : {
            PathWeight{},
@@ -191,6 +216,9 @@ TEST(PathThroughputTest, RouletteKeepsTheMean) {
   }
 }
 
+// Russian roulette spares the first bounces, and ends a path that carries
+// nothing. A dim path survives every bounce before kBouncesBeforeRoulette,
+// unchanged. An empty path ends even for a uniform of 0.
 TEST(PathThroughputTest, RouletteSparesTheFirstBouncesAndEndsTheEmpty) {
   const PathWeight dim{.throughput = Spectrum(1e-6F), .ratios = {}};
   for (std::uint32_t bounces = 0; bounces < kBouncesBeforeRoulette; ++bounces) {

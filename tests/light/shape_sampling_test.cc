@@ -4,9 +4,9 @@
 // Tests of the points drawn on the lights' shapes (see
 // include/umbra/light/shape_sampling.h).
 //
-// Each point comes with the density it was drawn with. If that density is
-// wrong, the light renders too bright or too dark, and nothing else looks
-// amiss. So the chi-square test of tests/integrator/chi_square.h compares the
+// Each point comes with the density it was drawn with. A wrong density
+// renders the light too bright or too dark, and nothing else looks amiss. So
+// the chi-square test of tests/integrator/chi_square.h compares the
 // points with their density, for each shape. It needs a flat chart on which
 // equal areas of the surface stay equal:
 //
@@ -74,16 +74,20 @@ constexpr LightShape kCylinder{
     .length = Meters(4.0F),
 };
 
-// The density the shape's samples claim, which is the same at every point.
+// Returns the density that the shape's samples claim. It is the same at every
+// point.
 float DensityOf(const LightShape& shape) {
   return SampleShape(shape, {0.5F, 0.5F}).density.Value();
 }
 
-// The angle of the point (`across`, `up`) around the origin, from −π to π.
+// Returns the angle of the point (`across`, `up`) around the origin, from −π
+// to π.
 double AngleOf(float across, float up) {
   return std::atan2(static_cast<double>(up), static_cast<double>(across));
 }
 
+// The points on a rect follow their density. The rect is charted in its own
+// plane.
 TEST(SampleShapeTest, FollowsItsDensityOnARect) {
   const auto sampler = [](const UnitPoint& uniform) {
     const ShapeSample sample = SampleShape(kRect, uniform);
@@ -103,6 +107,8 @@ TEST(SampleShapeTest, FollowsItsDensityOnARect) {
                              kSamples));
 }
 
+// The points on a disk follow their density. The disk is charted in its own
+// plane, and the density is 0 outside its rim.
 TEST(SampleShapeTest, FollowsItsDensityOnADisk) {
   const auto sampler = [](const UnitPoint& uniform) {
     const ShapeSample sample = SampleShape(kDisk, uniform);
@@ -126,7 +132,8 @@ TEST(SampleShapeTest, FollowsItsDensityOnADisk) {
                              kSamples));
 }
 
-// Charted by the height z and the angle φ around it: dA = R dz dφ.
+// The points on a sphere follow their density. The sphere is charted by the
+// height z and the angle φ around it: dA = R dz dφ.
 TEST(SampleShapeTest, FollowsItsDensityOnASphere) {
   const auto sampler = [](const UnitPoint& uniform) {
     const ShapeSample sample = SampleShape(kSphere, uniform);
@@ -146,7 +153,8 @@ TEST(SampleShapeTest, FollowsItsDensityOnASphere) {
                              kSamples));
 }
 
-// Charted by the length x and the angle φ around it: dA = R dx dφ.
+// The points on a cylinder follow their density. The cylinder is charted by
+// the length x and the angle φ around it: dA = R dx dφ.
 TEST(SampleShapeTest, FollowsItsDensityOnACylinder) {
   const auto sampler = [](const UnitPoint& uniform) {
     const ShapeSample sample = SampleShape(kCylinder, uniform);
@@ -188,6 +196,9 @@ void ExpectOnSurface(const LightShape& shape, const ShapeSample& sample) {
   EXPECT_NEAR(point.z(), radius * normal.z(), kRounding);
 }
 
+// Every point lies on the surface, with the normal of the side that emits.
+// The cases are the corners of the unit square and 1000 random draws, for
+// each shape.
 TEST(SampleShapeTest, LandsOnTheSurfaceWithItsNormal) {
   integrator::testing::SeededUniforms uniforms;
   for (const LightShape& shape : {kSphere, kRect, kDisk, kCylinder}) {
@@ -205,8 +216,9 @@ TEST(SampleShapeTest, LandsOnTheSurfaceWithItsNormal) {
   }
 }
 
-// A light whose radius is 0, or whose size overflows, cannot be sampled by
-// area.
+// HasArea tells a shape that can be sampled by area. A shape of area 0 cannot.
+// Nor can a shape whose area overflows, or whose area is so small that 1/A
+// overflows.
 TEST(HasAreaTest, TellsAShapeWithASurface) {
   for (const LightShape& shape : {kSphere, kRect, kDisk, kCylinder}) {
     EXPECT_TRUE(HasArea(shape));

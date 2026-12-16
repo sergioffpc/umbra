@@ -1,22 +1,25 @@
 # film
 
-How a device's samples become a pixel of its film: the pixel filter each
-sample is placed by, and the accumulation of a batch of a pixel's samples
-into every plane of the film.
+The `film` module turns a device's samples into a pixel of its device film.
+It holds the pixel filter that places each sample. It also holds the
+accumulation of a batch of a pixel's samples into every plane of the film.
 
-Header-only and single-source: clang compiles it into the CPU devices and
-nvcc into the GPU devices' kernels. It depends on `device`, which owns the
-film's layout and the running mean (`include/umbra/device/film_layout.h`)
-because the host's merge, the render node and the coordinator read them
-too; this module is what only a device renders with (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
+The module is header-only and single-source. clang compiles it into the CPU
+devices, and nvcc into the GPU devices' kernels. The module depends on
+`device`. `device` owns the film layout and the running mean
+(`include/umbra/device/film_layout.h`), because the host's merge, the render
+node and the coordinator read them too. This module holds what only a device
+renders with
+(`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
 
 Public headers (`include/umbra/film/`):
 
-- `pixel_filter.h`: the pixel filter: Blackman-Harris, 1.5 pixels wide,
-  sampled by filter importance sampling, so every sample weighs the same.
-- `accumulation.h`: `PixelValue`, the mean of a batch of a pixel's
-  samples, one value per quantity a render var holds, its light in CIE XYZ;
-  `ChannelsOf`, the
-  channels it gives a var, as `PixelChannels`; and `AccumulatePixel`,
-  which takes it into each plane of the film by the running mean, weighted
-  by the pixel's own count.
+- `pixel_filter.h`: the pixel filter. It is a Blackman-Harris window, 1.5
+  pixels wide. Filter importance sampling draws from it, so every sample
+  weighs the same.
+- `accumulation.h`: `PixelValue`, the mean of a batch of a pixel's samples.
+  A `PixelValue` holds one value per quantity a render var holds, with its
+  light in CIE XYZ. `ChannelsOf` returns the channels that a `PixelValue`
+  gives one var, as `PixelChannels`. `AccumulatePixel` takes a `PixelValue`
+  into each plane of the film by the running mean, weighted by the pixel's
+  own count.

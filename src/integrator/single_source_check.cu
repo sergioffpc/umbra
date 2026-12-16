@@ -1,23 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Kernels that call the single-source code of the rendering modules, for
-// nvcc to compile it: the sampler, the densities and the MIS weight
-// (sampling), the wavelengths, the observer and the uplift (spectrum),
-// camera rays (camera), the pixel filter and the film's
-// accumulation (film), the light shapes, the emitters and how they are
-// sampled (light), the fallback BSDF (material), direct and indirect light,
-// the weights of a path and the placeholder integrator (integrator), the film's
-// layout (device), the directions of umbra::math that no other entry point
-// calls, and the quantities, indices, counts and fractions of core. They live
-// in the integrator, the module that depends on all the others. Nothing runs
-// it. Single-source code is written once and compiled by clang for the CPU
-// devices and by nvcc for the GPU devices (see
-// include/umbra/core/single_source.h); a function that only the CPU calls would
-// otherwise never meet nvcc, and could drift out of what nvcc accepts unseen.
-// Building this file makes the build fail as soon as one of them does. Its
-// arithmetic means nothing: each result feeds the output only so that no call
-// is left unused.
+// Kernels that call the single-source code of the rendering modules, so that
+// nvcc compiles it. Nothing runs them. They live in the integrator, the
+// module that depends on all the others.
+//
+// Single-source code is written once. Clang compiles it for the CPU devices,
+// and nvcc for the GPU devices (see include/umbra/core/single_source.h).
+// Without this file, nvcc would never see a function that only the CPU
+// calls. Such a function could drift out of what nvcc accepts, unseen. With
+// this file, the build fails as soon as one does.
+//
+// The kernels call, module by module:
+//
+// - sampling: the sampler, the densities and the MIS weight;
+// - spectrum: the wavelengths, the observer and the uplift;
+// - camera: camera rays;
+// - film: the pixel filter and the film's accumulation;
+// - light: the light shapes, the emitters and how they are sampled;
+// - material: the fallback BSDF;
+// - integrator: direct and indirect light, the weights of a path, and the
+//   placeholder integrator;
+// - device: the film's layout;
+// - math: the directions that no other entry point calls;
+// - core: the quantities, indices, counts and fractions.
+//
+// The kernels' arithmetic means nothing. Each result feeds the output only
+// so that no call is left unused.
 
 #include <array>
 #include <cstdint>
@@ -61,11 +70,15 @@
 
 namespace umbra::integrator {
 
-// Calls every single-source entry point once per thread: a camera ray from
-// the sampler's samples, its intersection with a light's shape, the pixel
-// filter's sampling, the cosine of the ray's direction with the checked
-// construction's, and a placeholder pixel of one pass taken into a film of
-// 32 × 1 pixels at `out`, whose running means it then updates.
+// Calls every single-source entry point once per thread. The calls are:
+//
+// - a camera ray from the sampler's samples;
+// - the ray's intersection with a light's shape;
+// - the pixel filter's sampling;
+// - the cosine of the ray's direction with a direction made by the checked
+//   construction;
+// - a placeholder pixel of one pass, accumulated into a film of 32 × 1
+//   pixels at `out`, whose running means the kernel updates.
 __global__ void CallSingleSource(const camera::CameraModel* model,
                                  const void* cache,
                                  const spectrum::SpectralTables* tables,
@@ -114,7 +127,7 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
 }
 
 // What the indices and counts of CallQuantities number: the threads of a
-// launch, a tag of this check's own until a rendering module holds one.
+// launch. No rendering module holds such a tag, so this check has its own.
 struct LaunchThread {
   using Rep = std::uint32_t;
 };
@@ -142,10 +155,11 @@ __global__ void CallQuantities(float* out) {
           : 0.0F;
 }
 
-// Calls the operations of sampling's densities once per thread, writing at
-// `out` a number they give: a point of a light drawn per unit area of the
-// light's space, carried to the world, seen from another point per unit
-// solid angle and weighed against a second strategy, or a delta.
+// Calls the operations of sampling's densities once per thread, and writes
+// a number they give at `out`. The kernel draws a point of a light per unit
+// area of the light's space. It carries the density to the world. It sees
+// the point from another point, per unit solid angle. It weighs that density
+// against a second strategy, or takes a delta.
 __global__ void CallDensities(
     const math::Transformf<math::Light, math::World>* light_to_world,
     const math::Pointf<math::Light>* on_light,
@@ -181,9 +195,13 @@ __global__ void CallDensities(
       [&](sampling::Delta) { return 1.0F / per_nanometer; });
 }
 
-// Calls the weights of a path once per thread: a light drawn at a vertex, the
-// path carried through the vertex by a BSDF's direction, Russian roulette, and
-// a light that direction meets, writing their light at `out`.
+// Calls the weights of a path once per thread, and writes their light at
+// `out`. The calls are:
+//
+// - a light drawn at a vertex;
+// - the path carried through the vertex by a BSDF's direction;
+// - Russian roulette;
+// - a light that the direction meets.
 __global__ void CallPathThroughput(const float* density, float* out) {
   const sampling::SpectralDensity<DirectionDensity> drawn(
       DirectionDensity(*density + static_cast<float>(threadIdx.x)));
@@ -209,8 +227,9 @@ __global__ void CallPathThroughput(const float* density, float* out) {
   out[threadIdx.x] = std::get<0>((sampled + met).Lanes());
 }
 
-// Calls the uplift, the white and the observer once per thread, writing at
-// `out` the luminance of a color of each kind.
+// Calls the uplift, the white and the observer once per thread. The kernel
+// uplifts a color as a reflectance and as an illuminant. It writes the
+// luminance of their sum at `out`.
 __global__ void CallSpectrum(const spectrum::SpectralTables* tables,
                              const device::Color* color, float* out) {
   const spectrum::PathWavelengths wavelengths =
@@ -226,11 +245,15 @@ __global__ void CallSpectrum(const spectrum::SpectralTables* tables,
       spectrum::ToXyz(reflected + emitted, wavelengths, *tables).xyz);
 }
 
-// Calls the steps of direct and indirect light once per thread. It draws a
-// light from the emitters of `lights` for the point `shaded`, with the sampler
-// of `cache`, and writes the light at `out`. It adds the length of the shadow
-// ray, what a camera sees of the first emitter, the density of a point on it,
-// and the ray along which the path goes on.
+// Calls the steps of direct and indirect light once per thread. The kernel
+// draws a light from the emitters of `lights` for the point `shaded`, with
+// the sampler of `cache`. It writes the light at `out`, plus four more
+// numbers:
+//
+// - the length of the shadow ray;
+// - what a camera sees of the first emitter;
+// - the density of a point on that emitter;
+// - the ray along which the path goes on.
 __global__ void CallDirectLight(const light::EmitterTable* lights,
                                 const math::Pointf<math::World>* shaded,
                                 const void* cache,

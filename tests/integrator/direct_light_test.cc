@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of direct light (see include/umbra/integrator/direct_light.h): the mean
-// of many estimates must be the light that geometry predicts. Nothing stands
-// between the surface and the lights here.
+// Tests of direct light (see include/umbra/integrator/direct_light.h). The
+// mean of many estimates must be the light that geometry predicts. Nothing
+// stands between the surface and the lights here.
 //
-// A matte surface of albedo 1 under a light of luminance L sends back L · F,
-// with F a form factor (tests/integrator/form_factors.h, which also owns the
+// A matte surface of albedo 1 under a light of luminance L sends back L · F.
+// F is a form factor (tests/integrator/form_factors.h, which also owns the
 // tolerance). Each shape has a formula for F, from a point right below the
 // light:
 //
@@ -22,17 +22,17 @@
 // direction is equally bright. So a matte surface of albedo 1 sends back L,
 // whichever way it faces. Lights chosen with a wrong probability would show.
 //
-// The estimates are divided by the white at their own wavelength, so
-// wavelengths add no noise. They count the lights alone: the BSDF's density is
-// left out of their weight, which is then 1. tests/integrator/
-// indirect_light_test.cc weighs the two strategies together.
+// Each estimate is divided by the white at its own wavelength, so the
+// wavelengths add no noise. The estimates count the lights alone. The BSDF's
+// density is left out of their weight, so the weight is 1.
+// tests/integrator/indirect_light_test.cc weighs the two strategies together.
 //
 // Sources:
-// - Robert Siegel and John R. Howell, "Thermal Radiation Heat Transfer", and
-//   Howell, "A Catalog of Radiation Heat Transfer Configuration Factors",
-//   https://www.thermalradiation.net; the form factors of a plane element to a
-//   sphere, a disk, a rect from its corner, and a cylinder from its end. A sum
-//   over the cylinder's side confirms the last.
+// - Robert Siegel and John R. Howell, "Thermal Radiation Heat Transfer".
+// - John R. Howell, "A Catalog of Radiation Heat Transfer Configuration
+//   Factors", https://www.thermalradiation.net. It gives the form factors of
+//   a plane element to a sphere, a disk, a rect from its corner, and a
+//   cylinder from its end. A sum over the cylinder's side confirms the last.
 
 #include "umbra/integrator/direct_light.h"
 
@@ -90,7 +90,7 @@ InWorld Turn(double x_angle, double y_angle) {
                                 core::Radians<double>(0.0));
 }
 
-// Lambert's BSDF with no density, so that a light drawn alone weighs 1.
+// Lambert's BSDF with a density of 0, so that a light drawn alone weighs 1.
 class LightAlone {
  public:
   explicit LightAlone(const material::Lambert<math::World>& bsdf)
@@ -116,9 +116,10 @@ class LightAlone {
   material::Lambert<math::World> bsdf_;
 };
 
-// An estimate of Σ L F, the mean of kSamples samples. A surface of albedo 1 at
-// the origin, of normal `normal`, sends the light of `lights` back along that
-// normal. The result is over the light of white at the same wavelength.
+// An estimate of Σ L F, the mean of kSamples samples. A surface of albedo 1
+// lies at the origin, with normal `normal`. It sends the light of `lights`
+// back along that normal. The result is divided by the light of white at the
+// same wavelength.
 double MeanLight(std::initializer_list<const device::Light*> lights,
                  const math::Vectorf<math::World>& normal) {
   const auto tables = std::make_unique<spectrum::SpectralTables>();
@@ -147,8 +148,8 @@ double MeanLight(std::initializer_list<const device::Light*> lights,
   return sum / static_cast<double>(white) / kSamples;
 }
 
-// How far from `factor` the mean of kSamples samples of at most `largest` may
-// lie (see the file's description).
+// How far from `factor` the mean of kSamples samples may lie, each sample
+// at most `largest` (see tests/integrator/form_factors.h).
 double ToleranceOf(double factor, double largest) {
   return testing::FactorTolerance(
       factor,
@@ -157,8 +158,9 @@ double ToleranceOf(double factor, double largest) {
 
 constexpr math::Vectorf<math::World> kUp(0.0F, 0.0F, 1.0F);
 
-// A sphere of radius 0.5, doubled: R = 1 at d = 3. Its surface, 4π, is at
-// least 2 away: B = 4π / (π 2²) = 1.
+// Direct light matches the form factor of a sphere, R²/d². The case is a
+// sphere of radius 0.5, scaled by 2: R = 1 at d = 3, so F = 1/9. Its
+// surface of 4π is at least 2 away, so B = 4π / (π 2²) = 1.
 TEST(DirectLightTest, MatchesTheFormFactorOfASphere) {
   const PlacedLight sphere(
       device::Light::Sphere{.radius = Meters(0.5)},
@@ -168,8 +170,9 @@ TEST(DirectLightTest, MatchesTheFormFactorOfASphere) {
               ToleranceOf(kFactor, 1.0));
 }
 
-// A sphere whole above the horizon gives its factor times the cosine of where
-// its center lies.
+// Direct light falls with the cosine to a sphere. A sphere wholly above the
+// horizon gives its form factor times the cosine toward its center. The
+// case tilts the normal by 0.8 radians.
 TEST(DirectLightTest, FallsWithTheCosineToASphere) {
   const PlacedLight sphere(device::Light::Sphere{.radius = Meters(1.0)},
                            {ToWorld::Translation(0.0, 0.0, 3.0)});
@@ -179,7 +182,9 @@ TEST(DirectLightTest, FallsWithTheCosineToASphere) {
               ToleranceOf(factor, 1.0));
 }
 
-// A disk of radius 1.5, scaled by 2/3: R = 1 at d = 2. B = π / (π 2²) = 1/4.
+// Direct light matches the form factor of a disk, R²/(R² + d²). The case is
+// a disk of radius 1.5, scaled by 2/3: R = 1 at d = 2, so F = 0.2. The
+// bound is B = π / (π 2²) = 1/4.
 TEST(DirectLightTest, MatchesTheFormFactorOfADisk) {
   const PlacedLight disk(device::Light::Disk{.radius = Meters(1.5)},
                          {
@@ -191,8 +196,10 @@ TEST(DirectLightTest, MatchesTheFormFactorOfADisk) {
               ToleranceOf(kFactor, 0.25));
 }
 
-// A rect of 2 m by 0.5 m at d = 1, stretched to 2 m by 3 m, with a corner right
-// above the point: X = 2, Y = 3. B = 6 / (π 1²).
+// Direct light matches the form factor of a rect, seen from below its
+// corner. The case is a rect of 2 m by 0.5 m, stretched to 2 m by 3 m, at
+// d = 1. One corner lies right above the point: X = 2, Y = 3. The bound is
+// B = 6 / (π 1²).
 TEST(DirectLightTest, MatchesTheFormFactorOfARect) {
   const PlacedLight rect(
       device::Light::Rect{
@@ -206,10 +213,11 @@ TEST(DirectLightTest, MatchesTheFormFactorOfARect) {
               ToleranceOf(factor, 6.0 / kPi));
 }
 
-// A cylinder of radius 0.25 and length 2 lies along X at d = 1, its middle
-// right above the point. Its factor is twice that of one half, which has its
-// end above the point. The side's area is 2π · 0.25 · 2 = π, and it is at least
-// 0.75 away, so B = 1/0.75².
+// Direct light matches the form factor of a cylinder. The case is a
+// cylinder of radius 0.25 and length 2, along X at d = 1. Its middle lies
+// right above the point. Its factor is twice that of one half, whose end
+// lies above the point. The side's area is 2π · 0.25 · 2 = π. The side is at
+// least 0.75 away, so B = 1/0.75².
 TEST(DirectLightTest, MatchesTheFormFactorOfACylinder) {
   const PlacedLight cylinder(
       device::Light::Cylinder{.length = Meters(1.0), .radius = Meters(0.125)},
@@ -232,10 +240,11 @@ TEST(DirectLightTest, MatchesTheFormFactorOfACylinder) {
               ToleranceOf(2.0 * half, 1.0 / (0.75 * 0.75)));
 }
 
-// The white furnace: six rects close a box around the origin, each facing in.
-// Their areas differ, and so do their probabilities, P_i = A_i / ΣA. So B is
-// the largest of cos θ cos θ' A_i / (π d² P_i), at most ΣA / (π d²). Here d is
-// at least 1, and ΣA = 2 (2 · 3 + 2 · 4 + 3 · 4) = 52.
+// A closed box of lights returns their light, whichever way the surface
+// faces: the white furnace. Six rects close a box around the origin, each
+// facing in. Their areas differ, and so do their probabilities,
+// Pᵢ = Aᵢ / ΣA. So B is the largest cos θ cos θ' Aᵢ / (π d² Pᵢ), at most
+// ΣA / (π d²). Here d is at least 1, and ΣA = 2 (2 · 3 + 2 · 4 + 3 · 4) = 52.
 TEST(DirectLightTest, ReturnsTheLightOfAClosedBox) {
   const auto wall = [](double width, double height, const InWorld& turn) {
     return std::make_unique<PlacedLight>(
@@ -277,9 +286,10 @@ TEST(DirectLightTest, ReturnsTheLightOfAClosedBox) {
   }
 }
 
-// Two samples would break the film: one so near the surface that its quotient
-// overflows, and one seen edge on. Both give no light. The light is drawn
-// alone: weighed against the BSDF, the first would not overflow.
+// Direct light is always finite. Two samples would break the film. The
+// first is so near the surface that its quotient overflows. The second is a
+// light seen edge-on, of infinite density. Both give no light. The light is
+// drawn alone. Weighed against the BSDF, the first would not overflow.
 TEST(DirectLightTest, IsAlwaysFinite) {
   const Direction up = Direction::FromUnit(kUp);
   const LightAlone bsdf(material::Lambert<math::World>(
@@ -302,9 +312,9 @@ TEST(DirectLightTest, IsAlwaysFinite) {
   }
 }
 
-// Both ends of a shadow ray leave their surfaces, toward each other. The offset
-// grows with the distance from the origin, and stays too small to see: 100 m
-// away it is below half a millimeter.
+// Both ends of a shadow ray leave their surfaces, toward each other. The
+// offset grows with the distance from the origin, and stays too small to
+// see. At 100 m from the origin it is below half a millimeter.
 TEST(ShadowRayTest, LeavesBothSurfaces) {
   for (const float distance : {0.01F, 1.0F, 100.0F}) {
     const math::Pointf<math::World> shaded(distance, distance, 0.0F);

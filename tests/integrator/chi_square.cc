@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The chi-square goodness-of-fit test of chi_square.h: the histogram of a
-// routine's samples, the expected counts from its density, the pooling of
-// the sparse cells and the p-value, from the regularized incomplete gamma
-// function.
+// The chi-square goodness-of-fit test of chi_square.h. FollowsDensity runs
+// it in five steps:
+//
+// 1. Check that the density integrates to 1 over the rectangle.
+// 2. Integrate the density over each cell, for the expected counts.
+// 3. Draw the samples, and count them into a histogram of the cells.
+// 4. Pool the sparse cells.
+// 5. Compute χ², and its p-value from the regularized incomplete gamma
+//    function.
 
 #include "chi_square.h"
 
@@ -27,20 +32,22 @@
 namespace umbra::integrator::testing {
 namespace {
 
-// The midpoints per side of a cell in Integrate: 32² evaluations of the
-// density per cell, which put a jump of the density, such as a disk's
-// edge, within a thirty-second of a cell.
+// The midpoints per side of a cell in Integrate. Integrate evaluates the
+// density 32² times per cell. So it places a jump of the density, such as
+// a disk's edge, within a thirty-second of a cell.
 constexpr int kMidpoints = 32;
 
 // When the series and the continued fraction of the incomplete gamma
-// function stop: once a term changes the sum by less than this, relatively.
+// function stop. They stop once a term changes the sum by less than this
+// fraction of the sum.
 constexpr double kGammaTolerance = 1e-15;
-// The most terms either takes; far more than any argument here needs.
+// The most terms either one takes. Any argument here needs far fewer.
 constexpr int kGammaTerms = 10000;
 
-// The regularized lower incomplete gamma function P(a, x), by its series
-// e⁻ˣ xᵃ / Γ(a + 1) · Σₙ xⁿ / ((a + 1)⋯(a + n)), which converges quickly for
-// x < a + 1.
+// The regularized lower incomplete gamma function P(a, x), by its series.
+// The series converges quickly for x < a + 1:
+//
+//   P(a, x) = e⁻ˣ xᵃ / Γ(a + 1) · Σₙ xⁿ / ((a + 1)⋯(a + n))
 double LowerGammaSeries(double shape, double x) {
   double term = 1.0 / shape;
   double sum = term;
@@ -54,9 +61,9 @@ double LowerGammaSeries(double shape, double x) {
   return sum * std::exp((shape * std::log(x)) - x - std::lgamma(shape));
 }
 
-// The regularized upper incomplete gamma function Q(a, x), by its
-// continued fraction, evaluated by the modified Lentz method, which
-// converges quickly for x ≥ a + 1.
+// The regularized upper incomplete gamma function Q(a, x), by its continued
+// fraction. The modified Lentz method evaluates the fraction. It converges
+// quickly for x ≥ a + 1.
 double UpperGammaFraction(double shape, double x) {
   constexpr double kTiny = std::numeric_limits<double>::min() / kGammaTolerance;
   double b = x + 1.0 - shape;
@@ -82,15 +89,15 @@ double UpperGammaFraction(double shape, double x) {
 
 // One cell of the test: the samples it holds and those it expects.
 struct Cell {
-  // O: the samples that landed in it.
+  // O: the samples that landed in the cell.
   double observed = 0.0;
-  // E: N times the density's integral over it.
+  // E: N times the density's integral over the cell.
   double expected = 0.0;
 };
 
-// The cell of `rectangle` that `point` lands in, or none when it lies
-// outside the rectangle, or is not a number. A point on the rectangle's
-// greatest edge belongs to the last cell.
+// The index of the cell of `rectangle` that `point` lands in. It is −1 when
+// the point lies outside the rectangle, or is not a number. A point on the
+// rectangle's greatest edge belongs to the last cell.
 std::ptrdiff_t CellOf(const SampledRectangle& rectangle,
                       const ChartPoint& point) {
   // Where the point lies across the rectangle, from 0 to 1 along each axis.
@@ -98,7 +105,7 @@ std::ptrdiff_t CellOf(const SampledRectangle& rectangle,
       (point.x() - rectangle.min.x()) / (rectangle.max.x() - rectangle.min.x());
   const double across_y =
       (point.y() - rectangle.min.y()) / (rectangle.max.y() - rectangle.min.y());
-  // Written so that a NaN, which every comparison fails, lands outside.
+  // A NaN fails every comparison, so the negated test puts it outside.
   if (!(across_x >= 0.0 && across_x <= 1.0 && across_y >= 0.0 &&
         across_y <= 1.0)) {
     return -1;
@@ -111,8 +118,8 @@ std::ptrdiff_t CellOf(const SampledRectangle& rectangle,
   return (static_cast<std::ptrdiff_t>(row) * rectangle.columns) + column;
 }
 
-// The cells of `rectangle`, each with the samples expected in it among
-// `samples` drawn from `density`, and none observed yet.
+// The cells of `rectangle`, each with 0 observed. Each cell holds the samples
+// expected in it, among `samples` drawn from `density`.
 std::vector<Cell> ExpectedCells(const DensityAt& density,
                                 const SampledRectangle& rectangle,
                                 std::size_t samples) {
@@ -139,10 +146,10 @@ std::vector<Cell> ExpectedCells(const DensityAt& density,
   return cells;
 }
 
-// The cells of the test proper: those expected to hold kFewestExpected
-// samples or more, and the others pooled into one. A pool still short of
-// kFewestExpected is pooled with the sparsest cell kept, so that every cell
-// of the test meets the approximation's condition.
+// The cells that the test counts. A cell expected to hold kFewestExpected
+// samples or more stays alone. The other cells pool into one. A pool still
+// short of kFewestExpected joins the sparsest cell kept. So every cell of
+// the test meets the approximation's condition.
 std::vector<Cell> Pooled(std::vector<Cell> cells) {
   std::ranges::sort(cells, {}, &Cell::expected);
   Cell pool;
@@ -209,7 +216,8 @@ double Integrate(const DensityAt& density, const ChartPoint& min,
 
 ::testing::AssertionResult IntegratesToOne(const DensityAt& density,
                                            const SampledRectangle& rectangle) {
-  // The rectangle's cells, integrated one by one, as FollowsDensity does.
+  // The test integrates the rectangle's cells one by one, as FollowsDensity
+  // does.
   const std::vector<Cell> cells = ExpectedCells(density, rectangle, 1);
   double integral = 0.0;
   for (const Cell& cell : cells) {
@@ -251,7 +259,7 @@ double Integrate(const DensityAt& density, const ChartPoint& min,
     cell.observed += 1.0;
   }
   const std::vector<Cell> tested = Pooled(std::move(cells));
-  // One cell holds every sample whatever the density: it has no degree of
+  // One cell holds every sample, whatever the density. It has no degree of
   // freedom, and tests nothing.
   if (tested.size() < 2) {
     return ::testing::AssertionFailure()

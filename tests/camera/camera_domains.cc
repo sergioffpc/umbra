@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The domains of a camera's property tests (see camera_domains.h): a model
-// assembled from its optics, its screen, its clipping range, its motion and
-// its shutter, each drawn apart.
+// The domains of a camera's property tests (see camera_domains.h). A model
+// is assembled from five parts, each drawn apart: its optics, its screen,
+// its clipping range, its motion and its shutter.
 
 #include "camera_domains.h"
 
@@ -28,19 +28,19 @@ namespace {
 
 using math::testing::Uniforms;
 
-// How the camera projects, and its lens.
+// How the camera projects, and the camera's lens.
 struct OpticalSetup {
   // Perspective or orthographic.
   device::Projection projection = device::Projection::kPerspective;
-  // 0, a pinhole, among them.
+  // The lens's radius. 0, a pinhole, is among the values drawn.
   core::Meters<float> lens_radius{0.0F};
-  // The distance of the plane in focus.
+  // The distance from the lens to the plane in focus.
   core::Meters<float> focus_distance{1.0F};
 };
 
-// The image and the window of the screen it covers.
+// The image, and the screen window it covers.
 struct Screen {
-  // Pixels across and down.
+  // The image's pixels across and down.
   math::Vector2f<math::Raster> resolution{1.0F, 1.0F};
   // The window's bottom left.
   math::Point2f<math::Screen> screen_min;
@@ -50,26 +50,28 @@ struct Screen {
 
 // The clipping range.
 struct Clipping {
-  // The near distance.
+  // The near clipping distance.
   core::Meters<float> near{1.0F};
-  // The far distance, beyond the near one.
+  // The far clipping distance, beyond the near one.
   core::Meters<float> far{2.0F};
 };
 
-// The camera's transforms over the shutter.
+// The camera's motion samples over the shutter.
 struct Motion {
-  // The first `samples` of them are the camera's.
+  // The camera-to-world transforms. The first `samples` of them are the
+  // camera's.
   std::array<math::Transformf<math::Camera, math::World>, kMaxCameraSamples>
       camera_to_world{};
-  // From 1 to 3.
+  // How many motion samples the camera has, from 1 to 3.
   std::uint32_t samples = 1;
 };
 
-// Whether the rays take their time from their samples, and the frame's.
+// Whether the rays take their time from their samples, and the frame's
+// time.
 struct Shutter {
-  // Enabled or disabled.
+  // Whether motion blur is enabled or disabled.
   device::MotionBlur motion_blur = device::MotionBlur::kEnabled;
-  // A uniform.
+  // The frame's time within the shutter, a uniform in [0, 1).
   float frame_time = 0.0F;
 };
 
@@ -80,7 +82,7 @@ fuzztest::Domain<core::Meters<float>> Lengths(float min, float max) {
 }
 
 // Either projection, a lens of radius 0 or up to 10 cm, and a plane in
-// focus from 10 cm to 100 m.
+// focus from 10 cm to 100 m away.
 fuzztest::Domain<OpticalSetup> OpticalSetups() {
   return fuzztest::StructOf<OpticalSetup>(
       fuzztest::ElementOf({device::Projection::kPerspective,
@@ -90,8 +92,8 @@ fuzztest::Domain<OpticalSetup> OpticalSetups() {
       Lengths(0.1F, 100.0F));
 }
 
-// An image of 1 to 4096 pixels a side, and a screen window from a
-// millimeter to 10 units a side, shifted up to 1 off the axis.
+// An image of 1 to 4096 pixels a side. Its screen window measures from
+// 0.001 to 10 units a side, and is shifted up to 1 unit off the axis.
 fuzztest::Domain<Screen> Screens() {
   return fuzztest::Map(
       [](std::int32_t width, std::int32_t height, float across, float down,
@@ -108,8 +110,8 @@ fuzztest::Domain<Screen> Screens() {
       fuzztest::InRange(-1.0F, 1.0F));
 }
 
-// A near distance from a millimeter to 10 m, and a far one beyond it, up
-// to 10⁵ times as far.
+// A near distance from 1 mm to 10 m, and a far distance beyond it, up to
+// 10⁵ times as far.
 fuzztest::Domain<Clipping> Clippings() {
   return fuzztest::Map(
       [](core::Meters<float> near, float ratio) {
@@ -125,8 +127,8 @@ math::Transformd<math::World, math::World> Translation(
       offset.x(), offset.y(), offset.z());
 }
 
-// One to three motion samples: an invertible transform, then the same
-// translated by up to a kilometer along each axis.
+// One to three motion samples. The first is an invertible transform. The
+// others are the first, translated by up to a kilometer along each axis.
 fuzztest::Domain<Motion> Motions() {
   return fuzztest::Map(
       [](const math::Transformd<math::Camera, math::World>& first,
@@ -148,7 +150,7 @@ fuzztest::Domain<Motion> Motions() {
       math::testing::Vectors<math::World>(), fuzztest::InRange(1U, 3U));
 }
 
-// Motion blur on or off, and a frame time drawn as a uniform.
+// Motion blur enabled or disabled, and a frame time drawn as a uniform.
 fuzztest::Domain<Shutter> Shutters() {
   return fuzztest::StructOf<Shutter>(
       fuzztest::ElementOf(

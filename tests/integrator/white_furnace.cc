@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The white furnace test of white_furnace.h: every value of a render held
-// against the environment's radiance, within Hoeffding's tolerance.
+// The white furnace test of white_furnace.h. It compares every value of a
+// render with the environment's radiance, within Hoeffding's tolerance.
 
 #include "white_furnace.h"
 
@@ -40,7 +40,7 @@ double FurnaceTolerance(std::size_t values, std::uint32_t samples_per_pixel,
     const float radiance = render.radiance.subspan(index % channels, 1).front();
     const double error =
         std::fabs(static_cast<double>(value) - static_cast<double>(radiance));
-    // A NaN is outside, though no comparison with it holds.
+    // A NaN fails every comparison, so the negated test counts it outside.
     if (!(error <= tolerance)) {
       ++outside;
     }

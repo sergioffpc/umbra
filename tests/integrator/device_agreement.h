@@ -1,30 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The test that the CPU and the GPU render the same image: the films two
-// devices render of one scene agree, pixel by pixel, within a stated
-// tolerance.
+// The test that the CPU and the GPU render the same image. The device films
+// that two devices render of one scene agree pixel by pixel, within a
+// stated tolerance.
 //
 // Why it holds. The rendering code is single-source
-// (docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md):
-// clang compiles it into the CPU devices and nvcc into the GPU's kernels,
-// and both draw each sample from the same sampler, seeded by the pixel,
-// the pass and the frame (include/umbra/sampling/sampler.h), so each sample's
-// camera ray, and each path, is the same on both. What differs is each device's
-// own part, its trace of a ray (Embree on a CPU, OptiX on a GPU), its compilers
-// and their float arithmetic. So the films agree, but for the rounding of
-// float32 in two implementations, and for the pixels some of whose samples
-// graze an edge, which the two ray tracers may split between two triangles,
-// or between a hit and a miss, differently. A mistake in either device's
-// part, or in single-source code that one compiler takes differently, shows
-// as a region of pixels that differ, not as scattered edge pixels.
+// (docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md).
+// clang compiles it into the CPU devices, and nvcc into the GPU's kernels.
+// Both draw each sample from the same sampler, seeded by the pixel, the
+// pass and the frame (include/umbra/sampling/sampler.h). So each sample's
+// camera ray and path are the same on both.
+//
+// Each device's own part differs:
+//
+// - its trace of a ray: Embree on a CPU, OptiX on a GPU;
+// - its compilers, and their float arithmetic.
+//
+// So the films agree, with two exceptions. The first is the rounding of
+// float32 in two implementations. The second is a pixel with samples that
+// graze an edge. The two ray tracers may split such a sample differently,
+// between two triangles or between a hit and a miss.
+//
+// A mistake shows as a region of pixels that differ, not as scattered edge
+// pixels. The mistake may lie in either device's own part. It may also lie
+// in single-source code that one compiler takes differently.
 //
 // The tolerance. A value agrees when it differs by at most the relative
-// tolerance times the larger of 1 and the CPU's value, so that values
-// below 1 are compared absolutely; infinite values, the depth of a miss,
-// agree only with the same infinity. A pixel agrees when all its channels
-// do, and the films agree when at most the stated number of pixels does
-// not.
+// tolerance times the larger of 1 and the CPU's value. So values below 1
+// are compared absolutely. An infinite value, such as the depth of a miss,
+// agrees only with the same infinity. A pixel agrees when all its channels
+// agree. The films agree when at most the stated number of pixels
+// disagree.
 
 #pragma once
 
@@ -39,28 +46,28 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::integrator::testing {
 
-// The relative difference of float32 rounding in two implementations of
-// the same arithmetic, which Agreement allows by default.
+// The relative difference that float32 rounding makes between two
+// implementations of the same arithmetic. Agreement allows it by default.
 inline constexpr float kRoundingAgreement = 1e-3F;
 
 // How closely two device films must agree.
 struct Agreement {
-  // The relative difference a value may take: of the order of float32's
-  // rounding in two different implementations.
+  // The relative difference a value may take. It is of the order of
+  // float32's rounding in two different implementations.
   float tolerance = kRoundingAgreement;
-  // The most pixels that may differ by more: those on edges.
+  // The most pixels that may differ by more, which are the pixels on edges.
   std::size_t most_mismatches = 0;
 };
 
-// The share of a film's pixels that may graze an edge, where the two ray
-// tracers may split a sample between two triangles, or between a hit and a
-// miss, differently: one pixel in 200, half a percent, which a scene of
-// a few large objects keeps well under.
+// One over the share of a film's pixels that may graze an edge: one pixel
+// in 200, half a percent. On those pixels the two ray tracers may split a
+// sample differently. A scene of a few large objects keeps well under that
+// share.
 inline constexpr std::size_t kPixelsPerEdgeMismatch = 200;
 
-// The agreement of two renders of `pixels` pixels of a scene whose edges
-// cross the image: kRoundingAgreement, and a share of
-// 1 / kPixelsPerEdgeMismatch of the pixels on edges.
+// The agreement of two renders of `pixels` pixels, for a scene whose edges
+// cross the image. The values agree to kRoundingAgreement. A share of
+// 1 / kPixelsPerEdgeMismatch of the pixels may lie on edges and differ.
 [[nodiscard]] constexpr Agreement EdgeAgreement(std::size_t pixels) {
   return {
       .tolerance = kRoundingAgreement,
@@ -68,9 +75,9 @@ inline constexpr std::size_t kPixelsPerEdgeMismatch = 200;
   };
 }
 
-// Whether the films `cpu` and `gpu`, of `channels` channels each, agree
-// within `agreement`. A failure says how many pixels differ and the first
-// of them.
+// Whether the films `cpu` and `gpu` agree within `agreement`. Each pixel
+// has `channels` channels. A failure says how many pixels differ, and gives
+// the first of them.
 [[nodiscard]] ::testing::AssertionResult FilmsAgree(std::span<const float> cpu,
                                                     std::span<const float> gpu,
                                                     std::size_t channels,

@@ -2,17 +2,19 @@
 // Copyright The Umbra Authors
 //
 // Tests of the placeholder integrator's pixel (see
-// include/umbra/integrator/placeholder.h): the base colors of its samples'
-// hits, each seen through the wavelengths of its path. A miss's normal, which
-// nothing reads, is of unit length as every normal is, and adds nothing to the
-// pixel's normal.
+// include/umbra/integrator/placeholder.h). The pixel's color is the base
+// colors of its samples' hits, each seen at the wavelengths of its path. A
+// miss's normal has unit length, as every normal has. Nothing reads it, and
+// it adds nothing to the pixel's normal.
 //
 // A pixel's value is right when it is the mean of its samples, each of
-// weight 1, which is what filter importance sampling makes the Monte Carlo
-// estimate, whether they come in one batch of passes or in several; the
-// tests trace with a stand-in whose hits they choose, so the mean is known. A
-// color is known only in the limit, since each sample sees it at four
-// wavelengths: ConvergesToTheBaseColor says how far from it N samples may lie.
+// weight 1. Filter importance sampling makes the Monte Carlo estimate that
+// mean. The samples may come in one batch or in several. The tests trace
+// with a stand-in whose hits they choose, so the mean is known.
+//
+// A color is known only in the limit, since each sample sees it at four
+// wavelengths. ConvergesToTheBaseColor says how far from the color N
+// samples may lie.
 
 #include "umbra/integrator/placeholder.h"
 
@@ -39,7 +41,7 @@
 namespace umbra::integrator {
 namespace {
 
-// A camera that looks down -Z through a 4×4 image.
+// A camera that looks down −Z through an image of 4 × 4 pixels.
 camera::CameraModel TestCamera() {
   return {
       .resolution = {4.0F, 4.0F},
@@ -50,7 +52,7 @@ camera::CameraModel TestCamera() {
   };
 }
 
-// A sampler cache, initialized.
+// A sampler cache, initialized (see include/umbra/sampling/sampler.h).
 std::vector<std::byte> SamplerCache() {
   std::vector<std::byte> cache(sampling::kSamplerCacheSize);
   sampling::InitializeSamplerCache(cache);
@@ -72,16 +74,17 @@ math::Normalf<math::World> Up() {
   return math::Normalf<math::World>::Along({0.0F, 0.0F, 1.0F});
 }
 
-// A miss is told by its distance; its normal is a placeholder, of unit
-// length as every normal is, which nothing reads.
+// A miss is told by its distance, kNoHitDistance. Its normal is a
+// placeholder that nothing reads. The normal has unit length, as every
+// normal has.
 TEST(FirstHitTest, AMissHasANormalOfUnitLength) {
   const FirstHit miss;
   EXPECT_EQ(miss.distance, kNoHitDistance);
   EXPECT_FLOAT_EQ(math::Length(miss.normal.AsVector()), 1.0F);
 }
 
-// The normal var sums the normals of hits only: where every sample
-// misses, it is 0, whatever a miss's normal is.
+// The normal render var sums the normals of hits only. Where every sample
+// of four misses, the normal is 0, whatever a miss's normal is.
 TEST(PlaceholderPixelTest, HasNoNormalWhereEveryRayMeetsNothing) {
   const camera::CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
@@ -97,9 +100,10 @@ TEST(PlaceholderPixelTest, HasNoNormalWhereEveryRayMeetsNothing) {
             (std::array{0.0F, 0.0F, 0.0F}));
 }
 
-// Every sample weighs 1: with hits alternating at 1 and 3 m, on red and
-// blue, the depth is 2, the normals average to (0.5, 0.5, 0) and the albedo
-// to (0.5, 0, 0.5); every ray looks toward -Z.
+// A pixel is the mean of its samples, each of weight 1. Four hits alternate
+// at 1 m and 3 m, on red and blue. So the depth is 2 m, the normals average
+// to (0.5, 0.5, 0), and the albedo to (0.5, 0, 0.5). Every ray looks toward
+// −Z.
 TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   const camera::CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
@@ -115,7 +119,8 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   const auto trace = [&traced, &towards](const camera::CameraRay& ray) {
     ++traced;
     towards = ray.direction.z();
-    // Half the hits at 1, half at 3, with normals along X and then Y.
+    // Half the hits lie at 1 m and half at 3 m, with normals along X and
+    // then Y.
     const bool first = traced % 2 == 1;
     return FirstHit{
         .distance = core::Meters<float>(first ? 1.0F : 3.0F),
@@ -137,8 +142,9 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   EXPECT_EQ(value.albedo, (std::array{0.5F, 0.0F, 0.5F}));
 }
 
-// A ray that meets nothing adds black: the first of four samples on white
-// alone gives a quarter of the light that sample sees, and a quarter gray.
+// A ray that meets nothing adds black. Of four samples, only the first
+// meets white. The pixel holds a quarter of the light that sample sees
+// alone, and an albedo of a quarter gray.
 TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
   const camera::CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
@@ -171,8 +177,9 @@ TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
   EXPECT_EQ(value.albedo, (std::array{0.25F, 0.25F, 0.25F}));
 }
 
-// One ray of three meeting nothing makes the depth infinite, however the
-// others hit, and a later hit does not bring it back.
+// One ray that meets nothing makes the depth kNoHitDistance, however the
+// other rays hit. The second ray of three misses, and the third hit does
+// not bring the depth back.
 TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
   const camera::CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
@@ -196,9 +203,10 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
   EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).depth, kNoHitDistance);
 }
 
-// A pixel whose every ray meets one color converges to it: the mean of its
-// samples lies no further from the color's XYZ than the samples' noise and
-// the uplift's error let it (tests/integrator/spectral_noise.h).
+// A pixel whose every ray meets one color converges to that color. The
+// mean of 1024 samples lies near the color's XYZ, within the samples' noise
+// and the uplift's error (tests/integrator/spectral_noise.h). The cases are
+// five reflectances and two illuminants.
 TEST(PlaceholderPixelTest, ConvergesToTheBaseColor) {
   struct Case {
     device::Color color;
@@ -249,9 +257,9 @@ TEST(PlaceholderPixelTest, ConvergesToTheBaseColor) {
   }
 }
 
-// The light, in XYZ, of the pixel's samples over `passes` of the run's frame
-// `frame`, with every ray hitting a surface whose base color is 0.5·ω + 0.5 of
-// the ray's direction ω, so that each sample's color tells which ray it traced.
+// The light, in XYZ, of the pixel's samples over `passes` of the run's
+// frame `frame`. Every ray hits a surface of base color 0.5·ω + 0.5, with ω
+// the ray's direction. So each sample's color tells which ray it traced.
 std::array<float, 3> ColorOver(const device::PassBatch& passes,
                                std::uint32_t frame = 0) {
   const camera::CameraModel camera = TestCamera();
@@ -276,9 +284,9 @@ std::array<float, 3> ColorOver(const device::PassBatch& passes,
   return value.color.xyz;
 }
 
-// Pass s draws sample s of the pixel's sequence, whichever batch holds it:
-// the running mean of two batches, [0, 3) then [3, 8), is the mean of the
-// eight samples drawn in one, up to rounding.
+// Pass s draws sample s of the pixel's sequence, whichever batch holds it.
+// The running mean of two batches, [0, 3) then [3, 8), is the mean of the
+// eight samples drawn in one batch, up to rounding.
 TEST(PlaceholderPixelTest, DrawsTheSamplesOfItsPasses) {
   const std::array<float, 3> whole = ColorOver({.first = 0, .end = 8});
   const std::array<float, 3> first = ColorOver({.first = 0, .end = 3});
@@ -294,7 +302,7 @@ TEST(PlaceholderPixelTest, DrawsTheSamplesOfItsPasses) {
 }
 
 // Consecutive frames of a run draw other samples for the same pixel and the
-// same pass.
+// same pass. The case checks passes 0, 1 and 7 at frames 0, 1 and 2.
 TEST(PlaceholderPixelTest, DrawsOtherSamplesAtAnotherFrame) {
   for (const std::uint32_t pass : {0U, 1U, 7U}) {
     const device::PassBatch passes{.first = pass, .end = pass + 1};
@@ -303,8 +311,8 @@ TEST(PlaceholderPixelTest, DrawsOtherSamplesAtAnotherFrame) {
   }
 }
 
-// An empty batch traces nothing and gives zeros, which device::UpdateMean
-// ignores.
+// An empty batch traces nothing and gives zeros. device::UpdateMean ignores
+// a batch of no passes. The case is the batch [4, 4).
 TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
   const camera::CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();

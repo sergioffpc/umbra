@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a device takes a pixel's samples into its film (see
-// include/umbra/film/accumulation.h). A pixel's value is right when each
-// plane takes the channels its var holds, 0 beyond them, and when a later
-// batch is taken in by the running mean weighted by the pixel's own count,
-// not by the passes of the whole film. A depth may be infinite; a debug build
-// aborts on any other value that is not finite.
+// Tests of how a device takes a pixel's samples into its device film
+// (include/umbra/film/accumulation.h). A pixel's value is right when two
+// things hold:
+// - each plane takes the channels its var holds, and 0 beyond them;
+// - a later batch enters by the running mean, weighted by the pixel's own
+//   count, not by the passes of the whole film.
+//
+// A depth may be infinite. A debug build aborts on any other value that is
+// not finite.
 
 #include "umbra/film/accumulation.h"
 
@@ -41,7 +44,7 @@ device::FrameParameters FrameOf(const device::PixelWindow& window,
   return frame;
 }
 
-// The film's layout for `frame`, which fails the test when there is none.
+// The film layout for `frame`. Fails the test when there is none.
 device::FilmLayout Planned(const device::FrameParameters& frame) {
   const std::optional<device::FilmLayout> layout = device::PlanFilm(frame);
   if (!layout.has_value()) {
@@ -51,9 +54,11 @@ device::FilmLayout Planned(const device::FrameParameters& frame) {
   return *layout;
 }
 
+// Each plane takes the channels its var holds, and 0 beyond them. A first
+// batch of 2 samples into pixel 1 of a 2 × 1 window fills every var.
 TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
   const std::array vars = {
-      // Color into three channels: alpha is dropped.
+      // Color into three channels: the plane drops alpha.
       VarOf(device::VarSource::kColor, 3),
       // Depth into two: the second is 0.
       VarOf(device::VarSource::kDepth, 2),
@@ -83,7 +88,8 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
   EXPECT_EQ(film, expected);
 }
 
-// A second batch as large as the first halves the way to its value.
+// A later batch enters by the running mean. A second batch as large as the
+// first moves the mean halfway to its value: depths 2 and 4 give 3.
 TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
   const std::array vars = {VarOf(device::VarSource::kDepth, 1)};
   const device::FilmLayout layout =
@@ -104,8 +110,8 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
   EXPECT_EQ(film, (std::vector<float>{8.0F, 3.0F}));
 }
 
-// A ray that meets nothing has a depth of +∞, a value as any other: the mean
-// becomes infinite, and stays so.
+// The film takes the depth +∞ of a ray that meets nothing as any other
+// value. The mean becomes infinite, and stays infinite after a finite batch.
 TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
   const std::array vars = {VarOf(device::VarSource::kDepth, 1)};
   const device::FilmLayout layout =
@@ -129,7 +135,9 @@ TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
 
 #ifndef NDEBUG
 
-// Any other value that is not finite would stay in the pixel for good.
+// A debug build aborts on any other value that is not finite. Such a value
+// would stay in the pixel for good. An infinite color and a NaN depth each
+// abort.
 TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   const std::array vars = {VarOf(device::VarSource::kColor, 4)};
@@ -151,7 +159,8 @@ TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
 #endif
 
 // Each pixel weighs what it holds by its own count, not by the film's
-// passes: a pixel of 1 sample of 4 takes a batch of 3 samples of 0 to 1.
+// passes. A pixel of 1 sample of depth 4 takes a batch of 3 samples of 0 to
+// a mean of 1.
 TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
   const std::array vars = {VarOf(device::VarSource::kDepth, 1)};
   const device::FilmLayout layout =

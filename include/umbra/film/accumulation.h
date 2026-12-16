@@ -1,28 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a device takes the samples of a pixel into its film: the value a
-// batch of a pixel's samples gives each render var, and its accumulation
-// into the film's planes, single-source, on the hot path, without
-// allocating (docs/adr/0003-no-allocations-on-the-hot-path.md). Where the
-// planes lie in the film, and the running mean each pixel holds, are the
-// film's layout (include/umbra/device/film_layout.h), which the host's merge
-// and the coordinator's fold read too; this file is what only a device
+// Accumulation: how a device takes the samples of a pixel into its device
+// film. A batch of a pixel's samples gives a value to each render var. The
+// device takes those values into the film's planes. The code is
+// single-source, runs on the hot path and never allocates
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+// The film layout says where the planes lie in the film. The layout's file
+// also owns the running mean that each pixel holds
+// (include/umbra/device/film_layout.h). The host's merge and the
+// coordinator's fold read that file too. This file holds what only a device
 // renders with.
 //
-// Accumulation. The integrator renders a pixel over a batch of m sample
-// passes, sums its m samples in registers and hands their mean over as a
-// PixelValue, one value per quantity a render var can hold
-// (include/umbra/device/image.h). AccumulatePixel takes it into every plane
-// of the film at once, each plane taking the channels its var holds, by the
-// running mean's update (UpdateMean), weighted by the pixel's own count, so
-// that a pixel's planes and its count always agree
-// (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+// A device accumulates a pixel in three steps:
 //
-// One NaN taken in stays in a pixel's mean for good, and so does an infinity
-// that is not the depth of a ray that meets nothing. So AccumulatePixel
-// expects the values it takes to be finite, such a depth apart; a PixelValue
-// itself may hold any, so that a sample can be judged before it is taken in.
+// 1. The integrator renders the pixel over a batch of m sample passes. It
+//    sums the pixel's m samples in registers.
+// 2. The integrator hands their mean over as a PixelValue. A PixelValue
+//    holds one value per quantity a render var can hold
+//    (include/umbra/device/image.h).
+// 3. AccumulatePixel takes the PixelValue into every plane of the film at
+//    once. Each plane takes the channels its var holds. Each update is the
+//    running mean's (UpdateMean), weighted by the pixel's own count. So a
+//    pixel's planes and its count always agree
+//    (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+//
+// A NaN, once taken in, stays in a pixel's mean for good. So does an
+// infinity, except the depth of a ray that meets nothing. So AccumulatePixel
+// expects finite values, apart from such a depth. A PixelValue itself may
+// hold any value, so a sample can be judged before the film takes it in.
 
 #pragma once
 
@@ -45,39 +52,40 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::film {
 
-// The values of a pixel over a batch, each the mean of the batch's samples
-// (include/umbra/integrator/pixel_sums.h).
+// The values of a pixel over a batch. Each value is the mean of the batch's
+// samples (include/umbra/integrator/pixel_sums.h).
 struct PixelValue {
-  // The mean of what the observer sees of the samples' light, 0 for a sample
-  // whose ray meets nothing.
+  // The mean of what the observer sees of the samples' light. A sample whose
+  // ray meets nothing counts as 0.
   device::Xyz color;
   // The coverage of that light.
   float alpha = 0.0F;
-  // The mean of the base colors of the samples' first hits, the albedo the
-  // denoiser reads: linear RGB in ACEScg, 0 for a sample whose ray meets
-  // nothing.
+  // The mean of the base colors of the samples' first hits: the albedo that
+  // the denoiser reads. It is linear RGB in ACEScg. A sample whose ray meets
+  // nothing counts as 0.
   std::array<float, 3> albedo{};
-  // The mean distance to the first hit, along the ray; infinite when any
-  // sample's ray meets nothing.
+  // The mean distance to the first hit, along the ray. It is infinite when
+  // any sample's ray meets nothing.
   core::Meters<float> depth{0.0F};
-  // The sum of the hits' geometric normals, in world space, each facing its
-  // ray, over the number of samples: not renormalized, so shorter than 1
-  // where the normals differ or some rays miss, and 0 where all miss.
+  // The sum of the hits' geometric normals, in world space, over the number
+  // of samples. Each normal faces its ray. The result is not renormalized.
+  // So it is shorter than 1 where the normals differ or some rays miss, and
+  // 0 where all rays miss.
   std::array<float, 3> normal{};
 };
 
-// What a pixel's value gives one var, as the film holds it: plain numbers,
-// a channel each, in the unit its var is documented in
+// What a pixel's value gives one var, as the film holds it. The channels
+// are plain numbers, in the unit that the var is documented in
 // (include/umbra/device/image.h).
 struct PixelChannels {
   // The channels, `count` of them, then zeros.
   std::array<float, 4> values{};
-  // How many the var has.
+  // How many channels the var has.
   std::uint32_t count = 0;
 };
 
-// The channels `value` gives a var of `source`: where its quantities become
-// the numbers of the film, a depth its meters.
+// The channels that `value` gives a var of `source`. Here the quantities
+// become the film's plain numbers. A depth becomes its meters.
 UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
     const PixelValue& value, device::VarSource source) UMBRA_NONBLOCKING {
   const auto three = [](const std::array<float, 3>& values) {
@@ -125,15 +133,15 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsFinite(
 }
 
 // Whether `depth` is one a pixel may have: finite, or +∞ when a ray meets
-// nothing; never NaN.
+// nothing. A depth is never NaN.
 UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsDepth(core::Meters<float> depth)
     UMBRA_NONBLOCKING {
   return math::IsFinite(depth.Value()) || depth > core::Meters<float>();
 }
 
 // Takes `channels`, the mean of a batch, into `pixel`, the floats a pixel
-// has in a plane, as `counts` weighs them: the first channels, as many as
-// the plane takes, and 0 in those it has beyond them.
+// has in a plane, weighted as `counts` says. The plane takes the first
+// channels, as many as it has floats. It takes 0 into any float beyond them.
 UMBRA_HOST_DEVICE inline void UpdatePixel(
     const PixelChannels& channels, const device::PassCounts& counts,
     std::span<float> pixel) UMBRA_NONBLOCKING {
@@ -152,16 +160,24 @@ UMBRA_HOST_DEVICE inline void UpdatePixel(
 
 }  // namespace accumulation_internal
 
-// Takes `value`, the mean of a batch of the pixel of index `pixel` in the
-// data window (see PixelIndex), into each plane of `layout` in `film`, as
-// UpdateMean does: the first channels of its source, as many as the plane
-// takes, and 0 in those it has beyond them, so that three channels
-// drop the alpha of a color and a 2-channel depth holds 0 in its second.
-// `counts` gives the passes the whole film holds before the batch and the
-// batch's, m: the pixel's own n is its count's, or 0 when the film holds no
-// pass, and its count becomes n + m, at most kMostSamplesCounted. `value` is
-// finite, but for a depth of +∞, the pixel lies in the film, and `film` holds
-// at least the floats of `layout`.
+// Takes `value`, the mean of a batch, into each plane of `layout` in
+// `film`, by UpdateMean. `pixel` is the pixel's index in the data window
+// (PixelIndex).
+//
+// Each plane takes the first channels of its source, as many as the plane
+// has. It takes 0 into the channels it has beyond them. So a plane of three
+// channels drops a color's alpha, and a depth plane of two channels holds 0
+// in its second.
+//
+// `counts.before` is the passes that the whole film holds before the batch.
+// `counts.batch` is the batch's passes, m. The pixel's own n is its count, or 0
+// when the film holds no pass. The pixel's count becomes n + m, at most
+// kMostSamplesCounted.
+//
+// Preconditions:
+// - `value` is finite, except a depth of +∞;
+// - the pixel lies in the film;
+// - `film` holds at least the floats of `layout`.
 UMBRA_HOST_DEVICE inline void AccumulatePixel(
     const PixelValue& value, const device::PassCounts& counts,
     std::uint64_t pixel, const device::FilmLayout& layout,
@@ -178,7 +194,7 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
                 "planned and allocated for");
   UMBRA_EXPECTS(layout.count <= device::kMaxFilmPlanes,
                 "PlanFilm refuses more vars than a layout has room for");
-  // The count plane starts the film: the pixel's count is its index.
+  // The count plane starts the film: the pixel's count lies at its index.
   float& count = film.subspan(pixel, 1).front();
   const device::PassCounts own{
       .before = counts.before == 0 ? 0U : device::SamplesOf(count),
@@ -186,19 +202,18 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
   };
   UMBRA_EXPECTS(own.before + own.batch <= device::kMostSamplesCounted,
                 "PlanFilm refuses more samples per pixel than a film counts");
-  // By index up to `count`: on a GPU, `layout` lies in the launch
-  // parameters, in constant memory (src/device/gpu/backend/placeholder.cu),
-  // and OptiX miscompiles a loop over them that ends when a pointer into
-  // `layout` reaches the end of its planes, as a range-for over Planes()
-  // does. The PTX nvcc emits for such a loop runs over every plane, but the
-  // program OptiX makes from it stops after the first, and leaves every
-  // other var at zero. A loop that ends on a count compiles correctly.
+  // The loop runs by index up to `count`. On a GPU, `layout` lies in
+  // constant memory (src/device/gpu/backend/placeholder.cu). OptiX
+  // miscompiles a loop that ends when a pointer reaches the end of the
+  // planes, as a range-for over Planes() does. The PTX of nvcc runs over
+  // every plane, but the program OptiX makes stops after the first one.
+  // Every other var stays at zero. A loop that ends on a count works.
   for (std::uint32_t index = 0; index < layout.count; ++index) {
-    // Device code has no at(); the index stays below `count`, which is at
+    // Device code has no at(). The index stays below `count`, which is at
     // most kMaxFilmPlanes, the size of storage.
     const device::FilmPlane& plane = *std::next(layout.storage.begin(), index);
-    // Every plane a device renders holds means: PlanFilm refuses one of
-    // ranked entries.
+    // Every plane that a device renders holds means. PlanFilm refuses a
+    // plane of ranked entries.
     accumulation_internal::UpdatePixel(
         ChannelsOf(value, plane.source), own,
         film.subspan(plane.offset + (pixel * plane.channels), plane.channels));

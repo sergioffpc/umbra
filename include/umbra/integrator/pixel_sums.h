@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a pixel adds up over the samples of one batch, and the mean it hands to
-// the film. Single-source, on the hot path, without allocating
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// What a pixel adds up over the samples of one batch, and the mean it hands
+// to the film. The code is single-source, on the hot path, and does not
+// allocate (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Each sample of a pixel is one path. A path gives the pixel the light it
-// carries, and a few facts about the first surface it meets: how far it is, how
-// it faces, and its base color. Every path weighs the same, so a pixel's value
-// is the mean of its paths (include/umbra/film/pixel_filter.h says why).
+// carries. It also gives three facts about the first surface it meets: the
+// surface's distance, its normal and its base color. Every path weighs the
+// same, so a pixel's value is the mean of its paths. The pixel filter says
+// why (include/umbra/film/pixel_filter.h).
 //
-// A path that meets nothing has no distance, so its distance is infinite. One
-// such path makes the pixel's mean distance infinite. Its other values count
-// as 0.
+// A path that meets nothing has no distance, so its distance is infinite.
+// One such path makes the pixel's mean distance infinite. The path's normal
+// and base color count as 0.
 
 #pragma once
 
@@ -33,15 +34,19 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::integrator {
 
-// The distance of a camera ray that meets nothing. It is infinite, as the t of
-// such a ray is (light::kNoHit).
+// The distance of a camera ray that meets nothing. It is infinite, as the
+// ray parameter t of such a ray is (light::kNoHit).
 inline constexpr core::Meters<float> kNoHitDistance(__builtin_huge_valf());
 
-// The sums of one pixel over a batch's samples; 0 before the first.
+// The sums of one pixel over a batch's samples. Each sum is 0 before the
+// first sample.
 class PixelSums {
  public:
-  // Adds what a camera ray meets first: the distance to it along the ray, its
-  // normal there, which faces the ray, and its base color.
+  // Adds the surface that a camera ray meets first. The parameters:
+  //
+  // - `distance` is the surface's distance along the ray;
+  // - `normal` is the surface's normal there, which faces the ray;
+  // - `base_color` is the surface's base color.
   UMBRA_HOST_DEVICE void AddHit(
       core::Meters<float> distance, const math::Normalf<math::World>& normal,
       const device::Color& base_color) UMBRA_NONBLOCKING {
@@ -52,8 +57,8 @@ class PixelSums {
 
   // Adds a camera ray that meets nothing.
   UMBRA_HOST_DEVICE void AddMiss() UMBRA_NONBLOCKING {
-    // The sum stays infinite whatever finite distance is added to it, and so
-    // does the mean.
+    // The sum stays infinite whatever finite distance is added to it. So the
+    // mean stays infinite too.
     depth_ = kNoHitDistance;
   }
 
@@ -62,8 +67,9 @@ class PixelSums {
     Add(seen.xyz, seen_);
   }
 
-  // The mean over the `samples` added. All 0 when there are none, which the
-  // film's running mean then ignores.
+  // The mean over the `samples` added. Alpha is always 1. When there are no
+  // samples, every other value is 0, and the film's running mean ignores
+  // the pixel.
   UMBRA_HOST_DEVICE [[nodiscard]] film::PixelValue MeanOver(
       std::uint32_t samples) const UMBRA_NONBLOCKING {
     const float scale = samples > 0 ? 1.0F / static_cast<float>(samples) : 0.0F;
@@ -101,13 +107,13 @@ class PixelSums {
     };
   }
 
-  // The light seen, in CIE XYZ.
+  // The sum of the light seen, in CIE XYZ.
   std::array<float, 3> seen_{};
-  // The base colors, in ACEScg.
+  // The sum of the base colors, in ACEScg.
   std::array<float, 3> albedo_{};
-  // The normals. A sum of them is a vector, and not a normal.
+  // The sum of the normals. A sum of normals is a vector, and not a normal.
   math::Vectorf<math::World> normal_;
-  // The distances.
+  // The sum of the distances, in meters.
   core::Meters<float> depth_{0.0F};
 };
 
