@@ -26,6 +26,8 @@ Public headers (`include/umbra/spectrum/`):
 - `uplift.h`: `Uplift`, the spectrum of an ACEScg color as a `SpectralKind`
   of quantity; `ReflectanceOf`, the `SigmoidPolynomial` that looks like a
   color; and the theory of the uplift.
+- `blackbody.h`: `TintAt`, the spectrum by which a color temperature tints a
+  light. `BlackbodyOf` prepares it, once per light.
 - `spectral_tables.h`: `SpectralTables`, the tables the two read, and
   `InitializeSpectralTables`, which fills a device's copy of them.
 
