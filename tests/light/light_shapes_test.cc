@@ -11,7 +11,8 @@
 // trick most easily breaks), just outside, beyond the range and past
 // t_min; with a direction of length 2, which must halve the distance, since
 // t is in units of the direction; and from 10⁴ m at a sphere of 1 cm, where
-// computing the discriminant as b² − ac would cancel to nothing in float.
+// computing the discriminant as b² − ac would cancel to nothing in float,
+// and from as far at shapes of 0.1 mm, where the hit point would.
 // The normals are checked to point outwards on a sphere and a cylinder and
 // to −Z on a rect and a disk, from either side. A miss's normal, which
 // nothing reads, is checked to be of unit length all the same, as every
@@ -157,6 +158,28 @@ TEST(IntersectSphereTest, KeepsItsPrecisionFarAway) {
 
   ASSERT_TRUE(IsHit(hit));
   EXPECT_NEAR(hit.parameter.Value(), 1.0e4F - 0.01F, 1.0e-3F);
+}
+
+// A sphere and a cylinder of 0.1 mm from 10 km, where a float steps by 1 mm:
+// o + t·d rounds to their center, whose vector has no direction, and the
+// normal still faces the ray.
+TEST(IntersectTest, KeepsTheNormalOfASmallShapeFarAway) {
+  constexpr LightShape kSmallSphere{
+      .kind = LightShapeKind::kSphere,
+      .radius = Meters(1.0e-4F),
+  };
+  constexpr LightShape kSmallCylinder{
+      .kind = LightShapeKind::kCylinder,
+      .radius = Meters(1.0e-4F),
+      .length = Meters(2.0F),
+  };
+  const ShapeRay ray = RayFrom({0.0F, 0.0F, -1.0e4F}, kAlongZ);
+
+  for (const LightShape& shape : {kSmallSphere, kSmallCylinder}) {
+    const ShapeHit hit = Intersect(shape, ray);
+    ASSERT_TRUE(IsHit(hit));
+    ExpectNormal(hit, {0.0F, 0.0F, -1.0F});
+  }
 }
 
 TEST(IntersectSphereTest, MeetsNothingBeyondTheRaysRange) {
