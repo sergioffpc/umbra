@@ -30,6 +30,9 @@ Public headers (`include/umbra/sampling/`):
   density is a density of the same kind; `ToSolidAngle`, the one conversion
   between measures, from a point on a light to the direction it is seen in;
   and `ToSpace`, which carries a density through a transform.
+- `discrete_choice.h`: `Choose` draws one element of a finite set, a heavier
+  one more often, and returns its probability. `CumulativeOf` makes the table
+  it reads.
 - `spectral_density.h`: `SpectralDensity`, the densities the four
   wavelengths of a path give one sample, and their mean, which the sample's
   contribution is divided by; and `SpectralWeight`, a weight for each.
