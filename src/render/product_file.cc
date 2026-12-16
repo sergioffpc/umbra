@@ -7,10 +7,12 @@
 //    the var's pixels in place: no copy is made.
 // 2. Convert the camera's transform and projection to the row-major float
 //    arrays the file's worldToCamera and worldToNDC attributes hold.
-// 3. Give the file the stage's time codes per second as its frame rate,
+// 3. Tell what its colors mean, ACEScg's chromaticities, so that a viewer or
+//    a compositor needs no one to say it.
+// 4. Give the file the stage's time codes per second as its frame rate,
 //    an exact fraction, whenever it has a time code and FrameRateOf finds
 //    one, so that a sequence of files tells how fast it plays.
-// 4. Hand the image to OpenImageIO through umbra::ext::oiio::WriteExr,
+// 5. Hand the image to OpenImageIO through umbra::ext::oiio::WriteExr,
 //    which writes a .tmp file beside it and then replaces the file, so a
 //    failed write leaves the previous file as it was.
 
@@ -24,6 +26,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/version.h"
+#include "umbra/device/colorimetry.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/math/projection.h"
 #include "umbra/math/transform.h"
@@ -75,6 +78,7 @@ std::expected<ext::oiio::ExrWritten, core::Error> WriteProduct(
       .world_to_camera = math::RowMajor<float>(product.world_to_camera),
       .world_to_ndc = math::RowMajor<float>(product.world_to_ndc),
       .pixel_aspect_ratio = product.file_pixel_aspect_ratio,
+      .chromaticities = device::kAcescgChromaticities,
       .software = software,
       .time_code = time_code,
       .frames_per_second = time_code.has_value()

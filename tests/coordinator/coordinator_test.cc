@@ -540,6 +540,10 @@ TEST_F(CoordinatorTest, OneRenderNodeRendersTheImagesOfALocalRender) {
   EXPECT_EQ(FloatsOf(beauty->at(0), "worldToCamera"),
             FloatsOf(seen.world_to_camera));
   EXPECT_EQ(FloatsOf(beauty->at(0), "worldToNDC"), FloatsOf(seen.world_to_ndc));
+  // The file says its colors are ACEScg: red, green, blue, then white.
+  EXPECT_EQ(FloatsOf(beauty->at(0), "chromaticities"),
+            (std::vector{0.713F, 0.293F, 0.165F, 0.830F, 0.128F, 0.044F,
+                         0.32168F, 0.33767F}));
   const auto aux = ext::oiio::ReadMultipartExr((out / "aux.exr").string());
   ASSERT_TRUE(aux.has_value()) << aux.error().message();
   ExpectSameImage(
