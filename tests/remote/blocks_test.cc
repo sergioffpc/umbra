@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the blocks of passes a distributed render hands out (see
-// include/umbra/remote/blocks.h). A distributed render renders exactly its
-// samples per pixel only if every pass of the product's counter goes to
-// exactly one device of one render node: each render node's devices take
-// their batches from the blocks it asks the coordinator for, cut from the
-// product frame's one counter, which its feed holds.
+// Tests the blocks of passes that a distributed render hands out
+// (include/umbra/remote/blocks.h). A distributed render renders exactly its
+// samples per pixel only when each pass of the product's counter goes to
+// exactly one device of one render node. A render node asks the coordinator
+// for blocks, cut from the product frame's one counter. The render node's
+// feed holds the blocks, and its devices take their batches from the
+// feed.
 
 #include "umbra/remote/blocks.h"
 
@@ -35,12 +36,13 @@ using device::PassBatch;
 
 // A prime, so that no batch or block size divides it.
 constexpr std::uint32_t kSamplesPerPixel = 997;
-// The size of every device's batches; neither 1 nor a divisor of blocks.
+// The size of every device's batches. It is neither 1 nor a divisor of
+// the block size.
 constexpr std::uint32_t kBatchSize = 3;
-// The devices of each machine.
+// The number of devices on each machine.
 constexpr std::size_t kDevicesPerMachine = 2;
 
-// The passes `batches` hold, one by one, sorted.
+// Lists the passes that `batches` hold, one by one, sorted.
 std::vector<std::uint32_t> PassesOf(std::span<const PassBatch> batches) {
   std::vector<std::uint32_t> passes;
   for (const PassBatch& batch : batches) {
@@ -52,25 +54,25 @@ std::vector<std::uint32_t> PassesOf(std::span<const PassBatch> batches) {
   return passes;
 }
 
-// The size of the blocks the coordinator hands out; neither 1 nor a
-// multiple of the batch size.
+// The size of the blocks that the coordinator hands out. It is neither 1
+// nor a multiple of the batch size.
 constexpr std::uint32_t kBlockSize = 7;
 
-// A render node, without the network: as its devices run out of passes at
-// hand, it asks the coordinator's counter for a block, which goes straight
-// back to its feed, one request at a time, as over its one connection to
-// the coordinator. Once the counter runs out, the block is empty, which
-// ends the feed.
+// A render node without the network. When its feed holds no passes at
+// hand, the render node takes a block from the coordinator's counter. The
+// block goes straight to its feed. The render node asks for one block at a
+// time, as over its one connection to the coordinator. Once the counter
+// runs out, the block is empty, and the empty block ends the feed.
 class RenderNode {
  public:
-  // A render node of the coordinator whose counter is `passes`, which
-  // outlives it.
+  // A render node of the coordinator whose counter is `passes`. The
+  // counter outlives the render node.
   explicit RenderNode(device::PassCounter& passes)
       : coordinator_(&passes), passes_(kSamplesPerPixel, feed_) {}
 
-  // Has its devices take every batch they can, each on a thread of its
-  // own, recording them in `batches`, one vector per device, while it asks
-  // for blocks on the calling thread.
+  // Has its devices take every batch they can, each device on its own
+  // thread. Each device records its batches in its vector of `batches`.
+  // Meanwhile the render node asks for blocks on the calling thread.
   void Render(std::span<std::vector<PassBatch>> batches) {
     std::vector<std::jthread> devices;
     for (std::vector<PassBatch>& taken : batches) {
@@ -97,20 +99,26 @@ class RenderNode {
   }
 
  private:
-  // The coordinator's counter, which the blocks are cut from.
+  // The coordinator's counter, which the render node cuts its blocks
+  // from.
   device::PassCounter* coordinator_;
   // Feeds the devices from the coordinator's blocks.
   BlockFeed feed_;
-  // The counter the devices take their batches from, fed by feed_.
+  // The counter that the devices take their batches from. feed_ feeds
+  // it.
   device::PassCounter passes_;
 };
 
+// Every pass goes to exactly one device, across local devices and render
+// nodes. Two local devices take batches straight from the counter. Two
+// render nodes of two devices each take blocks from the same counter at
+// the same time. Together, the batches hold passes 0 to 996, each once.
 TEST(BlockFeedTest, HandsOutEveryPassOnceAcrossLocalDevicesAndRenderNodes) {
   device::PassCounter passes(kSamplesPerPixel);
   RenderNode first(passes);
   RenderNode second(passes);
-  // Per machine, the batches each device took: the coordinator's, then
-  // render node 1's and render node 2's.
+  // The batches that each device took, by machine: the coordinator's
+  // machine, then render node 1, then render node 2.
   std::array<std::array<std::vector<PassBatch>, kDevicesPerMachine>, 3> taken;
 
   {
@@ -143,14 +151,23 @@ TEST(BlockFeedTest, HandsOutEveryPassOnceAcrossLocalDevicesAndRenderNodes) {
   EXPECT_EQ(PassesOf(all), expected);
 }
 
-// A batch's first pass and end, as a test compares them.
+// A batch's first pass and end, as a pair that a test compares.
 using Range = std::pair<std::uint32_t, std::uint32_t>;
 Range RangeOf(PassBatch batch) { return {batch.first, batch.end}; }
 
-// A device sizes its batches by the time it measures, here 10 ms a pass, so
-// 10 passes in the target's 100 ms: the first is one pass, the end of a
-// block cuts one short, never joining it to the next block, and the next
-// is whole again, for the cut one measured the same time per pass.
+// The end of a block cuts a batch short, and the next batch is whole
+// again. A device sizes its batches by the time it measures. Here a pass
+// takes 10 ms, so 10 passes fill the target of 100 ms. The blocks are
+// [0, 14) and [20, 32). The batches go this way:
+//
+// 1. The first batch holds one pass, since the device has measured
+//    nothing yet.
+// 2. The second batch holds 10 passes.
+// 3. The end of the first block cuts the third batch to 3 passes. The
+//    batch never joins the next block.
+// 4. The fourth batch holds 10 passes again. The cut batch measured the
+//    same time per pass.
+// 5. The end of the second block cuts the last batch to 2 passes.
 TEST(BlockFeedTest, TheEndOfABlockCutsABatchSizedByItsTime) {
   BlockFeed feed;
   feed.Give({.first = 0, .end = 14});
@@ -168,11 +185,17 @@ TEST(BlockFeedTest, TheEndOfABlockCutsABatchSizedByItsTime) {
                          {0, 1}, {1, 11}, {11, 14}, {20, 30}, {30, 32}}));
 }
 
-// The feeds of one frame's products share a board of the passes each holds:
-// a device whose feed holds nothing leaves it, without waiting, while
-// another feed of the frame holds passes, and goes back to it once it is
-// given a block again, which it takes then. Only an empty block ends a
-// feed for good.
+// A device leaves an empty feed while another feed of the frame holds
+// passes, and comes back once its feed gets a block. The feeds of one
+// frame's products share a board of the passes that each feed holds. The
+// test goes this way:
+//
+// 1. The first feed hands out its one pass, and then holds none.
+// 2. A device waits on the first feed. The second feed gets 2 passes, and
+//    a nudge wakes the device. The device takes nothing, without waiting,
+//    and the first feed is not over.
+// 3. The first feed gets a block again, and the device takes it.
+// 4. Only an empty block ends the first feed for good.
 TEST(BlockFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
   FeedBoard board;
   BlockFeed first(&board, 0);

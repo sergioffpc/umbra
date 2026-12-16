@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How RenderNodeFigures is written and read struct by struct, member by
-// member, in the order its headers declare them: see
-// src/remote/figures_wire.h.
+// How RenderNodeFigures is written and read (src/remote/figures_wire.h).
+// The figures go struct by struct, member by member. The order is that of
+// include/umbra/remote/render_node_figures.h, and of the frame statistics'
+// structs that the figures hold. Three kinds of member take a shape of
+// their own:
 //
-// A render node's figures go struct by struct, member by member, in the
-// order of include/umbra/remote/render_node_figures.h and of the frame
-// statistics' structs they hold: an optional is a byte, 1 when it holds a
-// value, then the value; a time is its seconds as a double; a count of
-// passes takes 64 bits.
+// - An optional is a byte, then the value when the byte is 1. The byte is
+//   0 for an optional with no value.
+// - A time is its seconds, as a double.
+// - A count of passes takes 64 bits.
 
 #include "figures_wire.h"
 
@@ -30,14 +31,15 @@
 namespace umbra::remote::internal {
 namespace {
 
-// Of a device's figures: its name's length, its fit, its commit's nine
-// numbers, its products' count and its waiting, at least.
+// The fewest bytes of a device's figures: its name's length, its fit, its
+// commit's nine numbers, its products' count and its waiting.
 constexpr std::uint64_t kDeviceFiguresBytes =
     std::uint64_t{8} + 1 + (std::uint64_t{9} * 8) + 8 + 8;
-// Of a device's render of a product: its passes, its batches and three times.
+// The bytes of a device's render of a product: its passes, its batches and
+// three times.
 constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{5} * 8;
 
-// A time of the figures: its seconds.
+// A time of the figures, as its seconds.
 void PutTime(WireWriter& out, std::chrono::duration<double> time) {
   out.Put(time.count());
 }
@@ -46,8 +48,8 @@ std::chrono::duration<double> GetTime(WireReader& wire) {
   return std::chrono::duration<double>(wire.Get<double>());
 }
 
-// An optional value of a number type: a byte, 1 when it holds one, then
-// the value.
+// An optional value of a number type: a byte, 1 when the optional holds a
+// value, then the value.
 template <typename T>
 void PutOptional(WireWriter& out, const std::optional<T>& value) {
   out.Put<std::uint8_t>(value.has_value() ? 1 : 0);

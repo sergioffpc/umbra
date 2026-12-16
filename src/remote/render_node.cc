@@ -1,80 +1,102 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node serves its coordinator's run. What it does, and the
-// messages it exchanges, are in include/umbra/remote/render_node.h. This
-// file holds the run's entry points, step 1; the frames' service, steps 2,
-// 3, 7 and 8, is src/remote/frame_service.cc, and the feeds, steps 4 to 6
-// and the film wait of step 8, are src/remote/frame_feeds.cc.
+// How a render node serves its coordinator's run. What the render node
+// does, and the messages it exchanges, are in
+// include/umbra/remote/render_node.h. The run takes eight steps, split over
+// three files:
 //
-// 1. Wait for the run, open the stage with the feeds of FrameFeeds as its
-//    products' passes, timing the load, and join with its identity; wait
-//    to be accepted. A stage that does not open, or whose layers cannot be
-//    digested, leaves the run instead (kLeave). The first frame announced
-//    is the run's frame in progress, synced straight from the load.
-// 2. On a thread of its own, the frames: the calling thread hands it each
-//    frame announced. It syncs the first frame announced, its feeds
-//    prepared, so that the stage's products take theirs as they sync.
-//    Then for each frame: check its products against those the sync gave
-//    (a mismatch sends kLeave and ends the run), begin its feeds, commit it
-//    on the stage, say so with each device's fit, sync the next frame of
-//    the run, if any, while the devices render this one, then finish it,
-//    which returns once every product has rendered and sent its last film.
-//    Then wait for the next frame's announcement, which must be the frame
-//    synced. A sync that fails is reported only once its frame is
-//    announced, so that it does not cut short the frame rendering.
+// - this file holds the run's entry points, step 1;
+// - src/remote/frame_service.cc serves the frames, steps 2, 3, 7 and 8;
+// - src/remote/frame_feeds.cc holds the feeds, steps 4 to 6 and the film
+//   wait of step 8.
+//
+// 1. Wait for the run. Open the stage, with the feeds of FrameFeeds as its
+//    products' passes, and time the load. Join with the stage identity, and
+//    wait to be accepted. A stage that does not open, or whose layers cannot
+//    be digested, leaves the run instead (kLeave). The first frame announced
+//    is the run's frame in progress, which syncs straight from the load.
+// 2. Go through the frames on a thread of their own, the frame's thread.
+//    The calling thread hands it each frame announced.
+//    a. Prepare the feeds of the first frame announced, and sync it. The
+//       stage's products take their feeds as they sync.
+//    b. Check the frame's products against those the sync gave. A mismatch
+//       sends kLeave and ends the run.
+//    c. Begin the frame's feeds, and commit the frame on the stage. Say so,
+//       with each device's fit.
+//    d. Sync the run's next frame, if any, while the devices render this
+//       one.
+//    e. Finish the frame. The finish returns once every product has
+//       rendered and sent its last partial film.
+//    f. Wait for the next frame's announcement. The frame announced must be
+//       the frame synced. Go back to step 2b.
+//    A sync that fails is reported only once its frame is announced. So the
+//    failure does not cut short the frame that renders.
 // 3. Meanwhile, on the calling thread, hand each block received to its
-//    product frame's feed, and have a device that waits in another feed,
-//    holding nothing, leave it for this one (remote::FeedBoard): an empty
-//    block ends its own feed alone, the product folded whole; and a frame
-//    announced ends every feed of the frame before, if the devices are
-//    still on it. A commit that cannot be sent is the connection's
-//    failure, which this thread sees.
-// 4. Each feed is a BlockFeed, which asks for nothing itself: FrameFeeds
-//    decides, before and after each batch a device takes, whether the
-//    passes at hand, received and not yet taken, have fallen below the
-//    devices that fit the frame, and asks then, one request at a time: a
-//    device's thread decides under the feeds' lock and posts the request,
-//    which the Outbox's thread sends, so that no device waits on a send. The
-//    feeds of the frame synced ahead, and its partial films' schedules, are
-//    made as its products ask for them while it syncs, and replace the
-//    frame's as it begins; T runs from its commit.
-// 5. Each feed is also its product frame's FilmSchedule. After each batch
-//    a device renders, once T, that of the last block received, every
-//    product's alike, has passed since the product frame's last
-//    partial film, it asks the devices to hand their films over (swap and
-//    zero); once the first has, it says a film is due (kFilmReady), once
-//    per film. The calling
-//    thread receives the coordinator's kFilmSend, and the films' thread
-//    then takes what the devices handed over by then, merged
-//    (device::PartialFilms), and sends it from the merged planes, where
-//    they lie, through the Outbox, so that block requests go out between
-//    its chunks; the devices render on meanwhile. T runs again from the
-//    take, so the next film may be asked for while this one goes; one
-//    handed over meanwhile is said due as soon as this one is out. A
-//    device about to wait for passes makes its product frame's film
-//    urgent, due at once, before it hands its film over, and again once
-//    it has: the take of a film let go in between clears the urgency, yet
-//    takes nothing the device hands over after it, which would otherwise
-//    stay unsent while the device waits for passes the coordinator keeps
-//    until that film comes.
+//    product frame's feed. A device that waits in another feed, holding
+//    nothing, then leaves that feed for this one (remote::FeedBoard).
+//    a. An empty block ends its own feed alone: the product is folded
+//       whole.
+//    b. A frame announced ends every feed of the frame before, if the
+//       devices are still on it.
+//    c. A commit that cannot be sent is the connection's failure, which
+//       this thread sees.
+// 4. Ask for passes. Each feed is a BlockFeed, which asks for nothing
+//    itself. FrameFeeds decides before and after each batch a device takes.
+//    It asks when the passes at hand have fallen below the devices that fit
+//    the frame. The passes at hand are those received and not yet taken.
+//    FrameFeeds sends one request at a time. A device's thread decides under
+//    the feeds' lock and posts the request. The Outbox's thread sends it, so
+//    that no device waits on a send. The frame synced ahead gets its feeds,
+//    and its partial films' schedules, as its products ask for them during
+//    the sync. They replace the current frame's as the frame begins. T runs
+//    from the frame's commit.
+// 5. Send the partial films. Each feed is also its product frame's
+//    FilmSchedule. Every product uses the same T, that of the last block
+//    received.
+//    a. After each batch a device renders, the feed checks the time. Once T
+//       has passed since the product frame's last partial film, the feed
+//       asks the devices to hand their device films over (swap and zero).
+//    b. Once the first device has handed over, the feed says a partial film
+//       is due (kFilmReady), once per partial film.
+//    c. The calling thread receives the coordinator's grant (kFilmSend).
+//    d. The films' thread takes what the devices handed over by then,
+//       merged (device::PartialFilms). It sends the merge from the merged
+//       planes, where they lie, through the Outbox. So block requests go
+//       out between its chunks. The devices render on meanwhile.
+//    e. T runs again as the films' thread takes up the grant. So the next
+//       partial film may be asked for while this one goes out. A device film
+//       handed over meanwhile is said due as soon as this partial film is out.
+//    A device about to wait for passes makes its product frame's partial
+//    film urgent, due at once. It does so before it hands its device film
+//    over, and again once it has. A partial film granted in between clears
+//    the urgency, yet takes nothing the device hands over after it. Without
+//    the second time, that device film would stay unsent. The device would
+//    wait for passes that the coordinator keeps until the partial film comes.
 // 6. Once every device has left a product frame, the frame's thread waits
-//    for the film in flight, if any, then has what was handed over since,
-//    if anything, go the same way, as the product frame's last film.
-// 7. Every kHeartbeatInterval of the clock, a thread of its own posts a
-//    heartbeat through the Outbox: the frame, and the passes each of its
-//    feeds' devices have rendered so far (PassFeed::Rendered).
-// 8. Once a frame is finished, the frame's thread waits for the next
-//    announcement, then posts the frame's figures (kFigures): the stage's
-//    of the frame finished last, each device's by its name, its waits for
-//    passes summed with the wait from the finish to the announcement, the
-//    feeds' film wait, its peak RSS, and its machine's state over the span
-//    from the frame's sync on, a SystemMeter started as the sync starts.
-//    A device waiting for passes marks, once its film is handed over, the
-//    time films had spent going out so far; as it is given passes, the
-//    time they spent since is its film wait. As the run ends (kEnd), the
-//    last frame's figures go the same way, and the render node waits for
-//    the coordinator to close; a clean leave carries them in its kLeave.
+//    for the partial film in flight, if any. Then what was handed over
+//    since, if anything, goes the same way, as the product frame's last
+//    partial film.
+// 7. Beat. Every kHeartbeatInterval of the clock, a thread of its own posts
+//    a heartbeat through the Outbox. The heartbeat holds the frame, and the
+//    passes the devices of each feed have rendered so far
+//    (PassFeed::Rendered).
+// 8. Send the figures. Once a frame is finished, the frame's thread waits
+//    for the next announcement. Then it posts the frame's figures
+//    (kFigures):
+//    - the stage's figures of the frame finished last;
+//    - each device's figures, by its name. Its waits for passes add the
+//      wait from the finish to the announcement;
+//    - the feeds' film wait;
+//    - the peak RSS;
+//    - the machine's state over the span from the frame's sync on. A
+//      SystemMeter starts as the sync starts.
+//    The film wait works by marks. A device waiting for passes marks, once
+//    its device film is handed over, the time partial films had spent going
+//    out so far. As the device is given passes, the time they spent going
+//    out since is its film wait. As the run ends (kEnd), the last frame's
+//    figures go the same way. The render node then waits for the
+//    coordinator to close. A clean leave carries the figures in its kLeave.
 
 #include "umbra/remote/render_node.h"
 
@@ -114,12 +136,13 @@ using ::umbra::cluster::ReceiveStatus;
 struct Message {
   // kMessage, or kClosed when the connection closed or failed.
   ReceiveStatus status = ReceiveStatus::kClosed;
+  // The message's kind; kNone when there is no message.
   MessageKind kind = MessageKind::kNone;
   // Valid until the next Receive.
   std::span<const std::byte> payload;
 };
 
-// The next message on `connection`, waiting as long as it takes.
+// The next message on `connection`. Waits as long as it takes.
 Message Await(cluster::Connection& connection) {
   while (true) {
     const auto received = connection.Receive(kPoll);
@@ -137,8 +160,8 @@ Message Await(cluster::Connection& connection) {
   }
 }
 
-// The run the coordinator sends first on `connection`; how the run ends,
-// logged, when it is lost or sends something else.
+// The run the coordinator sends first on `connection`. Gives how the run
+// ends, and logs it, when the coordinator is lost or sends something else.
 std::expected<RunMessage, RunEnd> AwaitRun(cluster::Connection& connection) {
   const Message first = Await(connection);
   if (first.status != ReceiveStatus::kMessage ||
@@ -155,8 +178,8 @@ std::expected<RunMessage, RunEnd> AwaitRun(cluster::Connection& connection) {
   return *std::move(run);
 }
 
-// Waits for the coordinator on `connection` to accept the render node;
-// gives how the run ends when it does not.
+// Waits for the coordinator on `connection` to accept the render node.
+// Gives how the run ends when the coordinator does not accept it.
 std::optional<RunEnd> AwaitAcceptance(cluster::Connection& connection) {
   const Message answer = Await(connection);
   if (answer.status != ReceiveStatus::kMessage) {
@@ -177,7 +200,8 @@ std::optional<RunEnd> AwaitAcceptance(cluster::Connection& connection) {
 }
 
 // Leaves the run of the coordinator on `connection` before joining it, for
-// `reason`, which it warns of: says why (kLeave) and closes the connection.
+// `reason`. Warns of the reason, says it (kLeave), and closes the
+// connection.
 RunEnd LeaveBeforeJoining(cluster::Connection& connection,
                           const std::string& reason) {
   UMBRA_LOG_WARNING(kCluster, "Cannot take part in the run: {}", reason);
@@ -191,10 +215,10 @@ RunEnd LeaveBeforeJoining(cluster::Connection& connection,
   return RunEnd::kFailed;
 }
 
-// Joins the run `run` of the coordinator of `link`, whose control
-// connection is open, as `node`, whose stage, of identity `identity`, took
-// `load_time` to open, and waits to be accepted; gives how the run ends
-// when it is not.
+// Joins the run `run` of the coordinator of `link`, as `node`, and waits to
+// be accepted. The link's control connection is open. The node's stage has
+// the identity `identity`, and took `load_time` to open. Gives how the run
+// ends when the render node is not accepted.
 std::optional<RunEnd> Join(cluster::Link& link, const RenderNode& node,
                            const RunMessage& run,
                            render::StageIdentity identity,
@@ -254,8 +278,8 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
       refused.has_value()) {
     return *refused;
   }
-  // Beats while the run is served; stopped before the feeds and the outbox
-  // it reads go.
+  // Beats while the run is served. The beat stops before the feeds and the
+  // outbox it reads are destroyed.
   const std::jthread beating(Beat, std::ref(outbox), std::cref(feeds),
                              std::cref(clock));
   return FrameService(connection, outbox, *run, node, **stage, feeds, silence,

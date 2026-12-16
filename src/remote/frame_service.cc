@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node serves a run's frames, and beats. What the service
-// is, is in src/remote/frame_service.h; the steps it takes, within the
-// render node's run, are steps 2, 3, 7 and 8 of src/remote/render_node.cc.
+// How a render node serves a run's frames, and sends its heartbeat.
+// src/remote/frame_service.h says what the service is. Within the render
+// node's run, it takes steps 2, 3, 7 and 8 of src/remote/render_node.cc.
 //
-// 1. The calling thread receives a message at a time, within kPoll, and
-//    acts on it at once: a block or a grant goes to the feeds, a frame
-//    announced to the frame's thread, under the service's lock.
-// 2. The frame's thread goes through the frames announced, and says how
-//    they have gone through the service's state, which the calling thread
-//    reads after each receive, to end the run once they are done.
+// The service runs on two threads:
+// 1. The calling thread receives one message at a time, within kPoll, and
+//    acts on it at once. A block or a grant goes to the feeds. A frame
+//    announced goes to the frame's thread, under the service's lock.
+// 2. The frame's thread goes through the frames announced. It says how
+//    they have gone through the service's state. The calling thread reads
+//    that state after each receive, and ends the run once the frames are
+//    done.
 
 #include "frame_service.h"
 
@@ -54,7 +56,7 @@ namespace {
 using ::umbra::cluster::MessageKind;
 using ::umbra::cluster::ReceiveStatus;
 
-// The products of `paths`, as a line names them.
+// The products of `paths`, as a log line names them.
 std::string ListOf(std::span<const std::string> paths) {
   std::string list;
   for (const std::string& path : paths) {
@@ -80,8 +82,8 @@ DeviceProductFigures ProductFiguresOf(
 void Beat(const std::stop_token& stop, Outbox& outbox, const FrameFeeds& feeds,
           const Clock& clock) {
   core::ConfigureThread("heartbeat");
-  // An interruptible sleep: it wakes every kPoll to read the clock, a
-  // test's own included, or at once when `stop` is requested.
+  // An interruptible sleep. It wakes every kPoll to read the clock, which
+  // may be a test's own, or at once when `stop` is requested.
   std::mutex sleeping;
   std::condition_variable_any wake;
   std::unique_lock lock(sleeping);
@@ -219,7 +221,7 @@ std::optional<RunEnd> FrameService::Handle(MessageKind kind,
       StartLeaving("the coordinator asked it to stop");
       return std::nullopt;
     case MessageKind::kHeartbeat:
-      // The coordinator is there; its heartbeat says nothing more.
+      // The heartbeat says only that the coordinator is there.
       return std::nullopt;
     case MessageKind::kEnd:
       return RunEnd::kRunEnded;
@@ -416,15 +418,15 @@ std::expected<void, core::Error> FrameService::Render(std::uint32_t number,
     return std::unexpected(committed.error());
   }
   committed_ = *committed;
-  // The frame committed is still the one synced last: the next syncs
-  // once it is said.
+  // The frame committed is still the one synced last. The next frame
+  // syncs once the commit is said.
   std::vector<ProductView> views = stage_->Views();
   const auto fit = static_cast<std::uint32_t>(
       std::ranges::count(*committed, DeviceFit::kFits, &DeviceCommit::fit));
-  // A commit that cannot be said is the connection's failure, which the
-  // calling thread sees and ends the run for: the frame goes on until
-  // then. The message is the post's own: the outbox's thread sends it
-  // later, possibly once this frame is gone.
+  // A commit that cannot be said is the connection's failure. The calling
+  // thread sees it and ends the run, and the frame goes on until then. The
+  // post owns the message, since the outbox's thread sends it later,
+  // possibly once this frame is gone.
   outbox_->Post([message = CommittedFrame{
                      .frame = number,
                      .devices = *committed,

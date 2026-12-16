@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the messages of a render node's run are laid out, field by field, in
-// the order their structs declare them (include/umbra/remote/protocol.h).
+// How the messages of a render node's run are laid out, field by field.
+// The fields go in the order their structs declare them
+// (include/umbra/remote/protocol.h).
 //
-// 1. A string is its length, 64 bits, then its bytes; a list is its count,
-//    64 bits, then its items; an optional time code is a byte, 1 when it
-//    holds one, then the double, or 0 alone; a heartbeat's counts of
-//    passes take 64 bits each, a pass number 32.
-// 2. A partial film's planes, its count plane first, go out as views of the
-//    merged film, cut into chunks of at most kFilmChunkBytes, each ending
-//    on a pixel of the plane it ends in, a chunk crossing from one plane
-//    into the next: the receiver sees one stream of floats, as the film
-//    lays it out.
-//    FilmSender sends one message per call, so that its caller may send
-//    others between two chunks.
-// 3. A reader fails the whole message as soon as one field does not read,
-//    or when bytes are left over.
+// 1. Fields take these shapes:
+//    a. A string is its length, 64 bits, then its bytes.
+//    b. A list is its count, 64 bits, then its items.
+//    c. An optional time code is a byte, then the double when the byte is
+//       1. The byte is 0 for none.
+//    d. A heartbeat's counts of passes take 64 bits each. A pass number
+//       takes 32.
+// 2. A partial film's planes go out as views of the merged film, the count
+//    plane first. FilmSender cuts them into chunks of at most
+//    kFilmChunkBytes. Each chunk ends on a pixel of the plane it ends in.
+//    A chunk may cross from one plane into the next. So the receiver sees
+//    one stream of floats, as the film lays them out. FilmSender sends one
+//    message per call, so its caller may send others between two chunks.
+// 3. A reader fails the whole message as soon as one field does not read.
+//    It also fails when bytes are left over.
 // 4. A render node's figures are laid out as src/remote/figures_wire.cc
 //    says. kLeave carries them after its message, as an optional.
 
@@ -62,22 +65,22 @@ using ::umbra::cluster::MessageKind;
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The bytes on the wire of the fields whose count a list of them reads:
-// a pass range is two 32-bit numbers.
+// The fewest bytes on the wire of each item that a list counts. GetCount
+// checks a list's count against them. A pass range is two 32-bit numbers.
 constexpr std::uint64_t kRangeBytes = 8;
-// Of a device: its name's length, its kind and its memory, at least.
+// A device: its name's length, its kind and its memory, at least.
 constexpr std::uint64_t kDeviceBytes = 8 + 1 + 8;
-// Of a string: its length, at least.
+// A string: its length, at least.
 constexpr std::uint64_t kStringBytes = 8;
-// Of a time code: its flag, at least.
+// A time code: its flag, at least.
 constexpr std::uint64_t kTimeCodeBytes = 1;
-// Of a layer's digest: its identifier's length and its SHA-1's, at least.
+// A layer's digest: its identifier's length and its SHA-1's, at least.
 constexpr std::uint64_t kLayerBytes = 2 * kStringBytes;
-// Of a device's commit: its fit and its bytes held.
+// A device's commit: its fit and its bytes held.
 constexpr std::uint64_t kCommitBytes = 1 + 8;
-// Of a product's view: two 4 × 4 matrices of doubles and a float.
+// A product's view: two 4 × 4 matrices of doubles and a float.
 constexpr std::uint64_t kViewBytes = (2 * 16 * 8) + 4;
-// Of a count of passes.
+// A count of passes.
 constexpr std::uint64_t kCountBytes = 8;
 
 // Sends `payload` as a message of `kind` on `connection`.
@@ -142,8 +145,8 @@ math::Transformd<From, To> GetTransform(WireReader& wire) {
   return math::Transformd<From, To>::FromRows(GetMatrix(wire));
 }
 
-// `value`, read from `wire`, unless it failed or left bytes over: fails then
-// with kInvalidArgument, naming the message's `kind`.
+// `value`, read from `wire`. When `wire` failed or left bytes over, fails
+// with kInvalidArgument instead, and names the message's `kind`.
 template <typename T>
 std::expected<T, Error> Whole(const WireReader& wire, T value,
                               MessageKind kind) {
@@ -331,10 +334,10 @@ std::expected<void, Error> FilmSender::SendHeader(
 std::expected<void, Error> FilmSender::SendChunk(
     cluster::Connection& connection) {
   // A chunk's views may span the end of one plane and the start of the
-  // next, but end on a pixel: each takes the whole pixels of its plane that
-  // the room left holds, and the chunk ends once the next pixel does not
-  // fit. A pixel larger than a whole chunk goes alone, so that each chunk
-  // carries at least one.
+  // next, but the chunk ends on a pixel. Each view takes the whole pixels of
+  // its plane that the room left holds. The chunk ends once the next pixel
+  // does not fit. A pixel larger than a whole chunk goes alone. So each
+  // chunk carries at least one pixel.
   WireWriter chunk;
   PutProduct(chunk, product_);
   std::uint64_t room = kFilmChunkBytes;
@@ -456,8 +459,8 @@ std::expected<PassBlock, Error> ReadBlock(std::span<const std::byte> payload) {
   block.passes.first = wire.Get<std::uint32_t>();
   block.passes.end = wire.Get<std::uint32_t>();
   block.film_interval = std::chrono::duration<double>(wire.Get<double>());
-  // A T of 0, below or not a number would have the render node send a film
-  // after every batch, or never.
+  // T must be a finite number above 0. Otherwise the render node would
+  // send a film after every batch, or never.
   if (block.passes.end < block.passes.first ||
       !(block.film_interval.count() > 0.0) ||
       !std::isfinite(block.film_interval.count())) {

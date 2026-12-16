@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of what a render node sends on its one connection
-// (src/remote/outbox.h): a partial film goes out as its header and chunks,
-// and the small messages posted while it does, heartbeats and block
-// requests, go out between two of its chunks, not behind the whole film.
-// What is posted goes out on the outbox's own thread, so that a device that
-// posts a block request between two batches never waits on a send.
+// Tests what a render node sends on its one connection
+// (src/remote/outbox.h). A partial film goes out as its header and chunks.
+// Small messages, such as heartbeats and block requests, may be posted
+// while the film goes out. They go out between two of its chunks, not
+// behind the whole film. What is posted goes out on the outbox's own
+// thread. So a device that posts a block request between two batches never
+// waits on a send.
 
 #include "outbox.h"
 
@@ -35,13 +36,14 @@ namespace {
 using ::umbra::cluster::MessageKind;
 using ::umbra::cluster::ReceiveStatus;
 
-// How long a test waits for a message the outbox's thread sends before it
-// fails: far longer than a send in memory takes.
+// How long a test waits for a message from the outbox's thread before the
+// test fails. It is far longer than a send in memory takes.
 constexpr std::chrono::seconds kPatience{10};
 
-// The kinds of the next `count` messages on `connection`, in order, waiting
-// for them up to kPatience in all; fewer when they do not come. A
-// connection in memory never waits, so it is asked again until then.
+// Lists the kinds of the next `count` messages on `connection`, in order.
+// It waits up to kPatience in all, and lists fewer when they do not come.
+// A connection in memory never waits, so the function asks it again until
+// then.
 std::vector<MessageKind> KindsOn(cluster::Connection& connection,
                                  std::size_t count) {
   const auto until = std::chrono::steady_clock::now() + kPatience;
@@ -80,6 +82,8 @@ void PostRequest(Outbox& outbox) {
   });
 }
 
+// The outbox sends what is posted, in order, when no film is going out. A
+// heartbeat and a block request arrive in the order of their posts.
 TEST(OutboxTest, SendsWhatIsPostedWhenNoFilmIsGoingOut) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   Outbox outbox(*pair.render_node);
@@ -90,10 +94,11 @@ TEST(OutboxTest, SendsWhatIsPostedWhenNoFilmIsGoingOut) {
                                       MessageKind::kBlockRequest}));
 }
 
+// Every message posted goes out on the outbox's thread, not the poster's.
 // A device posts its block requests from its own thread, between two
-// batches: a post that sent on that thread would leave the device waiting
-// on a stalled connection, so every message posted goes out on the
-// outbox's thread instead.
+// batches. A post that sent on that thread would leave the device waiting
+// on a stalled connection. The test checks that the send runs on a thread
+// other than the test's.
 TEST(OutboxTest, SendsWhatIsPostedOnAThreadOtherThanThePosters) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   Outbox outbox(*pair.render_node);
@@ -107,9 +112,9 @@ TEST(OutboxTest, SendsWhatIsPostedOnAThreadOtherThanThePosters) {
   EXPECT_NE(sent_on.get(), std::this_thread::get_id());
 }
 
-// A send that stalls, as on a connection whose peer reads nothing, holds
-// the outbox's thread only: the next post returns at once, and its message
-// goes once the stalled one has.
+// A send that stalls holds the outbox's thread only. A send stalls, for
+// example, on a connection whose peer reads nothing. The next post returns
+// at once, and its message goes out after the stalled one.
 TEST(OutboxTest, APostReturnsWhileASendStalls) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   Outbox outbox(*pair.render_node);
@@ -127,9 +132,13 @@ TEST(OutboxTest, APostReturnsWhileASendStalls) {
                                       MessageKind::kBlockRequest}));
 }
 
+// Heartbeats and block requests go out between a film's chunks, not
+// behind the whole film. The film holds three chunks. A heartbeat and a
+// block request posted after the header go out before the first chunk. A
+// heartbeat posted after the second chunk goes out before the third.
 TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  // Three chunks' worth of floats.
+  // Enough floats for three chunks.
   std::vector<float> color(3 * kFilmChunkBytes / sizeof(float), 0.5F);
   const std::vector<device::FilmVar> planes{
       {.source = device::VarSource::kColor, .pixels = color, .channels = 4},
@@ -138,8 +147,8 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
   Outbox outbox(*pair.render_node);
   outbox.Begin(FilmSender({.frame = 0, .product = 0}, ranges, {}, planes));
 
-  // The header, then a heartbeat and a block request posted meanwhile,
-  // then the next chunk.
+  // The header goes out, then a heartbeat and a block request posted
+  // meanwhile, then the first chunk.
   auto sent = outbox.SendNext();
   ASSERT_TRUE(sent.has_value());
   EXPECT_FALSE(*sent);
@@ -153,8 +162,8 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
                 MessageKind::kFilmHeader, MessageKind::kHeartbeat,
                 MessageKind::kBlockRequest, MessageKind::kFilmChunk}));
 
-  // A heartbeat between the second and third chunks, and one posted once
-  // the film is out.
+  // A heartbeat goes out between the second and third chunks. Another
+  // heartbeat is posted once the film is out.
   ASSERT_TRUE(outbox.SendNext().has_value());
   PostHeartbeat(outbox);
   sent = outbox.SendNext();
@@ -167,6 +176,8 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
                 MessageKind::kFilmChunk, MessageKind::kHeartbeat}));
 }
 
+// SendFilm sends a film whole, as its header and its chunks. A film of 5
+// depth floats fits one chunk, so a header and one chunk go out.
 TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   std::vector<float> depth(5, 1.0F);
@@ -183,8 +194,9 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
                                       MessageKind::kFilmChunk}));
 }
 
-// What is posted goes out even when the outbox is destroyed right after:
-// a render node's leave is posted last, just before its run ends.
+// What is posted goes out even when the outbox is destroyed right after.
+// A render node posts its leave last, just before its run ends. Here a
+// heartbeat and a block request still arrive after the outbox is gone.
 TEST(OutboxTest, SendsWhatIsPostedBeforeItIsDestroyed) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   {
