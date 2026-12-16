@@ -687,7 +687,7 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
     EXPECT_TRUE(rendered.has_value());
     EXPECT_TRUE(hand_off.AtTheEnd(copy).has_value());
   };
-  // The coordinator's film, and the passes it holds, which the devices'
+  // The product film, and the passes it holds, which the devices'
   // threads fold into, one at a time.
   std::mutex folding;
   Buffers folded(0.0F);

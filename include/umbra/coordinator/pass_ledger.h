@@ -8,7 +8,7 @@
 // A pass leaves the product frame's counter (include/umbra/device/
 // pass_counter.h) in a block, to one render node, which then holds it
 // until a partial film that holds it has folded into the coordinator's
-// film (include/umbra/coordinator/film_fold.h): only then is it beyond a
+// film (include/umbra/coordinator/product_film.h): only then is it beyond a
 // render node's loss. A render node that is lost, or that leaves, renders
 // nothing more, so every pass it holds returns: those of its blocks it had
 // not rendered, those it rendered and sent in no film, and those of a film

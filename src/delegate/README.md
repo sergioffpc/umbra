@@ -2,14 +2,14 @@
 
 umbra's render delegate, through which a render node renders as a Hydra
 renderer (see `docs/adr/0012-umbra-is-a-hydra-renderer.md`,
-`docs/adr/0035-only-the-render-node-renders.md`): its prims convert what
-they sync into host copies, which it commits to every device of the render
-node (`docs/adr/0013-devices-render-from-their-own-memory.md`), and it
-renders each render product through a render pass of its own, its passes
-handed out by the coordinator and its films going back to it as partial
-films. No OpenUSD type leaves it. It merges, denoises and writes nothing:
-the coordinator does. It keeps the frame's figures, which the render node
-reports, in `render`'s types (`src/render/README.md`).
+`docs/adr/0035-only-the-render-node-renders.md`): its prims convert what they
+sync into host copies, which it commits to every device of the render node
+(`docs/adr/0013-devices-render-from-their-own-memory.md`), and it renders each
+render product through a render pass of its own, its passes handed out by the
+coordinator and its device films going back to it as partial films. No OpenUSD
+type leaves it. It merges, denoises and writes nothing: the coordinator does.
+It keeps the frame's figures, which the render node reports, in `render`'s
+types (`src/render/README.md`).
 
 It derives from Hydra's classes, so it is built as the bridges are, with
 RTTI and exceptions, and catches every exception at its edge
@@ -98,7 +98,7 @@ Sources (`src/delegate/`):
 - `commit_description.h`: the debug description of a commit.
 - `render_pass.h`: the render pass and the render buffers; it prepares a
   product's render, its counter fed by the coordinator's blocks and its
-  devices' films taken as partial films, which its render buffers hold as
+  device films taken as partial films, which its render buffers hold as
   each is merged.
 - `frame_render.h`: the render of a frame's products on every device at
   once, each device moving to the next product as it finds no pass left, and

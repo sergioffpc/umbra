@@ -22,7 +22,7 @@
 // (y − y₀)·w + (x − x₀), and its channels start at that index times c. The
 // planes follow one another, so the whole film is one array of floats. The
 // render buffers are laid out the same way, plane for plane, so the merge
-// of the devices' films into them (include/umbra/device/host_film.h) reads
+// of the device films into them (include/umbra/device/host_film.h) reads
 // and writes the same index in both, with no conversion.
 //
 // Counts. The count plane holds, for each pixel, n, the number of samples its

@@ -157,7 +157,7 @@ std::optional<render::Hint> FilmIntervalHintOf(const RenderNodeFrame& node,
   return render::FilmIntervalHint({
       .render_node = node.host,
       .film = render::PhaseTime(*measures.film_seconds),
-      .fold = render::PhaseTime(measures.film_fold_seconds.value_or(0.0)),
+      .fold = render::PhaseTime(measures.folding_seconds.value_or(0.0)),
       .wanted = held.wanted,
       .render_nodes = held.render_nodes,
       .longest = kLongestFilmInterval,

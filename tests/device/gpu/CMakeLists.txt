@@ -3,7 +3,7 @@
 #
 # The GPU's render and its id faults against the CPU's, through the GPU
 # module of the build tree: they need a GPU. The renders are compared by the
-# integrator's test of two devices' films.
+# integrator's test of two device films.
 
 umbra_add_test(umbra_device_gpu_tests SOURCES id_fault_test.cc module_test.cc
                DEPENDS camera device::gpu device::cpu ext::embree film

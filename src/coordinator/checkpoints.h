@@ -8,7 +8,7 @@
 // one include/umbra/coordinator/coordinator.h's.
 //
 // The coordinator's thread takes the checkpoint between two folds: it
-// copies each product's current film, with the passes it holds, into the
+// copies each product film's current film, with the passes it holds, into the
 // checkpoint's frame, a copy of floats, short against the fold of a film.
 // Writing the file, compressed, may take seconds, so a periodic checkpoint
 // is written on a thread of its own, while the coordinator goes on

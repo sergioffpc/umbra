@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The comparison of two devices' films of device_agreement.h, pixel by
+// The comparison of two device films of device_agreement.h, pixel by
 // pixel.
 
 #include "device_agreement.h"

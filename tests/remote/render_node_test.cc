@@ -124,7 +124,8 @@ float SampleOf(std::uint32_t pass, std::size_t value) {
   return static_cast<float>((pass * 7U) % 13U) + static_cast<float>(value);
 }
 
-// The stage's one product's film: 2 pixels, their counts, then the means of
+// The partial film of the stage's one product: 2 pixels, their counts, then
+// the means of
 // a 2-channel color, 4 floats.
 constexpr std::size_t kPixels = 2;
 constexpr std::size_t kMeans = 4;
@@ -1252,7 +1253,7 @@ TEST(RenderNodeTest, ARunThatEndsWhileAFilmGoesWaitsForItsSend) {
   run.Close();
   std::this_thread::sleep_for(kQuiet);
   EXPECT_FALSE(run.watch().finished)
-      << "the product's films were freed while one was being sent";
+      << "the product's partial films were freed while one was being sent";
   hold.Release();
   EXPECT_EQ(run.Ended(), RunEnd::kCoordinatorLost);
   EXPECT_TRUE(run.watch().finished);

@@ -23,7 +23,7 @@ Public headers (`include/umbra/render/`):
 - `checkpoint.h`: a run's states, what asks it to suspend or cancel
   (`RunControl`), and what its checkpoint holds, each product frame's film
   with the ranges of its passes, which the coordinator takes from its
-  folded films, and `resume` writes.
+  product films, and `resume` writes.
 - `render_vars.h`: what a render var of each source is, in one table: the
   name of its AOV, the source a device renders for it, its channels, what a
   film holds of it and whether the denoise reads it; how a RenderVar prim's
@@ -55,7 +55,8 @@ Public headers (`include/umbra/render/`):
   sizes, per frame and per render product, and the host's peak RSS, which
   the session keeps as each phase ends.
 - `display.h`: `Display`, what shows the products while they render, one
-  at a time, which tev implements: fed from the coordinator's folded film.
+  at a time, which tev implements: fed from the product film after each
+  fold.
 - `peak_rss.h`: the host's peak RSS, which each frame's figures keep.
 - `stage_identity.h`: what makes two processes render the same scene: a
   digest of each layer of the stage and of the color configuration, which

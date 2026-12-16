@@ -29,7 +29,7 @@
 // renders the others: its images are those of a run that never stopped, up
 // to the rounding of the merge. A checkpoint is therefore, for the frame in
 // progress, the one frame the coordinator renders
-// (docs/adr/0036-frames-render-one-after-another.md), each product's film
+// (docs/adr/0036-frames-render-one-after-another.md), each product film
 // with the ranges of its passes: a product rendered holds all its passes, a
 // product rendering those rendered so far, and a product not started none.
 

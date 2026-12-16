@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The passes a film holds, as a set of pass numbers: what a device's film
+// The passes a film holds, as a set of pass numbers: what a device film
 // carries to the host with its means, what a checkpoint keeps with each
 // film, and what the counter of a resumed product hands out the rest of
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). See
@@ -27,7 +27,7 @@ namespace umbra::device {
 // The passes a film holds: a set of pass numbers, kept as sorted, disjoint
 // ranges [first, end). A device takes its passes in batches, and between two of
 // its batches other devices take others, so the passes of one film are rarely
-// one range: a device's film of a product rendered by three devices may hold
+// one range: a device film of a product rendered by three devices may hold
 // passes 0 to 3, 12 to 15 and 24 to 27. A checkpoint keeps these ranges with
 // each film (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md), since a
 // resumed render must render exactly the passes no film holds: two films that
@@ -50,7 +50,7 @@ class PassRanges {
   // Makes room for `ranges` ranges, so that adding batches allocates
   // nothing until it holds more.
   void Reserve(std::size_t ranges);
-  // Holds no pass any more, keeping its room for ranges: a device's film
+  // Holds no pass any more, keeping its room for ranges: a device film
   // restarted at zero passes gains its next ranges without allocating.
   void Clear();
 

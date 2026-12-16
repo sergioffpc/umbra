@@ -79,7 +79,7 @@ struct NodeMeasures {
   // coordinator's grant to their fold whole, and of that, the time folding
   // them; none when none folded.
   std::optional<double> film_seconds;
-  std::optional<double> film_fold_seconds;
+  std::optional<double> folding_seconds;
   // Its T, with what it was chosen from, when the longest T prevailed over
   // the budget for a block handed to it over the frame, the one of those
   // whose budget asked for the longest; none when it never did.

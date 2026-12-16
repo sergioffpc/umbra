@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The film the coordinator of a distributed render holds of one render
-// product, and how the render nodes' partial films fold into it: the owner
-// of the double-buffered fold.
+// The product film: the film the coordinator of a distributed render holds
+// of one render product, and how the render nodes' partial films fold into it:
+// the owner of the double-buffered fold.
 //
 // A partial film holds, per pixel, the count of the samples its means
 // average, then, per var, the running mean of those samples
@@ -68,15 +68,15 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
 
-// The two films of one render product, the partial films folding into
-// them, and which render node may send the next. A render node is named
-// by its number in the run. Not thread-safe: the folds of one product are
+// The product film of one render product: its two films, the partial films
+// folding into them, and which render node may send the next. A render node is
+// named by its number in the run. Not thread-safe: the folds of one product are
 // serialized by its caller.
-class FilmFold {
+class ProductFilm {
  public:
   // Reserves two films of `floats` floats each, the product's largest
   // frame's. Fails with kOutOfRange when the memory cannot be had.
-  [[nodiscard]] static std::expected<FilmFold, core::Error> Reserve(
+  [[nodiscard]] static std::expected<ProductFilm, core::Error> Reserve(
       std::uint64_t floats);
 
   // The bytes both films hold.
@@ -151,7 +151,7 @@ class FilmFold {
   [[nodiscard]] std::uint64_t films() const { return films_; }
 
  private:
-  explicit FilmFold(std::array<std::vector<float>, 2> films)
+  explicit ProductFilm(std::array<std::vector<float>, 2> films)
       : buffers_(std::move(films)) {}
 
   // The film arriving: its sender, passes and the floats folded so far.

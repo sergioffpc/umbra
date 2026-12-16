@@ -139,7 +139,7 @@ class BlockFeed final : public device::PassFeed {
   // another feed of its board holds passes.
   [[nodiscard]] device::PassBatch Take(std::uint32_t size) override
       UMBRA_EXCLUDES(mutex_);
-  // Take, which has `idle` hand the device's film over before it waits.
+  // Take, which has `idle` hand the device film over before it waits.
   [[nodiscard]] device::PassBatch TakeOrIdle(std::uint32_t size,
                                              device::FeedIdle& idle) override
       UMBRA_EXCLUDES(mutex_);

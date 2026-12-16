@@ -67,7 +67,7 @@ class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
   [[nodiscard]] device::PassBatch Take(std::uint32_t size) override;
 
   // Take, but before it waits, says its product frame's next film is due
-  // as soon as it holds a pass, and has `idle` hand the device's film over.
+  // as soon as it holds a pass, and has `idle` hand the device film over.
   [[nodiscard]] device::PassBatch TakeOrIdle(std::uint32_t size,
                                              device::FeedIdle& idle) override;
 
@@ -218,7 +218,8 @@ class FrameFeeds final : public device::ProductPasses {
   // partial film, and none is asked for yet.
   void AfterBatch(std::size_t index) UMBRA_EXCLUDES(mutex_);
 
-  // Says the `index`th product's film is due, when the devices have handed
+  // Says the partial film of the `index`th product is due, when the devices
+  // have handed
   // a pass over since they were asked and no film of it is due yet.
   void ReadyIfHandedOver(std::size_t index) UMBRA_EXCLUDES(mutex_);
 
@@ -276,7 +277,8 @@ class FrameFeeds final : public device::ProductPasses {
     }
   };
 
-  // Waits for the `index`th product's film in flight, if any, and gives
+  // Waits for the partial film of the `index`th product in flight, if any,
+  // and gives
   // whether its devices have handed over passes since: its last film is
   // then due, and said so. Once none is, or the feeds stop, the product
   // frame's partial films are done with. A film the films' thread is

@@ -188,7 +188,7 @@ class FrameService {
   // Renders frame `number`, synced, of `products` products: commits it on
   // the devices, says so, with its products' views, syncs the next frame of the
   // run, if any, into next_ while the devices render it, then finishes it, each
-  // product's film sent as it is merged.
+  // product's partial film sent as it is merged.
   [[nodiscard]] std::expected<void, core::Error> Render(std::uint32_t number,
                                                         std::size_t products);
 

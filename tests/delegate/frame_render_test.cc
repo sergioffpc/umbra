@@ -103,7 +103,7 @@ class Signal {
 using BatchHook =
     std::function<void(const device::FrameParameters&, device::PassBatch)>;
 
-// The layout of the devices' films: one pixel, its count then its one
+// The layout of the device films: one pixel, its count then its one
 // value.
 device::FilmLayout OnePixel() {
   device::FilmLayout layout;
@@ -191,7 +191,7 @@ struct Product {
   }
 
   device::PassCounter counter;
-  // The devices' films.
+  // The device films.
   std::vector<device::HostFilm> films;
   std::vector<DeviceRun> runs;
   device::FrameParameters frame;
@@ -320,7 +320,7 @@ class RecordedEvents final : public ProductEvents {
   std::vector<std::optional<ProductEnd>> ends_;
 };
 
-// What the merge of a product's films gives.
+// What the merge of a product's device films gives.
 struct Merged {
   // The merged value: the mean of the pass numbers merged.
   float value = 0.0F;

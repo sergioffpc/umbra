@@ -21,12 +21,12 @@
 #include "frame_run.h"
 #include "frame_write.h"
 #include "members.h"
-#include "product_film.h"
+#include "product_frame_state.h"
 #include "umbra/cluster/message.h"
 #include "umbra/coordinator/cancel_confirmation.h"
 #include "umbra/coordinator/coordinator.h"
-#include "umbra/coordinator/film_fold.h"
 #include "umbra/coordinator/frame_report.h"
+#include "umbra/coordinator/product_film.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
@@ -89,7 +89,7 @@ class Run {
   Run(const RunRequest& request UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const StageRead& read UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      std::vector<FilmFold> folds,
+      std::vector<ProductFilm> folds,
       const remote::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS,
       RunStartAt from, std::unique_ptr<Checkpoints> checkpoints)
       : request_(&request),
@@ -128,7 +128,7 @@ class Run {
   // The films of the products of frame `frame`, resumed from the
   // checkpoint's when the frame is its frame in progress; fails as
   // FilmsOf and ResumeFrame do.
-  [[nodiscard]] std::expected<std::vector<std::unique_ptr<ProductFilm>>,
+  [[nodiscard]] std::expected<std::vector<std::unique_ptr<ProductFrameState>>,
                               core::Error>
   FilmsOfFrame(std::uint32_t frame);
 
@@ -136,14 +136,15 @@ class Run {
   // checkpoint's, when the run resumes and the frame is its frame in
   // progress. Fails as Resume does.
   [[nodiscard]] std::expected<void, core::Error> ResumeFrame(
-      std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>>& films);
+      std::uint32_t frame,
+      std::vector<std::unique_ptr<ProductFrameState>>& films);
 
   // The run is suspended at frame `frame`, of `films`, every render node
   // gone, the frame before written: writes the checkpoint of the frame,
   // when the run has checkpoints. Gives kSuspend; fails as the write does.
   [[nodiscard]] std::expected<render::RunStop, core::Error> Suspend(
       std::uint32_t frame,
-      const std::vector<std::unique_ptr<ProductFilm>>& films);
+      const std::vector<std::unique_ptr<ProductFrameState>>& films);
 
   // The run has no render node left at frame `frame`, of `films`, for
   // `why`, without a cluster to wait for another, the frame before
@@ -152,7 +153,7 @@ class Run {
   // where the checkpoint is, or why it could not be written.
   [[nodiscard]] core::Error Abandon(
       std::uint32_t frame,
-      const std::vector<std::unique_ptr<ProductFilm>>& films,
+      const std::vector<std::unique_ptr<ProductFrameState>>& films,
       const core::Error& why);
 
   // How a frame's hand-out ended: as FrameRun gives it, with why the run
@@ -169,7 +170,7 @@ class Run {
   // run's error.
   [[nodiscard]] std::expected<render::RunStop, core::Error> Stopped(
       const FrameRan& ran, std::uint32_t frame,
-      const std::vector<std::unique_ptr<ProductFilm>>& films);
+      const std::vector<std::unique_ptr<ProductFrameState>>& films);
 
   // The frame rendered last could not be written, for `why`: writes the
   // checkpoint of that frame, when the run has checkpoints, so that the
@@ -234,19 +235,21 @@ class Run {
   // its products are written to.
   [[nodiscard]] PendingReport PendingOf(
       std::uint32_t frame,
-      const std::vector<std::unique_ptr<ProductFilm>>& films) const;
+      const std::vector<std::unique_ptr<ProductFrameState>>& films) const;
 
   // Announces frame `frame`, of `films`, and hands it out and folds it
-  // until every product holds every pass, its products' films started as
+  // until every product holds every pass, its product films started as
   // `previous`, the frame before's write, frees them, or until the run
   // stops; gives how it ended, with its report so far.
   [[nodiscard]] std::expected<FrameRan, core::Error> RunFrame(
-      std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>>& films,
+      std::uint32_t frame,
+      std::vector<std::unique_ptr<ProductFrameState>>& films,
       const FilmRelease& previous);
 
   // The write of `films`, frame `frame`'s, folded whole, started.
   [[nodiscard]] std::unique_ptr<FrameWrite> WriteOf(
-      std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>> films);
+      std::uint32_t frame,
+      std::vector<std::unique_ptr<ProductFrameState>> films);
 
   // Waits for the write under way, if any, to end, and adds its products'
   // figures to `figures`; it stays, done, for the frame's report. Fails
@@ -256,13 +259,14 @@ class Run {
   // Gives each of `films`, a frame's products, its "Rendering <file>"
   // line, shown in its turn, and the progress that counts into it, which
   // starts from the passes of the checkpoint it resumes from, if any.
-  static void BeginProgress(std::vector<std::unique_ptr<ProductFilm>>& films);
+  static void BeginProgress(
+      std::vector<std::unique_ptr<ProductFrameState>>& films);
 
   // The announcement of frame `frame`, whose products are those of
   // `films`, by their prims' paths.
   [[nodiscard]] remote::FrameAnnouncement AnnouncementOf(
       std::uint32_t frame,
-      const std::vector<std::unique_ptr<ProductFilm>>& films) const;
+      const std::vector<std::unique_ptr<ProductFrameState>>& films) const;
 
   // Announces `announced` to every render node in the run, whose devices
   // that fit it are not known until it commits it. One the announcement
@@ -273,8 +277,8 @@ class Run {
   // What the run read of its stage, which is closed.
   const StageRead* read_;
   Members* members_;
-  // The two films of each product, by its index, reserved for the run.
-  std::vector<FilmFold> folds_;
+  // The product film of each product, by its index, reserved for the run.
+  std::vector<ProductFilm> folds_;
   // What sizes the blocks, from frame to frame.
   Pace pace_;
   // Where the run starts, and what it resumes from.

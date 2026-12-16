@@ -146,7 +146,8 @@ class NoPartialFilms final : public device::FilmSchedule {
 
 }  // namespace
 
-// The planes of one product's film, by the source of their var, and the
+// The planes of one product's device films merged, by the source of their
+// var, and the
 // passes they hold.
 struct ProductPlanes {
   // See ProductPlanes.

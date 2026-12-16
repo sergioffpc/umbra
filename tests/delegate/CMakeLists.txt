@@ -71,7 +71,7 @@ target_include_directories(umbra_delegate_session_tests PRIVATE
 # The render end to end on a GPU, against the same render on the CPU,
 # through the GPU module of the build tree: it needs a GPU. It renders the
 # example Cornell box, and compares the films by the integrator's test of
-# two devices' films.
+# two device films.
 if(UMBRA_GPU_ENABLED)
   umbra_add_test(
     umbra_delegate_gpu_tests
