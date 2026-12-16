@@ -11,13 +11,13 @@
 // Equality, not closeness, is the property: an image is the same from run
 // to run but for the rounding of its means
 // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md),
-// and a refinement that differs by one ulp in one point, or that numbers
-// its points in another order, moves the hits of the rays that graze it,
-// which no rounding of a mean accounts for. Nor is closeness meaningful for the indices:
+// and a refinement that differs by one ulp in one point, or that numbers its
+// points in another order, moves the hits of the rays that graze it, which no
+// rounding of a mean accounts for. Nor is closeness meaningful for the indices:
 // a triangle that indexes another point is a different triangle. Only identical
 // arrays show that which face owns a shared point, which face's surface it is
-// evaluated on, and where every value is written depend on the faces'
-// order alone, never on the threads.
+// evaluated on, and where every value is written depend on the faces' order
+// alone, never on the threads.
 
 #include "subdivision.h"
 
