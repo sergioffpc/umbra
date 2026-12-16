@@ -8,6 +8,7 @@
 //   strategy drew it: f |cos θ| L over the sum of the two mixed densities. A
 //   light drawn by next event estimation, and the same light met by the ray
 //   the BSDF drew, must add the same, for any ratios of the path before.
+// - The ratios after a vertex follow from what its ray keeps.
 // - A light that only one strategy can draw counts whole for it.
 // - A delta divides by the mean of the ratios alone.
 // - Russian roulette keeps the mean of the throughput: summed over its uniform
@@ -99,6 +100,17 @@ TEST(PathThroughputTest, WeighsBothStrategiesAlike) {
     ExpectNear(sampled,
                1.0F / both * (path.throughput * (0.6F * (value * radiance))));
   }
+}
+
+TEST(PathThroughputTest, KeepsTheRatiosInItsScattering) {
+  const PathWeight path = Uneven();
+  const std::optional<Bounce> drawn =
+      Scatter(path, Drawn(Spectrum(1.0F), Of({1.0F, 0.5F, 0.5F, 2.0F})));
+  ASSERT_TRUE(drawn.has_value());
+  EXPECT_EQ(RatiosAfter(drawn->scattering).Lanes(), drawn->path.ratios.Lanes());
+  EXPECT_EQ(RatiosAfter({.before = path.ratios, .density = sampling::Delta{}})
+                .Lanes(),
+            path.ratios.Lanes());
 }
 
 TEST(PathThroughputTest, CountsAStrategyWholeWhereTheOtherCannotDraw) {

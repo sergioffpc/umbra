@@ -14,7 +14,7 @@ umbra_add_test(
   colorimetry_test.cc
   cpu_copies_test.cc
   cpu_device_test.cc
-  cpu_direct_light_test.cc
+  cpu_path_tracer_test.cc
   device_test.cc
   device_threads_test.cc
   embree_memory_test.cc

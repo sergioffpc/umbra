@@ -12,18 +12,30 @@
 // takes about a thousand paths at once, and runs one piece of code, a stage,
 // over all of them before the next stage.
 //
-// The stages of direct light, and what each reads and writes:
+// The stages, and what each reads and writes:
 //
-//   stage        reads                       writes
-//   1 camera     camera, sampler's cache     sampler, ray, wavelengths
-//   2 intersect  ray, BVHs                   hits; depth, normal, albedo sums
-//   3 shade      hits, emitters, materials   light of lights met; shadow rays
-//   4 shadow     shadow rays, BVHs           light of the rays not blocked
-//   5 gather     light, wavelengths          light sums
+//   stage        reads                          writes
+//   1 camera     camera, sampler's cache        sampler, ray, wavelengths;
+//                                               paths going on
+//   2 intersect  paths going on, ray, BVHs      hits; depth, normal, albedo
+//                                               sums of the camera rays
+//   3 shade      hits, throughput, scattering,  light of lights met; shadow
+//                emitters, materials            rays; next ray, throughput,
+//                                               scattering and sampler;
+//                                               paths going on
+//   4 shadow     shadow rays, BVHs              light of the rays not blocked
+//   5 gather     light, wavelengths             light sums
+//
+// Stages 2 to 4 run once per bounce, until no path goes on. A path that meets
+// nothing, or meets a light, ends. So does one that Russian roulette ends
+// (include/umbra/integrator/path_throughput.h). A path that ends keeps its
+// slot, with its light, until stage 5. The next wave starts every slot anew.
 //
 // A path that meets nothing leaves no hit, and a hit that no light reaches
 // leaves no shadow ray. So hits and shadow rays are queues: lists without gaps,
-// each entry naming its path.
+// each entry naming its path. The paths that go on are a queue too, kept in
+// the hits' list of paths: a path that goes on met something, and each stage
+// writes an entry no later than the one it reads.
 //
 // The layout. Each quantity is an array over the paths. A stage reads only the
 // arrays it needs, one after another, which is the order a cache loads memory
@@ -32,7 +44,7 @@
 // The size. The buffer must fit in the core's second cache, the L2, beside the
 // BVH nodes the rays visit. An L2 holds 512 KiB on the smallest processors
 // umbra is built for, so the buffer takes at most half of that. It holds
-// kPathsPerWave paths of about 200 bytes each.
+// kPathsPerWave paths of about 250 bytes each.
 //
 // A thread renders a block of pixels at a time, at most kPixelsPerBlock of
 // them. A wave is one filling of the buffer: every pixel of the block, over as
@@ -52,6 +64,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/integrator/direct_light.h"
+#include "umbra/integrator/path_throughput.h"
 #include "umbra/integrator/pixel_sums.h"
 #include "umbra/sampling/sampler.h"
 #include "umbra/spectrum/sampled_spectrum.h"
@@ -98,13 +111,19 @@ struct PendingLight {
 struct PathBuffer {
   // The sampler of each path.
   std::array<sampling::Sampler, kPathsPerWave> samplers{};
-  // The camera ray of each path.
+  // The ray each path follows: from the camera, or from its last vertex.
   std::array<Ray, kPathsPerWave> rays{};
   // The wavelengths each path carries.
   std::array<spectrum::PathWavelengths, kPathsPerWave> wavelengths{};
   // The light each path has gathered.
   std::array<spectrum::SampledSpectrum, kPathsPerWave> light{};
-  // What the camera rays met.
+  // What each path carries to the end of its ray, β.
+  std::array<spectrum::SampledSpectrum, kPathsPerWave> throughputs{};
+  // How each path's ray was drawn, for the light it may meet. The path's
+  // ratios follow from it (integrator::RatiosAfter).
+  std::array<integrator::Scattering, kPathsPerWave> scatterings{};
+  // What the rays met. From stage 3 to the next bounce's stage 2, its paths
+  // are those that go on, and stage 2 puts what each meets in their place.
   PathQueue<Hit> hits;
   // The light that waits for a shadow ray.
   PathQueue<PendingLight> pending;
@@ -120,6 +139,14 @@ template <typename T, std::size_t kSize>
 [[nodiscard]] inline T& At(std::array<T, kSize>& items UMBRA_LIFETIMEBOUND,
                            std::size_t index) [[clang::nonblocking]] {
   return std::span<T>(items).subspan(index, 1).front();
+}
+
+// The item of `items` at `index`, which is below their number, to read.
+template <typename T, std::size_t kSize>
+[[nodiscard]] inline const T& At(
+    const std::array<T, kSize>& items UMBRA_LIFETIMEBOUND, std::size_t index)
+    [[clang::nonblocking]] {
+  return std::span<const T>(items).subspan(index, 1).front();
 }
 
 // Adds `entry`, of the path `path`, to the end of `queue`. A queue has room for

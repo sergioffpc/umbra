@@ -242,31 +242,6 @@ __global__ void CallDirectLight(const light::EmitterTable* lights,
   const spectrum::PathWavelengths wavelengths = DrawWavelengths(sampler);
   const auto up = math::Directionf<math::World>::FromUnit({0.0F, 0.0F, 1.0F});
   const auto normal = math::Normalf<math::World>::Along(up.AsVector());
-  const DirectLight direct = SampleDirectLight(
-      {
-          .surface =
-              {
-                  .point = *shaded,
-                  .normal = normal,
-                  .reach = math::Reach(*shaded),
-              },
-          .outgoing = up,
-          .base_color = {.rgb = {0.5F, 0.5F, 0.5F}},
-          .time = 0.5F,
-      },
-      wavelengths, DrawLightUniforms(sampler), *lights, *tables);
-  const spectrum::SampledSpectrum seen =
-      light::EmissionOf(*lights,
-                        {
-                            .emitter = 0,
-                            .time = 0.5F,
-                            .departure = {.normal = normal, .toward = up},
-                        },
-                        wavelengths, *tables);
-  const sampling::SolidAngleDensity<math::World> met =
-      light::DensityOf(*lights, {.point = *shaded, .time = 0.5F}, 0,
-                       *shaded + direct.shadow_ray.direction)
-          .Mean();
   const PathVertex vertex{
       .shaded =
           {
@@ -283,9 +258,23 @@ __global__ void CallDirectLight(const light::EmitterTable* lights,
       .wavelengths = wavelengths,
       .path = {},
   };
+  const material::Lambert<math::World> bsdf = BsdfAt(vertex, *tables);
+  const DirectLight direct = SampleDirectLight(
+      vertex, bsdf, DrawLightUniforms(sampler), *lights, *tables);
+  const spectrum::SampledSpectrum seen =
+      light::EmissionOf(*lights,
+                        {
+                            .emitter = 0,
+                            .time = 0.5F,
+                            .departure = {.normal = normal, .toward = up},
+                        },
+                        wavelengths, *tables);
+  const sampling::SolidAngleDensity<math::World> met =
+      light::DensityOf(*lights, {.point = *shaded, .time = 0.5F}, 0,
+                       *shaded + direct.shadow_ray.direction)
+          .Mean();
   const std::optional<Continuation> next =
-      ContinuePath(vertex, BsdfAt(vertex, *tables),
-                   DrawBounceUniforms(NextVertex(sampler)), 0);
+      ContinuePath(vertex, bsdf, DrawBounceUniforms(NextVertex(sampler)), 0);
   const float onward =
       next.has_value() ? next->origin.z() + next->direction.z() : 0.0F;
   out[threadIdx.x] = math::Length(direct.shadow_ray.direction) +

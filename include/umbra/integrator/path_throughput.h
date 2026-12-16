@@ -119,6 +119,19 @@ struct Scattering {
   sampling::SampledDensity<DirectionDensity> density{sampling::Delta{}};
 };
 
+// The ratios of a path after the vertex that drew the ray `scattering`
+// describes: those before it, times the densities of the BSDF over the hero's.
+// A delta leaves them as they were. A path's ratios follow from its
+// scattering, so a device may keep the scattering alone.
+UMBRA_HOST_DEVICE [[nodiscard]] inline sampling::HeroRatios RatiosAfter(
+    const Scattering& scattering) UMBRA_NONBLOCKING {
+  return scattering.density.Visit(
+      [&](const sampling::SpectralDensity<DirectionDensity>& drawn) {
+        return scattering.before.After(drawn);
+      },
+      [&](sampling::Delta /*delta*/) { return scattering.before; });
+}
+
 // `lanes` as light, or none where a lane is not within [0, kMostLight]. A NaN
 // compares false, so it gives no light either.
 UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum Bounded(
@@ -218,13 +231,14 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Bounce> Scatter(
   const Bounce bounce = sample.density.Visit(
       [&](const sampling::SpectralDensity<DirectionDensity>& drawn) {
         const DirectionDensity hero = std::get<0>(drawn.Lanes());
+        const Scattering scattering{.before = path.ratios, .density = drawn};
         return Bounce{
             .path =
                 {
                     .throughput = spectrum::SampledSpectrum(Over(passed, hero)),
-                    .ratios = path.ratios.After(drawn),
+                    .ratios = RatiosAfter(scattering),
                 },
-            .scattering = {.before = path.ratios, .density = drawn},
+            .scattering = scattering,
         };
       },
       // A delta's density cancels the BSDF's own.

@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the direct light a CPU device renders (see src/device/cpu/stages.h),
-// from a change set to the film.
+// Tests of the light a CPU device renders (see src/device/cpu/stages.h), from
+// a change set to the film.
 //
-// The estimator of one path has tests of its own
-// (tests/integrator/direct_light_test.cc). These tests cover what the device
-// adds to it: its BVHs, its shadow rays, its table of lights and its film.
+// The estimator of one path has tests of its own (tests/integrator/
+// direct_light_test.cc, indirect_light_test.cc and path_throughput_test.cc).
+// These tests cover what the device adds to it: its BVHs, its shadow rays and
+// the rays a path goes on along, its table of lights and its film.
 //
 // - A matte surface under a disk light has the luminance ρ L F, with ρ its
-//   albedo, L the light's luminance and F the form factor R²/(R² + d²).
+//   albedo, L the light's luminance and F the form factor R²/(R² + d²). The
+//   ground is the only surface, so no light bounces.
 // - Something between them leaves the surface black.
 // - Inside a closed box of lights of luminance 1, every pixel has a luminance
-//   of 1. That holds for the lights that the camera sees, and for a white
-//   surface that only receives their light. It is a white furnace, as far as
-//   direct light goes.
+//   of 1. That holds for the lights that the camera sees, for a white surface
+//   that only receives their light, and for white surfaces that light one
+//   another. It is a white furnace.
 // - A surface must never shadow itself. A scene gives the same image when the
 //   whole of it, camera included, is scaled, turned and moved. The samples of
 //   each pixel are the same, so one lost shadow ray shows.
@@ -326,7 +328,7 @@ double ToleranceOf(double factor, double largest, double samples) {
 }
 
 // Embree, for the tests' devices.
-class CpuDirectLightTest : public testing::Test {
+class CpuPathTracerTest : public testing::Test {
  protected:
   void SetUp() override { ASSERT_TRUE(embree_.has_value()); }
 
@@ -349,7 +351,7 @@ View AtTheOrigin() {
   };
 }
 
-TEST_F(CpuDirectLightTest, MatchesTheFormFactorOfADisk) {
+TEST_F(CpuPathTracerTest, MatchesTheFormFactorOfADisk) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
   AddDisk(stage);
@@ -364,15 +366,17 @@ TEST_F(CpuDirectLightTest, MatchesTheFormFactorOfADisk) {
               ToleranceOf(kFactor, 0.25, kSamples * kSide * kSide));
 }
 
-TEST_F(CpuDirectLightTest, IsBlackInTheShadow) {
+// The ground is no wider than the square above it, so no light reaches it,
+// even from another surface.
+TEST_F(CpuPathTracerTest, IsBlackInTheShadow) {
   Stage stage;
-  stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
+  stage.AddSquare(InWorld());
   stage.AddSquare(InWorld::Translation(0.0, 0.0, 1.0));
   AddDisk(stage);
   EXPECT_THAT(stage.Render(AtTheOrigin(), 8, 64), testing::Each(0.0F));
 }
 
-TEST_F(CpuDirectLightTest, IsBlackWithoutLights) {
+TEST_F(CpuPathTracerTest, IsBlackWithoutLights) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
   EXPECT_THAT(stage.Render(AtTheOrigin(), 8, 64), testing::Each(0.0F));
@@ -381,7 +385,7 @@ TEST_F(CpuDirectLightTest, IsBlackWithoutLights) {
 // A box 2 m wide of six lights that face in, and a white square 0.6 m wide at
 // its center, tilted. The walls are at least 0.7 m from the square, and their
 // area is 24 m², so one sample is at most 24 / (π 0.7²).
-TEST_F(CpuDirectLightTest, IsEvenInsideAClosedBoxOfLights) {
+TEST_F(CpuPathTracerTest, IsEvenInsideAClosedBoxOfLights) {
   Stage stage;
   const Light::Shape wall = Light::Rect{
       .width = Meters(2.0),
@@ -414,6 +418,54 @@ TEST_F(CpuDirectLightTest, IsEvenInsideAClosedBoxOfLights) {
   EXPECT_THAT(luminances, testing::Each(testing::DoubleNear(1.0, tolerance)));
 }
 
+// The box of lights, and a channel of three white squares at its center: a
+// floor and two walls, which light one another. Every pixel is still 1, but
+// only with the light that bounces: direct light alone leaves the channel
+// darker. A path may bounce many times, so no bound holds for one sample. The
+// pixels, each a mean of its own samples, give the standard error of their
+// mean.
+TEST_F(CpuPathTracerTest, IsEvenInsideAClosedBoxOfLightsWhateverBounces) {
+  Stage stage;
+  const Light::Shape wall = Light::Rect{
+      .width = Meters(2.0),
+      .height = Meters(2.0),
+      .texture = {},
+  };
+  const InWorld above = InWorld::Translation(0.0, 0.0, 1.0);
+  for (const InWorld& turn : {
+           InWorld(),
+           Turn(kPi, 0.0),
+           Turn(kPi / 2.0, 0.0),
+           Turn(-kPi / 2.0, 0.0),
+           Turn(0.0, kPi / 2.0),
+           Turn(0.0, -kPi / 2.0),
+       }) {
+    stage.AddLight(wall, above * turn);
+  }
+  stage.AddSquare(
+      InWorld::Scaling(0.15, 0.3, 1.0) * InWorld::Translation(0.0, 0.0, -0.3),
+      0.0F, Look::kWhite);
+  for (const double side : {-0.15, 0.15}) {
+    stage.AddSquare(InWorld::Scaling(0.3, 0.3, 1.0) * Turn(0.0, kPi / 2.0) *
+                        InWorld::Translation(side, 0.0, 0.0),
+                    0.0F, Look::kWhite);
+  }
+  constexpr std::int32_t kSide = 32;
+  constexpr std::uint32_t kSamples = 256;
+  const std::vector<double> luminances = LuminancesOf(stage.Render(
+      {.placed = InWorld::Translation(0.0, 0.0, 0.9), .aperture = 0.6}, kSide,
+      kSamples));
+  const double mean = MeanOf(luminances);
+  double squares = 0.0;
+  for (const double luminance : luminances) {
+    squares += (luminance - mean) * (luminance - mean);
+  }
+  const auto pixels = static_cast<double>(luminances.size());
+  const double error = std::sqrt(squares / (pixels - 1.0) / pixels);
+  EXPECT_NEAR(mean, 1.0, 5.0 * error);
+  EXPECT_LT(error, 0.01);
+}
+
 // A square and two lights above it, in a world placed by `world`. The square's
 // points are stored `away` meters from its origin.
 std::vector<float> RenderPlaced(const InWorld& world, float away = 0.0F) {
@@ -432,36 +484,47 @@ std::vector<float> RenderPlaced(const InWorld& world, float away = 0.0F) {
       16, 64);
 }
 
-// A millimeter, a kilometer and the size of the Earth; then far from the
-// origin of the world, and far from the origin of the object itself. One lost
-// shadow ray takes more than 1% from a pixel of 64 samples, on average.
-TEST_F(CpuDirectLightTest, NeverShadowsItself) {
-  const std::vector<float> expected = RenderPlaced(InWorld());
-  EXPECT_THAT(LuminancesOf(expected), testing::Each(testing::Gt(0.0)));
-  const auto matches = [&](const std::vector<float>& actual) {
+// A millimeter, a kilometer and the size of the Earth, each turned; then far
+// from the origin of the world, and far from the origin of the object itself.
+// One lost shadow ray takes more than 1% from a pixel of 64 samples, on
+// average.
+//
+// The BSDF draws its directions about the normal, in a frame of its own, so a
+// turn draws other directions from the same samples: the turned scenes are
+// compared with the scene turned alone. A move draws the same directions, but
+// a ray that grazes the edge of a light may meet it in one place and miss it in
+// the other; such a ray adds at most 2% to its pixel.
+TEST_F(CpuPathTracerTest, NeverShadowsItself) {
+  const auto matches = [](const std::vector<float>& actual,
+                          const std::vector<float>& expected, float tolerance) {
     for (std::size_t index = 0; index < expected.size(); ++index) {
       EXPECT_NEAR(actual.at(index), expected.at(index),
-                  0.005F * expected.at(index));
+                  tolerance * expected.at(index));
     }
   };
+  const InWorld turn = Turn(1.1, 2.0);
+  const std::vector<float> turned = RenderPlaced(turn);
+  EXPECT_THAT(LuminancesOf(turned), testing::Each(testing::Gt(0.0)));
   for (const double scale : {1e-3, 1e3, 6.4e6}) {
     SCOPED_TRACE(scale);
-    matches(
-        RenderPlaced(InWorld::Scaling(scale, scale, scale) * Turn(1.1, 2.0)));
+    matches(RenderPlaced(InWorld::Scaling(scale, scale, scale) * turn), turned,
+            0.005F);
   }
+  const std::vector<float> expected = RenderPlaced(InWorld());
   {
     SCOPED_TRACE("far from the origin of the world");
-    matches(RenderPlaced(InWorld::Translation(100.0, -70.0, 40.0)));
+    matches(RenderPlaced(InWorld::Translation(100.0, -70.0, 40.0)), expected,
+            0.02F);
   }
   {
     SCOPED_TRACE("far from the origin of the object");
-    matches(RenderPlaced(InWorld(), 100.0F));
+    matches(RenderPlaced(InWorld(), 100.0F), expected, 0.02F);
   }
 }
 
 // The light alone, 1 m in front of the camera: all of the image shows the side
 // that emits, or the other.
-TEST_F(CpuDirectLightTest, ShowsTheFrontOfALight) {
+TEST_F(CpuPathTracerTest, ShowsTheFrontOfALight) {
   const Light::Shape wide = Light::Rect{
       .width = Meters(4.0),
       .height = Meters(4.0),
@@ -481,7 +544,7 @@ TEST_F(CpuDirectLightTest, ShowsTheFrontOfALight) {
 
 // The stages cut a tile into blocks and waves, and a pixel adds its samples in
 // the same order whatever the cut.
-TEST_F(CpuDirectLightTest, IsTheSameImageWhateverTheTileSize) {
+TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheTileSize) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
   AddDisk(stage);

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Direct light: the light that goes from a lamp to a surface, and from the
-// surface straight to the camera. This file computes it for one path, at the
-// first surface its camera ray meets. This file also owns the theory of light
-// transport, as far as umbra renders it.
+// Direct light: the light that goes from a lamp to a surface, and from there
+// on along the path. This file computes it at one vertex of a path, each
+// surface the path meets. This file also owns the theory of light transport:
+// the rendering equation, which the others point at.
 //
 // Single-source, on the hot path, without allocating
 // (docs/adr/0003-no-allocations-on-the-hot-path.md). Each kind of device lays
@@ -230,80 +230,6 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline DirectLight SampleDirectLight(
   }
   return {
       .light = UnoccludedLight(vertex.path, bsdf, shaded.outgoing, sample),
-      .shadow_ray = ShadowRayBetween(
-          shaded.surface,
-          {
-              .point = sample.point,
-              .normal = sample.normal,
-              .reach = light::EmitterAt(lights, sample.emitter).reach,
-          }),
-  };
-}
-
-// f L_e |cos θᵢ| / p, the estimate of L_d without V: what `sample` sends along
-// `outgoing` by way of the surface of `bsdf`, if nothing stands between them.
-// Finite and not negative. 0 where the light gives nothing, and where it lies
-// behind the surface. Also 0 where the quotient exceeds kMostLight, as for a
-// light that touches the surface.
-UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum
-UnoccludedLight(const material::Lambert<math::World>& bsdf,
-                const math::Directionf<math::World>& outgoing,
-                const light::LightSample& sample) UMBRA_NONBLOCKING {
-  using Density = sampling::SolidAngleDensity<math::World>;
-  const spectrum::SampledSpectrum carried =
-      std::fabs(math::Cosine(bsdf.normal(), sample.direction)) *
-      (bsdf(sample.direction, outgoing) * sample.radiance);
-  if (IsBlack(carried)) {
-    return {};
-  }
-  const auto& [first, second, third, fourth] = carried.Lanes();
-  const std::array<float, sampling::kPathWavelengths> lanes =
-      sample.density.Visit(
-          [&](const sampling::SpectralDensity<Density>& density) {
-            const Density drawn = density.Mean();
-            return std::array{
-                first / drawn,
-                second / drawn,
-                third / drawn,
-                fourth / drawn,
-            };
-          },
-          // A delta's density cancels the light's own.
-          [&](sampling::Delta /*delta*/) { return carried.Lanes(); });
-  // A NaN compares false, so it gives no light either.
-  const bool bounded =
-      std::get<0>(lanes) <= kMostLight && std::get<1>(lanes) <= kMostLight &&
-      std::get<2>(lanes) <= kMostLight && std::get<3>(lanes) <= kMostLight;
-  return bounded ? spectrum::SampledSpectrum(lanes)
-                 : spectrum::SampledSpectrum();
-}
-
-// One estimate of L_d at `shaded`, at `wavelengths`, without V. It draws a
-// point on one of `lights` at `uniforms`. The surface is the fallback
-// material's, matte, of the albedo of `shaded`. Black when no light gives any.
-UMBRA_HOST_DEVICE [[nodiscard]] inline DirectLight SampleDirectLight(
-    const ShadedPoint& shaded, const spectrum::PathWavelengths& wavelengths,
-    const light::LightUniforms& uniforms, const light::EmitterTable& lights,
-    const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
-  if (lights.cumulative.empty()) {
-    return {};
-  }
-  const light::LightSample sample =
-      light::SampleLight(lights,
-                         {
-                             .point = shaded.surface.point,
-                             .time = shaded.time,
-                         },
-                         wavelengths, uniforms, tables);
-  if (IsBlack(sample.radiance)) {
-    return {};
-  }
-  const material::Lambert<math::World> bsdf(
-      spectrum::Uplift(shaded.base_color, spectrum::SpectralKind::kReflectance,
-                       wavelengths, tables),
-      shaded.surface.normal);
-  return {
-      .light = UnoccludedLight(bsdf, shaded.outgoing, sample),
       .shadow_ray = ShadowRayBetween(
           shaded.surface,
           {
