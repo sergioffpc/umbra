@@ -16,11 +16,13 @@
 //
 // The density. p is a probability density over a rectangle of the plane,
 // per unit of its area: ∫ p dA = 1 over its support, which the rectangle
-// covers. A routine of another domain is checked through a chart of it:
-// directions, for instance, through their polar coordinates (cos θ, φ), in
-// which a density per unit solid angle is also one per unit area, since
-// dω = d(cos θ) dφ. A density that does not integrate to 1 over the
-// rectangle fails the test before any sample is drawn.
+// covers. Its type says so (include/umbra/sampling/density.h): a density of
+// another measure does not compile here. A routine of another domain is
+// checked through a chart of it: directions, for instance, through their
+// polar coordinates (cos θ, φ), in which a density per unit solid angle is
+// also one per unit area, since dω = d(cos θ) dφ (InPolarCoordinates). A
+// density that does not integrate to 1 over the rectangle fails the test
+// before any sample is drawn.
 //
 // The test. The rectangle is cut into a grid of n cells. N samples are drawn
 // from independent uniforms (seeded_uniforms.h), and Oᵢ of them land in
@@ -78,6 +80,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/math/plane.h"
 #include "umbra/math/spaces.h"
+#include "umbra/sampling/density.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -107,8 +110,21 @@ struct Chart {};
 // A point of the chart, in double, as the test bins and integrates it.
 using ChartPoint = math::Point2d<Chart>;
 
-// A density over the chart, per unit of its area, at a point of it.
-using DensityPerArea = std::function<double(const ChartPoint&)>;
+// A density over the chart, per unit of its area: per square meter of a
+// lens, or per square pixel of a filter's offsets, as its coordinates are.
+using ChartDensity = sampling::AreaDensity<Chart>;
+
+// The density a routine claims to draw from, at a point of the chart.
+using DensityAt = std::function<ChartDensity(const ChartPoint&)>;
+
+// `density`, per steradian, of directions charted by their polar
+// coordinates (cos θ, φ), φ in radians: the same number per unit of the
+// chart's area, since dω = d(cos θ) dφ.
+template <typename Space>
+[[nodiscard]] ChartDensity InPolarCoordinates(
+    sampling::SolidAngleDensity<Space> density) {
+  return ChartDensity(density.Value());
+}
 
 // A sampling routine of the plane: the point of the chart it draws from two
 // uniforms of the unit square.
@@ -140,13 +156,13 @@ struct SampledRectangle {
 // ∫ `density` dA over the rectangle from `min` to `max`, by the midpoint
 // rule on a fine grid, which converges for a density with jumps too, such
 // as the indicator of a disk.
-[[nodiscard]] double Integrate(const DensityPerArea& density,
-                               const ChartPoint& min, const ChartPoint& max);
+[[nodiscard]] double Integrate(const DensityAt& density, const ChartPoint& min,
+                               const ChartPoint& max);
 
 // Whether `density` integrates to 1, within kIntegralTolerance, over
 // `rectangle`.
 [[nodiscard]] ::testing::AssertionResult IntegratesToOne(
-    const DensityPerArea& density, const SampledRectangle& rectangle);
+    const DensityAt& density, const SampledRectangle& rectangle);
 
 // Whether `samples` points that `sampler` draws, from the uniforms of
 // SeededUniforms, follow `density` over `rectangle`: the density integrates
@@ -154,7 +170,7 @@ struct SampledRectangle {
 // chi-square test does not reject the fit at SidakSignificance of
 // kChiSquareTests. A failure says why, with the statistic and its p-value.
 [[nodiscard]] ::testing::AssertionResult FollowsDensity(
-    const PlaneSampler& sampler, const DensityPerArea& density,
+    const PlaneSampler& sampler, const DensityAt& density,
     const SampledRectangle& rectangle, std::size_t samples);
 
 }  // namespace umbra::integrator::testing

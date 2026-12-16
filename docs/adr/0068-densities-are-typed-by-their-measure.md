@@ -8,8 +8,9 @@ docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md leaves to
 #102 about the spectral MIS's interface, though not its distribution of
 the hero.
 
-It is decided and not built: no code computes a density yet; the pixel
-filter's, the lens's and the sampler's are written in comments only.
+The types are built (#753), in `umbra::sampling`, and the chi-square test
+of the integrator's tests takes them; no sampler returns one yet, and the
+pixel filter's and the lens's densities are written in comments only.
 
 A Monte Carlo estimator divides each sample's contribution by the density
 it was drawn with, and that density is per unit of some measure. The path
@@ -114,7 +115,7 @@ that no test of the build notices.
   a missed conversion, selection probability, mixture or Jacobian fails to
   compile.
 - The chi-square harness of the integrator's tests (#725) takes a typed
-  density once this is built.
+  density, per unit area of the chart it tests a routine on.
 - How the hero is distributed over the visible range, and so the
   `WavelengthDensity` it is drawn with, stays #102's to settle.
 - Caustics through specular paths stay noisy until a later technique adds

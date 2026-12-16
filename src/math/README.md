@@ -36,8 +36,9 @@ Public headers (`include/umbra/math/`):
   vectors, made from its numbers row by row or as a translation, a scale or
   Euler angles, which carries a point, a vector, a direction (into a
   vector), a normal or a box of one space into the other, composes left to
-  right, inverts and interpolates, and has a determinant; and the
-  operations on Imath's own types that Imath has no function for: a
+  right, inverts and interpolates, and has a determinant; `AreaScale` and
+  `SteradianScale`, the factors it grows an area and a solid angle by; and
+  the operations on Imath's own types that Imath has no function for: a
   point's affine image, a normal's image by the cofactor matrix, and a
   matrix's numbers row by row.
 - `projection.h`: `Projection<From>`, a projective 4×4 into `Ndc`, which

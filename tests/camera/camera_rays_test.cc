@@ -478,9 +478,10 @@ TEST(GenerateRayTest, SamplesTheLensUniformly) {
                                            static_cast<double>(ray.origin.y()));
   };
   const auto density = [](const integrator::testing::ChartPoint& point) {
+    using integrator::testing::ChartDensity;
     return (point.x() * point.x()) + (point.y() * point.y()) <= 1.0
-               ? std::numbers::inv_pi
-               : 0.0;
+               ? ChartDensity(std::numbers::inv_pi_v<float>)
+               : ChartDensity();
   };
   EXPECT_TRUE(integrator::testing::FollowsDensity(sampler, density,
                                                   {

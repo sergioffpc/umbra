@@ -19,6 +19,7 @@
 
 #include "umbra/math/plane.h"
 #include "umbra/math/spaces.h"
+#include "umbra/sampling/density.h"
 
 namespace umbra::integrator::testing {
 namespace {
@@ -35,7 +36,7 @@ constexpr SampledRectangle kUnitSquare{
 };
 
 // The uniform density over the unit square: 1 per unit area.
-double Uniform(const ChartPoint& /*point*/) { return 1.0; }
+ChartDensity Uniform(const ChartPoint& /*point*/) { return ChartDensity(1.0F); }
 
 // x = √u, the inversion of the density 2x along x; y stays uniform.
 ChartPoint RampInversion(const UnitPoint& uniforms) {
@@ -96,8 +97,8 @@ TEST(SidakSignificanceTest, SharesTheLevelAmongTheTests) {
 TEST(IntegratesToOneTest, HoldsForTheUniformDisk) {
   const auto disk = [](const ChartPoint& point) {
     return (point.x() * point.x()) + (point.y() * point.y()) <= 1.0
-               ? std::numbers::inv_pi
-               : 0.0;
+               ? ChartDensity(std::numbers::inv_pi_v<float>)
+               : ChartDensity();
   };
   EXPECT_TRUE(IntegratesToOne(disk, {
                                         .min = {-1.0, -1.0},
@@ -114,8 +115,9 @@ TEST(IntegratesToOneTest, HoldsForADensity) {
 // Twice the uniform density is no density: half of it would be missing
 // from the samples, which an estimator would then count twice.
 TEST(IntegratesToOneTest, FailsForTwiceADensity) {
-  EXPECT_FALSE(IntegratesToOne([](const ChartPoint& /*point*/) { return 2.0; },
-                               kUnitSquare));
+  EXPECT_FALSE(IntegratesToOne(
+      [](const ChartPoint& /*point*/) { return ChartDensity(2.0F); },
+      kUnitSquare));
 }
 
 // A routine that returns its uniforms draws from the uniform density.
@@ -127,11 +129,38 @@ TEST(FollowsDensityTest, PassesTheUniformRoutine) {
 // follows a density that is not uniform, and pools the sparse cells near
 // x = 0.
 TEST(FollowsDensityTest, PassesARampDrawnByInversion) {
-  const auto ramp = [](const ChartPoint& point) { return 2.0 * point.x(); };
+  const auto ramp = [](const ChartPoint& point) {
+    return ChartDensity(static_cast<float>(2.0 * point.x()));
+  };
   EXPECT_TRUE(FollowsDensity(RampInversion, ramp, kUnitSquare, 100000));
 }
 
-// The same routine claimed to draw uniformly: a sampling routine with the
+// Directions over the hemisphere about +Z, drawn in proportion to their
+// cosine, cos θ = √(1 − u) and φ = 2πv, with the density cos θ / π per
+// steradian: charted by (cos θ, φ), that density is the chart's, and the
+// routine passes. Charted by θ in place of cos θ, it would need the sin θ of
+// dω = sin θ dθ dφ, and fail.
+TEST(FollowsDensityTest, PassesDirectionsInPolarCoordinates) {
+  constexpr double kTurn = 2.0 * std::numbers::pi;
+  const auto cosine_weighted = [](const UnitPoint& uniforms) {
+    return ChartPoint(std::sqrt(1.0 - static_cast<double>(uniforms.x())),
+                      kTurn * static_cast<double>(uniforms.y()));
+  };
+  const auto density = [](const ChartPoint& point) {
+    return InPolarCoordinates(sampling::SolidAngleDensity<math::World>(
+        static_cast<float>(point.x() * std::numbers::inv_pi)));
+  };
+  EXPECT_TRUE(FollowsDensity(cosine_weighted, density,
+                             {
+                                 .min = {0.0, 0.0},
+                                 .max = {1.0, kTurn},
+                                 .columns = 20,
+                                 .rows = 20,
+                             },
+                             100000));
+}
+
+// The same ramp claimed to draw uniformly: a sampling routine with the
 // wrong density, the error the test exists to catch.
 TEST(FollowsDensityTest, FailsARoutineOfAnotherDensity) {
   EXPECT_FALSE(FollowsDensity(RampInversion, Uniform, kUnitSquare, 100000));
@@ -160,7 +189,7 @@ TEST(FollowsDensityTest, FailsASampleOutsideTheRectangle) {
 // square has none of a density that lives on the right half.
 TEST(FollowsDensityTest, FailsASampleWhereTheDensityIsZero) {
   const auto right_half = [](const ChartPoint& point) {
-    return point.x() >= 0.5 ? 2.0 : 0.0;
+    return point.x() >= 0.5 ? ChartDensity(2.0F) : ChartDensity();
   };
   EXPECT_FALSE(FollowsDensity(Identity, right_half, kUnitSquare, 1000));
 }

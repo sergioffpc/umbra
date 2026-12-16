@@ -12,7 +12,8 @@ umbra_add_test_support(
   device_agreement.cc
   white_furnace.cc
   DEPENDS
-  math)
+  math
+  sampling)
 find_package(GTest CONFIG REQUIRED)
 target_link_libraries(umbra_integrator_test_support PUBLIC GTest::gtest)
 
