@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A partial film sent whole by a test that plays a render node, its
-// messages one after another with nothing between them, through
-// remote::FilmSender (include/umbra/remote/protocol.h), as a render node's
-// outbox sends them when nothing else is queued (src/remote/outbox.h).
+// Sends a partial film whole, for a test that plays a render node. The
+// film's messages go out one after another, with nothing between them,
+// through remote::FilmSender (include/umbra/remote/protocol.h). A render
+// node's outbox sends them the same way when nothing else is queued
+// (src/remote/outbox.h).
 //
-// It is test support: the tests of remote and coordinator link it as the
-// library umbra_remote_test_support (tests/remote/CMakeLists.txt).
+// This file is test support. The tests of remote and coordinator link it
+// as the library umbra_remote_test_support (tests/remote/CMakeLists.txt).
 
 #pragma once
 
@@ -24,8 +25,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::remote {
 
-// Sends the partial film of `product`, of the passes of `ranges`, held in
-// `film`, on `connection`, whole. Fails as Connection::Send does.
+// Sends the partial film of `product` whole, on `connection`. `film`
+// holds the film, and `ranges` names its passes. Fails as
+// Connection::Send does.
 [[nodiscard]] std::expected<void, core::Error> SendFilm(
     cluster::Connection& connection, ProductFrame product,
     const device::PassRanges& ranges, const device::FilmBuffers& film);

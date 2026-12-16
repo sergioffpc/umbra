@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node's figures of a frame are laid out in a payload, for
-// the two messages that carry them (include/umbra/remote/protocol.h): see
-// src/remote/figures_wire.cc for the layout.
+// How a render node's figures of a frame are laid out in a payload. Two
+// messages carry the figures, kFigures and kLeave
+// (include/umbra/remote/protocol.h). src/remote/figures_wire.cc gives the
+// layout.
 
 #pragma once
 
@@ -18,8 +19,8 @@ namespace umbra::remote::internal {
 // Writes `figures` into `out`, struct by struct, member by member.
 void PutFigures(WireWriter& out, const RenderNodeFigures& figures);
 
-// The figures `wire` holds next, as PutFigures wrote them; `wire` has
-// failed when they do not read.
+// The figures `wire` holds next, as PutFigures wrote them. When the figures
+// do not read, `wire` has failed.
 [[nodiscard]] RenderNodeFigures GetFigures(WireReader& wire);
 
 }  // namespace umbra::remote::internal

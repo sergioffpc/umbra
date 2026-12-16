@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Sends a film whole by asking its FilmSender for one message after another
-// until it has sent its last. What it is for: see send_film.h.
+// Sends a partial film whole. It asks a FilmSender for one message after
+// another, until the sender has sent its last. send_film.h says what the
+// function is for.
 
 #include "send_film.h"
 

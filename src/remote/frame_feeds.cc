@@ -2,18 +2,18 @@
 // Copyright The Umbra Authors
 //
 // How a render node's feeds ask for passes and send their partial films.
-// What they are is in src/remote/frame_feeds.h; the steps they take, within
-// the render node's run, are steps 4 to 6, and the film wait of step 8, of
-// src/remote/render_node.cc.
+// src/remote/frame_feeds.h says what the feeds are. Within the render
+// node's run, they take steps 4 to 6 of src/remote/render_node.cc, and the
+// film wait of step 8.
 //
-// 1. Every state the feeds keep is under their one lock, which a device's
-//    take holds only to read and update it: a request for passes or a
-//    kFilmReady is posted to the Outbox once the lock is released, and the
-//    films' thread sends a film with the lock released, so that a device
-//    waits on no send.
-// 2. A product frame's partial films stay its own until its last film is
-//    out: Finished waits for the film in flight, if any, and the frame
-//    begins only once every product of the one before has finished.
+// Two rules keep the devices from waiting on a send:
+// 1. One lock guards all the feeds' state. A device's take holds it only to
+//    read and update that state. A request for passes or a kFilmReady is
+//    posted to the Outbox once the lock is released. The films' thread
+//    sends a film with the lock released.
+// 2. A product frame keeps its partial films until its last film is out.
+//    Finished waits for the film in flight, if any. A frame begins only once
+//    every product of the frame before has finished.
 
 #include "frame_feeds.h"
 
@@ -87,7 +87,7 @@ void FrameFeeds::Committed(std::uint32_t fit) {
     const std::scoped_lock lock(mutex_);
     commit_ = Commit::kDone;
     fit_ = fit;
-    // The devices render the frame from now: T runs from here.
+    // The devices render the frame from now, so T runs from here.
     const auto now = Now();
     for (PartialFilmFeed& feed : film_feeds_) {
       feed.last = now;
@@ -100,8 +100,8 @@ void FrameFeeds::Give(const PassBlock& block) {
   {
     const std::scoped_lock lock(mutex_);
     film_interval_ = block.film_interval;
-    // Of one product frame, a render node is handed each pass once, so a
-    // block past the 32 bits of its passes is no block of it either.
+    // A render node is handed each pass of a product frame once. A block
+    // that takes the count past 32 bits is thus no block of that frame.
     if (block.product.frame != frame_ ||
         block.product.product >= feeds_.size() ||
         block.passes.size() > std::numeric_limits<std::uint32_t>::max() -
@@ -255,8 +255,8 @@ void FrameFeeds::AskIfDue() {
     asking_ = Asking::kWaiting;
     frame = frame_;
   }
-  // Often on a device's thread, between two batches: the outbox's
-  // thread sends it, so that the device waits on no send.
+  // This often runs on a device's thread, between two batches. The
+  // outbox's thread sends the request, so the device waits on no send.
   outbox_->Post([frame](cluster::Connection& connection) {
     return Send(connection, PassRequest{.frame = frame});
   });
@@ -270,8 +270,8 @@ device::PassFeed* UMBRA_NULLABLE FrameFeeds::FeedOf(std::size_t index) {
 
 device::FilmSchedule& FrameFeeds::Rendering(std::size_t index,
                                             device::PartialFilms& films) {
-  // Called as the frame syncing prepares the product: its schedule is the
-  // next frame's until Begin.
+  // The frame syncing calls this as it prepares the product. The schedule
+  // belongs to the next frame until Begin.
   const std::scoped_lock lock(mutex_);
   GrowNext(index);
   next_film_feeds_.at(index) = {
@@ -284,8 +284,8 @@ device::FilmSchedule& FrameFeeds::Rendering(std::size_t index,
 }
 
 void FrameFeeds::Finished(std::size_t index) {
-  // The film in flight, if any, then the last, of what was handed over
-  // since, if anything.
+  // Waits for the film in flight, if any. Then says a last film is due, of
+  // what was handed over since, until nothing more is.
   while (IsLastFilmDue(index)) {
     PostReady(index);
   }
@@ -473,11 +473,11 @@ device::PassBatch NodeFeed::Take(std::uint32_t size) {
 
 device::PassBatch NodeFeed::TakeOrIdle(std::uint32_t size,
                                        device::FeedIdle& idle) {
-  // Says the film due before the device hands it over, so that the hand-over
-  // finds it wanted, and again once it has: see HandedOverWaiting.
-  // It also marks where the wait began, once the film is handed over, on
-  // the clock of the films' sends, so that the part of the wait a film of
-  // the render node's spent going out counts as a wait for it.
+  // Marks the film due before the device hands it over, so the hand-over
+  // finds it wanted. Marks it again once the device has handed it over:
+  // see HandedOverWaiting. Then marks where the wait began, on the clock of
+  // the films' sends. The part of the wait that a film spent going out
+  // counts as the film wait.
   class Waiting final : public device::FeedIdle {
    public:
     Waiting(FrameFeeds& owner, std::size_t index, device::FeedIdle& idle)
@@ -491,7 +491,7 @@ device::PassBatch NodeFeed::TakeOrIdle(std::uint32_t size,
       }
     }
 
-    // Where the wait began, if it did.
+    // Where the wait began, if it began.
     [[nodiscard]] const std::optional<FrameFeeds::Mark>& start() const
         UMBRA_LIFETIMEBOUND {
       return start_;
