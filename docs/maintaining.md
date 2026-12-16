@@ -130,6 +130,7 @@ changes (`forge/changes.py`):
 | Documentation only: Markdown files and `docs/` | none |
 | Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
 | penumbra: `apps/penumbra/` and `forge/penumbra.py` | `lint` and `penumbra` |
+| Comments only, in a modified C++ file or a Python file the build jobs run. Its code, the C++ tokens or the Python syntax tree without docstrings, is the same as at the base branch's tip | `lint` |
 | Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread`, `sanitize-realtime` and `lint`, on amd64 |
 
 `sanitize-realtime`, the RTSan build, runs on pull requests too, and `gate`
@@ -147,7 +148,8 @@ Two jobs are not required checks:
 
 A pull request that changes a fuzzed parser, its fuzz targets or their
 build also runs the `fuzz` workflow (see [Fuzz
-targets](../CONTRIBUTING.md#fuzz-targets)).
+targets](../CONTRIBUTING.md#fuzz-targets)). The workflow fuzzes only when
+the pull request changes C++ code, not only comments.
 
 On a pull request, `lint` analyzes only what the pull request changes:
 
