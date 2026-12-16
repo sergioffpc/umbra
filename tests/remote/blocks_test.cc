@@ -155,10 +155,12 @@ TEST(BlockFeedTest, TheEndOfABlockCutsABatchSizedByItsTime) {
   BlockFeed feed;
   feed.Give({.first = 0, .end = 14});
   feed.Give({.first = 20, .end = 32});
+  EXPECT_EQ(feed.AtHand(), 26U);
   device::BatchSize size;
   std::vector<Range> batches;
   for (int taken = 0; taken < 5; ++taken) {
-    const PassBatch batch = feed.Take(size.Next());
+    const PassBatch batch =
+        feed.Take(size.Next({.left = feed.AtHand(), .devices = 1}));
     size.Rendered(batch.size(), std::chrono::milliseconds(10) * batch.size());
     batches.push_back(RangeOf(batch));
   }
