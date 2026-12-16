@@ -97,10 +97,9 @@ step links to the reference section that explains it in full.
    > `umbra devices` lists `gpu0`: see [GPU hosts](#gpu-hosts).
    >
    > New to umbra's design? The onboarding course in
-   > [`docs/learning/en/`](docs/learning/en/index.html) teaches where each
-   > part lives and why, with exercises. A Portuguese version is in
-   > [`docs/learning/pt/`](docs/learning/pt/index.html). Open its
-   > `index.html` in a browser.
+   > [`docs/course/`](docs/course/en/index.html) teaches where each part
+   > lives and why, with exercises. Open `docs/course/en/index.html` in a
+   > browser.
 
 6. **Pick an issue and branch.** Choose an issue. For anything beyond a
    small fix, open one first. Then branch from `develop` with a git flow

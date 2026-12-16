@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference · The umbra map</title>
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<main>
+<nav class="crumbs"><a href="../index.html">Learning umbra</a> › Reference · <a href="../../pt/reference/mapa.html" hreflang="pt-PT">Português</a></nav>
+<h1>The umbra map</h1>
+<p class="subtitle">It grows with each lesson. The terms follow the repository's
+<a href="https://github.com/sergioffpc/umbra/blob/develop/GLOSSARY.md">GLOSSARY.md</a>.</p>
+
+<h2>Inputs and outputs</h2>
+<p>USD stage, through Hydra → <code>umbra</code> → one OpenEXR per render product and frame
+(and, with <code>umbra encode</code>, one MP4 per product).</p>
+
+<h2 id="roles">The two roles <span class="aside">· <a href="../lessons/0001-two-processes.html">lesson 1</a></span></h2>
+<table>
+<tr><th>Coordinator</th><th>Render node</th></tr>
+<tr><td>No scene, no Hydra, no devices</td><td>Opens the stage; the delegate syncs → host copies</td></tr>
+<tr><td>Reads RenderSettings through UsdRender</td><td>Creates devices: 1 per NUMA node, 1 per GPU</td></tr>
+<tr><td>Hands out blocks of sample passes</td><td>Commits each frame on each device</td></tr>
+<tr><td>Folds, denoises, writes the EXR</td><td>Devices render; a partial film every T</td></tr>
+<tr><td>Suspends, cancels, checkpoints</td><td>From <code>fork</code>: ignores the terminal's signals. <code>umbra join</code>: Ctrl-C exits cleanly, a 2nd Ctrl-C kills it</td></tr>
+</table>
+<p><code>umbra render</code> = coordinator + one render node through <code>fork</code>, connected by TCP on the loopback.
+<code>umbra join</code> = one render node of a cluster.</p>
+
+<h2>How the work divides</h2>
+<p>run → frames → render products → sample passes (1 sample/pixel) → blocks (≈ T of a render node) → batches (≈ 100 ms of a device).</p>
+<p>The render node asks for blocks. The devices render batches into their device film and hand it to the host film. Every T, the render node merges the host films into a partial film and sends it. The coordinator folds it into the product film, weighted by each pixel's samples. At the end, it denoises and writes.</p>
+
+<h2>The films</h2>
+<table>
+<tr><th>Name</th><th>Where it lives</th><th>What it holds</th></tr>
+<tr><td>device film</td><td>in a device's memory</td><td>the samples that device rendered since the last send</td></tr>
+<tr><td>host film</td><td>in the render node's host memory</td><td>a copy of the device film, handed over when a partial film is due (in the code, <code>HostFilm</code>)</td></tr>
+<tr><td>partial film</td><td>on the render node, on its way to the coordinator</td><td>the render node's host films, merged, every T</td></tr>
+<tr><td>product film</td><td>on the coordinator</td><td>the fold of every partial film of a product frame</td></tr>
+</table>
+
+<h2 id="commit">From prim to device <span class="aside">· <a href="../lessons/0002-the-scene-reaches-the-devices.html">lesson 2</a></span></h2>
+<p>dirty prim → sync → host copy (umbra's types) → committer: host copies − ledger = change set (added / updated / removed, by dense id) → the frame in progress keeps it → the coordinator announces the frame → commit on each device: copy into its memory, acceleration structures → the last device frees the host copies.</p>
+<ul>
+<li>A device renders only from its own memory (NUMA node or GPU).</li>
+<li>Sync of N+1 while the devices render N: at most 2 frames in progress.</li>
+<li>Devices receive only triangles: subdivision surfaces are diced in the sync.</li>
+</ul>
+
+<h2 id="modules">The modules <span class="aside">· <a href="../lessons/0003-the-module-map.html">lesson 3</a></span></h2>
+<table>
+<tr><th>Layer</th><th>Modules</th></tr>
+<tr><td>Application</td><td><code>apps/umbra</code></td></tr>
+<tr><td>Coordinator</td><td><code>coordinator</code>, <code>resume</code>, <code>discovery</code>, <code>movie</code></td></tr>
+<tr><td>Render node</td><td><code>delegate</code>, <code>remote</code></td></tr>
+<tr><td>Shared</td><td><code>render</code>, <code>cluster</code></td></tr>
+<tr><td>Backends</td><td><code>device/cpu</code>, <code>device/gpu</code></td></tr>
+<tr><td>Single-source rendering</td><td><code>sampling</code>, <code>spectrum</code>, <code>camera</code>, <code>film</code>, <code>light</code>, <code>material</code>, <code>integrator</code></td></tr>
+<tr><td>Contract</td><td><code>device</code></td></tr>
+<tr><td>Bridges</td><td><code>ext::*</code></td></tr>
+<tr><td>Foundation</td><td><code>core</code>, <code>math</code></td></tr>
+</table>
+<p>Rules (<code>forge lint --only modules</code>): no cycles; no OpenUSD below the delegate; the coordinator reaches neither Hydra, the delegate, the backends nor rendering; delegate and remote do not know each other (the app connects them); <code>device</code> and rendering do not reach the bridges, and rendering does not reach the backends; <code>math</code> uses only Imath and <code>core</code>.</p>
+
+<h2 id="path-tracer">The path tracer <span class="aside">· <a href="../lessons/0004-the-path-tracer.html">lesson 4</a></span></h2>
+<p>A sample is one random path from the camera. Each sample divides what it finds by the density it was drawn with, <code>f/p</code>; the mean converges to the image.</p>
+<p>At each vertex: next event estimation (a light chosen by power, a point on it, a shadow ray) → the BSDF draws the next direction → MIS weighs the two → Russian roulette may end the path.</p>
+<ul>
+<li>Throughput: <code>β = Π f |cos θ| / p</code>. Albedo 0.5 twice gives β = 0.25.</li>
+<li>Balance heuristic: <code>w₁ = p₁ / (p₁ + p₂)</code>, so <code>w₁ f / p₁ = f / (p₁ + p₂)</code>.</li>
+<li>Roulette: go on with <code>q = min(β, 0.95)</code>, then <code>β ← β / q</code>. The mean stays β.</li>
+<li>A path ends when its ray meets nothing, meets a light, or the roulette ends it.</li>
+</ul>
+
+<h2 id="cpu">How the CPU runs its paths <span class="aside">· <a href="../lessons/0005-how-the-cpu-runs-its-paths.html">lesson 5</a></span></h2>
+<p>Stages: 1 camera → 2 intersect → 3 shade → 4 shadow → 5 gather. Stages 2–4 repeat once a bounce. Hits and shadow rays are queues without gaps.</p>
+<table>
+<tr><th>Figure</th><th>Value</th><th>Why</th></tr>
+<tr><td>Buffer</td><td>256 KiB, a structure of arrays</td><td>half of the smallest L2; the rest for BVH nodes</td></tr>
+<tr><td>Paths a wave</td><td>1024</td><td>256 KiB / ≈ 250 B a path</td></tr>
+<tr><td>Block</td><td>16 × 16 = 256 pixels, 4 passes a wave</td><td>1024 / 256</td></tr>
+<tr><td>Tile</td><td>16 pixels a side</td><td>measured by <code>BM_RenderTiles</code></td></tr>
+<tr><td>Batch</td><td>≈ 100 ms: first 1 pass, then 100 ms / EMA (α = ½); near the end at most 1/(2D) of what is left</td><td><code>batch_size.h</code>, ADR 0071</td></tr>
+</table>
+<p>A path's random numbers depend on its pixel, pass and bounce: the order of tiles and threads does not change the image.</p>
+
+<h2 id="spectral">Four wavelengths and a hero <span class="aside">· <a href="../lessons/0006-four-wavelengths.html">lesson 6</a></span></h2>
+<ul>
+<li>Range 360–830 nm, R = 470 nm. <code>λ₀ = 360 + R·u</code>; the others at R/4 = 117.5 nm steps, wrapped. Each has density 1/R.</li>
+<li>The hero draws every direction; all four take it. A sample's density is the mean of the four.</li>
+<li>Along a path: the ratio <code>rₖ = Π p(X | λₖ) / p(X | λ₀)</code>. β divides by the hero's density; the light by the mean of the ratios. The hero's ratio is 1.</li>
+<li>Colors are ACEScg, made spectra by the uplift. The film takes the four reduced to CIE XYZ.</li>
+</ul>
+
+<h2 id="types">Types that catch bias <span class="aside">· <a href="../lessons/0007-types-that-catch-bias.html">lesson 7</a></span></h2>
+<table>
+<tr><th>Tool</th><th>Catches</th><th>When</th></tr>
+<tr><td><code>SolidAngleDensity</code>, <code>AreaDensity</code>, <code>WavelengthDensity</code>, <code>Probability</code>, <code>Delta</code></td><td>densities of different measures or spaces mixed</td><td>compile time</td></tr>
+<tr><td><code>Quantity</code>: <code>Meters</code>, <code>Radians</code>, <code>Degrees</code>…</td><td>units mixed; a raw number with a unit</td><td>compile time</td></tr>
+<tr><td><code>UMBRA_EXPECTS</code>, <code>UMBRA_ENSURES</code></td><td>a value no type checks: finite, unit length, in [0, 1)</td><td>Debug and sanitizer builds</td></tr>
+<tr><td><code>UMBRA_ASSERT</code></td><td>an invariant between structures</td><td>every build, then a crash report</td></tr>
+</table>
+<p>Area to solid angle: <code>p_ω = p_A d² / |cos θ|</code> (<code>ToSolidAngle</code>). Input from files, the network or OpenUSD is an error in <code>std::expected</code>, never an assert.</p>
+
+<h2 id="writing">Writing as umbra writes <span class="aside">· <a href="../lessons/0008-writing-as-umbra-writes.html">lesson 8</a></span></h2>
+<p>The reader knows modern C++, and nothing of graphics or of umbra's design. Eight rules: 1 present tense, no issues; 2 one idea a sentence, ≤ 20 words, never over 30; 3 the answer first; 4 intuition, formula, example; 5 the subject named, active voice; 6 a term defined where first used; 7 steps, tables, diagrams; 8 concise, not compressed.</p>
+<p><code>forge lint --only tense</code> fails; <code>--only readability</code> reports. ADRs, <code>CHANGELOG.md</code> and <code>ROADMAP.md</code> are exempt from rule 1.</p>
+
+<h2>Messages</h2>
+<p><code>kRun</code> → <code>kJoin</code> (the stage's identity) → per frame: <code>kFrame</code>,
+<code>kBlockRequest</code>/<code>kBlock</code>, partial films, <code>kFigures</code> → <code>kEnd</code>.
+<code>kStop</code> asks a render node to exit.</p>
+
+<h2>Rules and their owner</h2>
+<table>
+<tr><th>Rule</th><th>ADR</th></tr>
+<tr><td>Scenes enter only through Hydra</td><td>0012</td></tr>
+<tr><td>Devices render from their own memory, fed a change set at each commit</td><td>0013</td></tr>
+<tr><td>Subdivision surfaces are diced in the sync</td><td>0016</td></tr>
+<tr><td>Frames one after another; the render node syncs one ahead</td><td>0036</td></tr>
+<tr><td>Single-source rendering lives apart from the devices</td><td>0066</td></tr>
+<tr><td>Only the render node renders</td><td>0035</td></tr>
+<tr><td>One TCP connection per render node, local or remote; fork before threads</td><td>0037</td></tr>
+<tr><td>Frames in sample passes from one counter; batches of ≈ 100 ms</td><td>0021</td></tr>
+<tr><td>The coordinator chooses each render node's T (1–60 s)</td><td>0040</td></tr>
+<tr><td>A path tracer in single-source stages; unidirectional, with NEE and MIS</td><td>0011, 0068</td></tr>
+<tr><td>CPU and GPU share the math, and each has its own control flow</td><td>0071</td></tr>
+<tr><td>Four wavelengths per path, led by a hero</td><td>0050</td></tr>
+<tr><td>Densities typed by their measure; quantities carry their unit</td><td>0068, 0069</td></tr>
+<tr><td>Invariants no type expresses are asserted; rendering states contracts</td><td>0059</td></tr>
+<tr><td>Comments and documents are plain, in the present tense</td><td>0072</td></tr>
+</table>
+</main>
+</body>
+</html>

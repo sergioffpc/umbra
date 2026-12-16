@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 4 · The path tracer</title>
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<main>
+<nav class="crumbs"><a href="../index.html">Learning umbra</a> › Lesson 4 · <a href="../../pt/lessons/0004-o-path-tracer.html" hreflang="pt-PT">Português</a></nav>
+
+<h1>The path tracer</h1>
+<p class="subtitle">How a device computes the light of a pixel: random paths, and their mean.</p>
+
+<div class="goal">
+<strong>By the end of this lesson</strong> you can follow an umbra path vertex by vertex: the direct light, the direction
+that continues, the MIS weight and the Russian roulette. You can also work out each step by hand. It takes about 25 minutes.
+</div>
+
+<h2>Before you start · from lesson 3</h2>
+<p class="score"></p>
+
+<div class="q" data-correct="1">
+<div class="prompt">In which layer of modules does <code>integrator</code> live?</div>
+<div class="opts">
+<button>In the backends, next to Embree and OptiX.</button>
+<button>In single-source rendering, compiled by clang and nvcc.</button>
+<button>In the device contract, with the pass counter and films.</button>
+<button>In the render node, next to delegate and remote.</button>
+</div>
+<div class="why"><code>integrator</code> is the only rendering module that depends on the other six. The backends depend on it.</div>
+</div>
+
+<div class="q" data-correct="3">
+<div class="prompt">Who gives <code>integrator</code> the trace of a ray on the CPU?</div>
+<div class="opts">
+<button><code>light</code>, which knows where the lights are.</button>
+<button><code>delegate</code>, which holds the scene's geometry.</button>
+<button><code>camera</code>, which generates the camera rays.</button>
+<button><code>device/cpu</code>, which calls Embree's BVH.</button>
+</div>
+<div class="why">Single-source code reaches no bridge. The backend brings Embree (CPU) or OptiX (GPU).</div>
+</div>
+
+<div class="q" data-correct="0">
+<div class="prompt">A prim changes between two frames. What does each device receive at the commit?</div>
+<div class="opts">
+<button>A change set: what differs between host copies and ledger.</button>
+<button>All the host copies, because the device keeps nothing.</button>
+<button>The whole ledger, so the device knows what it holds.</button>
+<button>Only the prim, sent by the delegate as soon as it changes.</button>
+</div>
+<div class="why">From lesson 2: the committer compares the host copies with the ledger, and each device receives only the difference (ADR 0013).</div>
+</div>
+
+<h2>The central idea: the mean of random paths</h2>
+<p>
+The light a pixel sees is an integral: the sum of the light that arrives from every direction, bounce after bounce. It has
+no closed form. A path tracer <strong>estimates</strong> it: it follows a random path from the camera into the scene, computes
+the light that path carries, and repeats. Each path is a <em>sample</em>. The mean of the samples converges to the right value;
+with few of them, the image is noisy.
+</p>
+<p>
+The golden rule of any Monte Carlo estimator: <strong>divide what you found by the density you drew it
+with</strong>, <code>f(X) / p(X)</code>. What is rare to draw weighs more, and the mean stays right
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/sampler.h"><code>sampler.h</code></a>).
+</p>
+
+<h2>The rendering equation</h2>
+<p>
+What the camera sees at a point is the light it emits, plus the light it receives and reflects towards the camera
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/direct_light.h"><code>direct_light.h</code></a>,
+which owns this theory):
+</p>
+<pre><code>L_o(x, ωₒ) = L_e(x, ωₒ) + ∫ f(ωᵢ, ωₒ) L_i(x, ωᵢ) |cos θᵢ| dωᵢ</code></pre>
+<ul>
+<li><code>L_e</code>: the emitted light. It is 0 on everything that is not a light.</li>
+<li><code>f</code>: the <strong>BSDF</strong>, how much of the light arriving along ωᵢ leaves along ωₒ. It is the material.</li>
+<li><code>L_i</code>: the light arriving along ωᵢ. It left another point, so <code>L</code> is on both sides: it is recursive.</li>
+<li><code>|cos θᵢ|</code>: a slanted beam spreads over more surface, and lights each piece less.</li>
+</ul>
+
+<h2>A path, vertex by vertex</h2>
+<p>
+umbra's path tracer is <strong>unidirectional</strong>: it builds paths only from the camera
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0068-densities-are-typed-by-their-measure.md">ADR 0068</a>, rule 3).
+Each surface the path meets is a <em>vertex</em>. At each vertex:
+</p>
+<ol class="flow">
+<li><strong>Direct light, by next event estimation.</strong> It picks a light, with probability proportional to its power, and
+a point on it. A <em>shadow ray</em> tells whether anything is in the way. It is the expensive step, so it comes last.</li>
+<li><strong>The next direction, from the BSDF.</strong> The material draws where the path continues. That ray can also
+meet a light.</li>
+<li><strong>MIS.</strong> Both routes, 1 and 2, can find the same light. <em>Multiple importance
+sampling</em> weighs them so that no light counts twice.</li>
+<li><strong>Russian roulette.</strong> After <code>kBouncesBeforeRoulette</code> bounces (1, in umbra), the path may end at random.</li>
+</ol>
+<p>The path ends when the ray meets nothing, meets a light (a light absorbs), or the roulette kills it.</p>
+
+<h3>The throughput β</h3>
+<p>
+What a path carries from vertex to vertex is the <em>throughput</em> β: the product of what each vertex passes on,
+<code>f |cos θ| / p</code>
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/path_throughput.h"><code>path_throughput.h</code></a>).
+A matte surface of albedo 0.5 passes on half: after two bounces, β = 0.25. The direct light of each vertex enters
+multiplied by the β that reaches it.
+</p>
+
+<h3>MIS: two strategies, each good where the other is bad</h3>
+<p>
+Drawing from the BSDF follows a glossy material well, but hits a small light only by luck. Drawing a point on the light
+always hits it, but ignores the material. A bad strategy gives <em>fireflies</em>: a rare, strong sample, with a huge
+<code>f/p</code>.
+</p>
+<p>
+The <strong>balance heuristic</strong> gives each strategy its share of the two densities
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/mis_weight.h"><code>mis_weight.h</code></a>):
+</p>
+<pre><code>w₁(x) = p₁(x) / (p₁(x) + p₂(x))        and then   w₁ f / p₁ = f / (p₁ + p₂)</code></pre>
+<p>With p₁ = 1 and p₂ = 3: w₁ = 1/4 and w₂ = 3/4. The weights sum to 1, so the mean stays right.</p>
+
+<h3>Russian roulette: ending without darkening</h3>
+<p>
+Cutting every path after N bounces leaves out the light of the longer paths: the image comes out dark. The roulette lets
+the path continue with probability q, and divides β by q when it continues. The mean does not change:
+</p>
+<pre><code>E = q · (β / q) + (1 − q) · 0 = β</code></pre>
+<p>
+In umbra, q follows what the path can still carry, β, up to <code>kMostSurvival</code> = 0.95. A path with β = 0.2 continues
+once in five, and then has β = 1. Weak paths end early, and the work goes to the ones that count.
+</p>
+
+<h3>Try it · two walls facing each other</h3>
+<p>
+Two matte walls of albedo 0.5, and a light that gives each vertex the direct light D = 1. The first vertex gives D; its ray
+hits the other wall, which gives D × 0.5; and so on. The right value is D (1 + 0.5 + 0.25 + …) = 2
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/indirect_light.h"><code>indirect_light.h</code></a>).
+Compare cutting the path with the roulette: the mean of each, the noise, and how many vertices each path costs.
+</p>
+<div class="estimator-sim"></div>
+
+<h2>Where it lives in the code</h2>
+<table>
+<tr><th>Step</th><th>File</th></tr>
+<tr><td>The rendering equation; the direct light at a vertex</td><td><code>include/umbra/integrator/direct_light.h</code></td></tr>
+<tr><td>Picking a light and a point on it</td><td><code>include/umbra/light/light_sampling.h</code></td></tr>
+<tr><td>The next direction; the path continuing</td><td><code>include/umbra/integrator/indirect_light.h</code></td></tr>
+<tr><td>β, MIS at each vertex, Russian roulette</td><td><code>include/umbra/integrator/path_throughput.h</code></td></tr>
+<tr><td>The theory of MIS</td><td><code>include/umbra/sampling/mis_weight.h</code></td></tr>
+</table>
+
+<h2>Exercise · do the sums</h2>
+<p>Answer without scrolling back up.</p>
+
+<div class="q" data-correct="2">
+<div class="prompt">A path hits three matte surfaces of albedo 0.5. What is β after the third vertex?</div>
+<div class="opts">
+<button>β = 1.5</button>
+<button>β = 0.5</button>
+<button>β = 0.125</button>
+<button>β = 0.25</button>
+</div>
+<div class="why">Each vertex passes on half: 0.5 × 0.5 × 0.5 = 0.125.</div>
+</div>
+
+<div class="q" data-correct="0">
+<div class="prompt">In one sample, the light gives density p₁ = 3 and the BSDF p₂ = 1. What weight does the light's sample get?</div>
+<div class="opts">
+<button>w₁ = 3/4</button>
+<button>w₁ = 1/4</button>
+<button>w₁ = 1/3</button>
+<button>w₁ = 1/2</button>
+</div>
+<div class="why">w₁ = p₁ / (p₁ + p₂) = 3 / 4. The strategy that draws that sample more often gets more weight.</div>
+</div>
+
+<div class="q" data-correct="3">
+<div class="prompt">A path with β = 0.4 reaches the roulette. What happens?</div>
+<div class="opts">
+<button>It always continues, and β stays 0.4.</button>
+<button>It always ends, because β &lt; 0.5.</button>
+<button>It continues with q = 0.95, and β becomes 0.42.</button>
+<button>It continues with q = 0.4, and β becomes 1.</button>
+</div>
+<div class="why">q follows β, up to 0.95: q = 0.4. If it continues, β / q = 1.</div>
+</div>
+
+<div class="q" data-correct="1">
+<div class="prompt">Why does umbra not cut every path after, say, 8 bounces?</div>
+<div class="opts">
+<button>Because the shadow ray of vertex 9 is the cheapest.</button>
+<button>Because the light of longer paths would be missing.</button>
+<button>Because MIS only works from the second vertex on.</button>
+<button>Because Embree accepts at most 8 rays per path.</button>
+</div>
+<div class="why">A fixed cut biases: the image always comes out slightly dark. The roulette ends paths without changing the mean.</div>
+</div>
+
+<div class="q" data-correct="2">
+<div class="prompt">The camera ray hits a light directly. With what MIS weight does that light count?</div>
+<div class="opts">
+<button>1/2, shared with next event estimation.</button>
+<button>0, because only next event estimation finds lights.</button>
+<button>1, because no other strategy finds it there.</button>
+<button>The light's power over the power of all lights.</button>
+</div>
+<div class="why">Before the first vertex there is no next event estimation. The other strategy has density 0, and the camera ray takes the whole weight.</div>
+</div>
+
+<h2>Recall · explain in your own words</h2>
+<div class="recall">
+<p>In three or four sentences: what does an umbra path do at each vertex, and why MIS and the roulette?</p>
+<textarea placeholder="Write from memory before you look at the answer."></textarea>
+<button class="reveal">Show an answer</button>
+<div class="answer">
+<p>At each vertex, the path picks a light and a point on it, and a shadow ray tells whether the light arrives. Then the BSDF
+draws the direction in which the path continues. Both strategies can find the same light, and MIS weighs them so that none
+counts twice. The roulette ends weak paths at random, and divides the survivors by q, so the mean does not change.</p>
+</div>
+</div>
+
+<div class="source">
+<strong>Primary source to read next:</strong>
+<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/path_throughput.h"><code>path_throughput.h</code></a>,
+the comment block at the top. It takes 5 minutes. For the full theory, sections 13.1 to 13.4 of
+<a href="https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection">pbrt-v4, “Light Transport I”</a>.
+</div>
+
+<p>Summary to review: <a href="../reference/map.html#path-tracer">the umbra map, path tracer section</a>.</p>
+
+<p class="ask">
+Anything unclear? Ask me. Next session starts with three questions on this lesson.
+</p>
+<footer class="next"><a href="0003-the-module-map.html">← Lesson 3</a> · <a href="0005-how-the-cpu-runs-its-paths.html">Lesson 5 →</a></footer>
+</main>
+<script src="../../assets/quiz.js"></script>
+<script src="../../assets/estimator-sim.js"></script>
+</body>
+</html>

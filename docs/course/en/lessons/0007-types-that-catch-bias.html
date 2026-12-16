@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 7 · Types that catch bias</title>
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<main>
+<nav class="crumbs"><a href="../index.html">Learning umbra</a> › Lesson 7 · <a href="../../pt/lessons/0007-tipos-que-apanham-o-vies.html" hreflang="pt-PT">Português</a></nav>
+
+<h1>Types that catch bias</h1>
+<p class="subtitle">Densities, quantities and contracts: errors that would give a wrong image fail to compile, or abort in Debug.</p>
+
+<div class="goal">
+<strong>By the end of this lesson</strong> you can predict whether a line of rendering code compiles, convert a density
+from area to solid angle by hand, and choose between a type, a contract and a <code>UMBRA_ASSERT</code>. It takes about 25 minutes.
+</div>
+
+<h2>Before you start · from lessons 6 and 4</h2>
+<p class="score"></p>
+
+<div class="q" data-correct="1">
+<div class="prompt">With u = 0, what are a path's four wavelengths?</div>
+<div class="opts">
+<button>360, 400, 440 and 480 nm</button>
+<button>360, 477.5, 595 and 712.5 nm</button>
+<button>477.5, 595, 712.5 and 830 nm</button>
+<button>360, 595, 712.5 and 830 nm</button>
+</div>
+<div class="why">From lesson 6: the hero is 360 + 0 × 470 = 360 nm, and the others follow at 117.5 nm steps (<code>wavelengths.h</code>).</div>
+</div>
+
+<div class="q" data-correct="3">
+<div class="prompt">What is the hero's ratio after five vertices?</div>
+<div class="opts">
+<button>The product of its five densities.</button>
+<button>The mean of the path's four ratios.</button>
+<button>A quarter, its share of the four.</button>
+<button>Always 1, whatever the path.</button>
+</div>
+<div class="why">From lesson 6: rₖ compares the density of λₖ with the hero's. For the hero, each factor is 1 (<code>hero_ratios.h</code>).</div>
+</div>
+
+<div class="q" data-correct="2">
+<div class="prompt">With p₁ = 1 and p₂ = 1, what weight does the balance heuristic give each strategy?</div>
+<div class="opts">
+<button>1 to each, because they are equal.</button>
+<button>0 to each, because they cancel out.</button>
+<button>1/2 to each, and they sum to 1.</button>
+<button>1 to the light and 0 to the BSDF.</button>
+</div>
+<div class="why">From lesson 4: w₁ = p₁ / (p₁ + p₂) = 1/2 (<code>mis_weight.h</code>).</div>
+</div>
+
+<h2>The central idea: a math error does not crash</h2>
+<p>
+In a path tracer, almost every math error gives a <strong>plausible</strong> image: a little dark, a little
+bright, a slightly wrong color. Nothing fails, and no build test sees it. It is a <em>bias</em>.
+</p>
+<p>
+umbra answers with three tools, in this order of preference. A <strong>type</strong> turns the error into a compile
+error. A <strong>contract</strong> checks, in Debug, what no type expresses. And a <strong><code>UMBRA_ASSERT</code></strong>
+guards invariants across structures, in Release too.
+</p>
+
+<h2>1 · Densities typed by their measure</h2>
+<p>
+A density is <em>per unit</em> of something, and that something is its <strong>measure</strong>
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/density.h"><code>density.h</code></a>,
+<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0068-densities-are-typed-by-their-measure.md">ADR 0068</a>):
+</p>
+<table>
+<tr><th>Type</th><th>Per unit of</th><th>Who gives it</th></tr>
+<tr><td><code>SolidAngleDensity&lt;Space&gt;</code></td><td>steradian</td><td>a BSDF, when it draws a direction</td></tr>
+<tr><td><code>AreaDensity&lt;Space&gt;</code></td><td>square meter</td><td>a light, when it draws a point on itself</td></tr>
+<tr><td><code>WavelengthDensity</code></td><td>nanometer</td><td>the draw of the wavelengths</td></tr>
+<tr><td><code>Probability</code></td><td>nothing: a number in [0, 1]</td><td>a discrete choice: which light, which lobe</td></tr>
+</table>
+<p>
+2 per steradian is neither more nor less than 3 per square meter. As <code>float</code>, the two would add up, and MIS
+would compare them. As types, they do not compile together. Only a named function takes one measure to another.
+</p>
+<h3>From area to solid angle</h3>
+<p>Seen from a point x, a piece of light covers less solid angle if it tilts, or if it moves away:</p>
+<pre><code>p_ω = p_A · d² / |cos θ|          (ToSolidAngle)</code></pre>
+<p>
+Example: a point 2 m away, on a light whose normal makes 60° with the line to x, drawn with p_A = 3 per m². Then
+p_ω = 3 × 2² / 0.5 = 24 per steradian. Only after this can MIS compare it with the BSDF.
+</p>
+<h3>The space, the probability and the delta</h3>
+<ul>
+<li><strong>A density carries its space</strong>, like points do (ADR 0063). A scale changes areas and solid angles, and only
+<code>ToSpace</code>, which takes the transform, changes its space. Without it, a light scaled s times comes out s² times too dark.</li>
+<li><strong>A probability times a density is a density</strong> of the same measure. Densities of the same measure and space
+add up, like the lobes of a mixture: 0.25 × 2 + 0.75 × 4 = 3.5 per steradian.</li>
+<li><strong>A delta has no density.</strong> A point light lies in a single direction, and a perfect mirror reflects into a single one.
+<code>SampledDensity</code> holds a density or a <code>Delta</code>, and MIS gives it weight 1
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/sampled_density.h"><code>sampled_density.h</code></a>).</li>
+</ul>
+
+<h2>2 · Quantities with a unit</h2>
+<p>
+A raw number does not say what it is. A light's size in meters and a cone's angle in degrees are both <code>float</code>.
+<code>core::Quantity&lt;Unit, Rep&gt;</code> holds a number and puts the unit in the type, at no runtime cost
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/core/quantity.h"><code>quantity.h</code></a>,
+<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0069-quantities-carry-their-unit.md">ADR 0069</a>):
+</p>
+<pre><code>Meters&lt;float&gt; size(0.5F);
+size + size                        // 1 m
+size * 2.0F                        // 1 m
+size / Meters&lt;float&gt;(0.25F)        // a unitless number: 2
+size + Degrees&lt;float&gt;(30.0F)        // does not compile
+size * size                        // does not compile: no dimensional analysis</code></pre>
+<p>
+A change of unit is a named function: <code>ToRadians</code>, <code>ToDegrees</code>. A raw number appears only at a
+boundary, at the entry to a dependency or in an encoder, read through <code>.Value()</code> in a single place.
+</p>
+
+<h2>3 · Contracts and asserts</h2>
+<p>
+A type states a number's measure, not that it is finite. A direction that should have length 1, or a density of 0, does not
+fail where it is born. So a public function of a rendering module declares its contract
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0059-invariants-no-type-expresses-are-asserted.md">ADR 0059</a>):
+</p>
+<table>
+<tr><th>Macro</th><th>What it checks</th><th>In Release</th></tr>
+<tr><td><code>UMBRA_EXPECTS</code></td><td>on entry: what the caller owes it</td><td>compiled out</td></tr>
+<tr><td><code>UMBRA_ENSURES</code></td><td>before returning: what it owes the caller</td><td>compiled out</td></tr>
+<tr><td><code>UMBRA_DEBUG_ASSERT</code></td><td>an invariant on the hot path</td><td>compiled out</td></tr>
+<tr><td><code>UMBRA_ASSERT</code></td><td>an invariant across structures: a ledger, a film, a state machine</td><td>active: aborts with a crash report</td></tr>
+</table>
+<p>
+Contracts run per sample, so only the Debug and sanitizer builds check them. Each macro carries a sentence that
+says why the condition always holds:
+<code>UMBRA_EXPECTS(weight &gt;= 0.0, "a weight is never negative, nor NaN")</code>. The system's input (network, files,
+OpenUSD) is never checked with asserts: it is an error, returned in a <code>std::expected</code>.
+</p>
+
+<h2>Where it lives in the code</h2>
+<table>
+<tr><th>What</th><th>File</th></tr>
+<tr><td>The measures, <code>ToSolidAngle</code>, <code>ToSpace</code>, <code>Probability</code></td><td><code>include/umbra/sampling/density.h</code></td></tr>
+<tr><td>The delta</td><td><code>include/umbra/sampling/sampled_density.h</code></td></tr>
+<tr><td><code>Quantity</code>, <code>Meters</code>, <code>Radians</code>, <code>Degrees</code></td><td><code>include/umbra/core/quantity.h</code></td></tr>
+<tr><td>The assert and contract macros</td><td><code>include/umbra/core/safety.h</code></td></tr>
+<tr><td>What each contract checks</td><td><code>CONTRIBUTING.md</code>, “Contracts” and “Invariants”</td></tr>
+</table>
+
+<h2>Exercise</h2>
+<p>Answer without scrolling back up.</p>
+
+<div class="q" data-correct="0">
+<div class="prompt">MIS receives the light's density per m² and the BSDF's per steradian, unconverted. What happens?</div>
+<div class="opts">
+<button>It does not compile: <code>ToSolidAngle</code> is missing.</button>
+<button>It compiles, but the image comes out slightly biased.</button>
+<button>It compiles, and a <code>UMBRA_EXPECTS</code> fails in Debug.</button>
+<button>It compiles, and MIS converts the density by itself.</button>
+</div>
+<div class="why"><code>MisWeight</code> accepts only densities of the same measure and space (<code>mis_weight.h</code>, ADR 0068).</div>
+</div>
+
+<div class="q" data-correct="2">
+<div class="prompt">A point 1 m from x, with its normal facing x (θ = 0), drawn with p_A = 4 per m². What is p_ω?</div>
+<div class="opts">
+<button>16 per steradian</button>
+<button>2 per steradian</button>
+<button>4 per steradian</button>
+<button>1 per steradian</button>
+</div>
+<div class="why">p_ω = 4 × 1² / cos 0 = 4 / 1 = 4.</div>
+</div>
+
+<div class="q" data-correct="1">
+<div class="prompt"><code>Degrees&lt;float&gt; cone(30.0F); std::sin(cone)</code>. What happens?</div>
+<div class="opts">
+<button>It compiles, and the sine comes out in degrees.</button>
+<button>It does not compile: <code>ToRadians</code> is missing.</button>
+<button>It compiles, with an implicit conversion.</button>
+<button>It does not compile: sine accepts only <code>Meters</code>.</button>
+</div>
+<div class="why">A <code>Quantity</code> does not convert to a <code>float</code> by itself. A change of unit is a named function (ADR 0069).</div>
+</div>
+
+<div class="q" data-correct="3">
+<div class="prompt">A <code>light</code> function receives a number that must lie in [0, 1). How does it declare that?</div>
+<div class="opts">
+<button>With a <code>UMBRA_ASSERT</code>, active in Release.</button>
+<button>By returning a <code>std::expected</code> with an error.</button>
+<button>With a comment that states the expected range.</button>
+<button>With a <code>UMBRA_EXPECTS</code> and the sentence of why.</button>
+</div>
+<div class="why">It is a precondition of a rendering function, which runs per sample: a contract, checked in Debug (ADR 0059).</div>
+</div>
+
+<div class="q" data-correct="0">
+<div class="prompt">A checkpoint file arrives with a negative number of passes. How does umbra handle it?</div>
+<div class="opts">
+<button>As an error, returned in a <code>std::expected</code>.</button>
+<button>With a <code>UMBRA_ASSERT</code>, which aborts the run.</button>
+<button>With a <code>UMBRA_EXPECTS</code>, checked only in Debug.</button>
+<button>With a <code>Quantity</code>, which rejects negative values.</button>
+</div>
+<div class="why">Input from files, the network or OpenUSD is never checked with asserts: it is a system error (ADR 0059).</div>
+</div>
+
+<h2>Recall · explain in your own words</h2>
+<div class="recall">
+<p>In three or four sentences: why does umbra type densities and quantities, and what is left to the contracts?</p>
+<textarea placeholder="Write from memory before you look at the answer."></textarea>
+<button class="reveal">Show an answer</button>
+<div class="answer">
+<p>In a path tracer, a math error gives a plausible, biased image that no test sees. With each measure and each
+unit in a type, mixing different densities or units does not compile, and conversions are named functions. A type does not
+say that a value is finite or of unit length: that is left to the contracts, checked in Debug. Invariants across structures
+are left to <code>UMBRA_ASSERT</code>, active in Release.</p>
+</div>
+</div>
+
+<div class="source">
+<strong>Primary source to read next:</strong>
+<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/density.h"><code>density.h</code></a>,
+the comment block at the top, with the examples of measures, spaces and mixtures. It takes 8 minutes. For the theory,
+section 4.2 of <a href="https://pbr-book.org/4ed/Radiometry,_Spectra,_and_Color/Working_with_Radiometric_Integrals">pbrt-v4,
+“Working with Radiometric Integrals”</a>.
+</div>
+
+<p>Summary to review: <a href="../reference/map.html#types">the umbra map, types section</a>.</p>
+
+<p class="ask">
+Anything unclear? Ask me. Next session starts with three questions on this lesson.
+</p>
+<footer class="next"><a href="0006-four-wavelengths.html">← Lesson 6</a> · <a href="0008-writing-as-umbra-writes.html">Lesson 8 →</a></footer>
+</main>
+<script src="../../assets/quiz.js"></script>
+</body>
+</html>
