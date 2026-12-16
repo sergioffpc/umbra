@@ -1,36 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The mjansson/mdns bridge on bytes: a service instance encoded into mDNS
-// messages with the library's name and record writers, and messages decoded
-// with its name and record parsers. The messages and their records are
-// explained in include/umbra/ext/mdns/records.h.
+// The mjansson/mdns bridge that works on bytes. It encodes a service
+// instance into mDNS messages with the library's writers of names and
+// records. It decodes messages with the library's parsers of names and
+// records. include/umbra/ext/mdns/records.h explains the messages and
+// their records.
 //
 // How a message is encoded:
-//   1. Check every label and TXT string, so that the library, which checks
-//      neither, never writes a malformed name.
-//   2. Write the header: a query id of 0, as RFC 6762 (section 18.1) asks of
-//      multicast, the flags, and the count of each section.
-//   3. Write the questions, then the records in order, through one table of
-//      the names already written, which the library compresses every later
-//      name against (RFC 1035, section 4.1.4): a pointer of 2 bytes to the
-//      earlier labels instead of the labels again.
-//   4. Write the TXT strings of an instance as one record: the library
-//      coalesces every TXT entry it is handed. An instance with none gets a
-//      TXT record of one empty string, written here, since the library
-//      writes every entry as key=value.
-// A null position from the library means the message outgrew the buffer of
-// kMaxMessageSize bytes, which ends the encoding with an error.
+//
+// 1. Check every label and TXT string. The library checks neither, so the
+//    bridge checks them first, and the library never writes a malformed
+//    name.
+// 2. Write the header: a query id of 0, the flags, and the count of each
+//    section. RFC 6762 (section 18.1) asks for an id of 0 in multicast.
+// 3. Write the questions, then the records, in order. The library keeps a
+//    table of the names already written (RFC 1035, section 4.1.4). It
+//    writes the labels a later name shares with an earlier one as a
+//    pointer of 2 bytes to the earlier labels.
+// 4. Write the TXT strings of an instance as one record, since the library
+//    joins every TXT entry it is handed into one record. The library writes
+//    every entry as key=value. So the bridge itself writes the TXT record
+//    of one empty string, for an instance with no strings.
+//
+// A null position from the library means the message outgrew its buffer of
+// kMaxMessageSize bytes. The encoding then ends with an error.
 //
 // How a message is decoded:
-//   1. Read the header's flags and counts, big-endian.
-//   2. Read each question's name with the library, which follows the
-//      compression pointers, then its type and class.
-//   3. Read each record's name, type, class, TTL and length, and its data
-//      with the library's parser of that type; a record of another type is
-//      skipped by its length.
-// The library reads a malformed name as far as it can; the bridge checks
-// first, with the library's skip, that the name ends inside the message.
+//
+// 1. Read the header's flags and counts, big-endian.
+// 2. Read each question's name with the library, which follows the
+//    compression pointers. Then read the question's type, and skip its
+//    class.
+// 3. Read each record's name, then its type, TTL and data length, and skip
+//    its class. Read the data with the library's parser of that type. Skip
+//    a record of another type by its length.
+//
+// The library reads a malformed name as far as it can. So the bridge first
+// checks, with the library's skip, that the name ends inside the message.
 
 #include "umbra/ext/mdns/records.h"
 
@@ -63,29 +70,30 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The size of a message's header: an id, the flags and four counts, 16 bits
-// each (RFC 1035, section 4.1.1).
+// The size of a message's header, in bytes: an id, the flags and four
+// counts, 16 bits each (RFC 1035, section 4.1.1).
 constexpr std::size_t kHeaderSize = 12;
-// The size of what follows a record's name: its type, class, TTL and length.
+// The size in bytes of what follows a record's name: its type, class, TTL
+// and data length.
 constexpr std::size_t kRecordFixedSize = 10;
-// The size of what follows a question's name: its type and class.
+// The size in bytes of what follows a question's name: its type and class.
 constexpr std::size_t kQuestionFixedSize = 4;
-// The flags of a response: QR, it is a response, and AA, its sender owns
-// the records (RFC 6762, section 18.2 and 18.4).
+// The flags of a response: QR, which marks a response, and AA, which says
+// the sender owns the records (RFC 6762, sections 18.2 and 18.4).
 constexpr std::uint16_t kResponseFlags = 0x8400;
 // The QR bit of the flags, set in a response.
 constexpr std::uint16_t kResponseBit = 0x8000;
 // The longest label, in bytes (RFC 1035, section 2.3.4).
 constexpr std::size_t kMaxLabel = 63;
-// The longest TXT string, key, `=` and value, in bytes: its length is one
-// byte.
+// The longest TXT string, in bytes, key, `=` and value together. One byte
+// holds the string's length.
 constexpr std::size_t kMaxTxtString = 255;
-// The longest name the library writes out, labels and dots: at most 64
-// labels (MDNS_MAX_SUBSTRINGS) of 63 bytes and a dot each.
+// The longest name the library writes out as text, labels and dots. A name
+// has at most 64 labels (MDNS_MAX_SUBSTRINGS), each 63 bytes and a dot.
 constexpr std::size_t kMaxNameText = 4096;
-// The most TXT strings read from one record.
+// The most TXT strings Decode reads from one record. It drops the rest.
 constexpr std::size_t kMaxTxtEntries = 64;
-// The TTL of the records of a host name, SRV and A, in seconds (RFC 6762,
+// The TTL of the records that name a host, SRV and A, in seconds (RFC 6762,
 // section 10).
 constexpr std::uint32_t kHostTtl = 120;
 // The TTL of the other records, PTR and TXT, in seconds: 75 minutes.
@@ -97,20 +105,21 @@ constexpr std::uint16_t kClassInFlush = MDNS_CLASS_IN | MDNS_CACHE_FLUSH;
 
 // Whether a message announces its records or withdraws them.
 enum class Lifetime : std::uint8_t {
-  // The TTLs of section 10, the SRV and TXT records with the cache-flush
-  // bit.
+  // The TTLs of section 10, with the cache-flush bit on the SRV and TXT
+  // records.
   kAnnounce,
-  // TTL 0, the goodbye of section 10.1, without the cache-flush bit, and
-  // without the A records.
+  // A TTL of 0, the goodbye of section 10.1. The message has no cache-flush
+  // bit and no A records.
   kWithdraw,
 };
 
-// The names of an instance's records, as the library writes them: text,
+// The names of an instance's records, as text for the library to write,
 // with a dot after each label.
 struct Names {
-  // `<name>.<service type>`, the name of its SRV and TXT records.
+  // `<name>.<service type>`, the name of the SRV and TXT records.
   std::string instance;
-  // `<host>.local.`, the name of its A records and the target of its SRV.
+  // `<host>.local.`, the name of the A records and the target of the SRV
+  // record.
   std::string host;
 };
 
@@ -120,7 +129,7 @@ Error Invalid(std::string message) {
 }
 
 // Fails unless `label` is one DNS label the library can write: 1 to 63
-// bytes, no dot. `what` names it in the message.
+// bytes, no dot. `what` names the label in the error message.
 std::expected<void, Error> CheckLabel(std::string_view label,
                                       std::string_view what) {
   if (label.empty() || label.size() > kMaxLabel) {
@@ -136,7 +145,8 @@ std::expected<void, Error> CheckLabel(std::string_view label,
 }
 
 // Fails unless `name` is a name the library can write: labels of 1 to 63
-// bytes, each followed by a dot. `what` names it in the message.
+// bytes, each followed by a dot. `what` names the name in the error
+// message.
 std::expected<void, Error> CheckName(std::string_view name,
                                      std::string_view what) {
   if (!name.ends_with('.')) {
@@ -156,7 +166,7 @@ std::expected<void, Error> CheckName(std::string_view name,
 }
 
 // Whether `key` is a TXT key of RFC 6763 (section 6.4): printable US-ASCII,
-// 0x20 to 0x7E, without `=`, 1 byte or more.
+// 0x20 to 0x7E, without `=`, at least 1 byte.
 bool IsTxtKey(std::string_view key) {
   return !key.empty() && std::ranges::all_of(key, [](char character) {
     return character >= ' ' && character <= '~' && character != '=';
@@ -180,7 +190,7 @@ std::expected<void, Error> CheckTxt(std::span<const TxtEntry> txt) {
   return {};
 }
 
-// The names of `instance`, once its labels and TXT strings are checked.
+// Checks the labels and TXT strings of `instance`, then returns its names.
 std::expected<Names, Error> NamesOf(const Instance& instance) {
   if (auto checked = CheckName(instance.service_type, "service type");
       !checked) {
@@ -201,7 +211,7 @@ std::expected<Names, Error> NamesOf(const Instance& instance) {
   };
 }
 
-// `text` as the library's string, a view it does not own.
+// `text` as the library's string, a view that does not own the text.
 mdns_string_t StringOf(std::string_view text) {
   return {.str = text.data(), .length = text.size()};
 }
@@ -210,10 +220,11 @@ mdns_string_t StringOf(std::string_view text) {
 // the library's writers.
 class Writer {
  public:
-  // An empty message, its header still to write.
+  // Starts an empty message, with room left for its header.
   Writer() : buffer_(kMaxMessageSize), position_(At(kHeaderSize)) {}
 
-  // Writes the header: query id 0, `flags`, and the count of each section.
+  // Writes the header: query id 0, `flags`, and the counts of questions,
+  // answers and authority records. The count of additional records is 0.
   void Header(std::uint16_t flags, std::uint16_t questions,
               std::uint16_t answers, std::uint16_t authorities) {
     void* field = buffer_.data();
@@ -229,8 +240,8 @@ class Writer {
     }
   }
 
-  // Writes a question for the records of `type` of `name`, of class IN,
-  // asking for multicast answers (the QU bit clear).
+  // Writes a question for the records of `type` of `name`, in class IN.
+  // The QU bit stays clear, so the question asks for multicast answers.
   void Question(std::string_view name, mdns_record_type_t type) {
     if (position_ == nullptr) {
       return;
@@ -252,11 +263,12 @@ class Writer {
   }
 
   // Writes the TXT record of `name` with the strings of `txt`, in class
-  // `rclass` with TTL `ttl`; one empty string when `txt` has none.
+  // `rclass` with TTL `ttl`. When `txt` is empty, the record holds one
+  // empty string.
   void Txt(std::string_view name, std::span<const TxtEntry> txt,
            std::uint16_t rclass, std::uint32_t ttl);
 
-  // The message written, or an error when it outgrew the buffer.
+  // Returns the message written, or an error when it outgrew the buffer.
   std::expected<std::vector<std::byte>, Error> Finish() && {
     if (position_ == nullptr) {
       return std::unexpected(
@@ -274,14 +286,16 @@ class Writer {
     return std::span(buffer_).subspan(offset).data();
   }
 
-  // How far into the buffer the next byte goes; position_ is not null.
+  // How far into the buffer the next byte goes, in bytes. position_ must
+  // not be null.
   [[nodiscard]] std::size_t Offset() const {
     return static_cast<std::size_t>(
         std::bit_cast<std::uintptr_t>(position_) -
         std::bit_cast<std::uintptr_t>(buffer_.data()));
   }
 
-  // How many bytes are left after the next one; position_ is not null.
+  // How many bytes the buffer has from position_ to its end. position_ must
+  // not be null.
   [[nodiscard]] std::size_t Remaining() const {
     return buffer_.size() - Offset();
   }
@@ -289,9 +303,9 @@ class Writer {
   // Writes the TXT record of `name` holding one empty string.
   void EmptyTxt(std::string_view name, std::uint16_t rclass, std::uint32_t ttl);
 
-  // The message, kMaxMessageSize bytes until Finish trims it.
+  // The message: kMaxMessageSize bytes, until Finish trims it.
   std::vector<std::byte> buffer_;
-  // Where the next byte goes; null once a write did not fit.
+  // Where the next byte goes. It is null once a write did not fit.
   void* UMBRA_NULLABLE position_;
   // The offsets of the names written so far, which later names point at.
   mdns_string_table_t names_{};
@@ -344,16 +358,16 @@ void Writer::EmptyTxt(std::string_view name, std::uint16_t rclass,
     position_ = nullptr;
     return;
   }
-  // The header wrote a data length of 0 in its last two bytes: the data is
-  // one byte, the length 0 of the empty string.
+  // The header wrote a data length of 0 in its last two bytes. The data is
+  // one byte, the length 0 of the empty string, so the data length is 1.
   const std::size_t data = Offset();
   buffer_.at(data - 1) = std::byte{1};
   buffer_.at(data) = std::byte{0};
   position_ = At(data + 1);
 }
 
-// The PTR record of `service_type` that points at `names.instance`, which
-// is shared: never with the cache-flush bit.
+// The PTR record of `service_type` that points at `names.instance`. The
+// record is shared, so it never has the cache-flush bit.
 mdns_record_t PtrRecord(std::string_view service_type, const Names& names,
                         std::uint32_t ttl) {
   return {
@@ -365,8 +379,8 @@ mdns_record_t PtrRecord(std::string_view service_type, const Names& names,
   };
 }
 
-// The SRV record of `names.instance`: `port` on `names.host`, with priority
-// and weight 0, the only server of the name.
+// The SRV record of `names.instance`: `port` on `names.host`. Its priority
+// and weight are 0, since it is the only server of the name.
 mdns_record_t SrvRecord(const Names& names, std::uint16_t port,
                         std::uint16_t rclass, std::uint32_t ttl) {
   return {
@@ -402,13 +416,14 @@ mdns_record_t ARecord(const Names& names, Ipv4Address address,
   };
 }
 
-// `count` as a header's count, which the size of a message bounds well
+// `count` as a header's count. The size of a message bounds a count well
 // below 2¹⁶.
 std::uint16_t CountOf(std::size_t count) {
   return static_cast<std::uint16_t>(count);
 }
 
-// The response that announces or withdraws `instance`, by `lifetime`.
+// Encodes the response that announces or withdraws `instance`, by
+// `lifetime`.
 std::expected<std::vector<std::byte>, Error> EncodeResponse(
     const Instance& instance, Lifetime lifetime) {
   auto names = NamesOf(instance);
@@ -420,11 +435,11 @@ std::expected<std::vector<std::byte>, Error> EncodeResponse(
   const std::uint32_t host_ttl = announce ? kHostTtl : 0;
   const std::uint32_t other_ttl = announce ? kOtherTtl : 0;
   // The A records belong to the host name, which the machine may own
-  // through another responder: they are announced without the cache-flush
-  // bit, and never withdrawn.
+  // through another responder. So they go without the cache-flush bit, and
+  // a goodbye never withdraws them.
   const std::size_t addresses = announce ? instance.addresses.size() : 0;
   Writer writer;
-  // PTR, SRV, TXT and one A per address, all answers.
+  // The answers: PTR, SRV, TXT, and one A record per address.
   writer.Header(kResponseFlags, 0, CountOf(3 + addresses), 0);
   writer.Record(PtrRecord(instance.service_type, *names, other_ttl));
   writer.Record(SrvRecord(*names, instance.port, unique, host_ttl));
@@ -436,7 +451,8 @@ std::expected<std::vector<std::byte>, Error> EncodeResponse(
   return std::move(writer).Finish();
 }
 
-// A big-endian 16-bit integer `offset` bytes into `bytes`, which holds it.
+// Reads the big-endian 16-bit integer `offset` bytes into `bytes`, which
+// holds all of it.
 std::uint16_t ReadU16(std::span<const std::byte> bytes, std::size_t offset) {
   const std::span<const std::byte> field = bytes.subspan(offset, 2);
   return static_cast<std::uint16_t>(
@@ -444,7 +460,8 @@ std::uint16_t ReadU16(std::span<const std::byte> bytes, std::size_t offset) {
       std::to_integer<unsigned>(field.back()));
 }
 
-// A big-endian 32-bit integer `offset` bytes into `bytes`, which holds it.
+// Reads the big-endian 32-bit integer `offset` bytes into `bytes`, which
+// holds all of it.
 std::uint32_t ReadU32(std::span<const std::byte> bytes, std::size_t offset) {
   return (std::uint32_t{ReadU16(bytes, offset)} << 16U) |
          ReadU16(bytes, offset + 2);
@@ -455,17 +472,19 @@ std::uint32_t ReadU32(std::span<const std::byte> bytes, std::size_t offset) {
 struct Reader {
   // The whole message.
   std::span<const std::byte> bytes;
-  // How far into it the reading is.
+  // How far into the message the reading is, in bytes.
   std::size_t offset = kHeaderSize;
 };
 
-// The malformation error of a message, `what` saying where.
+// The error of a malformed message. `what` says where the message is
+// malformed.
 Error Malformed(std::string_view what) {
   return Invalid(std::format("mdns: malformed message: {}", what));
 }
 
-// The name at `reader.offset`, which it moves past. Fails when the name
-// does not end inside the message.
+// Reads the name at `reader.offset`, and moves the offset past it. Fails
+// when the name does not end inside the message, or points at a malformed
+// label.
 std::expected<std::string, Error> ReadName(Reader& reader) {
   std::size_t end = reader.offset;
   if (mdns_string_skip(reader.bytes.data(), reader.bytes.size(), &end) == 0) {
@@ -475,15 +494,15 @@ std::expected<std::string, Error> ReadName(Reader& reader) {
   const mdns_string_t name =
       mdns_string_extract(reader.bytes.data(), reader.bytes.size(),
                           &reader.offset, text.data(), text.size());
-  // The library leaves the offset where it was when a label it follows a
-  // pointer to is malformed, which the skip does not check.
+  // The skip does not check the labels a pointer leads to. When such a
+  // label is malformed, the library leaves the offset where it was.
   if (reader.offset != end) {
     return std::unexpected(Malformed("a name points at a malformed label"));
   }
   return std::string(text.data(), name.length);
 }
 
-// The question at `reader.offset`, which it moves past.
+// Reads the question at `reader.offset`, and moves the offset past it.
 std::expected<Question, Error> ReadQuestion(Reader& reader) {
   auto name = ReadName(reader);
   if (!name) {
@@ -498,7 +517,8 @@ std::expected<Question, Error> ReadQuestion(Reader& reader) {
   return Question{.name = *std::move(name), .type = type};
 }
 
-// The strings of a TXT record of `length` bytes at `offset` of `bytes`.
+// Reads the strings of a TXT record of `length` bytes at `offset` of
+// `bytes`, the first kMaxTxtEntries at most.
 TxtData ReadTxt(std::span<const std::byte> bytes, std::size_t offset,
                 std::size_t length) {
   std::array<mdns_record_txt_t, kMaxTxtEntries> parsed{};
@@ -507,8 +527,9 @@ TxtData ReadTxt(std::span<const std::byte> bytes, std::size_t offset,
   TxtData txt;
   for (const mdns_record_txt_t& entry : std::span(parsed).first(count)) {
     const auto text = [](mdns_string_t string) {
-      // SAFETY: the library points into the message, at `length` bytes it
-      // has checked are inside it; a missing value is null with length 0.
+      // SAFETY: the library points into the message, at bytes it checked
+      // lie inside the record's `length` bytes. A missing value is null,
+      // with length 0.
       UMBRA_UNSAFE_BUFFER_BEGIN
       return string.length == 0 ? std::string()
                                 : std::string(string.str, string.length);
@@ -520,15 +541,19 @@ TxtData ReadTxt(std::span<const std::byte> bytes, std::size_t offset,
 }
 
 // Fails unless the data of a record of `type`, `length` bytes at `offset`
-// of `bytes`, has the size its type needs: 4 bytes for an A record, and
-// for a PTR or SRV record, its fixed fields and a name that ends inside the
-// data. The library's parsers return zeros for data too short, which would
+// of `bytes`, has the size its type needs:
+//
+// - an A record has 4 bytes;
+// - a PTR or SRV record has its fixed fields, and a name that ends inside
+//   the data.
+//
+// The library's parsers return zeros for data too short. Those zeros would
 // read as the address 0.0.0.0 or the port 0.
 std::expected<void, Error> CheckData(std::span<const std::byte> bytes,
                                      std::uint16_t type, std::size_t offset,
                                      std::size_t length) {
-  // The bytes before the name: none in a PTR record; the priority, weight
-  // and port of an SRV record.
+  // The bytes before the name. A PTR record has none. An SRV record has its
+  // priority, weight and port.
   std::size_t fixed = 0;
   switch (type) {
     case MDNS_RECORDTYPE_A:
@@ -552,8 +577,9 @@ std::expected<void, Error> CheckData(std::span<const std::byte> bytes,
   return {};
 }
 
-// The data of a record of `type`, `length` bytes at `offset` of `bytes`,
-// which CheckData accepted; nullopt for a type umbra does not read.
+// Reads the data of a record of `type`, `length` bytes at `offset` of
+// `bytes`, which CheckData accepted. Returns nullopt for a type umbra does
+// not read.
 std::optional<decltype(Record::data)> ReadData(std::span<const std::byte> bytes,
                                                std::uint16_t type,
                                                std::size_t offset,
@@ -591,8 +617,8 @@ std::optional<decltype(Record::data)> ReadData(std::span<const std::byte> bytes,
   }
 }
 
-// The record at `reader.offset`, in `section`, which it moves past; nullopt
-// for a record of a type umbra does not read.
+// Reads the record at `reader.offset`, in `section`, and moves the offset
+// past it. Returns nullopt for a record of a type umbra does not read.
 std::expected<std::optional<Record>, Error> ReadRecord(Reader& reader,
                                                        Section section) {
   auto name = ReadName(reader);

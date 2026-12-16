@@ -2,18 +2,19 @@
 // Copyright The Umbra Authors
 //
 // What umbra's OptiX programs read and write of a ray's parameter t, typed
-// (include/umbra/math/ray.h): the trace of a ray, the range of t the current
-// ray is traced over, the report of an intersection, and t as the 32 bits of
-// a payload register. OptiX holds t as a float, which counts lengths of the
-// ray's direction, whatever its length; each function here converts it once,
-// beside the intrinsic that takes it, so that no program reads or writes the
-// raw number (docs/adr/0069-quantities-carry-their-unit.md). Part of the
-// OptiX bridge (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+// (include/umbra/math/ray.h). The functions trace a ray, read the range of t
+// the current ray is traced over, report an intersection, and hold t in the
+// 32 bits of a payload register. OptiX holds t as a float. The ray
+// parameter t counts lengths of the ray's direction, whatever its length.
+// Each function converts t once, beside the intrinsic that takes it. So no
+// program reads or writes the raw number
+// (docs/adr/0069-quantities-carry-their-unit.md). Part of the OptiX bridge
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 //
-// Device code, for nvcc only. Every function is inlined into the program that
-// calls it, as OptiX asks of the callers of its intrinsics, and costs nothing
-// over the intrinsic. See src/device/gpu/backend/pipeline.h for the programs
-// and how OptiX runs them.
+// GPU code, for nvcc only. Every function is inlined into the program that
+// calls it, as OptiX asks of the callers of its intrinsics. A function costs
+// nothing over its intrinsic. See src/device/gpu/backend/pipeline.h for the
+// programs and how OptiX runs them.
 
 #pragma once
 
@@ -26,37 +27,39 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::optix {
 
-// A ray to trace, in world space, over a range of t at a time.
+// A ray to trace, in world space, over one range of t.
 struct Ray {
   float3 origin;
-  // Of any length: t counts lengths of it.
+  // Of any length; t counts lengths of it.
   float3 direction;
   // The range of t it is traced over, both ends included.
   math::RayParameter<float> t_min;
   math::RayParameter<float> t_max;
-  // From 0, when the shutter opens, to 1, when it closes.
+  // The ray's time within the shutter: 0 when the shutter opens,
+  // 1 when it closes.
   float time;
 };
 
 // What a trace does besides finding the nearest hit: which instances it
-// sees, its flags, and the shader binding table's records it runs.
+// sees, its flags, and which SBT records it runs.
 struct TraceOptions {
-  // The instances it sees: those whose mask shares a bit with this one.
+  // Selects the instances the trace sees: those whose mask shares a bit
+  // with this one.
   OptixVisibilityMask mask;
-  // OptixRayFlags, joined.
+  // OptixRayFlags, joined with bitwise or.
   unsigned int flags;
   // The offset of the hit records among those of an instance.
   unsigned int sbt_offset;
-  // The records between two geometries of a GAS.
+  // The number of records from one geometry of a GAS to the next.
   unsigned int sbt_stride;
   // The index of the miss record.
   unsigned int miss_record;
 };
 
-// Traces `ray` through `top`, as `options` says. The programs it runs read
-// and write `payload`, up to 32 registers. The ray is taken by value: by
-// reference, OptiX's compiler fails with an internal error on the
-// unoptimized PTX of a debug build.
+// Traces `ray` through `top`, as `options` says. The programs the trace
+// runs read and write `payload`, up to 32 registers. The ray is passed by
+// value. Passed by reference, the ray makes OptiX's compiler fail with an
+// internal error on the unoptimized PTX of a debug build.
 template <typename... Payload>
 __device__ __forceinline__ void Trace(OptixTraversableHandle top, Ray ray,
                                       const TraceOptions& options,
@@ -72,16 +75,16 @@ __device__ __forceinline__ math::RayParameter<float> RayMin() {
   return math::RayParameter<float>(optixGetRayTmin());
 }
 
-// The farthest t at which the current ray may still meet something: in an
-// intersection program, the nearest hit so far, and in a closest-hit
-// program, the hit itself. It is the same in every space.
+// The farthest t at which the current ray may still meet something. In an
+// intersection program, it is the nearest hit so far. In a closest-hit
+// program, it is the hit itself. The value is the same in every space.
 __device__ __forceinline__ math::RayParameter<float> RayMax() {
   return math::RayParameter<float>(optixGetRayTmax());
 }
 
-// Reports that the current ray meets the primitive at `parameter`, with the
-// hit kind `kind` and `attributes`, up to 8 registers, for the programs that
-// take the hit. OptiX ignores it outside the ray's range.
+// Reports that the current ray meets the primitive at `parameter`. `kind`
+// is the hit kind. The `attributes`, up to 8 registers, go to the programs
+// that take the hit. OptiX ignores a report outside the ray's range.
 template <typename... Attributes>
 __device__ __forceinline__ void ReportIntersection(
     math::RayParameter<float> parameter, unsigned int kind,
@@ -89,7 +92,7 @@ __device__ __forceinline__ void ReportIntersection(
   optixReportIntersection(parameter.Value(), kind, attributes...);
 }
 
-// `parameter` as the bits of a payload register.
+// `parameter` as the 32 bits of a payload register.
 __device__ __forceinline__ unsigned int PayloadOf(
     math::RayParameter<float> parameter) {
   return __float_as_uint(parameter.Value());

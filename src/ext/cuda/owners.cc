@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the CUDA bridge allocates, fills and frees memory on a GPU, and makes
-// and destroys streams.
+// How the CUDA bridge allocates, fills and frees memory on a GPU, and
+// creates and destroys streams.
 //
-// 1. An allocation of 0 bytes makes an empty buffer, without a call.
-// 2. A write or a copy checks its bounds on the host first, then queues an
-//    asynchronous copy on the stream.
-// 3. A release in a destructor cannot fail the caller: it logs a warning,
-//    and logs instead the formatting's exception if formatting throws.
-// 4. An allocation records the current GPU's ordinal in the buffer, and
-//    adds its bytes to that GPU's held bytes, which its free takes off; a
-//    write from the host adds its bytes to the GPU's uploaded bytes. The
-//    counts are relaxed atomics, which order nothing else.
+// 1. An allocation of 0 bytes makes an empty buffer, without a call to the
+//    runtime.
+// 2. A write or a copy checks its bounds on the host first. Then it queues
+//    an asynchronous copy on the stream.
+// 3. A release in a destructor cannot fail the caller, so it logs a
+//    warning. If formatting the warning throws, the release logs the
+//    exception's message instead.
+// 4. The buffers count their bytes per GPU:
+//    a. An allocation records the current GPU's ordinal in the buffer. It
+//       adds its bytes to that GPU's held bytes.
+//    b. A free takes the bytes off, whether or not the runtime frees them.
+//    c. A write from the host adds its bytes to the GPU's uploaded bytes.
+//    d. The counts are relaxed atomics, which order nothing else.
 
 #include "umbra/ext/cuda/owners.h"
 
@@ -42,8 +46,8 @@
 namespace umbra::ext::cuda {
 namespace {
 
-// Fails when `bytes` bytes at `offset` do not fit in `size`; written so
-// that no sum can overflow.
+// Fails when `bytes` bytes at `offset` do not fit in `size`. The test is
+// written so that no sum can overflow.
 Result<void> CheckFits(std::size_t bytes, std::size_t offset,
                        std::size_t size) {
   if (offset > size || bytes > size - offset) {
@@ -54,8 +58,8 @@ Result<void> CheckFits(std::size_t bytes, std::size_t offset,
   return {};
 }
 
-// The counts of one GPU's buffers, as atomics, so that devices on other
-// GPUs, on threads of their own, count at once.
+// The counts of one GPU's buffers, as atomics. Threads of several devices
+// may then count at the same time.
 struct AtomicCounts {
   // See BufferCounts::held_bytes.
   std::atomic<std::uint64_t> held_bytes{0};
@@ -63,14 +67,15 @@ struct AtomicCounts {
   std::atomic<std::uint64_t> uploaded_bytes{0};
 };
 
-// The counts of the GPU of CUDA ordinal `ordinal`, or none for an ordinal
-// not counted.
+// The counts of the GPU of CUDA ordinal `ordinal`, or null for an ordinal
+// that is not counted.
 AtomicCounts* UMBRA_NULLABLE CountsAt(int ordinal) {
   static std::array<AtomicCounts, kMaxCountedGpus> counts;
   if (ordinal < 0 || ordinal >= kMaxCountedGpus) {
     return nullptr;
   }
-  // In range, checked above; the hardened span aborts otherwise.
+  // The check above keeps `ordinal` in range. The hardened span aborts
+  // otherwise.
   return &std::span(counts)
               .subspan(static_cast<std::size_t>(ordinal), 1)
               .front();

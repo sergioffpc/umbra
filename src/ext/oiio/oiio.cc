@@ -2,45 +2,45 @@
 // Copyright The Umbra Authors
 //
 // The OpenImageIO bridge: its process settings, and the writing and reading
-// of OpenEXR files. The file has no theory of its own; what a render
-// product holds is explained in include/umbra/render/render_vars.h.
+// of OpenEXR files. The file has no theory of its own. What a render
+// product holds is in include/umbra/render/render_vars.h.
 //
 // How an OpenEXR file is written:
-//   1. Check that every layer holds one value per channel per pixel of the
-//      data window.
-//   2. Create the file's missing parent directories.
-//   3. Build its spec: the data and display windows, the channels named
-//      "<layer>.<channel>" with their formats, ZIP compression, and the
-//      camera's matrices, pixel aspect ratio, software, frame and frame
-//      rate.
-//   4. Interleave the layers into one array of every channel of a pixel,
-//      pixel after pixel, and write it as floats, which OpenImageIO stores
-//      in each channel's format, into the file's name with .tmp appended.
-//   5. Rename it over the file, so the file is never left half written; on
-//      any failure, remove the temporary file. One function,
-//      WriteThenRename, does steps 2 and 5 for every kind of file, and
-//      names the temporary file of step 4.
+// 1. Check that every layer holds one value per channel per pixel of the
+//    data window.
+// 2. Create the file's missing parent directories.
+// 3. Build its spec: the data and display windows, and the channels, named
+//    "<layer>.<channel>", with their formats. Add ZIP compression, the
+//    camera's matrices, the pixel aspect ratio and the chromaticities. Add
+//    the software, the frame and the frame rate.
+// 4. Interleave the layers into one array, every channel of a pixel
+//    together. Write it as floats into the temporary file, the file's name
+//    with .tmp appended. OpenImageIO stores each channel in its format.
+// 5. Rename the temporary file over the file, so the file is never half
+//    written. On any failure, remove the temporary file.
 //
-// A multipart file is written the same way, one spec per part, all float,
-// each named and carrying its attributes; the temporary file is opened with
-// every part's spec, each part appended in turn, and flushed to the disk
-// (fsync) before the rename, so that the rename never puts in place a file
-// the disk does not hold yet.
+// WriteThenRename does steps 2 and 5 for every kind of file. It also names
+// the temporary file of step 4.
+//
+// A multipart file is written the same way, with one spec per part. Every
+// channel is float. Each spec carries the part's name and attributes. The
+// temporary file opens with every part's spec, and each part is appended in
+// turn. Then fsync flushes it to the disk before the rename. So the rename
+// never puts in place a file the disk does not hold yet.
 //
 // How the R, G and B of a layer are read:
-//   1. Open the file and find the three channels "<layer>.R", "<layer>.G"
-//      and "<layer>.B" among its channels, in whatever order it keeps them.
-//   2. Read the contiguous run of channels that holds all three, as floats,
-//      in one pass over the file's compressed scanlines.
-//   3. Pick R, G and B of each pixel out of that run.
+// 1. Open the file. Find the channels "<layer>.R", "<layer>.G" and
+//    "<layer>.B", in whatever order the file keeps them.
+// 2. Read the contiguous run of channels that holds all three, as floats.
+//    One pass over the file's compressed scanlines reads it.
+// 3. Pick R, G and B of each pixel out of that run.
 //
 // How a multipart file is read back:
-//   1. Open the file; each part is a subimage OpenImageIO seeks to in turn,
-//      until it finds none.
-//   2. Take each part's name, windows, channel names and the attributes of
-//      its header that are strings, integers, doubles or made of floats.
-//   3. Read every channel of the part as floats, interleaved as they were
-//      written.
+// 1. Open the file. Each part is a subimage. OpenImageIO seeks to each in
+//    turn, until it finds none.
+// 2. Take each part's name, windows and channel names. Take the attributes
+//    of its header that are strings, integers, doubles or made of floats.
+// 3. Read every channel of the part as floats, interleaved as written.
 
 #include "umbra/ext/oiio/oiio.h"
 
@@ -73,7 +73,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 
-// open, fsync and close are POSIX's.
+// open, read, fsync and close are POSIX's.
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -83,8 +83,8 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// Sets a global integer attribute of OpenImageIO; fails with kUnavailable
-// and OpenImageIO's reason when it rejects it.
+// Sets a global integer attribute of OpenImageIO. Fails with kUnavailable
+// and OpenImageIO's reason when OpenImageIO rejects it.
 std::expected<void, Error> SetAttribute(std::string_view name, int value) {
   if (!OIIO::attribute(name, value)) {
     return std::unexpected(
@@ -95,18 +95,18 @@ std::expected<void, Error> SetAttribute(std::string_view name, int value) {
   return {};
 }
 
-// "cannot write '<file>': <reason>".
+// The error "cannot write '<file>': <reason>", with kUnavailable.
 Error CannotWrite(std::string_view file, std::string_view reason) {
   return {ErrorCode::kUnavailable,
           std::format("cannot write '{}': {}", file, reason)};
 }
 
-// Writes the file `file` whole or not at all, and gives its size: creates
-// its missing parent directories, has `write` write it into `<file>.tmp`,
-// given as a path, then renames that over `file`. On any failure, the
-// temporary file is removed and `file` is left as it was; what `write`
-// throws is caught. Fails with kUnavailable and the reason, `write`'s or
-// the system's.
+// Writes the file `file` whole or not at all, and gives its size in bytes.
+// It creates the missing parent directories. `write` writes the temporary
+// file `<file>.tmp`, given as a path. Then the temporary file is renamed
+// over `file`. On any failure, the temporary file is removed and `file`
+// stays as it was. It catches what `write` throws. Fails with kUnavailable
+// and the reason, from `write` or from the system.
 template <typename Write>
   requires std::is_invocable_r_v<std::expected<void, Error>, const Write&,
                                  const std::filesystem::path&>
@@ -128,8 +128,8 @@ std::expected<std::uintmax_t, Error> WriteThenRename(std::string_view file,
     written = std::unexpected(CannotWrite(file, exception.what()));
   }
   auto bytes = written.and_then([&] -> std::expected<std::uintmax_t, Error> {
-    // Its size read before the rename, while no other process can have
-    // replaced it: the bytes the rename puts in place.
+    // The size is read before the rename, while no other process can have
+    // replaced the file. So it counts the bytes the rename puts in place.
     const std::uintmax_t size = std::filesystem::file_size(temporary, error);
     if (!error) {
       std::filesystem::rename(temporary, target, error);
@@ -145,22 +145,22 @@ std::expected<std::uintmax_t, Error> WriteThenRename(std::string_view file,
   return bytes;
 }
 
-// The channels of an image: their names, the format of the spec and, when
-// they differ, each channel's format.
+// The channels of an image: their names, the spec's format, and each
+// channel's format when they differ.
 struct Channels {
   // "<layer>.<channel>", in the order written.
   std::vector<std::string> names;
-  // The spec's format: the channels' common one, or float.
+  // The spec's format: the format the channels share, or else float.
   OIIO::TypeDesc format = OIIO::TypeDesc::FLOAT;
-  // Each channel's format when they differ; empty otherwise.
+  // Each channel's format when they differ. Empty otherwise.
   std::vector<OIIO::TypeDesc> formats;
 };
 
 // The channels of `image`. When every channel has the same format, that
-// format is the spec's and `formats` is empty, since OpenImageIO's OpenEXR
-// writer ignores per-channel formats that are all equal and writes the
-// spec's format. When they differ, they are in `formats` and the spec's
-// format is float, the most precise of them.
+// format is the spec's, and `formats` is empty. OpenImageIO's OpenEXR writer
+// ignores per-channel formats that are all equal, and writes the spec's.
+// When the formats differ, they go in `formats`. The spec's format is then
+// float, the most precise of them.
 Channels ChannelsOf(const ExrImage& image) {
   Channels channels;
   for (const ExrLayer& layer : image.layers) {
@@ -225,8 +225,8 @@ OIIO::ImageSpec SpecOf(const ExrImage& image) {
   return spec;
 }
 
-// The pixels of `image`'s layers, interleaved: every channel of a pixel,
-// layer after layer, one pixel after another.
+// The pixels of `image`'s layers, interleaved. Each pixel holds every
+// channel, layer after layer. The pixels follow one another.
 std::vector<float> Interleaved(const ExrImage& image, std::size_t channels) {
   const std::size_t pixels = static_cast<std::size_t>(image.data_size.at(0)) *
                              static_cast<std::size_t>(image.data_size.at(1));
@@ -264,7 +264,7 @@ std::expected<void, Error> WriteTo(const ExrImage& image,
   return {};
 }
 
-// The channels of every layer of `image`.
+// The number of channels over every layer of `image`.
 std::uint64_t ChannelCountOf(const ExrImage& image) {
   std::uint64_t channels = 0;
   for (const ExrLayer& layer : image.layers) {
@@ -273,15 +273,15 @@ std::uint64_t ChannelCountOf(const ExrImage& image) {
   return channels;
 }
 
-// "cannot read '<file>': <reason>".
+// The error "cannot read '<file>': <reason>", with kUnavailable.
 Error CannotRead(std::string_view file, std::string_view reason) {
   return {ErrorCode::kUnavailable,
           std::format("cannot read '{}': {}", file, reason)};
 }
 
-// The input of the OpenEXR file `file`, opened. Fails with kNotFound when
-// it does not exist, and kUnavailable when OpenImageIO cannot open it as an
-// OpenEXR file.
+// Opens the OpenEXR file `file` for reading. Fails with kNotFound when the
+// file does not exist. Fails with kUnavailable when OpenImageIO cannot open
+// it as an OpenEXR file.
 std::expected<std::unique_ptr<OIIO::ImageInput>, Error> OpenExr(
     std::string_view file) {
   std::error_code error;
@@ -300,8 +300,8 @@ std::expected<std::unique_ptr<OIIO::ImageInput>, Error> OpenExr(
   return input;
 }
 
-// The layer of the channel `channel`: its name before the last dot, or ""
-// without one.
+// The layer of the channel `channel`: its name before the last dot. A name
+// without a dot is in the layer "".
 std::string_view LayerOf(std::string_view channel) {
   const std::size_t dot = channel.rfind('.');
   return dot == std::string_view::npos ? std::string_view()
@@ -393,8 +393,8 @@ std::expected<std::array<int, 3>, Error> RgbIndices(const OIIO::ImageSpec& spec,
   return indices;
 }
 
-// The R, G and B of each pixel of `channels`, `run` channels per pixel
-// from the channel `first`, at `indices`.
+// Picks the R, G and B of each pixel out of `channels`. Each pixel holds
+// `run` channels, from the channel `first`. R, G and B are at `indices`.
 std::vector<float> PickRgb(std::span<const float> channels, std::size_t run,
                            int first, const std::array<int, 3>& indices) {
   const std::size_t pixels = channels.size() / run;
@@ -413,8 +413,8 @@ std::vector<float> PickRgb(std::span<const float> channels, std::size_t run,
   return rgb;
 }
 
-// The R, G and B of `layer` read from `input`, opened on `file`, in one
-// read of the contiguous run of channels that holds them; see ReadExrRgb.
+// Reads the R, G and B of `layer` from `input`, open on `file`. One read
+// takes the contiguous run of channels that holds them. See ReadExrRgb.
 std::expected<std::vector<float>, Error> ReadRgb(OIIO::ImageInput& input,
                                                  std::string_view file,
                                                  std::string_view layer) {
@@ -460,8 +460,8 @@ std::vector<ExrReadAttribute> ReadAttributesOf(const OIIO::ImageSpec& spec) {
   return attributes;
 }
 
-// The part `part` of `input`, open on `file` and sought to it, with its
-// pixels as floats.
+// Reads the part `part` of `input`, with its pixels as floats. `input` is
+// open on `file`, and already sought to the part.
 std::expected<ExrReadPart, Error> ReadPart(OIIO::ImageInput& input,
                                            std::string_view file, int part) {
   const OIIO::ImageSpec& spec = input.spec();
@@ -483,8 +483,9 @@ std::expected<ExrReadPart, Error> ReadPart(OIIO::ImageInput& input,
   return read;
 }
 
-// Sets the attribute `name` of `spec` to `value`: a string or an int as
-// OIIO takes them, a double as one, which OIIO would take as a float.
+// Sets the attribute `name` of `spec` to `value`. A string or an int goes
+// in as OIIO takes it. A double is stored as a double explicitly, since
+// OIIO would take it as a float.
 template <typename Value>
 void SetAttribute(OIIO::ImageSpec& spec, std::string_view name,
                   const Value& value) {
@@ -525,7 +526,7 @@ OIIO::ImageSpec SpecOf(const ExrPart& part) {
   return spec;
 }
 
-// The pixels of `part`'s layers, interleaved as Interleaved does.
+// The pixels of `part`'s layers, interleaved as Interleaved does it.
 std::vector<float> InterleavedOf(const ExrPart& part, std::size_t channels) {
   const ExrImage image{
       .file = {},
@@ -544,8 +545,8 @@ std::vector<float> InterleavedOf(const ExrPart& part, std::size_t channels) {
   return Interleaved(image, channels);
 }
 
-// Flushes the file at `path` to the disk. Fails with kUnavailable and the
-// system's reason.
+// Flushes the file at `path` to the disk. `file` names it in an error.
+// Fails with kUnavailable and the system's reason.
 std::expected<void, Error> Flush(std::string_view file,
                                  const std::filesystem::path& path) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX's open.
@@ -565,7 +566,7 @@ std::expected<void, Error> Flush(std::string_view file,
 }
 
 // Writes `parts` to `path`, the temporary file of `file`, and flushes it.
-// Fails with kUnavailable and OpenImageIO's or the system's reason.
+// Fails with kUnavailable and the reason, from OpenImageIO or the system.
 std::expected<void, Error> WritePartsTo(std::string_view file,
                                         std::span<const ExrPart> parts,
                                         const std::filesystem::path& path) {
@@ -600,7 +601,7 @@ std::expected<void, Error> WritePartsTo(std::string_view file,
   return Flush(file, path);
 }
 
-// The channels of every layer of `parts`.
+// The number of channels over every layer of `parts`.
 std::uint64_t ChannelCountOf(std::span<const ExrPart> parts) {
   std::uint64_t channels = 0;
   for (const ExrPart& part : parts) {
@@ -612,7 +613,7 @@ std::uint64_t ChannelCountOf(std::span<const ExrPart> parts) {
 }
 
 // Checks that every layer of `part` holds one value per channel per pixel
-// of its data window.
+// of its data window. Fails with kInternal otherwise.
 std::expected<void, Error> CheckLayers(std::string_view file,
                                        const ExrPart& part) {
   for (const ExrLayer& layer : part.layers) {
@@ -629,8 +630,8 @@ std::expected<void, Error> CheckLayers(std::string_view file,
   return {};
 }
 
-// Checks that `parts`, of the file `file`, are at least one, and that
-// their layers are whole, as CheckLayers does.
+// Checks that the file `file` has at least one part. Checks the layers of
+// each part as CheckLayers does. Fails with kInternal otherwise.
 std::expected<void, Error> CheckParts(std::string_view file,
                                       std::span<const ExrPart> parts) {
   if (parts.empty()) {
@@ -645,7 +646,8 @@ std::expected<void, Error> CheckParts(std::string_view file,
   return {};
 }
 
-// Reads every part of `input`, the multipart file `file`, in its order.
+// Reads every part of `input`, the multipart file `file`, in the file's
+// order.
 std::expected<std::vector<ExrReadPart>, Error> ReadParts(
     OIIO::ImageInput& input, std::string_view file) {
   std::vector<ExrReadPart> parts;
@@ -775,8 +777,8 @@ std::expected<ExrWritten, Error> WriteExr(const ExrImage& image) {
 }
 
 std::expected<void, Error> Initialize() {
-  // Parallel loops run on the process's oneTBB pool, and OpenEXR decodes on
-  // the calling thread instead of a pool of its own (-1: none).
+  // Parallel loops run on the process's oneTBB pool. OpenEXR decodes on the
+  // calling thread, with no pool of its own (-1: none).
   auto configured = SetAttribute("use_tbb", 1).and_then([] {
     return SetAttribute("exr_threads", -1);
   });

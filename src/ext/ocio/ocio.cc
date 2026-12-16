@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The OpenColorIO bridge: its logging, its config, and the conversion of
-// colors into ACEScg and out of it, through a view, to a display. Color spaces
-// and their transforms are explained in include/umbra/ext/ocio/ocio.h.
+// The OpenColorIO bridge: its logging, its config, and its conversions of
+// colors. Colors convert into ACEScg, and out of ACEScg through a view to an
+// OpenColorIO display. See include/umbra/ext/ocio/ocio.h for color spaces and
+// their transforms.
 //
 // How a color converts into ACEScg:
-//   1. Check that the numbers are whole RGB triples.
-//   2. Find the source color space and ACEScg in the current config, by
-//      name or alias.
-//   3. Ask the config for the processor from one to the other, which it
-//      builds once (decode, matrices, adaptation) and caches, and take its
-//      CPU form.
-//   4. Apply it in place to the triples, as an image one row high and one
-//      pixel per triple.
+// 1. Check that the numbers are whole RGB triples.
+// 2. Find the source color space and ACEScg in the current config, by name or
+//    alias.
+// 3. Ask the config for the processor from one space to the other, and take
+//    its CPU form. The processor holds the decode, the matrices and the
+//    adaptation. The config builds it once and caches it.
+// 4. Apply the processor in place to the triples. They form an image one row
+//    high, with one pixel per triple.
+//
+// A conversion to an OpenColorIO display takes steps 2 to 4. It finds ACEScg
+// and the display's view. Its processor runs from ACEScg through that view.
 
 #include "umbra/ext/ocio/ocio.h"
 
@@ -46,25 +50,25 @@ using ::umbra::core::ErrorCode;
 using ::umbra::core::LogComponent;
 using ::umbra::core::LogLevel;
 
-// The built-in config umbra uses when $OCIO is unset or empty: the CG config
-// (see ocio.h) that docs/adr/0007-spectral-rendering-from-acescg.md names.
-// Named explicitly, so that the config does not depend on what ocio://default
-// resolves to.
+// The built-in config umbra uses when $OCIO is unset or empty. It is the CG
+// config (see ocio.h) that docs/adr/0007-spectral-rendering-from-acescg.md
+// names. umbra names it explicitly, so the config does not depend on what
+// ocio://default resolves to.
 constexpr const char* kDefaultConfig = "ocio://cg-config-latest";
 
-// The reference color space, by its name in the configs (see ocio.h).
+// The reference color space, by its name in the configs. See ocio.h.
 constexpr const char* kReferenceSpace = "ACEScg";
 
-// A prefix OpenColorIO puts on its messages, and its level.
+// A prefix OpenColorIO puts on its messages, with the level it stands for.
 struct Prefix {
-  // The prefix, with the space after it.
+  // The prefix, with the space that follows it.
   std::string_view text;
   // umbra's level for a message with that prefix.
   LogLevel level;
 };
 
-// The prefixes of OpenColorIO's levels. Its info messages are details of
-// its work, logged as debug.
+// The prefixes of OpenColorIO's levels. OpenColorIO's info messages are
+// details of its work, so umbra logs them as debug.
 constexpr auto kPrefixes = std::to_array<Prefix>({
     {.text = "[OpenColorIO Error]: ", .level = LogLevel::kError},
     {.text = "[OpenColorIO Warning]: ", .level = LogLevel::kWarning},
@@ -72,8 +76,9 @@ constexpr auto kPrefixes = std::to_array<Prefix>({
     {.text = "[OpenColorIO Debug]: ", .level = LogLevel::kDebug},
 });
 
-// OpenColorIO's logging function: one line per call, with its level in a
-// prefix, which umbra's own line replaces.
+// OpenColorIO's logging function. Each call is one line, with its level in a
+// prefix. umbra drops the prefix and logs the rest at the prefix's level. A
+// line with no known prefix logs as debug.
 void LogFromOcio(const char* const message) {
   std::string_view text(message);
   LogLevel level = LogLevel::kDebug;
@@ -87,8 +92,9 @@ void LogFromOcio(const char* const message) {
   core::Log(level, LogComponent::kOcio, text);
 }
 
-// OpenColorIO's level for the ocio component's threshold. OpenColorIO has
-// no error level of its own: errors come with warnings.
+// OpenColorIO's level for the ocio component's threshold: debug when the
+// component logs debug, warning otherwise. OpenColorIO has no error level of
+// its own. Its errors come with its warnings.
 colorio::LoggingLevel OcioLoggingLevel() {
   if (core::IsLogEnabled(LogComponent::kOcio, LogLevel::kDebug)) {
     return colorio::LOGGING_LEVEL_DEBUG;
@@ -96,13 +102,14 @@ colorio::LoggingLevel OcioLoggingLevel() {
   return colorio::LOGGING_LEVEL_WARNING;
 }
 
-// Whether $OCIO names a config.
+// Whether $OCIO names a config: it is set and not empty.
 bool IsOcioSet() {
   return colorio::IsEnvVariablePresent("OCIO") &&
          !std::string_view(colorio::GetEnvVariable("OCIO")).empty();
 }
 
-// The config $OCIO names, or the built-in CG one.
+// The config $OCIO names, or the built-in CG config without $OCIO. Throws
+// when OpenColorIO cannot load it.
 colorio::ConstConfigRcPtr LoadConfig() {
   if (IsOcioSet()) {
     return colorio::Config::CreateFromEnv();
@@ -110,8 +117,8 @@ colorio::ConstConfigRcPtr LoadConfig() {
   return colorio::Config::CreateFromBuiltinConfig(kDefaultConfig);
 }
 
-// The color space named, or aliased, `name` in `config`, or kNotFound,
-// naming the config.
+// The color space that `name` names or aliases in `config`. Fails with
+// kNotFound, naming the config, when there is no such color space.
 std::expected<colorio::ConstColorSpaceRcPtr, Error> FindColorSpace(
     const colorio::Config& config, std::string_view name) {
   colorio::ConstColorSpaceRcPtr space =
@@ -125,8 +132,8 @@ std::expected<colorio::ConstColorSpaceRcPtr, Error> FindColorSpace(
   return space;
 }
 
-// Checks that `config` has the display `display` and its view `view`; fails
-// with kNotFound, naming both and the config, otherwise.
+// Checks that `config` has the display `display` and its view `view`. Fails
+// with kNotFound otherwise, naming both and the config.
 std::expected<void, Error> FindDisplayView(const colorio::Config& config,
                                            std::string_view display,
                                            std::string_view view) {
@@ -215,7 +222,8 @@ std::expected<void, Error> ConvertToAcescg(std::string_view color_space,
     // The config caches its processors: asking again is cheap.
     const colorio::ConstCPUProcessorRcPtr processor =
         config->getProcessor(*source, *reference)->getDefaultCPUProcessor();
-    // The triples are packed RGB: one channel after another, no alpha.
+    // The triples are packed RGB: one channel after another, with no
+    // alpha.
     const colorio::PackedImageDesc image(
         rgb.data(), static_cast<std::int64_t>(rgb.size() / 3), 1, 3);
     processor->apply(image);
@@ -228,7 +236,7 @@ std::expected<void, Error> ConvertToAcescg(std::string_view color_space,
   return {};
 }
 
-// OpenColorIO reads the pixels as packed RGB: each three floats and
+// OpenColorIO reads the pixels as packed RGB. Each pixel is three floats and
 // nothing else.
 static_assert(sizeof(std::array<float, 3>) == 3 * sizeof(float));
 

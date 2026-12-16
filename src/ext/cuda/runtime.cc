@@ -3,10 +3,10 @@
 //
 // How the CUDA bridge calls the runtime.
 //
-// 1. Each call hands the runtime its arguments and turns its error code
-//    into a message with Check.
-// 2. A failure to describe a GPU also clears the runtime's last error, so
-//    that the calls after it do not report it again.
+// 1. Each call hands the runtime its arguments. Check turns the runtime's
+//    error code into a message.
+// 2. A failure to describe a GPU also clears the runtime's last error. So
+//    the calls after it do not report the error again.
 
 #include "umbra/ext/cuda/runtime.h"
 

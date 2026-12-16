@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The calls into OptiX's host API that the GPU module makes, each failing
-// with OptiX's message: what compiles programs into a pipeline and launches
-// it, and what builds acceleration structures. A call that succeeds formats
-// no message. The messages OptiX writes while it compiles are logged at
-// debug level. Part of the OptiX bridge
-// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md); see
+// The calls the GPU module makes into OptiX's host API. They compile
+// programs into a pipeline, launch the pipeline, and build acceleration
+// structures. Each call fails with OptiX's message. A call that succeeds
+// formats no message. The bridge logs at debug level the messages OptiX
+// writes while it compiles. Part of the OptiX bridge
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md). See
 // src/device/gpu/backend/pipeline.h for what a pipeline, a program group,
 // the SBT and an acceleration structure are.
 
@@ -29,13 +29,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::optix {
 
-// Each call fails with OptiX's message, "OptiX: <what>: <message> (<name>)",
-// and takes `what` either made (core::LazyFormat) or as a format string and
-// its arguments, which it formats only when it fails.
+// Each call fails with OptiX's message, "OptiX: <what>: <message> (<name>)".
+// Each call takes `what` either made, as a core::LazyFormat, or as a format
+// string and its arguments. It formats `what` only on failure.
 
-// Compiles the module of `input`, PTX or OptiX-IR, on `context`, for the
-// GPU of the context, with the same pipeline options the pipeline will be
-// linked with.
+// Compiles the module of `input`, PTX or OptiX-IR, on `context` for the
+// context's GPU. `pipeline` holds the options the pipeline is linked with.
 [[nodiscard]] Result<Module> CreateModule(
     OptixDeviceContext context, const OptixModuleCompileOptions& options,
     const OptixPipelineCompileOptions& pipeline, std::span<const char> input,
@@ -52,8 +51,10 @@ template <typename... Args>
       core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// Creates the program groups `descriptions` describe on `context`, one into
-// each of `groups`, which has as many: those it made even when it fails.
+// Creates on `context` the program groups that `descriptions` describe, one
+// into each element of `groups`. `groups` has as many elements as
+// `descriptions`. Even when the call fails, `groups` owns the groups OptiX
+// made.
 [[nodiscard]] Result<void> CreateProgramGroups(
     OptixDeviceContext context,
     std::span<const OptixProgramGroupDesc> descriptions,
@@ -90,7 +91,7 @@ template <typename... Args>
       core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// The call depths `pipeline`'s stacks are sized for: OptiX sizes each
+// The call depths that a pipeline's stacks are sized for. OptiX sizes each
 // thread's stack for the deepest chain of calls the programs make.
 struct CallDepths {
   // The deepest nesting of optixTrace: 1 when only ray generation traces.
@@ -122,9 +123,9 @@ template <typename... Args>
       core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// Writes the header of an SBT record of `group` into `header`, of at least
-// OPTIX_SBT_RECORD_HEADER_SIZE bytes: what tells OptiX which program group
-// the record runs.
+// Writes the header of an SBT record of `group` into `header`. The header
+// tells OptiX which program group the record runs. Fails when `header` has
+// fewer than OPTIX_SBT_RECORD_HEADER_SIZE bytes.
 [[nodiscard]] Result<void> PackHeader(OptixProgramGroup group,
                                       std::span<char> header,
                                       const core::LazyFormat& what);
@@ -147,19 +148,19 @@ struct LaunchSize {
   std::uint32_t depth = 0;
 };
 
-// GPU memory: its address and its size in bytes.
+// A span of GPU memory: its address and its size in bytes.
 struct DeviceMemory {
-  // Where it begins, on the GPU.
+  // Where the memory begins, on the GPU.
   CUdeviceptr address = 0;
-  // Its length in bytes.
+  // The memory's length in bytes.
   std::size_t size = 0;
 };
 
-// A launch of a pipeline: its launch parameters, in the GPU's memory, its
-// SBT and its size.
+// A launch of a pipeline: its launch parameters in GPU memory, its SBT and
+// its size.
 struct LaunchRequest {
   // The launch parameters, which OptiX copies into the programs' constant
-  // memory; their size must be the pipeline's.
+  // memory. Their size must be the size the pipeline declares.
   DeviceMemory params;
   // Where the records of each kind of program are.
   OptixShaderBindingTable sbt{};
@@ -167,8 +168,8 @@ struct LaunchRequest {
   LaunchSize size;
 };
 
-// Queues on `stream` the launch of `pipeline` that `request` describes; it
-// returns before the launch runs.
+// Queues on `stream` the launch of `pipeline` that `request` describes. The
+// call returns before the launch runs.
 [[nodiscard]] Result<void> Launch(OptixPipeline pipeline, CUstream stream,
                                   const LaunchRequest& request,
                                   const core::LazyFormat& what);
@@ -182,8 +183,8 @@ template <typename... Args>
                 core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// The memory a build of `inputs` as `options` say needs: its output, and
-// the temporary memory of a build anew and of an update.
+// The memory that a build of `inputs` with `options` needs: the output, and
+// the temporary memory of a full build and of an update.
 [[nodiscard]] Result<OptixAccelBufferSizes> AccelMemoryUsage(
     OptixDeviceContext context, const OptixAccelBuildOptions& options,
     std::span<const OptixBuildInput> inputs, const core::LazyFormat& what);
@@ -198,22 +199,23 @@ template <typename... Args>
       core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// A build of an acceleration structure: of `inputs`, as `options` say, with
-// the temporary memory `temp`, into `output`.
+// A build of an acceleration structure over `inputs`, with `options`. The
+// build uses the temporary memory `temp` and writes into `output`.
 struct AccelBuildRequest {
-  // Its flags, whether it builds anew or updates, and its motion.
+  // The build's flags, whether it builds anew or updates, and its motion.
   OptixAccelBuildOptions options;
-  // What it is built over: triangles, custom primitives or instances.
+  // What the structure is built over: triangles, custom primitives or
+  // instances.
   std::span<const OptixBuildInput> inputs;
-  // Scratch memory, free once the build has run.
+  // Scratch memory, free for other use once the build has run.
   DeviceMemory temp;
   // Where the structure is built, or the structure an update refits.
   DeviceMemory output;
 };
 
-// Queues on `stream` the build `request` describes, and tells its handle,
-// valid at once though the build has not run: work queued after it on
-// `stream` sees the built structure.
+// Queues on `stream` the build that `request` describes, and returns the
+// structure's handle. The handle is valid at once, before the build runs.
+// Work queued after the build on `stream` sees the built structure.
 [[nodiscard]] Result<OptixTraversableHandle> AccelBuild(
     OptixDeviceContext context, CUstream stream,
     const AccelBuildRequest& request, const core::LazyFormat& what);
@@ -228,8 +230,9 @@ template <typename... Args>
       core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// The handle of the traversable of `type` at `pointer`, in the GPU's memory:
-// how an instance points to a motion transform, which is not built.
+// The handle of the traversable of `type` at `pointer`, in GPU memory. An
+// instance points to a motion transform through such a handle, since a
+// motion transform is not built.
 [[nodiscard]] Result<OptixTraversableHandle> TraversableHandle(
     OptixDeviceContext context, CUdeviceptr pointer, OptixTraversableType type,
     const core::LazyFormat& what);

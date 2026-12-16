@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a Scene holds OpenUSD's stage: behind a pointer to a struct only
-// this file defines, so that its header names no OpenUSD type; each call
-// is the bridge's own on the stage it holds.
+// How a Scene holds OpenUSD's stage. The stage sits behind a pointer to a
+// struct that only this file defines. So the header names no OpenUSD type.
+// Each method calls the bridge's own function on the stage it holds.
 
 #include "umbra/ext/usd/scene.h"
 
@@ -26,7 +26,10 @@
 
 namespace umbra::ext::usd {
 
+// The OpenUSD side of a Scene.
 struct Scene::Held {
+  // The open stage, counted by reference. The stage closes when its last
+  // reference goes.
   PXR_NS::UsdStageRefPtr stage;
 };
 

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to OSL, umbra's shading language: the shading systems it
-// creates report to umbra's log as the osl component.
+// The bridge to OSL, the Open Shading Language. OSL's shading systems
+// report to umbra's log as the osl component. The bridge also measures the
+// widest batch of shading points the CPU allows. Nothing in umbra compiles
+// or runs a shader.
 //
-// An OSL shader computes, at a shading point, a closure: a weighted sum of
-// BSDFs and emission named symbolically, which the renderer evaluates and
-// samples, rather than a color (see src/delegate/material.h). A shading
-// system compiles shader groups to machine code through LLVM, and may run
-// them in batches: one call shades several points at once, one per lane of
-// the CPU's SIMD registers. Nothing in umbra compiles or runs a shader; the
-// bridge measures the batch width the CPU allows.
+// An OSL shader computes a closure at a shading point, rather than a color.
+// A closure is a weighted sum of BSDFs and emission, named symbolically.
+// The renderer evaluates and samples it (see src/delegate/material.h). A
+// shading system compiles shader groups to machine code through LLVM. It
+// may run them in batches of shading points. One call then shades several
+// points at once, one per lane of the CPU's SIMD registers.
 
 #pragma once
 
@@ -23,15 +24,22 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::osl {
 
-// Initializes OSL for the process: creates the error handler that routes the
-// messages of its shading systems into umbra's log, and logs its version at
-// debug. Call it once at startup, after core::SetLogSink.
+// Initializes OSL for the process. It creates the error handler that routes
+// the messages of OSL's shading systems into umbra's log. The handler is
+// verbose when the osl component logs at debug. Then it logs OSL's version
+// at debug. Call it once at startup, after core::SetLogSink. It cannot
+// fail. The result keeps the signature that every bridge's Initialize
+// shares.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
-// The widest batch OSL can shade on this CPU: 16 (AVX-512) or 8 (AVX2) lanes,
-// with fused multiply-add, or 0 when it can only shade one point at a time,
-// as always on arm64, where OSL has no batched shading.
-// Measured once, by configuring a shading system, and remembered.
+// The widest batch of shading points OSL can shade on this CPU, with fused
+// multiply-add:
+// - 16 lanes, with AVX-512;
+// - 8 lanes, with AVX2;
+// - 0, when OSL shades only one point at a time.
+// On arm64 it is always 0, since OSL has no batched shading there. The
+// bridge measures it once, by configuring a shading system, and remembers
+// it.
 [[nodiscard]] int BatchWidth();
 
 }  // namespace umbra::ext::osl

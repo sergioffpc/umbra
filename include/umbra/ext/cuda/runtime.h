@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The calls into the CUDA runtime that the GPU module makes, each failing
-// with the runtime's message: what describes the GPUs, makes one current,
-// waits for a stream and copies between the host and a GPU. A call that
-// succeeds formats no message. Part of the CUDA bridge
+// The calls the GPU module makes into the CUDA runtime. They describe the
+// GPUs, make one current, wait for a stream, and copy between the host and
+// a GPU. Each call fails with the runtime's message. A call that succeeds
+// formats no message. Part of the CUDA bridge
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #pragma once
@@ -24,8 +24,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::ext::cuda {
 
 // Each call fails with the runtime's message, "CUDA: <what>: <message>
-// (<name>)", and takes `what` either made (core::LazyFormat) or as a format
-// string and its arguments, which it formats only when it fails.
+// (<name>)". Each call takes `what` either made, as a core::LazyFormat, or
+// as a format string and its arguments. It formats `what` only on failure.
 
 // How many GPUs the runtime sees.
 [[nodiscard]] Result<int> DeviceCount(const core::LazyFormat& what);
@@ -37,8 +37,8 @@ template <typename... Args>
       core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// The properties of the GPU of ordinal `ordinal`. A failure leaves no error
-// behind for the calls after it.
+// The properties of the GPU of ordinal `ordinal`. A failure clears the
+// runtime's last error, so the calls after it do not report it again.
 [[nodiscard]] Result<cudaDeviceProp> DeviceProperties(
     int ordinal, const core::LazyFormat& what);
 
@@ -107,11 +107,11 @@ template <typename... Args>
       stream, core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// A copy of `rows` rows of `row_bytes` bytes, from `from`, whose rows lie
-// `from_pitch` bytes apart, into `to`, whose rows lie `to_pitch` bytes
-// apart, as `kind` says which memory each is in.
-// A pitched copy moves a rectangle out of a larger one: a film's plane,
-// row by row, or one field out of an array of records.
+// A pitched copy: `rows` rows of `row_bytes` bytes each, from `from` into
+// `to`. A pitch is the bytes from the start of one row to the start of the
+// next. `kind` says which memory each side is in. A pitched copy moves a
+// rectangle out of a larger one. Examples are a plane of a film, row by
+// row, or one field out of an array of records.
 struct Copy2D {
   // The first byte written, and the bytes from one written row to the next.
   void* UMBRA_NULLABLE to = nullptr;
@@ -126,8 +126,8 @@ struct Copy2D {
   cudaMemcpyKind kind = cudaMemcpyDefault;
 };
 
-// Queues `copy` on `stream`: host memory it reads or writes must live until
-// the stream has run it.
+// Queues `copy` on `stream`. Host memory that the copy reads or writes must
+// live until the stream has run it.
 [[nodiscard]] Result<void> Copy2DAsync(const Copy2D& copy, cudaStream_t stream,
                                        const core::LazyFormat& what);
 
