@@ -430,7 +430,7 @@ TEST(IndirectLightTest, StaysUnbiasedWhereTheDensitiesDependOnTheWavelength) {
       [&](const Spectrum& albedo, const Normal& normal, const Lanes& shares) {
         return MeanDensities(mixed(albedo, normal, shares));
       },
-      100000);
+      400000);
   EXPECT_GT(std::fabs(means.mean), 2.0 * kErrors * means.error);
 }
 
