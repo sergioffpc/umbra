@@ -31,6 +31,11 @@ Public headers (`include/umbra/integrator/`):
   `SampleDirectLight` does all of it for one surface, choosing the light. This
   file
   owns the theory of light transport, as far as umbra renders it.
+- `path_throughput.h`: what a path carries from vertex to vertex, its
+  throughput and its ratios, in `PathWeight`. `LightSampled` and `LightMet`
+  weigh a light that next event estimation draws, and one that a BSDF's ray
+  meets, by multiple importance sampling. `Scatter` carries the path through
+  a vertex. This file owns the estimator of a whole path.
 - `pixel_sums.h`: `PixelSums`, which adds up the samples of one pixel and gives
   their mean, the value that the film takes.
 - `placeholder.h`: what a GPU device renders. `FirstHit` is what a camera ray

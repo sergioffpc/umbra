@@ -68,6 +68,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/device/color.h"
+#include "umbra/integrator/path_throughput.h"
 #include "umbra/light/emitter.h"
 #include "umbra/light/light_sampling.h"
 #include "umbra/material/lambert.h"
@@ -88,10 +89,6 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::integrator {
-
-// The most light one sample may give, in nits. No scene comes near it. A pixel
-// adds up its samples, so the bound leaves room for their sum in a float.
-inline constexpr float kMostLight = 1e30F;
 
 // The uniform numbers that draw a light for the first hit of the path of
 // `sampler`. Each quantity has a domain of its own, so it is independent of the

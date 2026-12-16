@@ -26,6 +26,7 @@ umbra_add_test(
   chi_square_test.cc
   device_agreement_test.cc
   direct_light_test.cc
+  path_throughput_test.cc
   placeholder_test.cc
   reciprocity_test.cc
   white_furnace_test.cc

@@ -6,10 +6,10 @@
 // (sampling), the wavelengths, the observer and the uplift (spectrum),
 // camera rays (camera), the pixel filter and the film's
 // accumulation (film), the light shapes, the emitters and how they are
-// sampled (light), the fallback BSDF (material), direct light and the
-// placeholder integrator (integrator), the film's layout (device), the
-// directions of umbra::math that no other entry point calls, and the
-// quantities, indices, counts and fractions of core. They live in the
+// sampled (light), the fallback BSDF (material), direct light, the weights of
+// a path and the placeholder integrator (integrator), the film's layout
+// (device), the directions of umbra::math that no other entry point calls, and
+// the quantities, indices, counts and fractions of core. They live in the
 // integrator, the module that depends on all the others. Nothing runs it.
 // Single-source code is written once and compiled by clang for the CPU devices
 // and by nvcc for the GPU devices (see include/umbra/core/single_source.h); a
@@ -20,6 +20,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #include "umbra/camera/camera_rays.h"
 #include "umbra/core/fraction.h"
@@ -32,6 +33,7 @@
 #include "umbra/film/pixel_filter.h"
 #include "umbra/integrator/camera_samples.h"
 #include "umbra/integrator/direct_light.h"
+#include "umbra/integrator/path_throughput.h"
 #include "umbra/integrator/placeholder.h"
 #include "umbra/light/emitter.h"
 #include "umbra/light/light_sampling.h"
@@ -175,6 +177,31 @@ __global__ void CallDensities(
         return std::get<0>(weight.Lanes()) * (1.0F / drawn.Mean());
       },
       [&](sampling::Delta) { return 1.0F / per_nanometer; });
+}
+
+// Calls the weights of a path once per thread: a light drawn at a vertex, the
+// path carried through the vertex by a BSDF's direction, and a light that
+// direction meets, writing their light at `out`.
+__global__ void CallPathThroughput(const float* density, float* out) {
+  const sampling::SpectralDensity<DirectionDensity> drawn(
+      DirectionDensity(*density + static_cast<float>(threadIdx.x)));
+  const spectrum::SampledSpectrum value(0.5F);
+  const PathWeight path;
+  const spectrum::SampledSpectrum sampled =
+      LightSampled(path, value, drawn, drawn);
+  const std::optional<Bounce> bounce = Scatter(
+      path, {
+                .incoming =
+                    math::Directionf<math::World>::FromUnit({0.0F, 0.0F, 1.0F}),
+                .value = value,
+                .cosine = 0.5F,
+                .density = drawn,
+            });
+  const spectrum::SampledSpectrum met =
+      bounce.has_value()
+          ? LightMet(bounce->path, bounce->scattering, value, drawn)
+          : spectrum::SampledSpectrum();
+  out[threadIdx.x] = std::get<0>((sampled + met).Lanes());
 }
 
 // Calls the uplift, the white and the observer once per thread, writing at
