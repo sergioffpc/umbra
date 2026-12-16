@@ -10,7 +10,7 @@
 #                     files have uncommitted changes; "unknown" outside git
 #   UMBRA_BUILD_TYPE  the build type (CMAKE_BUILD_TYPE)
 #   UMBRA_ARCH        the target architecture
-#   UMBRA_COMPILER    the compiler name and version, e.g. "clang 23.1.6"
+#   UMBRA_COMPILER    the compiler name and version, e.g. "clang 23.1.7"
 #
 # The file is rewritten only when its contents change, so a new commit (or a
 # change in the dirty state) recompiles that one file and relinks; nothing

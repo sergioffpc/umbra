@@ -76,7 +76,7 @@ OTHER_TOOLS = (
     "pyink",
     "isort",
 )
-CLANG_VERSION = "23.1.6"
+CLANG_VERSION = "23.1.7"
 OPT_VIEWER = "/usr/local/share/opt-viewer/opt-viewer.py"
 COMPILER_RT = (
     "builtins",
