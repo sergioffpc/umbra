@@ -165,6 +165,8 @@ class LoggedStage final : public NodeStage {
         figures_[rendering_].products.emplace_back();
     product.render.devices = {{.name = "cpu0",
                                .passes = 10 + rendering_,
+                               .batches = 7,
+                               .batch_time = render::PhaseTime(0.25),
                                .time = render::PhaseTime(2.0),
                                .waiting = render::PhaseTime(0.25)}};
     finished_ = rendering_;
@@ -373,6 +375,8 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_EQ(cpu0.commit.held_bytes, 1000U);
   ASSERT_EQ(cpu0.products.size(), 1U);
   EXPECT_EQ(cpu0.products.front().passes, 10U);
+  EXPECT_EQ(cpu0.products.front().batches, 7U);
+  EXPECT_EQ(cpu0.products.front().batch_time, render::PhaseTime(0.25));
   EXPECT_EQ(cpu0.products.front().time, render::PhaseTime(2.0));
   // Its waits for passes, and the wait from the frame's finish to its end.
   EXPECT_GE(cpu0.waiting, render::PhaseTime(0.25));

@@ -31,6 +31,7 @@
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/device/batch_log.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/pass_counter.h"
@@ -95,7 +96,7 @@ class TakingStage final : public NodeStage {
     device::PassCounter counter(kPasses, *feed_);
     device::BatchLog unrecorded;
     return counter.ForEachBatch(
-        1, unrecorded,
+        device::BatchSize::Fixed(1), unrecorded,
         [](device::PassBatch) -> std::expected<void, core::Error> {
           return {};
         });

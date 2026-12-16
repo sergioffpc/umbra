@@ -305,6 +305,11 @@ struct DeviceRenderStatistics {
   // product's samples per pixel, and each one's share of them is its share
   // of the work.
   std::uint32_t passes = 0;
+  // The batches it took them in, each about 100 ms long
+  // (include/umbra/device/batch_size.h).
+  std::uint32_t batches = 0;
+  // The time of a batch, the mean over them; zero without any.
+  PhaseTime batch_time{};
   // Its time rendering, on the host thread that drives it: from its first
   // batch taken to its film handed to the host, the slowest device's being
   // about the render's.

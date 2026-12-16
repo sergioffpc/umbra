@@ -60,6 +60,8 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
         .fit = render::CommitFit::kFits,
         .commit = {},
         .products = {{.passes = passes,
+                      .batches = 4,
+                      .batch_time = PhaseTime(7.25),
                       .time = PhaseTime(30.0),
                       .waiting = PhaseTime(1.0)}},
         .waiting = PhaseTime(1.5),
@@ -183,7 +185,7 @@ TEST(FrameReportTest, TheSummaryNamesTheSlowestSyncAndTheRenderNodesLost) {
 }
 
 // The line holds the frame's figures, then one entry per render node,
-// each device's passes and time waiting for work in it.
+// each device's passes, batches and time waiting for work in it.
 TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
   const FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
@@ -196,7 +198,8 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
   EXPECT_NE(line->find(R"({"name":"cpu1","kind":"cpu","fit":"fits",)"),
             std::string::npos)
       << *line;
-  EXPECT_NE(line->find(R"("passes":16,"products":[{"passes":16,"seconds":30)"),
+  EXPECT_NE(line->find(R"("passes":16,"products":[{"passes":16,"batches":4,)"
+                       R"("batch_seconds":7.25,"seconds":30)"),
             std::string::npos)
       << *line;
   EXPECT_NE(line->find(R"("waiting_seconds":1.5})"), std::string::npos)

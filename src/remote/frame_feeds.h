@@ -77,7 +77,9 @@ class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
 
   // See BlockFeed.
   [[nodiscard]] bool IsOver() const override { return blocks_.IsOver(); }
-  [[nodiscard]] bool HasAtHand() const override { return blocks_.HasAtHand(); }
+  [[nodiscard]] std::uint32_t AtHand() const override {
+    return blocks_.AtHand();
+  }
 
   // Asks the devices for their films once T has passed since the last
   // partial film.

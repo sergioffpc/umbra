@@ -21,7 +21,7 @@
 //    that device has the module hand back the commit's figures, which it
 //    keeps for the render delegate to read.
 // 4. That device renders a product by preparing it once, then taking
-//    batches of up to kPassesPerLaunch passes from the counter, rendering
+//    batches of about device::kBatchTarget from the counter, rendering
 //    each in one launch over the whole data window, and having the module
 //    copy its film into the host's after a batch when a copy request
 //    asks, and once after the last.
@@ -52,6 +52,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
@@ -182,7 +183,7 @@ class ModuleBackedDevice final : public device::Device {
     return last_commit_;
   }
 
-  // Takes batches of kPassesPerLaunch passes, renders each in one launch and
+  // Takes batches of about kBatchTarget, renders each in one launch and
   // waits for it before it takes the next, then has the module copy the film
   // into `film`, as a FilmHandOff decides: after the batch that follows a copy
   // request, and once after the last when no copy holds it yet. The loop runs
@@ -204,7 +205,7 @@ class ModuleBackedDevice final : public device::Device {
       return ResultOf(api_->copy_film(held_, into));
     };
     auto result = passes.ForEachBatch(
-        kPassesPerLaunch, batches,
+        device::BatchSize(), batches,
         [&](const device::PassBatch& batch) -> std::expected<void, Error> {
           if (auto launched = ResultOf(
                   api_->render_passes(held_, batch, hand_off.passes()));

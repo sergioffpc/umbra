@@ -15,8 +15,9 @@ docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md,
 under which all of a path but the trace of its rays is the same code on
 both kinds of device, and the path queues belong to the rendering modules.
 
-It is decided and not built: the integrator is still the placeholder
-(#102, #103), and the issues of map #873 build the rest.
+Of it, a batch lasts about 100 ms on every device, and a CPU device renders
+its batches in tiles, with the placeholder integrator. The rest is decided and not built: the path tracer (#102, #103),
+and what the other issues of map #873 build.
 
 ## Why
 
@@ -114,6 +115,11 @@ does to the others.
   exponential moving average, at least one pass and never more than its
   feed holds at hand. The constants `kPassesPerBatch` and
   `kPassesPerLaunch` go.
+- While D devices take from a product's passes, a batch is also at most
+  one part in 2D of those at hand, whatever the device's speed. Without it,
+  the first device to come back takes every pass a product has left when
+  they last it under 100 ms, and the others wait: `BM_PassTail` (#876)
+  measures occupancies far below those of batches of 4 passes.
 - 100 ms amortizes a launch and a batch's pass over the film, and keeps
   the tail of a product, the devices waiting for the last batches, within
   about one batch.

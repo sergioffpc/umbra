@@ -48,6 +48,7 @@
 #include "diagnostics_capture.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
@@ -142,7 +143,7 @@ class PassDevice final : public device::Device {
     device::PassRanges held;
     double sum = 0.0;
     auto rendered = passes.ForEachBatch(
-        batch_, batches,
+        device::BatchSize::Fixed(batch_), batches,
         [&](device::PassBatch batch) -> std::expected<void, Error> {
           held.Add(batch);
           for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
@@ -443,8 +444,8 @@ class ScriptedFeeds {
     [[nodiscard]] bool IsOver() const override {
       return feeds_->IsOver(index_);
     }
-    [[nodiscard]] bool HasAtHand() const override {
-      return feeds_->HasAtHand(index_);
+    [[nodiscard]] std::uint32_t AtHand() const override {
+      return feeds_->AtHand(index_);
     }
 
    private:
@@ -507,9 +508,13 @@ class ScriptedFeeds {
     const std::scoped_lock lock(mutex_);
     return ended_ && held_.at(index).empty();
   }
-  bool HasAtHand(std::size_t index) const {
+  std::uint32_t AtHand(std::size_t index) const {
     const std::scoped_lock lock(mutex_);
-    return !held_.at(index).empty();
+    std::uint32_t passes = 0;
+    for (const device::PassBatch& batch : held_.at(index)) {
+      passes += batch.size();
+    }
+    return passes;
   }
 
   mutable std::mutex mutex_;

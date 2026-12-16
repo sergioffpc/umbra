@@ -194,7 +194,8 @@ reading:
     "devices": [{"name": "gpu0", "kind": "gpu", "fit": "fits",
                  "commit": {"name": "gpu0", "seconds": 3.1, "held_bytes": 1288490188, ...},
                  "passes": 384,
-                 "products": [{"passes": 384, "seconds": 29.9, "waiting_seconds": 0.4}],
+                 "products": [{"passes": 384, "batches": 295, "batch_seconds": 0.1,
+                               "seconds": 29.9, "waiting_seconds": 0.4}],
                  "waiting_seconds": 0.7}],
     "film_wait_seconds": 0.02,
     "system": {"major_faults": 12, "memory_stalled_seconds": 0,
@@ -267,7 +268,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].sync.prim_types` | The syncs of each type of prim, `meshes`, `materials`, `lights`, `cameras`, `instancers`, `settings` (the RenderSettings prims) and `unsupported` (the rprims of the types umbra does not take): the `prims` synced, and their `work_seconds`, their times summed across the threads that sync in parallel, which can exceed `sync.seconds`. |
 | `render_nodes[].sync.dicing` | The subdivided meshes diced: their count, `meshes`; their `work_seconds`, summed as above; `seconds`, from the first dicing's start to the last one's end; `cpu_seconds`, the CPU time umbra used over those seconds, on every thread, which shows how many cores diced; and their `cage_triangles` before dicing and `triangles` after. |
 | `render_nodes[].commit_seconds` | Its commit of the frame: the change set's build, then its slowest device's. |
-| `render_nodes[].devices` | Each of its devices: its `name`, `kind` (`cpu` or `gpu`), its `fit` (`fits` when the frame's data fit it, `sat_out` when it sat the frame out), its `commit`, below, the `passes` it rendered, its render of each product, in their order (`passes`, `seconds` and, of those, `waiting_seconds`), and its `waiting_seconds` over the frame: the time it had no pass to render while the frame was current, waiting for a block of passes or for a product to end, and, once it left the frame's last product, until the frame ended. The sync, the commit and a frame it sat out are no waits. |
+| `render_nodes[].devices` | Each of its devices: its `name`, `kind` (`cpu` or `gpu`), its `fit` (`fits` when the frame's data fit it, `sat_out` when it sat the frame out), its `commit`, below, the `passes` it rendered, its render of each product, in their order (`passes`, the `batches` it took them in, `batch_seconds`, the mean time of one, null without any, `seconds` and, of those, `waiting_seconds`), and its `waiting_seconds` over the frame: the time it had no pass to render while the frame was current, waiting for a block of passes or for a product to end, and, once it left the frame's last product, until the frame ended. The sync, the commit and a frame it sat out are no waits. |
 | `render_nodes[].devices[].commit` | The device's commit: its `name` and the `seconds` its commit took, then the parts of that time below. |
 | `render_nodes[].devices[].commit.held_bytes` | The bytes the device's own allocations hold after the commit: its render data and its image, those Embree or CUDA allocate for it included. |
 | `render_nodes[].devices[].commit.copied_bytes` | The bytes the commit copied or uploaded into the device's memory: almost none for a scene that did not change. |

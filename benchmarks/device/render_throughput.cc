@@ -13,10 +13,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <map>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "fixtures/scenes.h"
@@ -41,12 +41,22 @@ struct RenderFigures {
   std::int64_t allocations = 0;
 };
 
-// The image a window argument names: 512 a 512 × 512 square, 1080 a 1920 ×
-// 1080 frame.
+// The resolution a window argument names: 512 a 512 × 512 square, 1080 a
+// 1920 × 1080 frame, 2160 a 3840 × 2160 one.
+std::array<std::int32_t, 2> WindowResolution(std::int64_t window) {
+  switch (window) {
+    case 2160:
+      return {3840, 2160};
+    case 1080:
+      return {1920, 1080};
+    default:
+      return {512, 512};
+  }
+}
+
+// The image a window argument names, its data window the whole of it.
 Image WindowImage(std::int64_t window) {
-  const std::array<std::int32_t, 2> resolution =
-      window == 1080 ? std::array<std::int32_t, 2>{1920, 1080}
-                     : std::array<std::int32_t, 2>{512, 512};
+  const std::array<std::int32_t, 2> resolution = WindowResolution(window);
   return {
       .resolution = resolution,
       .window = {.x_end = resolution.at(0), .y_end = resolution.at(1)},
@@ -94,10 +104,14 @@ std::expected<std::chrono::steady_clock::duration, core::Error> TimeRender(
 // The time a configuration renders before its first timed render.
 constexpr std::chrono::seconds kWarmUp{1};
 
-// The figures of the configuration `state` runs, keyed by its family's
-// name (the scene) and its arguments, measured at its first run, which
-// also warms it up: a render that records its batches, then, once the
-// film has grown, one whose allocations are counted, as a timed render
+// A configuration: its device, which holds one scene for the whole process,
+// and its window, passes and vars.
+using Configuration =
+    std::tuple<const Device*, std::int64_t, std::int64_t, std::int64_t>;
+
+// The figures of the configuration `state` runs on `device`, measured at its
+// first run, which also warms it up: a render that records its batches, then,
+// once the film has grown, one whose allocations are counted, as a timed render
 // makes them, then more until they have rendered for kWarmUp. The warm-up
 // is the case's own, and Google Benchmark's flag adds to it, since a case's
 // MinWarmUpTime counts only beside a MinTime of its own, which would
@@ -106,10 +120,9 @@ std::expected<RenderFigures, core::Error> MeasureOnce(
     const benchmark::State& state, Device& device, const FrameParameters& frame,
     HostFilm& film) {
   // Never destroyed, as the devices are not: the figures last the process.
-  static auto* const figures = new std::map<std::string, RenderFigures>();
-  const std::string key =
-      std::format("{}/{}/{}/{}", state.name(), state.range(kWindow),
-                  state.range(kPasses), state.range(kVars));
+  static auto* const figures = new std::map<Configuration, RenderFigures>();
+  const Configuration key = {&device, state.range(kWindow),
+                             state.range(kPasses), state.range(kVars)};
   if (const auto found = figures->find(key); found != figures->end()) {
     return found->second;
   }

@@ -12,10 +12,10 @@ Public headers (`include/umbra/device/gpu/`):
   it; `DescribeGpus` is what `umbra devices` lists, and `CreateDevice` makes
   the `device::Device` of a GPU, `gpu<ordinal>`, which commits and renders
   through the module. Its host thread takes a product's sample passes from
-  the counter in batches of `kPassesPerLaunch`, has the module render each
+  the counter in batches of about `kBatchTarget`, has the module render each
   batch in one launch over the whole data window and waits for it before it
   takes the next, so each batch is recorded on the host, into the device's
-  `BatchLog` when it records, then has the module copy the film into host
+  `BatchLog`, then has the module copy the film into host
   memory: once after the last batch, and after a batch when a `CopyRequest`
   asks. The module is looked up in `lib/` next to the `bin/` directory of
   the executable.

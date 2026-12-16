@@ -130,8 +130,9 @@ class BlockFeed final : public device::PassFeed {
   // or Leave, and holds nothing it hands out.
   [[nodiscard]] bool IsOver() const override UMBRA_EXCLUDES(mutex_);
 
-  // See device::PassFeed: whether it holds passes it hands out.
-  [[nodiscard]] bool HasAtHand() const override UMBRA_EXCLUDES(mutex_);
+  // See device::PassFeed: the passes it holds and hands out; none once it
+  // was stopped or left.
+  [[nodiscard]] std::uint32_t AtHand() const override UMBRA_EXCLUDES(mutex_);
 
   // See device::PassFeed: from the first block it holds; when it holds
   // none, waits for one, or for the feed to end, or gives none while
@@ -189,6 +190,9 @@ class BlockFeed final : public device::PassFeed {
   // Takes a batch of `size` passes from its first block, which it holds.
   [[nodiscard]] device::PassBatch TakeFromFront(std::uint32_t size)
       UMBRA_REQUIRES(mutex_);
+
+  // The passes it holds and still hands out.
+  [[nodiscard]] std::uint32_t HandedOut() const UMBRA_REQUIRES(mutex_);
 
   // Tells the board, if any, the passes it holds now.
   void Post() UMBRA_REQUIRES(mutex_);

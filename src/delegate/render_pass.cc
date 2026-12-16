@@ -142,6 +142,12 @@ std::uint32_t RenderedPasses(
   return rendered;
 }
 
+// The time of a batch of `log`, the mean over them; zero without any.
+render::PhaseTime MeanBatchTime(const device::BatchLog& log) {
+  return log.batches() > 0 ? render::PhaseTime(log.time()) / log.batches()
+                           : render::PhaseTime{};
+}
+
 // The part of `render`'s product of each of `devices`, from its run, in
 // the devices' order: the passes its log counted, since its films went in
 // partial films, emptied as each went. Logs each at debug, with its share
@@ -158,6 +164,8 @@ std::vector<render::DeviceRenderStatistics> DevicesOf(
     counted.push_back({
         .name = std::string(At(devices, index)->name()),
         .passes = run.batches.passes(),
+        .batches = run.batches.batches(),
+        .batch_time = MeanBatchTime(run.batches),
         .time = run.time,
         .waiting = run.batches.waited(),
     });

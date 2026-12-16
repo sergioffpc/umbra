@@ -86,8 +86,8 @@ until the product's samples per pixel are taken
 
 **Batch**:
 Consecutive sample passes a device takes at once and renders over the whole
-data window before it takes more; between two batches, off the hot path, it
-may copy its film or stop
+data window before it takes more, as many as it renders in about 100 ms;
+between two batches, off the hot path, it may copy its film or stop
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 _Avoid:_ tile, which is the part of a batch one CPU thread renders
 

@@ -93,9 +93,8 @@ Public headers (`include/umbra/device/`):
   product's sample passes from, in batches, each pass one sample of every
   pixel of its data window, the last batch cut at the samples per pixel;
   `PassCounter::ForEachBatch` is the loop every device takes its batches
-  with, which counts each batch in the product's progress phase and, when
-  the device's `BatchLog` records, keeps its first pass, passes and time
-  there. The counter takes no lock: a device that finds every pass taken is
+  with, which times each batch, sizes the next one from it, and counts it in
+  the product's progress phase and the device's `BatchLog`. The counter takes no lock: a device that finds every pass taken is
   done. `Stop` ends the product early, as a device's failure does. A
   `PassFeed` can stand between the counter and the devices: a counter made
   over one hands out the feed's passes instead of its own, which is how a
@@ -107,9 +106,15 @@ Public headers (`include/umbra/device/`):
   rendered go while it waits.
 - `pass_ranges.h`: `PassRanges`, the passes a film holds, as sorted,
   disjoint ranges, which a checkpoint keeps with each film.
+- `batch_size.h`: `BatchSize`, how many passes a device's next batch takes,
+  so that it lasts about `kBatchTarget`, 100 ms: one pass at first, then the
+  target over the device's time per pass, smoothed over its batches, and no
+  more than its share of the passes left while other devices take from them
+  (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
 - `batch_log.h`: `BatchLog`, a device's record of the batches it renders
   of a product, each batch's first pass, passes and time, for the trace the
-  render pass writes after the render.
+  render pass writes after the render, and their counts and times summed,
+  for the frame's figures.
 - `host_film.h`: a device hands its film and the ranges of passes it
   holds to a `HostFilm` through a `FilmHandOff`, after its last batch and
   after a batch when a render node's partial film raises a `CopyRequest`,
