@@ -54,9 +54,20 @@ enum class SceneKind : std::uint8_t {
 // How far the points move along x at each commit, in meters.
 constexpr float kStride = 0.01F;
 
+// What adds `scene` without its light: the shape of a light has a structure of
+// its own, and these cases time the prototype's alone. Valid while the scene
+// lives.
+ChangeSet WithoutLight(const fixtures::Scene& scene) {
+  ChangeSet changes;
+  changes.ids = {.prototypes = 1, .cameras = 1};
+  changes.prototypes.added = scene.changes().prototypes.added;
+  changes.cameras.added = scene.changes().cameras.added;
+  return changes;
+}
+
 // The update that moves the points of a scene's prototype by `offset`
-// meters along x: a kPoints update of prototype 0, whose ids stay the
-// scene's. As fixtures::Scene, it points into its own members, so it is
+// meters along x: a kPoints update of prototype 0, whose ids stay those of
+// WithoutLight. As fixtures::Scene, it points into its own members, so it is
 // neither copied nor moved.
 class MovedPoints {
  public:
@@ -73,7 +84,7 @@ class MovedPoints {
     update.prototype.path = added.path;
     update.prototype.points = samples_;
     update.changes = ChangeFlags::kPoints;
-    changes_.ids = scene.changes().ids;
+    changes_.ids = WithoutLight(scene).ids;
     changes_.prototypes.updated = updates_;
   }
   MovedPoints(const MovedPoints&) = delete;
@@ -200,12 +211,13 @@ std::unique_ptr<Device> MakeAndCommit(
 void RunCommitCase(benchmark::State& state, const DeviceMaker& make,
                    SceneKind kind, Step step) {
   const fixtures::Scene scene = MakeScene(state, kind);
+  const ChangeSet build = WithoutLight(scene);
   const MovedPoints moved(scene, kStride);
   const MovedPoints moved_again(scene, 2.0F * kStride);
-  const std::vector<const ChangeSet*> warm_up = CommitsUpTo(
-      Step::kRefit, scene.changes(), moved.changes(), moved_again.changes());
-  const std::vector<const ChangeSet*> commits = CommitsUpTo(
-      step, scene.changes(), moved.changes(), moved_again.changes());
+  const std::vector<const ChangeSet*> warm_up =
+      CommitsUpTo(Step::kRefit, build, moved.changes(), moved_again.changes());
+  const std::vector<const ChangeSet*> commits =
+      CommitsUpTo(step, build, moved.changes(), moved_again.changes());
 
   if (MakeAndCommit(state, make, warm_up) == nullptr) {
     return;
