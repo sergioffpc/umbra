@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the table a device holds its prims in by id, and of how a change
-// set's ids apply to it (see include/umbra/device/id_table.h). A device's copy
-// matches the render delegate's prims only if every id applies by the rules:
-// removals, then updates of ids held, each once, then additions of free ids,
-// every id below its kind's count, and values that stay at their addresses as
-// the table grows. The tests check each rule on its own, both the change it
-// makes and the fault it reports when broken, with the id it names.
+// Tests of the table that a device holds its prims in by id, and of how a
+// change set's ids apply to it (include/umbra/device/id_table.h). A device's
+// copy matches the render delegate's prims only if every id applies by the
+// rules:
+//
+// - removals first;
+// - then updates of held ids, each once;
+// - then additions of free ids;
+// - every id below its kind's count;
+// - values that stay at their addresses as the table grows.
+//
+// The tests check each rule on its own. They check both the change it makes
+// and the fault it reports when broken, with the id the fault names.
 
 #include "umbra/device/id_table.h"
 
@@ -29,7 +35,7 @@
 namespace umbra::device {
 namespace {
 
-// A table of strings by light id: any value type will do.
+// A table of strings by light id. Any value type will do.
 using Table = IdTable<std::string, LightId>;
 // What a table holds, as (id, value) pairs, by id.
 using Entries = std::vector<std::pair<std::uint32_t, std::string>>;
@@ -85,9 +91,9 @@ void ExpectFault(const IdStatus& status, IdFault fault, std::uint32_t key) {
   EXPECT_EQ(status.error().id, key);
 }
 
-// Expects `table` to have room for the ids below `count` and for no other,
-// as adding to a copy of it finds: the last id below `count` is no fault of
-// range, and `count` is.
+// Expects `table` to have room for the ids below `count`, and for no other.
+// Adding to a copy of the table finds it out. The last id below `count` is
+// no fault of range, and `count` is.
 void ExpectRoomFor(Table table, std::uint32_t count) {
   if (count > 0) {
     const IdStatus last = table.Add(LightId{count - 1}, "last");
@@ -97,6 +103,8 @@ void ExpectRoomFor(Table table, std::uint32_t count) {
   ExpectFault(table.Add(LightId{count}, "beyond"), IdFault::kOutOfRange, count);
 }
 
+// A value added is found under its id, and under no other. A table of 3 ids
+// that holds id 1 finds "one" there, and nothing at ids 0 and 2.
 TEST(IdTableTest, HoldsWhatIsAddedUnderItsId) {
   Table table = TableOf(3, {{1, "one"}});
 
@@ -107,6 +115,8 @@ TEST(IdTableTest, HoldsWhatIsAddedUnderItsId) {
   ExpectRoomFor(table, 3);
 }
 
+// An id the table has no room for holds nothing. A table of 2 ids finds
+// nothing at id 7.
 TEST(IdTableTest, FindsNothingOutOfRange) {
   const Table table = TableOf(2, {});
 
@@ -114,6 +124,8 @@ TEST(IdTableTest, FindsNothingOutOfRange) {
   EXPECT_FALSE(table.Contains(LightId{7}));
 }
 
+// Adding a held id fails with kAddedHeld, and keeps the held value. Adding
+// id 0 again keeps "zero".
 TEST(IdTableTest, RefusesToAddAnIdHeld) {
   Table table = TableOf(2, {{0, "zero"}});
 
@@ -121,12 +133,16 @@ TEST(IdTableTest, RefusesToAddAnIdHeld) {
   EXPECT_EQ(HeldAt(table, LightId{0}), "zero");
 }
 
+// Adding an id the table has no room for fails with kOutOfRange. A table of
+// 2 ids refuses id 2.
 TEST(IdTableTest, RefusesToAddAnIdOutOfRange) {
   Table table = TableOf(2, {});
 
   ExpectFault(table.Add(LightId{2}, "two"), IdFault::kOutOfRange, 2);
 }
 
+// Removing a held id frees it. Removing it again fails with
+// kRemovedNotHeld, and removing an id out of range fails with kOutOfRange.
 TEST(IdTableTest, RemovesAnIdHeld) {
   Table table = TableOf(2, {{1, "one"}});
 
@@ -136,7 +152,8 @@ TEST(IdTableTest, RemovesAnIdHeld) {
   ExpectFault(table.Remove(LightId{5}), IdFault::kOutOfRange, 5);
 }
 
-// The address of a value held survives the slots' reallocation.
+// A held value keeps its address when the table grows. The address of id 0
+// survives a Reserve to 1000 ids, which reallocates the slots.
 TEST(IdTableTest, KeepsAValueWhereItIsWhenItGrows) {
   Table table = TableOf(1, {{0, "zero"}});
   const std::string* const before = table.Find(LightId{0});
@@ -147,6 +164,8 @@ TEST(IdTableTest, KeepsAValueWhereItIsWhenItGrows) {
   ExpectRoomFor(table, 1000);
 }
 
+// Reserve never shrinks the table. A table of 4 ids keeps its room, and id
+// 3, after a Reserve of 2.
 TEST(IdTableTest, NeverShrinksWhenItReserves) {
   Table table = TableOf(4, {{3, "three"}});
 
@@ -156,13 +175,16 @@ TEST(IdTableTest, NeverShrinksWhenItReserves) {
   EXPECT_TRUE(table.Contains(LightId{3}));
 }
 
+// ForEach visits the held ids in increasing order. Ids 3 and 1, added in
+// that order, are visited as 1 and then 3.
 TEST(IdTableTest, VisitsWhatItHoldsByIdInOrder) {
   const Table table = TableOf(4, {{3, "three"}, {1, "one"}});
 
   EXPECT_EQ(Held(table), (Entries{{1, "one"}, {3, "three"}}));
 }
 
-// A copy is deep: changing its value leaves the original's.
+// A copy is deep. Changing the copy's value leaves the original's as it
+// was.
 TEST(IdTableTest, CopiesWhatItHolds) {
   const Table table = TableOf(2, {{1, "one"}});
 
@@ -176,6 +198,8 @@ TEST(IdTableTest, CopiesWhatItHolds) {
   EXPECT_EQ(Held(copy), (Entries{{1, "changed"}}));
 }
 
+// Shrink drops the room above an id count that every held id is below. A
+// table of 4 ids that holds id 1 shrinks to 2 ids.
 TEST(IdTableTest, ShrinksToAnIdCountAboveWhatItHolds) {
   Table table = TableOf(4, {{1, "one"}});
 
@@ -184,6 +208,8 @@ TEST(IdTableTest, ShrinksToAnIdCountAboveWhatItHolds) {
   EXPECT_TRUE(table.Contains(LightId{1}));
 }
 
+// Shrink below a held id fails with kHeldOutOfRange, and keeps the room. A
+// table that holds id 3 refuses to shrink to 2 ids.
 TEST(IdTableTest, RefusesToShrinkBelowAnIdHeld) {
   Table table = TableOf(4, {{3, "three"}});
 
@@ -191,6 +217,7 @@ TEST(IdTableTest, RefusesToShrinkBelowAnIdHeld) {
   ExpectRoomFor(table, 4);
 }
 
+// Clear drops every value, and the room for every id.
 TEST(IdTableTest, DropsEverythingWhenCleared) {
   Table table = TableOf(2, {{0, "zero"}});
 
@@ -200,8 +227,8 @@ TEST(IdTableTest, DropsEverythingWhenCleared) {
   ExpectRoomFor(table, 0);
 }
 
-// Id 0 is removed and added back in one change set, which only the
-// removals-first order allows.
+// ApplyIds removes, then checks the updates, then adds. Id 0 is removed and
+// added back in one change set, which only the removals-first order allows.
 TEST(ApplyIdsTest, RemovesThenChecksTheUpdatesThenAdds) {
   Table table = TableOf(3, {{0, "zero"}, {1, "one"}});
   const std::array added = {LightOf(0), LightOf(2)};
@@ -210,10 +237,12 @@ TEST(ApplyIdsTest, RemovesThenChecksTheUpdatesThenAdds) {
   EXPECT_TRUE(
       ApplyIds(LightChanges(added, updated, removed), 3, table).has_value());
 
-  // The ids added hold a value made anew; the id updated keeps its own.
+  // The added ids hold a value made anew. The updated id keeps its own.
   EXPECT_EQ(Held(table), (Entries{{0, ""}, {1, "one"}, {2, ""}}));
 }
 
+// ApplyIds makes room for the kind's id count. An empty table, given a count
+// of 5, holds the added id 4.
 TEST(ApplyIdsTest, GrowsTheTableToTheIdCount) {
   Table table;
   const std::array added = {LightOf(4)};
@@ -224,6 +253,8 @@ TEST(ApplyIdsTest, GrowsTheTableToTheIdCount) {
   EXPECT_TRUE(table.Contains(LightId{4}));
 }
 
+// An id not below the id count fails with kOutOfRange, even when the table
+// has room for it. Id 5 fails against a count of 4, in a table of 8 ids.
 TEST(ApplyIdsTest, RefusesAnIdNotBelowTheCount) {
   Table table = TableOf(8, {});
   const std::array added = {LightOf(5)};
@@ -232,6 +263,7 @@ TEST(ApplyIdsTest, RefusesAnIdNotBelowTheCount) {
               IdFault::kOutOfRange, 5);
 }
 
+// Removing an id that is not held fails with kRemovedNotHeld, naming id 1.
 TEST(ApplyIdsTest, RefusesToRemoveAnIdNotHeld) {
   Table table = TableOf(2, {});
   const std::array removed = {LightId{1}};
@@ -240,7 +272,8 @@ TEST(ApplyIdsTest, RefusesToRemoveAnIdNotHeld) {
               IdFault::kRemovedNotHeld, 1);
 }
 
-// The removals apply first, so the update finds the id no longer held.
+// Updating a removed id fails with kUpdatedNotHeld. The removals apply
+// first, so the update finds id 1 no longer held.
 TEST(ApplyIdsTest, RefusesToUpdateAnIdRemoved) {
   Table table = TableOf(2, {{1, "one"}});
   const std::array updated = {LightOf(1)};
@@ -250,6 +283,8 @@ TEST(ApplyIdsTest, RefusesToUpdateAnIdRemoved) {
               IdFault::kUpdatedNotHeld, 1);
 }
 
+// Updating an id twice in one change set fails with kUpdatedTwice, naming
+// id 1.
 TEST(ApplyIdsTest, RefusesToUpdateAnIdTwice) {
   Table table = TableOf(2, {{1, "one"}});
   const std::array updated = {LightOf(1), LightOf(1)};
@@ -258,6 +293,7 @@ TEST(ApplyIdsTest, RefusesToUpdateAnIdTwice) {
               IdFault::kUpdatedTwice, 1);
 }
 
+// Adding a held id fails with kAddedHeld, naming id 1.
 TEST(ApplyIdsTest, RefusesToAddAnIdHeld) {
   Table table = TableOf(2, {{1, "one"}});
   const std::array added = {LightOf(1)};
@@ -266,8 +302,8 @@ TEST(ApplyIdsTest, RefusesToAddAnIdHeld) {
               IdFault::kAddedHeld, 1);
 }
 
-// An updated prototype's id is its prototype's: id 0, not held, faults
-// though id 1 is held.
+// An updated prototype's id is the id of the prototype it carries. An update
+// of id 0, not held, faults, though id 1 is held.
 TEST(ApplyIdsTest, ReadsTheIdsOfUpdatedPrototypes) {
   IdTable<int, PrototypeId> table;
   table.Reserve(2);

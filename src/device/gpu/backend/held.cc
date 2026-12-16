@@ -4,10 +4,10 @@
 // How a GPU uploads what it holds of a prim. See rows.h for the row-vector
 // to column-vector conversion of transforms.
 //
-// 1. A primvar's values and indices are each uploaded into a buffer of
-//    their own; an empty span leaves an empty buffer.
-// 2. Placements are flattened on the host: a KeyRange per instance and
-//    every key one after another, then uploaded in two buffers.
+// 1. Upload a primvar's values and its indices, each into a buffer of its
+//    own. An empty span leaves an empty buffer.
+// 2. Flatten the placements on the host: a KeyRange per instance, and
+//    every key one after another. Upload them in two buffers.
 
 #include "held.h"
 
@@ -77,7 +77,7 @@ Result<HeldPlacements> UploadPlacements(
       .transform([&] { return std::move(held); });
 }
 
-// The placements uploaded: of lights and of cameras.
+// The kinds of placement uploaded: of lights and of cameras.
 template Result<HeldPlacements> UploadPlacements(
     std::span<const device::LightInstance> instances, cudaStream_t stream);
 // See the placements of lights.

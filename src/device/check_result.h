@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a rule of the change set check gives: nothing when it holds, or the
-// kInternal error that names the prim and the inconsistency.
+// What a rule of the change set check gives. It gives nothing when the rule
+// holds. Otherwise it gives the kInternal error that names the prim and the
+// inconsistency.
 
 #pragma once
 
@@ -26,8 +27,8 @@ namespace umbra::device::internal {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The result of a check: empty when it passes, else a kInternal error that
-// names the prim and the inconsistency.
+// The result of a check. It is empty when the check passes. Otherwise it is
+// a kInternal error that names the prim and the inconsistency.
 using Checked = std::expected<void, Error>;
 
 // The error of an inconsistency of the change set.
@@ -35,8 +36,8 @@ inline std::unexpected<Error> Inconsistent(std::string message) {
   return std::unexpected(Error(ErrorCode::kInternal, std::move(message)));
 }
 
-// Whether `numbers` starts at a multiple of kBufferAlignment; an empty array
-// starts nowhere.
+// Whether `numbers` starts at a multiple of kBufferAlignment. An empty array
+// starts nowhere, so it counts as aligned.
 template <typename T>
 bool IsAligned(std::span<const T> numbers) {
   return numbers.empty() ||

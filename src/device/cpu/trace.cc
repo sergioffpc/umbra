@@ -1,33 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The CPU device's trace of one ray through its two-level BVH with Embree,
-// on the hot path: no allocation, no lock, every call nonblocking
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). See
-// src/device/cpu/trace.h for the theory: rays, scenes, instances, motion
+// The CPU device's trace of one ray through its two-level BVH with Embree.
+// It runs on the hot path: no allocation, no lock, and every call
+// nonblocking (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// src/device/cpu/trace.h gives the theory: rays, scenes, instances, motion
 // blur and hit records.
 //
 // How Intersect traces a ray:
 //
-// 1. With no TLAS, nothing is committed: the ray meets nothing.
-// 2. It fills Embree's RTCRayHit from the ray: origin, direction, [t_min,
-//    t_max], time, a mask that sees every geometry, and invalid ids, which
-//    stay invalid unless something is hit.
-// 3. rtcIntersect1 descends the TLAS, and the BLASes of the
-//    instances it reaches, and leaves the nearest hit in the record, its
-//    t in tfar.
-// 4. A geometry id still invalid is a miss.
-// 5. The instance id of the hit indexes the placements, which name the
-//    prototype or light and which of its instances was hit.
-// 6. The geometric normal Embree gives, in the space of the instance's
-//    BVH, an object's or a light's, is carried to world space by the
-//    instance's transform at the ray's time, and turned to face the ray.
+// 1. With no TLAS, nothing is committed, and the ray meets nothing.
+// 2. Intersect fills Embree's RTCRayHit from the ray. The record holds the
+//    origin, the direction, [t_min, t_max], the time, and a mask that sees
+//    every geometry. Its ids start invalid, and stay so unless the ray hits
+//    something.
+// 3. rtcIntersect1 descends the TLAS, and the BLASes of the instances it
+//    reaches. It leaves the nearest hit in the record, with its t in tfar.
+// 4. A geometry id that is still invalid is a miss.
+// 5. The hit's instance id indexes the placements. A placement names the
+//    prototype or light, and which of its instances the ray hit.
+// 6. Embree gives the geometric normal in the space of the instance's BVH:
+//    an object's or a light's. The instance's transform at the ray's time
+//    carries the normal to world space. Then the normal turns to face the
+//    ray.
 //
-// IsOccluded fills Embree's ray alone, and rtcOccluded1 stops at the first
-// thing it meets.
+// IsOccluded fills Embree's ray alone. rtcOccluded1 stops at the first
+// thing the ray meets.
 //
-// BaseColorOf looks the hit up by id in the colors the commit resolved,
-// checking the id against their count.
+// BaseColorOf looks the hit up by id in the colors the commit resolved. It
+// checks the id against their count.
 
 #include "trace.h"
 
@@ -62,8 +63,8 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
-// `ray` as Embree's. Its mask is all ones, so it sees every geometry, since
-// umbra sets no geometry masks.
+// `ray` as Embree's. Its mask is all ones, so it sees every geometry. umbra
+// sets no geometry masks.
 RTCRay RayOf(const Ray& ray) [[clang::nonblocking]] {
   RTCRay traced{};
   traced.org_x = ray.origin.x();
@@ -78,8 +79,8 @@ RTCRay RayOf(const Ray& ray) [[clang::nonblocking]] {
   return traced;
 }
 
-// Embree's ray and hit record for `ray`, ready for rtcIntersect1. Its geometry
-// and instance ids are invalid, which is how Embree reports a miss.
+// Embree's ray and hit record for `ray`, ready for rtcIntersect1. Its
+// geometry and instance ids are invalid. A miss leaves them so.
 RTCRayHit RayHitOf(const Ray& ray) [[clang::nonblocking]] {
   RTCRayHit ray_hit{};
   ray_hit.ray = RayOf(ray);
@@ -96,27 +97,28 @@ struct Facing {
   HitSide side = HitSide::kFront;
 };
 
-// How the surface that `ray_hit` met faces `ray`. Embree gives its normal in
-// `Space`, the space of the BVH the instance places. Three steps bring it to
-// the world:
+// How the surface that `ray_hit` met faces `ray`. Embree gives the normal
+// in `Space`, the space of the BVH that the instance places. Three steps
+// bring the normal to world space:
 //
-// 1. The normal is made of unit length, which Embree's is not.
-// 2. The instance's transform at the ray's time carries it, by its cofactor
-//    matrix (include/umbra/math/transform.h).
-// 3. The normal is turned to face the ray, so a two-sided surface shows the
+// 1. FacingOf normalizes it. Embree's normal is not of unit length.
+// 2. The instance's transform at the ray's time carries it, by the
+//    transform's cofactor matrix (include/umbra/math/transform.h).
+// 3. FacingOf turns it to face the ray. So a two-sided surface shows the
 //    side the ray came from.
 //
-// A transform that mirrors turns a normal over in step 2. That does not matter
-// to a prototype, whose sides look alike. It does to a light, which emits from
-// one side, so light::EmittingSide turns it back first.
+// A transform that mirrors turns a normal over in step 2. That does not
+// matter to a prototype, whose two sides look alike. It matters to a light,
+// which emits from one side. So light::EmittingSide turns the normal back
+// first.
 template <typename Space>
 Facing FacingOf(RTCScene top, const RTCRayHit& ray_hit, const Ray& ray)
     [[clang::nonblocking]] {
   const auto normal = math::Normalf<Space>::Along(
       {ray_hit.hit.Ng_x, ray_hit.hit.Ng_y, ray_hit.hit.Ng_z});
-  // Embree's column-major 4×4 matrix for column vectors is, number for
-  // number, umbra's row-vector matrix row by row, which a Transform holds
-  // as its bytes (include/umbra/math/transform.h).
+  // Embree's column-major 4×4 matrix for column vectors equals, number for
+  // number, umbra's row-vector matrix row by row. A Transform holds that
+  // matrix as its bytes (include/umbra/math/transform.h).
   math::Transformf<Space, math::World> to_world;
   rtcGetGeometryTransformFromScene(top, ray_hit.hit.instID[0], ray.time,
                                    RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, &to_world);
@@ -135,9 +137,10 @@ Facing FacingOf(RTCScene top, const RTCRayHit& ray_hit, const Ray& ray)
   }
 }
 
-// The material of the triangle `primitive` of the prototype `placement`
-// places: the first of its materials when it gives none per triangle; none
-// when it has none, or the index is out of range.
+// The material of the triangle `primitive` of the prototype that
+// `placement` places. It is the prototype's first material when the
+// prototype gives none per triangle. It is none when the prototype has no
+// material, or when the index is out of range.
 std::optional<device::MaterialId> MaterialOf(const Placement& placement,
                                              std::uint32_t primitive)
     [[clang::nonblocking]] {
@@ -170,8 +173,9 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
   if (ray_hit.hit.geomID == RTC_INVALID_GEOMETRY_ID) {
     return std::nullopt;
   }
-  // The instance id is the index of its placement, as Tlas attached
-  // it. at() may throw: the hardened span checks the bounds and aborts.
+  // The instance id is the index of its placement, as Tlas attached it.
+  // The hardened span checks the bounds of subspan, and aborts when the id
+  // is out of range.
   const Placement& placement =
       placements.subspan(ray_hit.hit.instID[0], 1).front();
   const bool prototype = placement.kind == HitKind::kPrototype;

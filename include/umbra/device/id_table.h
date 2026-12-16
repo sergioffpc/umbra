@@ -3,36 +3,38 @@
 //
 // What a device holds of the prims committed to it, by id, and how the ids
 // of a change set apply to it
-// (docs/adr/0013-devices-render-from-their-own-memory.md). Every device
-// applies a change set's ids by the same rules; the CPU and GPU devices
-// word the status they return as include/umbra/device/held_prims.h does.
-// Header-only: the GPU module, which links no umbra module, uses it too. The
-// change set and why prims are named by dense ids are in
-// include/umbra/device/change_set.h; this file owns how a change set's ids
-// apply to what a device holds.
+// (docs/adr/0013-devices-render-from-their-own-memory.md). This file owns
+// how a change set's ids apply to what a device holds.
+// include/umbra/device/change_set.h holds the change set, and says why prims
+// are named by dense ids.
 //
-// A device keeps the prims of each kind in a table indexed by id: since ids
-// are dense, a vector of slots, one per id below the kind's count, finds a
-// prim in O(1) with no hashing. Each slot owns its value through a pointer
-// of its own, so that growing the table moves the pointers and never the
-// values: a device may keep the address of what it holds across commits,
-// until the id is removed.
+// Every device applies a change set's ids by the same rules. The CPU and GPU
+// devices word the status they return as include/umbra/device/held_prims.h
+// does. This file is header-only, since the GPU module links no umbra module
+// and uses it too.
+//
+// A device keeps the prims of each kind in a table indexed by id. Ids are
+// dense, so the table is a vector of slots, one per id below the kind's
+// count. It finds a prim in O(1), with no hashing. Each slot owns its value
+// through a pointer of its own. Growing the table moves the pointers, and
+// never the values. A device may thus keep the address of what it holds
+// across commits, until the id is removed.
 //
 // The ids of a change set apply in an order that makes the reuse of ids
 // sound:
 //
-// 1. Removals first: an id removed is freed, and the device drops what it
+// 1. Removals first. A removed id is freed, and the device drops what it
 //    built from the prim.
-// 2. Updates next, which must name ids still held after the removals, each
-//    once, so that an update never lands on a prim just removed, nor
-//    applies twice in an order nobody chose.
-// 3. Additions last, which must name free ids: a fresh value is made in
-//    each slot, for the device to fill.
+// 2. Updates next. Each update names an id still held after the removals,
+//    and each id once. An update thus never lands on a prim just removed.
+//    Nor does it apply twice, in an order that nobody chose.
+// 3. Additions last. Each addition names a free id. A fresh value is made
+//    in each slot, for the device to fill.
 //
-// Any id that breaks these rules means the render delegate and the device
-// disagree on what the device holds, which would make it render the wrong
-// prim. The first such id is returned as an IdError, which a device fails
-// its commit with; the CPU and GPU devices word it alike
+// An id that breaks these rules means that the render delegate and the
+// device disagree on what the device holds. The device would then render the
+// wrong prim. The first such id is returned as an IdError, and the device
+// fails its commit with it. The CPU and GPU devices word it alike
 // (include/umbra/device/held_prims.h).
 
 #pragma once
@@ -58,45 +60,45 @@ namespace umbra::device {
 // Why an id does not apply to a table. Each is a disagreement between the
 // render delegate and a device on which prims the device holds.
 enum class IdFault : std::uint8_t {
-  // It is not below the number of ids of its kind, or not below the
+  // The id is not below the number of ids of its kind, or not below the
   // table's size.
   kOutOfRange,
-  // It is removed, and not held.
+  // The id is removed, and not held.
   kRemovedNotHeld,
-  // It is updated, and not held, or removed by the same change set.
+  // The id is updated, and not held, or removed by the same change set.
   kUpdatedNotHeld,
-  // It is updated twice by the same change set.
+  // The id is updated twice by the same change set.
   kUpdatedTwice,
-  // It is added, and already held.
+  // The id is added, and already held.
   kAddedHeld,
-  // It is held, and not below the number of ids it shrinks to.
+  // The id is held, and not below the number of ids the table shrinks to.
   kHeldOutOfRange,
 };
 
 // The id that does not apply, and why.
 struct IdError {
-  // Which rule of the change set the id breaks; a device names it in the
-  // error it fails the commit with (include/umbra/device/held_prims.h).
+  // Which rule of the change set the id breaks. A device names the rule in
+  // the error it fails the commit with (include/umbra/device/held_prims.h).
   IdFault fault = IdFault::kOutOfRange;
-  // The id, as its integer; the kind is the caller's to name.
+  // The id, as its integer. The caller names the kind.
   std::uint32_t id = 0;
 };
 
-// Whether an id, or every id of a change set, applies: empty when it does,
-// the first IdError when it does not.
+// Whether an id, or every id of a change set, applies. It is empty when the
+// ids apply, and the first IdError when they do not.
 using IdStatus = std::expected<void, IdError>;
 
-// The prims of one kind a device holds, by id: a value of T for each id it
-// holds, among those it has room for (Reserve). A value stays where it is, at
-// the same address, until its id is removed, whatever the table does with the
-// other ids.
+// The prims of one kind that a device holds, by id. The table holds a value
+// of T for each held id, among the ids it has room for (Reserve). A value
+// stays at the same address until its id is removed. What the table does
+// with the other ids does not move it.
 template <typename T, typename Id>
 class IdTable {
  public:
   IdTable() = default;
-  // A deep copy: each value held is copied into a slot of its own, so the
+  // A deep copy. Each value held is copied into a slot of its own, so the
   // copy and the original never share a value. A device can apply a change
-  // set to a copy, and keep the original if it fails.
+  // set to a copy, and keep the original if the change set fails.
   IdTable(const IdTable& other)
     requires std::copy_constructible<T>
       : slots_(other.slots_.size()) {
@@ -129,12 +131,13 @@ class IdTable {
     }
   }
 
-  // Whether it holds `key`; false for an id it has no room for.
+  // Whether the table holds `key`. It is false for an id the table has no
+  // room for.
   [[nodiscard]] bool Contains(Id key) const { return Find(key) != nullptr; }
 
-  // What it holds under `key`; null when it holds nothing there, or has no
-  // room for `key`. The pointer stays valid until `key` is removed or
-  // the table cleared.
+  // What the table holds under `key`. It is null when the table holds
+  // nothing there, or has no room for `key`. The pointer stays valid until
+  // `key` is removed or the table is cleared.
   [[nodiscard]] T* UMBRA_NULLABLE Find(Id key) UMBRA_LIFETIMEBOUND {
     const auto index = std::to_underlying(key);
     return index < slots_.size() ? slots_.at(index).get() : nullptr;
@@ -144,8 +147,9 @@ class IdTable {
     return index < slots_.size() ? slots_.at(index).get() : nullptr;
   }
 
-  // Holds `value` under `key`, which it must have room for and be free. Fails
-  // with kOutOfRange or kAddedHeld, and then holds what it held.
+  // Holds `value` under `key`. The table must have room for `key`, and `key`
+  // must be free. Fails with kOutOfRange or kAddedHeld, and then the table
+  // holds what it held.
   [[nodiscard]] IdStatus Add(Id key, T value) {
     const auto index = std::to_underlying(key);
     if (index >= slots_.size()) {
@@ -161,8 +165,8 @@ class IdTable {
     return {};
   }
 
-  // Drops what it holds under `key`, which must be held, and frees the id.
-  // Fails with kOutOfRange or kRemovedNotHeld.
+  // Drops what the table holds under `key`, and frees the id. `key` must be
+  // held. Fails with kOutOfRange or kRemovedNotHeld.
   [[nodiscard]] IdStatus Remove(Id key) {
     const auto index = std::to_underlying(key);
     if (index >= slots_.size()) {
@@ -178,9 +182,10 @@ class IdTable {
     return {};
   }
 
-  // Makes room for the ids below `count` only, when it holds none of the
-  // others; keeps what it holds otherwise, and fails with kHeldOutOfRange
-  // and the first such id. It follows a kind's id count when it drops.
+  // Makes room for the ids below `count` only, when the table holds none of
+  // the others. Otherwise it keeps what it holds, and fails with
+  // kHeldOutOfRange and the first such id. It follows a kind's id count when
+  // the count drops.
   [[nodiscard]] IdStatus Shrink(std::uint32_t count) {
     for (std::size_t index = count; index < slots_.size(); ++index) {
       if (slots_.at(index) != nullptr) {
@@ -196,8 +201,8 @@ class IdTable {
     return {};
   }
 
-  // Calls `visit` with each id it holds and its value, in increasing order
-  // of id.
+  // Calls `visit` with each id the table holds and its value, in increasing
+  // order of id.
   template <typename Visit>
   void ForEach(const Visit& visit) const {
     for (std::size_t index = 0; index < slots_.size(); ++index) {
@@ -211,13 +216,15 @@ class IdTable {
   void Clear() { slots_.clear(); }
 
  private:
-  // One slot per id it has room for, by id: null when the id is free, else the
-  // value held under it, at an address of its own.
+  // One slot per id the table has room for, by id. A slot is null when the
+  // id is free. Otherwise it is the value held under the id, at an address
+  // of its own.
   std::vector<std::unique_ptr<T>> slots_;
 };
 
-// The id of a prim a change set adds, updates or removes: the view's own
-// id, and for an updated prototype that of the prototype it carries.
+// The id of a prim that a change set adds, updates or removes. It is the
+// view's own id. For an updated prototype, it is the id of the prototype
+// that the update carries.
 template <typename View>
 [[nodiscard]] constexpr auto IdOf(const View& view) {
   return view.id;
@@ -231,7 +238,7 @@ namespace internal {
 
 // Fails with kOutOfRange when `key` is not below `count`, the id count of
 // its kind. The table checks only its own size, which Reserve never
-// shrinks, so the count is checked apart.
+// shrinks. So the count is checked apart.
 inline IdStatus CheckBelow(std::uint32_t key, std::uint32_t count) {
   if (key >= count) {
     return std::unexpected(IdError{.fault = IdFault::kOutOfRange, .id = key});
@@ -239,8 +246,8 @@ inline IdStatus CheckBelow(std::uint32_t key, std::uint32_t count) {
   return {};
 }
 
-// Drops the ids `removed` from `table`, which must hold them, each below
-// `count`; step 1 of ApplyIds.
+// Drops the ids `removed` from `table`. The table must hold them, and each
+// must be below `count`. This is step 1 of ApplyIds.
 template <typename T, typename Id>
 IdStatus RemoveIds(std::span<const Id> removed, std::uint32_t count,
                    IdTable<T, Id>& table) {
@@ -256,8 +263,8 @@ IdStatus RemoveIds(std::span<const Id> removed, std::uint32_t count,
 }
 
 // Checks that `table` holds each id of `updated`, each below `count`, and
-// that none comes twice; step 2 of ApplyIds. It changes nothing: the device
-// fills the values of the ids updated itself.
+// that no id comes twice. This is step 2 of ApplyIds. It changes nothing,
+// since the device fills the values of the updated ids itself.
 template <typename View, typename T, typename Id>
 IdStatus CheckUpdated(std::span<const View> updated, std::uint32_t count,
                       const IdTable<T, Id>& table) {
@@ -275,7 +282,7 @@ IdStatus CheckUpdated(std::span<const View> updated, std::uint32_t count,
     }
     ids.push_back(index);
   }
-  // Sorted, two updates of one id are neighbors.
+  // Once the ids are sorted, two updates of one id are neighbors.
   std::ranges::sort(ids);
   if (const auto twice = std::ranges::adjacent_find(ids); twice != ids.end()) {
     return std::unexpected(
@@ -284,8 +291,9 @@ IdStatus CheckUpdated(std::span<const View> updated, std::uint32_t count,
   return {};
 }
 
-// Holds each id of `added` in `table`, which must not hold it yet, with a
-// value of T made anew, each below `count`; step 3 of ApplyIds.
+// Holds each id of `added` in `table`, with a value of T made anew. The
+// table must not hold the id yet, and each id must be below `count`. This
+// is step 3 of ApplyIds.
 template <typename View, typename T, typename Id>
 IdStatus AddIds(std::span<const View> added, std::uint32_t count,
                 IdTable<T, Id>& table) {
@@ -303,14 +311,19 @@ IdStatus AddIds(std::span<const View> added, std::uint32_t count,
 
 }  // namespace internal
 
-// Applies the ids of `changes`, the changes of one kind of prim, to
-// `table`, which makes room for the `count` ids of the kind: drops the ids
-// removed, checks that it holds each id updated, once, then holds each id
-// added, which must be free, with a value of T made anew, which the device
-// then fills as it fills the values of the ids updated. Every id must be
-// below `count`. It stops at the first id that does not apply, and keeps
-// what it applied before it: a device that must not keep a partial change
-// set applies it to a copy of its table.
+// Applies the ids of `changes`, the changes of one kind of prim, to `table`.
+// The table makes room for the `count` ids of the kind. Then ApplyIds runs
+// three steps:
+//
+// 1. It drops the removed ids.
+// 2. It checks that the table holds each updated id, once.
+// 3. It holds each added id, which must be free, with a value of T made
+//    anew. The device then fills the new values, as it fills the values of
+//    the updated ids.
+//
+// Every id must be below `count`. ApplyIds stops at the first id that does
+// not apply, and keeps what it applied before that id. A device that must
+// not keep a partial change set applies it to a copy of its table.
 template <typename Changes, typename T, typename Id>
 [[nodiscard]] IdStatus ApplyIds(const Changes& changes, std::uint32_t count,
                                 IdTable<T, Id>& table) {

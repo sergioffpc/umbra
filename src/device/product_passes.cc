@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A render node's partial films; see include/umbra/device/product_passes.h.
-// A take sizes the count plane for the layout, merges the device films
-// and sends the merge under one lock, so that no other take writes the
+// A render node's partial films. See include/umbra/device/product_passes.h.
+//
+// A take holds one lock while it sizes the count plane for the layout,
+// merges the device films, and sends the merge. So no other take writes the
 // render buffers or the counts while they are sent.
 
 #include "umbra/device/product_passes.h"

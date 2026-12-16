@@ -1,34 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the change set check runs a check: it logs the change set, applies
-// its ids to a copy of its state, checks and records each kind in the order
-// references point, and keeps the copy when every rule holds. A change set
-// gives the prims added, updated and removed by id, and applies removals,
-// then updates, then additions; see include/umbra/device/change_set.h and
-// include/umbra/device/id_table.h. What the check holds of each prim, and
-// the digest of what it holds: see src/device/check_state.h. A check runs
-// in five steps:
+// How the change set check runs a check. The check logs the change set, and
+// applies its ids to a copy of its state. It checks and records each kind in
+// the order that references point. It keeps the copy when every rule holds.
 //
-// 1. Log what the change set holds: a summary at debug level, each prim
-//    added at trace level, and each prim updated or removed at debug level,
-//    a removed one by the path the check held for it before the change set.
-// 2. Copy the state, and apply the ids of every kind to the copy: removals,
-//    updates and additions by ApplyIds, then a shrink of each table to its
-//    kind's id count. Ids are applied before any content is checked, since
-//    a prim may refer to another the same change set adds.
+// A change set gives the prims added, updated and removed, by id. It applies
+// the removals, then the updates, then the additions
+// (include/umbra/device/change_set.h, include/umbra/device/id_table.h).
+// src/device/check_state.h says what the check holds of each prim, and how
+// it digests what it holds.
+//
+// A check runs in five steps:
+//
+// 1. Log what the change set holds:
+//    a. a summary, at debug level;
+//    b. each prim added, at trace level;
+//    c. each prim updated or removed, at debug level. A removed prim is
+//       named by the path the check held for it before the change set.
+// 2. Copy the state, and apply the ids of every kind to the copy. ApplyIds
+//    applies the removals, updates and additions. Then each table shrinks to
+//    its kind's id count. Ids are applied before any content is checked,
+//    since a prim may refer to another that the same change set adds.
 // 3. Check the content of every prim added or updated, and record it into
-//    its slot, kind by kind in the order references point: textures, which
-//    refer to nothing; cameras; materials and lights, which refer to
-//    textures; then prototypes, which refer to materials. An updated
-//    prototype is checked against its record: its flags, the members they
-//    name, and the sizes it keeps from earlier change sets.
-// 4. Check every reference the kept prims make: a prototype not updated may
-//    read a material this change set removed, and a dome light a portal it
-//    removed.
-// 5. When every check passes, replace the state with the copy, and log what
-//    it holds with its digest; otherwise drop the copy and fail, holding
-//    what it held before.
+//    its slot. The kinds go in the order that references point:
+//    a. textures, which refer to nothing;
+//    b. cameras;
+//    c. materials and lights, which refer to textures;
+//    d. prototypes, which refer to materials. An updated prototype is
+//       checked against its record: its flags, the members they name, and
+//       the sizes it keeps from earlier change sets.
+// 4. Check every reference that the kept prims make. A prototype not updated
+//    may read a material that this change set removed. A dome light may name
+//    a portal that this change set removed.
+// 5. When every check passes, replace the state with the copy. Log what the
+//    state holds, with its digest. Otherwise drop the copy and fail. The
+//    check then holds what it held before.
 
 #include "umbra/device/change_set_check.h"
 
@@ -108,9 +115,12 @@ std::unexpected<Error> Inconsistent(const IdError& error, std::string_view kind,
 }
 
 // Applies the ids of `changes` to `table`, then drops the room for the ids
-// not below `count`. Fails when an id is not below `count`, an id is
-// removed or updated that `table` does not hold, or added that it does, or
-// an id not below `count` is still held once they are applied.
+// not below `count`. Fails in these cases:
+//
+// - an id is not below `count`;
+// - an id is removed or updated that `table` does not hold;
+// - an id is added that `table` holds;
+// - an id not below `count` is still held once the ids are applied.
 template <typename Changes, typename Record, typename Id>
 Checked Apply(std::string_view kind, std::uint32_t count,
               const Changes& changes, IdTable<Record, Id>& table) {
@@ -175,8 +185,8 @@ std::size_t CountHeld(const IdTable<Record, Id>& table) {
   return count;
 }
 
-// Applies the ids of `changes` to `state`, kind by kind, each against its
-// id count; step 2 of a check. It stops at the first id that does not
+// Applies the ids of `changes` to `state`, kind by kind, each against its id
+// count. This is step 2 of a check. It stops at the first id that does not
 // apply.
 Checked ApplyAll(const ChangeSet& changes, State& state) {
   return Apply("prototype", changes.ids.prototypes, changes.prototypes,
@@ -198,8 +208,8 @@ Checked ApplyAll(const ChangeSet& changes, State& state) {
       });
 }
 
-// Checks each of `views` with `check`, then records it in `table`, which
-// holds its id, replacing the record a prim updated whole had.
+// Checks each of `views` with `check`, then records it in `table` under its
+// id. The new record replaces the one that a prim updated whole had.
 template <typename View, typename Record, typename Id, typename Check>
 Checked CheckAndRecord(std::span<const View> views, const Check& check,
                        IdTable<Record, Id>& table) {
@@ -234,8 +244,8 @@ Checked CheckKind(const Changes<View, Id>& changes, const Check& check,
   });
 }
 
-// The record of the prototype `prototype` in `state`, which its ids,
-// applied, hold: a fresh one for a prototype added. Fails only when the ids
+// The record of `prototype` in `state`, which holds it once the ids are
+// applied. A prototype added gets a fresh record. Fails only when the ids
 // were not applied, which would be a fault of this file.
 std::expected<PrototypeRecord*, Error> RecordFor(const Prototype& prototype,
                                                  State& state) {
@@ -248,9 +258,9 @@ std::expected<PrototypeRecord*, Error> RecordFor(const Prototype& prototype,
   return record;
 }
 
-// Checks the prototypes of `changes`, and records them in `state`: those
-// added whole, those updated against their records, which an update then
-// changes only in the members its flags name.
+// Checks the prototypes of `changes`, and records them in `state`. A
+// prototype added is checked whole. A prototype updated is checked against
+// its record. The update then changes only the members that its flags name.
 Checked CheckPrototypes(const PrototypeChanges& changes, State& state) {
   for (const Prototype& prototype : changes.added) {
     auto record = CheckPrototype(prototype, state.materials).and_then([&] {
@@ -304,7 +314,7 @@ Checked CheckPortalsHeld(const LightRecord& light, std::size_t index,
 }
 
 // Checks that the dome lights `state` holds are guided only by portals it
-// holds: a portal removed must not guide a dome kept.
+// holds. A removed portal must not guide a kept dome light.
 Checked CheckHeldPortals(const State& state) {
   Checked checked;
   state.lights.ForEach([&](LightId key, const LightRecord& light) {
@@ -315,8 +325,8 @@ Checked CheckHeldPortals(const State& state) {
   return checked;
 }
 
-// Checks that the prototypes `state` holds read only materials it holds: a
-// material removed must not be read by one kept.
+// Checks that the prototypes `state` holds read only materials it holds. A
+// kept prototype must not read a removed material.
 Checked CheckHeldReferences(const State& state) {
   Checked checked;
   state.prototypes.ForEach([&](PrototypeId key, const PrototypeRecord& held) {
@@ -327,10 +337,10 @@ Checked CheckHeldReferences(const State& state) {
   return checked;
 }
 
-// Checks the content of every view of `changes` against `state`, the ids
-// held once they are applied, and records it; steps 3 and 4 of a check.
-// Kinds are checked in the order their references point, so that what a
-// view refers to is recorded before it.
+// Checks the content of every view of `changes`, and records it. This is
+// steps 3 and 4 of a check. `state` holds the ids once they are applied.
+// Kinds are checked in the order their references point. What a view
+// refers to is thus recorded before the view.
 Checked CheckAll(const ChangeSet& changes, State& state) {
   return CheckKind(changes.textures, CheckTexture, state.textures)
       .and_then([&] {
@@ -393,8 +403,8 @@ std::size_t CountRemoved(const ChangeSet& changes) {
          changes.textures.removed.size();
 }
 
-// Logs at trace level each prim `changes` adds, by kind, id and path; a
-// texture by its file and color space.
+// Logs at trace level each prim `changes` adds, by kind, id and path. A
+// texture is logged by its file and color space.
 void TraceAdded(const ChangeSet& changes) {
   for (const Prototype& prototype : changes.prototypes.added) {
     UMBRA_LOG_TRACE(kDevice, "added prototype {} ({})",
@@ -419,7 +429,8 @@ void TraceAdded(const ChangeSet& changes) {
   }
 }
 
-// Logs at debug each prim of one kind `changes` updates, with its path.
+// Logs at debug level each prim of one kind `changes` updates, with its
+// path.
 template <typename View, typename Id>
 void LogUpdated(const Changes<View, Id>& changes) {
   for (const View& view : changes.updated) {
@@ -428,8 +439,8 @@ void LogUpdated(const Changes<View, Id>& changes) {
   }
 }
 
-// The name of a record in the debug log: its file for a texture, its path
-// otherwise.
+// The name of a record in the debug log: its file for a texture, and its
+// path otherwise.
 std::string_view NameOf(const TextureRecord& record) { return record.file; }
 // See the overload above.
 template <typename Record>
@@ -437,8 +448,8 @@ std::string_view NameOf(const Record& record) {
   return record.path;
 }
 
-// Logs at debug each prim of one kind `changes` removes, with the path
-// `held` has for it.
+// Logs at debug level each prim of one kind `changes` removes, with the
+// path that `held` has for it.
 template <typename Id, typename Record>
 void LogRemoved(std::string_view kind, std::span<const Id> removed,
                 const IdTable<Record, Id>& held) {
@@ -450,8 +461,8 @@ void LogRemoved(std::string_view kind, std::span<const Id> removed,
   }
 }
 
-// Logs at debug each prim `changes` updates or removes; `held` is the state
-// before the change set.
+// Logs at debug level each prim `changes` updates or removes. `held` is the
+// state before the change set.
 void LogChanges(const ChangeSet& changes, const State& held) {
   for (const UpdatedPrototype& updated : changes.prototypes.updated) {
     UMBRA_LOG_DEBUG(kDevice, "change set check: updated prototype {} ({}): {}",
@@ -492,7 +503,7 @@ std::expected<void, Error> ChangeSetCheck::Check(const ChangeSet& changes) {
       !checked.has_value()) {
     return checked;
   }
-  // Step 5: the change set is consistent; keep what it applied.
+  // Step 5: the change set is consistent. Keep what it applied.
   state_ = std::move(state);
   UMBRA_LOG_DEBUG(
       kDevice,

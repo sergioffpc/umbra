@@ -2,39 +2,42 @@
 // Copyright The Umbra Authors
 //
 // Checks that a GPU device, loaded through the GPU module, traces the same
-// first hits as the CPU device: the depth, the geometric normal and the
-// base color, as the albedo, of every pixel agree, but for a few pixels on
-// edges.
+// first hits as the CPU device. The depth, the geometric normal and the base
+// color, as the albedo, agree in every pixel but a few on edges.
 //
-// The color of the two is not the same: a CPU device renders direct light, and
-// a GPU device the placeholder (include/umbra/integrator/placeholder.h), which
-// shows each base color as light. So the GPU's color is compared with what that
-// single-source code gives on the host, for the first hits of the CPU's film.
-// It checks the GPU's uplift, its wavelengths and its reduction to XYZ.
+// The color of the two devices differs. A CPU device path traces direct and
+// indirect light. A GPU device runs the placeholder
+// (include/umbra/integrator/placeholder.h), which shows each base color as
+// light. So the test computes that single-source code on the host, for the
+// first hits of the CPU's device film, and compares the GPU's color with it.
+// This checks the GPU's uplift, its wavelengths and its reduction to XYZ.
 //
-// The two devices trace with independent ray tracers, Embree on the CPU
-// (src/device/cpu/trace.h) and OptiX on the GPU
-// (src/device/gpu/backend/pipeline.h), from the same single-source camera
-// rays and the same sampler, so each sample's ray is the same on both. Two
-// implementations that agree on a scene with every kind of geometry a
-// device traces (instancing, instances that move within the shutter,
-// points that deform within it, and sphere and rect lights placed with a
-// rotation) have each built their BVHs, carried rays through instance
-// transforms, interpolated motion at each ray's time and turned normals to
-// world space right, since they share none of that code; an error in either
-// would show as a region of pixels that differ, not as scattered edge pixels.
-// The comparison is the integrator's test of two device films
-// (tests/integrator/device_agreement.h).
+// The two devices trace with independent ray tracers: Embree on the CPU
+// (src/device/cpu/trace.h), and OptiX on the GPU
+// (src/device/gpu/backend/pipeline.h). Both start from the same single-source
+// camera rays and the same sampler, so each sample's ray is the same on both.
+// The scene holds every kind of geometry that a device traces:
+// - instancing;
+// - instances that move within the shutter;
+// - points that deform within the shutter;
+// - sphere and rect lights placed with a rotation.
+// The two tracers share none of the code that handles these. If they agree,
+// each has built its BVHs right. Each has carried rays through instance
+// transforms, interpolated motion at each ray's time, and turned normals to
+// world space right. An error in either would show as a region of pixels
+// that differ, not as scattered edge pixels. The comparison is the
+// integrator's test of two device films (tests/integrator/device_agreement.h).
 //
-// A second render of the scene, through a thin lens and by a camera that
-// moves within the shutter, compares the single-source camera rays
-// (include/umbra/camera/camera_rays.h) as each compiler builds them: the
-// lens samples and the shutter's time take the branches of GenerateRay that
-// a still pinhole leaves out, and the depth of every pixel depends on where
-// its rays leave the lens and when.
-// The base colors cover a material per prototype, a material per triangle,
-// a prototype with none, and the lights' own colors, each looked up through
-// tables of their own on each device.
+// A second render compares the single-source camera rays
+// (include/umbra/camera/camera_rays.h) as each compiler builds them. It looks
+// through a thin lens, from a camera that moves within the shutter. The lens
+// samples and the shutter's time take the branches of GenerateRay that a
+// still pinhole leaves out. The depth of every pixel depends on where its
+// rays leave the lens, and when.
+//
+// The base colors cover a material per prototype, a material per triangle, a
+// prototype with none, and the lights' own colors. Each device looks them up
+// through tables of its own.
 
 #include "umbra/device/gpu/module.h"
 
@@ -147,7 +150,7 @@ constexpr std::array<Triangle, 2> kGroundTriangles = {
     Triangle{0, 2, 3},
 };
 
-// The unit cube raised by `height` meters along y: the second motion
+// The unit cube raised by `height` meters along y. It is the second motion
 // sample of a cube whose points move up within the shutter.
 constexpr std::array<Float3, 8> Raised(float height) {
   std::array<Float3, 8> points = kCubePoints;
@@ -159,8 +162,8 @@ constexpr std::array<Float3, 8> Raised(float height) {
 // The deforming cube's points at the shutter's close, 0.3 meters up.
 constexpr std::array<Float3, 8> kRaisedPoints = Raised(0.3F);
 
-// The materials of the scene: a red UsdPreviewSurface and a standard
-// surface of blue base color, at half its weight.
+// The materials of the scene: a red UsdPreviewSurface, and a standard
+// surface of blue base color at half its weight.
 const std::array kRedParameters = {
     device::Parameter{
         .name = "diffuseColor",
@@ -206,8 +209,8 @@ const std::array kMaterials = {
         .surface = {.node = 0, .name = "out"},
     },
 };
-// The ground is red; the cube's faces alternate red and blue, by the
-// material of each of its triangles; the deforming cube has none.
+// The ground is red. The cube's faces alternate red and blue, by the
+// material of each triangle. The deforming cube has no material.
 constexpr std::array kGroundMaterials = {device::MaterialId{0}};
 constexpr std::array kCubeMaterials = {
     device::MaterialId{0},
@@ -224,12 +227,15 @@ constexpr device::Color kRectColor{.rgb = {0.6F, 0.8F, 1.0F}};
 // The samples per pixel of Render.
 constexpr std::uint32_t kSamples = 4;
 
-// The scene both devices render: a ground; a cube placed three times, one
-// of which moves within the shutter; a cube whose points deform within it;
-// a sphere light and a tilted rect light, each of its own color.
+// The scene that both devices render:
+// - a ground;
+// - a cube placed three times, one of which moves within the shutter;
+// - a cube whose points deform within the shutter;
+// - a sphere light and a tilted rect light, each of its own color.
 class Scene {
  public:
-  // The transforms and motion samples the change set's views point into.
+  // Fills the transforms and motion samples that the change set's views
+  // point into.
   Scene() {
     still_ = {Translation<math::Object>(1.0, 0.5, 1.0)};
     other_ = {Translation<math::Object>(2.5, 0.5, -1.0)};
@@ -268,8 +274,8 @@ class Scene {
     deforming_keys_ = {kCubePoints, kRaisedPoints};
   }
 
-  // The change set that adds all of it, its views into this scene, which
-  // must outlive it.
+  // The change set that adds the whole scene. Its views point into this
+  // Scene, which must outlive it.
   [[nodiscard]] device::ChangeSet Changes() {
     prototypes_ = {
         Prototype(0, "/ground", ground_keys_, kGroundTriangles,
@@ -309,9 +315,9 @@ class Scene {
     changes.cameras.added = cameras_;
     return changes;
   }
-  // The change set of Changes, seen instead by a 35 mm camera at f/1, a lens
-  // 1.75 cm in radius, focused on the still cube 7 m away, which moves
-  // 0.4 m right and 0.2 m up within the shutter.
+  // The change set of Changes, seen instead by a 35 mm camera at f/1. Its
+  // lens is 1.75 cm in radius, focused on the still cube 7 m away. The
+  // camera moves 0.4 m right and 0.2 m up within the shutter.
   [[nodiscard]] device::ChangeSet LensChanges() {
     device::ChangeSet changes = Changes();
     device::Camera& camera = cameras_.front();
@@ -324,8 +330,8 @@ class Scene {
   }
 
  private:
-  // A prototype `number` at `path`, with the points of each motion sample,
-  // its triangles and its instances.
+  // Prototype `number` at `path`, with the points of each motion sample, its
+  // triangles and its instances.
   static device::Prototype Prototype(
       std::uint32_t number, std::string_view path,
       std::span<const std::span<const Float3>> points,
@@ -340,7 +346,7 @@ class Scene {
     return prototype;
   }
 
-  // A light `number` at `path`, of `shape`, with its instances.
+  // Light `number` at `path`, of `shape`, with its instances.
   static device::Light Light(std::uint32_t number, std::string_view path,
                              const device::Light::Shape& shape,
                              std::span<const device::LightInstance> instances) {
@@ -352,14 +358,14 @@ class Scene {
     return light;
   }
 
-  // The transforms of each prototype's instance, one per motion sample:
+  // The transforms of each prototype's instance, one per motion sample.
   // `moving_` has two, so its instance moves within the shutter.
   std::vector<math::Transformd<math::Object, math::World>> still_, other_,
       moving_, origin_, deforming_at_;
   // The transforms of each light's instance.
   std::vector<math::Transformd<math::Light, math::World>> sphere_at_, rect_at_;
-  // The camera's transform, still, and one per motion sample of the
-  // camera of LensChanges.
+  // The camera's still transform, and the transforms of the camera of
+  // LensChanges, one per motion sample.
   std::vector<math::Transformd<math::Camera, math::World>> camera_at_,
       moving_camera_at_;
   // The instances of each prototype.
@@ -367,8 +373,8 @@ class Scene {
       deforming_instances_;
   // The instances of each light.
   std::vector<device::LightInstance> sphere_instances_, rect_instances_;
-  // The points of each prototype, one span per motion sample: the
-  // deforming cube has two.
+  // The points of each prototype, one span per motion sample. The deforming
+  // cube has two.
   std::vector<std::span<const Float3>> cube_keys_, ground_keys_,
       deforming_keys_;
   // The prims the change set adds, kept for its views.
@@ -377,17 +383,20 @@ class Scene {
   std::vector<device::Camera> cameras_;
 };
 
-// The image: 200 × 130 pixels, neither side a power of two, so that the
-// devices' indexing of a data window whose rows are not aligned is compared
-// too.
+// The image: 200 × 130 pixels. Neither side is a power of two, so the test
+// also compares how the devices index a data window whose rows are not
+// aligned.
 constexpr std::array<std::int32_t, 2> kResolution = {200, 130};
 // The pixels of the image.
 constexpr std::size_t kPixels =
     static_cast<std::size_t>(kResolution.at(0)) * kResolution.at(1);
 
-// The render buffers of a render, every var of which comes from the first
-// hit alone on a GPU device: depth in meters (+∞ on a miss), the normal in
-// world space, the base color as the albedo, and the color it shows as light.
+// The render buffers of a render. On a GPU device, every var comes from the
+// first hit alone:
+// - the depth in meters, +∞ on a miss;
+// - the normal in world space;
+// - the base color as the albedo;
+// - the color that the base color shows as light.
 struct Buffers {
   std::vector<float> depth = std::vector<float>(kPixels);
   std::vector<float> normal = std::vector<float>(3 * kPixels);
@@ -395,10 +404,10 @@ struct Buffers {
   std::vector<float> albedo = std::vector<float>(3 * kPixels);
 };
 
-// Renders the scene committed to `device` into new buffers, with the
-// device alone taking every pass, as the frame `number` of a run, at 4
-// samples per pixel over a shutter from −0.25 to 0.25, and its film merged into
-// the buffers as the render pass merges it.
+// Renders the scene committed to `device` into new buffers. The device alone
+// takes every pass, of frame `number` of a run. It renders 4 samples per
+// pixel over a shutter from −0.25 to 0.25. Its device film merges into the
+// buffers as the render pass merges it.
 Buffers Render(device::Device& device, std::uint32_t number = 0) {
   Buffers buffers;
   const std::array vars = {
@@ -454,8 +463,8 @@ Buffers Render(device::Device& device, std::uint32_t number = 0) {
   return buffers;
 }
 
-// The device on the first GPU the module describes, or none when it is not
-// usable or cannot be made.
+// The device on the first GPU that the module describes. None when the GPU
+// is not usable, or the device cannot be made.
 std::unique_ptr<device::Device> UsableGpu(const Module& module) {
   const auto gpus = module.DescribeDevices();
   if (!gpus.has_value() || gpus->gpus.empty() ||
@@ -466,8 +475,8 @@ std::unique_ptr<device::Device> UsableGpu(const Module& module) {
   return created.has_value() ? *std::move(created) : nullptr;
 }
 
-// What each pixel's base color is the color of: a light's, when it is one of
-// the scene's lights', and a surface's otherwise.
+// What a pixel's base color is the color of. It is a light's when it equals
+// one of the scene's lights' colors, and a surface's otherwise.
 spectrum::SpectralKind KindOf(const device::Color& base_color) {
   const auto is = [&](const device::Color& light) {
     return std::ranges::equal(
@@ -479,17 +488,17 @@ spectrum::SpectralKind KindOf(const device::Color& base_color) {
              : spectrum::SpectralKind::kReflectance;
 }
 
-// The color the placeholder gives frame `number` for the first hits of `films`,
-// computed on the host: in each pixel, every sample meets its mean albedo. That
-// is what the GPU must render, except in the pixels whose samples meet more
-// than one base color.
+// The color that the placeholder gives frame `number` for the first hits of
+// `films`, computed on the host. In each pixel, every sample meets the
+// pixel's mean albedo. The GPU must render that color, except in the pixels
+// whose samples meet more than one base color.
 std::vector<float> PlaceholderColor(const Buffers& films,
                                     std::uint32_t number) {
   std::vector<std::byte> cache(sampling::kSamplerCacheSize);
   sampling::InitializeSamplerCache(cache);
   const auto tables = std::make_unique<spectrum::SpectralTables>();
   spectrum::InitializeSpectralTables(*tables);
-  // The color depends on no camera ray, which the trace below ignores.
+  // The color depends on no camera ray. The trace below ignores the ray.
   Scene scene;
   const device::ChangeSet changes = scene.Changes();
   const camera::CameraModel camera = camera::MakeCameraModel(
@@ -534,20 +543,22 @@ std::vector<float> PlaceholderColor(const Buffers& films,
   return color;
 }
 
-// How closely the GPU's color must match the placeholder's on the host. A pixel
-// whose samples meet two base colors shows the mean of two spectra, and not the
-// spectrum of their mean. Such pixels lie on the edges between the scene's
-// colors, at most one in ten.
+// How closely the GPU's color must match the placeholder's on the host. A
+// pixel whose samples meet two base colors shows the mean of two spectra,
+// not the spectrum of their mean. Such pixels lie on the edges between the
+// scene's colors, at most one in ten.
 constexpr integrator::testing::Agreement kColorAgreement{
     .most_mismatches = kPixels / 10,
 };
 
-// How closely the films must agree: rounding, but for the edge pixels.
+// How closely the device films must agree: to rounding, but for the edge
+// pixels.
 constexpr integrator::testing::Agreement kAgreement =
     integrator::testing::EdgeAgreement(kPixels);
 
-// The GPU's depth, normals and albedos match the CPU's within kAgreement, and
-// its colors the placeholder's, on an image most of whose rays hit.
+// The GPU traces the first hits that the CPU traces. Its depth, normals and
+// albedos match the CPU's within kAgreement. Its colors match the
+// placeholder's on the host. The image is one where most rays hit.
 TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();
@@ -574,20 +585,21 @@ TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
   EXPECT_TRUE(FilmsAgree(expected.albedo, actual.albedo, 3, kAgreement));
   EXPECT_TRUE(FilmsAgree(PlaceholderColor(expected, 0), actual.color, 3,
                          kColorAgreement));
-  // The base colors are those of the materials and lights, not all one: the
+  // The base colors are those of the materials and lights, not all one. The
   // ground's red covers part of the image.
   EXPECT_NE(std::ranges::min(expected.albedo),
             std::ranges::max(expected.albedo));
-  // Most rays hit something: the comparison is not of two empty images.
+  // Most rays hit something, so the comparison is not of two empty images.
   EXPECT_GT(std::ranges::count_if(
                 expected.depth, [](float depth) { return !std::isinf(depth); }),
             static_cast<std::ptrdiff_t>(kPixels / 4));
 }
 
-// Through a thin lens, by a moving camera, the GPU's depth and albedos match
-// the CPU's within kAgreement: both devices cast the same camera rays, from
-// the same points of the lens at the same times, at the first frame of a run
-// and at a later one, whose rays are others.
+// Both devices cast the same camera rays, from the same points of the lens
+// at the same times. Through a thin lens and from a moving camera, the GPU's
+// depth and albedos match the CPU's within kAgreement. The test renders the
+// first frame of a run and a later one. The later frame's rays differ, so
+// its depth differs from the first frame's.
 TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();
@@ -613,7 +625,7 @@ TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
         << "frame " << number;
     EXPECT_TRUE(FilmsAgree(expected.albedo, actual.albedo, 3, kAgreement))
         << "frame " << number;
-    // Not an empty image: the depth varies over it, as the scene does.
+    // The image is not empty. The depth varies over it, as the scene does.
     EXPECT_NE(std::ranges::min(expected.depth),
               std::ranges::max(expected.depth));
     depths.push_back(actual.depth);

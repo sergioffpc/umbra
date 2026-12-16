@@ -4,7 +4,7 @@
 // A color as render data carries it: linear RGB in ACEScg, with or without
 // an alpha.
 //
-// Read in the units and conventions of render data: see
+// Read it in the units and conventions of render data. See
 // include/umbra/device/render_data.h.
 
 #pragma once
@@ -18,11 +18,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// A color, in ACEScg, the reference color space. It has no spectral kind:
-// what reads it gives it one
+// A color in ACEScg, the reference color space. It has no spectral kind.
+// The code that reads it gives it one
 // (docs/adr/0007-spectral-rendering-from-acescg.md).
 struct Color {
-  // Its linear red, green and blue on ACEScg's AP1 primaries, unbounded.
+  // The linear red, green and blue on ACEScg's AP1 primaries, unbounded.
   std::array<float, 3> rgb{};
 };
 
@@ -32,11 +32,11 @@ struct Color {
   return std::tie(rgb);
 }
 
-// A color with an alpha, which is not converted.
+// A color with an alpha. The alpha is not converted with the color.
 struct ColorAlpha {
-  // Its linear red, green and blue, in ACEScg.
+  // The linear red, green and blue, in ACEScg.
   std::array<float, 3> rgb{};
-  // Its coverage, from 0, transparent, to 1, opaque.
+  // The coverage, from 0, transparent, to 1, opaque.
   float alpha = 1.0F;
 };
 

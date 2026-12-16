@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of kPrototypeMemberChanges (include/umbra/device/change_set.h), the
-// flags that give each member of an updated prototype, which the change set
-// check reads to apply an update in part: applied by it, an update gives the
-// members its flags name, and the prototype held keeps every other member. A
-// member taken that no flag names would replace what a device holds with the
-// update's empty value, and a member a flag names but not taken would leave a
-// device rendering the old geometry; either way the device would render another
-// stage than the render delegate holds.
+// Tests of kPrototypeMemberChanges (include/umbra/device/change_set.h). It
+// holds the flags that give each member of an updated prototype. The change
+// set check reads it to apply an update in part. An update applied by it
+// gives the members its flags name. The held prototype keeps every other
+// member. Two faults would make a device render another stage than the
+// render delegate holds:
 //
-// Each test updates a prototype whose every member is told apart from the
-// update's (arrays by where their elements lie, the rest by value) with one
-// flag, and checks which members came from the update against the list
-// UpdatedPrototype documents for that flag.
+// - A member taken that no flag names would replace what a device holds with
+//   the update's empty value.
+// - A member that a flag names, but not taken, would leave a device
+//   rendering the old geometry.
+//
+// Each test updates a prototype with one flag. Every member of the held
+// prototype is told apart from the update's: arrays by where their elements
+// lie, the rest by value. The test checks which members came from the
+// update, against the list that UpdatedPrototype documents for that flag.
 
 #include "umbra/device/change_set.h"
 
@@ -35,7 +38,7 @@
 namespace umbra::device {
 namespace {
 
-// The arrays one prototype's members view, apart from another's.
+// The arrays that one prototype's members view, apart from another's.
 struct Arrays {
   std::array<Float3, 3> points{};
   std::array<std::span<const Float3>, 1> samples = {points};
@@ -74,9 +77,9 @@ Prototype PrototypeOf(const Arrays& arrays, std::string_view normals,
   };
 }
 
-// The members of `updated` that hold what `given` holds rather than what
-// the prototype held: arrays that view given's elements, and values equal
-// to given's, which differ from the held ones.
+// The members of `updated` that hold what `given` holds, rather than what
+// the prototype held. They are the arrays that view given's elements, and
+// the values equal to given's, which differ from the held ones.
 std::set<std::string_view> FromUpdate(const Prototype& updated,
                                       const Prototype& given) {
   std::set<std::string_view> taken;
@@ -102,9 +105,10 @@ std::set<std::string_view> FromUpdate(const Prototype& updated,
   return taken;
 }
 
-// `held`, a whole prototype, with the members `update` gives in place of
-// its own: those whose entry of kPrototypeMemberChanges its flags hold, as
-// whoever keeps a whole copy applies an update in part.
+// `held`, a whole prototype, with the members that `update` gives in place
+// of its own. Those are the members whose entry of kPrototypeMemberChanges
+// the update's flags hold. Code that keeps a whole copy applies an update in
+// part this way.
 Prototype Updated(const Prototype& held, const UpdatedPrototype& update) {
   const auto kept = Members(held);
   const auto given = Members(update.prototype);
@@ -115,7 +119,8 @@ Prototype Updated(const Prototype& held, const UpdatedPrototype& update) {
   }(std::make_index_sequence<kMemberCount<Prototype>>());
 }
 
-// The members Updated takes from an update of `flags` of a prototype held.
+// The members that Updated takes from an update of `flags` of a held
+// prototype.
 std::set<std::string_view> TakenBy(ChangeFlags flags) {
   const Arrays held_arrays;
   const Arrays given_arrays;
@@ -130,37 +135,47 @@ std::set<std::string_view> TakenBy(ChangeFlags flags) {
   return FromUpdate(updated, given);
 }
 
+// kPlacement gives the instances alone: the update takes no other member.
 TEST(UpdatedTest, APlacementTakesTheInstances) {
   EXPECT_EQ(TakenBy(ChangeFlags::kPlacement),
             std::set<std::string_view>({"instances"}));
 }
 
+// kPoints gives the points alone: the update takes no other member.
 TEST(UpdatedTest, PointsTakeThePoints) {
   EXPECT_EQ(TakenBy(ChangeFlags::kPoints),
             std::set<std::string_view>({"points"}));
 }
 
+// kTopology gives the whole surface: the points, the triangles, their source
+// faces, the face vertex counts and the sidedness.
 TEST(UpdatedTest, ATopologyTakesThePointsTheTrianglesTheirFacesAndSidedness) {
   EXPECT_EQ(TakenBy(ChangeFlags::kTopology),
             std::set<std::string_view>({"points", "triangles", "source_faces",
                                         "face_vertex_counts", "sidedness"}));
 }
 
+// kPrimvars gives the normals and the primvars, and no other member.
 TEST(UpdatedTest, PrimvarsTakeTheNormalsAndThePrimvars) {
   EXPECT_EQ(TakenBy(ChangeFlags::kPrimvars),
             std::set<std::string_view>({"normals", "primvars"}));
 }
 
+// kMaterials gives the materials and the triangle materials, and no other
+// member.
 TEST(UpdatedTest, MaterialsTakeTheMaterialsAndThoseOfTheTriangles) {
   EXPECT_EQ(TakenBy(ChangeFlags::kMaterials),
             std::set<std::string_view>({"materials", "triangle_materials"}));
 }
 
+// kEmission gives the emission alone: the update takes no other member.
 TEST(UpdatedTest, AnEmissionTakesTheEmission) {
   EXPECT_EQ(TakenBy(ChangeFlags::kEmission),
             std::set<std::string_view>({"emission"}));
 }
 
+// Flags combine as a union. kPlacement with kEmission takes the instances
+// and the emission.
 TEST(UpdatedTest, FlagsTogetherTakeWhatEachTakes) {
   EXPECT_EQ(TakenBy(ChangeFlags::kPlacement | ChangeFlags::kEmission),
             std::set<std::string_view>({"instances", "emission"}));

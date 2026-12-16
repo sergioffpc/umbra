@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The passes a film holds, as a set of pass numbers: what a device film
-// carries to the host with its means, what a checkpoint keeps with each
-// film, and what the counter of a resumed product hands out the rest of
+// The passes a film holds, as a set of pass numbers. A device film carries
+// them to the host with its means. A checkpoint keeps them with each film.
+// The counter of a resumed product hands out the passes they miss
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). See
 // include/umbra/device/pass_counter.h for sample passes and the batches
-// devices take them in, and include/umbra/device/host_film.h for the films
+// devices take them in. See include/umbra/device/host_film.h for the films
 // that carry them.
 
 #pragma once
@@ -25,13 +25,15 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device {
 
 // The passes a film holds: a set of pass numbers, kept as sorted, disjoint
-// ranges [first, end). A device takes its passes in batches, and between two of
-// its batches other devices take others, so the passes of one film are rarely
-// one range: a device film of a product rendered by three devices may hold
-// passes 0 to 3, 12 to 15 and 24 to 27. A checkpoint keeps these ranges with
-// each film (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md), since a
-// resumed render must render exactly the passes no film holds: two films that
-// held the same pass would weigh its samples twice, and a pass none held would
+// ranges [first, end). A device takes its passes in batches. Between two of
+// its batches, other devices take other passes. So the passes of one film
+// are rarely one range. With three devices on a product, one device film
+// may hold passes 0 to 3, 12 to 15 and 24 to 27.
+//
+// A checkpoint keeps these ranges with each film
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). A resumed render
+// must render exactly the passes no film holds. Two films that held the
+// same pass would weigh its samples twice. A pass that no film held would
 // be missing from the mean.
 class PassRanges {
  public:
@@ -40,28 +42,29 @@ class PassRanges {
   // The passes of `ranges`, in any order, overlapping or not.
   PassRanges(std::initializer_list<PassBatch> ranges);
 
-  // Adds the passes of `batch`; ranges that touch merge into one. It
-  // allocates only when the batch touches no range it holds, between two
-  // batches, outside the hot path
+  // Adds the passes of `batch`. Ranges that touch merge into one. It
+  // allocates only when the batch touches no range it holds. It runs
+  // between two batches, outside the hot path
   // (docs/adr/0003-no-allocations-on-the-hot-path.md).
   void Add(PassBatch batch);
   // Adds every pass of `other`.
   void Add(const PassRanges& other);
-  // Makes room for `ranges` ranges, so that adding batches allocates
-  // nothing until it holds more.
+  // Makes room for `ranges` ranges. Adding batches then allocates nothing
+  // until the set holds more ranges.
   void Reserve(std::size_t ranges);
-  // Holds no pass any more, keeping its room for ranges: a device film
+  // Empties the set, and keeps its room for ranges. So a device film
   // restarted at zero passes gains its next ranges without allocating.
   void Clear();
 
-  // Its ranges, sorted by their first pass, none touching another.
+  // The set's ranges, sorted by their first pass. No range touches
+  // another.
   [[nodiscard]] std::span<const PassBatch> ranges() const UMBRA_LIFETIMEBOUND {
     return ranges_;
   }
-  // The passes it holds, the sum of its ranges' sizes.
+  // The passes the set holds: the sum of its ranges' sizes.
   [[nodiscard]] std::uint32_t passes() const { return passes_; }
 
-  // Whether both hold the same passes.
+  // Whether both sets hold the same passes.
   friend bool operator==(const PassRanges& left, const PassRanges& right);
 
  private:

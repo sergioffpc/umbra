@@ -1,40 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device builds its Embree BVHs at a commit: the BLAS of
-// each prototype and of each shaped light, and the TLAS that instances
-// them. See src/device/cpu/trace.h for the two levels and how a ray traces
-// them, and include/umbra/device/accel_update.h for build versus refit.
+// How a CPU device builds its Embree BVHs at a commit: the BLAS of each
+// prototype and of each shaped light, and the TLAS that instances them. See
+// src/device/cpu/trace.h for the two levels and how a ray traces them. See
+// include/umbra/device/accel_update.h for build versus refit.
 //
-// Every scene is robust. Two triangles that share an edge meet along a line
-// of zero width, so a ray that crosses the edge exactly is decided by the
-// last bits of a floating-point computation. Embree's default trades those
-// bits for speed: rounding in its triangle test and in its box tests can
-// put the crossing point just outside both triangles, and the ray slips
-// through a closed mesh as if through a crack. A robust scene gives up the
-// optimizations that reduce arithmetic accuracy and traverses its BVH
-// robustly, so such rays hit the mesh. It costs some speed, and makes a
-// diced mesh, whose faces share their edges exactly, closed to rays.
+// Every scene is robust, so a ray cannot slip through a closed mesh. Two
+// triangles that share an edge meet along a line of zero width. The last
+// bits of a floating-point computation decide a ray that crosses the edge
+// exactly. Embree's default trades those bits for speed. Rounding in its
+// triangle test and its box tests can put the crossing point just outside
+// both triangles. The ray then slips through the mesh as if through a
+// crack. A robust scene gives up the optimizations that reduce arithmetic
+// accuracy, and traverses its BVH robustly. So such rays hit the mesh. It
+// costs some speed. It makes a diced mesh, whose faces share their edges
+// exactly, closed to rays.
 //
 // How each is built:
 //
-// 1. A prototype: a scene with one triangle geometry, its points shared in
-//    place, one vertex buffer per motion sample (Embree's time steps), and
-//    its triangles as the index buffer. A refittable one asks Embree for
-//    refit quality on the geometry, with a low-quality, dynamic scene, the
-//    only setting at which Embree honors a geometry's own quality.
-//    Committing the scene builds its BVH.
+// 1. A prototype: a scene with one triangle geometry.
+//    a. The geometry shares the points in place, one vertex buffer per
+//       motion sample (Embree's time steps).
+//    b. The triangles are its index buffer.
+//    c. A refittable geometry asks Embree for refit quality. Its scene is
+//       dynamic and of low quality. Only at that setting does Embree honor
+//       a geometry's own quality.
+//    d. Committing the scene builds its BVH.
 // 2. A refit: the same geometry is given the new points and committed
-//    again; Embree recomputes the boxes of the tree it has.
-// 3. A light: a scene with one user geometry of one primitive, whose bounds,
-//    intersect and occluded functions call the single-source light shapes,
-//    on the shape the geometry's user data points to.
-// 4. The TLAS: a scene with one instance geometry per placement, each
-//    with one transform per motion sample of the instance, attached under
-//    the id of its placement's index. The placement also takes the size of the
-//    numbers that place the instance, from the box of its BVH.
+//    again. Embree recomputes the boxes of the tree it has.
+// 3. A light: a scene with one user geometry of one primitive. Its bounds,
+//    intersect and occluded functions call the single-source light shapes.
+//    They act on the shape that the geometry's user data points to.
+// 4. The TLAS: a scene with one instance geometry per placement.
+//    a. Each instance has one transform per motion sample.
+//    b. Each is attached under the id of its placement's index.
+//    c. The placement also takes the size of the numbers that place the
+//       instance, from the box of its BVH.
 //
-// After each commit, Embree's error on the thread says whether it failed.
+// After each commit, Embree's error on the thread says whether the commit
+// failed.
 //
 // Sources:
 // - Intel, "Embree API Reference", https://www.embree.org/api.html;
@@ -83,9 +88,9 @@ using ::umbra::ext::embree::SetHitParameter;
 using ::umbra::ext::embree::SetOccluded;
 using ::umbra::ext::embree::ShapeRayOf;
 
-// Gives the points of each motion sample of `prototype` to `geometry`, which
-// reads them in place: slot i is time step i. Float3's 16-byte stride is
-// Embree's FLOAT3 format with padding, so no copy is made.
+// Gives the points of each motion sample of `prototype` to `geometry`. The
+// geometry reads them in place: slot i is time step i. Float3's 16-byte
+// stride is Embree's FLOAT3 format with padding, so no copy is made.
 void SetPoints(RTCGeometry geometry, const device::Prototype& prototype) {
   unsigned int slot = 0;
   for (const std::span<const device::Float3> sample : prototype.points) {
@@ -96,10 +101,10 @@ void SetPoints(RTCGeometry geometry, const device::Prototype& prototype) {
   }
 }
 
-// Attaches to `scene`, as its geometry 0, the triangles of `prototype`, with
-// one time step per motion sample, built for `kind`. Attaches nothing when
-// Embree cannot create the geometry, whose error the scene's build then
-// reports.
+// Attaches to `scene`, as its geometry 0, the triangles of `prototype`. The
+// geometry has one time step per motion sample, and is built for `kind`. It
+// attaches nothing when Embree cannot create the geometry. The scene's build
+// then reports Embree's error.
 void AttachTriangles(RTCDevice device, RTCScene scene,
                      const device::Prototype& prototype, BvhKind kind) {
   const Geometry owner(rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE));
@@ -110,8 +115,8 @@ void AttachTriangles(RTCDevice device, RTCScene scene,
   if (kind == BvhKind::kRefittable) {
     rtcSetGeometryBuildQuality(geometry, RTC_BUILD_QUALITY_REFIT);
   }
-  // N time steps, equally spaced over the shutter, that a ray's time
-  // interpolates between.
+  // N time steps, equally spaced over the shutter. A ray's time
+  // interpolates between them.
   rtcSetGeometryTimeStepCount(
       geometry, static_cast<unsigned int>(prototype.points.size()));
   SetPoints(geometry, prototype);
@@ -123,24 +128,24 @@ void AttachTriangles(RTCDevice device, RTCScene scene,
   rtcAttachGeometryByID(scene, geometry, 0);
 }
 
-// The shape a light geometry's user data points to: BuildLight sets it,
-// and the shape outlives the geometry.
+// Returns the shape a light geometry's user data points to. BuildLight sets
+// it, and the shape outlives the geometry.
 const light::LightShape& ShapeOf(void* UMBRA_NULLABLE user)
     [[clang::nonblocking]] {
   return *static_cast<const light::LightShape*>(user);
 }
 
-// Embree's bounds function of a light geometry: the box of its one
-// primitive, in the light's own space, which Embree's BVH holds.
+// Embree's bounds function of a light geometry. It gives the box of the one
+// primitive, in light space, which Embree's BVH holds.
 void LightBounds(const RTCBoundsFunctionArguments* const args) {
   *args->bounds_o =
       EmbreeBounds(light::BoundsOf(ShapeOf(args->geometryUserPtr)));
 }
 
-// Embree's intersect function of a light geometry, on the hot path: for
-// each valid ray of the packet, carried into the light's own space by
-// Embree, the analytic intersection with the shape; a hit nearer than the
-// ray's tfar shortens tfar and becomes the ray's hit.
+// Embree's intersect function of a light geometry, on the hot path. Embree
+// carries each valid ray of the packet into light space. The function
+// intersects the ray with the shape analytically. A hit nearer than the
+// ray's tfar shortens tfar, and becomes the ray's hit.
 void LightIntersect(const RTCIntersectFunctionNArguments* const args)
     [[clang::nonblocking]] {
   const light::LightShape& shape = ShapeOf(args->geometryUserPtr);
@@ -153,7 +158,7 @@ void LightIntersect(const RTCIntersectFunctionNArguments* const args)
             ? light::ShapeHit{}
             : light::Intersect(
                   shape, ShapeRayOf(rtcGetRayFromRayN(rays, args->N, lane)));
-    // Intersect only reports hits within the ray's [tnear, tfar], so a hit
+    // Intersect only reports hits within the ray's [tnear, tfar]. So a hit
     // is always nearer than the nearest so far.
     if (light::IsHit(hit)) {
       SetHitParameter(rays, args->N, lane, hit.parameter);
@@ -164,7 +169,7 @@ void LightIntersect(const RTCIntersectFunctionNArguments* const args)
   }
 }
 
-// Embree's occluded function of a light geometry, on the hot path: a
+// Embree's occluded function of a light geometry, on the hot path. A
 // shadow ray needs only whether something lies within its [tnear, tfar],
 // not what is nearest.
 void LightOccluded(const RTCOccludedFunctionNArguments* const args)
@@ -181,8 +186,8 @@ void LightOccluded(const RTCOccludedFunctionNArguments* const args)
   }
 }
 
-// Attaches to `scene` a user geometry of one primitive, `shape`. Fails with
-// kUnavailable, with Embree's error, when Embree cannot create it.
+// Attaches to `scene` a user geometry of one primitive, `shape`. It fails
+// with Embree's error when Embree cannot create the geometry.
 Status AttachLight(RTCDevice device, RTCScene scene, light::LightShape& shape) {
   const Geometry owner(rtcNewGeometry(device, RTC_GEOMETRY_TYPE_USER));
   const RTCGeometry UMBRA_NULLABLE geometry = owner.get();
@@ -190,8 +195,8 @@ Status AttachLight(RTCDevice device, RTCScene scene, light::LightShape& shape) {
     return std::unexpected(BuildError(device, "a light"));
   }
   rtcSetGeometryUserPrimitiveCount(geometry, 1);
-  // The callbacks find the shape through the user data, not a copy: it
-  // lives in the light's record, which stays put in its id table.
+  // The callbacks find the shape through the user data, not a copy. The
+  // shape lives in the light's record, which stays put in its id table.
   rtcSetGeometryUserData(geometry, &shape);
   rtcSetGeometryBoundsFunction(geometry, LightBounds, nullptr);
   rtcSetGeometryIntersectFunction(geometry, LightIntersect);
@@ -201,8 +206,9 @@ Status AttachLight(RTCDevice device, RTCScene scene, light::LightShape& shape) {
   return {};
 }
 
-// The box of `scene`, built, over the whole shutter, in `Space`, the space its
-// geometry is in. None for a scene without geometry, whose box is empty.
+// Returns the box of `scene`, built, over the whole shutter. The box is in
+// `Space`, the space of the scene's geometry. It is none for a scene without
+// geometry, whose box is empty.
 template <typename Space>
 std::optional<math::Boxf<Space>> BoxOf(const Scene& scene) {
   RTCBounds bounds{};
@@ -214,8 +220,9 @@ std::optional<math::Boxf<Space>> BoxOf(const Scene& scene) {
                            {bounds.upper_x, bounds.upper_y, bounds.upper_z});
 }
 
-// How large the numbers are that place the geometry of `scene` in the world, by
-// the transforms `to_world`: the largest over the motion samples.
+// Returns how large the numbers are that place the geometry of `scene` in
+// the world, by the transforms `to_world`. It is the largest over the
+// motion samples.
 template <typename Space>
 math::Reach ReachOf(
     const Scene& scene,
@@ -229,8 +236,9 @@ math::Reach ReachOf(
   return reach;
 }
 
-// A new scene on `device`, robust (see this file's description); null when
-// Embree cannot create one, whose error the caller's build then reports.
+// Makes a new robust scene on `device` (see this file's description). It is
+// null when Embree cannot create one. The caller's build then reports
+// Embree's error.
 Scene NewRobustScene(RTCDevice device) {
   Scene scene(rtcNewScene(device));
   if (scene.get() != nullptr) {
@@ -250,7 +258,8 @@ std::expected<Scene, Error> BuildPrototype(RTCDevice device,
   }
   if (kind == BvhKind::kRefittable) {
     // Embree builds each geometry's BVH apart, with its own quality, only
-    // in a dynamic scene at low quality. Dynamic joins the robust flag.
+    // in a dynamic scene at low quality. The dynamic flag joins the robust
+    // flag.
     rtcSetSceneBuildQuality(scene.get(), RTC_BUILD_QUALITY_LOW);
     rtcSetSceneFlags(scene.get(),
                      rtcGetSceneFlags(scene.get()) | RTC_SCENE_FLAG_DYNAMIC);
@@ -271,7 +280,7 @@ Status RefitPrototype(RTCDevice device, const Scene& scene,
     return {};
   }
   // Geometry 0, as AttachTriangles attached it. The new points replace the
-  // buffers; committing the dynamic scene refits rather than rebuilds.
+  // buffers. Committing the dynamic scene refits rather than rebuilds.
   // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
   const RTCGeometry geometry = rtcGetGeometry(scene.get(), 0);
   SetPoints(geometry, prototype);
@@ -312,15 +321,16 @@ void Tlas::Add(const Scene& bvh, const device::Placement<Space>& instance,
     return;
   }
   rtcSetGeometryInstancedScene(geometry, bvh.get());
-  // One transform per motion sample of the instance, which Embree
-  // interpolates linearly at a ray's time.
+  // One transform per motion sample of the instance. Embree interpolates
+  // them linearly at a ray's time.
   rtcSetGeometryTimeStepCount(
       geometry, static_cast<unsigned int>(instance.to_world.size()));
   unsigned int step = 0;
   for (const math::Transformd<Space, math::World>& transform :
        instance.to_world) {
-    // umbra's row-vector matrix, row by row, is Embree's column-major
-    // matrix for column vectors: the same numbers, transposed meaning.
+    // umbra's row-vector matrix, read row by row, is Embree's column-major
+    // matrix for column vectors. The numbers are the same, and the meaning
+    // is transposed.
     const std::array<float, 16> floats = EmbreeMatrix(transform);
     rtcSetGeometryTransform(geometry, step, RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR,
                             floats.data());
@@ -334,7 +344,7 @@ void Tlas::Add(const Scene& bvh, const device::Placement<Space>& instance,
   placements_.back().reach = ReachOf<Space>(bvh, instance.to_world);
 }
 
-// The placements a TLAS holds: of prototypes and of lights.
+// The placements a TLAS holds: those of prototypes, and those of lights.
 template void Tlas::Add(const Scene& bvh,
                         const device::Placement<math::Object>& instance,
                         const Placement& placement);

@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the light a CPU device renders (see src/device/cpu/stages.h), from
-// a change set to the film.
+// Tests of the light a CPU device renders (src/device/cpu/stages.h), from a
+// change set to the film.
 //
-// The estimator of one path has tests of its own (tests/integrator/
-// direct_light_test.cc, indirect_light_test.cc and path_throughput_test.cc).
-// These tests cover what the device adds to it: its BVHs, its shadow rays and
-// the rays a path goes on along, its table of lights and its film.
+// The estimator of one path has tests of its own:
+// tests/integrator/direct_light_test.cc, indirect_light_test.cc and
+// path_throughput_test.cc. These tests cover what the device adds to the
+// estimator: its BVHs, its shadow rays, the rays a path goes on along, its
+// table of lights and its device film.
 //
-// - A matte surface under a disk light has the luminance ρ L F, with ρ its
-//   albedo, L the light's luminance and F the form factor R²/(R² + d²). The
-//   ground is the only surface, so no light bounces.
-// - Something between them leaves the surface black.
-// - Inside a closed box of lights of luminance 1, every pixel has a luminance
-//   of 1. That holds for the lights that the camera sees, for a white surface
-//   that only receives their light, and for white surfaces that light one
-//   another. It is a white furnace.
-// - A surface must never shadow itself. A scene gives the same image when the
-//   whole of it, camera included, is scaled, turned and moved. The samples of
-//   each pixel are the same, so one lost shadow ray shows.
+// - A matte surface under a disk light has the luminance ρ·L·F. ρ is the
+//   surface's albedo, L the light's luminance, and F the form factor
+//   R²/(R² + d²). The ground is the only surface, so no light bounces.
+// - An object between the light and the surface leaves the surface black.
+// - Inside a closed box of lights of luminance 1, every pixel has a
+//   luminance of 1. That holds for the lights the camera sees, for a white
+//   surface that only receives their light, and for white surfaces that
+//   light one another. This test is a white furnace.
+// - A surface must never shadow itself. A scene gives the same image when
+//   the whole of it, camera included, is scaled, turned and moved. The
+//   samples of each pixel are the same, so one lost shadow ray shows.
 // - A camera sees a light from its front, and a black shape from its back.
 //
 // tests/integrator/form_factors.h owns form factors, and the tolerance of a
@@ -73,8 +74,8 @@ InWorld Turn(double x_angle, double y_angle) {
                                 core::Radians<double>(0.0));
 }
 
-// What a camera sees: the transform that places it, and the side of its square
-// aperture for a focal length of 1 m.
+// What a camera sees: the transform that places it, and the side of its
+// square aperture for a focal length of 1 m.
 struct View {
   InWorld placed;
   double aperture = 1.0;
@@ -82,13 +83,13 @@ struct View {
 
 // The material of a square.
 enum class Look : std::uint8_t {
-  // None, so the fallback material's.
+  // No material, so the square takes the fallback material.
   kFallback,
-  // One that sends back all of the light.
+  // A material that sends back all of the light.
   kWhite,
 };
 
-// A stage of squares and lights, which all of its prims pass through `world`.
+// A stage of squares and lights. `world` places all of its prims.
 class Stage {
  public:
   explicit Stage(const InWorld& world = InWorld()) : world_(world) {}
@@ -98,9 +99,9 @@ class Stage {
   Stage& operator=(Stage&&) = delete;
   ~Stage() = default;
 
-  // Adds the square from −1 to 1 along X and Y, facing +Z, placed by `placed`.
-  // Its points are stored `away` meters from its own origin along X, and its
-  // transform moves them back.
+  // Adds the square from −1 to 1 along X and Y, facing +Z, placed by
+  // `placed`. The square's points are stored `away` meters from its own
+  // origin along X. Its transform moves them back.
   void AddSquare(const InWorld& placed, float away = 0.0F,
                  Look look = Look::kFallback) {
     Square& square = squares_.emplace_back();
@@ -151,9 +152,9 @@ class Stage {
     added.instances = light.instances;
   }
 
-  // The X, Y and Z of every pixel of a square image of `side` pixels, seen
-  // from `view` with `samples` samples a pixel, by a device whose tiles are
-  // `tile_size` pixels a side.
+  // The X, Y and Z of every pixel of a square image of `side` pixels. The
+  // image is seen from `view`, with `samples` samples a pixel. The device's
+  // tiles are `tile_size` pixels a side.
   [[nodiscard]] std::vector<float> Render(
       const View& view, std::int32_t side, std::uint32_t samples,
       std::int32_t tile_size = kTileSize) const {
@@ -264,7 +265,8 @@ class Stage {
 
   // What places the whole stage in the world.
   InWorld world_;
-  // In deques, whose items stay where they are as more are added.
+  // The arrays live in deques, whose items stay where they are as more are
+  // added.
   std::deque<Square> squares_;
   std::deque<PlacedLight> placed_lights_;
   std::vector<Prototype> prototypes_;
@@ -313,8 +315,8 @@ double MeanOf(const std::vector<double>& luminances) {
   return sum / static_cast<double>(luminances.size());
 }
 
-// How far the mean of `samples` samples of `factor`, each at most `largest`
-// before its wavelengths, may lie from it.
+// How far the mean of `samples` samples of `factor` may lie from `factor`.
+// Each sample is at most `largest` before its wavelengths.
 double ToleranceOf(double factor, double largest, double samples) {
   return integrator::testing::FactorTolerance(
       factor, {
@@ -342,7 +344,7 @@ void AddDisk(Stage& stage) {
                  InWorld::Translation(0.0, 0.0, 2.0));
 }
 
-// The camera 4 m from the origin, 60° off the vertical, which sees a patch of
+// The camera 4 m from the origin, 60° off the vertical. It sees a patch of
 // the ground less than a millimeter wide.
 View AtTheOrigin() {
   return {
@@ -351,6 +353,8 @@ View AtTheOrigin() {
   };
 }
 
+// A matte surface under a disk light has the luminance ρ·L·F. The case is
+// a wide ground below the disk, seen at the origin, where F is 0.2.
 TEST_F(CpuPathTracerTest, MatchesTheFormFactorOfADisk) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
@@ -366,8 +370,9 @@ TEST_F(CpuPathTracerTest, MatchesTheFormFactorOfADisk) {
               ToleranceOf(kFactor, 0.25, kSamples * kSide * kSide));
 }
 
-// The ground is no wider than the square above it, so no light reaches it,
-// even from another surface.
+// A surface that no light reaches is black. The case is a ground no wider
+// than the square above it. No light reaches the ground, even from another
+// surface.
 TEST_F(CpuPathTracerTest, IsBlackInTheShadow) {
   Stage stage;
   stage.AddSquare(InWorld());
@@ -376,15 +381,18 @@ TEST_F(CpuPathTracerTest, IsBlackInTheShadow) {
   EXPECT_THAT(stage.Render(AtTheOrigin(), 8, 64), testing::Each(0.0F));
 }
 
+// A scene without lights is black. The case is a wide ground alone.
 TEST_F(CpuPathTracerTest, IsBlackWithoutLights) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
   EXPECT_THAT(stage.Render(AtTheOrigin(), 8, 64), testing::Each(0.0F));
 }
 
-// A box 2 m wide of six lights that face in, and a white square 0.6 m wide at
-// its center, tilted. The walls are at least 0.7 m from the square, and their
-// area is 24 m², so one sample is at most 24 / (π 0.7²).
+// Every pixel inside a closed box of lights of luminance 1 has a luminance
+// of 1. The case is a box 2 m wide of six lights that face in, with a
+// tilted white square 0.6 m wide at its center. The walls are at least
+// 0.7 m from the square, and their area is 24 m². So one sample is at most
+// 24 / (π·0.7²).
 TEST_F(CpuPathTracerTest, IsEvenInsideAClosedBoxOfLights) {
   Stage stage;
   const Light::Shape wall = Light::Rect{
@@ -413,15 +421,17 @@ TEST_F(CpuPathTracerTest, IsEvenInsideAClosedBoxOfLights) {
   constexpr double kLargest = 24.0 / (kPi * 0.49);
   EXPECT_NEAR(MeanOf(luminances), 1.0,
               ToleranceOf(1.0, kLargest, kSamples * kSide * kSide));
-  // Each pixel alone too, with its own samples: no part of the image is off.
+  // Each pixel alone holds too, with its own samples. So no part of the
+  // image is off.
   const double tolerance = ToleranceOf(1.0, kLargest, kSamples);
   EXPECT_THAT(luminances, testing::Each(testing::DoubleNear(1.0, tolerance)));
 }
 
-// The box of lights, and a channel of three white squares at its center: a
-// floor and two walls, which light one another. Every pixel is still 1, but
-// only with the light that bounces: direct light alone leaves the channel
-// darker. A path may bounce many times, so no bound holds for one sample. The
+// Every pixel inside a closed box of lights is 1, also where surfaces light
+// one another. The case is the box of lights, with a channel of three white
+// squares at its center: a floor and two walls. Every pixel is 1 only with
+// the light that bounces. Direct light alone leaves the channel darker.
+// A path may bounce many times, so no bound holds for one sample. The
 // pixels, each a mean of its own samples, give the standard error of their
 // mean.
 TEST_F(CpuPathTracerTest, IsEvenInsideAClosedBoxOfLightsWhateverBounces) {
@@ -466,8 +476,8 @@ TEST_F(CpuPathTracerTest, IsEvenInsideAClosedBoxOfLightsWhateverBounces) {
   EXPECT_LT(error, 0.01);
 }
 
-// A square and two lights above it, in a world placed by `world`. The square's
-// points are stored `away` meters from its origin.
+// A square and two lights above it, in a world placed by `world`. The
+// square's points are stored `away` meters from its origin.
 std::vector<float> RenderPlaced(const InWorld& world, float away = 0.0F) {
   Stage stage(world);
   stage.AddSquare(Turn(0.2, -0.3), away);
@@ -484,16 +494,18 @@ std::vector<float> RenderPlaced(const InWorld& world, float away = 0.0F) {
       16, 64);
 }
 
-// A millimeter, a kilometer and the size of the Earth, each turned; then far
-// from the origin of the world, and far from the origin of the object itself.
-// One lost shadow ray takes more than 1% from a pixel of 64 samples, on
-// average.
+// A surface never shadows itself, at any scale or place. The cases scale
+// the scene to a millimeter, a kilometer and the size of the Earth, each
+// turned. Then they move it far from the origin of the world, and far from
+// the origin of the object itself. One lost shadow ray takes more than 1%
+// from a pixel of 64 samples, on average.
 //
-// The BSDF draws its directions about the normal, in a frame of its own, so a
-// turn draws other directions from the same samples: the turned scenes are
-// compared with the scene turned alone. A move draws the same directions, but
-// a ray that grazes the edge of a light may meet it in one place and miss it in
-// the other; such a ray adds at most 2% to its pixel.
+// The BSDF draws its directions about the normal, in a frame of its own. So
+// a turn draws other directions from the same samples. The test therefore
+// compares the turned scenes with the scene turned alone. A move draws the
+// same directions. But a ray that grazes the edge of a light may meet the
+// light in one place and miss it in the other. Such a ray adds at most 2%
+// to its pixel.
 TEST_F(CpuPathTracerTest, NeverShadowsItself) {
   const auto matches = [](const std::vector<float>& actual,
                           const std::vector<float>& expected, float tolerance) {
@@ -522,8 +534,9 @@ TEST_F(CpuPathTracerTest, NeverShadowsItself) {
   }
 }
 
-// The light alone, 1 m in front of the camera: all of the image shows the side
-// that emits, or the other.
+// A camera sees a light from its front, and a black shape from its back.
+// The case is the light alone, 1 m in front of the camera. The whole image
+// shows the side that emits, or the other side.
 TEST_F(CpuPathTracerTest, ShowsTheFrontOfALight) {
   const Light::Shape wide = Light::Rect{
       .width = Meters(4.0),
@@ -542,8 +555,10 @@ TEST_F(CpuPathTracerTest, ShowsTheFrontOfALight) {
   EXPECT_THAT(back.Render(view, kSide, 16), testing::Each(0.0F));
 }
 
-// The stages cut a tile into blocks and waves, and a pixel adds its samples in
-// the same order whatever the cut.
+// The image is the same whatever the tile size. The wavefront stages cut a
+// tile into blocks and waves. A pixel adds its samples in the same order
+// whatever the cut. The case renders one scene with tiles of 1, 7,
+// kTileSize and 33 pixels, against tiles of 64.
 TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheTileSize) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));

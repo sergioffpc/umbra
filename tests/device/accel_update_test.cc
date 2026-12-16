@@ -2,14 +2,19 @@
 // Copyright The Umbra Authors
 //
 // Tests of the decision to keep, refit or rebuild a prototype's
-// acceleration structure at an update (see
-// include/umbra/device/accel_update.h). A refit is only sound when the
-// tree's leaves still match the triangles and their points, and only cheap
-// while its boxes stay tight. Each test takes one reason in the decision's
-// order and checks that it gives its answer: a refit exactly when the
-// structure can be refitted, the triangles and the number of motion samples
-// and points are unchanged, and fewer than kMaxRefits refits came before,
-// so that no device refits a tree a refit cannot follow nor lets its
+// acceleration structure at an update (include/umbra/device/accel_update.h).
+// A refit is sound only when the tree's leaves still match the triangles
+// and their points. It is cheap only while the boxes stay tight.
+//
+// Each test takes one reason in the decision's order, and checks its
+// answer. The decision refits exactly when all of these hold:
+//
+// - The structure can be refitted.
+// - The triangles are unchanged.
+// - The number of motion samples and of points is unchanged.
+// - Fewer than kMaxRefits refits came before.
+//
+// So no device refits a tree that a refit cannot follow. No device lets its
 // bounds loosen without end.
 
 #include "umbra/device/accel_update.h"
@@ -28,7 +33,7 @@ namespace {
 // The points of a prototype that moves: two motion samples of three points.
 constexpr AccelPoints kPoints{.motion_samples = 2, .count = 3};
 
-// A refittable acceleration structure built from kPoints, refitted
+// A refittable acceleration structure built from kPoints, and refitted
 // `refits` times since.
 HeldAccel RefittableAfter(int refits) {
   return {
@@ -38,6 +43,8 @@ HeldAccel RefittableAfter(int refits) {
   };
 }
 
+// AccelPointsOf counts both numbers a refit needs unchanged. Two motion
+// samples of three points give kPoints.
 TEST(AccelPointsOfTest, CountsTheMotionSamplesAndThePointsOfEach) {
   const std::array<Float3, 3> first{};
   const std::array<Float3, 3> second{};
@@ -47,18 +54,21 @@ TEST(AccelPointsOfTest, CountsTheMotionSamplesAndThePointsOfEach) {
   EXPECT_EQ(AccelPointsOf(prototype), kPoints);
 }
 
+// A prototype with no points counts no motion sample and no point.
 TEST(AccelPointsOfTest, CountsNothingWithoutPoints) {
   EXPECT_EQ(AccelPointsOf(Prototype{}), AccelPoints{});
 }
 
-// A primvar changes no box, so no structure is touched.
+// An update that moves no point keeps the structure. A primvar changes no
+// box, so the device touches no structure.
 TEST(PlanAccelUpdateTest, KeepsItWhenNeitherTopologyNorPointsChange) {
   EXPECT_EQ(
       PlanAccelUpdate(RefittableAfter(0), ChangeFlags::kPrimvars, kPoints),
       AccelUpdate::kKeep);
 }
 
-// New triangles come with new points: the topology wins over the points.
+// A topology change rebuilds, whatever else changed. New triangles come
+// with new points, and the topology wins over the points.
 TEST(PlanAccelUpdateTest, RebuildsItWhenTheTopologyChanges) {
   EXPECT_EQ(
       PlanAccelUpdate(RefittableAfter(0),
@@ -66,6 +76,8 @@ TEST(PlanAccelUpdateTest, RebuildsItWhenTheTopologyChanges) {
       AccelUpdate::kRebuildTopology);
 }
 
+// A structure built for tracing alone cannot be refitted. When its points
+// change, the device rebuilds it to be refitted.
 TEST(PlanAccelUpdateTest, RebuildsAStaticOneToBeRefitted) {
   const HeldAccel held{
       .kind = AccelKind::kStatic,
@@ -76,7 +88,8 @@ TEST(PlanAccelUpdateTest, RebuildsAStaticOneToBeRefitted) {
             AccelUpdate::kRebuildToRefit);
 }
 
-// It refits from the first refit up to the last one kMaxRefits allows.
+// A refittable structure whose points move is refitted. This holds from
+// the first refit up to the last one kMaxRefits allows.
 TEST(PlanAccelUpdateTest, RefitsARefittableOne) {
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(0), ChangeFlags::kPoints, kPoints),
             AccelUpdate::kRefit);
@@ -85,18 +98,24 @@ TEST(PlanAccelUpdateTest, RefitsARefittableOne) {
             AccelUpdate::kRefit);
 }
 
+// A refit cannot follow a change in the number of motion samples. Two
+// samples become one, and the device rebuilds.
 TEST(PlanAccelUpdateTest, RebuildsItWhenTheMotionSamplesChange) {
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(0), ChangeFlags::kPoints,
                             {.motion_samples = 1, .count = 3}),
             AccelUpdate::kRebuildPoints);
 }
 
+// A refit cannot follow a change in the number of points. Three points
+// become four, and the device rebuilds.
 TEST(PlanAccelUpdateTest, RebuildsItWhenThePointCountChanges) {
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(0), ChangeFlags::kPoints,
                             {.motion_samples = 2, .count = 4}),
             AccelUpdate::kRebuildPoints);
 }
 
+// The bounds loosen with each refit, so their loss is bounded. After
+// kMaxRefits refits in a row, the device rebuilds.
 TEST(PlanAccelUpdateTest, RebuildsItAfterMaxRefits) {
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(kMaxRefits), ChangeFlags::kPoints,
                             kPoints),

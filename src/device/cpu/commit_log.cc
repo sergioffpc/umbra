@@ -8,11 +8,12 @@
 //
 // 1. Before the ids apply, each prototype removed that the device holds is
 //    logged as dropped, by path.
-// 2. After the commit, unless trace logging is off, each prototype added or
-//    updated is logged with what happened to its BVH, its triangles and its
-//    time steps, and each light with a shape with the shape's name.
-// 3. The TLAS is logged with its count of prototype and light
-//    instances, from its placements.
+// 2. After the commit, unless trace logging is off, it logs each prototype
+//    added or updated. The line gives what happened to its BVH, its
+//    triangles and its time steps. It logs each shaped light with the
+//    shape's name.
+// 3. It logs the TLAS with its counts of prototype and light instances,
+//    from its placements.
 
 #include "commit_log.h"
 
@@ -39,8 +40,8 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
-// What the last commit did to `record`'s BVH, and why, in words: "built",
-// "refitted, 3 of 8".
+// Returns in words what the last commit did to `record`'s BVH, and why:
+// "built", "refitted, 3 of 8".
 std::string DescribeEvent(const PrototypeRecord& record) {
   if (!record.event.has_value()) {
     return "built";
@@ -63,8 +64,9 @@ std::string DescribeEvent(const PrototypeRecord& record) {
   return {};
 }
 
-// Logs prototype `prim` of `held`, by path: its BVH's event, its triangles
-// and its time steps (motion samples). Logs nothing when it is not held.
+// Logs prototype `prim` of `held`, by path. The line gives its BVH's event,
+// its triangles and its time steps (motion samples). It logs nothing when
+// the prototype is not held.
 void LogPrototype(std::string_view name, const Held& held,
                   device::PrototypeId prim) {
   const PrototypeRecord* const record = held.prototypes.Find(prim);
@@ -80,8 +82,8 @@ void LogPrototype(std::string_view name, const Held& held,
                   samples, samples == 1 ? "" : "s");
 }
 
-// Logs light `prim` of `held`, by path, with its shape's name, when it has
-// a shape and so a BVH.
+// Logs light `prim` of `held`, by path, with its shape's name. It logs only
+// a light that has a shape, and so a BVH.
 void LogLight(std::string_view name, const Held& held, device::LightId prim) {
   const LightRecord* const record = held.lights.Find(prim);
   if (record != nullptr && record->shape.has_value()) {

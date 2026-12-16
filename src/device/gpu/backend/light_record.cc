@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a light is flattened into a LightRecord: the parameters every light
-// has, then those its shape gives, by visiting the variant. See
-// light_record.h for the record.
+// How a light is flattened into a LightRecord. The record takes the
+// parameters every light has first. A visit of the variant then adds what
+// the shape gives. See light_record.h for the record.
 
 #include "light_record.h"
 
@@ -27,9 +27,9 @@ std::uint32_t TextureOf(const std::optional<device::TextureId>& texture) {
   return texture.has_value() ? std::to_underlying(*texture) : kNoTexture;
 }
 
-// Fills the record of a light with what its shape gives: its sizes, a
-// distant light's angular diameter, and the texture, format and orientation
-// of a rect or a dome.
+// Fills the record of a light with what its shape gives. That is the
+// sizes, a distant light's angular diameter, and the texture of a rect or
+// a dome. A dome also gives its format and orientation.
 class ShapeVisitor {
  public:
   explicit ShapeVisitor(LightRecord& record UMBRA_LIFETIMEBOUND)
@@ -66,7 +66,7 @@ class ShapeVisitor {
     record_->size = {core::Meters<float>(first), core::Meters<float>(second)};
   }
 
-  // The record it fills, which outlives it.
+  // The record that the visitor fills. The record outlives the visitor.
   LightRecord* record_;
 };
 

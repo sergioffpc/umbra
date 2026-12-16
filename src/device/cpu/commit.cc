@@ -4,33 +4,35 @@
 // How a CPU device commits a change set into what it holds. See
 // src/device/cpu/commit.h for what a commit does and why.
 //
-// How Commit applies a change set, stopping at the first error:
+// How Commit applies a change set. It stops at the first error.
 //
 // 1. It logs the BVHs of the prototypes removed, while it still holds them.
-// 2. It applies the ids of every kind to its tables (device::ApplyIds):
-//    removes the ids removed, checks the ids updated, and makes a fresh
-//    value for each id added; the first that does not apply fails it with
-//    the message a GPU device gives it too
-//    (include/umbra/device/held_prims.h).
-// 3. It copies each prototype added, and applies each update to its copy,
-//    planning to keep, refit or rebuild its BVH as device::PlanAccelUpdate
-//    decides: each prototype in parallel on the arena, so each copy is
+// 2. It applies the ids of every kind to its tables (device::ApplyIds).
+//    a. It removes the ids removed.
+//    b. It checks the ids updated.
+//    c. It makes a fresh value for each id added.
+//    The first id that does not apply fails the commit. The message is the
+//    one a GPU device gives too (include/umbra/device/held_prims.h).
+// 3. It copies each prototype added, and applies each update to its copy.
+//    It plans to keep, refit or rebuild the BVH, as device::PlanAccelUpdate
+//    decides. The prototypes run in parallel on the arena, so each copy is
 //    allocated on the node.
-// 4. It copies each light added or updated, whole, then the cameras,
-//    material networks and textures, whole.
-// 5. It builds, refits or rebuilds the BVH of each prototype as planned,
-//    in parallel on the arena, then builds the BVH of each light's shape.
-// 6. It rebuilds the TLAS from every prototype's and shaped light's
-//    instances. Each placement holds the prototype's materials, or the light's
-//    emitter. The emitters are made anew too, with the probability of choosing
-//    each (include/umbra/light/emitter.h).
-// 7. It resolves the base color of every material network held, and takes
-//    every light's color, into tables by id (device::ValuesById), as the
-//    base color is resolved by include/umbra/material/base_color.h.
-// 8. It counts what it copied and built, and logs it at trace.
+// 4. It copies each light added or updated, whole. Then it copies the
+//    cameras, material networks and textures, whole.
+// 5. It builds, refits or rebuilds the BVH of each prototype as planned, in
+//    parallel on the arena. Then it builds the BVH of each light's shape.
+// 6. It rebuilds the TLAS from the instances of every prototype and shaped
+//    light. Each placement holds the prototype's materials, or the light's
+//    emitter. The emitters are made anew too, with the probability of
+//    choosing each (include/umbra/light/emitter.h).
+// 7. It fills two tables by id (device::ValuesById). One holds the base
+//    color of every material network held, which
+//    include/umbra/material/base_color.h resolves. The other holds every
+//    light's color.
+// 8. It counts what it copied and built, and logs it at trace level.
 //
-// The copies all come before the builds, so that the commit's figures time
-// the BVHs apart from the copies, which run in parallel too.
+// The copies all come before the builds. So the commit's figures time the
+// BVHs apart from the copies, which run in parallel too.
 
 #include "commit.h"
 
@@ -76,22 +78,22 @@ using ::umbra::core::ErrorCode;
 
 using ::umbra::device::PrimKind;
 
-// The element of `values` at `index`, checked: the hardened span aborts
-// when it is out of range.
+// Returns the element of `values` at `index`, checked. The hardened span
+// aborts when `index` is out of range.
 template <typename T>
 const T& ElementAt(std::span<const T> values, std::size_t index) {
   return values.subspan(index, 1).front();
 }
 
-// A kInternal error of `message`, as a commit fails when the render
+// Returns a kInternal error of `message`. A commit fails so when the render
 // delegate and the device disagree on what the device holds.
 Error InternalError(std::string message) {
   return {ErrorCode::kInternal, std::move(message)};
 }
 
 // Applies the ids of `changes`, of `count` ids of the prims `kind`, to
-// `table`, failing with the message a GPU device gives the first id that
-// does not apply too (include/umbra/device/held_prims.h).
+// `table`. It fails at the first id that does not apply, with the message a
+// GPU device gives too (include/umbra/device/held_prims.h).
 template <typename Changes, typename T, typename Id>
 Status ApplyKind(PrimKind kind, std::uint32_t count, const Changes& changes,
                  device::IdTable<T, Id>& table) {
@@ -121,17 +123,17 @@ Status ApplyAllIds(Held& held, const device::ChangeSet& changes) {
       });
 }
 
-// What `table`, of the prims `kind`, holds under `key`, which the ids
-// applied hold. Fails with kInternal when it holds nothing there, which
-// ApplyIds rules out.
+// Returns what `table`, of the prims `kind`, holds under `key`. The ids
+// applied hold `key`. It fails with kInternal when the table holds nothing
+// there, which ApplyIds rules out.
 template <typename T, typename Id>
 std::expected<T*, Error> HeldValue(
     device::IdTable<T, Id>& table UMBRA_LIFETIMEBOUND, Id key, PrimKind kind) {
   return device::HeldIn(table, key, kind).transform_error(InternalError);
 }
 
-// Builds `record`'s BVH anew, as `event` says why: none when it builds it
-// for the first time.
+// Builds `record`'s BVH anew. `event` says why. It is none when the BVH is
+// built for the first time.
 Status Rebuild(PrototypeRecord& record, RTCDevice device,
                std::optional<device::AccelUpdate> event) {
   auto bvh = BuildPrototype(device, record.copy.view, record.kind);
@@ -144,7 +146,8 @@ Status Rebuild(PrototypeRecord& record, RTCDevice device,
   return {};
 }
 
-// `record`'s BVH, as it was built or last refitted, before an update.
+// Returns `record`'s BVH, as it was built or last refitted, before an
+// update.
 device::HeldAccel HeldOf(const PrototypeRecord& record) {
   return {
       .kind = record.kind == BvhKind::kRefittable
@@ -155,8 +158,8 @@ device::HeldAccel HeldOf(const PrototypeRecord& record) {
   };
 }
 
-// Applies `updated` to `record`'s copy, and plans in its event what to do
-// with its BVH, as device::PlanAccelUpdate decides from what the BVH was
+// Applies `updated` to `record`'s copy. It plans in the record's event what
+// to do with its BVH. device::PlanAccelUpdate decides from what the BVH was
 // built from. Returns the bytes it copied.
 std::uint64_t CopyUpdate(PrototypeRecord& record,
                          const device::UpdatedPrototype& updated) {
@@ -169,7 +172,8 @@ std::uint64_t CopyUpdate(PrototypeRecord& record,
 }
 
 // Builds, keeps, refits or rebuilds `record`'s BVH from its copy, as its
-// event plans: builds it when it has none, as for a prototype added.
+// event plans. It builds the BVH when the record has no event, as for a
+// prototype added.
 Status BuildPlanned(PrototypeRecord& record, RTCDevice device) {
   if (!record.event.has_value()) {
     return Rebuild(record, device, std::nullopt);
@@ -182,8 +186,8 @@ Status BuildPlanned(PrototypeRecord& record, RTCDevice device) {
       ++record.refits;
       return RefitPrototype(device, record.bvh, record.copy.view);
     case device::AccelUpdate::kRebuildToRefit:
-      // Its points changed while it was built for tracing alone: it is
-      // rebuilt to be refitted at their next change.
+      // The points changed while the BVH was built for tracing alone. The
+      // BVH is rebuilt to be refitted at their next change.
       record.kind = BvhKind::kRefittable;
       return Rebuild(record, device, event);
     case device::AccelUpdate::kRebuildTopology:
@@ -194,7 +198,7 @@ Status BuildPlanned(PrototypeRecord& record, RTCDevice device) {
   return Rebuild(record, device, event);
 }
 
-// The first error of `statuses`, if any.
+// Returns the first error of `statuses`, if any.
 Status FirstError(std::span<const Status> statuses) {
   const auto failed = std::ranges::find_if(
       statuses, [](const Status& status) { return !status.has_value(); });
@@ -212,12 +216,12 @@ struct PrototypeIdOf {
   }
 };
 
-// Has `run`, callable as Status(PrototypeRecord&, std::size_t index), run
-// on the record each of `prototypes`, added or updated, is held in, by
-// index, in parallel on the arena. Returns the first failure.
+// Runs `run` on the record of each of `prototypes`, added or updated, in
+// parallel on the arena. `run` is callable as
+// Status(PrototypeRecord&, std::size_t index). Returns the first failure.
 template <typename Prototypes, typename Run>
 Status ForEachRecord(Held& held, const Prototypes& prototypes, const Run& run) {
-  // One status per prototype, each written by its own task: no lock.
+  // One status per prototype, each written by its own task, so no lock.
   std::vector<Status> statuses(prototypes.size());
   tbb::parallel_for(std::size_t{0}, prototypes.size(), [&](std::size_t index) {
     statuses.at(index) =
@@ -231,8 +235,8 @@ Status ForEachRecord(Held& held, const Prototypes& prototypes, const Run& run) {
 }
 
 // Copies the prototypes added and updated into the records their ids
-// applied hold, planning what to do with each BVH, in parallel on the
-// arena, and counts the bytes copied into `copied`.
+// applied hold, in parallel on the arena. It plans what to do with each
+// BVH. It counts the bytes copied into `copied`.
 Status CopyPrototypes(Held& held, const device::PrototypeChanges& changes,
                       std::uint64_t& copied) {
   std::atomic<std::uint64_t> bytes{0};
@@ -271,15 +275,15 @@ Status BuildPrototypes(Held& held, const device::PrototypeChanges& changes,
   });
 }
 
-// Copies each of `lights`, added or updated, whole, into a fresh record
-// its id applied holds, one after another, and counts the bytes copied
-// into `copied`. Its BVH is built later, by BuildLights.
+// Copies each of `lights`, added or updated, whole, one after another. Each
+// goes into a fresh record that its id applied holds. It counts the bytes
+// copied into `copied`. BuildLights builds the BVHs later.
 Status CopyLights(Held& held, std::span<const device::Light> lights,
                   std::uint64_t& copied) {
   for (const device::Light& light : lights) {
     if (auto done = HeldValue(held.lights, light.id, PrimKind::kLight)
                         .transform([&](LightRecord* record) {
-                          // A fresh record: the old BVH, which reads the
+                          // A fresh record. The old BVH, which reads the
                           // old shape, goes first.
                           *record = LightRecord();
                           record->copy.view =
@@ -307,8 +311,8 @@ Status BuildShape(LightRecord& record, RTCDevice device) {
   return {};
 }
 
-// Builds the BVH of the shape of each of `lights` that has one, from the
-// record CopyLights copied it into, one after another.
+// Builds the BVH of the shape of each of `lights` that has one, one after
+// another. It reads the record CopyLights copied the light into.
 Status BuildLights(Held& held, std::span<const device::Light> lights,
                    RTCDevice device) {
   for (const device::Light& light : lights) {
@@ -323,8 +327,8 @@ Status BuildLights(Held& held, std::span<const device::Light> lights,
   return {};
 }
 
-// Copies `view` into what `table`, of the prims `kind`, holds under its id,
-// whole, adding the bytes copied to `copied`.
+// Copies `view`, whole, into what `table`, of the prims `kind`, holds under
+// its id. It adds the bytes copied to `copied`.
 template <typename View, typename Id>
 Status CommitCopy(device::IdTable<Copy<View>, Id>& table, const View& view,
                   PrimKind kind, std::uint64_t& copied) {
@@ -335,8 +339,8 @@ Status CommitCopy(device::IdTable<Copy<View>, Id>& table, const View& view,
   });
 }
 
-// Copies each of `views` into what `table`, of the prims `kind`, holds
-// under its id, whole, counting the bytes copied into `copied`.
+// Copies each of `views`, whole, into what `table`, of the prims `kind`,
+// holds under its id. It counts the bytes copied into `copied`.
 template <typename View, typename Id>
 Status CommitEachCopy(device::IdTable<Copy<View>, Id>& table,
                       std::span<const View> views, PrimKind kind,
@@ -349,7 +353,7 @@ Status CommitEachCopy(device::IdTable<Copy<View>, Id>& table,
   return {};
 }
 
-// Copies the prims of one kind added and updated, whole, counting the
+// Copies the prims of one kind added and updated, whole. It counts the
 // bytes copied into `copied`.
 template <typename View, typename Id>
 Status CommitCopies(device::IdTable<Copy<View>, Id>& table,
@@ -382,9 +386,9 @@ void PlacePrototypes(
       });
 }
 
-// Places every instance of every light of `lights` that has a shape in `top`,
-// and makes an emitter of each, in the same order. So a hit on an instance
-// names its emitter.
+// Places in `top` every instance of every light of `lights` that has a
+// shape. It makes an emitter of each instance, in the same order. So a hit
+// on an instance names its emitter.
 light::EmitterArrays PlaceLights(
     const device::IdTable<LightRecord, device::LightId>& lights, Tlas& top) {
   light::EmitterArrays emitters;
@@ -411,10 +415,13 @@ light::EmitterArrays PlaceLights(
   return emitters;
 }
 
-// Resolves the base color of every material network held, and takes the
-// color of every light held, each by its id below the counts of `ids`, for
-// the renders to look up: the fallback material's for a material id no
-// network holds, black for a light id no light holds.
+// Fills the tables by id that the renders look up. Each table covers the
+// ids below the counts of `ids`.
+//
+// - The base color of every material network held. A material id that no
+//   network holds gets the fallback material's color.
+// - The color of every light held. A light id that no light holds gets
+//   black.
 void ResolveColors(Held& held, const device::IdCounts& ids) {
   held.base_colors = device::ValuesById(
       held.materials, ids.materials, material::kFallbackColor,
@@ -426,8 +433,8 @@ void ResolveColors(Held& held, const device::IdCounts& ids) {
       [](const LightRecord& light) { return light.copy.view.color; });
 }
 
-// Builds a new TLAS of every instance of every prototype and shaped light held,
-// and the emitters of those lights. Replaces the old ones with them.
+// Builds a new TLAS of every instance of every prototype and shaped light
+// held, and the emitters of those lights. They replace the old ones.
 Status RebuildTlas(Held& held, RTCDevice device) {
   Tlas top(device);
   PlacePrototypes(held.prototypes, top);
@@ -442,8 +449,9 @@ Status RebuildTlas(Held& held, RTCDevice device) {
   return {};
 }
 
-// The BLASes of `prototypes`, added or updated, that the commit
-// refitted and built: those it planned, of the prototypes with triangles.
+// Counts into `figures` the BLASes of `prototypes`, added or updated, that
+// the commit refitted and built. Those are the ones it planned, of the
+// prototypes with triangles.
 template <typename Prototypes>
 void CountBuilt(const Held& held, const Prototypes& prototypes,
                 device::CommitFigures& figures) {
@@ -453,7 +461,7 @@ void CountBuilt(const Held& held, const Prototypes& prototypes,
     if (record == nullptr || record->copy.view.triangles.empty()) {
       continue;
     }
-    // No event is a prototype added, whose BVH was built.
+    // A record with no event is a prototype added, whose BVH was built.
     if (record->event == device::AccelUpdate::kRefit) {
       ++figures.structures_refit;
     } else if (record->event != device::AccelUpdate::kKeep) {
@@ -462,8 +470,8 @@ void CountBuilt(const Held& held, const Prototypes& prototypes,
   }
 }
 
-// The BLASes `held` holds: one per prototype with triangles and
-// one per light with a shape.
+// Returns the number of BLASes `held` holds: one per prototype with
+// triangles, and one per shaped light.
 std::uint64_t CountStructures(const Held& held) {
   std::uint64_t structures = 0;
   held.prototypes.ForEach(
@@ -497,7 +505,7 @@ void CountCommit(const Held& held, const device::ChangeSet& changes,
   figures.tlas_instances = held.placements.size();
 }
 
-// The bytes of the records of `table`, and of the copies they hold.
+// Returns the bytes of the records of `table`, and of the copies they hold.
 template <typename Record, typename Id, typename BytesOfRecord>
 std::uint64_t TableBytes(const device::IdTable<Record, Id>& table,
                          const BytesOfRecord& bytes_of) {
@@ -508,8 +516,8 @@ std::uint64_t TableBytes(const device::IdTable<Record, Id>& table,
   return bytes;
 }
 
-// Applies the ids of `changes` to `held` and copies every prim they add
-// and update, counting the bytes copied into `copied`.
+// Applies the ids of `changes` to `held`, and copies every prim they add
+// and update. It counts the bytes copied into `copied`.
 Status CopyAll(Held& held, const device::ChangeSet& changes,
                std::uint64_t& copied) {
   return ApplyAllIds(held, changes)
@@ -542,7 +550,7 @@ Status BuildAll(Held& held, const device::ChangeSet& changes,
           [&] { return BuildLights(held, changes.lights.updated, device); });
 }
 
-// The bytes of `emitters`.
+// Returns the bytes of `emitters`.
 std::uint64_t EmitterBytes(const light::EmitterArrays& emitters) {
   return (emitters.emitters.capacity() * sizeof(light::Emitter)) +
          (emitters.placements.capacity() * sizeof(light::Placement)) +

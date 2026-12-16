@@ -3,16 +3,16 @@
 //
 // How a GPU uploads a light or a camera. See light.h for what each holds.
 //
-// 1. A light's parameters are flattened into a LightRecord
-//    (light_record.h).
-// 2. The record, the placements and the tilt factors are uploaded.
-// 3. For a light with a shape: build a GAS of one custom primitive, the
-//    box BoundsOf gives the shape in the light's space, and the records of
-//    the light's instances, which point to it with the lights' hit group
-//    and visibility mask.
-// 4. A camera's parameters are converted to float and uploaded with its
-//    keys, and the host keeps a copy, from which each render product's
-//    camera model is made.
+// 1. Flatten a light's parameters into a LightRecord (light_record.h).
+// 2. Upload the record, the placements and the tilt factors.
+// 3. For a light with a shape:
+//    a. Build a GAS of one custom primitive. The primitive is the box that
+//       BoundsOf gives the shape, in the light's space.
+//    b. Upload the records of the light's instances. They point to the GAS,
+//       with the lights' hit group and visibility mask.
+// 4. Convert a camera's parameters to float, and upload them with the
+//    camera's keys. The host keeps a copy. Each render product's camera
+//    model is made from that copy.
 
 #include "light.h"
 
@@ -47,7 +47,7 @@ using ext::cuda::Replace;
 
 namespace {
 
-// `lengths`, in float, rounded to nearest.
+// Converts `lengths` to float, rounded to nearest.
 std::array<core::Meters<float>, 2> FloatsOf(
     const std::array<core::Meters<double>, 2>& lengths) {
   return {
@@ -56,10 +56,10 @@ std::array<core::Meters<float>, 2> FloatsOf(
   };
 }
 
-// The GAS of a light whose shape has `bounds`, in the light's space: one
-// custom primitive, its box, with one SBT record and no any-hit program.
-// It is built for fast tracing and never refitted: a light is uploaded
-// whole at every update.
+// Builds the GAS of a light whose shape has `bounds`, in the light's space.
+// The GAS holds one custom primitive, the box, with one SBT record and no
+// any-hit program. It is built for fast tracing and never refitted, since a
+// light is uploaded whole at every update.
 Result<void> BuildLightGas(const math::Boxf<math::Light>& bounds,
                            GpuLight& held, const Gpu& gpu) {
   const std::array boxes = {
@@ -72,8 +72,8 @@ Result<void> BuildLightGas(const math::Boxf<math::Light>& bounds,
           .maxZ = bounds.Max().z(),
       },
   };
-  // The box must stay in the GPU's memory until the build has run, which
-  // BuildAccel waits for.
+  // The box must stay in the GPU's memory until the build has run.
+  // BuildAccel waits for the build.
   auto uploaded =
       DeviceBuffer::UploadOf(std::span<const OptixAabb>(boxes), gpu.stream);
   if (!uploaded.has_value()) {
@@ -98,10 +98,10 @@ Result<void> BuildLightGas(const math::Boxf<math::Light>& bounds,
                     inputs, held.gas);
 }
 
-// Builds the GAS of `held`, a light with a shape that rays meet, if it has
-// one, from the shape's bounds, and the records of its instances. A distant
-// light, a dome and a portal have none: a portal emits nothing and only
-// guides its domes' sampling, so rays never hit it.
+// Builds the GAS of `held` from the shape's bounds, and the records of its
+// instances, when the light has a shape that rays meet. A distant light, a
+// dome and a portal have none. A portal emits nothing, and only guides its
+// domes' sampling, so rays never hit it.
 Result<void> BuildShape(const device::Light& light, GpuLight& held,
                         const Gpu& gpu) {
   if (!held.shape.has_value()) {

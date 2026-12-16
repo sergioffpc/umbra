@@ -1,36 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// CIE XYZ, the space the film holds light in, and how it becomes ACEScg, the
-// space umbra reads colors in and writes images in
+// CIE XYZ, the space the film holds light in, and how XYZ becomes ACEScg.
+// umbra reads colors and writes images in ACEScg
 // (docs/adr/0007-spectral-rendering-from-acescg.md). This file owns what a
 // color's numbers mean.
 //
-// A color is three numbers because an eye has three kinds of cones: two
-// mixtures of wavelengths that excite the three alike look the same, however
-// different their spectra. In 1931 the CIE measured which mixtures match,
-// and tabulated three response curves, x̄(λ), ȳ(λ) and z̄(λ), the standard
-// observer; a spectrum's X, Y and Z are its integrals against them
-// (include/umbra/spectrum/observer.h). Y is its luminance, how bright it
-// looks. Every color an eye sees has X, Y and Z that are not negative, which
-// is why the film holds them: no light is lost to a gamut.
+// A color is three numbers because an eye has three kinds of cones. Two
+// mixtures of wavelengths that excite the three cones alike look the same,
+// however different their spectra. The CIE's 1931 standard observer records
+// which mixtures match. It is three response curves, x̄(λ), ȳ(λ) and z̄(λ).
+// A spectrum's X, Y and Z are its integrals against them
+// (include/umbra/spectrum/observer.h). Y is the luminance: how bright the
+// color looks. Every color an eye sees has X, Y and Z that are not
+// negative. That is why the film holds XYZ: no light is lost to a gamut.
 //
-// Chromaticity. Divided by their sum, x = X/(X+Y+Z) and y = Y/(X+Y+Z) tell
-// the color apart from its brightness, as a point of a plane. An RGB space is
-// given by four such points: its primaries, the colors of (1, 0, 0),
-// (0, 1, 0) and (0, 0, 1), and its white, the color of (1, 1, 1), whose
-// luminance is 1. They fix one matrix from RGB to XYZ, whose columns are the
-// primaries' XYZ, scaled so that their sum is the white's; its inverse goes
-// back. ACEScg's primaries are those ACES names AP1, and its white lies close
-// to daylight of 6000 K.
+// Chromaticity. The chromaticity tells a color apart from its brightness,
+// as a point of a plane. It divides X and Y by the sum of all three:
 //
-// A color that XYZ holds may lie outside the triangle of AP1's primaries:
-// one of its ACEScg numbers is then negative. It is kept, as an image's
-// pixels and a compositor's arithmetic are unbounded.
+//   x = X / (X + Y + Z),   y = Y / (X + Y + Z)
 //
-// No adaptation to another white happens between the two: the film's XYZ are
-// of light whose white is ACEScg's own, as include/umbra/spectrum/observer.h
-// makes it.
+// For example, ACEScg's white has x = 0.32168 and y = 0.33767. Four such
+// points define an RGB space:
+// - its primaries, the colors of (1, 0, 0), (0, 1, 0) and (0, 0, 1);
+// - its white, the color of (1, 1, 1), whose luminance is 1.
+// They fix one matrix from RGB to XYZ. The matrix's columns are the
+// primaries' XYZ, scaled so that their sum is the white's XYZ. The inverse
+// matrix goes back. ACEScg's primaries are the ones ACES names AP1. Its
+// white lies close to daylight of 6000 K.
+//
+// A color that XYZ holds may lie outside the triangle of AP1's primaries.
+// One of its ACEScg numbers is then negative. The negative number is kept,
+// since an image's pixels and a compositor's arithmetic are unbounded.
+//
+// No adaptation to another white happens between XYZ and ACEScg. The
+// film's XYZ are of light whose white is ACEScg's own.
+// include/umbra/spectrum/observer.h makes it so.
 //
 // Sources:
 // - Commission Internationale de l'Éclairage, "Colorimetry", CIE 015:2018,
@@ -50,27 +55,29 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// Light as the CIE 1931 2° observer sees it: X, Y and Z, scaled so that
-// ACEScg's white, (1, 1, 1), has a luminance Y of 1.
+// Light as the CIE 1931 2° observer sees it: X, Y and Z. They are scaled
+// so that ACEScg's white, (1, 1, 1), has a luminance Y of 1.
 struct Xyz {
   // X, Y and Z, in order.
   std::array<float, 3> xyz{};
 };
 
-// The chromaticities x and y of ACEScg's red, green and blue primaries and of
-// its white, in that order: as an OpenEXR file's `chromaticities` lists them.
+// The chromaticities x and y of ACEScg's red, green and blue primaries and
+// of its white, in that order. An OpenEXR file's `chromaticities` lists
+// them in the same order.
 inline constexpr std::array<float, 8> kAcescgChromaticities = {
     0.713F, 0.293F, 0.165F, 0.830F, 0.128F, 0.044F, 0.32168F, 0.33767F,
 };
 
-// XYZ of ACEScg's white.
+// The XYZ of ACEScg's white, with a luminance Y of 1.
 inline constexpr Xyz kAcescgWhite{
     .xyz = {0.32168F / 0.33767F, 1.0F, (1.0F - 0.32168F - 0.33767F) / 0.33767F},
 };
 
 namespace colorimetry_internal {
 
-// `row` times `column`: one number of a matrix's product with a color.
+// The dot product of `row` and `column`: one number of a matrix's product
+// with a color.
 [[nodiscard]] constexpr float Product(const std::array<float, 3>& row,
                                       const std::array<float, 3>& column) {
   return (std::get<0>(row) * std::get<0>(column)) +
@@ -94,8 +101,8 @@ namespace colorimetry_internal {
   };
 }
 
-// `light` in ACEScg, a channel negative where AP1's triangle does not hold
-// its color. The inverse of ToXyz.
+// `light` in ACEScg. The inverse of ToXyz. A channel is negative where
+// the color lies outside AP1's triangle.
 [[nodiscard]] constexpr Color ToAcescg(const Xyz& light) {
   using colorimetry_internal::Product;
   return {

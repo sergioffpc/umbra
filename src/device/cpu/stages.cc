@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stages of a CPU device over a tile. See src/device/cpu/paths.h for what
-// each stage reads and writes, and include/umbra/integrator/direct_light.h for
-// the light they compute.
+// The wavefront stages of a CPU device over a tile.
+// src/device/cpu/paths.h says what each wavefront stage reads and writes.
+// include/umbra/integrator/direct_light.h explains the light they compute.
 //
-// How:
+// How a thread renders a tile:
 //
-// 1. RenderTile cuts the tile into blocks of at most kPixelsPerBlock pixels. A
-//    tile of kTileSize is one block.
-// 2. RenderBlock clears the block's sums. It then renders the batch's passes in
-//    waves, as many passes a wave as the buffer has room for.
-// 3. A wave starts its paths at the camera. Its path i is the sample of pixel i
-//    modulo the block's pixels.
-// 4. The wave then bounces: it intersects the rays of the paths still going,
+// 1. RenderTile cuts the tile into blocks of at most kPixelsPerBlock
+//    pixels. A tile of kTileSize is one block.
+// 2. RenderBlock clears the block's sums. It then renders the batch's
+//    passes in waves, with as many passes a wave as the buffer has room for.
+// 3. A wave starts its paths at the camera. Its path i is the sample of
+//    pixel i modulo the block's pixels.
+// 4. The wave then bounces. It intersects the rays of the paths still going,
 //    shades what they met, and traces the shadow rays. A path that goes on
-//    queues itself for the next bounce. The wave bounces until no path goes on.
-// 5. The wave adds each path's light to its pixel's sums. After the last wave,
-//    each pixel's mean goes into the film.
+//    queues itself for the next bounce. The wave bounces until no path goes
+//    on.
+// 5. The wave adds each path's light to its pixel's sums. After the last
+//    wave, each pixel's mean goes into the device film.
 //
 // A path that ends keeps its slot, and its light, until the wave gathers it.
 // The next wave starts every slot anew. A pixel adds its samples in the order
@@ -65,13 +66,13 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
-// The pixels a thread renders at once: some of a tile's, row by row.
+// The pixels a thread renders at once: some of a tile's pixels, row by row.
 struct Block {
-  // The tile they are of.
+  // The tile the pixels belong to.
   device::PixelWindow tile;
-  // The first of them, counted along the rows of the tile.
+  // The first pixel, counted along the rows of the tile.
   std::uint32_t first = 0;
-  // How many there are, at most kPixelsPerBlock.
+  // How many pixels there are, at most kPixelsPerBlock.
   std::uint32_t pixels = 0;
 };
 
@@ -84,7 +85,7 @@ struct Wave {
   // See first_pass.
   std::uint32_t passes = 0;
 
-  // Its paths, at most kPathsPerWave.
+  // The wave's paths, at most kPathsPerWave.
   [[nodiscard]] std::uint32_t paths() const [[clang::nonblocking]] {
     return block.pixels * passes;
   }
@@ -128,9 +129,9 @@ integrator::PixelSampling SamplingOf(const RenderState& state)
   };
 }
 
-// Stage 1: starts each path of `wave`, with its sampler, its camera ray and its
-// wavelengths, no light, and the weight of a path that has bounced nowhere.
-// Queues every path for the first bounce.
+// Stage 1: starts each path of `wave`. A path starts with its sampler, its
+// camera ray and its wavelengths, no light, and the weight of a path that
+// has bounced nowhere. Queues every path for the first bounce.
 void StartPaths(const RenderState& state, const Wave& wave, PathBuffer& paths)
     [[clang::nonblocking]] {
   const integrator::PixelSampling sampling = SamplingOf(state);
@@ -159,15 +160,15 @@ void StartPaths(const RenderState& state, const Wave& wave, PathBuffer& paths)
   paths.hits.size = wave.paths();
 }
 
-// The direction of `ray`, a camera ray or one a BSDF drew, whose direction is
-// of unit length.
+// The direction of `ray`. The ray is a camera ray or one a BSDF drew, so its
+// direction is of unit length.
 math::Directionf<math::World> DirectionOf(const Ray& ray)
     [[clang::nonblocking]] {
   return math::Directionf<math::World>::FromUnit(ray.direction);
 }
 
-// Adds what the camera ray `ray` met, `hit` or nothing, to `sums`: its
-// distance, normal and base color.
+// Adds what the camera ray `ray` met, `hit` or nothing, to `sums`: the
+// hit's distance, normal and base color.
 void AddFirstHit(const RenderState& state, const Ray& ray,
                  const std::optional<Hit>& hit, integrator::PixelSums& sums)
     [[clang::nonblocking]] {
@@ -179,10 +180,10 @@ void AddFirstHit(const RenderState& state, const Ray& ray,
               hit->normal, BaseColorOf(state.held, *hit));
 }
 
-// Stage 2: traces the ray of each path that goes on, after `bounces` bounces.
-// Queues what each ray meets, in the place of the paths that go on. A camera
-// ray, of no bounce, also adds its distance, normal and base color to its
-// pixel's sums.
+// Stage 2: traces the ray of each path that goes on, after `bounces`
+// bounces. Queues what each ray meets, in the place of the paths that go
+// on. A camera ray, of no bounce, also adds its hit's distance, normal and
+// base color to its pixel's sums.
 void IntersectPaths(const RenderState& state, const Wave& wave,
                     PathBuffer& paths, std::uint32_t bounces)
     [[clang::nonblocking]] {
@@ -203,7 +204,7 @@ void IntersectPaths(const RenderState& state, const Wave& wave,
 }
 
 // The light that the emitter `hit` met sends back along `ray`, at
-// `wavelengths`; none from the side that does not emit.
+// `wavelengths`. It is none from the side that does not emit.
 spectrum::SampledSpectrum EmissionMet(
     const RenderState& state, const Ray& ray, const Hit& hit,
     const spectrum::PathWavelengths& wavelengths) [[clang::nonblocking]] {
@@ -220,12 +221,13 @@ spectrum::SampledSpectrum EmissionMet(
       wavelengths, TablesOf(state));
 }
 
-// The point of the surface that `ray` met at `hit`, as its light is sampled.
+// The point of the surface that `ray` met at `hit`, ready for sampling its
+// light.
 integrator::ShadedPoint ShadedPointOf(const RenderState& state, const Ray& ray,
                                       const Hit& hit) [[clang::nonblocking]] {
   const math::Vectorf<math::World> step = hit.parameter * ray.direction;
-  // The numbers that placed the point are those of the instance, and those of
-  // the ray: its origin, and the step along it.
+  // The numbers that placed the point are the instance's and the ray's: the
+  // ray's origin, and the step along it.
   const math::Reach reach = PlacementOf(state.held, hit).reach +
                             math::Reach(ray.origin) +
                             math::Reach(math::Pointf<math::World>() + step);
@@ -244,13 +246,15 @@ integrator::ShadedPoint ShadedPointOf(const RenderState& state, const Ray& ray,
 
 // Whether a path goes on from the vertex a stage shades.
 enum class PathFate : std::uint8_t {
-  // It ends there: its BSDF drew no direction, or Russian roulette ended it.
+  // The path ends there. Its BSDF drew no direction, or Russian roulette
+  // ended it.
   kEnds,
-  // It goes on, along the ray it holds.
+  // The path goes on, along the ray it holds.
   kGoesOn,
 };
 
-// The weight of `path`: its throughput, and the ratios its scattering leaves.
+// The weight of `path`: its throughput, and the ratios its scattering
+// leaves.
 integrator::PathWeight WeightOf(const PathBuffer& paths, std::uint32_t path)
     [[clang::nonblocking]] {
   return {
@@ -259,9 +263,10 @@ integrator::PathWeight WeightOf(const PathBuffer& paths, std::uint32_t path)
   };
 }
 
-// What the emitter that `ray` met at `hit` adds to the light of `path`, after
-// `bounces` bounces. A camera's ray sees the light whole. A ray that a BSDF
-// drew weighs it against next event estimation from the vertex it left.
+// What the emitter that the ray of `path` met at `hit` adds to the path's
+// light, after `bounces` bounces. A camera's ray sees the light whole. A ray
+// that a BSDF drew weighs it against next event estimation from the vertex
+// the ray left.
 spectrum::SampledSpectrum LightOfEmitter(const RenderState& state,
                                          const PathBuffer& paths,
                                          std::uint32_t path, const Hit& hit,
@@ -285,8 +290,9 @@ spectrum::SampledSpectrum LightOfEmitter(const RenderState& state,
 }
 
 // Shades the surface that the ray of `path` met at `hit`, after `bounces`
-// bounces. Queues the light of a point drawn on a light, with the shadow ray it
-// waits for. Draws the ray along which the path goes on, if it does.
+// bounces. Queues the light of a point drawn on a light, with the shadow ray
+// that the light waits for. Draws the ray along which the path goes on, if
+// it does.
 PathFate ShadeSurface(const RenderState& state, PathBuffer& paths,
                       std::uint32_t path, const Hit& hit, std::uint32_t bounces)
     [[clang::nonblocking]] {
@@ -323,10 +329,13 @@ PathFate ShadeSurface(const RenderState& state, PathBuffer& paths,
   return PathFate::kGoesOn;
 }
 
-// Stage 3: shades each hit of the wave, after `bounces` bounces. A light that a
-// path met adds its light to the path, which ends there. A surface adds the
-// light of a point drawn on a light, once its shadow ray is traced, and queues
-// the path to go on, in the hits' list of paths.
+// Stage 3: shades each hit of the wave, after `bounces` bounces.
+//
+// - A light that a path met adds its light to the path. The path ends
+//   there.
+// - A surface queues the light of a point drawn on a light. Stage 4 adds
+//   that light once it traces the shadow ray. When the path goes on, the
+//   surface queues it in the hits' list of paths.
 void ShadeHits(const RenderState& state, PathBuffer& paths,
                std::uint32_t bounces) [[clang::nonblocking]] {
   paths.pending.size = 0;
@@ -346,8 +355,8 @@ void ShadeHits(const RenderState& state, PathBuffer& paths,
   paths.hits.size = going;
 }
 
-// Stage 4: traces each shadow ray of the wave. Adds the light that waits for it
-// to its path when nothing blocks it.
+// Stage 4: traces each shadow ray of the wave. When nothing blocks the
+// shadow ray, adds the light that waits for it to its path.
 void TraceShadowRays(const RenderState& state, PathBuffer& paths)
     [[clang::nonblocking]] {
   for (std::uint32_t entry = 0; entry < paths.pending.size; ++entry) {
@@ -361,8 +370,8 @@ void TraceShadowRays(const RenderState& state, PathBuffer& paths)
   }
 }
 
-// Stage 5: adds the light of each path of `wave`, as the observer sees it, to
-// its pixel's sums.
+// Stage 5: adds the light of each path of `wave`, as the observer sees it,
+// to its pixel's sums.
 void GatherLight(const RenderState& state, const Wave& wave, PathBuffer& paths)
     [[clang::nonblocking]] {
   for (std::uint32_t path = 0; path < wave.paths(); ++path) {
@@ -373,8 +382,8 @@ void GatherLight(const RenderState& state, const Wave& wave, PathBuffer& paths)
   }
 }
 
-// Renders the batch's passes over the pixels of `block`, wave after wave, and
-// takes the mean of each pixel into `film`.
+// Renders the batch's passes over the pixels of `block`, wave after wave.
+// Takes the mean of each pixel into `film`.
 void RenderBlock(const RenderState& state, PathBuffer& paths,
                  const Block& block, std::span<float> film)
     [[clang::nonblocking]] {

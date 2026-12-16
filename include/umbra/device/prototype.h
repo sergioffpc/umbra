@@ -29,12 +29,13 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// A point of a mesh, at a 16-byte stride, as Embree and OptiX read it: its
-// value, then a float of padding.
+// A point of a mesh, at the 16-byte stride that Embree and OptiX read. It is
+// the point's value, then a float of padding.
 struct alignas(16) Float3 {
   // The point, in meters.
   math::Pointf<math::Object> value;
-  // Unread; 0, so that two equal points compare equal byte for byte.
+  // Never read. It is 0, so that two equal points compare equal byte for
+  // byte.
   float padding = 0.0F;
 };
 static_assert(sizeof(Float3) == 16);
@@ -53,25 +54,26 @@ using Triangle = std::array<std::uint32_t, 3>;
 
 // Whether the back of a mesh's triangles is seen.
 enum class Sidedness : std::uint8_t {
-  // Only from their front, the side their geometric normal points to: a
-  // ray that meets a triangle from behind passes through it.
+  // Only from their front, the side their geometric normal points to. A ray
+  // that meets a triangle from behind passes through it.
   kSingleSided,
   // From both sides.
   kDoubleSided,
 };
 
-// A triangle mesh, held once, in its object space, with the instances that
-// place it: one for a mesh that is not instanced, and one for each instance
-// of every instancer above it, nested instancers flattened. Its triangles
-// are all wound counterclockwise as seen from their front, the side their
-// geometric normal points to by the right-hand rule.
+// A triangle mesh, held once in its object space, with the instances that
+// place it. A mesh that is not instanced has one instance. Otherwise it has
+// one for each instance of every instancer above it, with nested instancers
+// flattened. Its triangles all wind counterclockwise seen from their front.
+// The front is the side their geometric normal points to, by the right-hand
+// rule.
 struct Prototype {
   // Its id among the prototypes.
   PrototypeId id{};
   // The path of its prim ("/World/Car/Body").
   std::string_view path;
-  // The positions of its points, one array per motion sample, each as long as
-  // the others: more than one only when they move.
+  // The positions of its points, one array per motion sample. The arrays are
+  // all the same length. There is more than one only when the points move.
   std::span<const std::span<const Float3>> points;
   // Its triangles, indices into each array of points.
   std::span<const Triangle> triangles;
@@ -89,12 +91,12 @@ struct Prototype {
   // Its materials: its own first, then those of its GeomSubsets bound to
   // one.
   std::span<const MaterialId> materials;
-  // The material of each triangle, an index into `materials`; empty when
+  // The material of each triangle, an index into `materials`. It is empty when
   // every triangle has materials[0].
   std::span<const std::uint32_t> triangle_materials;
   // At least one.
   std::span<const Instance> instances;
-  // The light its surface emits; none for a mesh that is not a mesh light.
+  // The light its surface emits. None for a mesh that is not a mesh light.
   std::optional<Emission> emission;
 };
 

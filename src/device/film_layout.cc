@@ -6,14 +6,15 @@
 // The film, its planes and its running mean are explained in
 // include/umbra/device/film_layout.h.
 //
-// 1. Refuse a product with more vars than a FilmLayout holds planes, with a
-//    var of ranked entries, which no fold takes yet, or with more samples
-//    per pixel than a count holds.
-// 2. Count the data window's pixels, w·h, 0 for an empty window: the count
-//    plane's floats, which start the film.
-// 3. Lay the vars' planes out after it, in the order of the vars, each
-//    starting where the one before ends and taking w·h·c floats; their
-//    total is the film's size.
+// 1. Refuse a product in three cases:
+//    a. more vars than a FilmLayout holds planes;
+//    b. a var of ranked entries, which no fold takes;
+//    c. more samples per pixel than a count holds.
+// 2. Count the data window's pixels, w·h, or 0 for an empty window. These
+//    are the count plane's floats, which start the film.
+// 3. Lay the vars' planes out after the count plane, in the order of the
+//    vars. Each plane starts where the one before ends, and takes w·h·c
+//    floats. Their total is the film's size.
 
 #include "umbra/device/film_layout.h"
 

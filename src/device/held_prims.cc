@@ -4,10 +4,10 @@
 // The words of the messages the CPU and GPU devices fail a commit with. See
 // include/umbra/device/held_prims.h for how a device names a prim.
 //
-// 1. A kind is named by one word, singular.
-// 2. An id fault is the kind, the id and the phrase of its IdFault, which
-//    ends the sentence: one phrase per rule of
-//    include/umbra/device/id_table.h.
+// 1. One word names a kind, in the singular.
+// 2. An id fault reads as the kind, the id and the phrase of its IdFault.
+//    The phrase ends the sentence. Each rule of
+//    include/umbra/device/id_table.h has one phrase.
 
 #include "umbra/device/held_prims.h"
 
@@ -21,8 +21,8 @@
 namespace umbra::device {
 namespace {
 
-// Why an id does not apply, the end of a sentence after its kind and its
-// id.
+// Why an id does not apply: the end of a sentence that starts with the
+// kind and the id.
 std::string_view ReasonOf(IdFault fault) {
   switch (fault) {
     case IdFault::kOutOfRange:

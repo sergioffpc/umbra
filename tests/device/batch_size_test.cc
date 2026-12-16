@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how many passes a device's next batch takes (see
-// include/umbra/device/batch_size.h). The rule is right when the first batch is
-// one pass, which measures the device, when every later one lasts about the
-// target at the device's smoothed time per pass, but takes at most its share of
-// the passes left while other devices take from them, and when neither a pass
-// longer than the target nor one too short to measure takes the size out of its
-// bounds: no pass, or more than a film counts. The tests tell the rule how
-// long each batch took, so they read no clock and give the same sizes on any
-// machine.
+// Tests of how many passes a device's next batch takes
+// (include/umbra/device/batch_size.h). The rule is right when these hold:
+//
+// - The first batch is one pass, which measures the device.
+// - Every later batch lasts about the target, at the device's smoothed time
+//   per pass.
+// - While other devices take passes too, a batch takes at most its share of
+//   the passes left.
+// - Neither a pass longer than the target nor one too short to measure takes
+//   the size out of its bounds. The bounds are one pass and the most a film
+//   counts.
+//
+// The tests tell the rule how long each batch took. So they read no clock,
+// and give the same sizes on any machine.
 
 #include "umbra/device/batch_size.h"
 
@@ -37,43 +42,51 @@ using std::chrono::seconds;
 // A device alone with more passes than any batch of these tests takes.
 constexpr SharedPasses kAlone{.left = kMostSamplesCounted, .devices = 1};
 
-// The size after the batches of a device that takes `pass` for each.
+// The size of the next batch, after one pass that took `pass`.
 std::uint32_t SizeAt(std::chrono::duration<double> pass) {
   BatchSize size;
   size.Rendered(1, pass);
   return size.Next(kAlone);
 }
 
+// The first batch measures the device: a size that has seen no batch asks
+// for one pass.
 TEST(BatchSizeTest, TheFirstBatchIsOnePass) {
   EXPECT_EQ(BatchSize().Next(kAlone), 1U);
 }
 
-// 100 ms hold 40 passes of 2.5 ms, and 3 whole ones of 30 ms.
+// A batch lasts the target at the measured time per pass. 100 ms hold 40
+// passes of 2.5 ms, and 3 whole passes of 30 ms.
 TEST(BatchSizeTest, ABatchLastsTheTargetAtTheMeasuredTimePerPass) {
   EXPECT_EQ(SizeAt(microseconds(2500)), 40U);
   EXPECT_EQ(SizeAt(milliseconds(30)), 3U);
 }
 
-// The time is the pass's, not the batch's: 8 passes in 20 ms are 2.5 ms each.
+// The rule measures the time of a pass, not of a batch. 8 passes in 20 ms
+// take 2.5 ms each, so the next batch is 40 passes.
 TEST(BatchSizeTest, ABatchOfSeveralPassesMeasuresOne) {
   BatchSize size;
   size.Rendered(8, milliseconds(20));
   EXPECT_EQ(size.Next(kAlone), 40U);
 }
 
+// A batch holds at least one pass. A pass of 3 s, longer than the target,
+// is a batch of one.
 TEST(BatchSizeTest, APassLongerThanTheTargetIsABatch) {
   EXPECT_EQ(SizeAt(seconds(3)), 1U);
 }
 
-// A batch too short for the clock took no time, and a later one may find
-// the same: the size stays what a film counts.
+// A batch holds at most what a film counts. A batch too short for the clock
+// took no time, and a later batch may measure the same. A pass of 0 s or of
+// 1 ps asks for kMostSamplesCounted.
 TEST(BatchSizeTest, APassTooShortToMeasureAsksForTheMostAFilmCounts) {
   EXPECT_EQ(SizeAt(seconds(0)), kMostSamplesCounted);
   EXPECT_EQ(SizeAt(std::chrono::duration<double>(1e-12)), kMostSamplesCounted);
 }
 
-// From 10 ms a pass, a batch at 30 ms a pass, as one slowed by another
-// process, takes the average to 20 ms, then one at 10 ms to 15 ms.
+// The time per pass is a moving average. From 10 ms a pass, a batch at
+// 30 ms a pass, slowed by another process, takes the average to 20 ms. A
+// batch at 10 ms then takes it to 15 ms.
 TEST(BatchSizeTest, TheTimePerPassIsSmoothedOverTheBatches) {
   BatchSize size;
   size.Rendered(1, milliseconds(10));
@@ -84,8 +97,9 @@ TEST(BatchSizeTest, TheTimePerPassIsSmoothedOverTheBatches) {
   EXPECT_EQ(size.Next(kAlone), 6U);
 }
 
-// A first pass slowed by what the device does once, as compiling its
-// programs, sizes batches at most twofold larger each time.
+// Batches grow at most twofold at a time. A first pass is slowed by what
+// the device does once, such as compiling its programs. Then even passes of
+// no time make each batch only twice the last.
 TEST(BatchSizeTest, GrowsAtMostTwofoldAtATime) {
   BatchSize size;
   size.Rendered(1, milliseconds(100));
@@ -97,9 +111,13 @@ TEST(BatchSizeTest, GrowsAtMostTwofoldAtATime) {
   }
 }
 
-// 40 passes last the target. Of 1000 passes left, the share of one of 4
-// devices, an eighth, is more; of 100, it is 13, and of the last ones, 1,
-// never none.
+// While other devices take passes, a batch takes at most its share. 40
+// passes last the target. One of 4 devices may take an eighth of the passes
+// left:
+//
+// - Of 1000 left, the share is more than 40, so the batch is 40.
+// - Of 100 left, the share is 13.
+// - Of the last few, the share is 1, never none.
 TEST(BatchSizeTest, TakesAtMostItsShareOfThePassesLeftWhileOthersTake) {
   BatchSize size;
   size.Rendered(1, microseconds(2500));
@@ -109,8 +127,9 @@ TEST(BatchSizeTest, TakesAtMostItsShareOfThePassesLeftWhileOthersTake) {
   EXPECT_EQ(size.Next({.left = 1, .devices = 4}), 1U);
 }
 
-// No other device waits for a device alone, however few the passes left,
-// and before a feed holds any there is nothing to share.
+// The share applies only when it is needed. No other device waits for a
+// device alone, however few the passes left. Before a feed holds any pass,
+// there is nothing to share.
 TEST(BatchSizeTest, SharesNothingAloneNorBeforeAnyPassIsAtHand) {
   BatchSize size;
   size.Rendered(1, microseconds(2500));
@@ -118,6 +137,8 @@ TEST(BatchSizeTest, SharesNothingAloneNorBeforeAnyPassIsAtHand) {
   EXPECT_EQ(size.Next({.left = 0, .devices = 4}), 40U);
 }
 
+// A fixed size ignores the time. A batch of 4 passes that takes 1 s leaves
+// the next batch at 4 passes.
 TEST(BatchSizeTest, AFixedSizeFollowsNoTime) {
   BatchSize size = BatchSize::Fixed(4);
   EXPECT_EQ(size.Next(kAlone), 4U);
@@ -125,8 +146,9 @@ TEST(BatchSizeTest, AFixedSizeFollowsNoTime) {
   EXPECT_EQ(size.Next(kAlone), 4U);
 }
 
-// The loop a device renders with asks the rule for its first batch, and
-// whatever the machine's speed cuts after, every pass is in one batch.
+// The loop a device renders with takes its sizes from the rule. Its first
+// batch is one pass. Whatever sizes the machine's speed gives after, every
+// pass is in exactly one batch.
 TEST(BatchSizeTest, SizesTheLoopADeviceRendersWith) {
   constexpr std::uint32_t kPasses = 64;
   PassCounter passes(kPasses);
@@ -141,9 +163,10 @@ TEST(BatchSizeTest, SizesTheLoopADeviceRendersWith) {
   EXPECT_EQ(log.batches(), log.records().size());
 }
 
-// While another device holds its first batch, the loop of one whose passes take
-// no time takes at most a quarter of the 63 passes left, not all of them, as
-// it would alone, whatever the machine's speed.
+// The loop leaves passes for the other devices. Another device holds its
+// first batch. A device whose passes take no time then takes at most a
+// quarter of the 63 passes left. Alone, it would take all of them. This
+// holds whatever the machine's speed.
 TEST(BatchSizeTest, TheLoopLeavesPassesForTheOtherDevices) {
   PassCounter passes(64);
   std::latch held(1);

@@ -2,22 +2,24 @@
 // Copyright The Umbra Authors
 //
 // The memory monitor that charges Embree's allocations to the CPU device
-// whose arena makes them. See src/device/cpu/embree_memory.h for why.
+// whose arena makes them. src/device/cpu/embree_memory.h says why.
 //
-// How:
+// How the monitor works:
 //
-// 1. Every account alive is in one table, by its number, which a new
-//    account takes from a counter that never goes back; an account leaves
-//    the table as it goes, under the table's lock.
-// 2. Each thread has one account number, 0 for none until an arena's
-//    observer sets it to its device's account's.
+// 1. Every live account is in one table, by its number. A new account takes
+//    its number from a counter that never goes back. An account leaves the
+//    table as it goes, under the table's lock.
+// 2. Each thread has one account number. The number is 0, for none, until
+//    an arena's observer sets it to the number of the arena's device's
+//    account.
 // 3. Embree calls the monitor with the bytes of each allocation, before it
-//    allocates, and with their negative when it frees them or the
-//    allocation fails; the monitor looks the calling thread's account up
-//    in the table, under its lock, and adds them to it, if it is still
-//    there; it never refuses an allocation.
-// 4. The monitor is set once, by the first CPU device made with Embree
-//    initialized.
+//    allocates. Embree calls it with their negative when it frees them, or
+//    when the allocation fails.
+// 4. The monitor looks the calling thread's account up in the table, under
+//    the table's lock. If the account is still there, the monitor adds the
+//    bytes to it. The monitor never refuses an allocation.
+// 5. The first CPU device made with Embree initialized sets the monitor,
+//    once.
 
 #include "embree_memory.h"
 
@@ -44,23 +46,23 @@ struct Accounts {
   std::uint64_t next UMBRA_GUARDED_BY(mutex) = 1;
 };
 
-// The process's accounts, never destroyed: Embree may free on a oneTBB
-// pool thread as the process exits, after the static objects are destroyed.
+// The process's accounts, never destroyed. Embree may free on a oneTBB pool
+// thread as the process exits, after the static objects are destroyed.
 Accounts& LiveAccounts() {
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): never freed, as above.
   static auto* const kAccounts = new Accounts();
   return *kAccounts;
 }
 
-// The number of the account the calling thread's Embree allocations are
-// charged to; 0 for none.
+// The number of the account that the calling thread's Embree allocations
+// are charged to. 0 means none.
 std::uint64_t& ThreadAccount() {
   thread_local std::uint64_t account = 0;
   return account;
 }
 
-// Embree's memory monitor: charges `bytes`, allocated or freed when
-// negative, to the calling thread's account, if it is still alive, and
+// Embree's memory monitor. It charges `bytes` to the calling thread's
+// account, if the account is still alive. Negative bytes are freed. It
 // lets every allocation go ahead.
 // NOLINTNEXTLINE(umbra-predicate-name, umbra-bool-parameter): Embree's API.
 bool Charge(void* /*user*/, ssize_t bytes, bool /*post*/) {

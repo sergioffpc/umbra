@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The digest of a prim: a 64-bit FNV-1a hash of its members, walked
-// through their member lists, each id hashed as its place among the ids
-// met.
+// The digest of a prim is a 64-bit FNV-1a hash of its members. The digest
+// walks the members through their member lists. It hashes each id as its
+// place among the ids met.
 //
 // A prim is digested member by member, through the member lists of its
-// structs (include/umbra/device/members.h), each member by its type alone:
-// no member is named here, so a member added to a prim reaches the digest
-// as soon as its list has it. An id met on the way, the prim's own or one
-// it refers to, is hashed as its place among the ids met, and kept.
+// structs (include/umbra/device/members.h). Each member is hashed by its type
+// alone. No member is named here, so a member added to a prim reaches the
+// digest as soon as its list has it. An id met on the way is hashed as its
+// place among the ids met, and kept. That id is the prim's own, or one the
+// prim refers to.
 
 #pragma once
 
@@ -40,15 +41,18 @@ namespace umbra::device::internal {
 using Digest = std::uint64_t;
 
 // A 64-bit FNV-1a hash of what it is given, in order. FNV-1a hashes one byte
-// at a time, h ← (h ⊕ byte) · p mod 2⁶⁴, from an offset basis; it is fast,
-// and spreads a change of one byte over the whole digest, which is all a
-// digest compared for equality needs. It is not cryptographic. Each
-// variable-length part is hashed with its length first, so that two
-// sequences of parts cannot run into each other and hash alike.
+// at a time, from an offset basis:
+//
+//   h ← (h ⊕ byte) · p mod 2⁶⁴
+//
+// FNV-1a is fast, and spreads a change of one byte over the whole digest.
+// That is all a digest compared for equality needs. FNV-1a is not
+// cryptographic. Each part of variable length is hashed with its length
+// first. Two sequences of parts thus cannot run into each other and hash
+// alike.
 class Hasher {
  public:
-  // Hashes the number of `values`, then their bytes: those of a type with
-  // no padding.
+  // Hashes the number of `values`, then their bytes. `T` has no padding.
   template <typename T>
   void Span(std::span<const T> values) {
     static_assert(std::is_trivially_copyable_v<T>);
@@ -56,7 +60,7 @@ class Hasher {
     Raw(std::as_bytes(values));
   }
 
-  // Hashes the bytes of `value`, of a type with no padding: padding bytes
+  // Hashes the bytes of `value`, of a type with no padding. Padding bytes
   // hold anything, and would make equal values hash apart.
   template <typename T>
   void Value(const T& value) {
@@ -69,7 +73,7 @@ class Hasher {
     Span(std::span<const char>(text.data(), text.size()));
   }
 
-  // The hash of everything given so far; giving more continues it.
+  // The hash of everything given so far. Giving more continues the hash.
   [[nodiscard]] Digest digest() const { return digest_; }
 
  private:
@@ -78,8 +82,8 @@ class Hasher {
   // FNV's 64-bit prime, 2⁴⁰ + 2⁸ + 0xb3.
   static constexpr Digest kPrime = 1099511628211ULL;
 
-  // Hashes `bytes`, one at a time: xor it in, then multiply by kPrime,
-  // wrapping modulo 2⁶⁴.
+  // Hashes `bytes`, one at a time. Each byte is xored in, then the hash is
+  // multiplied by kPrime, wrapping modulo 2⁶⁴.
   void Raw(std::span<const std::byte> bytes) {
     for (const std::byte byte : bytes) {
       digest_ = core::WrappingMul(digest_ ^ static_cast<Digest>(byte), kPrime);
@@ -95,9 +99,10 @@ class Hasher {
 using Reference =
     std::variant<PrototypeId, LightId, MaterialId, CameraId, TextureId>;
 
-// What the check keeps of a value: its digest, each id in it hashed as its
-// place in `references`, and those ids, which the state's digest resolves
-// to the keys of the prims they name whatever their ids (see StateDigest).
+// What the check keeps of a value: its digest and the ids in it. The digest
+// hashes each id as its place in `references`. The state's digest resolves
+// those ids to the keys of the prims they name, whatever their ids (see
+// StateDigest).
 struct Digested {
   // The digest of the value, its ids as their places in `references`.
   Digest digest = 0;
@@ -106,12 +111,18 @@ struct Digested {
 };
 
 // Digests a value of the change set, member by member through the member
-// lists of its structs, each member by its type alone: a number, a quantity
-// or an enum as its bytes, an id as its place among the ids met, a string, an
-// array, an optional and a variant with their count, presence or index first, a
-// fixed array element by element, a matrix row by row, and a struct
-// member by member. The counts, presences and indices keep two values from
-// running into each other and hashing alike.
+// lists of its structs. Each member is hashed by its type alone:
+//
+// - a number, a quantity or an enum, as its bytes;
+// - an id, as its place among the ids met;
+// - a string, an array, an optional or a variant, with its count, presence
+//   or index first;
+// - a fixed array, element by element;
+// - a matrix, row by row;
+// - a struct, member by member.
+//
+// The counts, presences and indices keep two values from running into each
+// other and hashing alike.
 class Digester {
  public:
   // A number, a boolean or an enum, as its bytes.
@@ -121,13 +132,14 @@ class Digester {
     hasher_.Value(value);
   }
 
-  // A quantity, as its number: its unit is its member's, always the same.
+  // A quantity, as its number. Its unit is fixed by its member, so it is
+  // always the same.
   template <core::Unit U, typename Rep>
   void Hash(core::Quantity<U, Rep> quantity) {
     Hash(quantity.Value());
   }
 
-  // An id, as its place among the ids met, which keeps it.
+  // An id, as its place among the ids met. The digester keeps the id.
   template <PrimId T>
   void Hash(T prim) {
     hasher_.Value(references_.size());
@@ -137,7 +149,8 @@ class Digester {
   // A string: its length, then its characters.
   void Hash(std::string_view text) { hasher_.Text(text); }
 
-  // An array: its count, then its elements; numbers as their bytes.
+  // An array: its count, then its elements. Numbers are hashed as their
+  // bytes.
   template <typename T>
   void Hash(std::span<const T> items) {
     if constexpr (std::is_arithmetic_v<T> ||
@@ -160,8 +173,8 @@ class Digester {
     }
   }
 
-  // A variant: the index of its alternative, then the value, so that values
-  // of two types with the same bytes hash apart.
+  // A variant: the index of its alternative, then the value. Values of two
+  // types with the same bytes thus hash apart.
   template <typename... T>
   void Hash(const std::variant<T...>& value) {
     hasher_.Value(value.index());
@@ -196,7 +209,8 @@ class Digester {
     ForEachMember(value, [this](const auto& member) { this->Hash(member); });
   }
 
-  // What it digested, and the ids it met; it is left empty.
+  // What the digester digested, and the ids it met. The ids are moved out,
+  // and the hash is not reset.
   [[nodiscard]] Digested Take() {
     return {.digest = hasher_.digest(), .references = std::move(references_)};
   }

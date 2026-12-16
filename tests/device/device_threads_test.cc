@@ -2,13 +2,15 @@
 // Copyright The Umbra Authors
 //
 // Tests of OnEachDevice, which drives every device from a host thread of
-// its own during a commit and a render. Its correctness is three
-// properties: every device runs the work exactly once, so no device misses
-// a commit or renders twice; each runs on its own thread, apart from the
-// caller's, so the devices work at the same time; and a failure is
-// reported deterministically, the first in the devices' order naming its
-// device, without cutting short the others, whose commits must finish
-// before the render stops.
+// its own during a commit and a render. OnEachDevice is correct when three
+// properties hold:
+// 1. Every device runs the work exactly once. So no device misses a commit
+//    or renders twice.
+// 2. Each device runs on its own thread, apart from the caller's. So the
+//    devices work at the same time.
+// 3. A failure is reported deterministically: the first in the devices'
+//    order, naming its device. It does not cut short the other devices,
+//    whose commits finish before the render stops.
 
 #include "umbra/device/device_threads.h"
 
@@ -38,7 +40,7 @@ using ::umbra::core::ErrorCode;
 // `failure` when it has one.
 class RecordingDevice final : public device::Device {
  public:
-  // A device called `name`, whose commit fails with `failure`, if any.
+  // A device called `name`. Its commit fails with `failure`, if any.
   RecordingDevice(std::string name, std::optional<Error> failure)
       : name_(std::move(name)), failure_(std::move(failure)) {}
 
@@ -73,8 +75,8 @@ class RecordingDevice final : public device::Device {
   std::string name_;
   // What each commit fails with; none to succeed.
   std::optional<Error> failure_;
-  // See commits(); written only by the device's own thread, read after
-  // OnEachDevice has joined it.
+  // See commits(). Only the device's own thread writes it. The test reads
+  // it after OnEachDevice has joined the thread.
   int commits_ = 0;
   // See thread().
   std::thread::id thread_;
@@ -89,6 +91,8 @@ std::expected<void, Error> CommitOnEach(
   });
 }
 
+// Each device runs the work once, on a thread of its own. Two devices that
+// succeed each commit once, on two threads apart from the caller's.
 TEST(OnEachDeviceTest, RunsTheWorkOnceOnEveryDeviceOnAThreadOfItsOwn) {
   RecordingDevice first("cpu0", std::nullopt);
   RecordingDevice second("gpu0", std::nullopt);
@@ -104,8 +108,9 @@ TEST(OnEachDeviceTest, RunsTheWorkOnceOnEveryDeviceOnAThreadOfItsOwn) {
   EXPECT_NE(first.thread(), second.thread());
 }
 
-// Two devices fail: the error is the earlier's in the devices' order, not
-// whichever thread finished first.
+// The error is the first in the devices' order, not that of whichever
+// thread finished first. Of three devices, the second and the third fail.
+// The error is the second's, and every device still commits.
 TEST(OnEachDeviceTest, FailsWithTheFirstErrorInTheirOrderNamingItsDevice) {
   RecordingDevice first("cpu0", std::nullopt);
   RecordingDevice second("gpu0", Error(ErrorCode::kNotFound, "no module"));
