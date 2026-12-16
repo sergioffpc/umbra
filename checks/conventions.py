@@ -5,7 +5,8 @@
 The validators check SPDX headers, the NOLINT format, SAFETY comments,
 assume-nonnull headers, #pragma once in headers, namespaces matching their
 directory, Imath named only in umbra::math and the bridges, the limits of
-lines of sources and headers and the size budget of the reference images.
+lines of sources and headers, prose in the present tense and the size
+budget of the reference images.
 This module
 validates the given files, all tracked files when none is given, or with
 --staged the staged content of the staged files (the pre-commit hook). With
@@ -29,6 +30,7 @@ from checks import report
 from checks import safety_comment
 from checks import sources
 from checks import spdx
+from checks import tense
 
 # (subject of the errors, validator module)
 VALIDATORS = (
@@ -40,6 +42,7 @@ VALIDATORS = (
     ("namespace does not match the directory", namespace),
     ("Imath named outside umbra::math", imath),
     ("file over its limit of lines", file_length),
+    ("prose about the past or the future", tense),
 )
 
 

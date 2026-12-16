@@ -1,5 +1,10 @@
 # The code teaches the rendering theory it implements
 
+Revised by docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md:
+the reader knows modern C++ and nothing of computer graphics or of umbra's
+design. Every comment and document, Markdown and Python included, is plain,
+in short sentences, and in the present tense.
+
 umbra is a didactic renderer as much as a working one: its reader knows
 modern C++ and comes to learn computer graphics. Until this decision the
 code carried Google-style `//` comments that said what a declaration does,

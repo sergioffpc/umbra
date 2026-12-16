@@ -28,8 +28,8 @@
 // pool hands each task to a worker through a spin lock in
 // libOpenImageIO_Util, which is not instrumented, so under the tsan preset
 // ThreadSanitizer does not see the handoff and reports the task's promise as
-// a race (issue 818). A test reads or writes an image a few times, so one
-// thread costs nothing that matters.
+// a race. A test reads or writes an image a few times, so one thread costs
+// nothing that matters.
 
 #include "reference_image.h"
 
