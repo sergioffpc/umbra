@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stacks of every thread of a running umbra, written on stderr when it
-// receives SIGUSR1 or SIGQUIT: where each thread is at that moment, for a
-// render that seems stuck or slower than it should be, without attaching a
-// debugger (docs/adr/0033-diagnostic-signals-are-handled-in-process.md).
+// The thread stacks: a report of where each thread of a running umbra is.
+// umbra writes it on stderr when it receives SIGUSR1 or SIGQUIT. It serves
+// a render that seems stuck or slow, without attaching a debugger
+// (docs/adr/0033-diagnostic-signals-are-handled-in-process.md).
 //
 //   kill -USR1 <pid>          # or pkill -USR1 -x umbra
 //
@@ -20,32 +20,41 @@
 //     /usr/lib/libc.so.6
 //     /opt/umbra/bin/umbra build ID 3f9a...
 //
-// The first line gives the version, build type and CPU, as the crash
-// report does, the number of threads, the signal, the process ID and the
-// time, in UTC. Then each thread, by its ID and its name
-// (include/umbra/core/thread_setup.h), with its frames, innermost first;
-// and the objects the frames lie in, with their build IDs. Frames and
-// objects are written as in the crash report (stack_trace.h), so that
-// CONTRIBUTING.md's symbolizing command reads both. The report starts with
-// a newline, which ends a progress line drawn in place.
+// The parts of the report:
+// - The first line gives the version, build type and CPU, as the crash
+//   report does. Then it gives the number of threads, the signal, the
+//   process ID and the time, in UTC.
+// - Each thread follows, by its ID and its name
+//   (include/umbra/core/thread_setup.h), with its frames, innermost first.
+// - The objects the frames lie in close the report, with their build IDs.
+//
+// Frames and objects take the crash report's format (stack_trace.h). So
+// CONTRIBUTING.md's symbolizing command reads both reports. The report
+// starts with a newline, which ends a progress line drawn in place.
 //
 // A report lists 256 threads at most, and counts the rest.
 //
 // Each thread walks its own stack, asked by a signal of its own. A thread
-// that does not answer within three seconds in all, because it blocks
-// SIGUSR1, say, or is stopped, is listed as "no answer"; the report still
-// ends.
+// may not answer within three seconds in all. It may block SIGUSR1, for
+// example, or be stopped. The report lists such a thread as "no answer",
+// and still ends.
 //
-// On SIGUSR1, umbra then carries on as if nothing had happened. On SIGQUIT
-// (Ctrl-\ in the terminal), it then dies of SIGQUIT as it would have without
-// the report, with a core dump and the exit status 128 + 3. Like a Go program's
-// SIGQUIT, Ctrl-\ ends an umbra that no longer answers Ctrl-C, and tells where
-// it hung. While a report is being written, another SIGUSR1 is ignored, a
-// SIGQUIT ends the process once the report is done, and a crash ends it at once
-// with its own report (crash_report.h).
+// After the report, the signal decides what umbra does:
+// - On SIGUSR1, umbra carries on as if nothing had happened.
+// - On SIGQUIT (Ctrl-\ in the terminal), umbra dies of SIGQUIT as it would
+//   without the report. It dumps core, with the exit status 128 + 3. As
+//   with a Go program, Ctrl-\ ends an umbra that does not answer Ctrl-C.
+//   The report tells where it hung.
 //
-// The report uses only calls that are safe in a signal handler, but those
-// the crash report makes too (stack_trace.h); thread_stacks.cc says how.
+// While umbra writes a report, other signals act as follows:
+// - Another SIGUSR1 is ignored.
+// - A SIGQUIT ends the process once the report is done.
+// - A crash ends the process at once, with its own report
+//   (crash_report.h).
+//
+// The report uses only calls that are safe in a signal handler, except
+// those the crash report makes too (stack_trace.h). See thread_stacks.cc
+// for how.
 
 #pragma once
 
@@ -58,9 +67,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra {
 
-// Installs the report on SIGUSR1 and SIGQUIT, for the whole process.
-// Called once, from main, beside the crash report, before any command runs
-// and any thread starts. Fails when a handler cannot be installed.
+// Installs the report on SIGUSR1 and SIGQUIT, for the whole process. main
+// calls it once, beside the crash report, before any command runs and any
+// thread starts. Fails when a handler cannot be installed.
 std::expected<void, core::Error> InstallThreadStacks();
 
 }  // namespace umbra

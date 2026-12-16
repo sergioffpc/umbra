@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stderr of a test of umbra's diagnostics, pointed at a file in memory
-// (memfd_create) with dup2 for the test's duration, so that what umbra
-// writes there can be read back. The file is no terminal, so umbra writes
-// as it does in a log or a pipe.
+// The stderr of a test of umbra's diagnostics, pointed at a file in memory.
+// The file comes from memfd_create, and dup2 points stderr at it for the
+// test's duration. The test then reads back what umbra writes. The file is
+// not a terminal, so umbra writes as it does to a log file or a pipe.
 
 #pragma once
 
@@ -26,8 +26,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::umbra {
 
 // Points stderr at a file in memory from its construction to its
-// destruction, so that what umbra writes lands in the file, not on the
-// terminal, and can be read back.
+// destruction. What umbra writes lands in the file, not on the terminal,
+// and can be read back.
 class StderrCapture {
  public:
   StderrCapture()
@@ -66,8 +66,8 @@ class StderrCapture {
     }
   }
 
-  // Whether `text` was written by the time `deadline` has passed, looking
-  // again every few milliseconds until it is.
+  // Whether `text` is written before `deadline` passes. It looks again
+  // every 5 ms until the text shows.
   [[nodiscard]] bool HasWrittenWithin(
       const std::string& text, std::chrono::milliseconds deadline) const {
     const auto end = std::chrono::steady_clock::now() + deadline;
@@ -81,9 +81,9 @@ class StderrCapture {
   }
 
  private:
-  // The file stderr points at; negative if it could not be made.
+  // The file that stderr points at. It is negative if it could not be made.
   int file_;
-  // A copy of the descriptor stderr pointed at before, to point it back.
+  // A copy of stderr's earlier descriptor, to point stderr back at it.
   int saved_;
 };
 

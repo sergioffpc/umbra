@@ -2,19 +2,20 @@
 // Copyright The Umbra Authors
 //
 // Checks the phases of a render as a user sees them on stderr
-// (apps/umbra/progress_output.h): a phase's "done." line shows its counts,
-// the time core measured (docs/adr/0023-phases-are-timed-and-reported.md)
-// and its sizes, one phase shows its line at a time, a phase that finished
-// earlier than it was told shows when its work ended, and a notice ends the
-// line drawn on a terminal or is one line elsewhere.
+// (apps/umbra/progress_output.h). The tests check that:
+// - a phase's "done." line shows its counts, its sizes, and the time that
+//   core measured (docs/adr/0023-phases-are-timed-and-reported.md);
+// - one phase shows its line at a time;
+// - a phase finished after its work ended shows when the work ended;
+// - a notice ends the line drawn on a terminal, and is one line elsewhere.
 //
-// The phases write to file descriptor 2, so each test points that
-// descriptor at a file of its own in memory for its duration
-// (stderr_capture.h), and reads the lines back from the file. Since that
-// file is no terminal, progress is shown as it is in a log or a pipe: a line at
-// every 10% of the work and the phase's last line, which makes the output
-// deterministic. The suffix a cancel's countdown ends the line with shows
-// only on a terminal: its test points stderr at a pseudo-terminal instead.
+// The phases write to file descriptor 2. Each test points that descriptor
+// at its own file in memory for its duration (stderr_capture.h), and reads
+// the lines back from the file. That file is not a terminal, so progress
+// shows as it does in a log file or a pipe. There is a line at every 10% of
+// the work, and the phase's last line, so the output is deterministic. The
+// suffix of a cancel's countdown shows only on a terminal. Its test points
+// stderr at a pseudo-terminal instead.
 
 #include "progress_output.h"
 
@@ -58,16 +59,16 @@ using ::umbra::diagnostics::ProgressDisplay;
 using std::chrono::milliseconds;
 using Clock = std::chrono::steady_clock;
 
-// How long a test waits for a timer thread to write a line it expects: far
-// longer than the 100 ms between its looks at the work, so that only a line
-// that never comes runs out of it.
+// How long a test waits for a timer thread to write a line it expects. It
+// is far longer than the 100 ms between the thread's looks at the work. So
+// only a line that never comes runs out of it.
 constexpr milliseconds kLineDeadline{5000};
 
-// Shows progress, captured, as -q is not given; hides it again after, as
-// it is before ConfigureProgress, so that other tests write nothing.
+// Shows progress into the capture, as without -q. After the test, it hides
+// progress again, as before ConfigureProgress, so other tests write nothing.
 class ProgressOutputTest : public testing::Test {
  protected:
-  // After the capture is made, so that stderr is seen as no terminal.
+  // Runs after the capture is made, so stderr is not seen as a terminal.
   void SetUp() override { ConfigureProgress(ProgressDisplay::kShown); }
   void TearDown() override { ConfigureProgress(ProgressDisplay::kHidden); }
 
@@ -75,12 +76,12 @@ class ProgressOutputTest : public testing::Test {
   [[nodiscard]] const StderrCapture& Capture() const { return capture_; }
 
  private:
-  // Stderr, for the whole test.
+  // The capture of stderr, for the whole test.
   StderrCapture capture_;
 };
 
 // The milliseconds of a time shown as "<n> ms" in the first match of
-// `pattern`, whose first group is n; -1 when nothing matches.
+// `pattern`, whose first group is n. It is -1 when nothing matches.
 std::int64_t ShownMilliseconds(const std::string& text,
                                const std::regex& pattern) {
   std::smatch match;
@@ -95,13 +96,16 @@ std::int64_t ShownMilliseconds(const std::string& text,
   return error == std::errc{} ? milliseconds : -1;
 }
 
-// A running phase writes its count and percentage at each further tenth of
-// its total: 7 of 12 is 58%, rounded down. Once finished it has done all its
-// work, so its last line shows the total however little Add counted; then the
-// time it took, which is the time Finish gives the caller to keep (one time per
-// phase, in the line, the summary and the report); then the sizes it was given,
-// a count with thousands separated and bytes in binary units (33,135,820 bytes
-// are 31.6 MiB).
+// A phase's lines show its counts, its time and its sizes:
+// - A running phase writes its count and percentage at each further tenth
+//   of its total. Here 7 of 12 is 58%, rounded down.
+// - A finished phase did all its work. Its last line shows the total,
+//   however little Add counted.
+// - The last line shows the time that Finish returns to the caller. A phase
+//   has one time, in the line, the summary and the report.
+// - The last line ends with the sizes the phase was given. A count has its
+//   thousands separated. Bytes are in binary units: 33,135,820 bytes are
+//   31.6 MiB.
 TEST_F(ProgressOutputTest, FinishedLineShowsCountsTimeAndSizes) {
   ProgressPhase phase("Syncing scene", "prims", 12);
   phase.Add(7);
@@ -120,33 +124,34 @@ TEST_F(ProgressOutputTest, FinishedLineShowsCountsTimeAndSizes) {
       R"(Syncing scene: 100% \(12/12 prims\), (\d+) ms, 1,204 prims, )"
       R"(31\.6 MiB, done\.\n$)");
   ASSERT_TRUE(std::regex_match(text, line)) << text;
-  // The line shows whole milliseconds of the time handed back, which spans
-  // at least the 20 ms the phase slept.
+  // The line shows the returned time in whole milliseconds. The time spans
+  // at least the 20 ms that the phase slept.
   EXPECT_GE(time, milliseconds{20});
   const std::int64_t shown = ShownMilliseconds(text, line);
   EXPECT_NEAR(static_cast<double>(shown), time.count() * 1000.0, 1.0);
 }
 
-// Two phases run side by side, as the renders of two products whose
-// devices overlap them; the second is ProgressLine::kLater. Two lines
-// redrawn at once would clobber each other on a terminal, so only the
-// first shows its line: the second writes nothing, though its work goes on,
-// until ShowLine is called once the first has finished. Its time still runs
-// from its construction, since its work began there.
+// Only one phase shows its line at a time. Two lines redrawn at once would
+// clobber each other on a terminal. Here two phases run side by side, as
+// the renders of two products whose devices overlap them. The second is
+// ProgressLine::kLater. It writes nothing while its work goes on, until
+// ShowLine is called after the first finishes. Its time still runs from its
+// construction, where its work began.
 TEST_F(ProgressOutputTest, LaterPhaseWaitsForShowLine) {
   const auto before = Clock::now();
   ProgressPhase first("Rendering a.exr", "spp", 4);
   ProgressPhase second("Rendering b.exr", "spp", 10, ProgressRate::kHidden,
                        ProgressLine::kLater);
   second.Add(5);
-  // Several of the 100 ms intervals at which a shown line would be written.
+  // The sleep spans several of the 100 ms intervals at which a shown line
+  // is written.
   std::this_thread::sleep_for(milliseconds{300});
   EXPECT_FALSE(Capture().Text().contains("b.exr")) << Capture().Text();
 
   first.Add(4);
   static_cast<void>(first.Finish());
   second.ShowLine();
-  // The work counted before ShowLine shows at once: 5 of 10 is 50%.
+  // The work counted before ShowLine shows at once. Here 5 of 10 is 50%.
   ASSERT_TRUE(Capture().HasWrittenWithin("Rendering b.exr:  50% (5/10 spp)\n",
                                          kLineDeadline))
       << Capture().Text();
@@ -162,11 +167,12 @@ TEST_F(ProgressOutputTest, LaterPhaseWaitsForShowLine) {
   EXPECT_LE(time, Clock::now() - before);
 }
 
-// A phase whose work ended on another thread is finished by its owner
-// later, once the lines before its own are written: FinishAt is given the
-// clock reading taken as the work ended, and the phase reports the time
-// from its construction to then, not to the call, both in its line and to
-// the caller. Asked again, it keeps that time.
+// A phase reports the time until its work ended, not until the call that
+// finishes it. The work may end on another thread. The owner then finishes
+// the phase later, once the lines before its own are written. FinishAt
+// takes the clock reading from when the work ended. The phase reports the
+// time from its construction to then, in its line and to the caller. A
+// later Finish returns the same time.
 TEST_F(ProgressOutputTest, FinishAtReportsTheTimeTheWorkEnded) {
   const auto before = Clock::now();
   ProgressPhase phase("Denoising beauty.exr", "pixels", 64);
@@ -174,8 +180,8 @@ TEST_F(ProgressOutputTest, FinishAtReportsTheTimeTheWorkEnded) {
   std::this_thread::sleep_for(milliseconds{300});
   const auto time = phase.FinishAt(before + milliseconds{120});
 
-  // The phase began just after `before`, so its time is at most 120 ms and
-  // far below the 300 ms that had passed when FinishAt was called.
+  // The phase began just after `before`. So its time is at most 120 ms, far
+  // below the 300 ms that passed before FinishAt was called.
   EXPECT_LE(time, milliseconds{120});
   EXPECT_GT(time, milliseconds{100});
   const std::regex line(
@@ -189,9 +195,9 @@ TEST_F(ProgressOutputTest, FinishAtReportsTheTimeTheWorkEnded) {
   EXPECT_EQ(Capture().Text(), text);
 }
 
-// Off a terminal, as here, a notice is one info line, written once however
-// often its text changes, and the phases' lines carry none; a notice set
-// again once one was taken away is written again.
+// Off a terminal, a notice is one info line. It is written once, however
+// often its text changes, and the phases' lines do not carry it. A notice
+// set again after it was taken away is written again.
 TEST_F(ProgressOutputTest, ANoticeIsOneLineOffATerminal) {
   ASSERT_TRUE(ConfigureLogging(LogSettings()).has_value());
   core::SetProgressNotice("Ctrl-C again within 5 s to cancel");
@@ -215,21 +221,21 @@ TEST_F(ProgressOutputTest, ANoticeIsOneLineOffATerminal) {
   EXPECT_TRUE(std::regex_match(Capture().Text(), lines)) << Capture().Text();
 }
 
-// A phase left unfinished, as on an error, ends with its "failed." line, at
-// the work it had done.
+// A phase left unfinished ends with its "failed." line, which shows the
+// work it had done. Here the phase is destroyed as on an error, at 1 of 4.
 TEST_F(ProgressOutputTest, AnUnfinishedPhaseEndsFailed) {
   {
     ProgressPhase phase("Loading stage", "layers", 4);
     phase.Add(1);
   }
-  // Its timer thread may have written the line of its second tenth first.
+  // The timer thread may write the 25% line first.
   const std::regex lines(R"(^(Loading stage:  25% \(1/4 layers\)\n)?)"
                          R"(Loading stage:  25% \(1/4 layers\), failed\.\n$)");
   EXPECT_TRUE(std::regex_match(Capture().Text(), lines)) << Capture().Text();
 }
 
-// With progress hidden, as with -q, a phase writes nothing and is still
-// timed, and a notice is the info line it is off a terminal, which -q hides
+// With progress hidden, as with -q, a phase writes nothing but is still
+// timed. A notice is an info line, as off a terminal, and -q hides that
 // too.
 TEST(HiddenProgressTest, WritesNothing) {
   ASSERT_TRUE(ConfigureLogging(LogSettings(LogLevel::kError)).has_value());
@@ -245,9 +251,9 @@ TEST(HiddenProgressTest, WritesNothing) {
   ASSERT_TRUE(ConfigureLogging(LogSettings()).has_value());
 }
 
-// With progress hidden by -q, UMBRA_LOG=cluster=debug still shows a
-// notice, the cancel's countdown, as its one info line: the cluster's info
-// is enabled though -q hides every other component's.
+// With progress hidden by -q, UMBRA_LOG=cluster=debug still shows a notice
+// as one info line. The notice here is the cancel's countdown. The cluster
+// component's info is enabled, though -q hides every other component's.
 TEST(HiddenProgressTest, ANoticeIsTheClustersInfoLine) {
   auto settings =
       ParseLogSettings("cluster=debug", LogSettings(LogLevel::kError));
@@ -268,7 +274,7 @@ TEST(HiddenProgressTest, ANoticeIsTheClustersInfoLine) {
 }
 
 // Points stderr at a pseudo-terminal of `columns` columns from its
-// construction to its destruction, and reads what is drawn on it.
+// construction to its destruction. It reads what is drawn on the terminal.
 class StderrTerminal {
  public:
   explicit StderrTerminal(std::uint16_t columns)
@@ -309,11 +315,12 @@ class StderrTerminal {
     }
   }
 
-  // Whether the terminal could be made: a container may have none.
+  // Whether the terminal could be made. A container may have no
+  // pseudo-terminals.
   [[nodiscard]] bool IsOpen() const { return terminal_ >= 0; }
 
-  // Whether `text` is drawn within `deadline`, reading what the terminal
-  // received every few milliseconds until it is.
+  // Whether `text` is drawn within `deadline`. It reads what the terminal
+  // received every 5 ms until the text shows.
   [[nodiscard]] bool HasDrawnWithin(const std::string& text,
                                     milliseconds deadline) {
     const auto end = Clock::now() + deadline;
@@ -342,19 +349,20 @@ class StderrTerminal {
  private:
   // The main side, which reads what is written to the terminal.
   int main_;
-  // A copy of the descriptor stderr pointed at before, to point it back.
+  // A copy of stderr's earlier descriptor, to point stderr back at it.
   int saved_;
-  // The terminal side, which stderr points at; negative until it opens.
+  // The terminal side, which stderr points at. It is negative until it
+  // opens.
   int terminal_ = -1;
   // What the terminal received so far.
   std::string drawn_;
 };
 
-// On a terminal, a notice ends the line drawn in place, after " | ", and
-// goes when it is taken away; it is never a line of its own. The line is
-// cut to the terminal's width before the notice, which shows whole: 50
-// columns, one kept free, leave 13 of the line before the 36 of " | " and
-// the notice.
+// On a terminal, a notice ends the line drawn in place, after " | ". It
+// leaves when it is taken away, and is never a line of its own. The line is
+// cut to the terminal's width before the notice, so the notice shows whole.
+// Here 50 columns, less one kept free, leave 13 for the line. The other 36
+// hold " | " and the notice.
 TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
   StderrTerminal terminal(50);
   if (!terminal.IsOpen()) {

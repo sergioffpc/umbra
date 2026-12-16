@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What umbra's commands share (apps/umbra/commands/): the exit statuses
-// and how an error becomes one, the options more than one command takes,
-// the scene a command works on, the cluster of --cluster and its token,
-// and the libraries a command initializes before it touches the hardware
-// or a scene.
+// What umbra's commands in apps/umbra/commands/ share. It holds:
+// - the exit statuses, and how an error becomes one;
+// - the options that more than one command takes;
+// - the scene a command works on;
+// - the cluster of --cluster, and its cluster token;
+// - the libraries a command initializes before it touches the hardware
+//   or a scene.
 //
-// Errors go to stderr (docs/adr/0002-cli-diagnostics-on-stderr.md): a
-// command line or environment umbra cannot accept is a usage error, shown
-// as "error:" and exiting with 2; a failure umbra gives up on is shown as
-// "fatal:" and exits with 1. A render also exits with 75 when suspended
-// and 130 when cancelled.
+// Errors go to stderr (docs/adr/0002-cli-diagnostics-on-stderr.md). A
+// command line or environment that umbra cannot accept is a usage error.
+// umbra shows it as "error:" and exits with 2. A failure that umbra gives
+// up on shows as "fatal:" and exits with 1. A render also exits with 75
+// when it is suspended, and with 130 when it is cancelled.
 
 #pragma once
 
@@ -32,91 +34,98 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::commands {
 
 // The exit statuses (docs/adr/0002-cli-diagnostics-on-stderr.md): success,
-// a failure umbra gave up on, and a command line or environment it could
-// not accept.
+// a failure that umbra gives up on, and a command line or environment that
+// umbra cannot accept.
 inline constexpr int kExitSuccess = 0;
 inline constexpr int kExitFailure = 1;
 inline constexpr int kExitUsage = 2;
-// A render's: suspended, with a checkpoint to try again from later
-// (EX_TEMPFAIL of sysexits.h), and cancelled by SIGINT (128 + SIGINT, as a
-// shell reports a process SIGINT ended).
+// The exit statuses of a render that stops early. A suspended render
+// leaves a checkpoint to resume from, and exits with EX_TEMPFAIL of
+// sysexits.h. A render cancelled by SIGINT exits with 128 + SIGINT. A shell
+// reports a process that SIGINT ends with the same status.
 inline constexpr int kExitSuspended = 75;
 inline constexpr int kExitCancelled = 130;
 
-// -h, --help: taken by umbra and by every command.
+// -h, --help, which umbra and every command take.
 inline constexpr cli::OptionSpec kHelpOption =
     cli::FlagOption('h', "help", "show this help");
 
 // The options of a command that has no options of its own.
 inline constexpr std::array<cli::OptionSpec, 1> kHelpOnly = {kHelpOption};
 
-// --interface, taken by `render` and `join`.
+// --interface, which `render` and `join` take.
 inline constexpr cli::OptionSpec kInterfaceOption =
     cli::ValueOption('\0', "interface", "name", {},
                      "the network interface of the cluster (default: all)");
 
-// --cluster-token-file, taken by `render` and `join`.
+// --cluster-token-file, which `render` and `join` take.
 inline constexpr cli::OptionSpec kClusterTokenFileOption = cli::ValueOption(
     '\0', "cluster-token-file", "path", {},
     "the file of the cluster token, readable by its owner alone "
     "(default: UMBRA_CLUSTER_TOKEN)");
 
-// The environment variable of the cluster token, which
-// --cluster-token-file replaces.
+// The environment variable that holds the cluster token.
+// --cluster-token-file gives the cluster token instead.
 inline constexpr const char* kClusterTokenVariable = "UMBRA_CLUSTER_TOKEN";
 
-// Reports a usage error and returns its exit code.
+// Reports a usage error as "error:", and returns kExitUsage.
 int UsageError(const core::Error& error);
 
-// Reports the failure umbra gives up on, as "fatal:", and returns its
-// exit code.
+// Reports a failure that umbra gives up on as "fatal:", and returns
+// kExitFailure.
 int Failure(const core::Error& error);
 
-// Reports `error` as a usage error when it is kInvalidArgument and as a
-// failure otherwise, and gives its exit code.
+// Reports `error` and returns its exit status. An error of
+// kInvalidArgument is a usage error. Any other error is a failure.
 int Refused(const core::Error& error);
 
-// Initializes the libraries umbra uses, in order, once diagnostics are
-// configured, so that their messages reach umbra's log
-// (docs/adr/0002-cli-diagnostics-on-stderr.md).
+// Initializes the libraries that umbra uses, in order. A command calls it
+// after it configures the diagnostics. So the libraries' messages reach
+// umbra's log (docs/adr/0002-cli-diagnostics-on-stderr.md).
 [[nodiscard]] std::expected<void, core::Error> InitializeLibraries();
 
-// The commit umbra was built from, abbreviated to 12 hex digits, with
-// "-dirty" kept; empty when unknown.
+// Shortens the commit that umbra is built from to 12 hex digits. A
+// "-dirty" suffix stays. The result is empty when the commit is unknown.
 [[nodiscard]] std::string ShortCommit(std::string_view commit);
 
-// The scene `command`, `render` or `encode`, works on: its one argument.
+// The scene that `command` works on, which is its one argument. The
+// command is `render` or `encode`. Fails with kInvalidArgument when the
+// command has no argument, or more than one.
 [[nodiscard]] std::expected<std::string_view, core::Error> SceneOf(
     const cli::ParsedCommand& command);
 
-// The cluster a render coordinates, or a render node renders for, and
-// where.
+// The cluster that a coordinator orchestrates, or that a render node
+// renders for, and where on the network it is.
 struct ClusterOptions {
-  // The cluster's name, of --cluster, which CheckClusterName accepts; none
-  // for a render of the machine's own devices alone. Viewing argv.
+  // The cluster's name, from --cluster. CheckClusterName accepts it. It is
+  // none for a render on the machine's own devices alone. It views argv.
   std::optional<std::string_view> cluster;
-  // The network interface of --interface, or none for every interface with
-  // multicast. Viewing argv.
+  // The network interface, from --interface. It is none for every
+  // interface with multicast. It views argv.
   std::optional<std::string_view> interface;
-  // The TCP port of --port, from 1 to 65535, that the coordinator listens
-  // on, or none for one the system chooses.
+  // The TCP port that the coordinator listens on, from --port, in
+  // [1, 65535]. It is none when the system chooses the port.
   std::optional<std::uint16_t> port;
-  // The cluster token (include/umbra/cluster/token.h), of
-  // --cluster-token-file or UMBRA_CLUSTER_TOKEN; none for a cluster open to
-  // any machine. The child of `umbra render`'s fork holds its parent's.
+  // The cluster token (include/umbra/cluster/token.h), from
+  // --cluster-token-file or UMBRA_CLUSTER_TOKEN. It is none for a cluster
+  // open to any machine. The child that `umbra render` forks holds its
+  // parent's cluster token.
   std::optional<cluster::ClusterToken> token;
 };
 
-// The --cluster, --interface, --port and --cluster-token-file of `command`,
-// and the token of UMBRA_CLUSTER_TOKEN. Fails with kInvalidArgument when
-// the name is no cluster's, --interface, --port or --cluster-token-file
-// comes without --cluster, the port is out of range, both the variable and
-// the file give a token, the file cannot be read or can be by others than
-// its owner, or the token is not one.
+// Reads the --cluster, --interface, --port and --cluster-token-file of
+// `command`, and the cluster token of UMBRA_CLUSTER_TOKEN. Fails with
+// kInvalidArgument when:
+// - the name is not a valid cluster name;
+// - --interface, --port or --cluster-token-file comes without --cluster;
+// - the port is out of range;
+// - both the variable and the file give a cluster token;
+// - the file cannot be read, or others than its owner may access it;
+// - the text is not a valid cluster token.
 [[nodiscard]] std::expected<ClusterOptions, core::Error> ParseClusterOptions(
     const cli::ParsedCommand& command);
 
-// The end of a cluster a command is.
+// Which end of a cluster a command is.
 enum class ClusterEnd : std::uint8_t {
   // `umbra render --cluster`.
   kCoordinator,
@@ -124,9 +133,10 @@ enum class ClusterEnd : std::uint8_t {
   kRenderNode,
 };
 
-// Warns that the cluster of `options` holds no token, so that, for `end`,
-// any machine that reaches it can join it, or pose as its coordinator.
-// Warns nothing without --cluster or with a token. Called once, at startup.
+// Warns that the cluster of `options` has no cluster token. For a
+// coordinator, any machine that reaches it can then join it. For a render
+// node, any machine can pose as its coordinator. Warns nothing without
+// --cluster, or with a cluster token. A command calls it once, at startup.
 void WarnOpenCluster(const ClusterOptions& options, ClusterEnd end);
 
 }  // namespace umbra::commands

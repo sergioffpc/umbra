@@ -2,37 +2,52 @@
 // Copyright The Umbra Authors
 //
 // `umbra join --cluster=<name> [--devices=<list>] [--interface=<name>]
-// [--cluster-token-file=<path>]` has the machine join a cluster as one of
-// its render nodes: it searches the network for the coordinator of its
-// cluster (include/umbra/discovery/finder.h), joins it and renders its run
-// on its devices (include/umbra/remote/render_node.h), then searches for
-// the next, until SIGINT or SIGTERM stops it: in a run, it first leaves it
-// cleanly, its films sent, and a second signal ends it at once.
+// [--cluster-token-file=<path>]` makes the machine a render node of a
+// cluster. The render node searches the network for its cluster's
+// coordinator (include/umbra/discovery/finder.h). It joins the coordinator
+// and renders its run on the machine's devices
+// (include/umbra/remote/render_node.h). Then it searches for the next
+// coordinator.
+//
+// SIGINT or SIGTERM stops the render node. During a run, the render node
+// first leaves the run cleanly, with its partial films sent. A second
+// signal ends it at once.
+//
 // --interface limits the search and the connection to one network
-// interface. With a cluster token (--cluster-token-file or
-// UMBRA_CLUSTER_TOKEN), it joins only a coordinator that proves it holds
-// the same, and proves it holds it (include/umbra/cluster/token.h);
-// without one, it warns that any machine may pose as its coordinator. A
-// coordinator found at one of the machine's own addresses is
-// reached over the loopback, as `umbra render`'s own render node reaches
-// it. It says on stderr when it finds a coordinator, joins it or ignores
-// it, as one of another build or one that refused it, and when the run
-// ends or the coordinator is gone; a render node whose coordinator is gone
-// destroys its devices, with the stage, and searches again.
+// interface. A cluster token comes from --cluster-token-file or
+// UMBRA_CLUSTER_TOKEN (include/umbra/cluster/token.h). With one, the
+// render node joins only a coordinator that proves it holds the same
+// cluster token. The render node proves it holds the cluster token too.
+// Without one, the render node warns that any machine may pose as its
+// coordinator.
+//
+// The render node reaches a coordinator at one of the machine's own
+// addresses over the loopback. The render node of `umbra render` reaches
+// its coordinator the same way. The render node reports on stderr when:
+// - it finds a coordinator, joins it, or ignores it, because the
+//   coordinator is of another build or refused it;
+// - the run ends, or the coordinator is gone.
+//
+// When its coordinator is gone, the render node destroys its devices,
+// with the stage, and searches again.
 //
 // `umbra render` runs the same render node in the child of its fork
-// (apps/umbra/commands/render.h), given its coordinator's loopback
-// endpoint instead of a cluster to search: it ignores the terminal's
-// signals, which its coordinator alone acts on, shows no progress, which
-// its coordinator shows on the same terminal, and ends once its run does,
-// as its connection closes.
+// (apps/umbra/commands/render.h). The child gets its coordinator's
+// loopback endpoint instead of a cluster to search. The child differs in
+// three ways:
+// - it ignores the terminal's signals, which its coordinator alone acts on;
+// - it shows no progress, since its coordinator shows the progress on the
+//   same terminal;
+// - it ends when its run ends, as its connection closes.
 //
-// 1. Check its options, initialize the libraries, resolve its devices
+// 1. Check the options and initialize the libraries. Resolve the devices
 //    (apps/umbra/devices.h), show them unless -q, and open the mDNS
 //    sockets.
-// 2. Until a signal stops it, search for the coordinator of its cluster,
-//    connect, create the devices, serve the run, and destroy them, which
-//    frees the run's render data and the stage.
+// 2. Until a signal stops the render node, repeat:
+//    a. search for the cluster's coordinator, and connect to it;
+//    b. create the devices and serve the run;
+//    c. destroy the devices, which frees the run's render data and the
+//       stage.
 
 #pragma once
 
@@ -50,8 +65,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::commands {
 
-// The options of `umbra join`; --devices is checked by
-// ResolveDevices.
+// The options of `umbra join`. ResolveDevices checks --devices.
 inline constexpr std::array<cli::OptionSpec, 5> kJoinOptions = {
     cli::ValueOption('\0', "cluster", "name", {},
                      "the cluster to join (required)"),
@@ -71,18 +85,23 @@ inline constexpr cli::CommandSpec kJoinCommand = {
     .argument_choices = {},
 };
 
-// Runs `command`, `umbra join`, with `global`, umbra's global options, whose -q
-// hides the devices it shows, until SIGINT or SIGTERM, or a failure. Gives
-// umbra's exit status.
+// Runs `command`, the command line of `umbra join`, until SIGINT,
+// SIGTERM or a failure. `global` holds umbra's global options. Its -q
+// hides the devices that the command shows. Returns umbra's exit status.
 int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command);
 
-// Runs the render node of `umbra render` in the child of its fork, on the
-// devices `devices` names, as --devices does, for the coordinator at
-// `coordinator`, on the loopback, holding its parent's `token`, if any
-// (include/umbra/cluster/token.h): ignores SIGINT, SIGTERM and SIGTSTP,
-// hides the progress, starts oneTBB's named pool threads and initializes the
-// libraries, connects, and serves the one run, until its connection
-// closes. Its parent shows its devices. Gives the child's exit status.
+// Runs the render node of `umbra render` in the child of its fork. The
+// arguments are:
+// - `devices`, the devices to render on, written as --devices writes them;
+// - `coordinator`, the coordinator's endpoint on the loopback;
+// - `token`, the parent's cluster token, if any
+//   (include/umbra/cluster/token.h).
+//
+// The child ignores SIGINT, SIGTERM and SIGTSTP, and hides the progress.
+// It names oneTBB's pool threads, and initializes the libraries. Then it
+// connects, and serves the one run until its connection closes. The parent
+// shows the child's devices. Returns the child's exit status, which is
+// success only when the run ends.
 int ServeForkedRenderNode(std::string_view devices,
                           const cluster::Endpoint& coordinator,
                           const std::optional<cluster::ClusterToken>& token);

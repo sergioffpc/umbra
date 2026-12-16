@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How a run's plan is resolved from the scene's layers and its run
-// directory, or printed by --dry-run instead: see
+// directory, or printed by --dry-run instead. See
 // apps/umbra/commands/run_plan.h.
 
 #include "commands/run_plan.h"
@@ -37,25 +37,27 @@ using core::ErrorCode;
 // What a run of a request renders, as its plan resolves it from the
 // scene's layers before anything is created: its frames and where they go.
 struct ResolvedRun {
-  // The settings' directory, <root>/<scene>/<settings>, the parent of the
-  // run directories of the scene's render settings.
+  // The settings' directory, <root>/<scene>/<settings>. It is the parent
+  // of the run directories of the scene's render settings.
   std::filesystem::path settings_directory;
   // The run directory, in the settings' directory, named after the frames.
   std::filesystem::path directory;
-  // The name of its render settings prim: "final".
+  // The name of the run's render settings prim, such as "final".
   std::string settings;
-  // The path of its render settings prim: "/Render/final".
+  // The path of the run's render settings prim, such as "/Render/final".
   std::string settings_path;
-  // The frames it renders.
+  // The frames the run renders.
   umbra::Frames frames;
 };
 
-// The run of `request`: reads the scene's render settings, its products'
-// names and its time codes from its layers, without their payloads, works
-// out its frames and names its run directory, which it does not look at.
-// Reports its error and gives its exit code when it fails: a usage error
-// when it renders several frames and a product's name has no frame token;
-// a failure when the scene cannot be read or its frames are invalid.
+// The run of `request`. ResolveRun reads the scene's render settings, the
+// products' names and the time codes from the scene's layers, without
+// their payloads. It works out the frames, and names the run directory,
+// which it does not look at. On failure, ResolveRun reports the error and
+// returns the exit status:
+// - a usage error when the run renders several frames, and a product's
+//   name has no frame token;
+// - a failure when the scene cannot be read, or the frames are invalid.
 std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
   auto read = delegate::ReadRenderPlan(request.scene, request.settings);
   if (!read.has_value()) {
@@ -87,8 +89,8 @@ std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
   };
 }
 
-// The file `scene`, absolute and normal. Fails with kUnavailable when the
-// working directory cannot be read, as when it was removed.
+// The file `scene`, as an absolute, normal path. Fails with kUnavailable
+// when the working directory cannot be read, such as when it is removed.
 std::expected<std::string, Error> AbsoluteScene(std::string_view scene) {
   std::error_code error;
   const std::filesystem::path absolute =
@@ -102,16 +104,20 @@ std::expected<std::string, Error> AbsoluteScene(std::string_view scene) {
   return absolute.lexically_normal().string();
 }
 
-// The version of the fields of the line `umbra render --dry-run` prints,
-// which the README documents and penumbra checks: a format that outlives a
-// build, since penumbra reads the line of whichever build a job's image
-// holds (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+// The version of the fields of the line that `umbra render --dry-run`
+// prints. The README documents the line, and penumbra checks it. Its
+// format outlives a build, since penumbra reads the line of whichever
+// build a job's image holds
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 constexpr int kDryRunSchema = 1;
 
-// The line `umbra render --dry-run` prints for `run` of `request`: the
-// version of its fields, the scene's name, the settings' name, the
-// settings' directory, absolute, and the time codes it would render, null
-// for the default time.
+// The line that `umbra render --dry-run` prints for `run` of `request`.
+// It holds:
+// - the version of its fields;
+// - the scene's name;
+// - the settings' name;
+// - the settings' directory, as an absolute path;
+// - the time codes the run would render, with null for the default time.
 ext::json::Value DryRunLine(const RenderRequest& request,
                             const ResolvedRun& run) {
   ext::json::Array frames;

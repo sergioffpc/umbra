@@ -1,24 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the movies of a run are found.
+// How PlanMovies finds the movies of the runs, and their frames. See
+// movies.h.
 //
-// 1. For each product, PlanMovies splits its productName where it stops
-//    being fixed: the directories before the first frame token, resolved
-//    against each run directory, are where its frames are, and resolved
-//    against the settings' directory, where its movie is; the rest is a
-//    pattern, literal text and frame tokens.
-// 2. It lists each run's directory, recursively only when the pattern has
-//    directories of its own, and keeps the files the pattern matches: a
-//    frame token matches an optional minus sign and digits, and $FF a
-//    fraction after them. A file's path below its run's directory is its
-//    frame's name, which the pattern gives one frame alone, so two runs
-//    holding the same name hold the same frame. An absolute productName
-//    gives every run the same directory, which is listed once.
-// 3. It names the movie after the pattern's file name, without its
-//    extension, its tokens and the separators around them, and checks that
-//    no two products share one. Once every movie is planned, it checks that
-//    none exists, naming each one that does: a movie is never replaced.
+// 1. For each product, PlanMovies splits its productName where the name
+//    stops being fixed:
+//    a. The directories before the first frame token are where the frames
+//       are, resolved against each run directory. Resolved against the
+//       settings' directory, they are where the movie is.
+//    b. The rest is a pattern of literal text and frame tokens.
+// 2. PlanMovies lists each run's directory, and keeps the files that the
+//    pattern matches. It lists recursively only when the pattern has
+//    directories of its own.
+//    a. A frame token matches an optional minus sign and digits. The token
+//       $FF also matches a fraction after them.
+//    b. A file's path below its run's directory is its frame's name. The
+//       pattern gives that name to one frame alone. So two runs that hold
+//       one name hold the same frame.
+//    c. An absolute productName gives every run the same directory, which
+//       PlanMovies lists once.
+// 3. PlanMovies names the movie after the pattern's file name, without its
+//    extension, its tokens and the separators around them. It checks that
+//    no two products share a movie. Once every movie is planned, it checks
+//    that none exists, and names each one that does. A movie is never
+//    replaced.
 
 #include "movies.h"
 
@@ -52,9 +58,9 @@ using ::umbra::core::ErrorCode;
 
 // What a piece of a product's name matches.
 enum class Match : std::uint8_t {
-  // Its text, as it is.
+  // The piece's text, as it is.
   kText,
-  // A frame's whole part, as $F and $F4 expand: digits, after an optional
+  // A frame's whole part, as $F and $F4 expand: digits after an optional
   // minus sign.
   kWhole,
   // A frame, as $FF expands: a whole part, then an optional fraction.
@@ -63,14 +69,15 @@ enum class Match : std::uint8_t {
 
 // A piece of a product's name.
 struct Piece {
-  // What it matches.
+  // What the piece matches.
   Match match = Match::kText;
   // The text of a kText piece.
   std::string text;
 };
 
-// The frame token at the start of `text`, and its length: $FF, $F4 or $F,
-// longest first, as ExpandFrame matches them; kText and 0 for none.
+// The frame token at the start of `text`, and its length. The tokens are
+// $FF, $F4 or $F, tried longest first as ExpandFrame matches them. Returns
+// kText and 0 when there is no token.
 std::pair<Match, std::size_t> TokenAt(std::string_view text) {
   if (text.starts_with("$FF")) {
     return {Match::kFrame, 3};
@@ -84,7 +91,7 @@ std::pair<Match, std::size_t> TokenAt(std::string_view text) {
   return {Match::kText, 0};
 }
 
-// The pieces of `name`, a productName: its frame tokens and the text
+// The pieces of the productName `name`: its frame tokens and the text
 // between them.
 std::vector<Piece> PiecesOf(std::string_view name) {
   std::vector<Piece> pieces;
@@ -121,9 +128,9 @@ std::size_t SkipDigits(std::string_view text, std::size_t position) {
   return position;
 }
 
-// The position in `text` after the frame `match`, a token, matches at
-// `position`: an optional minus sign and digits, and for kFrame an optional
-// fraction; none when no digit is there.
+// The position in `text` after the token `match` matches a frame at
+// `position`. A frame is an optional minus sign and digits, and for kFrame
+// an optional fraction. Returns none when no digit is there.
 std::optional<std::size_t> SkipFrame(Match match, std::string_view text,
                                      std::size_t position) {
   if (position < text.size() && text.at(position) == '-') {
@@ -166,16 +173,17 @@ bool IsFrameName(const std::vector<Piece>& pieces, std::string_view text) {
 }
 
 // Where a product's frames are: the directory where its name stops being
-// fixed, and the pattern of their paths below it.
+// fixed, and the pattern of the frames' paths below it.
 struct Frames {
   // The directory, resolved against the run directory.
   std::filesystem::path directory;
-  // The pattern, with '/' between its directories, if it has any.
+  // The pattern, with '/' between its directories when it has any.
   std::string pattern;
 };
 
-// Where the frames of `name`, a productName with a frame token, are in
-// `run`, a run directory, or where its movie is in a settings' directory.
+// Where the frames of the productName `name` are in the run directory
+// `run`. `name` holds a frame token. Given a settings' directory as `run`,
+// it is where the movie is.
 Frames FramesOf(std::string_view name, const std::filesystem::path& run) {
   const std::size_t token = name.find("$F");
   const std::size_t slash = name.rfind('/', token);
@@ -189,9 +197,9 @@ Frames FramesOf(std::string_view name, const std::filesystem::path& run) {
   };
 }
 
-// The files below `frames.directory` that `frames.pattern` matches, `pieces`
-// its pieces; none when the directory does not exist. Fails with
-// kUnavailable when it cannot be read.
+// The files below `frames.directory` that `frames.pattern` matches.
+// `pieces` are the pattern's pieces. Returns none when the directory does
+// not exist. Fails with kUnavailable when the directory cannot be read.
 std::expected<std::vector<std::string>, Error> FindFrames(
     const Frames& frames, const std::vector<Piece>& pieces) {
   std::vector<std::string> found;
@@ -235,10 +243,10 @@ bool IsSeparator(char letter) {
   return letter == '.' || letter == '_' || letter == '-' || letter == ' ';
 }
 
-// The name of the movie of the frames `pattern` matches, a product's
-// `product`: the pattern's file name without its extension, its frame
-// tokens and the separators at its ends, or the last element of the
-// product's path when nothing is left, then ".mp4".
+// The name of the movie of the frames that `pattern` matches, for the
+// product `product`. It is the pattern's file name without its extension,
+// its frame tokens and the separators at its ends, then ".mp4". When nothing
+// is left, the last element of the product's path stands for the name.
 std::string MovieName(std::string_view pattern, std::string_view product) {
   const std::string file_name =
       std::filesystem::path(pattern).filename().replace_extension().string();
@@ -262,16 +270,16 @@ std::string MovieName(std::string_view pattern, std::string_view product) {
 
 // A product with a frame token, as PlanMovies sees it.
 struct Product {
-  // Its prim's path, or "the implicit product".
+  // The product's prim path, or "the implicit product".
   std::string name;
-  // Its productName, its tokens unexpanded.
+  // The product's productName, with its tokens unexpanded.
   std::string pattern;
   // The layer its movie shows by default; see PlannedMovie::layer.
   std::string layer;
 };
 
-// The layer the movie of a product of `vars` shows by default: its first
-// denoised var, else its first color var, else none.
+// The layer that the movie of a product with `vars` shows by default. It is
+// the first denoised var, else the first color var, else none.
 std::string DefaultLayer(std::span<const delegate::PlannedVar> vars) {
   for (const auto source : {
            delegate::RenderVarSource::kDenoisedColor,
@@ -286,14 +294,15 @@ std::string DefaultLayer(std::span<const delegate::PlannedVar> vars) {
   return {};
 }
 
-// The products of `plan` with a frame token, for a run of `scene`: the
+// The products of `plan` that have a frame token, for a run of `scene`. The
 // implicit product of settings without products, `<scene>.<frame>.exr`, has
 // one. Warns of each product without one.
 std::vector<Product> ProductsWithFrames(const delegate::RenderPlan& plan,
                                         std::string_view scene) {
   std::vector<Product> products;
   if (plan.products.empty()) {
-    // Its frame is $F4 with the fraction kept, as $FF matches it.
+    // The implicit product's frame is $F4 with the fraction kept, which $FF
+    // matches.
     products.push_back({
         .name = "the implicit product",
         .pattern = std::format("{}.$FF.exr",
@@ -319,21 +328,22 @@ std::vector<Product> ProductsWithFrames(const delegate::RenderPlan& plan,
   return products;
 }
 
-// The most frames found twice an error lists; it counts the others.
+// The most frames found twice that an error lists. The error counts the
+// others.
 constexpr std::size_t kTwiceListed = 10;
 
 // A frame of a product that two run directories hold.
 struct FrameTwice {
-  // Its name below each run directory: "beauty.0024.exr".
+  // The frame's name below each run directory: "beauty.0024.exr".
   std::string name;
-  // The run directory where it was found first.
+  // The run directory where the frame was found first.
   std::string first;
-  // The other run directory that holds it.
+  // The other run directory that holds the frame.
   std::string second;
 };
 
-// The usage error of `product`'s frames found in two run directories,
-// `twice`.
+// The usage error for the frames `twice` of `product`, found in two run
+// directories.
 Error FoundTwice(std::string_view product, std::span<const FrameTwice> twice) {
   std::string list;
   for (const auto& [name, first, second] :
@@ -353,15 +363,15 @@ Error FoundTwice(std::string_view product, std::span<const FrameTwice> twice) {
 
 // The frames of a product gathered from the run directories.
 struct Gathered {
-  // Each frame's name below its run's directory, and that directory.
+  // Each frame's name below its run's directory, mapped to that directory.
   std::map<std::string, std::filesystem::path> frames;
   // The directories that hold any of its frames, in the runs' order.
   std::vector<std::filesystem::path> directories;
   // The frames two run directories hold.
   std::vector<FrameTwice> twice;
 
-  // Adds the frame `name`, found in `directory`, or notes it in `twice`
-  // when another directory holds it already.
+  // Adds the frame `name`, found in `directory`. Notes the frame in `twice`
+  // instead when another directory holds it already.
   void Add(std::string name, const std::filesystem::path& directory) {
     const auto [kept, added] = frames.try_emplace(name, directory);
     if (!added) {
@@ -374,9 +384,10 @@ struct Gathered {
   }
 };
 
-// Adds the frames that `pieces`, the pieces of `pattern`'s file pattern,
-// match in each of `runs` to `gathered`, an absolute pattern's one
-// directory once. Fails with kUnavailable when a directory cannot be read.
+// Adds to `gathered` the frames that `pieces` match in each of `runs`.
+// `pieces` are the pieces of the file pattern of `pattern`. An absolute
+// pattern's one directory is read once. Fails with kUnavailable when a
+// directory cannot be read.
 std::expected<void, Error> Gather(std::string_view pattern,
                                   const std::vector<Piece>& pieces,
                                   std::span<const std::filesystem::path> runs,
@@ -403,10 +414,10 @@ std::expected<void, Error> Gather(std::string_view pattern,
   return {};
 }
 
-// The movie of `product`, its frames found in each of `runs`, beside them
-// in `settings`. Fails with kInvalidArgument when it has none, or when two
-// runs hold the same frame, and kUnavailable when a directory cannot be
-// read.
+// Plans the movie of `product` in `settings`, beside the run directories
+// `runs` that hold its frames. Fails with kInvalidArgument when the product
+// has no frames, or when two runs hold the same frame. Fails with
+// kUnavailable when a directory cannot be read.
 std::expected<PlannedMovie, Error> PlanMovie(
     const Product& product, const std::filesystem::path& settings,
     std::span<const std::filesystem::path> runs) {
@@ -457,10 +468,10 @@ std::expected<void, Error> CheckMovieFile(
   return {};
 }
 
-// Checks that none of `movies` exists, since a movie is never replaced:
-// fails with kInvalidArgument naming every one that does and saying to
-// remove it, in resume::RemoveToEncodeAgain's words, and with kUnavailable
-// when one cannot be checked.
+// Checks that none of `movies` exists, since a movie is never replaced.
+// Fails with kInvalidArgument, naming every movie that exists and saying to
+// remove it in resume::RemoveToEncodeAgain's words. Fails with kUnavailable
+// when a movie's file cannot be checked.
 std::expected<void, Error> CheckNoMovieExists(
     const std::vector<PlannedMovie>& movies) {
   std::vector<std::filesystem::path> existing;

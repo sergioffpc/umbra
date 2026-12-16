@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The writer umbra's log and progress outputs (log_output.h,
-// progress_output.h) share on stderr. On a terminal, the progress line of
-// the current phase stays on the last line: a diagnostic clears it, is
-// written, and the line is drawn again below it, all with one write, so
-// that neither interleaves with the other. A suffix may end the progress
-// line, whichever phase draws it.
+// The writer on stderr that umbra's log and progress outputs share
+// (log_output.h, progress_output.h). On a terminal, the progress line of
+// the current phase stays on the last line. A diagnostic clears the
+// progress line, writes its own lines, and draws the progress line again
+// below them. All of that is one write, so the two never interleave. A
+// suffix may end the progress line, whichever phase draws it.
 
 #pragma once
 
@@ -18,26 +18,27 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::diagnostics {
 
-// Writes all of `text` to `output`. Text that cannot be written is dropped:
-// there is nowhere left to report it.
+// Writes all of `text` to `output`. Text that cannot be written is dropped,
+// because there is nowhere left to report it.
 void WriteAll(int output, std::string_view text);
 
-// Writes lines to stderr with one write, above the progress line: clears
-// it first and draws it again after, when one is shown. On a terminal it
-// clears the line even when this process shows none, so that the lines
-// never follow another process's progress line on the same terminal.
+// Writes lines to stderr with one write, above the progress line. When a
+// progress line is shown, it clears the line first and draws it again
+// after. On a terminal it clears the line even when this process shows
+// none. So the lines never follow another process's progress line on the
+// same terminal.
 void WriteAboveProgressLine(std::string_view text);
 
 // Shows `line` as the progress line on the terminal, in place of the one
-// shown, cut to the terminal's width.
+// shown. The line is cut to the terminal's width.
 void DrawProgressLine(std::string_view line);
 
-// Replaces the progress line with `line`, which stays, and ends it: the
+// Replaces the progress line with `line`, which stays, and ends it. The
 // next output starts on a new line.
 void EndProgressLine(std::string_view line);
 
-// Ends every progress line drawn from now on with " | " and `suffix`, none
-// when it is empty, and draws the line shown again with it.
+// Ends every progress line drawn from this call on with " | " and `suffix`.
+// An empty suffix adds nothing. The line shown is drawn again at once.
 void SetProgressSuffix(std::string_view suffix);
 
 }  // namespace umbra::diagnostics

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra version [--build-options]`, or `umbra --version`: umbra's version
-// on stdout, and with --build-options how it was built: the CPU it was
-// built for, the commit, the build type and the compiler
-// (include/umbra/core/build_info.h). It touches neither the hardware nor
-// the libraries.
+// `umbra version [--build-options]`, or `umbra --version`, prints umbra's
+// version on stdout. With --build-options, it also prints how umbra is
+// built: the target CPU, the commit, the build type and the compiler
+// (include/umbra/core/build_info.h). The command touches neither the
+// hardware nor the libraries.
 
 #pragma once
 
@@ -34,8 +34,9 @@ inline constexpr cli::CommandSpec kVersionCommand = {
     .argument_choices = {},
 };
 
-// Shows the version, and with `version`'s --build-options how umbra was
-// built; `version` is the command, or the global options of --version.
+// Prints the version, and how umbra is built when `version` has
+// --build-options. `version` is the command line of `umbra version`, or
+// the global options that hold --version.
 void PrintVersion(const cli::ParsedCommand& version);
 
 }  // namespace umbra::commands
