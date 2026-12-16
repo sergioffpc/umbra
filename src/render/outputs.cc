@@ -3,16 +3,18 @@
 //
 // How the files of the render products are named and checked.
 //
-// 1. ExpandFrame scans the name once, left to right, matching the longest
-//    token first ($FF, then $F4, then $F) so that $FF is never read as $F
+// 1. ExpandFrame scans the name once, left to right. It matches the longest
+//    token first: $FF, then $F4, then $F. So $FF is never read as $F
 //    followed by an F.
 // 2. FrameNumber, for ImplicitProductFile, pads the time code's whole part
-//    to 4 digits and keeps its fraction as the shortest decimal text of the
+//    to 4 digits. It keeps the fraction as the shortest decimal text of the
 //    time code gives it.
-// 3. PrepareOutput checks the extension, creates the missing directories,
-//    refuses a directory, then asks access(2) whether the process may
-//    write the file if it exists, or create a file in its directory if it
-//    does not; nothing is written, so a failed render leaves no empty file.
+// 3. PrepareOutput checks the extension and creates the missing
+//    directories. It refuses a file that is a directory.
+// 4. PrepareOutput asks access(2) whether the process may write the file, if
+//    the file exists. Otherwise it asks whether the process may create a
+//    file in its directory. Nothing is written, so a failed render leaves no
+//    empty file.
 
 #include "umbra/render/outputs.h"
 
@@ -48,8 +50,8 @@ std::int64_t WholeFrame(double time_code) {
 // `time_code` as given, in its shortest form: "12", "12.5".
 std::string FrameText(double time_code) { return std::format("{}", time_code); }
 
-// The error of a file that cannot be written: kUnavailable, "cannot write
-// '<file>': <reason>".
+// The error for a file that cannot be written: kUnavailable, with the
+// message "cannot write '<file>': <reason>".
 Error CannotWrite(std::string_view file, std::string_view reason) {
   return {ErrorCode::kUnavailable,
           std::format("cannot write '{}': {}", file, reason)};
@@ -66,7 +68,7 @@ bool HasExrExtension(const std::filesystem::path& file) {
 }
 
 // Whether the process may access `path` with `mode`, W_OK or W_OK | X_OK
-// (access(2)), or the reason it may not, from errno.
+// (access(2)). When it may not, gives the reason, from errno.
 std::expected<void, std::string> Accessible(const std::filesystem::path& path,
                                             int mode) {
   if (access(path.c_str(), mode) != 0) {

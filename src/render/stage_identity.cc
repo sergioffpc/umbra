@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a stage's identity is digested and compared. What it is, and why, is
-// in include/umbra/render/stage_identity.h.
+// How a stage identity is digested and compared. What it is, and why, is in
+// include/umbra/render/stage_identity.h.
 //
-// The layers are compared as sets, by identifier: first a layer of the
-// coordinator's that the render node used with another digest, or not at
-// all, then one the render node used that the coordinator did not; the
-// color configurations last, by the digests of their texts.
+// IdentityDifference compares the layers as maps from identifier to digest,
+// so their order counts for nothing:
+//
+// 1. A layer of the coordinator's that the render node used with another
+//    digest, or not at all.
+// 2. A layer that the render node used and the coordinator did not.
+// 3. The color configurations, last, by the digests of their texts.
 
 #include "umbra/render/stage_identity.h"
 
@@ -30,7 +33,7 @@ namespace {
 using ::umbra::core::Error;
 
 // The SHA-1 of `layer`'s contents: of its file, or of its text. Fails when
-// its file cannot be read.
+// the file cannot be read.
 std::expected<std::string, Error> DigestOf(const LayerSource& layer) {
   if (layer.file.empty()) {
     return ext::oiio::Sha1(std::as_bytes(std::span(layer.text)));
@@ -38,7 +41,7 @@ std::expected<std::string, Error> DigestOf(const LayerSource& layer) {
   return ext::oiio::Sha1OfFile(layer.file);
 }
 
-// The digests of `layers`, by identifier.
+// The digests of `layers`, keyed and sorted by identifier.
 std::map<std::string, std::string> ByIdentifier(
     std::span<const LayerDigest> layers) {
   std::map<std::string, std::string> digests;

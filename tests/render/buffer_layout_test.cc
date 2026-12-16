@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of a product's buffer layout, the key the render task keeps a
-// product's render buffers by across frames. Two properties make it right.
-// It names exactly the buffers the render needs: one per render var, in
-// the product's order so that buffer i holds its var i, plus the
-// denoise's inputs (color, normal, albedo) the product has no var of, so
-// that a denoised var always has its color and auxiliary features.
-// And it is equal across two frames exactly when the same buffers can
-// serve both: what does not change the buffers (the file, the samples, a
-// var's name) leaves it equal, and what does (the data window's size, a
-// var's channels, a var more) makes it differ, so buffers are neither
-// reallocated for nothing nor reused when they no longer fit.
+// Tests of a product's buffer layout. The render task keeps a product's
+// render buffers across frames, keyed by the layout. Two properties make
+// the layout right:
+// 1. It names exactly the buffers the render needs. There is one buffer per
+//    render var, in the product's order, so buffer i holds var i. Then come
+//    the denoise inputs (color, normal, albedo) that the product has no var
+//    of. A denoised var then always has its color and auxiliary features.
+// 2. Two frames' layouts are equal exactly when the same buffers can serve
+//    both. The file, the samples and a var's name leave the layout equal.
+//    The data window's size, a var's channels and an added var change it.
+//    So buffers are neither reallocated for nothing nor reused when they no
+//    longer fit.
 
 #include "umbra/render/buffer_layout.h"
 
@@ -29,7 +30,7 @@
 namespace umbra::render {
 namespace {
 
-// A var of `source` with `channels` channels.
+// Returns a var of `source` with `channels` channels, named `name`.
 RenderVar Var(std::string name, RenderVarSource source,
               std::uint32_t channels) {
   return {
@@ -41,7 +42,7 @@ RenderVar Var(std::string name, RenderVarSource source,
   };
 }
 
-// A product of `vars` over a 640 × 480 data window.
+// Returns a product of `vars` over a 640 × 480 data window.
 RenderProduct Product(std::vector<RenderVar> vars) {
   RenderProduct product;
   product.file = "render/beauty.0001.exr";
@@ -51,6 +52,9 @@ RenderProduct Product(std::vector<RenderVar> vars) {
   return product;
 }
 
+// The layout has one buffer per var, in the product's order, the size of
+// the data window. A product of color and depth over a 100 × 50 window
+// gives two buffers of 100 × 50.
 TEST(LayoutOfTest, GivesABufferPerVarInItsOrderOverTheDataWindow) {
   RenderProduct product = Product({
       Var("color", RenderVarSource::kColor, 4),
@@ -69,9 +73,10 @@ TEST(LayoutOfTest, GivesABufferPerVarInItsOrderOverTheDataWindow) {
   EXPECT_EQ(layout.slots, expected);
 }
 
-// Every buffer says how its plane of a film folds, as its source's row of
-// kRenderVars does: every source a device renders today is a running mean
-// (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+// Every buffer takes its fold kind from its source's row of kRenderVars.
+// Every source that a device renders folds as a running mean
+// (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md). A
+// product of denoised and depth shows it on every buffer.
 TEST(LayoutOfTest, GivesEachBufferItsSourcesFoldKind) {
   const RenderProduct product = Product({
       Var("denoised", RenderVarSource::kDenoisedColor, 4),
@@ -87,6 +92,8 @@ TEST(LayoutOfTest, GivesEachBufferItsSourcesFoldKind) {
   }
 }
 
+// A denoised var adds a buffer for each denoise input with no var. A
+// product of denoised and color gains normal and albedo, in that order.
 TEST(LayoutOfTest, AddsTheDenoiseInputsTheProductHasNoVarOf) {
   const RenderProduct product = Product({
       Var("denoised", RenderVarSource::kDenoisedColor, 4),
@@ -102,8 +109,9 @@ TEST(LayoutOfTest, AddsTheDenoiseInputsTheProductHasNoVarOf) {
   EXPECT_EQ(LayoutOf(product).slots, expected);
 }
 
-// The color the denoise reads is RGBA, as the color var is, whichever vars
-// the product has.
+// The color that the denoise reads is RGBA, as the color var is, whichever
+// vars the product has. A product of denoised and normal gains a color of
+// four channels, then albedo.
 TEST(LayoutOfTest, AddsAnRgbaColorToADenoiseWithNoColorVar) {
   const RenderProduct product = Product({
       Var("denoised", RenderVarSource::kDenoisedColor, 4),
@@ -119,8 +127,9 @@ TEST(LayoutOfTest, AddsAnRgbaColorToADenoiseWithNoColorVar) {
   EXPECT_EQ(LayoutOf(product).slots, expected);
 }
 
-// Neither the file, nor the samples per pixel, nor a var's name changes a
-// buffer: the next frame reuses them.
+// The layout stays equal when nothing that shapes a buffer changes. The
+// next frame changes the file, the samples per pixel and a var's name, and
+// reuses the buffers.
 TEST(LayoutOfTest, IsTheSameOnTheNextFrameOfTheSameImages) {
   const RenderProduct first = Product({
       Var("color", RenderVarSource::kColor, 4),
@@ -133,6 +142,8 @@ TEST(LayoutOfTest, IsTheSameOnTheNextFrameOfTheSameImages) {
   EXPECT_EQ(LayoutOf(first), LayoutOf(next));
 }
 
+// The layout changes with the data window's size. A window narrowed from
+// 640 to 320 pixels gives another layout.
 TEST(LayoutOfTest, ChangesWithTheDataWindowsSize) {
   const RenderProduct first = Product({
       Var("color", RenderVarSource::kColor, 4),
@@ -143,6 +154,8 @@ TEST(LayoutOfTest, ChangesWithTheDataWindowsSize) {
   EXPECT_NE(LayoutOf(first), LayoutOf(next));
 }
 
+// The layout changes with the vars. A var of 3 channels instead of 2, or
+// an added depth var, gives another layout.
 TEST(LayoutOfTest, ChangesWithTheVars) {
   const RenderProduct first = Product({
       Var("primvar", RenderVarSource::kPrimvar, 2),
