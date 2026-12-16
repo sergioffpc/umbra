@@ -15,9 +15,11 @@ umbra's path tracer, the integrator, is a wavefront path tracer: its work is
 split into wavefront stages joined by path queues. Each stage is written once in
 C++ that clang compiles for the CPU devices and nvcc for the GPU devices.
 
-It is decided and not built: the integrator is a placeholder that casts
-primary rays and records the first hit (README, "Status"). #102 builds it
-on `cpu0`, and #103 on the GPU.
+It is built in part (README, "Status"). A CPU device runs the stages of direct
+light: each path ends at its first hit, lit by one light, which is chosen with a
+probability proportional to its power (#883). Indirect light, MIS and the
+lights of the sky are decided and not built (#102), and so is the path tracer
+of the GPU (#103), which renders a placeholder that records the first hit.
 
 A path tracer written as one function per path, a megakernel, runs a
 path's every step, from its camera ray through each bounce to its last

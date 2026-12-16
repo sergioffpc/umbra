@@ -33,11 +33,12 @@ for the light transport found it inside the film.
   - `camera`: the camera model and the rays it casts;
   - `film`: the pixel filter and the accumulation of a pixel's samples into
     a device's film;
-  - `light`: the shapes of the lights rays meet;
+  - `light`: the shapes of the lights rays meet, and the sampling of their
+    points;
   - `material`: what the devices make of a material network, today its
-    base color;
-  - `integrator`: the light transport, today the placeholder integrator,
-    and the first stage of a path, the samples of its camera ray, where the
+    base color and the fallback material's BSDF;
+  - `integrator`: the light transport, today direct light and the GPU's
+    placeholder, and the first stage of a path, the samples of its camera ray, where the
     sampler, the pixel filter and the camera meet.
 - **They lie between `device` and the devices' backends**:
   `core, math ← device ← sampling, camera, film, light, material ←

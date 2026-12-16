@@ -11,10 +11,9 @@ they are weighted.
 
 It is built in part. A path carries its four wavelengths, and the film
 receives them reduced to CIE XYZ, on every device. The spectral multiple
-importance sampling and the dispersive event are decided and not built,
-since the integrator is a placeholder that shades no light (README,
-"Status"): its paths have one vertex, whose direction no wavelength
-changes.
+importance sampling and the dispersive event are decided and not built: the
+paths end at their first hit (README, "Status"), where no density depends on
+the wavelength.
 
 A path that carries one wavelength estimates one point of the spectrum per
 sample: a pixel's color then converges far more slowly than its brightness,
