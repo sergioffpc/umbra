@@ -25,6 +25,7 @@ umbra_add_test(
   SOURCES
   chi_square_test.cc
   device_agreement_test.cc
+  direct_light_test.cc
   placeholder_test.cc
   reciprocity_test.cc
   white_furnace_test.cc
@@ -34,6 +35,7 @@ umbra_add_test(
   film
   integrator
   light
+  material
   math
   sampling
   spectrum)

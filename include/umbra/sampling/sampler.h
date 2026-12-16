@@ -71,9 +71,9 @@
 // domain, opened by newDomain with a key of its own (SampleDomain), hashes
 // the sampler's state into a new key and shuffle, so that each quantity a
 // sample needs, the filter offset, the lens point, the time, the wavelength,
-// draws its first dimensions from an independent, well-stratified pattern
-// instead of from higher dimensions of one long point. drawSample turns the
-// 32-bit integers into floats in [0, 1).
+// the light and the point on it, draws its first dimensions from an
+// independent, well-stratified pattern instead of from higher dimensions of one
+// long point. drawSample turns the 32-bit integers into floats in [0, 1).
 //
 // Blue noise. Each pixel's points are a randomized PMJ02 sequence, so each
 // pixel converges as fast as the sequence allows; but if neighboring
@@ -176,6 +176,10 @@ enum class SampleDomain : std::uint8_t {
   kTime,
   // One dimension: the hero wavelength, as a fraction of the visible range.
   kWavelength,
+  // One dimension: the light the first hit is lit by.
+  kLightChoice,
+  // Two dimensions: the point on that light.
+  kLightPoint,
 };
 
 }  // namespace umbra::sampling

@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of direct light (see include/umbra/integrator/direct_light.h): the mean
+// of many estimates must be the light that geometry predicts. Nothing stands
+// between the surface and the lights here.
+//
+// The form factor. A matte surface of albedo 1, lit by a light of luminance L,
+// sends back L · F. The form factor F is the part of the light sent out by the
+// surface that would reach the lamp. It depends on the geometry alone, and each
+// shape has a formula for it, from a point right below the light:
+//
+// - A sphere of radius R, its center at distance d: F = R²/d².
+// - A disk of radius R, at distance d: F = R²/(R² + d²).
+// - A rect of X d by Y d at distance d, with a corner right above the point:
+//   F = (X/√(1+X²) atan(Y/√(1+X²)) + Y/√(1+Y²) atan(X/√(1+Y²))) / 2π.
+// - A cylinder whose axis is at distance d: the formula is in its test.
+//
+// Each light has a transform that scales it. A density that ignored the
+// transform would fail.
+//
+// The white furnace. Inside a closed box whose six walls all emit L, every
+// direction is equally bright. So a matte surface of albedo 1 sends back L,
+// whichever way it faces. Lights chosen with a wrong probability would show.
+//
+// The tolerance. One estimate X of F lies between 0 and some largest value B.
+// The geometry gives B: the largest cos θ cos θ' A / (π d² P) over the light.
+// Such an X has a variance of at most F (B − F). The mean of N estimates then
+// lies within 5 √(F (B − F) / N) of F, except about once in 10⁶ runs.
+// tests/integrator/spectral_noise.h counts as many deviations. Float rounding
+// adds 10⁻⁵ of F.
+//
+// Sources:
+// - Robert Siegel and John R. Howell, "Thermal Radiation Heat Transfer", and
+//   Howell, "A Catalog of Radiation Heat Transfer Configuration Factors",
+//   https://www.thermalradiation.net; the form factors of a plane element to a
+//   sphere, a disk, a rect from its corner, and a cylinder from its end. A sum
+//   over the cylinder's side confirms the last.
+
+#include "umbra/integrator/direct_light.h"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <initializer_list>
+#include <limits>
+#include <memory>
+#include <numbers>
+
+#include "placed_light.h"
+#include "seeded_uniforms.h"
+#include "umbra/core/quantity.h"
+#include "umbra/device/light.h"
+#include "umbra/light/emitter.h"
+#include "umbra/light/light_sampling.h"
+#include "umbra/material/lambert.h"
+#include "umbra/math/direction.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
+#include "umbra/sampling/density.h"
+#include "umbra/sampling/sampled_density.h"
+#include "umbra/sampling/spectral_density.h"
+#include "umbra/spectrum/observer.h"
+#include "umbra/spectrum/sampled_spectrum.h"
+#include "umbra/spectrum/spectral_tables.h"
+#include "umbra/spectrum/wavelengths.h"
+
+namespace umbra::integrator {
+namespace {
+
+using testing::PlacedLight;
+// A length of a light's shape, as the render data hold it.
+using Meters = core::Meters<double>;
+// Where a light is placed.
+using ToWorld = math::Transformd<math::Light, math::World>;
+// A motion of the world itself, after a light is placed.
+using InWorld = math::Transformd<math::World, math::World>;
+// A direction in the world.
+using Direction = math::Directionf<math::World>;
+
+constexpr double kPi = std::numbers::pi;
+// The samples of each estimate.
+constexpr std::uint32_t kSamples = 1U << 20U;
+
+// The turn by `x_angle` then `y_angle` radians, about X and Y.
+InWorld Turn(double x_angle, double y_angle) {
+  return InWorld::EulerRotation(core::Radians<double>(x_angle),
+                                core::Radians<double>(y_angle),
+                                core::Radians<double>(0.0));
+}
+
+// An estimate of Σ L F, the mean of kSamples samples. A surface of albedo 1 at
+// the origin, of normal `normal`, sends the light of `lights` back along that
+// normal. The result is over the light of white at the same wavelength.
+double MeanLight(std::initializer_list<const device::Light*> lights,
+                 const math::Vectorf<math::World>& normal) {
+  const auto tables = std::make_unique<spectrum::SpectralTables>();
+  spectrum::InitializeSpectralTables(*tables);
+  light::EmitterArrays arrays;
+  for (const device::Light* const light : lights) {
+    light::AddEmitters(*light, arrays);
+  }
+  light::FinishEmitters(arrays);
+  const spectrum::PathWavelengths wavelengths =
+      spectrum::SampleWavelengths(0.4F);
+  const material::Lambert<math::World> bsdf(
+      spectrum::SampledSpectrum(1.0F),
+      math::Normalf<math::World>::Along(normal));
+  const Direction outgoing = math::Normalized(normal).direction;
+  testing::SeededUniforms uniforms;
+  double sum = 0.0;
+  for (std::uint32_t sample = 0; sample < kSamples; ++sample) {
+    const light::LightSample drawn = light::SampleLight(
+        arrays.View(), {.point = {}, .time = 0.0F, .wavelengths = &wavelengths},
+        {.choice = uniforms.Next(), .point = uniforms.NextPair()}, *tables);
+    sum += static_cast<double>(
+        UnoccludedLight(bsdf, outgoing, drawn).Lanes().front());
+  }
+  const float white = spectrum::WhiteAt(wavelengths, *tables).Lanes().front();
+  return sum / static_cast<double>(white) / kSamples;
+}
+
+// How far from `factor` the mean of kSamples samples of at most `largest` may
+// lie (see the file's description).
+double ToleranceOf(double factor, double largest) {
+  return (5.0 * std::sqrt(factor * (largest - factor) / kSamples)) +
+         (1e-5 * factor);
+}
+
+constexpr math::Vectorf<math::World> kUp(0.0F, 0.0F, 1.0F);
+
+// A sphere of radius 0.5, doubled: R = 1 at d = 3. Its surface, 4π, is at
+// least 2 away: B = 4π / (π 2²) = 1.
+TEST(DirectLightTest, MatchesTheFormFactorOfASphere) {
+  const PlacedLight sphere(
+      device::Light::Sphere{.radius = Meters(0.5)},
+      {ToWorld::Scaling(2.0, 2.0, 2.0) * InWorld::Translation(0.0, 0.0, 3.0)});
+  constexpr double kFactor = 1.0 / 9.0;
+  EXPECT_NEAR(MeanLight({&sphere.light}, kUp), kFactor,
+              ToleranceOf(kFactor, 1.0));
+}
+
+// A sphere whole above the horizon gives its factor times the cosine of where
+// its center lies.
+TEST(DirectLightTest, FallsWithTheCosineToASphere) {
+  const PlacedLight sphere(device::Light::Sphere{.radius = Meters(1.0)},
+                           {ToWorld::Translation(0.0, 0.0, 3.0)});
+  const math::Vectorf<math::World> tilted(0.0F, std::sin(0.8F), std::cos(0.8F));
+  const double factor = std::cos(0.8) / 9.0;
+  EXPECT_NEAR(MeanLight({&sphere.light}, tilted), factor,
+              ToleranceOf(factor, 1.0));
+}
+
+// A disk of radius 1.5, scaled by 2/3: R = 1 at d = 2. B = π / (π 2²) = 1/4.
+TEST(DirectLightTest, MatchesTheFormFactorOfADisk) {
+  const PlacedLight disk(device::Light::Disk{.radius = Meters(1.5)},
+                         {
+                             ToWorld::Scaling(2.0 / 3.0, 2.0 / 3.0, 5.0) *
+                                 InWorld::Translation(0.0, 0.0, 2.0),
+                         });
+  constexpr double kFactor = 0.2;
+  EXPECT_NEAR(MeanLight({&disk.light}, kUp), kFactor,
+              ToleranceOf(kFactor, 0.25));
+}
+
+// A rect of 2 m by 0.5 m at d = 1, stretched to 2 m by 3 m, with a corner right
+// above the point: X = 2, Y = 3. B = 6 / (π 1²).
+TEST(DirectLightTest, MatchesTheFormFactorOfARect) {
+  const PlacedLight rect(
+      device::Light::Rect{
+          .width = Meters(2.0),
+          .height = Meters(0.5),
+          .texture = {},
+      },
+      {ToWorld::Scaling(1.0, 6.0, 1.0) * InWorld::Translation(1.0, 1.5, 1.0)});
+  const double across = std::sqrt(1.0 + 4.0);
+  const double up = std::sqrt(1.0 + 9.0);
+  const double factor = ((2.0 / across * std::atan(3.0 / across)) +
+                         (3.0 / up * std::atan(2.0 / up))) /
+                        (2.0 * kPi);
+  EXPECT_NEAR(MeanLight({&rect.light}, kUp), factor,
+              ToleranceOf(factor, 6.0 / kPi));
+}
+
+// A cylinder of radius 0.25 and length 2 lies along X at d = 1, its middle
+// right above the point. Its factor is twice that of one half, which has its
+// end above the point. The side's area is 2π · 0.25 · 2 = π, and it is at least
+// 0.75 away, so B = 1/0.75².
+TEST(DirectLightTest, MatchesTheFormFactorOfACylinder) {
+  const PlacedLight cylinder(
+      device::Light::Cylinder{.length = Meters(1.0), .radius = Meters(0.125)},
+      {ToWorld::Scaling(2.0, 2.0, 2.0) * InWorld::Translation(0.0, 0.0, 1.0)});
+  // L = ℓ/R and H = d/R of one half.
+  constexpr double kLength = 4.0;
+  constexpr double kHeight = 4.0;
+  constexpr double kX =
+      ((1.0 + kHeight) * (1.0 + kHeight)) + (kLength * kLength);
+  constexpr double kY =
+      ((1.0 - kHeight) * (1.0 - kHeight)) + (kLength * kLength);
+  const double half =
+      (std::atan(kLength / std::sqrt((kHeight * kHeight) - 1.0)) /
+       (kPi * kHeight)) +
+      (kLength / kPi *
+       (((kX - (2.0 * kHeight)) / (kHeight * std::sqrt(kX * kY)) *
+         std::atan(std::sqrt(kX * (kHeight - 1.0) / (kY * (kHeight + 1.0))))) -
+        (std::atan(std::sqrt((kHeight - 1.0) / (kHeight + 1.0))) / kHeight)));
+  EXPECT_NEAR(MeanLight({&cylinder.light}, kUp), 2.0 * half,
+              ToleranceOf(2.0 * half, 1.0 / (0.75 * 0.75)));
+}
+
+// The white furnace: six rects close a box around the origin, each facing in.
+// Their areas differ, and so do their probabilities, P_i = A_i / ΣA. So B is
+// the largest of cos θ cos θ' A_i / (π d² P_i), at most ΣA / (π d²). Here d is
+// at least 1, and ΣA = 2 (2 · 3 + 2 · 4 + 3 · 4) = 52.
+TEST(DirectLightTest, ReturnsTheLightOfAClosedBox) {
+  const auto wall = [](double width, double height, const InWorld& turn) {
+    return std::make_unique<PlacedLight>(
+        device::Light::Rect{
+            .width = Meters(width),
+            .height = Meters(height),
+            .texture = {},
+        },
+        std::initializer_list<ToWorld>{ToWorld() * turn});
+  };
+  // 2 m along X, 3 m along Y and 4 m along Z. A rect faces −Z until it turns.
+  const auto above = wall(2.0, 3.0, InWorld::Translation(0.0, 0.0, 2.0));
+  const auto below =
+      wall(2.0, 3.0, InWorld::Translation(0.0, 0.0, 2.0) * Turn(kPi, 0.0));
+  const auto front = wall(
+      2.0, 4.0, InWorld::Translation(0.0, 0.0, 1.5) * Turn(kPi / 2.0, 0.0));
+  const auto back = wall(
+      2.0, 4.0, InWorld::Translation(0.0, 0.0, 1.5) * Turn(-kPi / 2.0, 0.0));
+  const auto right = wall(
+      4.0, 3.0, InWorld::Translation(0.0, 0.0, 1.0) * Turn(0.0, kPi / 2.0));
+  const auto left = wall(
+      4.0, 3.0, InWorld::Translation(0.0, 0.0, 1.0) * Turn(0.0, -kPi / 2.0));
+  for (const math::Vectorf<math::World>& normal : {
+           kUp,
+           math::Vectorf<math::World>(1.0F, -2.0F, 0.5F),
+           math::Vectorf<math::World>(-3.0F, 0.1F, -1.0F),
+       }) {
+    EXPECT_NEAR(MeanLight(
+                    {
+                        &above->light,
+                        &below->light,
+                        &front->light,
+                        &back->light,
+                        &right->light,
+                        &left->light,
+                    },
+                    normal),
+                1.0, ToleranceOf(1.0, 52.0 / kPi));
+  }
+}
+
+// Two samples would break the film: one so near the surface that its quotient
+// overflows, and one seen edge on. Both give no light.
+TEST(DirectLightTest, IsAlwaysFinite) {
+  const Direction up = Direction::FromUnit(kUp);
+  const material::Lambert<math::World> bsdf(
+      spectrum::SampledSpectrum(1.0F), math::Normalf<math::World>::Along(kUp));
+  for (const float density : {
+           std::numeric_limits<float>::min(),
+           std::numeric_limits<float>::infinity(),
+       }) {
+    const light::LightSample sample{
+        .emitter = 0,
+        .point = {0.0F, 0.0F, 1.0F},
+        .normal = math::Normalf<math::World>::Along(-kUp),
+        .direction = up,
+        .radiance = spectrum::SampledSpectrum(light::kBrightest),
+        .density = sampling::SpectralDensity(
+            sampling::SolidAngleDensity<math::World>(density)),
+    };
+    EXPECT_EQ(UnoccludedLight(bsdf, up, sample), spectrum::SampledSpectrum());
+  }
+}
+
+// Both ends of a shadow ray leave their surfaces, toward each other. The offset
+// grows with the distance from the origin, and stays too small to see: 100 m
+// away it is below half a millimeter.
+TEST(ShadowRayTest, LeavesBothSurfaces) {
+  for (const float distance : {0.01F, 1.0F, 100.0F}) {
+    const math::Pointf<math::World> shaded(distance, distance, 0.0F);
+    const math::Pointf<math::World> on_light(distance, distance, distance);
+    const ShadowRay ray = ShadowRayBetween(
+        {
+            .point = shaded,
+            .normal = math::Normalf<math::World>::Along(kUp),
+            .reach = math::Reach(on_light),
+        },
+        {
+            .point = on_light,
+            .normal = math::Normalf<math::World>::Along(-kUp),
+            .reach = math::Reach(on_light),
+        });
+    const float end = ray.origin.z() + ray.direction.z();
+    EXPECT_GT(ray.origin.z(), 0.0F);
+    EXPECT_LT(ray.origin.z(), 1e-6F * 2.0F * distance);
+    EXPECT_LT(end, distance);
+    EXPECT_GT(end, distance * (1.0F - 5e-6F));
+    EXPECT_EQ(ray.origin.x(), distance);
+  }
+}
+
+}  // namespace
+}  // namespace umbra::integrator

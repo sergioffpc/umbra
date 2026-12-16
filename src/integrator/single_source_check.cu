@@ -5,18 +5,18 @@
 // nvcc to compile it: the sampler, the densities and the MIS weight
 // (sampling), the wavelengths, the observer and the uplift (spectrum),
 // camera rays (camera), the pixel filter and the film's
-// accumulation (film), the light shapes (light), the placeholder integrator
-// (integrator), the film's layout (device), the directions of umbra::math
-// that no other entry point calls, and the quantities, indices, counts and
-// fractions of core. They live in the integrator, the module that depends on
-// all the others.
-// Nothing runs it. Single-source code is written once and compiled by clang
-// for the CPU devices and by nvcc for the GPU devices (see
-// include/umbra/core/single_source.h); a function that only the CPU
-// calls would otherwise never meet nvcc, and could drift out of what nvcc
-// accepts unseen. Building this file makes the build fail as soon as one
-// of them does. Its arithmetic means nothing: each result feeds the output
-// only so that no call is left unused.
+// accumulation (film), the light shapes, the emitters and how they are
+// sampled (light), the fallback BSDF (material), direct light and the
+// placeholder integrator (integrator), the film's layout (device), the
+// directions of umbra::math that no other entry point calls, and the
+// quantities, indices, counts and fractions of core. They live in the
+// integrator, the module that depends on all the others. Nothing runs it.
+// Single-source code is written once and compiled by clang for the CPU devices
+// and by nvcc for the GPU devices (see include/umbra/core/single_source.h); a
+// function that only the CPU calls would otherwise never meet nvcc, and could
+// drift out of what nvcc accepts unseen. Building this file makes the build
+// fail as soon as one of them does. Its arithmetic means nothing: each result
+// feeds the output only so that no call is left unused.
 
 #include <array>
 #include <cstdint>
@@ -31,10 +31,15 @@
 #include "umbra/film/accumulation.h"
 #include "umbra/film/pixel_filter.h"
 #include "umbra/integrator/camera_samples.h"
+#include "umbra/integrator/direct_light.h"
 #include "umbra/integrator/placeholder.h"
+#include "umbra/light/emitter.h"
+#include "umbra/light/light_sampling.h"
 #include "umbra/light/light_shapes.h"
+#include "umbra/material/lambert.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/ray.h"
+#include "umbra/math/reach.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/trigonometry.h"
@@ -187,6 +192,41 @@ __global__ void CallSpectrum(const spectrum::SpectralTables* tables,
                               wavelengths, *tables);
   out[threadIdx.x] = std::get<1>(
       spectrum::ToXyz(reflected + emitted, wavelengths, *tables).xyz);
+}
+
+// Calls the steps of direct light once per thread. It draws a light from the
+// emitters of `lights` for the point `shaded`, with the sampler of `cache`. It
+// computes what a surface of the fallback BSDF sends on, and the shadow ray
+// between them. It writes the ray's length plus that light at `out`.
+__global__ void CallDirectLight(const light::EmitterTable* lights,
+                                const math::Pointf<math::World>* shaded,
+                                const void* cache,
+                                const spectrum::SpectralTables* tables,
+                                float* out) {
+  const sampling::Sampler sampler(static_cast<std::int32_t>(threadIdx.x), 0,
+                                  sampling::SamplerNumber(0U),
+                                  sampling::SamplerNumber(0U), cache);
+  const spectrum::PathWavelengths wavelengths = DrawWavelengths(sampler);
+  const light::LightSample sample = light::SampleLight(
+      *lights, {.point = *shaded, .time = 0.5F, .wavelengths = &wavelengths},
+      DrawLightUniforms(sampler), *tables);
+  const material::Lambert<math::World> bsdf(
+      spectrum::SampledSpectrum(0.5F),
+      math::Normalf<math::World>::Along(sample.direction.AsVector()));
+  const ShadowRay ray = ShadowRayBetween(
+      {
+          .point = *shaded,
+          .normal = bsdf.normal(),
+          .reach = math::Reach(*shaded),
+      },
+      {
+          .point = sample.point,
+          .normal = sample.normal,
+          .reach = light::EmitterAt(*lights, sample.emitter).reach,
+      });
+  out[threadIdx.x] =
+      math::Length(ray.direction) +
+      std::get<0>(UnoccludedLight(bsdf, sample.direction, sample).Lanes());
 }
 
 }  // namespace umbra::integrator

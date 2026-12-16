@@ -1,20 +1,22 @@
 # integrator
 
-The light transport the devices run: today a placeholder, which traces
-each camera ray to its first hit and takes its base color, seen at the four
-wavelengths of its path, its depth and its normal, where the wavefront path
-tracer of
-`docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md` will
-stand. This module will hold what each of its stages computes for one path;
-how the paths are queued and scheduled will be each backend's
+The light transport that the devices run. This module holds what one path
+computes at each of its stages. Each backend lays out its paths in memory, and
+walks them through the stages, in its own way
 (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
 
-Header-only and single-source: clang compiles it into the CPU devices and
-nvcc into the GPU devices' kernels. It is the one rendering module that
-depends on the others, `sampling`, `spectrum`, `camera`, `film` and `light`,
-and on `device` and `math`; the devices' backends depend on it, and supply the
-one stage it leaves to each, the trace of a ray, by Embree on a CPU and by
-OptiX on a GPU (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
+- A CPU device renders direct light. Its camera rays show the lights they
+  meet, and the light that each surface receives straight from a light.
+- A GPU device renders a placeholder: the base color of the first surface each
+  camera ray meets, without any light.
+
+The module is header-only and single-source: clang compiles it into the CPU
+devices, and nvcc into the GPU devices' kernels. It is the one rendering
+module that depends on the others: `sampling`, `spectrum`, `camera`, `film`,
+`light` and `material`. It also depends on `device` and `math`. The devices'
+backends depend on it, and supply the trace of a ray, by Embree on a CPU and
+by OptiX on a GPU. See
+`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`.
 
 Public headers (`include/umbra/integrator/`):
 
@@ -22,6 +24,11 @@ Public headers (`include/umbra/integrator/`):
   takes, drawn from the sampler by domain, the filter's mapped to an
   offset within the pixel; and `DrawWavelengths`, the wavelengths of its
   path.
+- `direct_light.h`: the light of a path's first hit. `DrawLightUniforms`
+  draws the numbers that choose a point on a light. `UnoccludedLight` is what
+  the surface sends on of that light when nothing is in the way.
+  `ShadowRayBetween` is the ray that finds out whether something is. This file
+  owns the theory of light transport, as far as umbra renders it.
 - `placeholder.h`: `FirstHit`, the first hit of a camera ray as a
   device's trace finds it; `PixelSampling`, what a batch's pixels are
   sampled with; and `PlaceholderPixel`, the placeholder integrator's
