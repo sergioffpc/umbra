@@ -22,9 +22,9 @@ production one, its stage's settings and frames.
 Each scene renders once to warm the page cache, the GPU's driver and the
 file system, a run whose figures are dropped, then 3 times (quick) or 7
 (full); smoke renders it once and keeps it. Each run renders into a run
-directory of its own under build/bench/tmp, deleted after it. Without a
-label the scene renders on the CPU devices, and with --label gpu on the
-GPUs. Without a label, ``animated`` also renders on a cluster of render
+directory of its own under build/bench/tmp, deleted after it. The
+scene renders on the CPU devices, the only ones umbra renders on.
+``animated`` also renders on a cluster of render
 nodes on this machine, each on a CPU set of its own (forge/bench_cluster.py),
 the devices ``cluster``.
 
@@ -52,8 +52,7 @@ once per run):
 The denoise has cases of its own, on the Cornell box and the forest:
 their ``/Render/denoise`` settings render frames 1 to 5 of a 1920 x 1080
 image (1536 x 1536 for the box) whose color the coordinator denoises on
-its CPU, rendered on the CPU without a label and on the GPU with --label
-gpu. ``macro/<scene>/<devices>/denoise/cold`` holds the
+its CPU. ``macro/<scene>/<devices>/denoise/cold`` holds the
 first frame's denoise, which pays for setting the denoiser up in a new
 process; ``.../denoise/warm``, the mean of the later frames', the cost
 each further frame of a shot pays. Both hold the frames and the pixels
@@ -111,6 +110,8 @@ STEADY = "steady"
 # the scenes rendered so.
 CLUSTER = "cluster"
 CLUSTER_SCENES = ("animated",)
+# The other devices, and how their names start.
+CPU = "cpu"
 
 # A report's frames of one run, in their order.
 Run = Sequence[Mapping[str, Any]]
@@ -339,7 +340,7 @@ def fold_denoise(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
 
     Args:
         prefix: The cases' name before cold or warm:
-            "macro/forest/gpu/denoise".
+            "macro/forest/cpu/denoise".
         runs: The report's frames of each run kept.
 
     Raises:
@@ -480,14 +481,12 @@ def umbra_environment() -> dict[str, str]:
     return {**os.environ, DETERMINISTIC_PROTOTYPES: "1"}
 
 
-def chosen_devices(label: str | None) -> tuple[str, str]:
-    """Returns the kind of devices a run renders on, "cpu" or "gpu", and
-    their names, as --devices takes them.
+def cpu_devices() -> str:
+    """Returns the names of the CPU devices, as --devices takes them.
 
     Raises:
-        MacroError: umbra lists none of that kind.
+        MacroError: umbra lists none.
     """
-    kind = "gpu" if label == "gpu" else "cpu"
     listing = subprocess.run(
         [str(UMBRA), "devices"],
         env=umbra_environment(),
@@ -502,11 +501,11 @@ def chosen_devices(label: str | None) -> tuple[str, str]:
     names = [
         line.split()[0]
         for line in listing.stdout.splitlines()
-        if line and not line[0].isspace() and line.startswith(kind)
+        if line and not line[0].isspace() and line.startswith(CPU)
     ]
     if not names:
-        raise MacroError(f"umbra lists no {kind} device")
-    return kind, ",".join(names)
+        raise MacroError("umbra lists no CPU device")
+    return ",".join(names)
 
 
 def shown(path: pathlib.Path) -> str:
@@ -591,9 +590,7 @@ def read_report(run: pathlib.Path) -> list[dict[str, Any]]:
     return sorted(frames, key=lambda frame: frame.get("frame") or 0)
 
 
-def measure(
-    suite: str, label: str | None, pattern: str | None
-) -> list[dict[str, Any]]:
+def measure(suite: str, pattern: str | None) -> list[dict[str, Any]]:
     """Renders every scene whose cases `pattern` matches and returns its
     cases, those `pattern` matches.
 
@@ -609,7 +606,7 @@ def measure(
         found_scenes = scenes()
     except bench_scenes.SceneError as error:
         raise MacroError(str(error)) from error
-    kind, devices = chosen_devices(label)
+    devices = cpu_devices()
 
     def kept_runs(
         path: pathlib.Path, options: Sequence[str], on: str | None
@@ -619,15 +616,14 @@ def measure(
         return [render(path, options, on) for _ in range(RUNS[suite])]
 
     renders: list[tuple[str, pathlib.Path, list[str], str | None]] = [
-        (f"macro/{name}/{kind}", path, options, devices)
+        (f"macro/{name}/{CPU}", path, options, devices)
         for name, path, options in found_scenes
     ]
-    if label is None:
-        renders += [
-            (f"macro/{name}/{CLUSTER}", path, options, None)
-            for name, path, options in found_scenes
-            if name in CLUSTER_SCENES
-        ]
+    renders += [
+        (f"macro/{name}/{CLUSTER}", path, options, None)
+        for name, path, options in found_scenes
+        if name in CLUSTER_SCENES
+    ]
     cases: list[dict[str, Any]] = []
     for prefix, path, options, on in renders:
         if not any(matches(f"{prefix}/{phase}") for phase in (*PHASES, STEADY)):
@@ -639,7 +635,7 @@ def measure(
             if matches(found["name"])
         ]
     for name in DENOISE_SCENES:
-        prefix = f"macro/{name}/{kind}/denoise"
+        prefix = f"macro/{name}/{CPU}/denoise"
         if not any(matches(f"{prefix}/{when}") for when in ("cold", "warm")):
             continue
         try:

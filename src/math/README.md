@@ -31,6 +31,9 @@ Public headers (`include/umbra/math/`):
 - `ray.h`: `RayParameter`, how far along a ray a point lies, in lengths of
   the ray's direction; and `DistanceAlong` and `ParameterAt`, between it and
   meters, for a ray whose direction is a `Direction`.
+- `reach.h`: `OffSurface`, which moves a point off its surface, so that a ray
+  does not meet the surface it leaves. `Reach` says how large the numbers are
+  that placed the point, which bounds the rounding the offset must cover.
 - `trigonometry.h`: `Sin`, `Cos` and `Acos`, which take and give
   `core::Radians`.
 - `transform.h`: `Transform<From, To>`, an affine transform for row

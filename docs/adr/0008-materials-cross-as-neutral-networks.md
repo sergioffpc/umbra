@@ -24,8 +24,9 @@ MaterialX bridge generates OSL from a network (MaterialX's GenOsl), and the
 OSL bridge compiles it, with the `.oso` shaders the network names. Compiling
 shaders is a phase of the renderer, after the scene loads. The compile is
 decided and not built: there is no MaterialX bridge, the OSL bridge
-compiles no shader, and the integrator, a placeholder, reads only a
-material's base color from its network (README, "Status").
+compiles no shader, and the integrator shades every surface with the fallback
+material's BSDF, in the base color it reads from the network (README,
+"Status").
 
 A prim whose material does not translate uses the fallback material, an 18%
 gray diffuse, and so does a prim without a material, unless its

@@ -2,9 +2,9 @@
 // Copyright The Umbra Authors
 //
 // The synthetic scenes the benchmarks commit and render: each a change set
-// that adds one prototype and one camera to a device that holds nothing
-// (see include/umbra/device/change_set.h), with the arrays its views point
-// into. Each stands for a kind of real scene:
+// that adds one prototype, one light and one camera to a device that holds
+// nothing (see include/umbra/device/change_set.h), with the arrays its views
+// point into. Each stands for a kind of real scene:
 //
 // - the plane, two triangles that fill the view: a render's fixed costs,
 //   with almost no geometry to build or trace through;
@@ -19,7 +19,9 @@
 // The camera stands at 3 m on +Z and looks down -Z at the origin, with a
 // 35 mm lens and a 36 × 24 mm film: it sees about 3 m across at the plane,
 // z = 0, and the cloud, within [-1, 1] m on every axis, fills most of the
-// view. Nothing has a material, so every triangle shows the fallback
+// view. A rect light of 1 m² hangs 1 m behind the camera and shines past it on
+// the scene, so that every hit samples a light and casts a shadow ray. Nothing
+// has a material, so every triangle shows the fallback
 // material (see include/umbra/material/base_color.h).
 //
 // The randomness comes from math::Random48, seeded: the same seed gives the
@@ -59,7 +61,7 @@ class Scene {
   ~Scene() = default;
 
   // What adds the scene to a device that holds nothing: prototype 0 with
-  // its instances and camera 0, and no light, material or texture. Valid
+  // its instances, light 0 and camera 0, and no material or texture. Valid
   // while the scene lives; a device reads it only during its commit.
   [[nodiscard]] const device::ChangeSet& changes() const { return changes_; }
 
@@ -111,6 +113,14 @@ class Scene {
   std::vector<device::Instance> instances_;
   // The scene's one prototype, prototype 0.
   std::array<device::Prototype, 1> prototypes_;
+  // The light's one transform.
+  std::array<math::Transformd<math::Light, math::World>, 1> light_to_world_;
+  // The light's one instance, a view of its transform.
+  std::array<device::LightInstance, 1> light_instances_;
+  // The tilt factor of that instance.
+  std::array<float, 1> light_tilt_factors_{1.0F};
+  // The scene's one light, light 0.
+  std::array<device::Light, 1> lights_;
   // The camera's one transform.
   std::array<math::Transformd<math::Camera, math::World>, 1> camera_to_world_;
   // The scene's one camera, camera 0.

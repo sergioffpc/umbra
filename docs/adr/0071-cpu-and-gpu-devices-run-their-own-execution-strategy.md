@@ -15,9 +15,15 @@ docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md,
 under which all of a path but the trace of its rays is the same code on
 both kinds of device, and the path queues belong to the rendering modules.
 
-Of it, a batch lasts about 100 ms on every device, and a CPU device renders
-its batches in tiles, with the placeholder integrator. The rest is decided and not built: the path tracer (#102, #103),
-and what the other issues of map #873 build.
+Of it, a batch lasts about 100 ms on every device. A CPU device renders its
+batches in tiles, and each thread carries a tile's paths through the stages of
+direct light in a buffer of its own (#883). The rest is decided and not built:
+the remaining path tracer (#102, #103), and what the other issues of map #873
+build.
+
+Until #103, a GPU device computes no light, so it must not share a frame with a
+CPU device. Renders leave the GPUs out, with a warning, and refuse one that
+`--devices` names.
 
 ## Why
 

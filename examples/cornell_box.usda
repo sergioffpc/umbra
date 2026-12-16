@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 (
-    doc = "The Cornell box, after the measurements of the Cornell University Program of Computer Graphics, in millimetres, its white surfaces each given a base color of its own so that the unlit renders tell them apart."
+    doc = "The Cornell box, after the measurements of the Cornell University Program of Computer Graphics, in millimetres. Each of its white surfaces has a base color of its own here, so that the albedo tells them apart. The light has 60 nits, which makes the walls about 1 nit bright, as a viewer expects without an exposure."
     defaultPrim = "World"
     metersPerUnit = 0.001
     upAxis = "Y"
@@ -26,7 +26,7 @@ def Xform "World"
     {
         float inputs:width = 130
         float inputs:height = 105
-        float inputs:intensity = 2000
+        float inputs:intensity = 60
         color3f inputs:color = (1, 0.85, 0.6)
         double3 xformOp:translate = (278, 548.7, 279.5)
         float xformOp:rotateX = -90

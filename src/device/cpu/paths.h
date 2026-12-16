@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The paths one thread of a CPU device carries through the stages of a render,
+// and where they lie in memory (docs/adr/
+// 0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+//
+// Why stages. The simple way to render is to follow one path to its end, then
+// the next. Each path then runs every piece of code in turn: the camera, the
+// BVH, the materials, the lights. A core keeps the code and the data it used
+// last in small, fast caches, and each piece pushes the others out. So a thread
+// takes about a thousand paths at once, and runs one piece of code, a stage,
+// over all of them before the next stage.
+//
+// The stages of direct light, and what each reads and writes:
+//
+//   stage        reads                       writes
+//   1 camera     camera, sampler's cache     sampler, ray, wavelengths
+//   2 intersect  ray, BVHs                   hits; depth, normal, albedo sums
+//   3 shade      hits, emitters, materials   light of lights met; shadow rays
+//   4 shadow     shadow rays, BVHs           light of the rays not blocked
+//   5 gather     light, wavelengths          light sums
+//
+// A path that meets nothing leaves no hit, and a hit that no light reaches
+// leaves no shadow ray. So hits and shadow rays are queues: lists without gaps,
+// each entry naming its path.
+//
+// The layout. Each quantity is an array over the paths. A stage reads only the
+// arrays it needs, one after another, which is the order a cache loads memory
+// in best. This is a structure of arrays.
+//
+// The size. The buffer must fit in the core's second cache, the L2, beside the
+// BVH nodes the rays visit. An L2 holds 512 KiB on the smallest processors
+// umbra is built for, so the buffer takes at most half of that. It holds
+// kPathsPerWave paths of about 200 bytes each.
+//
+// A thread renders a block of pixels at a time, at most kPixelsPerBlock of
+// them. A wave is one filling of the buffer: every pixel of the block, over as
+// many passes as fit. A block of 16 × 16 pixels takes 4 passes a wave.
+//
+// A device allocates one buffer per thread of its arena as a product starts, so
+// no batch allocates (docs/adr/0003-no-allocations-on-the-hot-path.md). No path
+// crosses from one thread to another.
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+#include "umbra/core/safety.h"
+#include "umbra/device/cpu/cpu_device.h"
+#include "umbra/integrator/direct_light.h"
+#include "umbra/integrator/pixel_sums.h"
+#include "umbra/sampling/sampler.h"
+#include "umbra/spectrum/sampled_spectrum.h"
+#include "umbra/spectrum/wavelengths.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::device::cpu::internal {
+
+// The paths a buffer holds.
+inline constexpr std::uint32_t kPathsPerWave = 1024;
+
+// The most pixels a thread renders at once: those of a tile of kTileSize. A
+// larger tile is rendered one block after another.
+inline constexpr std::uint32_t kPixelsPerBlock = 256;
+
+// The most bytes a buffer takes: half of the smallest L2.
+inline constexpr std::size_t kMostPathBytes = std::size_t{256} * 1024;
+
+// The number of a path in its wave, below kPathsPerWave.
+using PathNumber = std::uint16_t;
+
+// A list, without gaps, of what some paths of a wave hold for the next stage.
+template <typename Entry>
+struct PathQueue {
+  // The entries in use, from the first.
+  std::uint32_t size = 0;
+  // The path of each entry.
+  std::array<PathNumber, kPathsPerWave> paths{};
+  // What each entry holds.
+  std::array<Entry, kPathsPerWave> entries{};
+};
+
+// The light that reaches the camera through a surface if its shadow ray meets
+// nothing.
+struct PendingLight {
+  // The ray from the surface to the light.
+  integrator::ShadowRay ray;
+  // The light, at the wavelengths of the path.
+  spectrum::SampledSpectrum light;
+};
+
+// The paths of one thread (see the file's description).
+struct PathBuffer {
+  // The sampler of each path.
+  std::array<sampling::Sampler, kPathsPerWave> samplers{};
+  // The camera ray of each path.
+  std::array<Ray, kPathsPerWave> rays{};
+  // The wavelengths each path carries.
+  std::array<spectrum::PathWavelengths, kPathsPerWave> wavelengths{};
+  // The light each path has gathered.
+  std::array<spectrum::SampledSpectrum, kPathsPerWave> light{};
+  // What the camera rays met.
+  PathQueue<Hit> hits;
+  // The light that waits for a shadow ray.
+  PathQueue<PendingLight> pending;
+  // The sums of each pixel of the block, over the batch.
+  std::array<integrator::PixelSums, kPixelsPerBlock> sums{};
+};
+
+static_assert(sizeof(PathBuffer) <= kMostPathBytes,
+              "a thread's paths stay in its core's L2");
+
+// The item of `items` at `index`, which is below their number.
+template <typename T, std::size_t kSize>
+[[nodiscard]] inline T& At(std::array<T, kSize>& items UMBRA_LIFETIMEBOUND,
+                           std::size_t index) [[clang::nonblocking]] {
+  return std::span<T>(items).subspan(index, 1).front();
+}
+
+// Adds `entry`, of the path `path`, to the end of `queue`. A queue has room for
+// every path of a wave, and a path adds at most one entry.
+template <typename Entry>
+inline void Push(PathQueue<Entry>& queue, std::uint32_t path,
+                 const Entry& entry) [[clang::nonblocking]] {
+  At(queue.paths, queue.size) = static_cast<PathNumber>(path);
+  At(queue.entries, queue.size) = entry;
+  ++queue.size;
+}
+
+}  // namespace umbra::device::cpu::internal
+
+UMBRA_ASSUME_NONNULL_END

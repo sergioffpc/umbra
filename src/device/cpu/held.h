@@ -26,6 +26,7 @@
 #include "umbra/device/id_table.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/light/emitter.h"
 #include "umbra/light/light_shapes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -70,18 +71,17 @@ struct Held {
   device::IdTable<LightRecord, device::LightId> lights;
   // Every camera, from which a render makes its camera model.
   device::IdTable<Copy<device::Camera>, device::CameraId> cameras;
-  // Every material network, as the change set gives it; the placeholder
-  // integrator reads their base colors, below.
+  // Every material network, as the change set gives it. The render reads their
+  // base colors, below.
   device::IdTable<Copy<device::MaterialNetwork>, device::MaterialId> materials;
   // The base color of each material, by material id, resolved at every
   // commit (include/umbra/material/base_color.h); the fallback material's for
   // an id no material holds.
   std::vector<device::Color> base_colors;
-  // The color of each light, by light id, which a ray that meets its shape
-  // sees; black for an id no light holds.
+  // The color of each light, by light id, which the albedo of a ray that meets
+  // its shape takes; black for an id no light holds.
   std::vector<device::Color> light_colors;
-  // Every texture, by file and color space; the placeholder integrator
-  // reads none.
+  // Every texture, by file and color space. The render reads none.
   device::IdTable<Copy<device::Texture>, device::TextureId> textures;
   // The TLAS, rebuilt at every commit, that instances every
   // prototype's and shaped light's BVH; null before the first commit and
@@ -89,6 +89,10 @@ struct Held {
   ext::embree::Scene top;
   // What each instance of `top` places, by instance id.
   std::vector<Placement> placements;
+  // The lights the render samples: one emitter per instance of a light with a
+  // shape, and how likely each is to be chosen (include/umbra/light/emitter.h).
+  // Remade with `top` at every commit.
+  light::EmitterArrays emitters;
 };
 
 }  // namespace umbra::device::cpu::internal

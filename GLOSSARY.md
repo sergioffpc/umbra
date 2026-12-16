@@ -134,6 +134,21 @@ paths
 docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Avoid:_ queue alone, which is the render farm's
 
+**Direct light**:
+The light that goes from a light to a surface, and from there to the camera,
+without meeting another surface on the way
+(include/umbra/integrator/direct_light.h).
+
+**Shadow ray**:
+A ray from a surface to a point on a light. The light reaches the surface only
+if the ray meets nothing in between
+(include/umbra/integrator/direct_light.h).
+
+**Power**:
+All the light that a Light sends out, in lumens: its luminance, added up over
+its area and over the directions. A device chooses which light to sample in
+proportion to it (include/umbra/light/emitter.h).
+
 **Film**:
 Where a device renders its sample passes, in its own memory: the running
 mean, in float32, of the samples it has rendered of every render var over a

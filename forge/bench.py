@@ -331,7 +331,10 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--label", choices=LABELS)
     parser.add_argument("--tier", choices=TIERS)
     parser.add_argument("--filter", dest="pattern", metavar="REGEX")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.tier == "macro" and args.label == "gpu":
+        parser.error("the macro tier renders on CPU devices alone")
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -362,14 +365,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 warn_of_governor(context)
             check_build_type(output.get("context", {}))
             found.extend(cases(output, path.name))
-        if args.tier in (None, "macro"):
+        if args.tier in (None, "macro") and args.label is None:
             if not context:
                 context = machine_context(paths[0])
                 warn_of_governor(context)
                 check_build_type(context)
-            found.extend(
-                bench_macro.measure(args.suite, args.label, args.pattern)
-            )
+            found.extend(bench_macro.measure(args.suite, args.pattern))
     except (RunError, bench_macro.MacroError, bench_scenes.SceneError) as error:
         github.error(str(error))
         return 1

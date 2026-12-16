@@ -154,7 +154,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t PixelIndex(
 
 // A batch of sample passes: the half-open range [first, end) of pass
 // numbers. Pass s draws sample s of every pixel's sequence (see
-// include/umbra/integrator/placeholder.h), so a batch is the same work on
+// include/umbra/integrator/camera_samples.h), so a batch is the same work on
 // any device.
 //
 // Every pass number, every count of a product's passes and every product's

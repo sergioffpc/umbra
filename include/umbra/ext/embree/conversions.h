@@ -87,6 +87,12 @@ inline void SetOccluded(RTCRayN* rays, unsigned int count, unsigned int lane)
   RTCRayN_tfar(rays, count, lane) = -std::numeric_limits<float>::infinity();
 }
 
+// Whether something blocks `ray`, a shadow ray that rtcOccluded1 traced: Embree
+// then left its tfar at −∞.
+[[nodiscard]] inline bool IsOccluded(const RTCRay& ray) [[clang::nonblocking]] {
+  return ray.tfar == -std::numeric_limits<float>::infinity();
+}
+
 // The lanes of a packet of `count` rays, nonzero where a ray is valid, from
 // the mask Embree passes a user geometry's callbacks.
 [[nodiscard]] std::span<const int> Lanes(const int* valid UMBRA_LIFETIMEBOUND,

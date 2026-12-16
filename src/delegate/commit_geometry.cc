@@ -68,6 +68,9 @@ void Geometry::Count(const pxr::SdfPath& path, const MeshPrim& mesh) {
     for (const LightNote& note : mesh.emission_notes()) {
       emission_issues_[note.issue].Add(path, note.detail);
     }
+    if (mesh.IsLight()) {
+      emission_issues_[LightIssue::kNotSampled].Add(path, "a mesh light");
+    }
   }
   motion_->Add(path, mesh.motion_outcome());
 }

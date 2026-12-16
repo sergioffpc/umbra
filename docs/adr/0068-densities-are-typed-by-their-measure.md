@@ -9,8 +9,9 @@ docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md leaves to
 the hero.
 
 The types are built (#753), in `umbra::sampling`, and the chi-square test
-of the integrator's tests takes them; no sampler returns one yet, and the
-pixel filter's and the lens's densities are written in comments only.
+of the integrator's tests takes them. The sampling of a light's point
+returns them (#883); no BSDF is sampled yet. The pixel filter's and the
+lens's densities are written in comments only, and no MIS weighs any yet.
 
 A Monte Carlo estimator divides each sample's contribution by the density
 it was drawn with, and that density is per unit of some measure. The path

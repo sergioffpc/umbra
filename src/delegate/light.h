@@ -87,9 +87,9 @@
 // normalize and the color temperature as UsdLux authors them, in the host
 // copy and on to the render data (see include/umbra/device/render_data.h),
 // since the size factor depends on each instance's world-space transform.
-// Nothing in umbra evaluates them into radiance: the integrator is a
-// placeholder, so neither the size factor nor Planck's law is computed,
-// and no blackbody approximation or table is used.
+// A CPU device turns them into radiance at each commit, for the lights with a
+// shape (include/umbra/light/emitter.h). The tint of the blackbody is owned by
+// include/umbra/spectrum/blackbody.h.
 //
 // Sources:
 // - Pixar, the UsdLux schema, third_party/OpenUSD/pxr/usd/usdLux/
@@ -178,6 +178,16 @@ enum class LightIssue : std::uint8_t {
   // Its texture is not read: it does not resolve, or its color space is
   // unknown.
   kTextureNotRead,
+  // It lights no surface: no device samples a light of its kind, or it has no
+  // area to sample (docs/adr/
+  // 0011-a-wavefront-path-tracer-with-single-source-stages.md).
+  kNotSampled,
+  // Its texture is read, and its light leaves it out: a rect emits its color
+  // evenly (include/umbra/light/emitter.h).
+  kTextureNotSampled,
+  // Its light leaves out the directions of its IES profile, and spreads the
+  // profile's mean evenly (include/umbra/light/emitter.h).
+  kIesSpread,
 };
 
 // Whether a light links geometry: whether hdsi gave its lightLink or its

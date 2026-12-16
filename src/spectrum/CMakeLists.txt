@@ -36,6 +36,7 @@ umbra_apply_settings(umbra_spectral_tables)
 umbra_add_module(
   spectrum
   SOURCES
+  blackbody.cc
   spectral_tables.cc
   DEPENDS
   core

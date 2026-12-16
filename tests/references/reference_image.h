@@ -54,21 +54,35 @@ struct Tolerance {
   float relative = 0.0F;
 };
 
-// The tolerance of deterministic output, the same samples of the same
-// scene giving the same values up to the rounding of float arithmetic, as
-// the unlit base color of the Cornell box does. A render on another
-// architecture, or of another preset, contracts multiplications and
-// additions differently and calls another math library, so its values
-// differ from the reference's in their last bits. Measured on the Cornell
-// box against its reference (release, amd64): debug and the RTSan preset
-// on amd64 render the same bits; debug, release and ASan on arm64 differ in
-// 630 of its 4096 pixels, by at most 2.98·10⁻⁸ = 2⁻²⁵, one float ulp of a
-// value between ¼ and ½, a relative error of at most 1.2·10⁻⁷. The relative
-// tolerance, 10⁻⁶, is eight times that, and the absolute one, 10⁻⁷, holds
-// values near zero, whose ulps are smaller still. A sample that lands on
-// another surface moves its pixel by the difference of two base colors,
-// tenths, which no such bound absorbs.
-inline constexpr Tolerance kDeterministic{.absolute = 1e-7F, .relative = 1e-6F};
+// The tolerance of deterministic output: the same samples of the same scene
+// give the same values, up to the rounding of float arithmetic. Another
+// architecture or preset contracts multiplications and additions differently
+// and calls another math library. Another CPU has Embree run other kernels,
+// AVX2 or AVX-512. Each rounds its last bits its own way.
+//
+// The distance t to a hit is where that matters most. It places the point that
+// is lit, and the cosines and the distance to the light follow from the point.
+// So a last bit of t moves the light of a whole pixel.
+//
+// The absolute tolerance comes from a measurement on the Cornell box. Every t
+// that Embree reports is moved by a few ulps, up or down at random, and the
+// image is compared with its reference:
+//
+//   ulps of t        1          4          16
+//   greatest error   2.3·10⁻⁶   8.1·10⁻⁶   3.2·10⁻⁵
+//
+// The error grows as the ulps do, about 2·10⁻⁶ each, and no sample changes
+// surface or shadow. The tolerance, 2·10⁻⁵, is eight times the error of one
+// ulp, rounded up.
+//
+// The relative tolerance, 10⁻⁶, covers the light itself, which is seen without
+// a hit's rounding and is far brighter: it is eight float ulps.
+//
+// A change of what is rendered stays far above both. The Cornell box has one
+// sample per pixel, so a sample that lands on another surface, or gains or
+// loses its shadow, moves its pixel by about the pixel's whole value. The
+// dimmest lit pixel holds 6.4·10⁻⁴, thirty times the tolerance.
+inline constexpr Tolerance kDeterministic{.absolute = 2e-5F, .relative = 1e-6F};
 
 // An image as an OpenEXR file holds it: its windows, its channels and its
 // pixels, as floats.

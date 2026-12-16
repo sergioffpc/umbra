@@ -45,6 +45,7 @@
 #include "copies.h"
 #include "embree_memory.h"
 #include "held.h"
+#include "paths.h"
 #include "render.h"
 #include "umbra/camera/camera_rays.h"
 #include "umbra/camera/frame_camera.h"
@@ -59,6 +60,7 @@
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/spectrum/spectral_tables.h"
 
 namespace umbra::device::cpu {
 
@@ -68,10 +70,15 @@ using ::umbra::device::cpu::internal::Status;
 
 namespace {
 
-// The bytes `film` holds.
-std::uint64_t FilmBytes(const internal::Film& film) {
+// The bytes `render` holds besides what its commits gave it: its film, the
+// tables it samples with, and its threads' paths.
+std::uint64_t WorkingBytes(const internal::RenderState& render) {
+  const internal::Film& film = render.film;
   return film.sampler_cache.capacity() +
-         (film.planes.capacity() * sizeof(float));
+         (film.spectral_tables == nullptr ? 0
+                                          : sizeof(spectrum::SpectralTables)) +
+         (film.planes.capacity() * sizeof(float)) +
+         (render.paths.size() * sizeof(internal::PathBuffer));
 }
 
 }  // namespace
@@ -146,7 +153,7 @@ std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
     }
   });
   state.last_commit.held_bytes = internal::HeldBytes(render.held) +
-                                 FilmBytes(render.film) +
+                                 WorkingBytes(render) +
                                  state.embree_memory.bytes();
   return status;
 }

@@ -31,7 +31,8 @@
 //    on the shape the geometry's user data points to.
 // 4. The TLAS: a scene with one instance geometry per placement, each
 //    with one transform per motion sample of the instance, attached under
-//    the id of its placement's index.
+//    the id of its placement's index. The placement also takes the size of the
+//    numbers that place the instance, from the box of its BVH.
 //
 // After each commit, Embree's error on the thread says whether it failed.
 //
@@ -50,6 +51,7 @@
 
 #include <array>
 #include <expected>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -61,6 +63,8 @@
 #include "umbra/ext/embree/errors.h"
 #include "umbra/ext/embree/owners.h"
 #include "umbra/light/light_shapes.h"
+#include "umbra/math/box.h"
+#include "umbra/math/reach.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 
@@ -197,6 +201,34 @@ Status AttachLight(RTCDevice device, RTCScene scene, light::LightShape& shape) {
   return {};
 }
 
+// The box of `scene`, built, over the whole shutter, in `Space`, the space its
+// geometry is in. None for a scene without geometry, whose box is empty.
+template <typename Space>
+std::optional<math::Boxf<Space>> BoxOf(const Scene& scene) {
+  RTCBounds bounds{};
+  rtcGetSceneBounds(scene.get(), &bounds);
+  if (!(bounds.lower_x <= bounds.upper_x)) {
+    return std::nullopt;
+  }
+  return math::Boxf<Space>({bounds.lower_x, bounds.lower_y, bounds.lower_z},
+                           {bounds.upper_x, bounds.upper_y, bounds.upper_z});
+}
+
+// How large the numbers are that place the geometry of `scene` in the world, by
+// the transforms `to_world`: the largest over the motion samples.
+template <typename Space>
+math::Reach ReachOf(
+    const Scene& scene,
+    std::span<const math::Transformd<Space, math::World>> to_world) {
+  math::Reach reach;
+  if (const auto box = BoxOf<Space>(scene); box.has_value()) {
+    for (const math::Transformd<Space, math::World>& transform : to_world) {
+      reach = Larger(reach, math::ReachOf(*box, transform));
+    }
+  }
+  return reach;
+}
+
 // A new scene on `device`, robust (see this file's description); null when
 // Embree cannot create one, whose error the caller's build then reports.
 Scene NewRobustScene(RTCDevice device) {
@@ -299,6 +331,7 @@ void Tlas::Add(const Scene& bvh, const device::Placement<Space>& instance,
   rtcAttachGeometryByID(scene_.get(), geometry,
                         static_cast<unsigned int>(placements_.size()));
   placements_.push_back(placement);
+  placements_.back().reach = ReachOf<Space>(bvh, instance.to_world);
 }
 
 // The placements a TLAS holds: of prototypes and of lights.

@@ -10,7 +10,8 @@
 //      a dome needs the ids its portals hold once committed.
 //   2. For each light, count it: an unsupported type, a portal no dome
 //      guides, its motion outcome, and, if it synced since the last
-//      commit, its notes and its fatal error.
+//      commit, its notes, what the devices leave out of its light, and its
+//      fatal error.
 //   3. A light that is not committed (hidden, without an instance, or a
 //      portal no dome guides) is removed from the ledger, its textures
 //      released and its removal recorded.
@@ -25,6 +26,8 @@
 
 #include <format>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -56,7 +59,54 @@ std::vector<host::Texture> TexturesOf(const host::Light& light) {
   return {std::move(*texture)};
 }
 
+// Why the devices sample no light of the kind or the size of a shape, or
+// nothing when they sample it.
+struct NotSampled {
+  using Reason = std::string_view;
+  static Reason OfArea(double area) { return area > 0.0 ? "" : "no area"; }
+
+  Reason operator()(const host::Light::Sphere& sphere) const {
+    return OfArea(sphere.radius.Value());
+  }
+  Reason operator()(const host::Light::Rect& rect) const {
+    return OfArea(rect.width.Value() * rect.height.Value());
+  }
+  Reason operator()(const host::Light::Disk& disk) const {
+    return OfArea(disk.radius.Value());
+  }
+  Reason operator()(const host::Light::Cylinder& cylinder) const {
+    return OfArea(cylinder.length.Value() * cylinder.radius.Value());
+  }
+  Reason operator()(const host::Light::Distant& /*distant*/) const {
+    return "a DistantLight";
+  }
+  Reason operator()(const host::Light::Dome& /*dome*/) const {
+    return "a DomeLight";
+  }
+  Reason operator()(const host::Light::Portal& /*portal*/) const { return ""; }
+};
+
 }  // namespace
+
+std::vector<LightNote> NotesOfSampling(const host::Light& light) {
+  std::vector<LightNote> notes;
+  const std::string_view not_sampled = std::visit(NotSampled(), light.shape);
+  if (!not_sampled.empty()) {
+    notes.push_back({
+        .issue = LightIssue::kNotSampled,
+        .detail = std::string(not_sampled),
+    });
+    return notes;
+  }
+  const auto* const rect = std::get_if<host::Light::Rect>(&light.shape);
+  if (rect != nullptr && rect->texture.has_value()) {
+    notes.push_back({.issue = LightIssue::kTextureNotSampled, .detail = {}});
+  }
+  if (light.ies_profile.has_value()) {
+    notes.push_back({.issue = LightIssue::kIesSpread, .detail = {}});
+  }
+  return notes;
+}
 
 void Lights::Release(const HeldLight& held) {
   textures_->Unread(held.textures);
@@ -83,6 +133,9 @@ void Lights::Count(const pxr::SdfPath& path, const LightPrim& light) {
     fatal_ = light.fatal();
   }
   for (const LightNote& note : light.notes()) {
+    issues_[note.issue].Add(path, note.detail);
+  }
+  for (const LightNote& note : NotesOfSampling(light.light())) {
     issues_[note.issue].Add(path, note.detail);
   }
 }

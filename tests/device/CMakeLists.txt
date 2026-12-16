@@ -14,6 +14,7 @@ umbra_add_test(
   colorimetry_test.cc
   cpu_copies_test.cc
   cpu_device_test.cc
+  cpu_direct_light_test.cc
   device_test.cc
   device_threads_test.cc
   embree_memory_test.cc
@@ -28,10 +29,15 @@ umbra_add_test(
   device
   device::cpu
   ext::embree
-  math)
+  material
+  math
+  spectrum)
 target_include_directories(umbra_device_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/device/gpu/backend")
-target_link_libraries(umbra_device_tests PRIVATE umbra_core_test_support)
+# The noise of a color seen at four wavelengths comes from the integrator's test
+# support.
+target_link_libraries(umbra_device_tests PRIVATE umbra_core_test_support
+                                                umbra_integrator_test_support)
 
 if(UMBRA_GPU_ENABLED)
   add_subdirectory(gpu)

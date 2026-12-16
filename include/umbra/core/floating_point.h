@@ -23,8 +23,7 @@
 // include/umbra/sampling/sampler.h). The tails of exponentials sink toward
 // zero too: a microfacet distribution far from its peak, or the
 // transmittance exp(−σt) of a path through a medium, with σ the extinction
-// coefficient in 1/m and t the distance in m. (umbra's integrator is a
-// placeholder; every thread flushes subnormals all the same.) A value
+// coefficient in 1/m and t the distance in m. A value
 // below 2⁻¹²⁶ contributes nothing a pixel can show next to radiance (the flux
 // a ray carries per unit projected area and solid angle, in W/(m²·sr); see
 // src/delegate/light.h) of order one, whose float32 spacing is 2⁻²³, yet a few

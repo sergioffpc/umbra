@@ -18,15 +18,18 @@
 // looks like, for each kind of edit (a light moved, a material's parameter
 // changed, a mesh's transform changed, a prim added and one removed).
 //
-// What a pixel holds today is what the CPU device's integrator gives it
-// (include/umbra/device/film_layout.h): each sample's camera ray is traced to
-// its first hit, and the pixel keeps the mean, over its samples, of the base
-// color of what the ray meets (black where it meets nothing), which the color
-// var holds as the light of a spectrum, in CIE XYZ, and the albedo as it is,
-// the distance along the ray to the hit, in meters, and the hit's geometric
-// normal, facing the ray. A pixel's samples are spread over it by the pixel
-// filter, a Blackman-Harris window 1.5 pixels wide, so 0.75 pixels on each side
-// of its center (include/umbra/film/pixel_filter.h).
+// What a pixel holds is the mean over its samples, each a camera ray traced to
+// its first hit (include/umbra/device/film_layout.h):
+//
+// - the color var holds the direct light the ray carries, in CIE XYZ, black
+//   where it meets nothing;
+// - the albedo var holds the base color of what it meets;
+// - the depth var holds the distance along the ray, in meters;
+// - the normal var holds the geometric normal there, facing the ray.
+//
+// A pixel's samples are spread over it by the pixel filter, a Blackman-Harris
+// window 1.5 pixels wide, so 0.75 pixels on each side of its center
+// (include/umbra/film/pixel_filter.h).
 //
 // Other tests check what the sync makes of the stage: a face authored as a
 // hole, and meshes of a broken topology, are left out; a point
@@ -36,10 +39,10 @@
 // dome whose texture does not resolve, warn and render without them; a var
 // umbra does not render is left out with a warning; and the debug lines of the
 // USD component break down the load, the sync and the commit of a stage that
-// holds every kind of prim, with no warning. One more checks the delegate's
-// edge: an exception thrown inside OpenUSD while the render plan is read
-// comes back as an error, not through the caller, which is built without
-// exceptions.
+// holds every kind of prim, whose only warnings are of the lights that no
+// device samples. One more checks the delegate's edge: an exception thrown
+// inside OpenUSD while the render plan is read comes back as an error, not
+// through the caller, which is built without exceptions.
 //
 // The stages are in centimeters (metersPerUnit = 0.01), so that every
 // distance the buffers hold, in meters, checks the conversion from the
@@ -75,6 +78,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -84,6 +88,7 @@
 #include <vector>
 
 #include "diagnostics_capture.h"
+#include "form_factors.h"
 #include "spectral_noise.h"
 #include "stage_render.h"
 #include "umbra/core/error.h"
@@ -126,10 +131,10 @@ enum class Projection : std::uint8_t {
 // A stage of one camera, of `projection`, and a gray plane across its view
 // at kDistanceUnits, facing it, which spans x from `plane_left` to 1000
 // units and y from -1000 to 1000; with no plane for no `plane_left`.
-// Its settings render the color, albedo, normal and depth vars at
-// `samples` samples per pixel.
+// `light`, the text of a light's prim, joins the world. The settings render the
+// color, albedo, normal and depth vars at `samples` samples per pixel.
 std::string StageText(Projection projection, std::optional<double> plane_left,
-                      int samples) {
+                      int samples, std::string_view light = {}) {
   const std::string plane = plane_left.has_value()
                                 ? std::format(R"(
     def Mesh "plane" (prepend apiSchemas = ["MaterialBindingAPI"])
@@ -176,6 +181,7 @@ def Xform "World"
         }}
     }}
 {4}
+{7}
 }}
 
 def Scope "Render"
@@ -214,7 +220,7 @@ def Scope "Render"
 }}
 )",
       projection == Projection::kOrthographic ? "orthographic" : "perspective",
-      kFocalLength, kAperture, kAlbedo, plane, kResolution, samples);
+      kFocalLength, kAperture, kAlbedo, plane, kResolution, samples, light);
 }
 
 // The stage rendered once, at the default time; fails the test, and gives
@@ -249,18 +255,18 @@ std::size_t IndexOf(std::size_t column, std::size_t row, std::size_t channels) {
 // A plane that fills an orthographic view: every ray meets it, at the same
 // distance and with the same normal, so every sample of every pixel is the
 // same, but for the wavelengths it sees the color at, and every pixel holds
-// the plane's values exactly, up to rounding; its color, in XYZ, within the
-// noise of its samples (tests/integrator/spectral_noise.h). Each is the
-// scene's: the color and albedo are the diffuseColor, ρ, a neutral gray, which
-// any conversion into ACEScg leaves as it is, since a change of RGB primaries
-// keeps equal RGB, white, equal (with the adaptation of its white point); the
-// depth is the plane's distance, 250 cm, so 2.5 m; and the normal is the
-// plane's, +Z, which faces rays going down -Z.
+// the plane's values exactly, up to rounding. Each is the scene's:
+//
+// - The albedo is the diffuseColor, ρ, a neutral gray. Any conversion into
+//   ACEScg leaves it as it is, since a change of RGB primaries keeps white
+//   white.
+// - The depth is the plane's distance, 250 cm, so 2.5 m.
+// - The normal is the plane's, +Z, which faces rays going down -Z.
+// - The color is black, since the stage has no light.
 TEST(SessionTest,
      PlaneFillingAnOrthographicViewShowsItsAlbedoDistanceAndNormal) {
-  constexpr int kSamples = 1024;
   const auto render =
-      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples));
+      Rendered(StageText(Projection::kOrthographic, -1000.0, 4));
   ASSERT_NE(render, nullptr);
   const std::vector<float> color = PixelsOf(*render, "color");
   const std::vector<float> albedo = PixelsOf(*render, "albedo");
@@ -271,16 +277,10 @@ TEST(SessionTest,
   ASSERT_EQ(albedo.size(), kPixels * kNormalChannels);
   ASSERT_EQ(normal.size(), kPixels * kNormalChannels);
   ASSERT_EQ(depth.size(), kPixels);
-  const integrator::testing::SpectralNoise noise =
-      integrator::testing::NoiseOf({.rgb = {kAlbedo, kAlbedo, kAlbedo}},
-                                   spectrum::SpectralKind::kReflectance);
   constexpr float kRounding = 1e-5F;
   for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
     for (std::size_t channel = 0; channel < 3; ++channel) {
-      EXPECT_NEAR(color.at((pixel * kColorChannels) + channel),
-                  noise.limit.xyz.at(channel),
-                  integrator::testing::ToleranceOf(
-                      noise, channel, static_cast<double>(kAlbedo), kSamples));
+      EXPECT_EQ(color.at((pixel * kColorChannels) + channel), 0.0F);
       EXPECT_NEAR(albedo.at((pixel * kNormalChannels) + channel), kAlbedo,
                   kRounding);
     }
@@ -290,6 +290,53 @@ TEST(SessionTest,
     EXPECT_NEAR(normal.at((pixel * kNormalChannels) + 1), 0.0F, kRounding);
     EXPECT_NEAR(normal.at((pixel * kNormalChannels) + 2), 1.0F, kRounding);
   }
+}
+
+// A rect light 1 m by 0.6 m, 1 m in front of the plane, beside the view. Its
+// intensity is 2 nits and its exposure 1 stop, so its luminance is L = 4 nits.
+// It spans 0.3 to 1.3 m along X and -0.3 to 0.3 m along Y. So its form factor,
+// from the point the camera looks at, is twice the difference of two rects that
+// have a corner on the light's axis (tests/integrator/form_factors.h). The
+// plane must have the luminance ρ L F. This checks what the sync makes of a
+// light: its units, its terms, its place and the side it emits from.
+TEST(SessionTest, PlaneUnderARectLightHasTheLightOfItsFormFactor) {
+  constexpr int kSamples = 4096;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples, R"(
+    def RectLight "light"
+    {
+        float inputs:width = 100
+        float inputs:height = 60
+        float inputs:intensity = 2
+        float inputs:exposure = 1
+        double3 xformOp:translate = (80, 0, -150)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    })"));
+  ASSERT_NE(render, nullptr);
+  const std::vector<float> color = PixelsOf(*render, "color");
+  constexpr std::size_t kPixels = kResolution * kResolution;
+  ASSERT_EQ(color.size(), kPixels * kColorChannels);
+  double luminance = 0.0;
+  for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
+    luminance += static_cast<double>(color.at((pixel * kColorChannels) + 1));
+  }
+  luminance /= static_cast<double>(kPixels);
+
+  using integrator::testing::FactorOfRectCorner;
+  const double factor =
+      2.0 * (FactorOfRectCorner(1.3, 0.3) - FactorOfRectCorner(0.3, 0.3));
+  const double noise =
+      integrator::testing::NoiseOf({.rgb = {1.0F, 1.0F, 1.0F}},
+                                   spectrum::SpectralKind::kIlluminant)
+          .deviations.at(1);
+  // One sample is at most A / (π d²), for an area of 0.6 m² at 1 m or more.
+  EXPECT_NEAR(luminance / (4.0 * static_cast<double>(kAlbedo)), factor,
+              integrator::testing::FactorTolerance(
+                  factor, {
+                              .largest = 0.6 / std::numbers::pi,
+                              .spectral_deviation = noise,
+                              .count = static_cast<double>(kSamples * kPixels),
+                          }));
 }
 
 // A stage that names no RenderSettings prim, opened with none given, is
@@ -553,8 +600,12 @@ def Scope "Render"
 )";
 
 // The vars of kEditedStage, which an edit's frames are compared on.
-constexpr std::array<std::string_view, 4> kEditedVars = {"color", "albedo",
-                                                         "normal", "depth"};
+constexpr std::array<std::string_view, 4> kEditedVars = {
+    "color",
+    "albedo",
+    "normal",
+    "depth",
+};
 
 // An edit of a stage, made through OpenUSD to its root layer.
 using Edit = void (*)(const pxr::UsdStageRefPtr& stage);
@@ -705,9 +756,11 @@ TEST(SessionTest, PrimAddedAndRemovedBetweenFramesShowInTheNextFrame) {
     triangle
         .CreateAttribute(pxr::TfToken("points"),
                          pxr::SdfValueTypeNames->Point3fArray)
-        .Set(pxr::VtVec3fArray{pxr::GfVec3f(1.0F, -8.0F, -300.0F),
-                               pxr::GfVec3f(8.0F, -8.0F, -300.0F),
-                               pxr::GfVec3f(8.0F, -1.0F, -300.0F)});
+        .Set(pxr::VtVec3fArray{
+            pxr::GfVec3f(1.0F, -8.0F, -300.0F),
+            pxr::GfVec3f(8.0F, -8.0F, -300.0F),
+            pxr::GfVec3f(8.0F, -1.0F, -300.0F),
+        });
   });
 }
 
@@ -1276,13 +1329,32 @@ TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
   const std::size_t warnings = logged->CountAt(core::LogLevel::kWarning);
   logged.reset();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
-  for (const std::string_view expected :
-       {"sync: ", "meshes", "materials", "lights",
-        "dicing: ", "host copies: ", "committed: ", "sphere", "dome", "portal",
-        "MaterialX", "1 mesh on displayColor"}) {
+  // The devices sample lights with an area alone, and spread an IES profile
+  // evenly: the log says so of the sun, the sky, the mesh light and the lamp.
+  for (const std::string_view expected : {
+           "2 lights light no surface",
+           "1 mesh light lights no surface",
+           "1 light spreads the mean of its IES profile",
+       }) {
     EXPECT_TRUE(lines.contains(expected)) << expected << " in:\n" << lines;
   }
-  EXPECT_EQ(warnings, 0U) << lines;
+  EXPECT_EQ(warnings, 3U) << lines;
+  for (const std::string_view expected : {
+           "sync: ",
+           "meshes",
+           "materials",
+           "lights",
+           "dicing: ",
+           "host copies: ",
+           "committed: ",
+           "sphere",
+           "dome",
+           "portal",
+           "MaterialX",
+           "1 mesh on displayColor",
+       }) {
+    EXPECT_TRUE(lines.contains(expected)) << expected << " in:\n" << lines;
+  }
   const std::vector<float> albedo = PixelsOf(**render, "albedo");
   ASSERT_EQ(albedo.size(), kResolution * kResolution * kNormalChannels);
   EXPECT_NEAR(albedo.at(IndexOf(kMiddle, kMiddle, kNormalChannels)), kAlbedo,

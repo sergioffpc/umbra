@@ -17,9 +17,9 @@ own, which lie between it and the devices' backends and depend on it, never
 the reverse
 (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`):
 `sampling`, the sampler; `camera`, the camera rays; `film`, the pixel filter
-and the accumulation of a pixel's samples; `light`, the shapes of the
-lights; `material`, the base color of a material network; and
-`integrator`, the placeholder integrator, which draws on all of them. What
+and the accumulation of a pixel's samples; `light`, the lights and how they are
+sampled; `material`, the base color of a material network and its BSDF; and
+`integrator`, the light of a path, which draws on all of them. What
 `device` keeps of the film is its layout and its running mean, which the
 host's merge, the render node and the coordinator read too
 (`film_layout.h`).

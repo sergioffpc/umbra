@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The base color of a material network: the color the placeholder
-// integrator gives a surface (include/umbra/integrator/placeholder.h), and the
-// albedo the denoiser reads. Host code, once per material at each commit; the
+// The base color of a material network: the share of the light that its matte
+// surface sends back (include/umbra/material/lambert.h), and the albedo the
+// denoiser reads. Host code, once per material at each commit; the
 // devices look the result up by material id as they render.
 //
 // A surface's base color is the reflectance of its diffuse lobe, ρ, the

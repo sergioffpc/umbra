@@ -4,6 +4,7 @@
 umbra_add_test(
   umbra_spectrum_tests
   SOURCES
+  blackbody_test.cc
   observer_test.cc
   sampled_spectrum_test.cc
   uplift_test.cc

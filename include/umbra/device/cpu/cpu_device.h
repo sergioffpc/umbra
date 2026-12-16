@@ -69,6 +69,17 @@ enum class HitKind : std::uint8_t {
   kLight,
 };
 
+// Which side of a light's shape a ray meets. The side matters to a light, which
+// emits from its front only.
+enum class HitSide : std::uint8_t {
+  // The side a light emits from: the outside of a sphere or a cylinder, and the
+  // side a rect or a disk faces. The side of a prototype, whose two sides look
+  // alike.
+  kFront,
+  // The other side of a light.
+  kBack,
+};
+
 // Where a ray first meets a prototype or a shaped light.
 struct Hit {
   // Whether `id` is a PrototypeId or a LightId.
@@ -77,15 +88,19 @@ struct Hit {
   std::uint32_t id = 0;
   // Which of its instances, by index into its instances.
   std::uint32_t instance = 0;
+  // Which instance of the TLAS it is, by index into the device's table of them
+  // (src/device/cpu/bvh.h).
+  std::uint32_t placement = 0;
+  // The side the ray meets.
+  HitSide side = HitSide::kFront;
   // The triangle of a prototype, by index into its triangles; 0 for a
   // light, whose shape is one primitive.
   std::uint32_t primitive = 0;
   // t, where along the ray it is: a distance in meters when the ray's
   // direction is of unit length (math::DistanceAlong).
   math::RayParameter<float> parameter{0.0F};
-  // The geometric normal there, facing the ray; until a trace fills it
-  // in, a placeholder nothing reads: +Z, of unit length as every normal
-  // is.
+  // The geometric normal there, facing the ray. It is +Z until a trace fills it
+  // in, since every normal has unit length.
   math::Normalf<math::World> normal =
       math::Normalf<math::World>::Along({0.0F, 0.0F, 1.0F});
   // The material of a prototype's triangle; none for a light, or for a
@@ -115,22 +130,26 @@ inline constexpr std::int32_t kTileSize = 16;
 // intersect. A TLAS, rebuilt at every commit, instances them,
 // with one transform per motion sample of an instance that moves.
 //
-// It renders a product with a placeholder integrator: a few sample passes in
-// each batch it takes, its data window cut into tiles handed out to the threads
-// of its arena, each sample of a pixel a primary ray, cast against its BVHs,
-// and its pixels the running mean of their samples, as the single-source
-// placeholder pixel (include/umbra/integrator/placeholder.h) and film
-// (include/umbra/film/accumulation.h) give them: the base color of what
-// the ray meets first (src/device/cpu/trace.h), seen at the four wavelengths of
-// each path and held in CIE XYZ, black where it meets nothing, with an alpha of
-// 1, and the same base color, in ACEScg, as the albedo; the depth of the
-// first hit, in meters, +∞ where there is none; and its geometric normal in
-// world space, facing the ray, 0 where there is none. At each commit it
-// resolves the base color of every material network it holds
-// (include/umbra/material/base_color.h), so a render looks it up by id. Its
-// film, in its node's memory, holds at most kMaxFilmPlanes vars and grows to
-// the largest product it renders, and its sampler's cache and spectral tables
-// are initialized at its first render.
+// It renders the direct light of a product: the light that goes from a light to
+// a surface, and from there to the camera
+// (include/umbra/integrator/direct_light.h owns the theory). It takes a few
+// sample passes at a time, a batch. It cuts the image into square tiles, and
+// each thread of its arena renders one tile after another, through the stages
+// of src/device/cpu/stages.h. Each pixel is the mean of its samples:
+//
+// - the color is the light the camera ray carries, in CIE XYZ, with an alpha
+//   of 1. It is black where the ray meets nothing;
+// - the albedo is the base color of what the ray meets first, in ACEScg;
+// - the depth is the distance to it, in meters, and +∞ where there is nothing;
+// - the normal is its geometric normal in world space, facing the ray, and 0
+//   where there is nothing.
+//
+// Each commit prepares what a render looks up by id: the base color of every
+// material network (include/umbra/material/base_color.h), and the table of the
+// lights that it samples (include/umbra/light/emitter.h). The film lies in the
+// node's memory. It holds at most kMaxFilmPlanes vars, and grows to the largest
+// product. The first render makes the sampler's cache, the spectral tables and
+// one buffer of paths for each thread (src/device/cpu/paths.h).
 //
 // kTopology rebuilds a prototype's BVH. kPoints refits it, but rebuilds it
 // when it was not built to be refitted, as at the first change of its

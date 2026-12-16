@@ -1,31 +1,41 @@
 # integrator
 
-The light transport the devices run: today a placeholder, which traces
-each camera ray to its first hit and takes its base color, seen at the four
-wavelengths of its path, its depth and its normal, where the wavefront path
-tracer of
-`docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md` will
-stand. This module will hold what each of its stages computes for one path;
-how the paths are queued and scheduled will be each backend's
+The light transport that the devices run. This module holds what one path
+computes at each of its stages. Each backend lays out its paths in memory, and
+walks them through the stages, in its own way
 (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
 
-Header-only and single-source: clang compiles it into the CPU devices and
-nvcc into the GPU devices' kernels. It is the one rendering module that
-depends on the others, `sampling`, `spectrum`, `camera`, `film` and `light`,
-and on `device` and `math`; the devices' backends depend on it, and supply the
-one stage it leaves to each, the trace of a ray, by Embree on a CPU and by
-OptiX on a GPU (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
+- A CPU device renders direct light. Its camera rays show the lights they
+  meet, and the light that each surface receives straight from a light.
+- A GPU device renders a placeholder: the base color of the first surface each
+  camera ray meets, without any light.
+
+The module is header-only and single-source: clang compiles it into the CPU
+devices, and nvcc into the GPU devices' kernels. It is the one rendering
+module that depends on the others: `sampling`, `spectrum`, `camera`, `film`,
+`light` and `material`. It also depends on `device` and `math`. The devices'
+backends depend on it, and supply the trace of a ray, by Embree on a CPU and
+by OptiX on a GPU. See
+`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`.
 
 Public headers (`include/umbra/integrator/`):
 
-- `camera_samples.h`: `DrawCameraSamples`, the samples a camera ray
-  takes, drawn from the sampler by domain, the filter's mapped to an
-  offset within the pixel; and `DrawWavelengths`, the wavelengths of its
-  path.
-- `placeholder.h`: `FirstHit`, the first hit of a camera ray as a
-  device's trace finds it; `PixelSampling`, what a batch's pixels are
-  sampled with; and `PlaceholderPixel`, the placeholder integrator's
-  value of a pixel over a batch of passes, a template over the trace.
+- `camera_samples.h`: how a path starts. `PixelSampling` says what a batch
+  samples its pixels with, and `SamplerOf` gives the random numbers of one
+  sample. `DrawCameraSamples` draws from them where the camera ray crosses the
+  pixel and the lens, and when. `DrawWavelengths` draws the path's wavelengths.
+- `direct_light.h`: the light of a path's first hit. `DrawLightUniforms`
+  draws the numbers that choose a point on a light. `UnoccludedLight` is what
+  the surface sends on of that light when nothing is in the way.
+  `ShadowRayBetween` is the ray that finds out whether something is.
+  `SampleDirectLight` does all of it for one surface, choosing the light. This
+  file
+  owns the theory of light transport, as far as umbra renders it.
+- `pixel_sums.h`: `PixelSums`, which adds up the samples of one pixel and gives
+  their mean, the value that the film takes.
+- `placeholder.h`: what a GPU device renders. `FirstHit` is what a camera ray
+  meets first. `PlaceholderPixel` is the value of a pixel over a batch, a
+  template over the trace.
 
 `single_source_check.cu` calls the single-source functions of every
 rendering module from a kernel, for nvcc to compile them whenever the GPU
@@ -36,5 +46,5 @@ Its physical properties are tested through the test support of
 `tests/integrator/`, which the tests of the other rendering modules share
 (see **Testing policy** in `CONTRIBUTING.md`): the chi-square test of a
 sampling routine, the white furnace, the reciprocity of a BSDF, the
-agreement of the CPU's and the GPU's films, and the noise of a color seen at
-four wavelengths.
+agreement of the CPU's and the GPU's films, the noise of a color seen at four
+wavelengths, and the light that a form factor predicts.

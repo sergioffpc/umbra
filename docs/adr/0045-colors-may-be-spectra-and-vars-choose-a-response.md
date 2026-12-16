@@ -4,8 +4,8 @@ This decision revises docs/adr/0007-spectral-rendering-from-acescg.md at
 both of its ends: where every color is ACEScg RGB, and where the film
 accumulates CIE XYZ through the CIE 1931 observer.
 
-It is decided and not built: every color is ACEScg RGB, and the integrator
-is a placeholder that shades no light (README, "Status").
+It is decided and not built: every color is ACEScg RGB, and every film holds
+CIE XYZ.
 
 umbra transports light as spectra, but ADR 0007 fixes the two ends of that
 transport to RGB: every color a stage gives is uplifted from ACEScg to a

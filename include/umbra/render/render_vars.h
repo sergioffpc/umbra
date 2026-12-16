@@ -59,8 +59,8 @@
 //   src/delegate/light.h), in W/(m²·sr) per channel of the reference color
 //   space, ACEScg, and its alpha, the pixel's coverage, in [0, 1]. A film
 //   holds it in CIE XYZ, and it becomes ACEScg once the film is folded (see
-//   include/umbra/render/film_color.h). The integrator is a placeholder, whose
-//   color is not radiance (see include/umbra/integrator/placeholder.h).
+//   include/umbra/render/film_color.h). It is the direct light
+//   (include/umbra/integrator/direct_light.h).
 // - denoised: the color, denoised from the color, the albedo and the
 //   normal once the whole image is rendered, with the color's alpha (see
 //   include/umbra/render/denoiser.h). No device renders it.

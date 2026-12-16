@@ -146,6 +146,8 @@ class MeshPrim final : public pxr::HdMesh {
       UMBRA_LIFETIMEBOUND {
     return emission_notes_;
   }
+  // Whether its surface emits light, by its MeshLightAPI, once converted.
+  [[nodiscard]] bool IsLight() const { return mesh_.emission.has_value(); }
   // Whether it has a displayColor, once converted.
   [[nodiscard]] DisplayColor display_color() const { return display_color_; }
   // What its host copy holds since it was last committed: host::kWholeMesh

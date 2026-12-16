@@ -41,8 +41,8 @@
 // corners' candelas. A profile that is normalized (shaping:ies:normalize)
 // scales a light's emission by I(θ, φ) / P instead of I(θ, φ): it gives the
 // light its shape but keeps its power. The candelas are held as measured
-// either way, with the power alongside. No device evaluates the profile:
-// the integrator is a placeholder.
+// either way, with the power alongside. A device takes the mean of the profile,
+// P, and no direction from it (include/umbra/light/emitter.h).
 //
 // Sources:
 // - Illuminating Engineering Society, "Approved Method: IES Standard File

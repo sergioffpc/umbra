@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// A choice among a finite set, where a heavier element is drawn more often.
+// umbra chooses a light this way, with the light's power as its weight. Host
+// code makes the table as a device commits. Drawing from the table is
+// single-source, on the hot path, without allocating
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+// The idea is to cut the interval from 0 to 1 into one cell per element, each
+// as wide as its element is probable. A uniform number then falls in a cell as
+// often as the cell is wide. With the weights 1, 2 and 1, the cells are
+// [0, 0.25), [0.25, 0.75) and [0.75, 1), and the number 0.6 chooses the
+// second element.
+//
+// The weights w₀ … wₙ₋₁ are never negative. Element i has the probability
+// pᵢ = wᵢ / Σⱼ wⱼ. The ends of the cells are the running sums c₀ = 0 and
+// cᵢ₊₁ = cᵢ + pᵢ, up to cₙ = 1. Cell i is [cᵢ, cᵢ₊₁). A bisection finds the
+// cell of a number in ⌈log₂ n⌉ steps. This is the inversion method, for a
+// discrete distribution.
+//
+// Why not an alias table. An alias table finds the cell in one step, whatever
+// n is. But it shuffles the cells, so two close numbers may choose elements
+// far apart. The inversion keeps the order of the numbers, and so keeps their
+// stratification (include/umbra/sampling/sampler.h): a pixel's samples spread
+// over the elements in proportion to their weights.
+//
+// The probability returned. It is the width of the cell as the table holds it,
+// cᵢ₊₁ − cᵢ in floats. It differs from wᵢ / Σⱼ wⱼ by rounding, and it is the
+// one the choice was really drawn with. Those widths add up to exactly 1. An
+// element of weight 0 has an empty cell and is never chosen. An element of
+// less than about 2⁻²⁴ of the total weight may also have an empty cell, since a
+// float cannot tell its two ends apart. What that element would add is lost.
+//
+// Sources:
+// - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering:
+//   From Theory to Implementation", 4th edition, MIT Press, 2023; section
+//   2.3, the inversion method and the discrete case.
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "umbra/core/safety.h"
+#include "umbra/core/single_source.h"
+#include "umbra/math/scalar.h"
+#include "umbra/sampling/density.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::sampling {
+
+// An element chosen: its index among the weights, and the probability it was
+// chosen with, which is above 0.
+struct Choice {
+  std::uint32_t index = 0;
+  Probability probability;
+};
+
+// The running sums c₀ … cₙ of the probabilities that `weights` give their n
+// elements. There are n + 1 of them, from 0 to 1. There are none when no
+// weight is above 0, since there is then nothing to choose. Each weight is
+// finite and not negative. Host code.
+[[nodiscard]] inline std::vector<float> CumulativeOf(
+    std::span<const double> weights) {
+  double total = 0.0;
+  for (const double weight : weights) {
+    UMBRA_EXPECTS(weight >= 0.0, "a weight is never negative, nor NaN");
+    total += weight;
+  }
+  if (!(total > 0.0)) {
+    return {};
+  }
+  std::vector<float> cumulative;
+  cumulative.reserve(weights.size() + 1);
+  cumulative.push_back(0.0F);
+  double sum = 0.0;
+  for (const double weight : weights) {
+    sum += weight;
+    // The last sum is the total, added in the same order, and so exactly 1.
+    cumulative.push_back(static_cast<float>(sum / total));
+  }
+  UMBRA_ENSURES(cumulative.back() == 1.0F,
+                "the last sum is the total, over the total");
+  return cumulative;
+}
+
+// The element that `uniform`, in [0, 1], chooses. `cumulative` holds the
+// running sums of CumulativeOf, and is not empty.
+UMBRA_HOST_DEVICE [[nodiscard]] inline Choice Choose(
+    std::span<const float> cumulative, float uniform) UMBRA_NONBLOCKING {
+  UMBRA_EXPECTS(math::IsWithinUnit(uniform),
+                "the sampler's uniforms lie in [0, 1)");
+  UMBRA_EXPECTS(cumulative.size() > 1,
+                "nothing is chosen where there is nothing to choose");
+  const auto sum_at = [&](std::size_t index) UMBRA_NONBLOCKING {
+    return cumulative.subspan(index, 1).front();
+  };
+  // A uniform may round up to 1, which falls in no cell. It then counts as
+  // the largest float below 1.
+  constexpr float kLargestBelowOne = 0x1.fffffep-1F;
+  const float within = uniform < 1.0F ? uniform : kLargestBelowOne;
+  // The sum at `low` is always at most the uniform, and the sum at `high`
+  // always above it. So the cell they close on is not empty.
+  std::size_t low = 0;
+  std::size_t high = cumulative.size() - 1;
+  while (high - low > 1) {
+    const std::size_t middle = low + ((high - low) / 2);
+    if (sum_at(middle) <= within) {
+      low = middle;
+    } else {
+      high = middle;
+    }
+  }
+  const Choice choice{
+      .index = static_cast<std::uint32_t>(low),
+      .probability = Probability(sum_at(high) - sum_at(low)),
+  };
+  UMBRA_ENSURES(choice.probability > Probability(),
+                "the uniform lies between the two ends of the cell");
+  return choice;
+}
+
+}  // namespace umbra::sampling
+
+UMBRA_ASSUME_NONNULL_END

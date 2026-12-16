@@ -146,16 +146,22 @@ What umbra renders:
   instanced natively or by point instancers. Implicit surfaces (sphere,
   cube, cylinder, cone, capsule, plane) render as meshes. Curves, points and
   volumes are left out, with a warning.
-- **Lights**: UsdLux sphere, rect, disk, cylinder, distant and dome lights,
-  dome portals, emissive meshes (MeshLightAPI), light textures, color
-  temperature and IES profiles with their TILT data. Light filters, light
+- **Light**: direct light, from a light to a surface and on to the camera. No
+  light bounces between surfaces.
+- **Lights**: UsdLux sphere, rect, disk and cylinder lights, with their
+  intensity, exposure, color, color temperature, cone, and `normalize`. The
+  light of an IES profile is spread evenly over the light's directions, and a
+  rect light's texture is left out, each with a warning. Distant and dome
+  lights, emissive meshes (MeshLightAPI) and lights without an area light
+  nothing, with a warning. Light filters, light
   linking, shadow controls, `diffuse` and `specular`, `shaping:focus`,
   `shaping:cone:softness` and `shaping:ies:angleScale` are ignored, with a
   warning.
-- **Materials**: MaterialX and UsdPreviewSurface networks, and OSL shaders
-  (`.oso`), with their textures read in their color space. A mesh with no
-  material renders with its `displayColor`, or as 18% gray; so does a
-  material that umbra cannot translate, with a warning.
+- **Materials**: every surface is matte, in its material's base color: the
+  diffuse color of a UsdPreviewSurface, or the base color of a MaterialX
+  standard, OpenPBR or glTF surface. A base color that is textured or read from
+  a primvar renders as 18% gray. So does a mesh without a material, and a
+  material that umbra cannot translate, the latter with a warning.
 - **Cameras**: perspective and orthographic, with their lens (focal length,
   aperture, f-stop and focus distance), physical exposure and shutter; prims
   that move within the shutter are sampled over it.
@@ -216,13 +222,18 @@ cluster, only the coordinator writes files.
 
 ```sh
 umbra devices                                  # the devices umbra can render on
-umbra render scene.usda --devices=cpu0,gpu0    # render on these only
+umbra render scene.usda --devices=cpu0,cpu1    # render on these only
 ```
 
 A device is a CPU NUMA node (`cpu0`, `cpu1`, …) or an NVIDIA GPU (`gpu0`,
 `gpu1`, …). `umbra devices` lists every NUMA node and every GPU, and says
-which GPUs umbra can use. By default a render uses every NUMA node and every
-usable GPU, and they share each frame's work.
+which GPUs umbra can use. By default a render uses every NUMA node, and they
+share each frame's work.
+
+A render uses no GPU. CPU devices compute the light of the scene, and GPU
+devices compute none, so a frame that both shared would mix two images. A
+render without `--devices` warns that it leaves the GPUs out. A render that
+names one, such as `--devices=gpu0`, is refused with a usage error.
 
 `umbra render` renders as two processes: a coordinator, which reads the
 render settings, hands out each frame's samples, gathers what was rendered,
@@ -598,11 +609,11 @@ The run of render-01 (192.168.1.7:41234) ended
 The coordinator of cluster 'studio' on render-01 (192.168.1.7:41234) withdrew its announcement
 ```
 
-A render node renders on every device of its machine, or on those
+A render node renders on every CPU device of its machine, or on those
 `--devices` names, as `umbra render` does:
 
 ```sh
-umbra join --cluster=studio --devices=gpu0,gpu1
+umbra join --cluster=studio --devices=cpu0,cpu1
 ```
 
 A render node may join at any time: it opens the scene, which may take
@@ -768,14 +779,14 @@ Cluster map: 4,096 passes on 2 render nodes
     peak RSS: 9.8 GiB, 3.2 GiB at most on a device
     waiting: 1.20 s (2%)
     cpu0 (cpu): 1,024 passes (25%), 34.1 passes/s, waiting 1.20 s (4%)
-    gpu0 (gpu): 2,048 passes (50%), 68.3 passes/s, waiting 0 ms (0%)
+    cpu1 (cpu): 2,048 passes (50%), 68.3 passes/s, waiting 0 ms (0%)
   render node 2 (render-02), 1 device, lost
     passes: 1,024 (25%), 34.1 passes/s
     per frame: sync 2.12 s, commit 305 ms
     peak RSS: 9.6 GiB, 3.1 GiB at most on a device
     waiting: 2.40 s (8%)
     a device sat out: frame 1003
-    gpu0 (gpu): 1,024 passes (25%), 34.1 passes/s, waiting 2.40 s (8%)
+    cpu1 (cpu): 1,024 passes (25%), 34.1 passes/s, waiting 2.40 s (8%)
 ```
 
 Each render node's heading names it, its devices and whether it was

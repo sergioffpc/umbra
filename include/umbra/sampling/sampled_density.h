@@ -93,6 +93,7 @@ class SampledDensity {
  private:
   // Which of the two it is, in as many bits as a float, so that nothing pads
   // it.
+  // NOLINTNEXTLINE(performance-enum-size): its size is the point of it.
   enum class Kind : std::uint32_t {
     // density_ holds its densities.
     kDensity,

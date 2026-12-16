@@ -54,8 +54,8 @@
 // fallback material, Lambert's BRDF of albedo 0.18 (an 18% gray, the mean
 // reflectance photographers assume of a scene), through MaterialX's
 // Oren-Nayar node at roughness 0. Nothing in umbra compiles or evaluates
-// the networks: the devices receive them as they are, and the
-// integrator is a placeholder.
+// the networks. The devices receive them as they are, and shade every surface
+// as matte, in the network's base color (include/umbra/material/base_color.h).
 //
 // Sources:
 // - James T. Kajiya, "The Rendering Equation", Computer Graphics 20(4)

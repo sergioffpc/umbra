@@ -19,17 +19,52 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 
 #include "umbra/camera/camera_rays.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
+#include "umbra/device/film_layout.h"
 #include "umbra/film/pixel_filter.h"
 #include "umbra/sampling/sampler.h"
+#include "umbra/spectrum/spectral_tables.h"
 #include "umbra/spectrum/wavelengths.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::integrator {
+
+// What the pixels of a batch are sampled with. It points into the device's
+// own memory, and lives for the batch's render.
+struct PixelSampling {
+  // The product's camera model.
+  const camera::CameraModel* camera;
+  // The device's sampler cache, initialized (see
+  // include/umbra/sampling/sampler.h).
+  const void* sampler_cache;
+  // The device's spectral tables, initialized (see
+  // include/umbra/spectrum/spectral_tables.h).
+  const spectrum::SpectralTables* spectral_tables;
+  // The frame's number in the run (see device::FrameParameters). Without a
+  // default, so that no backend leaves it out and draws every frame alike.
+  std::uint32_t frame;
+  // The passes of the batch: each pixel draws one sample per pass.
+  device::PassBatch passes;
+};
+
+// The sampler of sample `index` of the pixel at `column` and `row`: the PMJ02
+// sequence's index-th point, randomized for this pixel and the frame.
+UMBRA_HOST_DEVICE [[nodiscard]] inline sampling::Sampler SamplerOf(
+    const PixelSampling& sampling, std::int32_t column, std::int32_t row,
+    std::uint32_t index) UMBRA_NONBLOCKING {
+  return {
+      column,
+      row,
+      sampling::SamplerNumber(sampling.frame),
+      sampling::SamplerNumber(index),
+      sampling.sampler_cache,
+  };
+}
 
 // The samples of a camera ray from `sampler`, that of one sample of a
 // pixel: the first one or two dimensions of each of its domains, the best

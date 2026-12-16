@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 (
-    doc = """The reference scene of the Cornell box: the example's stage, examples/cornell_box.usda, rendered small by render settings of its own, 64×64 pixels of one sample each, its unlit base color alone, in floats. See tests/references/reference_scene.h."""
+    doc = """The reference scene of the Cornell box: the example's stage, examples/cornell_box.usda, rendered small by render settings of its own, 64×64 pixels of one sample each, its color alone, in floats. At one sample a pixel the direct light is noisy, and every render draws the same noise. See tests/references/reference_scene.h."""
     subLayers = [@../../examples/cornell_box.usda@]
     defaultPrim = "World"
     metersPerUnit = 0.001

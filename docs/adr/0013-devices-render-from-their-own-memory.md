@@ -131,8 +131,7 @@ uses: MaterialX's GenOsl, then OSL, into a batched shader group for CPU
 devices and into PTX for GPUs, with the layout of its parameters. The change
 set carries the compiled shader. Two GPUs share one PTX.
 
-This section is decided and not built, since the integrator is a
-placeholder that shades no light (README, "Status"): the host compiles no
+This section is decided and not built (README, "Status"): the host compiles no
 material, and no device reads a texture. The change set carries each
 material's network as the render delegate translated it
 (docs/adr/0008-materials-cross-as-neutral-networks.md), and each texture's

@@ -108,9 +108,9 @@ the render node `umbra render` starts writes beside the coordinator's:
 
 ```text
 debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; TLAS 8 instances in 0 ms
-debug: device: commit gpu0: 24.3 KiB held, 2.5 KiB copied in 1 ms; 0 structures kept, 0 refit, 8 rebuilt in 1 ms; TLAS 8 instances in 1 ms
+debug: device: commit cpu1: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; TLAS 8 instances in 0 ms
 debug: device: render renders/cornell_box/final/default/cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
-debug: device: render renders/cornell_box/final/default/cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
+debug: device: render renders/cornell_box/final/default/cornell_box.exr cpu1: 112 passes (44%) in 2.67 s
 ```
 
 At `debug`, the `device` component also checks each change set before any
@@ -191,8 +191,8 @@ reading:
     "seconds": 33.4, "peak_rss_bytes": 10522669875,
     "sync": {"seconds": 2.31, "prims": 1204, "triangles": 18400000, ...},
     "commit_seconds": 3.12,
-    "devices": [{"name": "gpu0", "kind": "gpu", "fit": "fits",
-                 "commit": {"name": "gpu0", "seconds": 3.1, "held_bytes": 1288490188, ...},
+    "devices": [{"name": "cpu0", "kind": "cpu", "fit": "fits",
+                 "commit": {"name": "cpu0", "seconds": 3.1, "held_bytes": 1288490188, ...},
                  "passes": 384,
                  "products": [{"passes": 384, "batches": 295, "batch_seconds": 0.1,
                                "seconds": 29.9, "waiting_seconds": 0.4}],

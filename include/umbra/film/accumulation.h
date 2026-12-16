@@ -45,8 +45,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::film {
 
-// The values of a pixel the placeholder integrator renders over a batch,
-// each the mean of the batch's samples.
+// The values of a pixel over a batch, each the mean of the batch's samples
+// (include/umbra/integrator/pixel_sums.h).
 struct PixelValue {
   // The mean of what the observer sees of the samples' light, 0 for a sample
   // whose ray meets nothing.
