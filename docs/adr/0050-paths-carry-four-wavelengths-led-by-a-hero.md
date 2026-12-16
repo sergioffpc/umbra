@@ -9,11 +9,14 @@ which decides that light is transported as spectra, sampled per
 wavelength, and leaves open how many wavelengths a path carries and how
 they are weighted.
 
+This decision was revised for the indirect light (#884): its weights are
+settled below. The spectral MIS weighs the densities of a whole path,
+through ratios a path carries.
+
 It is built in part. A path carries its four wavelengths, and the film
-receives them reduced to CIE XYZ, on every device. The spectral multiple
-importance sampling and the dispersive event are decided and not built: the
-paths end at their first hit (README, "Status"), where no density depends on
-the wavelength.
+receives them reduced to CIE XYZ, on every device. A CPU device weighs the
+four by the spectral multiple importance sampling, along the whole path
+(#884). The dispersive event is decided and not built.
 
 A path that carries one wavelength estimates one point of the spectrum per
 sample: a pixel's color then converges far more slowly than its brightness,
@@ -39,7 +42,18 @@ before the path tracer is built (#102), not changed after.
 - **Spectral multiple importance sampling.** Every direction a path samples
   is sampled for the hero wavelength, and each of the four wavelengths is
   weighted by the balance heuristic over the densities the four would have
-  given that direction (#586).
+  given the whole path (#586). The weights:
+  - The density of a path is the mean over the four wavelengths of the
+    product of their densities at its vertices.
+  - A path carries, per wavelength, the ratio rₖ of that product to the
+    hero's, a number without unit
+    (docs/adr/0068-densities-are-typed-by-their-measure.md, rule 3).
+  - The throughput divides by the hero's density at each vertex, and the
+    light a path gathers by the mean of the ratios.
+  - At a vertex, the weight of multiple importance sampling compares the
+    densities of each strategy mixed by the ratios: (1/4) Σₖ rₖ p(x | λₖ).
+    At the first vertex every rₖ is 1, and the weight is the balance
+    heuristic over the eight densities.
 - **A dispersive event keeps the hero.** Where a path's direction depends
   on its wavelength, at the refraction of a glass whose index varies with
   it (#595), the path keeps only the hero wavelength from there on, with
@@ -60,5 +74,5 @@ before the path tracer is built (#102), not changed after.
   observer's response would leave less color noise; it would change the
   hero's density alone, which every estimate already divides by, and is
   left to a later change.
-- The spectral MIS's exact weights are #102's to settle with the
-  integrator. #586 is done by #102.
+- The spectral MIS's weights were settled with the integrator (#884), as
+  above. #586 is done by #102.

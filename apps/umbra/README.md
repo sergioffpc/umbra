@@ -146,8 +146,8 @@ What umbra renders:
   instanced natively or by point instancers. Implicit surfaces (sphere,
   cube, cylinder, cone, capsule, plane) render as meshes. Curves, points and
   volumes are left out, with a warning.
-- **Light**: direct light, from a light to a surface and on to the camera. No
-  light bounces between surfaces.
+- **Light**: from a light to the camera, by way of any number of surfaces.
+  Lights absorb what reaches them.
 - **Lights**: UsdLux sphere, rect, disk and cylinder lights, with their
   intensity, exposure, color, color temperature, cone, and `normalize`. The
   light of an IES profile is spread evenly over the light's directions, and a

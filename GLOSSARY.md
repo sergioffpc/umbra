@@ -135,9 +135,33 @@ docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Avoid:_ queue alone, which is the render farm's
 
 **Direct light**:
-The light that goes from a light to a surface, and from there to the camera,
-without meeting another surface on the way
+The light that goes from a light to a surface without meeting another
+surface on the way, and from there on along the path
 (include/umbra/integrator/direct_light.h).
+
+**Indirect light**:
+The light that reaches a surface by way of other surfaces. A path follows it
+by going on from each surface in a direction its BSDF draws
+(include/umbra/integrator/indirect_light.h).
+
+**Throughput**:
+What a path carries from the camera to its current vertex, β: the product of
+f |cos θ| over the hero's density at each vertex, per wavelength. The light a
+path finds is multiplied by it
+(include/umbra/integrator/path_throughput.h).
+
+**Hero ratios**:
+The ratios, per wavelength, of the product of a path's densities to the
+hero's. A path carries them, and divides its light by their mean, so that the
+spectral MIS weighs the whole path
+(docs/adr/0068-densities-are-typed-by-their-measure.md,
+include/umbra/sampling/hero_ratios.h).
+
+**Russian roulette**:
+Ending a path at random, with a probability that follows the light it may
+still carry, and dividing the throughput of the paths that go on by the
+probability they had to. It keeps the estimate's mean, without a fixed number
+of bounces (include/umbra/integrator/path_throughput.h).
 
 **Shadow ray**:
 A ray from a surface to a point on a light. The light reaches the surface only

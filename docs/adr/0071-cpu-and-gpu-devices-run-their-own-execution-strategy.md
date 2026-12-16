@@ -17,9 +17,9 @@ both kinds of device, and the path queues belong to the rendering modules.
 
 Of it, a batch lasts about 100 ms on every device. A CPU device renders its
 batches in tiles, and each thread carries a tile's paths through the stages of
-direct light in a buffer of its own (#883). The rest is decided and not built:
-the remaining path tracer (#102, #103), and what the other issues of map #873
-build.
+the path tracer in a buffer of its own (#883, #884). The rest is decided and
+not built: the lights of the sky (#885), the GPU's path tracer (#103), and what
+the other issues of map #873 build.
 
 Until #103, a GPU device computes no light, so it must not share a frame with a
 CPU device. Renders leave the GPUs out, with a warning, and refuse one that
