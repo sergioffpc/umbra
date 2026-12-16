@@ -94,8 +94,36 @@ concurrency:
 # Each job's timeout-minutes is its build and its fuzzing time with margin,
 # so that a hang ends the job instead of holding the runner for six hours.
 jobs:
-  pull-request:
+  # Whether the pull request changes C++ code, not only its comments
+  # (forge/changes.py, which owns the rules). A change to comments alone
+  # cannot change what a fuzz target finds.
+  changes:
     if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      cpp: ${{ steps.files.outputs.cpp }}
+    steps:
+      # A depth of 2 holds the merge commit's first parent, the base
+      # branch's tip, which a file's change is compared with.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Changed files
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge ci --changes
+
+  pull-request:
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:

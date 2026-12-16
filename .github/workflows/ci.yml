@@ -171,9 +171,12 @@ jobs:
       cpp: ${{ steps.files.outputs.cpp }}
       penumbra: ${{ steps.files.outputs.penumbra }}
     steps:
+      # A depth of 2 holds the merge commit's first parent, the base
+      # branch's tip, which a file's change is compared with.
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Changed files
