@@ -49,7 +49,11 @@
 //
 // The nearer root within the ray's range [t_min, t_max] is the hit; the
 // farther one is when the ray starts inside the sphere or t_min passes the
-// near side. The normal at the hit point x is x / R, outwards.
+// near side. The normal at the hit point x is x / R, outwards. Computed as
+// o + t·d, x would be the difference of two large terms when the ray starts
+// far from a small sphere, down to 0, which no normal is. With p as above,
+// x = p ∓ h d, where h² = (R² − |p|²) / a and the near root takes the minus:
+// two small terms at right angles, which cannot cancel.
 //
 // The cylinder. Seen along its axis, X, a cylinder is a circle in YZ: the
 // same quadratic, with o and d projected onto YZ (their x set to 0). A
@@ -288,6 +292,28 @@ UMBRA_HOST_DEVICE inline Roots QuadricRoots(
                          : Roots{.near_t = second, .far_t = first};
 }
 
+// Which of its two roots a ray's hit is at.
+enum class Root : std::uint8_t { kNear, kFar };
+
+// The outward normal where a ray along `direction` meets, at `root`, the
+// points at `radius` from an axis or a center, neither of them 0. `closest`
+// is p, up to rounding, the vector from there to the point where the ray
+// comes closest (see the file's description).
+UMBRA_HOST_DEVICE inline math::Normalf<math::Light> OutwardNormal(
+    const math::Vectorf<math::Light>& closest,
+    const math::Vectorf<math::Light>& direction, core::Meters<float> radius,
+    Root root) UMBRA_NONBLOCKING {
+  const float dir_dir = math::Dot(direction, direction);
+  // p without what rounding left of it along d, which h d could cancel.
+  const math::Vectorf<math::Light> across =
+      closest - ((math::Dot(closest, direction) / dir_dir) * direction);
+  const float half_chord_sq =
+      ((radius.Value() * radius.Value()) - math::Dot(across, across)) / dir_dir;
+  const float half_chord = std::sqrt(std::fmax(half_chord_sq, 0.0F));
+  return math::Normalf<math::Light>::Along(
+      across + ((root == Root::kNear ? -half_chord : half_chord) * direction));
+}
+
 // Where `ray` first meets the sphere of `radius` around the origin, within
 // its range, and the outward normal there.
 UMBRA_HOST_DEVICE inline ShapeHit IntersectSphere(
@@ -306,11 +332,11 @@ UMBRA_HOST_DEVICE inline ShapeHit IntersectSphere(
   if (parameter == kNoHit) {
     return {};
   }
-  // The outward normal x / R, as x normalized: |x| = R on the sphere.
   return {
       .parameter = parameter,
       .normal =
-          math::Normalf<math::Light>::Along(FromCenter(At(ray, parameter))),
+          OutwardNormal(closest, ray.direction, radius,
+                        parameter == roots.near_t ? Root::kNear : Root::kFar),
   };
 }
 
@@ -358,25 +384,14 @@ UMBRA_HOST_DEVICE inline ShapeHit IntersectDisk(
   return {.parameter = parameter, .normal = AgainstZ()};
 }
 
-// The cylinder's hit at t = `parameter`, already within the ray's range or
-// kNoHit, when it lies within the cylinder's length, ends included: the
-// outward normal (0, y, z) / R there.
-UMBRA_HOST_DEVICE inline ShapeHit CylinderHitAt(
+// Whether `ray` meets the side of a cylinder of `length` at t = `parameter`,
+// a root within the ray's range or kNoHit: whether the point there lies
+// between the cylinder's ends, both included.
+UMBRA_HOST_DEVICE inline bool IsBetweenEnds(
     const ShapeRay& ray, math::RayParameter<float> parameter,
-    const LightShape& shape) UMBRA_NONBLOCKING {
-  if (parameter == kNoHit) {
-    return {};
-  }
-  const math::Pointf<math::Light> point = At(ray, parameter);
-  if (std::fabs(point.x()) > 0.5F * shape.length.Value()) {
-    return {};
-  }
-  // The outward normal (0, y, z) / R, as (0, y, z) normalized: its length
-  // is R on the cylinder.
-  return {
-      .parameter = parameter,
-      .normal = math::Normalf<math::Light>::Along({0.0F, point.y(), point.z()}),
-  };
+    core::Meters<float> length) UMBRA_NONBLOCKING {
+  return parameter != kNoHit &&
+         std::fabs(At(ray, parameter).x()) <= 0.5F * length.Value();
 }
 
 // Where `ray` first meets the side of the cylinder `shape`, within its
@@ -400,10 +415,16 @@ UMBRA_HOST_DEVICE inline ShapeHit IntersectCylinder(
                                    math::Dot(closest, closest), shape.radius);
   // The nearer root may lie beyond the cylinder's ends, and the farther one
   // on its inside.
-  const ShapeHit near_hit =
-      CylinderHitAt(ray, InRange(roots.near_t, ray), shape);
-  return IsHit(near_hit) ? near_hit
-                         : CylinderHitAt(ray, InRange(roots.far_t, ray), shape);
+  const bool near =
+      IsBetweenEnds(ray, InRange(roots.near_t, ray), shape.length);
+  if (!near && !IsBetweenEnds(ray, InRange(roots.far_t, ray), shape.length)) {
+    return {};
+  }
+  return {
+      .parameter = near ? roots.near_t : roots.far_t,
+      .normal = OutwardNormal(closest, across.direction, shape.radius,
+                              near ? Root::kNear : Root::kFar),
+  };
 }
 
 }  // namespace light_shapes_internal
