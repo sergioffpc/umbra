@@ -38,6 +38,11 @@ Public headers (`include/umbra/integrator/`):
   a vertex, and `Roulette` ends it at random once it has bounced
   `kBouncesBeforeRoulette` times. This file owns the estimator of a whole
   path.
+- `indirect_light.h`: how a path goes on from a vertex. `ContinuePath` draws
+  the BSDF's direction, carries the path through the vertex, plays Russian
+  roulette and moves the new ray's origin off the surface.
+  `DrawBounceUniforms` draws its numbers, and `NextVertex` gives the sampler
+  of the next vertex.
 - `pixel_sums.h`: `PixelSums`, which adds up the samples of one pixel and gives
   their mean, the value that the film takes.
 - `placeholder.h`: what a GPU device renders. `FirstHit` is what a camera ray
