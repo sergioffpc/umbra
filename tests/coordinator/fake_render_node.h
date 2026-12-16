@@ -321,7 +321,7 @@ class FakeRenderNode {
   }
 
   // Does what SendFilm does, for product number `product` of the frame.
-  void SendProductFilm(std::uint32_t frame, std::uint32_t product,
+  void SendPartialFilm(std::uint32_t frame, std::uint32_t product,
                        std::uint32_t first, std::uint32_t end) {
     SendFilmOf(frame, device::PassRanges{{.first = first, .end = end}},
                product);

@@ -12,20 +12,20 @@
 //    machine's memory. The coordinator is built without exceptions. So it
 //    cannot catch an allocation the system refuses, and that refusal would
 //    end it.
-// 2. Start zeroes the current film's count plane. A frame starts with no
+// 2. Start zeroes the current buffer's count plane. A frame starts with no
 //    sample in any pixel, whatever the frame before left there.
 // 3. A chunk's bytes lie in a received message, at whatever alignment the
 //    message header left them. So the coordinator copies the floats out,
 //    into a buffer reused from chunk to chunk, before it reads them. A
 //    chunk must end on a pixel of the plane it ends in. The chunk before
 //    ended on a pixel too, so this chunk starts on one.
-// 4. A chunk folds its floats into the second film, at the offset the
+// 4. A chunk folds its floats into the second buffer, at the offset the
 //    chunks before it reached:
 //    a. The chunk is cut into one segment per plane it crosses.
 //    b. A segment of the count plane writes each pixel's n + m.
 //    c. A segment of a render var's plane folds its pixels as the plane's
-//       fold kind says (device::FoldPixels). n comes from the current film,
-//       and m is the second film's count less n. The difference is exact,
+//       fold kind says (device::FoldPixels). n comes from the current buffer,
+//       and m is the second buffer's count less n. The difference is exact,
 //       since counts are whole numbers of at most 2²⁴.
 // 5. The film's last float swaps the two films. It adds the film's passes
 //    to the folded passes. Begin checked that none of them is folded
@@ -117,7 +117,7 @@ bool IsPixelBoundary(const device::FilmLayout& layout, std::uint64_t end) {
 std::expected<ProductFilm, Error> ProductFilm::Reserve(std::uint64_t floats) {
   const Error refused(
       ErrorCode::kOutOfRange,
-      std::format("cannot reserve two films of {} floats", floats));
+      std::format("cannot reserve two buffers of {} floats", floats));
   if (floats > std::vector<float>{}.max_size() / 2 ||
       2 * floats * sizeof(float) > MachineMemoryBytes()) {
     return std::unexpected(refused);

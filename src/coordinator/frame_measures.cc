@@ -151,30 +151,34 @@ void FrameMeasures::NoteHeld(Taking& taking, const FilmInterval& interval) {
   }
 }
 
-void FrameMeasures::Measure(const Member& member, ProductFrameState& film) {
+void FrameMeasures::Measure(const Member& member,
+                            ProductFrameState& product_frame) {
   const auto now = (*pace_->clock)();
-  const auto since = film.since.try_emplace(member.figures.number, now).first;
+  const auto since =
+      product_frame.since.try_emplace(member.figures.number, now).first;
   const std::chrono::duration<double> elapsed = now - since->second;
   since->second = now;
-  if (film.arriving.passes() == 0 || elapsed.count() <= 0.0) {
+  if (product_frame.arriving.passes() == 0 || elapsed.count() <= 0.0) {
     return;
   }
   const double rate =
-      static_cast<double>(film.arriving.passes()) / elapsed.count();
-  pace_->rates[{member.figures.number, film.figures.product}] = rate;
+      static_cast<double>(product_frame.arriving.passes()) / elapsed.count();
+  pace_->rates[{member.figures.number, product_frame.figures.product}] = rate;
   Taking& taking = TakingOf(member);
-  taking.rated_passes += film.arriving.passes();
+  taking.rated_passes += product_frame.arriving.passes();
   taking.rated_seconds += elapsed.count();
   UMBRA_LOG_DEBUG(kCluster, "rate: {}, product {}, {:.3g} passes/s",
-                  member.Name(), film.figures.product, rate);
+                  member.Name(), product_frame.figures.product, rate);
 }
 
-void FrameMeasures::Cost(Member& member, const ProductFrameState& film) {
-  const std::chrono::duration<double> cost = (*pace_->clock)() - film.granted;
-  member.film_costs.Add(film.figures.product, cost);
+void FrameMeasures::Cost(Member& member,
+                         const ProductFrameState& product_frame) {
+  const std::chrono::duration<double> cost =
+      (*pace_->clock)() - product_frame.granted;
+  member.film_costs.Add(product_frame.figures.product, cost);
   Taking& taking = TakingOf(member);
   taking.film_seconds += cost.count();
-  taking.fold_seconds += film.folding.count();
+  taking.fold_seconds += product_frame.folding.count();
   ++taking.films_timed;
   Retime();
 }

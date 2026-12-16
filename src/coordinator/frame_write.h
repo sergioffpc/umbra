@@ -123,7 +123,7 @@ class RunDenoiser {
 
 // The write of one frame, folded whole, on a thread of its own while the
 // next frame renders. It denoises and writes each product in turn from its
-// current film. Then it frees the product film for the next frame. When a
+// current buffer. Then it frees the product film for the next frame. When a
 // product cannot be written, the write ends there and fails. The product
 // films of that product and of those after it stay the frame's. A
 // checkpoint then holds them (CheckpointOfFailed). So a frame is in its
@@ -131,11 +131,11 @@ class RunDenoiser {
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 class FrameWrite {
  public:
-  // Writes `films`, the product frames of `frame`, with `denoiser`. First
-  // calls `writing`, if any, with the frame's number. `denoiser` outlives
+  // Writes `product_frames`, the product frames of `frame`, with `denoiser`.
+  // First calls `writing`, if any, with the frame's number. `denoiser` outlives
   // the object.
   FrameWrite(const WrittenFrame& frame,
-             std::vector<std::unique_ptr<ProductFrameState>> films,
+             std::vector<std::unique_ptr<ProductFrameState>> product_frames,
              RunDenoiser& denoiser UMBRA_LIFETIME_CAPTURE_BY_THIS,
              const FrameWriting& writing);
   FrameWrite(const FrameWrite&) = delete;
@@ -193,7 +193,7 @@ class FrameWrite {
   // after it, stay held.
   void WriteAll(const WrittenFrame& frame, RunDenoiser& denoiser);
 
-  std::vector<std::unique_ptr<ProductFrameState>> films_;
+  std::vector<std::unique_ptr<ProductFrameState>> product_frames_;
   FilmRelease release_;
   // Written by the write's thread alone, and read once the write is done.
   std::expected<void, core::Error> result_;

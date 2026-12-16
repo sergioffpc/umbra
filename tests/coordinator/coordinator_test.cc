@@ -1110,8 +1110,8 @@ void SendHead(cluster::Connection& connection, remote::ProductFrame product,
                   .has_value());
 }
 
-// The coordinator grants a second film of a product frame only once the
-// first has folded. A scripted render node announces a second film while it
+// The coordinator grants a second buffer of a product frame only once the
+// first has folded. A scripted render node announces a second buffer while it
 // is still sending the first.
 TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   auto local = StageRender::Open(kStage);
@@ -1169,7 +1169,7 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   }
 
   // The render node sends half of the beauty's first film, then announces a
-  // second film. The second film waits until the first has folded.
+  // second buffer. The second buffer waits until the first has folded.
   // A film of 24 × 16 pixels holds each pixel's count, then its 4 channels.
   constexpr std::uint64_t kFloats = 24 * 16 * (1 + 4);
   const remote::ProductFrame beauty{.frame = 0, .product = 0};

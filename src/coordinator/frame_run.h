@@ -91,7 +91,8 @@ class FrameBook {
 using Settle = std::function<std::expected<void, core::Error>()>;
 
 // What a frame shares with its run:
-// - `folds`: the product film of each product, by index, reserved for the
+// - `product_films`: the product film of each product, by index, reserved for
+// the
 //   run;
 // - `previous`: which of them the write of the frame before still holds;
 // - `pace`: what sizes the blocks, from frame to frame;
@@ -105,7 +106,7 @@ using Settle = std::function<std::expected<void, core::Error>()>;
 // - `book`: where the render nodes' figures go;
 // - `settle`: what the run does between two rounds.
 struct FrameShares {
-  std::vector<ProductFilm>* folds;
+  std::vector<ProductFilm>* product_films;
   const FilmRelease* previous;
   Pace* pace;
   Cluster cluster;
@@ -134,7 +135,8 @@ enum class FrameEnd : std::uint8_t {
 // One frame of the run, as the coordinator hands out and folds its passes.
 class FrameRun {
  public:
-  // The frame that `announced` announces, whose product frames are `films`:
+  // The frame that `announced` announces, whose product frames are
+  // `product_frames`:
   // - the render nodes of `members` render it;
   // - each product film comes from `shares.folds` as the write of the frame
   //   before frees it;
@@ -146,14 +148,14 @@ class FrameRun {
   FrameRun(
       const remote::FrameAnnouncement& announced UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      std::vector<std::unique_ptr<ProductFrameState>>& films
+      std::vector<std::unique_ptr<ProductFrameState>>& product_frames
           UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const FrameShares& shares,
       render::Display* UMBRA_NULLABLE display UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : frame_(announced.frame),
         announced_(&announced),
         members_(&members),
-        films_(&films),
+        product_frames_(&product_frames),
         previous_(shares.previous),
         pace_(shares.pace),
         cluster_(shares.cluster),
@@ -164,7 +166,7 @@ class FrameRun {
         book_(shares.book),
         settle_(shares.settle),
         measures_(announced.frame, members, *shares.pace),
-        passes_(announced.frame, members, films, *shares.folds,
+        passes_(announced.frame, members, product_frames, *shares.product_films,
                 *shares.previous, *shares.pace, shares.control, display,
                 measures_) {}
 
@@ -300,7 +302,7 @@ class FrameRun {
   std::uint32_t frame_;
   const remote::FrameAnnouncement* announced_;
   Members* members_;
-  std::vector<std::unique_ptr<ProductFrameState>>* films_;
+  std::vector<std::unique_ptr<ProductFrameState>>* product_frames_;
   const FilmRelease* previous_;
   Pace* pace_;
   // Whether render nodes may join from a cluster. Without one, `awaited_`

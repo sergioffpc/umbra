@@ -343,9 +343,9 @@ TEST_F(BlocksTest, AProductWithNoPassLeftToHandOutHoldsUpNoRequest) {
 
   EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{0U, Passes{0, 2}}));
   EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{1U, Passes{0, 2}}));
-  node.SendProductFilm(0, 0, 0, 2);
+  node.SendPartialFilm(0, 0, 0, 2);
   EXPECT_EQ(Of(node.NextProductBlock()), (std::pair{0U, Passes{0, 0}}));
-  node.SendProductFilm(0, 1, 0, 2);
+  node.SendPartialFilm(0, 1, 0, 2);
   EXPECT_EQ(Of(node.NextProductBlock()), (std::pair{1U, Passes{0, 0}}));
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   EXPECT_TRUE(run->Result().has_value());
@@ -372,9 +372,9 @@ TEST_F(BlocksTest, PassesReturnedOfAProductLeftAreHandedOutFirst) {
   // render node returns its passes.
   lost.Vanish();
   EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{0U, Passes{1, 2}}));
-  node.SendProductFilm(0, 0, 0, 2);
+  node.SendPartialFilm(0, 0, 0, 2);
   EXPECT_EQ(Of(node.NextProductBlock()), (std::pair{0U, Passes{0, 0}}));
-  node.SendProductFilm(0, 1, 0, 2);
+  node.SendPartialFilm(0, 1, 0, 2);
   EXPECT_EQ(Of(node.NextProductBlock()), (std::pair{1U, Passes{0, 0}}));
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   EXPECT_TRUE(run->Result().has_value());
@@ -390,7 +390,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningAfterAProductEndedIsToldOfIt) {
   ASSERT_TRUE(first.Join().has_value());
   ASSERT_EQ(first.AwaitFrame(), 0U);
   EXPECT_EQ(Of(first.AskProduct(0)), (std::pair{0U, Passes{0, 1}}));
-  first.SendProductFilm(0, 0, 0, 1);
+  first.SendPartialFilm(0, 0, 0, 1);
   EXPECT_EQ(Of(first.NextProductBlock()), (std::pair{0U, Passes{0, 0}}));
 
   FakeRenderNode late(*run, 1, 0, "render-02");
@@ -398,7 +398,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningAfterAProductEndedIsToldOfIt) {
   ASSERT_EQ(late.AwaitFrame(), 0U);
   EXPECT_EQ(Of(late.AskProduct(0)), (std::pair{0U, Passes{0, 0}}));
   EXPECT_EQ(Of(late.NextProductBlock()), (std::pair{1U, Passes{0, 1}}));
-  late.SendProductFilm(0, 1, 0, 1);
+  late.SendPartialFilm(0, 1, 0, 1);
   EXPECT_EQ(Of(first.NextProductBlock()), (std::pair{1U, Passes{0, 0}}));
   EXPECT_EQ(Of(late.NextProductBlock()), (std::pair{1U, Passes{0, 0}}));
   EXPECT_EQ(first.Next().kind, MessageKind::kEnd);

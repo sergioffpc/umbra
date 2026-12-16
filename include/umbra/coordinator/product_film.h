@@ -26,25 +26,25 @@
 //   means.
 // - Each chunk ends on a pixel. So no fold splits a pixel's floats.
 //
-// Two films, double-buffered. Each chunk folds from the current film into
-// the second film, at the same floats. μ and n come from the current film,
-// and x from the chunk. The result goes into the second film.
+// The product film is double-buffered. Each chunk folds from the current buffer
+// into the second buffer, at the same floats. μ and n come from the current
+// buffer, and x from the chunk. The result goes into the second buffer.
 //
-// The chunks of the count plane write n + m into the second film. So when a
-// pixel's means fold, its m is the second film's count less the current
-// film's count. No third buffer holds m.
+// The chunks of the count plane write n + m into the second buffer. So when a
+// pixel's means fold, its m is the second buffer's count less the current
+// buffer's count. No third buffer holds m.
 //
-// Once the film's last chunk folds, the second film holds the new film
-// everywhere, and the two films swap. Until then the current film stays
+// Once the film's last chunk folds, the second buffer holds the new film
+// everywhere, and the two buffers swap. Until then the current buffer stays
 // untouched. Say a render node's connection drops halfway through a film:
 //
-// 1. The coordinator discards the film, with the second film.
-// 2. The current film still holds every folded pass.
+// 1. The coordinator discards the film, with the second buffer.
+// 2. The current buffer still holds every folded pass.
 // 3. The interrupted film's passes go back to render again.
 //
 // So no pass is counted twice, and none is lost.
 //
-// The coordinator reserves both films once, at the start of the run. Each is
+// The coordinator reserves both buffers once, at the start of the run. Each is
 // sized for the product's largest frame. So the run's memory need is known
 // before any render node renders, and a run that cannot have it is refused.
 //
@@ -61,7 +61,7 @@
 // memory on either side, and films fold in the order they arrive.
 //
 // A run resumed from its checkpoint starts a product frame from the
-// checkpoint's film. That film is the current film, and holds its passes.
+// checkpoint's film. That film is the current buffer, and holds its passes.
 // The films of the passes it lacks fold into it as into any other.
 
 #pragma once
@@ -96,7 +96,7 @@ class ProductFilm {
   [[nodiscard]] static std::expected<ProductFilm, core::Error> Reserve(
       std::uint64_t floats);
 
-  // The bytes both films hold.
+  // The bytes both buffers hold.
   [[nodiscard]] std::uint64_t reserved_bytes() const;
 
   // Starts a product frame whose film is laid out as `layout`. No pass is
@@ -146,7 +146,7 @@ class ProductFilm {
       std::uint32_t sender, const device::PassRanges& ranges,
       std::uint64_t floats);
 
-  // Folds the next chunk of the film of `sender` into the second film.
+  // Folds the next chunk of the film of `sender` into the second buffer.
   // `bytes` holds float32 counts and means. Each pixel folds as its plane's
   // fold kind says. Returns true once the film is whole: the films are
   // swapped, and the grant is released.
@@ -159,25 +159,25 @@ class ProductFilm {
 
   // Records that the connection of `sender` dropped. The render node no
   // longer waits, and its grant is released. The coordinator discards the
-  // film arriving from it, if any, with the second film. Returns the passes
-  // of that film, which the current film does not hold. Returns none when no
+  // film arriving from it, if any, with the second buffer. Returns the passes
+  // of that film, which the current buffer does not hold. Returns none when no
   // film was arriving.
   [[nodiscard]] device::PassRanges Drop(std::uint32_t sender);
 
-  // The current film: the frame's floats, laid out by the frame's layout.
+  // The current buffer: the frame's floats, laid out by the frame's layout.
   // They hold each pixel's count of the folded samples, and their means. The
   // span is valid until the next Fold or Start.
   [[nodiscard]] std::span<const float> film() const UMBRA_LIFETIMEBOUND;
-  // The passes folded into the current film.
+  // The passes folded into the current buffer.
   [[nodiscard]] const device::PassRanges& folded() const UMBRA_LIFETIMEBOUND {
     return folded_;
   }
-  // The number of partial films folded into the current film.
+  // The number of partial films folded into the current buffer.
   [[nodiscard]] std::uint64_t films() const { return films_; }
 
  private:
-  explicit ProductFilm(std::array<std::vector<float>, 2> films)
-      : buffers_(std::move(films)) {}
+  explicit ProductFilm(std::array<std::vector<float>, 2> buffers)
+      : buffers_(std::move(buffers)) {}
 
   // The film arriving from the granted render node.
   struct Arriving {
@@ -192,23 +192,23 @@ class ProductFilm {
   // Copies `bytes` into chunk_. `bytes` holds a chunk's float32 values, at
   // whatever alignment the message left them.
   void CopyChunk(std::span<const std::byte> bytes);
-  // Folds chunk_, the film's floats from `start` on, into the second film.
+  // Folds chunk_, the film's floats from `start` on, into the second buffer.
   // It folds one segment per plane the chunk crosses. Each segment is whole
   // pixels of its plane.
   void FoldChunk(std::uint64_t start);
-  // Writes the counts n + m into the second film, for the pixels from the
+  // Writes the counts n + m into the second buffer, for the pixels from the
   // count plane's float `offset` on. The floats of `chunk` are the m.
   void FoldCounts(std::uint64_t offset, std::span<const float> chunk);
-  // Folds the floats of `chunk` into the second film, from the film's float
+  // Folds the floats of `chunk` into the second buffer, from the film's float
   // `offset` on. They are whole pixels of the render var's `plane`, and fold
-  // as its fold kind says. A pixel's m is its count in the second film less
-  // its n in the current film.
+  // as its fold kind says. A pixel's m is its count in the second buffer less
+  // its n in the current buffer.
   void FoldMeans(const device::FilmPlane& plane, std::uint64_t offset,
                  std::span<const float> chunk);
 
   // The two films, each of the reserved size.
   std::array<std::vector<float>, 2> buffers_;
-  // The index of the current film in buffers_.
+  // The index of the current buffer in buffers_.
   std::size_t current_ = 0;
   // How the frame's film lays out its count plane and its render vars'
   // planes. Its size is the frame's.
