@@ -34,7 +34,7 @@ struct BufferSlot {
   RenderVarSource source = RenderVarSource::kColor;
   // 1 to 4, from the var, or from kRenderVars for a denoise input.
   std::uint32_t channels = 1;
-  // From kRenderVars: how the devices' films, the partial films, the
+  // From kRenderVars: how the device films, the partial films, the
   // coordinator's fold and the checkpoint fold this var, pixel by pixel
   // (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
   device::FoldKind fold = device::FoldKind::kMean;

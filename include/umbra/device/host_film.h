@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The film a device hands the host for each render product, how it hands
-// it over, after its last batch or after a batch when a copy request asks,
-// and the merge of the devices' films into the render buffers
+// The device film a device hands the host for each render product, how it
+// hands it over, after its last batch or after a batch when a copy request
+// asks, and the merge of the device films into the render buffers
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). This
 // file owns the theory of the merge; see include/umbra/device/film_layout.h for
 // the film in the device's memory and its running mean, and
@@ -12,7 +12,7 @@
 // Each sample counts for its own pixel only, with weight 1, since the pixel
 // filter is sampled rather than splatted (see
 // include/umbra/film/pixel_filter.h). So a pixel's value is the mean of
-// its samples, whatever device drew them, and each device's film holds the
+// its samples, whatever device drew them, and each device film holds the
 // running mean of the samples it has rendered, with each pixel's count of
 // samples (see include/umbra/device/film_layout.h). Once the counter is
 // exhausted, each device hands its film to the host, and the films are merged
@@ -25,7 +25,7 @@
 // rounding: each device's batches follow the time it measures, and a running
 // mean rounds by how its passes were cut into batches.
 //
-// On a render node of a distributed render, the devices' films go to the
+// On a render node of a distributed render, the device films go to the
 // coordinator as partial films, each of the passes rendered since the one
 // before, every T (include/umbra/remote/render_node.h). A copy of a film that
 // keeps its passes would send them again in the next one, and subtracting the
@@ -178,7 +178,7 @@ struct FilmView {
   const PassRanges* UMBRA_NULLABLE ranges = nullptr;
 };
 
-// A device's film in host memory, which the device writes from its own thread
+// The device film, in host memory, which the device writes from its own thread
 // and the render pass, or a render node's films' thread, reads: a GPU's through
 // a device-to-host copy. A lock guards it, which a device takes once per copy
 // of its film, outside the hot path, so a reader never sees half a copy. One
@@ -268,12 +268,12 @@ class HostFilm {
 };
 
 // What a device's loop over its batches hands the host: it keeps the
-// passes the device's film holds, batch after batch, and copies the film
+// passes the device film holds, batch after batch, and copies the film
 // into the HostFilm after a batch whenever a copy request (CopyRequest) is
 // new, and after the last batch when no copy holds it yet. On a render
 // node, whose frame has a FilmSchedule, it asks the schedule after each
 // batch, and hands the film over instead of copying it: the HostFilm adds
-// it (HostFilm::Add), and the device's film restarts at zero passes, so
+// it (HostFilm::Add), and the device film restarts at zero passes, so
 // the passes after the last batch go to the host unless a hand-over took
 // them already. Every device that renders on this machine drives it the
 // same way:
@@ -286,7 +286,7 @@ class HostFilm {
 //   hand_off.AtTheEnd(copy);
 //
 // where `copy`, callable as std::expected<void, core::Error>(std::span<float>),
-// copies the device's film into the span it is given. Each copy carries the
+// copies the device film into the span it is given. Each copy carries the
 // ranges of the passes it holds, so a copy taken at any moment says exactly
 // which passes its means average.
 class FilmHandOff {
@@ -304,11 +304,11 @@ class FilmHandOff {
     held_.Reserve(kStartRanges);
   }
 
-  // The passes the device's film holds: the n of each pixel's running
+  // The passes the device film holds: the n of each pixel's running
   // means while every pass covers every pixel, and 0 when it holds none.
   [[nodiscard]] std::uint32_t passes() const { return held_.passes(); }
 
-  // `batch` has been rendered into the device's film: counts its passes,
+  // `batch` has been rendered into the device film: counts its passes,
   // asks the frame's FilmSchedule, if any, and copies the film with
   // `copy`, or hands it over, when a new copy request has been raised,
   // which the copy then answers.
@@ -337,7 +337,8 @@ class FilmHandOff {
   // The device's feed is about to wait for passes (FeedIdle): on a render
   // node, hands its film over with `copy` now, unless it holds no pass
   // since the last hand-over, so that the passes it rendered go while it
-  // waits. Nothing elsewhere: a local film waits for the product's end.
+  // waits. Nothing elsewhere: off a render node, the device film waits
+  // for the product's end.
   template <typename Copier>
   [[nodiscard]] std::expected<void, core::Error> BeforeWait(
       const Copier& copy) {
@@ -390,7 +391,7 @@ class FilmHandOff {
   const FrameParameters* frame_;
   const FilmLayout* layout_;
   HostFilm* host_;
-  // The passes the device's film holds.
+  // The passes the device film holds.
   PassRanges held_;
   // The last copy request answered.
   std::uint64_t served_ = 0;
@@ -409,7 +410,7 @@ class FilmHandOff {
 std::uint32_t MergeFilm(const FilmView& film, std::uint32_t merged,
                         const FilmLayout& layout, const FilmBuffers& into);
 
-// Takes `films`, the devices' films of a product laid out as `layout`, in
+// Takes `films`, the device films of a product laid out as `layout`, in
 // their order, into the render buffers `into`, the vars' in the order of
 // the layout's planes: each pixel's value the mean of the films' means of
 // it weighted by their counts of it, which is the mean of every sample they

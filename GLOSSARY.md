@@ -87,7 +87,7 @@ until the product's samples per pixel are taken
 **Batch**:
 Consecutive sample passes a device takes at once and renders over the whole
 data window before it takes more, as many as it renders in about 100 ms;
-between two batches, off the hot path, it may copy its film or stop
+between two batches, off the hot path, it may copy its device film or stop
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 _Avoid:_ tile, which is the part of a batch one CPU thread renders
 
@@ -100,7 +100,7 @@ _Avoid:_ bucket; tile for a batch
 
 **Hot path**:
 The integrator: what a device repeats for every sample, from generating a
-pixel's camera ray to returning its color into the film. Nothing on it
+pixel's camera ray to returning its color into the device film. Nothing on it
 allocates. How a device divides a batch of sample passes among its threads,
 and what it does between two batches, is not on it
 (docs/adr/0003-no-allocations-on-the-hot-path.md).
@@ -117,7 +117,7 @@ _Avoid:_ megakernel, which runs a path's every step in one function
 **Wavefront stage**:
 One step of the wavefront path tracer, run over a whole path queue:
 generating camera rays, intersecting, shading, tracing shadow rays, or
-accumulating into the film. What it computes for one path is written once
+accumulating into the device film. What it computes for one path is written once
 for CPU and GPU devices, except intersection (Embree, OptiX) and OSL
 shading; how it runs over the queue is each backend's
 (docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md,
@@ -150,16 +150,34 @@ its area and over the directions. A device chooses which light to sample in
 proportion to it (include/umbra/light/emitter.h).
 
 **Film**:
-Where a device renders its sample passes, in its own memory: the running
-mean, in float32, of the samples it has rendered of every render var over a
-render product's data window, with each pixel's count of those samples and
-the ranges of passes it holds. It holds light as CIE XYZ, which becomes
-ACEScg once the product's film is folded
-(include/umbra/render/film_color.h). The devices' films are merged into partial
-films, and the coordinator folds those into the product's film, each pixel
-weighted by its counts, each render var as its fold kind says
+What umbra's three films share: the running mean, in float32, of the
+samples of every render var over a render product's data window, with each
+pixel's count of those samples, laid out by a film layout
+(include/umbra/device/film_layout.h). It holds light as CIE XYZ, which becomes
+ACEScg once the product film is folded (include/umbra/render/film_color.h).
+Films merge and fold each pixel weighted by its counts, each render var as
+its fold kind says
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
 docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+Say which of the three films is meant whenever it matters.
+
+**Device film**:
+The film of the samples one device has rendered of a render product since
+its last hand-over, with the ranges of passes it holds. It lives in the
+device's own memory, and the host holds a copy of it
+(`device::HostFilm`, include/umbra/device/host_film.h).
+_Avoid:_ the device's film, local film
+
+**Partial film**:
+The device films of one render node merged, each pixel weighted by its
+counts, which the render node sends its coordinator every film interval T
+(`device::PartialFilms`, include/umbra/device/product_passes.h).
+
+**Product film**:
+The fold of every partial film of one product frame, which the coordinator
+holds, denoises and writes (`coordinator::ProductFilm`,
+include/umbra/coordinator/product_film.h).
+_Avoid:_ the product's film, global film, coordinator film
 
 **Fold kind**:
 How a render var's plane of a film folds with another film's, pixel by
@@ -176,7 +194,7 @@ _Avoid:_ pass count, for which passes
 
 **Display**:
 What shows the render products while they render, the whole data window,
-the coordinator's folded film after each fold: tev, with `--display`
+the product film after each fold: tev, with `--display`
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 
 ## Distributed renders
@@ -214,8 +232,9 @@ the same build, and a run is resumed by the build that suspended it
 
 **Coordinator**:
 What orchestrates a render, `umbra render`: it reads the render settings,
-hands out blocks of sample passes, folds the films, denoises and writes. It
-has no devices, runs no sync and holds no scene while the run renders
+hands out blocks of sample passes, folds the partial films into product
+films, denoises and writes. It has no devices, runs no sync and holds no
+scene while the run renders
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 
@@ -241,16 +260,16 @@ digests (docs/adr/0035-only-the-render-node-renders.md).
 **Block of passes**:
 A range of sample passes of one product frame that the coordinator hands
 one render node at once, as many as the render node renders in its film
-interval at the rate measured from its films. Its devices take their
+interval at the rate measured from its partial films. Its devices take their
 batches from its blocks, and it asks for the next block before they run
 out (docs/adr/0035-only-the-render-node-renders.md).
 
 **Film interval**:
 T: how often a render node sends a partial film of each product frame it
 renders, and so how long each of its blocks keeps it busy. The coordinator
-chooses it per render node from what its films cost it, the shortest that
-keeps every render node's films within a tenth of its time, from 1 s to
-60 s, and sends it with each block
+chooses it per render node from what its partial films cost it, the
+shortest that keeps every render node's partial films within a tenth of its
+time, from 1 s to 60 s, and sends it with each block
 (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md).
 _Avoid:_ partial-film interval
 
@@ -461,7 +480,7 @@ the host ahead of them, so a render node has two at most
 _Avoid:_ frame in flight
 
 **Checkpoint**:
-The one file that holds a run's frame in progress, its films and the
+The one file that holds a run's frame in progress, its product films and the
 passes they hold, with the run's identity, from which a suspended or
 failed run is resumed; written every 15 minutes while the run renders, and
 as it suspends
@@ -482,7 +501,8 @@ _Avoid:_ restart (a run that starts over from its first frame)
 **Suspend**:
 Stopping a running run so that it can be resumed: every render node is
 asked to stop, its devices finish the batch each renders and it sends its
-films, and the coordinator writes the checkpoint from its own
+partial films, and the coordinator writes the checkpoint from its product
+films
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ pause, for a run that ends its process
 

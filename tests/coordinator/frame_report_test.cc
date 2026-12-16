@@ -73,7 +73,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   node.measures.rate = static_cast<double>(passes * devices) / 30.0;
   node.measures.film_interval_seconds = 12.0;
   node.measures.film_seconds = 0.25;
-  node.measures.film_fold_seconds = 0.05;
+  node.measures.folding_seconds = 0.05;
   node.figures = figures;
   return node;
 }

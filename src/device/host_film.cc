@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The folds of two films of one product, pixel by pixel, and the merge of
-// the devices' films into render buffers; see
+// the device films into render buffers; see
 // include/umbra/device/host_film.h.
 //
 // 1. FoldPixels dispatches on the plane's fold kind. A plane of means folds

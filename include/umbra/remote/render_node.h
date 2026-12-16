@@ -26,7 +26,7 @@
 // last: it says one is due (kFilmReady) and sends it once the coordinator lets
 // it (kFilmSend), header then chunks (kFilmHeader, kFilmChunk), its block
 // requests going out between two chunks; the coordinator folds it into its
-// own (include/umbra/coordinator/film_fold.h). A device decides whether to
+// own (include/umbra/coordinator/product_film.h). A device decides whether to
 // ask for passes or a film between two of its batches, on its own thread,
 // under the render node's lock over its feeds, but never sends: what it asks
 // for is queued, and a thread of the render node's sends it, so that a

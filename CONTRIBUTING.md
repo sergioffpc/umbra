@@ -1113,7 +1113,7 @@ and after.
 One step of an algorithm, compressed into one sentence of about 70 words:
 
 ```cpp
-// 2. A film: a film ready is let go once its product's films are started
+// 2. A film: a film ready is let go once its product film is started
 //    and no film of the product is granted; its header begins it, its
 //    chunks fold into it, and once whole its passes are no more its render
 //    node's to hold, the render node is measured from it, the next film is
@@ -1126,11 +1126,11 @@ and the same step, plain:
 ```cpp
 // 2. Folding a film. A render node sends its passes back as a partial
 //    film. The coordinator receives one film of a product at a time:
-//    a. A film waits until the product's films are started and no other
+//    a. A film waits until the product film is started and no other
 //       film of the product is being received. Then the coordinator
 //       grants it.
 //    b. The film's header starts the fold. Each chunk that follows is
-//       added into the product's film.
+//       added into the product film.
 //    c. After the last chunk, the render node no longer holds those
 //       passes. The coordinator measures the render node's rate from the
 //       film, and grants the next film.

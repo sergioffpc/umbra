@@ -33,9 +33,9 @@
 // first of them while no feed holds any; it leaves each as it ends. A
 // product is finished only once every device has left it for good.
 //
-// Each device renders into a film of its own for each product, so a device
-// on product 1 writes nothing a device still on product 0 reads; the
-// devices' films go to the coordinator as partial films, as they render
+// Each device renders into a device film of its own for each product, so a
+// device on product 1 writes nothing a device still on product 0 reads; the
+// device films go to the coordinator as partial films, as they render
 // and once more as the product is finished (device::PartialFilms).
 //
 // A device that fails halts the render: the counter of every product not

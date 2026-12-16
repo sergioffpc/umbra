@@ -372,7 +372,7 @@ struct WriteStatistics {
 // The checkpoints written while a frame rendered, from the end of the frame
 // before to the end of this one, summed.
 struct CheckpointStatistics {
-  // Their time: each copied from the coordinator's films and written,
+  // Their time: each copied from the product films and written,
   // flushed and renamed into place, summed.
   PhaseTime time{};
   // How many were written.

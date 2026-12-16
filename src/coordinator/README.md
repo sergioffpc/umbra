@@ -1,15 +1,15 @@
 # coordinator
 
 The coordinator of a distributed render
-(`docs/adr/0035-only-the-render-node-renders.md`): what orchestrates it,
-with no scene, no render index and no device. It reads the render settings
-through the USD bridge, `umbra::ext::usd`, without Hydra, hands out the
-passes of each product frame to the render nodes of `remote`, folds their
-partial films into one film per product frame, and denoises and writes the
-products through `render`. It runs over the connections of `cluster`, and
-depends on `core`, `cluster`, `device`, `remote`, `render`, `resume`,
-`ext::usd`, `ext::json`, for the report's line, and `ext::oiio`, for the
-compression its writes report.
+(`docs/adr/0035-only-the-render-node-renders.md`): what orchestrates it, with
+no scene, no render index and no device. It reads the render settings through
+the USD bridge, `umbra::ext::usd`, without Hydra, hands out the passes of each
+product frame to the render nodes of `remote`, folds their partial films into
+one product film per product frame, and denoises and writes the products
+through `render`. It runs over the connections of `cluster`, and depends on
+`core`, `cluster`, `device`, `remote`, `render`, `resume`, `ext::usd`,
+`ext::json`, for the report's line, and `ext::oiio`, for the compression its
+writes report.
 
 It opens the stage, reads its render settings at every frame and the
 layers it used, for their digests, through `ext::usd`'s `Scene`, and closes
@@ -57,13 +57,13 @@ a run through `Coordinate` could not reach its edges:
   devices did over the run, read from the frames' reports and logged once
   the run ends: passes, their percentages of the render's and of the
   render node's, rates and time waiting for work.
-- `film_fold.h`: `FilmFold`, the two films of a product, reserved at the
-  start of the run for its largest frame, into which each partial film folds
-  chunk by chunk, from the current film into the second, the two swapping at
-  its end, or, resumed, from its checkpoint's film; a film cut short is
-  discarded with the second film, and gives back its passes. It grants one
-  render node at a time the right to send a film of the product, the others
-  in the order they asked.
+- `product_film.h`: `ProductFilm`, the product film: two films of a product,
+  reserved at the start of the run for its largest frame, into which each
+  partial film folds chunk by chunk, from the current film into the second,
+  the two swapping at its end, or, resumed, from its checkpoint's film; a film
+  cut short is discarded with the second film, and gives back its passes. It
+  grants one render node at a time the right to send a film of the product,
+  the others in the order they asked.
 - `film_interval.h`: `FilmIntervalOf` and `FilmCosts`, how the
   coordinator chooses each render node's film interval T: each film's cost,
   from its grant to its fold, smoothed per product, and T = N·C/f, the
@@ -82,7 +82,7 @@ a run through `Coordinate` could not reach its edges:
   checkpoint's passes folded.
 - `product_progress.h`: `ProductProgress`, the passes of a product frame
   its progress line counts: those folded, plus, per render node, those its
-  heartbeats say it finished that no folded film holds yet; a lost render
+  heartbeats say it finished that no product film holds yet; a lost render
   node's are taken back off.
 - `products.h`: `ProductsOf`, the render products of a frame as the
   coordinator writes them: the RenderSettings prim read without Hydra,
@@ -101,12 +101,12 @@ the watchdog that closes a connection whose send makes no progress;
 the periodic one, written on a thread of its own while the coordinator
 answers its render nodes, and the one written at once as the run stops;
 `film_display.h`, `FilmDisplay`, a product frame on the display, from its
-folded film, copied into buffers of the display's own between two folds, its
-light converted to ACEScg, since the films swap at every fold;
-`product_film.h`, `ProductFilm`, a
-product frame on the coordinator, its ledger of passes and its films, the
-frame of the run's checkpoint taken from them and the resume of a product
-frame from one; `frame_run.h`, `FrameRun`, one frame of the run as its
+product film, copied into buffers of the display's own between two folds,
+its light converted to ACEScg, since the films swap at every fold;
+`product_frame_state.h`, `ProductFrameState`, a product frame on the
+coordinator, its ledger of passes and its product film, the frame of the
+run's checkpoint taken from them and the resume of a product frame from
+one; `frame_run.h`, `FrameRun`, one frame of the run as its
 rounds go, each acting on one event among the render nodes, until the frame
 ends; `frame_passes.h`, `FramePasses`, the passes of one frame, from the
 block that hands each out to the partial film that folds it;

@@ -26,7 +26,7 @@
 #include <vector>
 
 #include "members.h"
-#include "product_film.h"
+#include "product_frame_state.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/coordinator/coordinator.h"
 #include "umbra/coordinator/film_interval.h"
@@ -113,7 +113,7 @@ void FrameMeasures::StopTaking(const Member& member, Taking& taking) {
   if (taking.films_timed > 0) {
     const auto films = static_cast<double>(taking.films_timed);
     measures.film_seconds = taking.film_seconds / films;
-    measures.film_fold_seconds = taking.fold_seconds / films;
+    measures.folding_seconds = taking.fold_seconds / films;
   }
   taking.open = Open::kNo;
 }
@@ -149,7 +149,7 @@ void FrameMeasures::NoteHeld(Taking& taking, const FilmInterval& interval) {
   }
 }
 
-void FrameMeasures::Measure(const Member& member, ProductFilm& film) {
+void FrameMeasures::Measure(const Member& member, ProductFrameState& film) {
   const auto now = (*pace_->clock)();
   const auto since = film.since.try_emplace(member.figures.number, now).first;
   const std::chrono::duration<double> elapsed = now - since->second;
@@ -167,7 +167,7 @@ void FrameMeasures::Measure(const Member& member, ProductFilm& film) {
                   member.Name(), film.figures.product, rate);
 }
 
-void FrameMeasures::Cost(Member& member, const ProductFilm& film) {
+void FrameMeasures::Cost(Member& member, const ProductFrameState& film) {
   const std::chrono::duration<double> cost = (*pace_->clock)() - film.granted;
   member.film_costs.Add(film.figures.product, cost);
   Taking& taking = TakingOf(member);

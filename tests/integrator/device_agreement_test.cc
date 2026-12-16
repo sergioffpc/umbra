@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the comparison of two devices' films (see device_agreement.h),
+// Tests of the comparison of two device films (see device_agreement.h),
 // on films made by hand, since the devices' own comparisons need a GPU:
 // rounding within the tolerance passes, values below 1 are compared
 // absolutely and those above relatively, an infinite depth agrees only

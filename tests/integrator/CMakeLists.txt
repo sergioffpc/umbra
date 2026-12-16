@@ -4,7 +4,7 @@
 # The tests of the physical properties of light transport, which the tests
 # of every rendering module share: the chi-square test of a sampling
 # routine, the white furnace, the reciprocity of a BSDF, the agreement of two
-# devices' films and the noise of a color seen at four wavelengths. GoogleTest's assertion results are their answers.
+# device films and the noise of a color seen at four wavelengths. GoogleTest's assertion results are their answers.
 umbra_add_test_support(
   integrator
   SOURCES

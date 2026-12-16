@@ -83,14 +83,14 @@ Public headers (`include/umbra/device/`):
   commit.
 - `frame_parameters.h`: the frame parameters a device receives for each
   product besides render data: the frame's number in the run, which its
-  samples are drawn by, its shutter, its camera, its image, its
-  samples per pixel, the vars it renders and when it copies its film to the
-  host. It is apart from `device.h` so that the GPU module's ABI includes it
-  without the `Device` interface.
+  samples are drawn by, its shutter, its camera, its image, its samples per
+  pixel, the vars it renders and when it copies its device film to the host.
+  It is apart from `device.h` so that the GPU module's ABI includes it without
+  the `Device` interface.
 - `product_passes.h`: `ProductPasses`, where a frame's products take their
-  passes and send their films when another machine hands the passes out,
-  as on a render node, and `PartialFilms`, which merges the films a render
-  node's devices hand over, swap and zero, into its partial films.
+  passes and send their device films when another machine hands the passes
+  out, as on a render node, and `PartialFilms`, which merges the device films
+  a render node's devices hand over, swap and zero, into its partial films.
 - `pass_counter.h`: `PassCounter`, the counter every device takes the
   product's sample passes from, in batches, each pass one sample of every
   pixel of its data window, the last batch cut at the samples per pixel;
@@ -103,7 +103,7 @@ Public headers (`include/umbra/device/`):
   render node feeds its devices the blocks of passes it receives
   (`include/umbra/remote/blocks.h`). A counter made from the passes a
   checkpoint holds hands out only the others. A feed about to wait for
-  passes first has the device hand its film over (`FeedIdle`,
+  passes first has the device hand its device film over (`FeedIdle`,
   `FilmHandOff::BeforeWait`), so that on a render node the passes it
   rendered go while it waits.
 - `pass_ranges.h`: `PassRanges`, the passes a film holds, as sorted,
@@ -117,21 +117,21 @@ Public headers (`include/umbra/device/`):
   of a product, each batch's first pass, passes and time, for the trace the
   render pass writes after the render, and their counts and times summed,
   for the frame's figures.
-- `host_film.h`: a device hands its film and the ranges of passes it
-  holds to a `HostFilm` through a `FilmHandOff`, after its last batch and
-  after a batch when a render node's partial film raises a `CopyRequest`,
-  and `TakeFilms` merges the devices' films into the render buffers and
-  a count plane, each pixel the mean of their means weighted by their
-  counts of it, each plane as its fold kind says (`FoldPixels`), in the
-  devices' order, with the ranges of the passes merged
+- `host_film.h`: a device hands its device film and the ranges of passes it
+  holds to a `HostFilm`, the device film in host memory, through a
+  `FilmHandOff`, after its last batch and after a batch when a render node's
+  partial film raises a `CopyRequest`, and `TakeFilms` merges the device films
+  into the render buffers and a count plane, each pixel the mean of their
+  means weighted by their counts of it, each plane as its fold kind says
+  (`FoldPixels`), in the devices' order, with the ranges of the passes merged
   (`docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md`,
   `docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md`).
-  `MergeFilm` merges one film into render buffers already holding a merge
-  of others, the step `TakeFilms` repeats. On a render node, a
-  `FilmSchedule` in the frame parameters makes the hand-off swap and zero:
-  the device hands its film over when a partial film is due and restarts
-  it at zero passes, and `HostFilm::Add` adds each hand-over to what the
-  host holds, which `TakeFilms` empties as it merges it.
+  `MergeFilm` merges one film into render buffers already holding a merge of
+  others, the step `TakeFilms` repeats. On a render node, a `FilmSchedule` in
+  the frame parameters makes the hand-off swap and zero: the device hands its
+  device film over when a partial film is due and restarts it at zero passes,
+  and `HostFilm::Add` adds each hand-over to what the host holds, which
+  `TakeFilms` empties as it merges it.
 - `device_threads.h`: `OnEachDevice`, how every device commits and
   renders at the same time, each on a host thread of its own, with the
   first failure in the devices' order reported after every device has

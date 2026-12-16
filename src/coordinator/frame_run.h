@@ -33,12 +33,12 @@
 #include "frame_passes.h"
 #include "frame_write.h"
 #include "members.h"
-#include "product_film.h"
+#include "product_frame_state.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/coordinator/cancel_confirmation.h"
 #include "umbra/coordinator/coordinator.h"
-#include "umbra/coordinator/film_fold.h"
 #include "umbra/coordinator/frame_report.h"
+#include "umbra/coordinator/product_film.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/remote/protocol.h"
@@ -88,7 +88,7 @@ class FrameBook {
 // the write's error.
 using Settle = std::function<std::expected<void, core::Error>()>;
 
-// What a frame shares with its run: the two films of each product, by index,
+// What a frame shares with its run: the product film of each product, by index,
 // reserved for the run, which of them the frame before's write still holds,
 // what sizes the blocks from frame to frame, whether render nodes may join from
 // a cluster, which the run then waits for once it has none, and whether the one
@@ -96,7 +96,7 @@ using Settle = std::function<std::expected<void, core::Error>()>;
 // anything, and what confirms its cancel, its checkpoints, if any, where the
 // render nodes' figures go, and what the run does between two rounds.
 struct FrameShares {
-  std::vector<FilmFold>* folds;
+  std::vector<ProductFilm>* folds;
   const FilmRelease* previous;
   Pace* pace;
   Cluster cluster;
@@ -126,7 +126,7 @@ enum class FrameEnd : std::uint8_t {
 class FrameRun {
  public:
   // Frame `frame` of `films`, announced as `announced`, rendered by the
-  // render nodes of `members`, its products' films given from `shares`'
+  // render nodes of `members`, its product films given from `shares`'
   // folds as each is freed, its blocks sized by, and its rates measured
   // into, `shares`' pace, shown on `display`, if any; all outlive it.
   // NOLINTNEXTLINE(readability-function-size): the frame's inputs, each its
@@ -134,7 +134,7 @@ class FrameRun {
   FrameRun(
       const remote::FrameAnnouncement& announced UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      std::vector<std::unique_ptr<ProductFilm>>& films
+      std::vector<std::unique_ptr<ProductFrameState>>& films
           UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const FrameShares& shares,
       render::Display* UMBRA_NULLABLE display UMBRA_LIFETIME_CAPTURE_BY_THIS)
@@ -264,7 +264,7 @@ class FrameRun {
   // `member` is gone, lost or left, as `why` says: it is removed from the
   // run, every pass it held of the frame returns, to be handed out again
   // first, its film arriving, if any, is discarded, the next film waiting
-  // for its product's films is let go, and its unsent passes count no more
+  // for its product film is let go, and its unsent passes count no more
   // in the progress. Without a render node left, the run waits for one
   // with a cluster, and the frame is abandoned without; a run suspending
   // waits for none.
@@ -273,7 +273,7 @@ class FrameRun {
   std::uint32_t frame_;
   const remote::FrameAnnouncement* announced_;
   Members* members_;
-  std::vector<std::unique_ptr<ProductFilm>>* films_;
+  std::vector<std::unique_ptr<ProductFrameState>>* films_;
   const FilmRelease* previous_;
   Pace* pace_;
   // Whether render nodes may join from a cluster, and, without one,

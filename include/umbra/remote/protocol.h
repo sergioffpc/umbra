@@ -24,7 +24,7 @@
 //   kBlock: product frame, passes, T     ──────►  its feed takes them;
 //          ...                                    its films follow T
 //                                        ◄──────  kFilmReady: a film is due
-//   kFilmSend, once the product's film
+//   kFilmSend, once the product film
 //   is free to fold it                   ──────►
 //                                        ◄──────  kFilmHeader, kFilmChunk...
 //                                        ◄──────  kHeartbeat, every second:
@@ -53,7 +53,7 @@
 // one block to the next (include/umbra/coordinator/film_interval.h): the
 // render node schedules its partial films by the T of the last block it
 // received, kFirstFilmInterval before its first. A partial film is the merge of
-// the render node's devices' films of a product frame, each pixel's count of
+// the render node's device films of a product frame, each pixel's count of
 // samples and the running mean of each var over the passes of its ranges
 // (include/umbra/device/film_layout.h): its header first, then its count plane
 // and its vars' planes, raw float32 as the film lays them out, in chunks of at
@@ -63,7 +63,7 @@
 // entries does. A render node sends a film only once the coordinator has let it
 // (kFilmReady, then kFilmSend), one at a time per product frame, so that no
 // film waits whole in memory on either side
-// (include/umbra/coordinator/film_fold.h).
+// (include/umbra/coordinator/product_film.h).
 //
 // Every number is little-endian, as src/remote/wire.h writes it, so that a
 // coordinator and a render node may be of different architectures. A

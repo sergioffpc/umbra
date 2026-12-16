@@ -15,7 +15,7 @@
 //
 // BM_TakeFilms merges K films of a window of 1080p, 4K or 8K holding 1 or 4
 // vars (benchmarks/fixtures/films.h), each film the mean of 16 passes taken in
-// 4 batches between the other devices' batches, as a device's film of a product
+// 4 batches between the other devices' batches, as a device film of a product
 // shared by K devices holds. With ranges it also gathers the passes the merged
 // films hold, as the render pass does for a checkpoint; without, as it does for
 // a display. The films are written and the render buffers allocated and touched

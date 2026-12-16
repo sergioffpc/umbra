@@ -12,7 +12,7 @@
 // the checkpoint and a frame's tail close behind the render. But each film
 // costs the coordinator: one thread of it receives every render node's
 // messages, the films' chunks among them, and folds each chunk into the
-// product's film (include/umbra/coordinator/film_fold.h), one film at a
+// product film (include/umbra/coordinator/product_film.h), one film at a
 // time per product. While it does, the other render nodes' requests and
 // films wait. So T is the shortest that keeps the films within a fixed
 // share of the coordinator's time.

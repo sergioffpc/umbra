@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "members.h"
-#include "product_film.h"
+#include "product_frame_state.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/coordinator/film_interval.h"
 #include "umbra/coordinator/frame_report.h"
@@ -112,13 +112,13 @@ class FrameMeasures {
   // passes of `film.arriving` that has just folded whole: its passes over
   // the time since its last film, or its first block. A film that took no
   // time measures nothing.
-  void Measure(const Member& member, ProductFilm& film);
+  void Measure(const Member& member, ProductFrameState& film);
 
   // Measures what `member`'s film of `film`'s product, just folded whole,
   // cost the coordinator: the time from its grant until now, of which its
   // folds took `film.folding`. Adds it to the render node's film costs and
   // to the frame's measures of it, and chooses T again.
-  void Cost(Member& member, const ProductFilm& film);
+  void Cost(Member& member, const ProductFrameState& film);
 
   // Chooses T again for each render node in the run whose films have a
   // cost, among the render nodes in the run now

@@ -4,9 +4,9 @@
 // How the coordinator of a distributed render shows a product frame on a
 // display (include/umbra/render/display.h): from its own folded film, never
 // from a render node. The film it folds into is one of two that swap at the end
-// of each fold (include/umbra/coordinator/film_fold.h), so the display cannot
-// view it: between two folds, the current film is copied into pixels of the
-// display's own, one buffer per var of the product, its light converted to
+// of each fold (include/umbra/coordinator/product_film.h), so the display
+// cannot view it: between two folds, the current film is copied into pixels of
+// the display's own, one buffer per var of the product, its light converted to
 // ACEScg on the way (include/umbra/render/film_color.h), and the display shows
 // those until the next copy. The copy is of the floats of a film, once per film
 // folded, at most one every T per render node, small against the fold itself. A

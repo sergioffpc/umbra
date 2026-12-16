@@ -77,14 +77,14 @@
 //
 // Folding films. A partial film holds, per pixel, its count of samples and, per
 // var, the running mean of the passes of its ranges, and a pass computes the
-// same on any device, so folding the films into the product frame's film as
+// same on any device, so folding the films into the product film as
 // they arrive, each pixel weighted by its counts, gives the mean of every pass
 // rendered, the image one render node rendering every pass gives, up to the
-// rounding of the merge, in any order. Each product holds two films for the
-// run, reserved at its start for the product's largest frame, into which the
-// partial films fold chunk by chunk, and a render node sends a film only once
-// the coordinator lets it, one at a time per product
-// (include/umbra/coordinator/film_fold.h). A product frame is done once its
+// rounding of the merge, in any order. Each product holds a product film of
+// two films for the run, reserved at its start for the product's largest frame,
+// into which the partial films fold chunk by chunk, and a render node sends a
+// film only once the coordinator lets it, one at a time per product
+// (include/umbra/coordinator/product_film.h). A product frame is done once its
 // film holds every pass; a film that would fold a pass a second time fails the
 // run. Its file records how its camera saw the frame, worldToCamera and
 // worldToNDC, as the first render node to commit the frame gave them
@@ -93,7 +93,8 @@
 // Frames one after another. Once every product of frame N is done, frame
 // N+1 is announced (kFrame), with its products' paths, and N is denoised
 // and written from its films on a thread of its own while N+1 renders:
-// each product's current film holds N's final film until its write ends,
+// the current film of each product film holds N's final film until its
+// write ends,
 // and until then no film of N+1 of that product is let go (kFilmSend), so
 // that its folds wait; then both films become N+1's. The wait is rare: a
 // render node sends its first film of N+1 only once it has rendered some
@@ -135,7 +136,7 @@
 // that fails makes it leave, and one slow to render, a first pass longer than
 // any bound included, is waited for. Its connection is closed, and every pass
 // it held returns, to be handed out again first; a film of it arriving is
-// discarded, intact the product's film, and its finished, unsent passes leave
+// discarded, intact the product film, and its finished, unsent passes leave
 // the progress. A render node that leaves (kLeave), asked to stop or its device
 // failed, sends its films first, and only what no film holds returns; the run
 // goes on, warning of a failure. Without a render node left, a run of a cluster
@@ -145,7 +146,7 @@
 //
 // Checkpoints, suspend, cancel and resume. The coordinator writes its run's
 // checkpoint (include/umbra/render/checkpoint.h) from what it holds, each
-// product's current film with the passes folded into it, read between two
+// product film's current film with the passes folded into it, read between two
 // folds: it asks no render node for a copy, and sends none a message for
 // it. Since frames render one after another, the checkpoint holds one
 // frame, the current one: a periodic checkpoint due while the frame
@@ -359,7 +360,7 @@ struct RunFigures {
   // The render nodes refused, or that could not open the stage, in the
   // order they were.
   std::vector<TurnedAway> turned_away;
-  // The bytes reserved for the two films of each product, by its index:
+  // The bytes reserved for the product film of each product, by its index:
   // twice its largest frame's.
   std::vector<std::uint64_t> film_bytes;
   // How the run stopped before its last frame: kNone when it completed,
@@ -372,7 +373,7 @@ struct RunFigures {
 
 // Runs `request`'s render with the render nodes that connect to `listener`:
 // opens the stage as a render node does and computes its identity, reads
-// the settings at every frame and reserves the products' films, logging the
+// the settings at every frame and reserves the product films, logging the
 // memory at info; then, frame by frame, announces the frame, hands out its
 // passes, folds the films, and denoises and writes its products while the
 // next frame renders, as described above, calling the request's `writing`,

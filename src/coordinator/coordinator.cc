@@ -18,10 +18,10 @@
 //    configuration. Then close it: the coordinator holds no composed scene
 //    while its render nodes, the one on its own machine among them, hold
 //    theirs.
-// 2. Reserve each product's two films (FilmFold) for its largest frame,
+// 2. Reserve each product's product film (ProductFilm) for its largest frame,
 //    from the products read: the floats of the planes of the vars a device
 //    renders, as the render delegate lays them out (render::LayoutOf,
-//    device::PlanFilm; ProductFilm, product_film.h).
+//    device::PlanFilm; ProductFrameState, product_frame_state.h).
 // 3. Begin the run among the render nodes: each that connected, or
 //    connects, is sent the run, with the frame in progress, and its join is
 //    accepted when its identity is the coordinator's, refused otherwise.
@@ -47,10 +47,10 @@
 
 #include "checkpoints.h"
 #include "members.h"
-#include "product_film.h"
+#include "product_frame_state.h"
 #include "run.h"
 #include "umbra/cluster/transport.h"
-#include "umbra/coordinator/film_fold.h"
+#include "umbra/coordinator/product_film.h"
 #include "umbra/coordinator/products.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
@@ -103,12 +103,12 @@ std::expected<std::vector<render::RenderProduct>, Error> FrameProductsOf(
       });
 }
 
-// Reserves the two films of each product of the run, for its largest
+// Reserves the product film of each product of the run, for its largest
 // frame over every frame of the run: `products` are those of each frame,
 // as StageRead holds them, by their index, a product that some frames lack
 // included. Logs the memory reserved at info. Fails as FilmsOf does, and
 // with kOutOfRange when the memory cannot be had.
-std::expected<std::vector<FilmFold>, Error> ReserveFilms(
+std::expected<std::vector<ProductFilm>, Error> ReserveFilms(
     const std::vector<std::vector<render::RenderProduct>>& products) {
   std::vector<std::uint64_t> largest;
   for (std::size_t frame = 0; frame < products.size(); ++frame) {
@@ -123,10 +123,10 @@ std::expected<std::vector<FilmFold>, Error> ReserveFilms(
           std::max(largest.at(index), films->at(index)->layout.floats);
     }
   }
-  std::vector<FilmFold> folds;
+  std::vector<ProductFilm> folds;
   std::uint64_t bytes = 0;
   for (const std::uint64_t floats : largest) {
-    auto fold = FilmFold::Reserve(floats);
+    auto fold = ProductFilm::Reserve(floats);
     if (!fold.has_value()) {
       return std::unexpected(
           Error(fold.error().code(),

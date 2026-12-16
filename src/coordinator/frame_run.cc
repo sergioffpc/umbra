@@ -34,7 +34,7 @@
 #include "frame_measures.h"
 #include "frame_passes.h"
 #include "members.h"
-#include "product_film.h"
+#include "product_frame_state.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/coordinator/coordinator.h"

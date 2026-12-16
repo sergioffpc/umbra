@@ -4,7 +4,7 @@
 // The render products of a frame as the coordinator of a distributed render
 // writes them, from the RenderSettings prim read without Hydra
 // (include/umbra/ext/usd/render_settings.h): the coordinator holds no
-// scene and no render index, yet folds each product's films and writes its
+// scene and no render index, yet folds each product film and writes its
 // file, so it converts each product by the render module's rules, those the
 // render delegate commits it by (include/umbra/render/settings_products.h):
 // its file, its framing, its data window, its samples per pixel and its

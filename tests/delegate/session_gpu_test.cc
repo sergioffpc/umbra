@@ -10,7 +10,7 @@
 //
 // The two renders share all but each device's own part: the same stage,
 // the same sync, the same single-source camera rays and sampler. So their films
-// agree within the integrator's test of two devices' films
+// agree within the integrator's test of two device films
 // (tests/integrator/device_agreement.h), whose reasons hold here as for the
 // device's own comparison (tests/device/gpu/module_test.cc); this one adds what
 // a stage brings, the materials, lights and camera as the render delegate syncs

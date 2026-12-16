@@ -27,7 +27,7 @@
 #include <thread>
 #include <vector>
 
-#include "product_film.h"
+#include "product_frame_state.h"
 #include "umbra/coordinator/coordinator.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
@@ -39,10 +39,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
 
-// Which products' films a frame being written still holds: the films of
-// a product are free for the next frame's folds once its frame's film is in
+// Which product films a frame being written still holds: the product film
+// of a product is free for the next frame's folds once its frame's film is in
 // its file. A write that fails frees no film it did not write, so that the
-// frame stays in the run's films, for its checkpoint. Thread-safe.
+// frame stays in the run's product films, for its checkpoint. Thread-safe.
 class FilmRelease {
  public:
   // Nothing held.
@@ -56,7 +56,7 @@ class FilmRelease {
     return index >= held_.size() || held_.at(index) == Films::kFree;
   }
 
-  // Whether every product's films are free: every product of its frame is
+  // Whether every product film is free: every product of its frame is
   // in its file. Never, once the write has failed.
   [[nodiscard]] bool IsAllFree() const UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
@@ -70,14 +70,14 @@ class FilmRelease {
     UMBRA_ASSERT(index < held_.size(),
                  "a write frees the films of its own frame's products only");
     UMBRA_ASSERT(held_.at(index) == Films::kHeld,
-                 "a write frees a product's films once, as its file is "
+                 "a write frees a product film once, as its file is "
                  "written: freed before, the next frame would fold into "
                  "films not yet in their file");
     held_.at(index) = Films::kFree;
   }
 
  private:
-  // Whether a product's films are held.
+  // Whether a product film is held.
   enum class Films : std::uint8_t { kHeld, kFree };
   mutable std::mutex mutex_;
   // One per product, by index.
@@ -117,7 +117,7 @@ class RunDenoiser {
 
 // The write of one frame, folded whole, on a thread of its own, while the
 // next frame renders: denoises and writes each product in turn from its
-// current film, then frees the product's films for the next frame. When a
+// current film, then frees the product film for the next frame. When a
 // product cannot be written, the write ends there, failed: that product's
 // films and those after it stay the frame's, which a checkpoint then holds
 // (CheckpointOfFailed), since a frame is in its files or in the
@@ -128,7 +128,7 @@ class FrameWrite {
   // Writes `films`, of `frame`, with `denoiser`, after calling `writing`,
   // if any, with the frame's number; `denoiser` outlives it.
   FrameWrite(const WrittenFrame& frame,
-             std::vector<std::unique_ptr<ProductFilm>> films,
+             std::vector<std::unique_ptr<ProductFrameState>> films,
              RunDenoiser& denoiser UMBRA_LIFETIME_CAPTURE_BY_THIS,
              const FrameWriting& writing);
   FrameWrite(const FrameWrite&) = delete;
@@ -137,7 +137,7 @@ class FrameWrite {
   FrameWrite& operator=(FrameWrite&&) = delete;
   ~FrameWrite() = default;
 
-  // Which products' films the write still holds.
+  // Which product films the write still holds.
   [[nodiscard]] const FilmRelease& release() const UMBRA_LIFETIMEBOUND {
     return release_;
   }
@@ -183,7 +183,7 @@ class FrameWrite {
   // the films of that product and of those after it still held.
   void WriteAll(const WrittenFrame& frame, RunDenoiser& denoiser);
 
-  std::vector<std::unique_ptr<ProductFilm>> films_;
+  std::vector<std::unique_ptr<ProductFrameState>> films_;
   FilmRelease release_;
   // Written by the write's thread alone, read once it is done.
   std::expected<void, core::Error> result_;

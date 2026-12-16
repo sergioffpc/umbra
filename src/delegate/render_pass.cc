@@ -395,7 +395,7 @@ struct RenderPass::Prepared {
   ProductRender render;
   // The product's frame parameters.
   device::FrameParameters frame;
-  // The partial films made of the devices' films.
+  // The partial films made of the device films.
   device::PartialFilms partial;
   // The render's phase, from the product's start on its first device.
   std::optional<core::ProgressPhase> phase;

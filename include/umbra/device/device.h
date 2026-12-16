@@ -32,8 +32,8 @@
 // The devices that render the same product take its sample passes, one
 // sample of every pixel each, in batches from one shared counter, which
 // balances the load without measuring anything (see
-// include/umbra/device/pass_counter.h). Each device's film holds the
-// running mean of the samples it rendered, and the devices' films are
+// include/umbra/device/pass_counter.h). Each device film holds the
+// running mean of the samples it rendered, and the device films are
 // merged, each pixel weighted by its counts, into the mean of all the samples
 // (see include/umbra/device/host_film.h): on a render node, into the
 // partial films it sends its coordinator

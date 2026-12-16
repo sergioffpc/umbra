@@ -85,7 +85,7 @@ class FeedIdle {
 // with it: on a render node, the film that would send them goes out only
 // after a batch (include/umbra/device/host_film.h). So before it waits, a
 // feed has the device hand its film over (FeedIdle), from the device's own
-// thread, which alone may read the device's film.
+// thread, which alone may read the device film.
 class PassFeed {
  public:
   PassFeed() = default;
@@ -213,7 +213,7 @@ class PassCounter {
     // once fit 32 bits whatever their batches, and a machine has one per
     // device.
     UMBRA_DEBUG_ASSERT(count_ <= kMostSamplesCounted,
-                       "a device and the coordinator plan the product's film "
+                       "a device and the coordinator plan their films "
                        "before any pass is taken, and PlanFilm refuses more "
                        "samples per pixel than a film counts");
     const std::uint32_t next = next_.load(std::memory_order_relaxed);
@@ -287,7 +287,7 @@ class PassCounter {
 
   // ForEachBatch, which also has `idle`, a callable that returns what
   // `render` does, run before the feed, if any, waits for a block
-  // (FeedIdle): it hands over the device's film. Its failure stops the loop
+  // (FeedIdle): it hands over the device film. Its failure stops the loop
   // as a batch's does.
   template <typename Render, typename Idle>
   [[nodiscard]] std::invoke_result_t<const Render&, PassBatch> ForEachBatch(

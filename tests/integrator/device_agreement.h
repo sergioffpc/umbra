@@ -43,7 +43,7 @@ namespace umbra::integrator::testing {
 // the same arithmetic, which Agreement allows by default.
 inline constexpr float kRoundingAgreement = 1e-3F;
 
-// How closely two devices' films must agree.
+// How closely two device films must agree.
 struct Agreement {
   // The relative difference a value may take: of the order of float32's
   // rounding in two different implementations.

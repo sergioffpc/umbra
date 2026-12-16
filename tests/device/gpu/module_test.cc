@@ -23,7 +23,7 @@
 // transforms, interpolated motion at each ray's time and turned normals to
 // world space right, since they share none of that code; an error in either
 // would show as a region of pixels that differ, not as scattered edge pixels.
-// The comparison is the integrator's test of two devices' films
+// The comparison is the integrator's test of two device films
 // (tests/integrator/device_agreement.h).
 //
 // A second render of the scene, through a thin lens and by a camera that

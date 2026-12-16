@@ -32,7 +32,7 @@
 #include <utility>
 #include <vector>
 
-#include "product_film.h"
+#include "product_frame_state.h"
 #include "umbra/coordinator/coordinator.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
@@ -58,7 +58,7 @@ using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
 // Whether `film`'s product has a denoised var.
-bool HasDenoisedVar(const ProductFilm& film) {
+bool HasDenoisedVar(const ProductFrameState& film) {
   return std::ranges::any_of(film.slots, [](const render::BufferSlot& slot) {
     return slot.source == render::RenderVarSource::kDenoisedColor;
   });
@@ -78,7 +78,8 @@ struct FrameBuffers {
 };
 
 // The buffers of `film`, folded whole, over `planes`, its folded film.
-FrameBuffers BuffersOf(const ProductFilm& film, std::span<const float> planes) {
+FrameBuffers BuffersOf(const ProductFrameState& film,
+                       std::span<const float> planes) {
   const auto pixels = static_cast<std::size_t>(film.product.window.width()) *
                       static_cast<std::size_t>(film.product.window.height());
   FrameBuffers buffers;
@@ -108,7 +109,7 @@ FrameBuffers BuffersOf(const ProductFilm& film, std::span<const float> planes) {
 
 // The first of `film`'s buffers in `buffers` of `source`; empty when it has
 // none.
-std::span<const float> BufferOf(const ProductFilm& film,
+std::span<const float> BufferOf(const ProductFrameState& film,
                                 const FrameBuffers& buffers,
                                 render::RenderVarSource source) {
   for (std::size_t index = 0; index < film.slots.size(); ++index) {
@@ -132,7 +133,7 @@ void CopyDenoised(FrameBuffers& buffers) {
 // `denoiser`, as a phase of its own, "Denoising <file>", one image,
 // denoised once, in every denoised var; gives its figures.
 std::expected<render::DenoiseStatistics, Error> DenoiseFilm(
-    const ProductFilm& film, FrameBuffers& buffers,
+    const ProductFrameState& film, FrameBuffers& buffers,
     render::Denoiser& denoiser) {
   using enum render::RenderVarSource;
   const std::span<const float> color = BufferOf(film, buffers, kColor);
@@ -178,7 +179,7 @@ std::expected<render::DenoiseStatistics, Error> DenoiseFilm(
 // stage counts `time_codes_per_second`; gives the write's figures, its time and
 // IO measured over it.
 std::expected<render::WriteStatistics, Error> Write(
-    const ProductFilm& film, const FrameBuffers& buffers,
+    const ProductFrameState& film, const FrameBuffers& buffers,
     std::optional<double> time_code, double time_codes_per_second) {
   const core::IoMeter meter;
   const auto start = std::chrono::steady_clock::now();
@@ -210,7 +211,7 @@ std::expected<render::WriteStatistics, Error> Write(
 // Denoises `film`, folded whole, if it asks for it, with `denoiser`, and
 // writes it, a product of the frame at `time_code` of a stage that counts
 // `time_codes_per_second`; gives its report.
-std::expected<ProductReport, Error> Finish(ProductFilm& film,
+std::expected<ProductReport, Error> Finish(ProductFrameState& film,
                                            std::optional<double> time_code,
                                            double time_codes_per_second,
                                            RunDenoiser& denoiser) {
@@ -249,7 +250,7 @@ std::expected<ProductReport, Error> Finish(ProductFilm& film,
 }  // namespace
 
 FrameWrite::FrameWrite(const WrittenFrame& frame,
-                       std::vector<std::unique_ptr<ProductFilm>> films,
+                       std::vector<std::unique_ptr<ProductFrameState>> films,
                        RunDenoiser& denoiser, const FrameWriting& writing)
     : films_(std::move(films)), release_(films_.size()) {
   thread_ = std::jthread([this, frame, &denoiser, writing] {
@@ -284,7 +285,7 @@ std::expected<std::vector<ProductFrameFigures>, Error> FrameWrite::Join() {
 
 void FrameWrite::WriteAll(const WrittenFrame& frame, RunDenoiser& denoiser) {
   for (std::size_t index = 0; index < films_.size(); ++index) {
-    ProductFilm& film = *films_.at(index);
+    ProductFrameState& film = *films_.at(index);
     auto finished =
         Finish(film, frame.time_code, frame.time_codes_per_second, denoiser);
     if (!finished.has_value()) {

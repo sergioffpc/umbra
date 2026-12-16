@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // A render node's partial films; see include/umbra/device/product_passes.h.
-// A take sizes the count plane for the layout, merges the devices' films
+// A take sizes the count plane for the layout, merges the device films
 // and sends the merge under one lock, so that no other take writes the
 // render buffers or the counts while they are sent.
 

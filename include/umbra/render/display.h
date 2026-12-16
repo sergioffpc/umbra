@@ -3,7 +3,7 @@
 //
 // What shows the render products while they render: umbra's interface to a
 // viewer, which the tev display implements (apps/umbra/tev.h). A local
-// render feeds it from its render buffers, merging the devices' films every
+// render feeds it from its render buffers, merging the device films every
 // few hundred milliseconds (src/delegate/render_pass.cc); the coordinator
 // of a distributed render feeds it from the film it folds the render
 // nodes' partial films into, read between two folds
