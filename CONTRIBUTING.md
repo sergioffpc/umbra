@@ -94,6 +94,12 @@ that explains it in full.
    >
    > Have an NVIDIA GPU? Set up the host so the devcontainer sees it, and
    > `umbra devices` lists `gpu0`: see [GPU hosts](#gpu-hosts).
+   >
+   > New to umbra's design? The onboarding course in
+   > [`docs/learning/en/`](docs/learning/en/index.html) teaches where each
+   > part lives and why, with exercises; it is also in Portuguese, in
+   > [`docs/learning/pt/`](docs/learning/pt/index.html). Open its
+   > `index.html` in a browser.
 
 6. **Pick an issue and branch.** Choose an issue (open one first for
    anything beyond a small fix), then branch from `develop` with a git flow
