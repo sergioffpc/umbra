@@ -1,69 +1,85 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a run renders, writes and reports its frames one after another: see
-// src/coordinator/run.h. Its preparation, steps 0 to 3: see
+// How a run renders, writes and reports its frames one after another. See
+// src/coordinator/run.h for the run. Steps 0 to 3 prepare the run: see
 // src/coordinator/coordinator.cc.
 //
-// 4. For each frame (FrameRun, frame_run.h, which owns 4 to 4c): take the
-//    products read of it in 1, and give each a film, a ledger of passes and a
-//    progress line. Announce the frame with its products' paths to every render
-//    node, and to each as it is accepted, then answer each block request,
-//    whichever render node's, from the oldest product with passes to hand out,
-//    returned passes first, a block sized by the render node's rate on the
-//    product and its T, which the block carries, or of one pass per device that
-//    fit the frame (kCommitted) without a rate; a request the frame has none
-//    left for waits. Let each film due go once its product film is free
-//    (kFilmReady, kFilmSend), and fold it chunk by chunk as it arrives, timing
-//    the folds; once whole, its passes are no more its render node's to hold,
-//    and the rate is measured from it, and its cost, from its grant to now,
-//    with the time its folds took. Once a product holds every pass, send every
-//    render node an empty block of it, which ends that product alone, and one
-//    that joined later as it asks, and answer the requests that waited. Repeat
-//    until every product holds every pass. Rates carry from frame to frame. A
-//    product film starts on the frame only once the frame before's write has
-//    freed it (FilmRelease): until then its films due wait, and the loop
-//    looks again at each round. Count each heartbeat's finished passes and each
-//    film folded into the product frame's progress, and show the oldest product
-//    frame not yet whole: its line and, on the display, its film, copied after
-//    each fold.
-// 4a. Choose each render node's T (film_interval.h) as one of its films
-//    changes its cost, and every render node's as one joins or leaves the
-//    run; log at debug each T that changes.
-// 4b. At each round, Members loses the render nodes that are silent and
-//    those whose connection closed. A render node heard is not judged by
-//    its films: a device that fails makes it leave, and one slow to render
-//    is waited for. A render node lost, or that leaves (kLeave), is
-//    removed: the passes it held return to their ledgers, its film arriving
-//    is dropped and the next film let go, its unsent passes leave the
-//    progress, and the requests that waited are answered again. Without a
-//    render node left, wait for one with a cluster, fail without.
-// 4c. Once every render node in the run, none joining, has committed the
-//    frame and none has a device it fits, fail the run, naming the frame:
-//    none of them would ask for a pass of it.
-// 5. Once every product of the frame holds every pass, wait for the frame
-//    before's write to end, then write this frame on a thread of its own
-//    (FrameWrite, frame_write.h) while the next frame is announced and
-//    renders: denoise each product that asks for it, write its file, and
-//    free its films. A product that cannot be written ends the write there,
-//    its films and those of the products after it still held: the loop
-//    finds it at its next round, reports no such frame, writes the
-//    checkpoint of that frame (FrameWrite::CheckpointOfFailed) and fails
-//    the run.
-// 6. Keep the figures each render node sends of each frame (kFigures, or
-//    with a clean kLeave; FrameBook), and what the coordinator measured of
-//    each over the frame (FrameRun, frame_run.h): the passes and films
-//    folded, the bytes received, the rate, the passes returned, and whether
-//    it was lost or left. Once a frame's write has ended and every render
-//    node of it still in the run has sent its figures, which the loop looks
-//    at each round, or at the latest once the next frame has rendered,
-//    report the frame (FrameReport): its summary line, its hints, and the
-//    request's frame_ended.
+// 4. Render each frame (FrameRun, frame_run.h, which owns steps 4 to 4c):
+//    a. Take the products read of the frame in step 1. Give each product a
+//       film, a ledger of passes and a progress line.
+//    b. Announce the frame, with its products' paths, to every render node.
+//       Announce it to each render node accepted later as it is accepted.
+//    c. Answer each block request, whichever render node sends it. The block
+//       comes from the oldest product with passes to hand out, returned
+//       passes first. The render node's rate on the product and its T size
+//       the block, and the block carries T. Without a rate, the block holds
+//       one pass per device that fits the frame (kCommitted). A request
+//       waits when the frame has no pass left for it.
+//    d. Grant each film due once its product film is free (kFilmReady,
+//       kFilmSend). Fold the film chunk by chunk as it arrives, and time
+//       the folds.
+//    e. Once a film is whole, its passes are no longer its render node's to
+//       hold. Measure the rate from the film. Measure the film's cost, from
+//       its grant to now, with the time its folds took.
+//    f. Once a product holds every pass, send every render node an empty
+//       block of it. The empty block ends that product alone. A render node
+//       that joins later receives it when it asks. Answer the requests that
+//       waited.
+//    g. Repeat until every product holds every pass.
+//    Rates carry from frame to frame. A product film starts on the frame
+//    only once the write of the frame before has freed it (FilmRelease).
+//    Until then, the product's films due wait, and the loop looks again at
+//    each round. The product frame's progress counts each heartbeat's
+//    finished passes and each film folded. The coordinator shows the oldest
+//    product frame not yet whole: its line, and its film on the display,
+//    copied after each fold.
+// 4a. Choose each render node's T (film_interval.h). Choose it again when
+//    one of the render node's films changes its cost. Choose every render
+//    node's T again when a render node joins or leaves the run. Log at debug
+//    each T that changes.
+// 4b. At each round, Members loses the render nodes that are silent, and
+//    those whose connection closed. The coordinator does not judge a render
+//    node that is heard by its films. A device that fails makes its render
+//    node leave. A render node slow to render is waited for. The coordinator
+//    removes a render node that is lost or leaves (kLeave):
+//    - the passes it held return to their ledgers;
+//    - its film arriving is dropped, and the next film is granted;
+//    - its unsent passes leave the progress;
+//    - the requests that waited are answered again.
+//    When no render node is left, wait for one with a cluster, and fail
+//    without one.
+// 4c. Fail the run, naming the frame, once every render node in the run has
+//    committed the frame and none has a device that fits it. No render node
+//    is joining at that point. None of the render nodes would ask for a pass
+//    of the frame.
+// 5. Write the frame once every product of it holds every pass. First wait
+//    for the write of the frame before to end. Then write this frame on a
+//    thread of its own (FrameWrite, frame_write.h), while the next frame is
+//    announced and renders:
+//    a. Denoise each product that asks for it.
+//    b. Write the product's file.
+//    c. Free the product's films.
+//    A product that cannot be written ends the write there. Its films, and
+//    those of the products after it, stay held. The loop finds the failure
+//    at its next round. It reports no such frame, writes the checkpoint of
+//    that frame (FrameWrite::CheckpointOfFailed) and fails the run.
+// 6. Keep the figures each render node sends of each frame (FrameBook).
+//    They come in kFigures, or with a clean kLeave. Keep too what the
+//    coordinator measured of each render node over the frame (FrameRun,
+//    frame_run.h). That is the passes and films folded, the bytes received
+//    and the rate. It is also the passes returned, and whether the render
+//    node was lost or left. Report the
+//    frame (FrameReport) once two things hold: its write has ended, and
+//    every render node of it still in the run has sent its figures. The
+//    loop checks this at each round. At the latest, the report comes once
+//    the next frame has rendered. The report is the frame's summary line,
+//    its hints, and the request's frame_ended.
 // 7. Once the last write has ended, end the run (kEnd) for every render
-//    node accepted, wait for their figures of the last frame, at most
-//    kSilence of the clock, report it, log the cluster map
-//    (include/umbra/coordinator/cluster_map.h), then each finding of the
-//    run's hints once, and close every connection.
+//    node accepted. Wait for their figures of the last frame, at most
+//    kSilence of the clock, and report that frame. Log the cluster map
+//    (include/umbra/coordinator/cluster_map.h), and then each finding of
+//    the run's hints once. Close every connection.
 
 #include "run.h"
 
@@ -109,8 +125,9 @@ using ::umbra::cluster::MessageKind;
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The number a product frame's progress counts the passes of the
-// checkpoint it resumes from under: no render node's, which number from 1.
+// The number under which a product frame's progress counts the passes of
+// the checkpoint it resumes from. No render node has it, since render nodes
+// number from 1.
 constexpr std::uint32_t kCheckpointNode = 0;
 
 }  // namespace
@@ -172,9 +189,9 @@ std::expected<render::RunStop, Error> Run::RenderAll(RunFigures& figures) {
     }
     auto ran = RunFrame(frame, *films,
                         writing_ != nullptr ? writing_->release() : none);
-    // Every film of the frame before is free once the frame has
-    // rendered, or stopped: its write has ended, or ends now; it is
-    // reported then, its figures in or not.
+    // Every film of the frame before is free once this frame has rendered
+    // or stopped. The write of the frame before has ended, or ends now. The
+    // run reports that frame then, whether its figures are in or not.
     if (auto joined = JoinedAndReported(figures); !joined.has_value()) {
       return std::unexpected(joined.error());
     }

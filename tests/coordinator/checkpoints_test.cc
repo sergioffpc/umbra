@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a coordinator (include/umbra/coordinator/coordinator.h)
-// checkpoints, suspends, cancels and resumes its run, against render nodes
-// the test plays by hand over an InMemoryNetwork, with a clock the test
+// Tests how a coordinator (include/umbra/coordinator/coordinator.h) writes
+// checkpoints, and suspends, cancels and resumes its run. The test plays
+// render nodes by hand over an InMemoryNetwork, with a clock that the test
 // steps (tests/coordinator/fake_render_node.h).
 //
 // The checkpoint holds what the coordinator folded, read from its own
-// film: a periodic one is written with no message to a render node. A
-// suspend asks each render node to stop, folds the films they send as
-// they leave, writes the checkpoint and ends the run; a cancel ends it at
-// once and deletes the checkpoint; the last render node lost without a
-// cluster leaves a checkpoint behind. A run resumed from it hands out only
-// the passes the checkpoint lacks, so that every pass is folded once, by
-// whichever render nodes join it.
+// product film. The tests check these properties:
+//
+// 1. The coordinator writes a periodic checkpoint without a message to any
+//    render node.
+// 2. A suspend asks each render node to stop. The coordinator folds the
+//    partial films that the render nodes send as they leave. Then it writes
+//    the checkpoint and ends the run.
+// 3. A cancel ends the run at once and deletes the checkpoint.
+// 4. In a run without a cluster, losing the last render node leaves a
+//    checkpoint behind.
+// 5. A run resumed from a checkpoint hands out only the passes the
+//    checkpoint lacks. So every pass folds once, whichever render nodes
+//    join the run.
+// 6. The coordinator refuses, and keeps, a checkpoint it cannot resume.
 
 #include <gtest/gtest.h>
 
@@ -54,8 +61,9 @@ class CheckpointsTest : public testing::Test {
   }
 };
 
-// The checkpoints of a run in the directory `directory`, every `interval`,
-// starting as `start` says, its stops asked by `control`, if any.
+// Configures a run's checkpoints. The run writes them into `directory`,
+// every `interval`, and starts as `start` says. The run takes its stops
+// from `control`, when it is given.
 Configure WithCheckpoints(const std::filesystem::path& directory,
                           std::chrono::seconds interval,
                           RunStart start = RunStart::kNew,
@@ -72,8 +80,8 @@ Configure WithCheckpoints(const std::filesystem::path& directory,
   };
 }
 
-// Waits for a file at `path`, up to the test's patience; gives whether
-// one came.
+// Waits for a file at `path`, up to the test's patience. Returns whether
+// the file appears.
 bool AwaitFile(const std::filesystem::path& path) {
   const auto start = std::chrono::steady_clock::now();
   while (std::chrono::steady_clock::now() - start < kPatience) {
@@ -85,7 +93,7 @@ bool AwaitFile(const std::filesystem::path& path) {
   return false;
 }
 
-// The passes of the one product of the checkpoint at `path`.
+// Returns the pass ranges of the one product of the checkpoint at `path`.
 PassRanges PassesIn(const std::filesystem::path& path) {
   const auto stored = resume::ReadCheckpoint(path.string());
   EXPECT_TRUE(stored.has_value()) << stored.error().message();
@@ -96,6 +104,9 @@ PassRanges PassesIn(const std::filesystem::path& path) {
   return stored->frame.products.front().ranges;
 }
 
+// A checkpoint interval writes what has folded, and sends no render node a
+// message. The interval is 2 s, and the clock moves on 3 s. The checkpoint
+// holds pass 0, the one pass folded. A completed run then deletes it.
 TEST_F(CheckpointsTest,
        AnIntervalWritesWhatIsFoldedWithNoMessageToARenderNode) {
   auto stage = StageRender::Open(scripted::StageOf(8));
@@ -109,8 +120,8 @@ TEST_F(CheckpointsTest,
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
   node.SendFilm(0, 0, 1);
-  // Answered once the film before has folded: the coordinator reads a
-  // render node's messages in order.
+  // The coordinator answers once the partial film before has folded. It
+  // reads a render node's messages in order.
   const Passes held = node.Ask(0);
 
   run.clock().Advance(std::chrono::seconds(3));
@@ -119,7 +130,7 @@ TEST_F(CheckpointsTest,
   EXPECT_TRUE(node.StaysQuiet());
   EXPECT_EQ(PassesIn(checkpoint), PassRanges({{.first = 0, .end = 1}}));
 
-  // The run completes, and its checkpoint goes.
+  // The run completes, and the coordinator deletes its checkpoint.
   node.SendFilm(0, held.first, held.second);
   std::uint32_t folded = held.second;
   while (folded < 8) {
@@ -136,11 +147,14 @@ TEST_F(CheckpointsTest,
   EXPECT_FALSE(std::filesystem::exists(checkpoint));
 }
 
-// Every run writes its checkpoint every kCheckpointInterval, 15 minutes of
-// the coordinator's clock, unless its request says otherwise. The render
-// node leaves once its film is folded, so that the clock can move on by
-// minutes without the coordinator finding it silent; the run, of a
-// cluster, waits for another, and goes on taking its checkpoints.
+// A run writes its checkpoint every kCheckpointInterval, unless its
+// request says otherwise. kCheckpointInterval is 15 minutes of the
+// coordinator's clock.
+//
+// The render node leaves once its partial film folds. So the clock can move
+// on by minutes without the coordinator finding the render node silent.
+// The run belongs to a cluster, so it waits for another render node. It
+// keeps writing its checkpoints meanwhile.
 TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
   EXPECT_EQ(kCheckpointInterval, std::chrono::minutes(15));
   auto stage = StageRender::Open(scripted::StageOf(8));
@@ -165,27 +179,32 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
   node.Leave("the test is done with it");
   EXPECT_EQ(node.Next().kind, MessageKind::kNone);
 
-  // A second short of the interval, none is written, however many rounds
-  // the coordinator makes.
+  // A second short of the interval, the coordinator writes no checkpoint,
+  // however many rounds it makes.
   run.clock().Advance(kCheckpointInterval - std::chrono::seconds(1));
   std::this_thread::sleep_for(std::chrono::milliseconds(200));
   EXPECT_FALSE(std::filesystem::exists(checkpoint));
-  // At the interval, one is.
+  // At the interval, the coordinator writes one.
   run.clock().Advance(std::chrono::seconds(1));
   ASSERT_TRUE(AwaitFile(checkpoint));
 
-  // The file is read only once the run has ended, its periodic writer
-  // joined: the suspend waits for it, then writes the checkpoint once more,
-  // of the same passes, since no render node has sent any since.
+  // The test reads the file only after the run ends and its periodic
+  // writer is joined. The suspend waits for that writer. Then the suspend
+  // writes the checkpoint once more, of the same passes. No render node
+  // sends passes in between.
   control.Request(render::RunStop::kSuspend);
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, render::RunStop::kSuspend);
-  // The periodic one and the suspend's: no other.
+  // The run writes two checkpoints: the periodic one and the suspend's.
   EXPECT_EQ(figures->checkpoints.written, 2U);
   EXPECT_EQ(PassesIn(checkpoint), PassRanges({{.first = 0, .end = 1}}));
 }
 
+// A suspend stops the render nodes, folds the partial films they still
+// send, and writes a checkpoint. The render node holds pass 1 when the
+// suspend comes. Its last partial film folds, so the checkpoint holds passes
+// 0 and 1.
 TEST_F(CheckpointsTest,
        ASuspendStopsTheRenderNodesFoldsTheirFilmsAndCheckpoints) {
   auto stage = StageRender::Open(scripted::StageOf(8));
@@ -204,7 +223,7 @@ TEST_F(CheckpointsTest,
 
   control.Request(render::RunStop::kSuspend);
   EXPECT_EQ(node.Next().kind, MessageKind::kStop);
-  // No more blocks once suspended: the request goes unanswered.
+  // A suspended run hands out no more blocks. The request goes unanswered.
   node.AskOnly(0);
   EXPECT_TRUE(node.StaysQuiet());
   node.SendFilm(0, 1, 2);
@@ -219,6 +238,9 @@ TEST_F(CheckpointsTest,
             PassRanges({{.first = 0, .end = 2}}));
 }
 
+// A cancel ends the run and deletes its checkpoint. A checkpoint of an
+// earlier run is in the run directory. The cancel ends the render node, and
+// the file is gone.
 TEST_F(CheckpointsTest, ACancelEndsTheRunAndDeletesTheCheckpoint) {
   auto stage = StageRender::Open(scripted::StageOf(8));
   ASSERT_TRUE(stage.has_value());
@@ -241,6 +263,10 @@ TEST_F(CheckpointsTest, ACancelEndsTheRunAndDeletesTheCheckpoint) {
   EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint"));
 }
 
+// When the run loses its last render node, it writes a checkpoint and
+// fails. A resumed run hands out only the passes the checkpoint lacks. The
+// first run folds pass 0 and loses pass 1. Two render nodes then render
+// passes 1 to 8, and every pass folds once.
 TEST_F(CheckpointsTest,
        TheLastRenderNodeLostLeavesACheckpointTheRunResumesFrom) {
   auto opened = StageRender::Open(scripted::StageOf(8));
@@ -266,8 +292,8 @@ TEST_F(CheckpointsTest,
   EXPECT_EQ(PassesIn(directory / "checkpoint"),
             PassRanges({{.first = 0, .end = 1}}));
 
-  // Resumed, by two render nodes this time, it hands out only the passes
-  // the checkpoint lacks, and folds every pass once.
+  // Two render nodes resume the run this time. The run hands out only the
+  // passes the checkpoint lacks, and folds every pass once.
   CoordinatorRun resumed(
       stage, 1, Cluster::kNo,
       WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
@@ -289,7 +315,8 @@ TEST_F(CheckpointsTest,
   }
   EXPECT_TRUE(first.NextBlock().IsEmpty());
   EXPECT_TRUE(second.NextBlock().IsEmpty());
-  // Each answers the end with its figures, which the run waits for.
+  // Each render node answers the end with its figures. The run waits for
+  // them.
   EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
   EXPECT_EQ(second.Next().kind, MessageKind::kEnd);
   const auto figures = resumed.Result();
@@ -301,6 +328,9 @@ TEST_F(CheckpointsTest,
   EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint"));
 }
 
+// A run refuses to resume from a checkpoint another build wrote, and keeps
+// the file. The checkpoint names another version of umbra, so the run fails
+// before it hands out a pass.
 TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
   auto opened = StageRender::Open(scripted::StageOf(8));
   ASSERT_TRUE(opened.has_value());
@@ -343,10 +373,10 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
   EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
 }
 
-// A checkpoint of this run and this build in everything but its color, which
-// holds RGB, cannot be resumed: its means would fold into a film of XYZ. A
-// build of an unknown commit tells its checkpoints from another's by this
-// alone.
+// A checkpoint whose color holds RGB cannot be resumed. Its means would
+// fold into a product film of XYZ. The checkpoint matches this run and this
+// build in everything else. A build of an unknown commit tells its
+// checkpoints from another build's by the color alone.
 TEST_F(CheckpointsTest, RefusesToResumeFilmsOfRgb) {
   auto opened = StageRender::Open(scripted::StageOf(8));
   ASSERT_TRUE(opened.has_value());
@@ -384,9 +414,9 @@ TEST_F(CheckpointsTest, RefusesToResumeFilmsOfRgb) {
   EXPECT_TRUE(std::filesystem::exists(checkpoint));
 }
 
-// A checkpoint that cannot be read, cut short or overwritten, cannot be
-// resumed either: the run refuses it as it refuses one of another run, and
-// keeps it.
+// A checkpoint that cannot be read cannot be resumed either. The file may
+// be cut short or overwritten. The run refuses it, as it refuses another
+// run's checkpoint, and keeps the file.
 TEST_F(CheckpointsTest, RefusesToResumeFromACorruptCheckpoint) {
   auto opened = StageRender::Open(scripted::StageOf(8));
   ASSERT_TRUE(opened.has_value());

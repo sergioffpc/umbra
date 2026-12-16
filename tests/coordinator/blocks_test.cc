@@ -1,27 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a coordinator (include/umbra/coordinator/coordinator.h)
-// sizes the blocks of passes it hands out, against a render node the test
-// plays by hand over an InMemoryNetwork, with a clock the test steps
+// Tests how a coordinator (include/umbra/coordinator/coordinator.h) sizes
+// and hands out its blocks of passes. The test plays render nodes by hand
+// over an InMemoryNetwork, with a clock that the test steps
 // (tests/coordinator/fake_render_node.h).
 //
-// A block holds the passes the render node renders in T at the rate the
-// coordinator measured from its partial films: the passes of each film over the
-// time since the last, or since the first block. So the test sends films of
-// known passes at known times of the clock, and expects each block to be
-// rate × T passes, at least 1, at most those left; a render node with no rate
-// yet gets one pass per device that fit the frame; and a product frame starts
-// from the rate of the same product at the frame before.
+// A block holds the passes that the render node renders in its film
+// interval T. The coordinator measures the render node's rate from its
+// partial films. The rate is a partial film's passes over the time since
+// the last partial film, or since the first block. So the test sends
+// partial films of known passes at known times of the clock. It expects
+// each block to hold these passes:
 //
-// Several render nodes: whichever asks while the frame has passes gets a
-// block, of the oldest product that has passes to hand out, none kept for
-// another; a product whose passes are all handed out but not yet folded
-// holds up no request, which takes the next product's. Once the frame's
-// passes run out, a request waits; once a product's every pass is folded,
-// every render node is told that none is left of it, and a request waits
-// for the next frame once the frame has none. A render node that
-// joins mid-run is sent the frame in progress, and takes part from it.
+//   passes = rate × T, at least 1, at most the passes left
+//
+// For example, 8 passes a second and T = 1 s give a block of 8 passes.
+//
+// Two more rules size a block:
+//
+// 1. A render node with no rate yet gets one pass per device that fits the
+//    frame.
+// 2. A product frame starts from the rate of the same product at the frame
+//    before.
+//
+// With several render nodes, the coordinator hands out blocks this way:
+//
+// a. Any render node that asks while the frame has passes gets a block.
+//    The block is of the oldest product that has passes to hand out. The
+//    coordinator keeps no passes for another render node.
+// b. A product whose passes are all handed out, but not yet folded, holds
+//    up no request. The request takes the next product's passes.
+// c. Once the frame's passes run out, a request waits.
+// d. Once every pass of a product is folded, the coordinator tells every
+//    render node that the product has no pass left.
+// e. Once the frame has no pass left, a request waits for the next frame.
+// f. A render node that joins mid-run gets the frame in progress, and takes
+//    part from that frame on.
 
 #include <gtest/gtest.h>
 
@@ -54,12 +69,17 @@ class BlocksTest : public testing::Test {
   }
 };
 
-// A render node of 2 devices, whose films cost the coordinator nothing, so
-// that its T stays at 1 s, gets a first block of 2 passes, one per device;
-// then 2 passes a second, measured from its first film, make a block of 2;
-// then 2 passes in a quarter of a second make 8 a second, and blocks of 8,
-// the last cut to the 8 passes left; a film that took no time leaves the
-// rate as it was.
+// A block holds the passes that the render node renders in T at its
+// measured rate. The render node has 2 devices. Its partial films cost the
+// coordinator nothing, so its T stays at 1 s. The blocks go this way:
+//
+// 1. The first block holds 2 passes, one per device.
+// 2. The first partial film measures 2 passes a second, so the next block
+//    holds 2.
+// 3. 2 passes in a quarter of a second make 8 a second, so the blocks
+//    hold 8.
+// 4. A partial film that takes no time leaves the rate as it is.
+// 5. The last block holds the 8 passes left.
 TEST_F(BlocksTest, SizesABlockToRenderInTAtTheMeasuredRate) {
   CoordinatorRun run(20, 1);
   FakeRenderNode node(run, 2);
@@ -85,9 +105,9 @@ TEST_F(BlocksTest, SizesABlockToRenderInTAtTheMeasuredRate) {
   EXPECT_EQ(figures->products.front().films, 4U);
 }
 
-// With no rate yet, the first block is one pass per device that fit the
-// frame: a render node of 3 devices, one of which sits the frame out, gets
-// 2 passes.
+// With no rate yet, the first block holds one pass per device that fits
+// the frame. A render node of 3 devices, one of which sits the frame out,
+// gets 2 passes.
 TEST_F(BlocksTest, AFirstBlockIsOnePassPerDeviceThatFitTheFrame) {
   CoordinatorRun run(4, 1);
   FakeRenderNode node(run, 3, 1);
@@ -104,8 +124,8 @@ TEST_F(BlocksTest, AFirstBlockIsOnePassPerDeviceThatFitTheFrame) {
   ASSERT_TRUE(run.Result().has_value());
 }
 
-// A rate never falls below a pass per block: a render node of 1 device
-// that took 2.5 s over its first pass, with T = 1 s, gets blocks of 1.
+// A block never holds less than one pass. A render node of 1 device takes
+// 2.5 s over its first pass, with T = 1 s. It gets blocks of 1 pass.
 TEST_F(BlocksTest, HandsOutOnePassAtLeast) {
   CoordinatorRun run(3, 1);
   FakeRenderNode node(run, 1);
@@ -125,9 +145,10 @@ TEST_F(BlocksTest, HandsOutOnePassAtLeast) {
   EXPECT_TRUE(run.Result().has_value());
 }
 
-// A render node of 1 device renders 2 passes a second at frame 0, with
-// T = 1 s; at frame 1 its first block is 2 passes, the rate of the same
-// product at the frame before, not 1 for its device.
+// A product frame starts from the rate of the same product at the frame
+// before. A render node of 1 device renders 2 passes a second at frame 0,
+// with T = 1 s. At frame 1, its first block holds 2 passes, not 1 for its
+// one device.
 TEST_F(BlocksTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
   CoordinatorRun run(4, 2);
   FakeRenderNode node(run, 1);
@@ -158,9 +179,10 @@ TEST_F(BlocksTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
   EXPECT_TRUE(run.Result().has_value());
 }
 
-// Two render nodes of 1 device each ask in turn, each getting the next
-// block, whichever asks; their films make the frame whole, and once they
-// have folded, both are told the product has no pass left.
+// Any render node that asks while the frame has passes gets a block. Two
+// render nodes of 1 device each ask in turn, and each gets the next block.
+// Their partial films make the frame whole. Once those films fold, the
+// coordinator tells both that the product has no pass left.
 TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsABlockWhileTheFrameHasPasses) {
   CoordinatorRun run(3, 1);
   FakeRenderNode first(run, 1, 0, "render-01");
@@ -190,10 +212,14 @@ TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsABlockWhileTheFrameHasPasses) {
   EXPECT_EQ(figures->products.front().films, 2U);
 }
 
-// A render node that asks once every pass of the frame is handed gets no
-// answer: its request waits, since a pass handed out may yet come back,
-// until the frame's films are folded, when it is told that none is left,
-// and the next frame is announced, whose passes it then gets.
+// A request at the frame's end waits for the next frame. The render node
+// asks once every pass of the frame is handed out. The coordinator does
+// not answer yet, since a pass handed out may still come back. Once the
+// frame's partial films fold, the coordinator does three things:
+//
+// 1. It tells the render node that no pass is left.
+// 2. It announces the next frame.
+// 3. It answers the request with passes of the next frame.
 TEST_F(BlocksTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
   CoordinatorRun run(2, 2);
   FakeRenderNode node(run, 2);
@@ -214,9 +240,11 @@ TEST_F(BlocksTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
   EXPECT_TRUE(run.Result().has_value());
 }
 
-// A render node that joins while the second of two frames renders is sent
-// that frame in its run, is announced it once accepted, and takes passes
-// of it beside the render node that rendered the first.
+// A render node that joins mid-run takes part from the frame in progress.
+// It joins while the second of two frames renders. The coordinator sends
+// it that frame in the run, and announces the frame once it accepts the
+// render node. The new render node then takes passes of the frame beside
+// the first render node.
 TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
   CoordinatorRun run(4, 2);
   FakeRenderNode first(run, 1, 0, "render-01");
@@ -231,8 +259,8 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
   ASSERT_EQ(first.AwaitFrame(), 1U);
   EXPECT_EQ(first.Ask(1), (Passes{0, 4}));
 
-  // The first render node holds every pass of frame 1 but has sent none:
-  // the second joins mid-frame, and its request waits.
+  // The first render node holds every pass of frame 1, and has sent none.
+  // The second render node joins mid-frame, and its request waits.
   FakeRenderNode second(run, 1, 0, "render-02");
   const auto joined = second.Join();
   ASSERT_TRUE(joined.has_value());
@@ -284,7 +312,8 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidFrameTakesItsPassesLeft) {
             device::PassRanges({{.first = 0, .end = 4}}));
 }
 
-// The run of a frame of two products of `samples` samples per pixel each.
+// Returns a run of one frame of two products, of `samples` samples per
+// pixel each.
 std::unique_ptr<CoordinatorRun> TwoProductRun(std::uint32_t samples) {
   auto stage = StageRender::Open(StageOf(samples, 2));
   if (!stage.has_value()) {
@@ -294,15 +323,17 @@ std::unique_ptr<CoordinatorRun> TwoProductRun(std::uint32_t samples) {
   return std::make_unique<CoordinatorRun>(*std::move(stage), 1);
 }
 
-// The product frame and passes of `block`, as a test compares them.
+// Returns the product and the passes of `block`, in a form a test can
+// compare.
 std::pair<std::uint32_t, Passes> Of(const remote::PassBlock& block) {
   return {block.product.product, {block.passes.first, block.passes.end}};
 }
 
 // A product whose passes are all handed out, and not yet folded, holds up
-// no request: the next takes the next product's passes at once, so that
-// the render node's devices move on while the films of the first come.
-// Each product is told it has no pass left once its own films are folded.
+// no request. The next request takes the next product's passes at once.
+// So the render node's devices move on while the first product's partial
+// films arrive. The coordinator ends each product, with an empty block,
+// once that product's own partial films fold.
 TEST_F(BlocksTest, AProductWithNoPassLeftToHandOutHoldsUpNoRequest) {
   const auto run = TwoProductRun(2);
   ASSERT_NE(run, nullptr);
@@ -320,9 +351,9 @@ TEST_F(BlocksTest, AProductWithNoPassLeftToHandOutHoldsUpNoRequest) {
   EXPECT_TRUE(run->Result().has_value());
 }
 
-// Passes of an earlier product returned by a render node lost go to the
-// next request first, though the render node that asks has moved on to a
-// later product: its devices go back to the product they left.
+// A lost render node's passes of an earlier product go to the next
+// request first. The render node that asks has moved on to a later
+// product. Its devices go back to the product they left.
 TEST_F(BlocksTest, PassesReturnedOfAProductLeftAreHandedOutFirst) {
   const auto run = TwoProductRun(2);
   ASSERT_NE(run, nullptr);
@@ -337,7 +368,8 @@ TEST_F(BlocksTest, PassesReturnedOfAProductLeftAreHandedOutFirst) {
   EXPECT_EQ(Of(lost.AskProduct(0)), (std::pair{0U, Passes{1, 2}}));
   EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{1U, Passes{0, 1}}));
   EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{1U, Passes{1, 2}}));
-  // Every pass handed out: the request waits, until the loss returns one.
+  // Every pass is handed out, so the request waits. It waits until the lost
+  // render node returns its passes.
   lost.Vanish();
   EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{0U, Passes{1, 2}}));
   node.SendProductFilm(0, 0, 0, 2);
@@ -348,8 +380,9 @@ TEST_F(BlocksTest, PassesReturnedOfAProductLeftAreHandedOutFirst) {
   EXPECT_TRUE(run->Result().has_value());
 }
 
-// A render node that joins once a product is folded, and so missed its
-// end, is told of it (an empty block) before its first block.
+// A render node that joins after a product ends learns of that end. It
+// missed the product's empty block. The coordinator sends that empty block
+// before the render node's first block.
 TEST_F(BlocksTest, ARenderNodeJoiningAfterAProductEndedIsToldOfIt) {
   const auto run = TwoProductRun(1);
   ASSERT_NE(run, nullptr);

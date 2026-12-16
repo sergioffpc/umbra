@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator of a distributed render shows a product frame on a
-// display (include/umbra/render/display.h): from its own folded film, never
-// from a render node. The film it folds into is one of two that swap at the end
-// of each fold (include/umbra/coordinator/product_film.h), so the display
-// cannot view it: between two folds, the current film is copied into pixels of
-// the display's own, one buffer per var of the product, its light converted to
-// ACEScg on the way (include/umbra/render/film_color.h), and the display shows
-// those until the next copy. The copy is of the floats of a film, once per film
-// folded, at most one every T per render node, small against the fold itself. A
-// denoised var has no plane in the film: it shows nothing on the coordinator's
-// display, whose product frame has left it by the time the frame is denoised.
+// How the coordinator shows a product frame on the display
+// (include/umbra/render/display.h). It shows its own product film, never a
+// render node's film.
+//
+// The product film is one of two films that swap at the end of each fold
+// (include/umbra/coordinator/product_film.h). So the display cannot view it
+// directly. Instead, between two folds, the coordinator copies the current
+// film into pixels the display owns:
+//
+// - one buffer per render var of the product;
+// - light converted to ACEScg on the way (include/umbra/render/film_color.h).
+//
+// The display shows those pixels until the next copy. The coordinator copies
+// once per folded film. That is at most one copy every film interval T per
+// render node. Each copy is small next to the fold itself.
+//
+// The denoised color has no plane in the film. So it shows nothing on the
+// coordinator's display. The product frame has left the display by the time
+// the frame is denoised.
 
 #pragma once
 
@@ -31,13 +39,13 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
 
-// One product frame on a display, from Begin, at its construction, to End,
-// at its destruction.
+// One product frame on the display. The constructor calls the display's
+// Begin, and the destructor calls its End.
 class FilmDisplay {
  public:
-  // Shows `product` on `display`: its film lays out, as `layout`, the
-  // planes of those of `slots` a device renders, in their order, the
-  // product's vars' slots first. All outlive it.
+  // Shows `product` on `display`. The film's `layout` holds a plane for each
+  // of `slots` that a device renders, in order. The product's render vars
+  // are the first slots. All four arguments outlive the FilmDisplay.
   FilmDisplay(render::Display& display UMBRA_LIFETIME_CAPTURE_BY_THIS,
               const render::RenderProduct& product
                   UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -50,23 +58,29 @@ class FilmDisplay {
   // Ends the display of the product frame.
   ~FilmDisplay();
 
-  // Copies `film`, the product frame's folded film, of the layout's floats,
-  // into the display's pixels, and has it show the whole data window.
+  // Copies `film`, the product frame's folded film, into the display's
+  // pixels. `film` has the layout's size. Then the display shows the whole
+  // data window.
   void Show(std::span<const float> film);
 
  private:
+  // The display, which outlives the FilmDisplay.
   render::Display* display_;
+  // The product, which outlives the FilmDisplay.
   const render::RenderProduct* product_;
-  // Where a var's plane starts in the film, and what it holds.
+  // Where a render var's plane lies in the film, and what it holds.
   struct Plane {
+    // The plane's first float in the film.
     std::size_t offset = 0;
+    // What the plane's values are, and so how they convert for display.
     render::FilmValue value = render::FilmValue::kAsShown;
   };
-  // Each var's plane, in the product's order; none for a var a device does
-  // not render.
+  // Each render var's plane, in the product's order. None for a render var
+  // that no device renders.
   std::vector<std::optional<Plane>> planes_;
-  // Each var's pixels, which the display shows, and the vars over them.
+  // Each render var's pixels, which the display shows.
   std::vector<std::vector<float>> pixels_;
+  // The render vars as the display sees them, over pixels_.
   std::vector<render::RenderedVar> vars_;
 };
 

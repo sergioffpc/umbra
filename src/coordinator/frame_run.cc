@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a frame of a run goes round by round until it ends: see
+// How a frame of a run goes, round by round, until it ends. See
 // frame_run.h.
 //
-// 1. Each round first does what the run does between two rounds (Settle),
-//    moves the display and the progress lines on to the oldest product
-//    frame not yet whole, and starts the films of each product that the
-//    frame before's write has freed, answering the films that waited for
-//    them.
-// 2. It ends the frame once every product holds every pass, as the run is
-//    asked to stop, or once the render node the run counts on is gone;
-//    writes the periodic checkpoint when it is due, once the frame before
-//    is written whole; then acts on the next event among the render nodes.
-// 3. A frame that every render node in the run has committed with no
-//    device that fits fails the run, naming it.
+// 1. Starting a round. Each round:
+//    a. does what the run does between two rounds (Settle);
+//    b. moves the display and the progress lines on to the oldest product
+//       frame not yet whole;
+//    c. starts each product film that the write of the frame before has
+//       freed, and answers the films that waited for it.
+// 2. Ending or acting. The round ends the frame in three cases:
+//    a. every product holds every pass;
+//    b. the run is asked to stop;
+//    c. the render node the run counts on is gone.
+//    Otherwise the round writes the periodic checkpoint when it is due,
+//    once the frame before is written whole. Then it acts on the next
+//    event among the render nodes.
+// 3. Failing. When every render node in the run has committed the frame
+//    with no device that fits, the run fails, naming the frame.
 
 #include "frame_run.h"
 
@@ -53,7 +57,8 @@ using ::umbra::cluster::MessageKind;
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// A failure of the run with the render node: kUnavailable with `message`.
+// An error that fails the run for want of a render node: kUnavailable,
+// with `message`.
 Error Lost(std::string_view message) {
   return {ErrorCode::kUnavailable, std::string(message)};
 }

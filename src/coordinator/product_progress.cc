@@ -2,9 +2,11 @@
 // Copyright The Umbra Authors
 //
 // How the coordinator counts a product frame's progress from heartbeats and
-// films; the reasons are in include/umbra/coordinator/product_progress.h.
-// Each change recomputes the one render node's unsent passes and moves the
-// phase by the difference.
+// films. The reasons are in include/umbra/coordinator/product_progress.h.
+//
+// 1. A change reaches one render node: a heartbeat, a folded film, or a loss.
+// 2. The coordinator recomputes that render node's unsent passes.
+// 3. The coordinator moves the phase by the difference in progress.
 
 #include "umbra/coordinator/product_progress.h"
 
@@ -20,7 +22,7 @@ namespace umbra::coordinator {
 template <typename Change>
 void ProductProgress::Update(std::uint32_t render_node, const Change& change) {
   Sender& sender = senders_[render_node];
-  // In 64 bits: a heartbeat may say any 32-bit count is finished, and the
+  // The sum is in 64 bits. A heartbeat may report any 32-bit count, and the
   // folded passes add to it.
   const std::uint64_t before = std::uint64_t{folded_} + sender.Unsent();
   change(sender);
@@ -37,7 +39,8 @@ void ProductProgress::Update(std::uint32_t render_node, const Change& change) {
 
 void ProductProgress::Heard(std::uint32_t render_node, std::uint32_t finished) {
   Update(render_node, [finished](Sender& sender) {
-    // Cumulative: an older heartbeat, overtaken, takes nothing back.
+    // The count only grows. An older heartbeat that arrives late takes
+    // nothing back.
     sender.finished = std::max(sender.finished, finished);
   });
 }

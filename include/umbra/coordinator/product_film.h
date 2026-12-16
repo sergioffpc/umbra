@@ -1,51 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The product film: the film the coordinator of a distributed render holds
-// of one render product, and how the render nodes' partial films fold into it:
-// the owner of the double-buffered fold.
+// The product film: the film the coordinator holds of one render product,
+// and how the render nodes' partial films fold into it. This file owns the
+// double-buffered fold.
 //
-// A partial film holds, per pixel, the count of the samples its means
-// average, then, per var, the running mean of those samples
-// (include/umbra/device/film_layout.h), so folding a pixel of it, of mean x
-// over m samples, into a film whose pixel holds the mean μ of n samples gives
-// μ + (x − μ)·m / (n + m), the mean of all n + m, and a count of n + m:
-// the mean of the films weighted by their counts, pixel by pixel, exact up
-// to float rounding, in whatever order they arrive. Each pixel of a film
-// folds on its own, as its plane's fold kind says
-// (device::FoldPixels), so a film folds as its chunks arrive, with no
-// buffer that holds it whole: its count plane comes first, so a pixel's m
-// is known before any of its means, and each chunk ends on a pixel, so
-// that no pixel's floats are split between two folds.
+// The fold. A partial film holds, per pixel, the count of the samples that
+// its means average. Then, per render var, it holds the running mean of
+// those samples (include/umbra/device/film_layout.h). Folding weights each
+// film's mean by its count. Take a pixel of the partial film with mean x
+// over m samples. Fold it into a film whose pixel holds the mean μ of n
+// samples. The result is the mean of all n + m samples, with count n + m:
 //
-// Two films, double-buffered. Each chunk folds from the current film into the
-// second, at the same floats: μ and n from the current, x from the chunk, the
-// result in the second. The chunks of the count plane write n + m into the
-// second film, so that a pixel's m is the second's count less the current's
-// when its means fold, and no third buffer holds it. Once the film's last chunk
-// has folded, the second holds the new film everywhere and the two swap. Until
-// then the current film is untouched: a film whose connection drops halfway is
-// discarded with the second film, the current one still holds every pass
-// folded, and the interrupted film's passes go back to be rendered again, so
-// that no pass is counted twice or lost. Both films are reserved once, at the
-// start of the run, sized for the product's largest frame, so that the memory a
-// run needs is known, and refused, before any render node renders.
+//   μ ← μ + (x − μ)·m / (n + m)
+//
+// For example, μ = 0.5 over n = 3 samples and x = 0.9 over m = 1 sample give
+// 0.5 + 0.4 × 1/4 = 0.6, over 4 samples. The fold is exact up to float
+// rounding, whatever order the films arrive in.
+//
+// Each pixel of a film folds on its own, as its plane's fold kind says
+// (device::FoldPixels). So a film folds as its chunks arrive, and no buffer
+// holds the film whole. Two rules make this work:
+//
+// - The count plane comes first. So a pixel's m is known before any of its
+//   means.
+// - Each chunk ends on a pixel. So no fold splits a pixel's floats.
+//
+// Two films, double-buffered. Each chunk folds from the current film into
+// the second film, at the same floats. μ and n come from the current film,
+// and x from the chunk. The result goes into the second film.
+//
+// The chunks of the count plane write n + m into the second film. So when a
+// pixel's means fold, its m is the second film's count less the current
+// film's count. No third buffer holds m.
+//
+// Once the film's last chunk folds, the second film holds the new film
+// everywhere, and the two films swap. Until then the current film stays
+// untouched. Say a render node's connection drops halfway through a film:
+//
+// 1. The coordinator discards the film, with the second film.
+// 2. The current film still holds every folded pass.
+// 3. The interrupted film's passes go back to render again.
+//
+// So no pass is counted twice, and none is lost.
+//
+// The coordinator reserves both films once, at the start of the run. Each is
+// sized for the product's largest frame. So the run's memory need is known
+// before any render node renders, and a run that cannot have it is refused.
 //
 //   current ──┐
 //             ├─ UpdateMean ──► second      chunk after chunk
 //   chunk   ──┘
 //   last chunk: current ⇄ second
 //
-// Authorization. A render node sends a film of the product only when the
-// coordinator lets it (kFilmReady, then kFilmSend: see
-// include/umbra/remote/protocol.h), one at a time per product: the others
-// wait, in the order they asked, keeping their passes in the film they will
-// send, so that no film waits whole in memory on either side and films fold
-// in the order they arrive.
+// Grants. A render node sends a film of the product only when the
+// coordinator grants it: kFilmReady, then kFilmSend
+// (include/umbra/remote/protocol.h). Only one film of a product arrives at
+// a time. The other render nodes wait, in the order they asked. Each keeps
+// its passes in the film it will send. So no film waits whole in
+// memory on either side, and films fold in the order they arrive.
 //
 // A run resumed from its checkpoint starts a product frame from the
-// checkpoint's film: it is the current film, holding its passes, and the
-// films of the passes it lacks fold into it as into any other.
+// checkpoint's film. That film is the current film, and holds its passes.
+// The films of the passes it lacks fold into it as into any other.
 
 #pragma once
 
@@ -68,127 +85,142 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
 
-// The product film of one render product: its two films, the partial films
-// folding into them, and which render node may send the next. A render node is
-// named by its number in the run. Not thread-safe: the folds of one product are
-// serialized by its caller.
+// The product film of one render product. It holds the two films, the
+// partial film folding into them, and which render node may send the next. A
+// render node is named by its number in the run. The class is not
+// thread-safe. Its caller serializes the folds of one product.
 class ProductFilm {
  public:
-  // Reserves two films of `floats` floats each, the product's largest
-  // frame's. Fails with kOutOfRange when the memory cannot be had.
+  // Reserves two films of `floats` floats each, the size of the product's
+  // largest frame. Fails with kOutOfRange when the memory is not available.
   [[nodiscard]] static std::expected<ProductFilm, core::Error> Reserve(
       std::uint64_t floats);
 
   // The bytes both films hold.
   [[nodiscard]] std::uint64_t reserved_bytes() const;
 
-  // Starts a product frame whose film is laid out as `layout`: no pass
-  // folded, every pixel's count 0, no film arriving, and no render node
-  // waiting. Fails with kInvalidArgument for more floats than were
-  // reserved.
+  // Starts a product frame whose film is laid out as `layout`. No pass is
+  // folded, every pixel's count is 0, no film is arriving, and no render node
+  // waits. Fails with kInvalidArgument when the layout needs more floats than
+  // are reserved.
   [[nodiscard]] std::expected<void, core::Error> Start(
       const device::FilmLayout& layout);
 
-  // Has the product frame just started hold `film`, the film of its
-  // checkpoint, its counts and means, of the passes of `folded`, as if one
-  // film of them had folded: a run resumed takes up its product frame
-  // there. Fails with kInvalidArgument, holding nothing, unless `film` is
-  // of the frame's floats and nothing is folded or arriving yet.
+  // Loads `film`, the counts and means of the checkpoint's film, into the
+  // product frame just started. `film` holds the passes of `folded`. The
+  // product film then holds them as if one film of them had folded. A
+  // resumed run takes up its product frame from here.
+  //
+  // Fails with kInvalidArgument, and holds nothing, in two cases: `film` is
+  // not the frame's size, or a film is already folded or arriving.
   [[nodiscard]] std::expected<void, core::Error> Resume(
       const device::PassRanges& folded, std::span<const float> film);
 
   // What a render node with a film ready is told.
   enum class Answer : std::uint8_t {
-    // Send it now (kFilmSend).
+    // Send the film now (kFilmSend).
     kSend,
-    // Wait: another film of the product is granted, or others wait before
-    // it.
+    // Wait. Another film of the product is granted, or other render nodes
+    // wait before this one.
     kWait,
   };
 
-  // Render node `sender` has a film ready to send: it is granted at once
-  // when no film of the product is granted or waiting, and otherwise waits,
-  // behind those that asked before it, for GrantNext; a render node whose
-  // film is arriving waits too.
+  // Records that render node `sender` has a film ready to send. The film is
+  // granted at once when no film of the product is granted or waiting.
+  // Otherwise the render node waits for GrantNext, behind those that asked
+  // before it. A render node whose film is arriving waits too.
   [[nodiscard]] Answer Ready(std::uint32_t sender);
 
-  // Once no film is granted, grants the render node that has waited
-  // longest, if any, and gives it; none while a film is granted.
+  // Grants the render node that has waited longest, and returns it. Returns
+  // none while a film is granted, or when no render node waits.
   [[nodiscard]] std::optional<std::uint32_t> GrantNext();
 
-  // Begins `sender`'s film of the passes of `ranges`, whose chunks carry
-  // `floats` floats. Fails with kInvalidArgument unless `sender` is granted
-  // and has no film arriving, `floats` is the frame's, and none of the
-  // passes is folded already.
+  // Begins the film of `sender`, which holds the passes of `ranges`. Its
+  // chunks carry `floats` floats. Fails with kInvalidArgument unless all of
+  // these hold:
+  //
+  // - `sender` is granted, and has no film arriving;
+  // - `floats` is the frame's size;
+  // - none of the passes is folded already.
   [[nodiscard]] std::expected<void, core::Error> Begin(
       std::uint32_t sender, const device::PassRanges& ranges,
       std::uint64_t floats);
 
-  // Folds the next chunk of `sender`'s film, `bytes` of float32 counts and
-  // means, into the second film, each pixel as its plane's fold kind says;
-  // gives true once the film is whole, the films swapped, and the grant
-  // released. Fails with kInvalidArgument when `sender` has no film
-  // arriving, or the chunk goes beyond its floats or ends within a pixel
-  // of a plane, a float included.
+  // Folds the next chunk of the film of `sender` into the second film.
+  // `bytes` holds float32 counts and means. Each pixel folds as its plane's
+  // fold kind says. Returns true once the film is whole: the films are
+  // swapped, and the grant is released.
+  //
+  // Fails with kInvalidArgument in three cases. `sender` has no film
+  // arriving. The chunk goes beyond the film's floats. The chunk ends inside
+  // a pixel of a plane, or inside a float.
   [[nodiscard]] std::expected<bool, core::Error> Fold(
       std::uint32_t sender, std::span<const std::byte> bytes);
 
-  // `sender`'s connection dropped: it waits no more, its grant is released,
-  // and the film arriving from it, if any, is discarded with the second
-  // film. Gives the passes of that film, which the current one does not
-  // hold: none when it had none arriving.
+  // Records that the connection of `sender` dropped. The render node no
+  // longer waits, and its grant is released. The coordinator discards the
+  // film arriving from it, if any, with the second film. Returns the passes
+  // of that film, which the current film does not hold. Returns none when no
+  // film was arriving.
   [[nodiscard]] device::PassRanges Drop(std::uint32_t sender);
 
-  // The current film: the frame's floats, each pixel's count of the
-  // samples folded and their means, laid out as the frame's layout, valid
-  // until the next Fold or Start.
+  // The current film: the frame's floats, laid out by the frame's layout.
+  // They hold each pixel's count of the folded samples, and their means. The
+  // span is valid until the next Fold or Start.
   [[nodiscard]] std::span<const float> film() const UMBRA_LIFETIMEBOUND;
-  // The passes folded into it.
+  // The passes folded into the current film.
   [[nodiscard]] const device::PassRanges& folded() const UMBRA_LIFETIMEBOUND {
     return folded_;
   }
-  // The partial films folded into it.
+  // The number of partial films folded into the current film.
   [[nodiscard]] std::uint64_t films() const { return films_; }
 
  private:
   explicit ProductFilm(std::array<std::vector<float>, 2> films)
       : buffers_(std::move(films)) {}
 
-  // The film arriving: its sender, passes and the floats folded so far.
+  // The film arriving from the granted render node.
   struct Arriving {
+    // The render node that sends the film.
     std::uint32_t sender = 0;
+    // The passes the film holds.
     device::PassRanges ranges;
+    // The film's floats folded so far.
     std::uint64_t folded_floats = 0;
   };
 
-  // Copies `bytes`, a chunk's float32 values at whatever alignment its
-  // message left them, into chunk_.
+  // Copies `bytes` into chunk_. `bytes` holds a chunk's float32 values, at
+  // whatever alignment the message left them.
   void CopyChunk(std::span<const std::byte> bytes);
-  // Folds chunk_, the film's floats from `start` on, into the second film,
-  // one segment per plane it crosses, each whole pixels of its plane.
+  // Folds chunk_, the film's floats from `start` on, into the second film.
+  // It folds one segment per plane the chunk crosses. Each segment is whole
+  // pixels of its plane.
   void FoldChunk(std::uint64_t start);
-  // Writes into the second film the counts n + m of the pixels from the
-  // count plane's float `offset` on, m the floats of `chunk`.
+  // Writes the counts n + m into the second film, for the pixels from the
+  // count plane's float `offset` on. The floats of `chunk` are the m.
   void FoldCounts(std::uint64_t offset, std::span<const float> chunk);
-  // Folds into the second film the floats of `chunk` from the film's float
-  // `offset` on, whole pixels of the var's `plane`, as its fold kind says,
-  // each pixel's m its count in the second film less its n in the current.
+  // Folds the floats of `chunk` into the second film, from the film's float
+  // `offset` on. They are whole pixels of the render var's `plane`, and fold
+  // as its fold kind says. A pixel's m is its count in the second film less
+  // its n in the current film.
   void FoldMeans(const device::FilmPlane& plane, std::uint64_t offset,
                  std::span<const float> chunk);
 
-  // The two films, each of the reserved floats; current_ is the index of
-  // the current one.
+  // The two films, each of the reserved size.
   std::array<std::vector<float>, 2> buffers_;
+  // The index of the current film in buffers_.
   std::size_t current_ = 0;
-  // How the frame's film lays out its count plane and its vars' planes;
-  // its floats are the frame's.
+  // How the frame's film lays out its count plane and its render vars'
+  // planes. Its size is the frame's.
   device::FilmLayout layout_;
-  // A chunk's floats, copied out of its bytes, and the counts of the
-  // pixels whose means it folds, m: reused from chunk to chunk.
+  // A chunk's floats, copied out of its bytes. Reused from chunk to chunk.
   std::vector<float> chunk_;
+  // The m of each pixel whose means the chunk folds. Reused from chunk to
+  // chunk.
   std::vector<float> added_;
-  // See folded() and films().
+  // See folded().
   device::PassRanges folded_;
+  // See films().
   std::uint64_t films_ = 0;
   // The render node that may send its film now, if any.
   std::optional<std::uint32_t> granted_;

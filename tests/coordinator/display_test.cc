@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of what the coordinator of a distributed render shows
-// (include/umbra/coordinator/coordinator.h): its own folded film, read
-// between two folds, one product frame at a time, in the products' order:
-// Begin as the product frame starts showing, an Update each time a film of
-// it folds, End once it holds every pass. The render node is scripted by
-// the test: it joins, commits the frame and sends films of constant means
-// that the coordinator folds, asking nothing of the display itself.
+// Tests what the coordinator of a distributed render shows on the display
+// (include/umbra/coordinator/coordinator.h). The coordinator shows its own
+// product film, read between two folds. It shows one product frame at a
+// time, in the products' order:
+//
+// 1. Begin, as the product frame starts showing.
+// 2. Update, each time a partial film of the product frame folds.
+// 3. End, once the product film holds every pass.
+//
+// The test scripts the render node. The render node joins, commits the
+// frame, and sends partial films of constant means. The coordinator folds
+// them, and the display asks nothing of it.
 
 #include "umbra/render/display.h"
 
@@ -45,8 +50,8 @@ namespace {
 
 using delegate::StageRender;
 
-// Two products of 4 by 2 pixels: the beauty's color, 4 passes, and the
-// aux's depth, 2 passes.
+// A stage of two render products of 4 × 2 pixels. The beauty holds color,
+// in 4 passes. The aux holds depth, in 2 passes.
 constexpr std::string_view kStage = R"(#usda 1.0
 (
     defaultPrim = "World"
@@ -98,14 +103,14 @@ def Scope "Render"
 }
 )";
 
-// The pixels of each product, and the floats of its var's plane: 4
-// channels, and 1.
+// The pixels of each product, and the floats of each product's var plane.
+// The beauty has 4 channels a pixel, and the aux has 1.
 constexpr std::uint64_t kPixels = 4 * 2;
 constexpr std::uint64_t kBeautyFloats = kPixels * 4;
 constexpr std::uint64_t kAuxFloats = kPixels;
 
-// A display that records each call, and the first value of the first var
-// at each Update.
+// A display that records each call. At each Update, it also records the
+// first value of the first var.
 class RecordingDisplay final : public render::Display {
  public:
   void Begin(const render::RenderProduct& product,
@@ -132,8 +137,8 @@ class RecordingDisplay final : public render::Display {
   std::span<const render::RenderedVar> vars_;
 };
 
-// The next message on `connection` within a few seconds, which must be of
-// `kind`; its payload.
+// Returns the payload of the next message of `kind` on `connection`. It
+// waits up to 10 s, and fails the test if the message does not come.
 std::vector<std::byte> Expect(cluster::Connection& connection,
                               cluster::MessageKind kind) {
   const auto until =
@@ -155,17 +160,17 @@ std::vector<std::byte> Expect(cluster::Connection& connection,
   return {};
 }
 
-// Sends a film of `product`, of the passes of `ranges` in each of its
-// kPixels pixels, every one of the `floats` floats of its var's plane
-// `value`, once the coordinator lets it go.
+// Sends a partial film of `product` once the coordinator grants it. Each of
+// the kPixels pixels holds the passes of `ranges`. Each of the `floats`
+// floats of the var plane is `value`.
 void SendFilm(cluster::Connection& connection, remote::ProductFrame product,
               const device::PassRanges& ranges, std::uint64_t floats,
               float value) {
   ASSERT_TRUE(remote::Send(connection, remote::FilmReady{.product = product})
                   .has_value());
   Expect(connection, cluster::MessageKind::kFilmSend);
-  // One plane of every float: the coordinator reads the planes as one
-  // stream, however the film cuts it.
+  // One plane holds every float. The coordinator reads the planes as one
+  // stream, however the partial film cuts it.
   std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
   std::vector<float> means(floats, value);
   const std::vector<device::FilmVar> planes{
@@ -182,6 +187,9 @@ class CoordinatorDisplayTest : public testing::Test {
   }
 };
 
+// The display shows each product film after each of its partial films
+// folds. The beauty folds two partial films and the aux one. The display
+// updates once for each, one product at a time.
 TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
@@ -224,16 +232,17 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                                .frame = 0, .devices = {{}}, .views = {}})
                   .has_value());
 
-  // The beauty in two films, 1 then 3 everywhere: its mean goes from 1 to
-  // 2.5. The aux, whose film folds while the beauty shows, in one.
+  // The beauty arrives in two partial films, of 1 pass at 1 and 3 passes
+  // at 3. Its mean goes from 1 to (1 + 3 × 3)/4 = 2.5. The aux arrives in
+  // one partial film, which folds while the beauty shows.
   const remote::ProductFrame beauty{.frame = 0, .product = 0};
   const remote::ProductFrame aux{.frame = 0, .product = 1};
   SendFilm(connection, beauty, {{.first = 0, .end = 1}}, kBeautyFloats, 1.0F);
   SendFilm(connection, aux, {{.first = 0, .end = 2}}, kAuxFloats, 7.0F);
   SendFilm(connection, beauty, {{.first = 1, .end = 4}}, kBeautyFloats, 3.0F);
   Expect(connection, cluster::MessageKind::kEnd);
-  // A render node that sends no figures and closes: the coordinator waits
-  // for none.
+  // The render node sends no figures and closes. The coordinator waits for
+  // none.
   connection.Close();
   coordinating.join();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -241,7 +250,8 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   EXPECT_EQ(display.calls, (std::vector<std::string>{
                                "Begin beauty.exr", "Update", "Update", "End",
                                "Begin aux.exr", "Update", "End"}));
-  // The beauty shows the red of the ACEScg of its XYZ, the aux its depth.
+  // The beauty shows the red channel of its XYZ in ACEScg. The aux shows
+  // its depth.
   const auto red = [](float mean) {
     return std::get<0>(device::ToAcescg({.xyz = {mean, mean, mean}}).rgb);
   };

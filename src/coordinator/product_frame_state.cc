@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a product frame's state is made, checkpointed and resumed: see
+// How a product frame's state is made, checkpointed and resumed. See
 // product_frame_state.h.
 //
-// 1. A product film lays out, after its count plane, which holds each
-//    pixel's count of samples, one plane per render buffer a device renders
-//    (render::LayoutOf), in the order of its slots; the denoise's buffers
-//    have none, made on the host once the frame is whole.
-// 2. A checkpoint copies the count plane and each var's plane of the
-//    current film, naming each plane as the render delegate's checkpoint
-//    does: its var's name, or its AOV's for an input of the denoise. A
-//    product frame whose films have not started yet keeps the checkpoint it
-//    resumes from.
-// 3. A resume checks the checkpoint's product against the scene's: its
-//    file, samples per pixel, data window and planes, what each holds
-//    included: a plane of RGB is never merged into one of XYZ. Its ledger then
-//    hands out only the passes the checkpoint lacks, and its film starts as the
-//    checkpoint's counts and means, each in its plane.
+// 1. Layout. A product film begins with its count plane, which holds each
+//    pixel's count of samples. One plane follows per render buffer that a
+//    device renders (render::LayoutOf), in slot order. The buffers of the
+//    denoise have no plane. The host makes them once the frame is whole.
+// 2. Checkpoint. A checkpoint copies the count plane and each var's plane
+//    of the current film. It names each plane as the render delegate's
+//    checkpoint does. The name is the render var's, or the name Hydra
+//    gives an input of the denoise. A product frame whose product film has
+//    not started keeps the checkpoint it resumes from.
+// 3. Resume. A resume checks the checkpoint's product against the scene's:
+//    its file, samples per pixel, data window and planes. It checks what
+//    each plane holds too, so a plane of RGB never merges into one of XYZ.
+//    Then the ledger hands out only the passes the checkpoint lacks. The
+//    film starts as the checkpoint's counts and means, each in its plane.
 
 #include "product_frame_state.h"
 
@@ -51,10 +51,11 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The film of `product`, the `index`th product of frame `frame`, ready to
-// hand out; its films are given when the frame starts. Fails with
-// kInvalidArgument when the product has no film layout (device::PlanFilm):
-// more vars than a film holds, or more samples per pixel than it counts.
+// The state of `product`, the `index`th product of frame `frame`, ready to
+// hand out. Its product film comes when the frame starts. Fails with
+// kInvalidArgument when the product has no film layout (device::PlanFilm).
+// Then the product has more vars than a film holds, or more samples per
+// pixel than a film counts.
 std::expected<std::unique_ptr<ProductFrameState>, Error> FilmOf(
     render::RenderProduct product, std::uint32_t frame, std::size_t index) {
   auto film = std::make_unique<ProductFrameState>();
@@ -91,20 +92,21 @@ std::expected<std::unique_ptr<ProductFrameState>, Error> FilmOf(
   return film;
 }
 
-// The pixels of `product`'s data window.
+// The number of pixels in `product`'s data window.
 std::size_t PixelsOf(const render::RenderProduct& product) {
   return static_cast<std::size_t>(product.window.width()) *
          static_cast<std::size_t>(product.window.height());
 }
 
 // One plane of a product frame's film: the slot of the render buffer it
-// holds, by its index among the product's slots, and where it lies.
+// holds, by index among the product's slots, and where the plane lies.
 struct SlotPlane {
   std::size_t slot = 0;
   device::FilmPlane plane;
 };
 
-// The planes of `film`'s film, one per slot a device renders, in order.
+// The planes of `film`'s film, one per slot a device renders, in slot
+// order.
 std::vector<SlotPlane> PlanesOf(const ProductFrameState& film) {
   std::vector<SlotPlane> planes;
   std::size_t plane = 0;
@@ -118,8 +120,9 @@ std::vector<SlotPlane> PlanesOf(const ProductFrameState& film) {
 }
 
 // The name a checkpoint gives the var of the `slot`th render buffer of
-// `film`'s product, as the render delegate's does: its var's, or, for an
-// input of the denoise that no var holds, its AOV's.
+// `film`'s product. The render delegate's checkpoint gives the same name.
+// It is the render var's name, or the name Hydra gives an input of the
+// denoise that no render var holds.
 std::string CheckpointVarName(const ProductFrameState& film, std::size_t slot) {
   return slot < film.product.vars.size()
              ? film.product.vars.at(slot).name
@@ -127,14 +130,15 @@ std::string CheckpointVarName(const ProductFrameState& film, std::size_t slot) {
                    render::RenderVarOf(film.slots.at(slot).source).name);
 }
 
-// What the plane of the `slot`th render buffer of `film`'s product holds.
+// What the plane of the `slot`th render buffer of `film`'s product holds:
+// the var's own channels, or light as CIE XYZ (render::FilmValue).
 render::FilmValue FilmValueOf(const ProductFrameState& film, std::size_t slot) {
   return render::RenderVarOf(film.slots.at(slot).source).film;
 }
 
-// Keeps in `out` the count plane and the vars' planes of `film`'s product
-// frame from `folded`, its current film; zeros when `folded` is empty, a
-// film of no pass.
+// Copies into `out` the count plane and the var planes of `film`'s product
+// frame from `folded`, its current film. Writes zeros when `folded` is
+// empty, a film of no pass.
 void KeepPlanes(const ProductFrameState& film, std::span<const float> folded,
                 render::CheckpointProduct& out) {
   const std::size_t pixels = PixelsOf(film.product);
@@ -158,9 +162,11 @@ void KeepPlanes(const ProductFrameState& film, std::span<const float> folded,
   }
 }
 
-// `film`'s product frame as a checkpoint holds it: its current film, with
-// the passes folded into it, read between two folds; the checkpoint's it
-// resumes from, when its films have not started yet; no pass otherwise.
+// `film`'s product frame as a checkpoint holds it:
+// - its current film, with the passes folded into it, read between two
+//   folds;
+// - the checkpoint it resumes from, when its product film has not started;
+// - no pass otherwise.
 render::CheckpointProduct CheckpointProductOf(const ProductFrameState& film) {
   const render::RenderProduct& product = film.product;
   render::CheckpointProduct out{

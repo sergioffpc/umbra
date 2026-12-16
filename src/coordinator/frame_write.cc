@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a frame is denoised and written: see frame_write.h.
+// How the coordinator denoises and writes a frame. See frame_write.h.
 //
-// 1. A product frame's render buffers are views: those a device renders,
-//    the planes of its folded film, with no copy, but for a plane of light,
-//    whose ACEScg is made in a buffer of its own
-//    (include/umbra/render/film_color.h), since the film must stay XYZ for a
-//    checkpoint when the write fails; those denoised, buffers of their own, the
-//    first written by the denoise and copied into the others, since every
-//    denoised var holds the same image.
-// 2. The denoiser is created the first time a product needs it, on the
-//    host's CPU, and kept for the run; the write's thread is its only user.
-// 3. Each product is denoised, as a phase of its own, then written, with
-//    its time and IO measured over its write; its films are then freed, so
-//    that the next frame's films of the product start.
+// 1. Buffers. A product frame's render buffers are views where they can be:
+//    a. A buffer that a device renders views its plane of the folded film,
+//       with no copy.
+//    b. A plane of light is the exception. Its ACEScg goes into a buffer of
+//       its own (include/umbra/render/film_color.h). The film stays CIE
+//       XYZ, since a checkpoint needs it when the write fails.
+//    c. Each denoised buffer is a buffer of its own. The denoise writes the
+//       first, and the others copy it, since every denoised var holds the
+//       same image.
+// 2. Denoiser. The write creates the denoiser on the host's CPU the first
+//    time a product needs it, and keeps it for the run. The write's thread
+//    is its only user.
+// 3. Writing. The write denoises each product, as a phase of its own, then
+//    writes it. It measures the time and IO of the write. Then it frees the
+//    product film, so the next frame can start on it.
 
 #include "frame_write.h"
 
@@ -64,16 +67,17 @@ bool HasDenoisedVar(const ProductFrameState& film) {
   });
 }
 
-// The pixels of each of a product frame's render buffers, for its denoise
-// and its file: the planes of the slots a device renders, viewed in its
-// folded film or converted, and the denoised slots' own buffers.
+// The pixels of each render buffer of a product frame, for its denoise and
+// its file. A slot that a device renders views its plane of the folded
+// film, or a converted copy. A denoised slot has a buffer of its own.
 struct FrameBuffers {
-  // One per slot, in order.
+  // One per slot, in slot order.
   std::vector<std::span<const float>> pixels;
-  // The denoised slots' storage, in order: the first holds the denoise's
-  // output, which the others copy.
+  // The storage of the denoised slots, in order. The first holds the
+  // denoise's output, and the others copy it.
   std::vector<std::vector<float>> denoised;
-  // The storage of the slots whose film holds light: its ACEScg.
+  // The storage of the slots whose film holds light: their light in
+  // ACEScg.
   std::vector<std::vector<float>> converted;
 };
 
@@ -107,8 +111,8 @@ FrameBuffers BuffersOf(const ProductFrameState& film,
   return buffers;
 }
 
-// The first of `film`'s buffers in `buffers` of `source`; empty when it has
-// none.
+// The first buffer of `film` in `buffers` whose source is `source`. Empty
+// when there is none.
 std::span<const float> BufferOf(const ProductFrameState& film,
                                 const FrameBuffers& buffers,
                                 render::RenderVarSource source) {
@@ -120,7 +124,7 @@ std::span<const float> BufferOf(const ProductFrameState& film,
   return {};
 }
 
-// Copies the first of `buffers`' denoised buffers, the denoise's output,
+// Copies the first denoised buffer of `buffers`, the denoise's output,
 // into the others.
 void CopyDenoised(FrameBuffers& buffers) {
   const std::span<const float> output = buffers.denoised.front();
@@ -129,9 +133,10 @@ void CopyDenoised(FrameBuffers& buffers) {
   }
 }
 
-// Denoises `film`'s color into its denoised buffers, which it has, with
-// `denoiser`, as a phase of its own, "Denoising <file>", one image,
-// denoised once, in every denoised var; gives its figures.
+// Denoises `film`'s color into its denoised buffers with `denoiser`. The
+// product must have denoised buffers. The denoise is a phase of its own,
+// "Denoising <file>". It denoises one image once, and every denoised var
+// holds that image. Gives the denoise's figures.
 std::expected<render::DenoiseStatistics, Error> DenoiseFilm(
     const ProductFrameState& film, FrameBuffers& buffers,
     render::Denoiser& denoiser) {
@@ -175,9 +180,9 @@ std::expected<render::DenoiseStatistics, Error> DenoiseFilm(
   };
 }
 
-// Writes `film`'s product, of the frame at `time_code`, from `buffers`, whose
-// stage counts `time_codes_per_second`; gives the write's figures, its time and
-// IO measured over it.
+// Writes `film`'s product from `buffers`, as a product of the frame at
+// `time_code`. The stage counts `time_codes_per_second`. Gives the write's
+// figures, with the time and IO measured over it.
 std::expected<render::WriteStatistics, Error> Write(
     const ProductFrameState& film, const FrameBuffers& buffers,
     std::optional<double> time_code, double time_codes_per_second) {
@@ -208,9 +213,10 @@ std::expected<render::WriteStatistics, Error> Write(
   return statistics;
 }
 
-// Denoises `film`, folded whole, if it asks for it, with `denoiser`, and
-// writes it, a product of the frame at `time_code` of a stage that counts
-// `time_codes_per_second`; gives its report.
+// Finishes `film`'s product, folded whole. Denoises it with `denoiser` if
+// the product asks for it. Then writes it as a product of the frame at
+// `time_code`, of a stage that counts `time_codes_per_second`. Gives the
+// product's report.
 std::expected<ProductReport, Error> Finish(ProductFrameState& film,
                                            std::optional<double> time_code,
                                            double time_codes_per_second,

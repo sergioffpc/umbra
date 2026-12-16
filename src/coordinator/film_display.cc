@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a product frame's folded film reaches a display; why it is copied is
-// in src/coordinator/film_display.h.
+// How a product frame's folded film reaches the display. Why the film is
+// copied is in src/coordinator/film_display.h.
 //
-// 1. Walk the product's slots as the film lays them out: each slot a device
-//    renders has the next plane, at its offset in the film; the product's
-//    vars are the first slots.
-// 2. Give each var a buffer of its own of the data window's pixels, which
-//    the display views from Begin to End.
-// 3. Show fills each var's buffer from its plane, light turned into ACEScg,
-//    then updates the whole window.
+// 1. Walk the product's slots in the film's order. Each slot a device
+//    renders has the next plane, at its offset in the film. The product's
+//    render vars are the first slots.
+// 2. Give each render var a buffer of its own, of the data window's pixels.
+//    The display views the buffers from Begin to End.
+// 3. Show fills each render var's buffer from its plane, with light
+//    converted to ACEScg. Then it updates the whole window.
 
 #include "film_display.h"
 

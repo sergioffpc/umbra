@@ -1,32 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a product's partial films fold into its product film, a double buffer.
-// Why the fold is the mean of the films weighted by their counts, and why
-// it is double-buffered, is in include/umbra/coordinator/product_film.h.
+// How a product's partial films fold into its product film, a double
+// buffer. include/umbra/coordinator/product_film.h explains why the fold is
+// the mean of the films weighted by their counts. It also explains why the
+// fold is double-buffered.
 //
-// 1. The films are allocated whole at Reserve, and zeroed, so that their
-//    pages are the process's before the run starts; a size beyond what a
-//    vector can hold, or beyond the machine's memory, fails there, before
-//    any allocation: built without exceptions, the coordinator cannot catch
-//    an allocation the system refuses, which ends it.
-// 2. Start zeroes the current film's count plane: a frame starts with no
+// 1. Reserve allocates the films whole, and zeroes them. So their pages
+//    belong to the process before the run starts. Reserve fails before any
+//    allocation when a size is beyond what a vector can hold, or beyond the
+//    machine's memory. The coordinator is built without exceptions. So it
+//    cannot catch an allocation the system refuses, and that refusal would
+//    end it.
+// 2. Start zeroes the current film's count plane. A frame starts with no
 //    sample in any pixel, whatever the frame before left there.
-// 3. A chunk's bytes lie in a received message, at whatever alignment its
-//    header left them: its floats are copied out of them, into a buffer
-//    reused from chunk to chunk, before they are read. A chunk must end on
-//    a pixel of the plane it ends in; the plane it starts in starts its
-//    pixel there, since the chunk before ended on one.
-// 4. A chunk folds into the second film the floats it carries, at the
-//    offset the chunks before it reached, cut into the segments of each
-//    plane it crosses: a segment of the count plane writes each pixel's
-//    n + m, a segment of a var's plane folds its pixels as the plane's
-//    fold kind says (device::FoldPixels), with n from the current film and
-//    m the second's count less n, exact since counts are whole numbers of
-//    at most 2²⁴. The film's last float swaps the two films and adds its
-//    passes to those folded, none of which it held already, as Begin
-//    checked: asserted, since a pass folded twice would weigh its samples
-//    twice.
+// 3. A chunk's bytes lie in a received message, at whatever alignment the
+//    message header left them. So the coordinator copies the floats out,
+//    into a buffer reused from chunk to chunk, before it reads them. A
+//    chunk must end on a pixel of the plane it ends in. The chunk before
+//    ended on a pixel too, so this chunk starts on one.
+// 4. A chunk folds its floats into the second film, at the offset the
+//    chunks before it reached:
+//    a. The chunk is cut into one segment per plane it crosses.
+//    b. A segment of the count plane writes each pixel's n + m.
+//    c. A segment of a render var's plane folds its pixels as the plane's
+//       fold kind says (device::FoldPixels). n comes from the current film,
+//       and m is the second film's count less n. The difference is exact,
+//       since counts are whole numbers of at most 2²⁴.
+// 5. The film's last float swaps the two films. It adds the film's passes
+//    to the folded passes. Begin checked that none of them is folded
+//    already. The code asserts it too, since a pass folded twice would
+//    weigh its samples twice.
 
 #include "umbra/coordinator/product_film.h"
 
@@ -59,8 +63,8 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The machine's physical memory, in bytes; the largest number when it
-// cannot be read.
+// The machine's physical memory, in bytes. The largest number when the
+// memory cannot be read.
 std::uint64_t MachineMemoryBytes() {
   const std::int64_t pages = sysconf(_SC_PHYS_PAGES);
   const std::int64_t page = sysconf(_SC_PAGE_SIZE);
@@ -70,8 +74,8 @@ std::uint64_t MachineMemoryBytes() {
   return static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(page);
 }
 
-// Adds the passes of `ranges`, a film folded whole, to `folded`, which
-// holds none of them.
+// Adds the passes of `ranges`, of a film folded whole, to `folded`.
+// `folded` holds none of them before.
 void AddFolded(const device::PassRanges& ranges, device::PassRanges& folded) {
   const std::uint32_t before = folded.passes();
   folded.Add(ranges);
@@ -80,13 +84,13 @@ void AddFolded(const device::PassRanges& ranges, device::PassRanges& folded) {
                "nothing else folds while it arrives, so its passes all add");
 }
 
-// A refusal of what a film of the product cannot be: kInvalidArgument.
+// A kInvalidArgument error for a film the product cannot take.
 Error Refused(std::string message) {
   return {ErrorCode::kInvalidArgument, std::move(message)};
 }
 
-// The plane of a film laid out as `layout` that holds its float `offset`,
-// the count plane included; none past the film's last float.
+// The plane that holds the float `offset` of a film laid out as `layout`.
+// The count plane counts as a plane. None past the film's last float.
 std::optional<device::FilmPlane> PlaneAt(const device::FilmLayout& layout,
                                          std::uint64_t offset) {
   if (offset < layout.pixels) {
@@ -101,7 +105,7 @@ std::optional<device::FilmPlane> PlaneAt(const device::FilmLayout& layout,
 }
 
 // Whether the float `end` of a film laid out as `layout` starts a pixel of
-// its plane, or ends the film: where a chunk may end.
+// its plane, or ends the film. A chunk may end only there.
 bool IsPixelBoundary(const device::FilmLayout& layout, std::uint64_t end) {
   const std::optional<device::FilmPlane> plane = PlaneAt(layout, end);
   return !plane.has_value() ||
@@ -195,7 +199,7 @@ std::expected<void, Error> ProductFilm::Begin(std::uint32_t sender,
   }
   device::PassRanges all = folded_;
   all.Add(ranges);
-  // Subtracted, as the sum of two pass counts may not fit one.
+  // The check subtracts, since the sum of two pass counts may overflow.
   if (all.passes() - folded_.passes() != ranges.passes()) {
     return std::unexpected(
         Refused(std::format("a film from render node {} of passes folded "
@@ -271,7 +275,8 @@ void ProductFilm::FoldChunk(std::uint64_t start) {
   const std::uint64_t end = start + chunk_.size();
   std::uint64_t offset = start;
   while (offset < end) {
-    // Within the film, as Fold checked: some plane holds the float.
+    // Fold checked that the chunk is within the film. So some plane holds
+    // the float.
     const std::optional<device::FilmPlane> plane = PlaneAt(layout_, offset);
     if (!plane.has_value()) {
       return;

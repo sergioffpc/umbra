@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How each render node is measured over a frame: see frame_measures.h.
+// How the coordinator measures each render node over a frame. See
+// frame_measures.h.
 //
-// 1. A film folded whole measures its render node's rate on the product,
-//    from the time since its last film, or its first block, and its cost,
-//    from its grant to now; T is chosen again for every render node as a
-//    cost changes, and as one joins or leaves.
-// 2. What the coordinator measures of each render node over the frame,
-//    from the bytes its connection received to the passes it returned, is
-//    taken from the frame's start, or its join, until it goes, or the
-//    frame ends.
+// 1. Folding a film. A film folded whole gives two measures:
+//    a. the render node's rate on the product, from the time since its
+//       last film, or its first block;
+//    b. the film's cost, from its grant until now.
+// 2. Choosing T. The coordinator chooses T again for every render node as
+//    a cost changes, and as a render node joins or leaves.
+// 3. Taking the measures. A render node's measures run from the frame's
+//    start, or its join, until it goes or the frame ends. They range from
+//    the bytes its connection received to the passes it returned.
 
 #include "frame_measures.h"
 
