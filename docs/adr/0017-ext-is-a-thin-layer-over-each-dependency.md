@@ -1,25 +1,30 @@
 # ext/ is a thin layer over each dependency
 
-Revised by docs/adr/0032-a-bridge-is-not-a-gateway.md: its section "Who
+Revised by docs/adr/0032-a-bridge-is-not-a-gateway.md. Its section "Who
 calls what" is superseded, since any module may call a dependency directly.
-ADR 0032 lists the modules there are today; the table below keeps the
+ADR 0032 lists the modules there are today. The table below keeps the
 modules this decision drew.
 
-Revised by #657: the errors of the GPU module and of the CUDA and OptiX
-bridges stay messages, but out of memory is told apart, since a device
-that runs out of memory at its commit sits out the rest of the run
-(docs/adr/0036-frames-render-one-after-another.md) where any other failure
-stops it. Each of the two bridges says whether a message of its own is
-out of memory (`IsOutOfMemory`), by the error's name it wrote into it, and
-the module's status carries it across the ABI as an outcome of its own,
-`ModuleOutcome::kOutOfMemory`, which the loader turns into
-`kResourceExhausted`. The Embree bridge turns `RTC_ERROR_OUT_OF_MEMORY`
-into `kResourceExhausted`.
+Revised by #657. The errors of the GPU module and of the CUDA and OptiX
+bridges stay messages. But out of memory is told apart. A device that runs
+out of memory at its commit sits out the rest of the run
+(docs/adr/0036-frames-render-one-after-another.md). Any other failure
+stops the run. Out of memory crosses in three steps:
+
+1. Each of the two bridges says whether a message of its own is out of
+   memory (`IsOutOfMemory`). It tells by the error's name it wrote into
+   the message.
+2. The module's status carries it across the ABI as an outcome of its own,
+   `ModuleOutcome::kOutOfMemory`.
+3. The loader turns that outcome into `kResourceExhausted`.
+
+The Embree bridge turns `RTC_ERROR_OUT_OF_MEMORY` into
+`kResourceExhausted`.
 
 `src/ext/` holds umbra's bridges to third-party libraries. Over time they
 also took in umbra's own logic. The render delegate grew inside the OpenUSD
 bridge, the CPU device inside the Embree bridge, and the denoise inside the
-OIDN bridge. This decision draws the line again: a bridge makes one
+OIDN bridge. This decision draws the line again. A bridge makes one
 dependency follow umbra's rules and holds nothing else. umbra's logic lives
 in modules of its own: the render delegate, and the devices behind their
 interface.
@@ -41,10 +46,10 @@ in umbra's log, and no allocation or lock on the hot path. It holds only:
 The CUDA and OptiX bridges are linked into the GPU module, a shared
 library that links no umbra module. Their errors are messages, as the
 module's are, and they log through the function the module hands them.
-The CUDA bridge is a layer over the CUDA runtime API, linked statically,
-which the GPU's host code has always called: the runtime loads the
-driver, and moving to the driver API would change behavior for nothing
-the bridge needs.
+The CUDA bridge is a layer over the CUDA runtime API, linked statically.
+The GPU's host code has always called that API. The runtime loads the
+driver. Moving to the driver API would change behavior for nothing the
+bridge needs.
 
 A bridge decides nothing about how umbra renders. It has no algorithm, no
 policy and no choice of device. Code that decides lives in the module that
@@ -52,9 +57,10 @@ uses the bridge.
 
 ## Who calls what
 
-Code outside `ext/` calls the bridges, never a dependency's own API. Three
-exceptions are declared here, and Imath, umbra's math framework, is called
-directly by every module (`0019-imath-is-the-math-framework.md`):
+Code outside `ext/` calls the bridges, never a dependency's own API. Every
+module calls Imath, umbra's math framework, directly
+(`0019-imath-is-the-math-framework.md`). Three exceptions are declared
+here:
 
 - **The render delegate may include Hydra's headers.** It derives from
   Hydra's base classes (`HdRenderDelegate`, its prims, `HdRenderPass`,
@@ -63,19 +69,19 @@ directly by every module (`0019-imath-is-the-math-framework.md`):
   goes through the OpenUSD bridge: initialization, plugins, opening the
   stage, and Tf's diagnostics.
 - **The CPU device may call Embree's API.** It builds its BVHs and traces
-  its rays through Embree's C API, which neither throws nor allocates on
-  the hot path, so wrapping each call would add nothing but a layer to
-  pass through. It holds Embree's handles through the bridge's owners,
-  reports its errors through the bridge's translation, and calls on the
-  hot path only the functions the bridge redeclares nonblocking.
+  its rays through Embree's C API. That API neither throws nor allocates on
+  the hot path. So wrapping each call would add nothing but a layer to
+  pass through. The CPU device holds Embree's handles through the bridge's
+  owners. It reports its errors through the bridge's translation. On the
+  hot path, it calls only the functions the bridge redeclares nonblocking.
 - **The GPU device's programs may call OptiX's device intrinsics**
   (`optixTrace`, `optixGetPayload_*` and the like). They neither throw nor
-  allocate, and wrapping each of them would add nothing but a layer to
-  pass through. The GPU's host code calls CUDA and OptiX through their
+  allocate. Wrapping each of them would add nothing but a layer to pass
+  through. The GPU's host code calls CUDA and OptiX through their
   bridges.
 
-The rule holds by convention: CONTRIBUTING.md states it, and review checks
-it. No tool enforces it. Every dependency installs under one prefix, so the
+The rule holds by convention. CONTRIBUTING.md states it, and review checks
+it. No tool enforces it. Every dependency installs under one prefix. So the
 build cannot hide one library's headers from a module that is not its
 bridge.
 
@@ -110,8 +116,8 @@ They go in this order:
 ## Considered options
 
 - **The delegate in `ext/usd`, as an exception to the rule.** It is most of
-  the code under `ext/` and all of it is umbra's logic, so the rule would
-  describe almost nothing.
+  the code under `ext/`, and all of it is umbra's logic. The rule would
+  then describe almost nothing.
 - **A scene module with no OpenUSD types, behind a minimal Hydra layer.**
   It would move the sync out of Hydra's prims, which is where Hydra hands
   over what changed. That is much work, and no device or test needs it.
@@ -122,8 +128,8 @@ They go in this order:
   dependency.** Review is enough for a rule this small. A separate prefix
   per dependency would mean changing the deps layer and every
   `find_package`.
-- **One migration in one change.** It would be faster but hard to review,
-  and it would conflict with every change in flight.
+- **One migration in one change.** It would be faster but hard to review.
+  It would also conflict with every change in flight.
 
 ## Consequences
 

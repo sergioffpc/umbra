@@ -23,12 +23,14 @@ mean hides the long tail: one C++ sentence in six is over 30 words.
 
 Here is one step of an algorithm, as it was written:
 
-> A film: a film ready is let go once its product's films are started and
-> no film of the product is granted; its header begins it, its chunks fold
-> into it, and once whole its passes are no more its render node's to hold,
-> the render node is measured from it, the next film is let go, and the
-> product frame ends once every pass of it is folded, which an empty block
-> tells every render node.
+```text
+A film: a film ready is let go once its product's films are started and
+no film of the product is granted; its header begins it, its chunks fold
+into it, and once whole its passes are no more its render node's to hold,
+the render node is measured from it, the next film is let go, and the
+product frame ends once every pass of it is folded, which an empty block
+tells every render node.
+```
 
 It is one sentence of about 70 words. It has nine clauses and eight chained
 "it" and "its". It is short, but a reader must decode it.
