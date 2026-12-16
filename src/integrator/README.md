@@ -20,19 +20,22 @@ by OptiX on a GPU. See
 
 Public headers (`include/umbra/integrator/`):
 
-- `camera_samples.h`: `DrawCameraSamples`, the samples a camera ray
-  takes, drawn from the sampler by domain, the filter's mapped to an
-  offset within the pixel; and `DrawWavelengths`, the wavelengths of its
-  path.
+- `camera_samples.h`: how a path starts. `PixelSampling` says what a batch
+  samples its pixels with, and `SamplerOf` gives the random numbers of one
+  sample. `DrawCameraSamples` draws from them where the camera ray crosses the
+  pixel and the lens, and when. `DrawWavelengths` draws the path's wavelengths.
 - `direct_light.h`: the light of a path's first hit. `DrawLightUniforms`
   draws the numbers that choose a point on a light. `UnoccludedLight` is what
   the surface sends on of that light when nothing is in the way.
-  `ShadowRayBetween` is the ray that finds out whether something is. This file
+  `ShadowRayBetween` is the ray that finds out whether something is.
+  `SampleDirectLight` does all of it for one surface, choosing the light. This
+  file
   owns the theory of light transport, as far as umbra renders it.
-- `placeholder.h`: `FirstHit`, the first hit of a camera ray as a
-  device's trace finds it; `PixelSampling`, what a batch's pixels are
-  sampled with; and `PlaceholderPixel`, the placeholder integrator's
-  value of a pixel over a batch of passes, a template over the trace.
+- `pixel_sums.h`: `PixelSums`, which adds up the samples of one pixel and gives
+  their mean, the value that the film takes.
+- `placeholder.h`: what a GPU device renders. `FirstHit` is what a camera ray
+  meets first. `PlaceholderPixel` is the value of a pixel over a batch, a
+  template over the trace.
 
 `single_source_check.cu` calls the single-source functions of every
 rendering module from a kernel, for nvcc to compile them whenever the GPU
@@ -43,5 +46,5 @@ Its physical properties are tested through the test support of
 `tests/integrator/`, which the tests of the other rendering modules share
 (see **Testing policy** in `CONTRIBUTING.md`): the chi-square test of a
 sampling routine, the white furnace, the reciprocity of a BSDF, the
-agreement of the CPU's and the GPU's films, and the noise of a color seen at
-four wavelengths.
+agreement of the CPU's and the GPU's films, the noise of a color seen at four
+wavelengths, and the light that a form factor predicts.

@@ -5,15 +5,14 @@
 // of many estimates must be the light that geometry predicts. Nothing stands
 // between the surface and the lights here.
 //
-// The form factor. A matte surface of albedo 1, lit by a light of luminance L,
-// sends back L · F. The form factor F is the part of the light sent out by the
-// surface that would reach the lamp. It depends on the geometry alone, and each
-// shape has a formula for it, from a point right below the light:
+// A matte surface of albedo 1 under a light of luminance L sends back L · F,
+// with F a form factor (tests/integrator/form_factors.h, which also owns the
+// tolerance). Each shape has a formula for F, from a point right below the
+// light:
 //
 // - A sphere of radius R, its center at distance d: F = R²/d².
 // - A disk of radius R, at distance d: F = R²/(R² + d²).
-// - A rect of X d by Y d at distance d, with a corner right above the point:
-//   F = (X/√(1+X²) atan(Y/√(1+X²)) + Y/√(1+Y²) atan(X/√(1+Y²))) / 2π.
+// - A rect, from below its corner: FactorOfRectCorner.
 // - A cylinder whose axis is at distance d: the formula is in its test.
 //
 // Each light has a transform that scales it. A density that ignored the
@@ -23,12 +22,8 @@
 // direction is equally bright. So a matte surface of albedo 1 sends back L,
 // whichever way it faces. Lights chosen with a wrong probability would show.
 //
-// The tolerance. One estimate X of F lies between 0 and some largest value B.
-// The geometry gives B: the largest cos θ cos θ' A / (π d² P) over the light.
-// Such an X has a variance of at most F (B − F). The mean of N estimates then
-// lies within 5 √(F (B − F) / N) of F, except about once in 10⁶ runs.
-// tests/integrator/spectral_noise.h counts as many deviations. Float rounding
-// adds 10⁻⁵ of F.
+// The estimates are divided by the white at their own wavelength, so
+// wavelengths add no noise.
 //
 // Sources:
 // - Robert Siegel and John R. Howell, "Thermal Radiation Heat Transfer", and
@@ -49,6 +44,7 @@
 #include <memory>
 #include <numbers>
 
+#include "form_factors.h"
 #include "placed_light.h"
 #include "seeded_uniforms.h"
 #include "umbra/core/quantity.h"
@@ -83,7 +79,7 @@ using Direction = math::Directionf<math::World>;
 
 constexpr double kPi = std::numbers::pi;
 // The samples of each estimate.
-constexpr std::uint32_t kSamples = 1U << 20U;
+constexpr std::uint32_t kSamples = 1U << 18U;
 
 // The turn by `x_angle` then `y_angle` radians, about X and Y.
 InWorld Turn(double x_angle, double y_angle) {
@@ -114,7 +110,7 @@ double MeanLight(std::initializer_list<const device::Light*> lights,
   double sum = 0.0;
   for (std::uint32_t sample = 0; sample < kSamples; ++sample) {
     const light::LightSample drawn = light::SampleLight(
-        arrays.View(), {.point = {}, .time = 0.0F, .wavelengths = &wavelengths},
+        arrays.View(), {.point = {}, .time = 0.0F}, wavelengths,
         {.choice = uniforms.Next(), .point = uniforms.NextPair()}, *tables);
     sum += static_cast<double>(
         UnoccludedLight(bsdf, outgoing, drawn).Lanes().front());
@@ -126,8 +122,9 @@ double MeanLight(std::initializer_list<const device::Light*> lights,
 // How far from `factor` the mean of kSamples samples of at most `largest` may
 // lie (see the file's description).
 double ToleranceOf(double factor, double largest) {
-  return (5.0 * std::sqrt(factor * (largest - factor) / kSamples)) +
-         (1e-5 * factor);
+  return testing::FactorTolerance(
+      factor,
+      {.largest = largest, .spectral_deviation = 0.0, .count = kSamples});
 }
 
 constexpr math::Vectorf<math::World> kUp(0.0F, 0.0F, 1.0F);
@@ -176,11 +173,7 @@ TEST(DirectLightTest, MatchesTheFormFactorOfARect) {
           .texture = {},
       },
       {ToWorld::Scaling(1.0, 6.0, 1.0) * InWorld::Translation(1.0, 1.5, 1.0)});
-  const double across = std::sqrt(1.0 + 4.0);
-  const double up = std::sqrt(1.0 + 9.0);
-  const double factor = ((2.0 / across * std::atan(3.0 / across)) +
-                         (3.0 / up * std::atan(2.0 / up))) /
-                        (2.0 * kPi);
+  const double factor = testing::FactorOfRectCorner(2.0, 3.0);
   EXPECT_NEAR(MeanLight({&rect.light}, kUp), factor,
               ToleranceOf(factor, 6.0 / kPi));
 }

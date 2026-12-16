@@ -78,10 +78,8 @@ class Sampled {
   // The sample at `uniforms`, at `time`.
   [[nodiscard]] LightSample At(const LightUniforms& uniforms,
                                float time = 0.0F) const {
-    return SampleLight(
-        arrays_.View(),
-        {.point = {}, .time = time, .wavelengths = &wavelengths_}, uniforms,
-        *tables_);
+    return SampleLight(arrays_.View(), {.point = {}, .time = time},
+                       wavelengths_, uniforms, *tables_);
   }
 
  private:

@@ -191,8 +191,8 @@ inline constexpr math::RayParameter<float> kNoHit(__builtin_huge_valf());
 struct ShapeHit {
   // t; kNoHit for a miss.
   math::RayParameter<float> parameter = kNoHit;
-  // For a miss, which t tells, a placeholder nothing reads: +Z,
-  // of unit length as every normal is.
+  // The normal of the shape there. It is +Z for a miss, since every normal has
+  // unit length.
   math::Normalf<math::Light> normal =
       math::Normalf<math::Light>::Along({0.0F, 0.0F, 1.0F});
 };

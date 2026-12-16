@@ -67,12 +67,13 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
+#include "umbra/device/color.h"
+#include "umbra/light/emitter.h"
 #include "umbra/light/light_sampling.h"
 #include "umbra/material/lambert.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/plane.h"
 #include "umbra/math/reach.h"
-#include "umbra/math/scalar.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 #include "umbra/sampling/density.h"
@@ -80,10 +81,17 @@
 #include "umbra/sampling/sampler.h"
 #include "umbra/sampling/spectral_density.h"
 #include "umbra/spectrum/sampled_spectrum.h"
+#include "umbra/spectrum/spectral_tables.h"
+#include "umbra/spectrum/uplift.h"
+#include "umbra/spectrum/wavelengths.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::integrator {
+
+// The most light one sample may give, in nits. No scene comes near it. A pixel
+// adds up its samples, so the bound leaves room for their sum in a float.
+inline constexpr float kMostLight = 1e30F;
 
 // The uniform numbers that draw a light for the first hit of the path of
 // `sampler`. Each quantity has a domain of its own, so it is independent of the
@@ -108,7 +116,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsBlack(
 // f L_e |cos θᵢ| / p, the estimate of L_d without V: what `sample` sends along
 // `outgoing` by way of the surface of `bsdf`, if nothing stands between them.
 // Finite and not negative. 0 where the light gives nothing, and where it lies
-// behind the surface. Also 0 where the quotient overflows a float, as for a
+// behind the surface. Also 0 where the quotient exceeds kMostLight, as for a
 // light that touches the surface.
 UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum
 UnoccludedLight(const material::Lambert<math::World>& bsdf,
@@ -135,12 +143,12 @@ UnoccludedLight(const material::Lambert<math::World>& bsdf,
           },
           // A delta's density cancels the light's own.
           [&](sampling::Delta /*delta*/) { return carried.Lanes(); });
-  const bool finite = math::IsFinite(std::get<0>(lanes)) &&
-                      math::IsFinite(std::get<1>(lanes)) &&
-                      math::IsFinite(std::get<2>(lanes)) &&
-                      math::IsFinite(std::get<3>(lanes));
-  return finite ? spectrum::SampledSpectrum(lanes)
-                : spectrum::SampledSpectrum();
+  // A NaN compares false, so it gives no light either.
+  const bool bounded =
+      std::get<0>(lanes) <= kMostLight && std::get<1>(lanes) <= kMostLight &&
+      std::get<2>(lanes) <= kMostLight && std::get<3>(lanes) <= kMostLight;
+  return bounded ? spectrum::SampledSpectrum(lanes)
+                 : spectrum::SampledSpectrum();
 }
 
 // A ray that asks whether anything stands between two points. It goes from
@@ -172,6 +180,62 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline ShadowRay ShadowRayBetween(
       math::OffSurface(on_light.point, on_light.normal,
                        on_light.reach + math::Reach(shaded.point));
   return {.origin = origin, .direction = end - origin};
+}
+
+// A point of a surface that a path met, as direct light shades it.
+struct ShadedPoint {
+  // The point, and the normal of the side the path is on.
+  RayEnd surface;
+  // Toward where the path came from.
+  math::Directionf<math::World> outgoing;
+  // The albedo of the surface, linear RGB in ACEScg.
+  device::Color base_color;
+  // The time of the path, from 0 when the shutter opens to 1 when it closes.
+  float time = 0.0F;
+};
+
+// The light of one sample, and the shadow ray it waits for.
+struct DirectLight {
+  // What the surface sends on if nothing blocks the light; may be black.
+  spectrum::SampledSpectrum light;
+  // The ray from the surface to the light; unread when the light is black.
+  ShadowRay shadow_ray;
+};
+
+// One estimate of L_d at `shaded`, at `wavelengths`, without V. It draws a
+// point on one of `lights` at `uniforms`. The surface is the fallback
+// material's, matte, of the albedo of `shaded`. Black when no light gives any.
+UMBRA_HOST_DEVICE [[nodiscard]] inline DirectLight SampleDirectLight(
+    const ShadedPoint& shaded, const spectrum::PathWavelengths& wavelengths,
+    const light::LightUniforms& uniforms, const light::EmitterTable& lights,
+    const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
+  if (lights.cumulative.empty()) {
+    return {};
+  }
+  const light::LightSample sample =
+      light::SampleLight(lights,
+                         {
+                             .point = shaded.surface.point,
+                             .time = shaded.time,
+                         },
+                         wavelengths, uniforms, tables);
+  if (IsBlack(sample.radiance)) {
+    return {};
+  }
+  const material::Lambert<math::World> bsdf(
+      spectrum::Uplift(shaded.base_color, spectrum::SpectralKind::kReflectance,
+                       wavelengths, tables),
+      shaded.surface.normal);
+  return {
+      .light = UnoccludedLight(bsdf, shaded.outgoing, sample),
+      .shadow_ray = ShadowRayBetween(
+          shaded.surface,
+          {
+              .point = sample.point,
+              .normal = sample.normal,
+              .reach = light::EmitterAt(lights, sample.emitter).reach,
+          }),
+  };
 }
 
 }  // namespace umbra::integrator

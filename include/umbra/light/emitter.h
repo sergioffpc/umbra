@@ -259,6 +259,27 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum RadianceOf(
              : color * spectrum::TintAt(emitter.blackbody, wavelengths);
 }
 
+// A point of an emitter that a ray met.
+struct EmitterHit {
+  // The emitter, by its index in the table.
+  std::uint32_t emitter = 0;
+  // When the ray met it, from 0 when the shutter opens to 1 when it closes.
+  float time = 0.0F;
+  // How the light leaves that point, toward where the ray came from.
+  Departure departure;
+};
+
+// The radiance the emitter that `hit` names, of `table`, sends toward the ray
+// that met it, at `wavelengths`. This is how a camera sees a light.
+UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum EmissionOf(
+    const EmitterTable& table, const EmitterHit& hit,
+    const spectrum::PathWavelengths& wavelengths,
+    const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
+  const Emitter& emitter = EmitterAt(table, hit.emitter);
+  return RadianceOf(emitter, PlacementAt(table, emitter, hit.time),
+                    hit.departure, wavelengths, tables);
+}
+
 }  // namespace umbra::light
 
 UMBRA_ASSUME_NONNULL_END

@@ -84,14 +84,12 @@ struct LightUniforms {
   math::Point2f<math::UnitSquare> point;
 };
 
-// Where and when a light is sampled from, and for which path.
+// Where and when a light is sampled from.
 struct LitPoint {
   // The shaded point, in the world.
   math::Pointf<math::World> point;
   // The time of the path, from 0 when the shutter opens to 1 when it closes.
   float time = 0.0F;
-  // The wavelengths of the path.
-  const spectrum::PathWavelengths* wavelengths;
 };
 
 // A point drawn on one of the lights, as the shaded point sees it.
@@ -119,12 +117,12 @@ namespace light_sampling_internal {
 // infinite density. Nothing reads its point, its normal or its direction.
 UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample Nothing(
     std::uint32_t emitter) UMBRA_NONBLOCKING {
-  const math::Vectorf<math::World> up(0.0F, 0.0F, 1.0F);
+  const math::Vectorf<math::World> upward(0.0F, 0.0F, 1.0F);
   return {
       .emitter = emitter,
       .point = {},
-      .normal = math::Normalf<math::World>::Along(up),
-      .direction = math::Directionf<math::World>::FromUnit(up),
+      .normal = math::Normalf<math::World>::Along(upward),
+      .direction = math::Directionf<math::World>::FromUnit(upward),
       .radiance = {},
       .density =
           sampling::SpectralDensity(sampling::SolidAngleDensity<math::World>(
@@ -132,14 +130,43 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample Nothing(
   };
 }
 
+// A point drawn on a light, in the world.
+struct PlacedSample {
+  // The point.
+  math::Pointf<math::World> point;
+  // The normal there, of the side the light emits from.
+  math::Normalf<math::World> normal;
+  // Its density as seen from the shaded point. Infinite or 0 where the light
+  // has no finite density.
+  sampling::SolidAngleDensity<math::World> density;
+};
+
+// Where `on_shape`, drawn with the density `drawn`, lies once `to_world` places
+// the light, as seen from `from`.
+UMBRA_HOST_DEVICE [[nodiscard]] inline PlacedSample PlaceSample(
+    const ShapeSample& on_shape, sampling::AreaDensity<math::Light> drawn,
+    const Placement& to_world,
+    const math::Pointf<math::World>& from) UMBRA_NONBLOCKING {
+  const math::Pointf<math::World> point = to_world(on_shape.point);
+  const math::Normalf<math::World> normal =
+      EmittingSide(to_world, on_shape.normal);
+  return {
+      .point = point,
+      .normal = normal,
+      .density = sampling::ToSolidAngle(
+          sampling::ToSpace(drawn, on_shape.normal, to_world), from, point,
+          normal),
+  };
+}
+
 }  // namespace light_sampling_internal
 
 // A point drawn at `uniforms` on one of the emitters of `table`, for the point
-// `lit`. At least one emitter of `table` gives light, so its running sums are
-// not empty.
+// `lit`, and the light it sends there at `wavelengths`. At least one emitter of
+// `table` gives light, so its running sums are not empty.
 UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample SampleLight(
     const EmitterTable& table, const LitPoint& lit,
-    const LightUniforms& uniforms,
+    const spectrum::PathWavelengths& wavelengths, const LightUniforms& uniforms,
     const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
   UMBRA_EXPECTS(math::IsFinite(lit.point), "a ray meets a surface at a point");
   const sampling::Choice choice =
@@ -155,13 +182,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample SampleLight(
   if (!(scale > 0.0F) || !math::IsFinite(drawn.Value() / scale)) {
     return light_sampling_internal::Nothing(choice.index);
   }
-  const math::Pointf<math::World> point = to_world(on_shape.point);
-  const math::Normalf<math::World> normal =
-      EmittingSide(to_world, on_shape.normal);
-  const sampling::SolidAngleDensity<math::World> density =
-      sampling::ToSolidAngle(
-          sampling::ToSpace(drawn, on_shape.normal, to_world), lit.point, point,
-          normal);
+  const auto [point, normal, density] = light_sampling_internal::PlaceSample(
+      on_shape, drawn, to_world, lit.point);
   // The light is seen edge on, or it lies so near the shaded point that the
   // square of the distance rounds to 0.
   if (!math::IsFinite(density.Value()) ||
@@ -179,7 +201,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample SampleLight(
       .direction = direction,
       .radiance = RadianceOf(emitter, to_world,
                              {.normal = normal, .toward = -direction},
-                             *lit.wavelengths, tables),
+                             wavelengths, tables),
       .density = sampling::SpectralDensity(density),
   };
 }

@@ -34,9 +34,7 @@
 #include "umbra/integrator/direct_light.h"
 #include "umbra/integrator/placeholder.h"
 #include "umbra/light/emitter.h"
-#include "umbra/light/light_sampling.h"
 #include "umbra/light/light_shapes.h"
-#include "umbra/material/lambert.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/ray.h"
 #include "umbra/math/reach.h"
@@ -195,9 +193,9 @@ __global__ void CallSpectrum(const spectrum::SpectralTables* tables,
 }
 
 // Calls the steps of direct light once per thread. It draws a light from the
-// emitters of `lights` for the point `shaded`, with the sampler of `cache`. It
-// computes what a surface of the fallback BSDF sends on, and the shadow ray
-// between them. It writes the ray's length plus that light at `out`.
+// emitters of `lights` for the point `shaded`, with the sampler of `cache`, and
+// writes the light at `out`. It adds the length of the shadow ray and what a
+// camera sees of the first emitter.
 __global__ void CallDirectLight(const light::EmitterTable* lights,
                                 const math::Pointf<math::World>* shaded,
                                 const void* cache,
@@ -207,26 +205,31 @@ __global__ void CallDirectLight(const light::EmitterTable* lights,
                                   sampling::SamplerNumber(0U),
                                   sampling::SamplerNumber(0U), cache);
   const spectrum::PathWavelengths wavelengths = DrawWavelengths(sampler);
-  const light::LightSample sample = light::SampleLight(
-      *lights, {.point = *shaded, .time = 0.5F, .wavelengths = &wavelengths},
-      DrawLightUniforms(sampler), *tables);
-  const material::Lambert<math::World> bsdf(
-      spectrum::SampledSpectrum(0.5F),
-      math::Normalf<math::World>::Along(sample.direction.AsVector()));
-  const ShadowRay ray = ShadowRayBetween(
+  const auto up = math::Directionf<math::World>::FromUnit({0.0F, 0.0F, 1.0F});
+  const auto normal = math::Normalf<math::World>::Along(up.AsVector());
+  const DirectLight direct = SampleDirectLight(
       {
-          .point = *shaded,
-          .normal = bsdf.normal(),
-          .reach = math::Reach(*shaded),
+          .surface =
+              {
+                  .point = *shaded,
+                  .normal = normal,
+                  .reach = math::Reach(*shaded),
+              },
+          .outgoing = up,
+          .base_color = {.rgb = {0.5F, 0.5F, 0.5F}},
+          .time = 0.5F,
       },
-      {
-          .point = sample.point,
-          .normal = sample.normal,
-          .reach = light::EmitterAt(*lights, sample.emitter).reach,
-      });
-  out[threadIdx.x] =
-      math::Length(ray.direction) +
-      std::get<0>(UnoccludedLight(bsdf, sample.direction, sample).Lanes());
+      wavelengths, DrawLightUniforms(sampler), *lights, *tables);
+  const spectrum::SampledSpectrum seen =
+      light::EmissionOf(*lights,
+                        {
+                            .emitter = 0,
+                            .time = 0.5F,
+                            .departure = {.normal = normal, .toward = up},
+                        },
+                        wavelengths, *tables);
+  out[threadIdx.x] = math::Length(direct.shadow_ray.direction) +
+                     std::get<0>((direct.light + seen).Lanes());
 }
 
 }  // namespace umbra::integrator
