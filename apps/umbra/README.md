@@ -261,6 +261,10 @@ denominator of at most 1000, exact for up to three decimals (12.5 is
 oiiotool --info -v renders/scene/final/1-24/frame.0001.exr    # shows frame and framesPerSecond
 ```
 
+Every file also holds OpenEXR's `chromaticities`, which say that its colors
+are ACEScg: the primaries AP1 and the white of ACES. A viewer that reads
+them shows the colors right without being told.
+
 ## Checking a render without rendering it
 
 ```sh
@@ -433,7 +437,9 @@ count of samples (`0/umbra:samples`). Each part's header says which:
 `umbra:frame`, `umbra:product`, `umbra:file`, `umbra:var`,
 `umbra:samplesPerPixel`, the samples per pixel of the product,
 `umbra:passes`, those rendered, and `umbra:passRanges`, which ones, as
-half-open ranges (`[0,36) [40,52)`). It also names the run, so that the
+half-open ranges (`[0,36) [40,52)`). A part that holds light, such as
+`color`'s, has `umbra:value` say `CIE XYZ`, the space its R, G and B
+channels are then in. It also names the run, so that the
 checkpoint is known to belong to it: `umbra:version`, `umbra:commit`,
 `umbra:scene`, `umbra:settings` and `umbra:layers`, the SHA-1 of every
 layer of the stage.

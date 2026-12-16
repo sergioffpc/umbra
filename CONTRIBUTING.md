@@ -706,7 +706,8 @@ give. Review checks these rules; no tool does
 ([0059](docs/adr/0059-invariants-no-type-expresses-are-asserted.md)).
 
 - A public function of a rendering module (`sampling`, `spectrum`, `camera`,
-  `film`, `light`, `material`, `integrator`) states its contract, for what no type
+  `film`, `light`, `material`, `integrator`) states its contract, for what no
+  type
   expresses, with two macros of the safety header:
   `UMBRA_EXPECTS(condition, "why it holds")`, on entry, for what its caller
   owes it, and `UMBRA_ENSURES(condition, "why it holds")`, before it
@@ -865,7 +866,8 @@ clang-tidy families and the function limits below) or different
   OpenUSD below the render delegate, no bridge under `device`, no Hydra in
   the coordinator, `remote` or `resume`, no edge between `delegate` and
   `remote`, and no single-source rendering module (`sampling`, `spectrum`,
-  `camera`, `film`, `light`, `material`, `integrator`) reached by `device`, `render`,
+  `camera`, `film`, `light`, `material`, `integrator`) reached by `device`,
+  `render`,
   the coordinator or `math`, nor reaching a bridge or a device's backend. `python3 -m forge lint --only modules` checks both, and
   CI runs it; its table of rules is `APART` in `forge/modules.py`. It also
   fails when a target other than a test or a benchmark reaches a

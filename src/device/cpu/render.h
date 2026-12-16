@@ -111,11 +111,10 @@ struct RenderState {
 
 // Readies `state`, on the device's arena, to render the product `frame`
 // describes, of `camera`, with a film of `layout` over its data window:
-// initializes the sampler's cache and the spectral tables the first time,
-// grows the film when it is
-// too small, and copies the camera, the layout, the window and the frame's
-// number into its inputs. Logs, as the device `name` at debug level, the
-// NUMA node of what it allocates.
+// initializes the sampler's cache and the spectral tables the first time, grows
+// the film when it is too small, and copies the camera, the layout, the window
+// and the frame's number into its inputs. Logs, as the device `name` at debug
+// level, the NUMA node of what it allocates.
 void StartProduct(RenderState& state, const camera::CameraModel& camera,
                   const device::FilmLayout& layout,
                   const device::FrameParameters& frame, std::string_view name);

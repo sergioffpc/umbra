@@ -138,7 +138,9 @@ _Avoid:_ queue alone, which is the render farm's
 Where a device renders its sample passes, in its own memory: the running
 mean, in float32, of the samples it has rendered of every render var over a
 render product's data window, with each pixel's count of those samples and
-the ranges of passes it holds. The devices' films are merged into partial
+the ranges of passes it holds. It holds light as CIE XYZ, which becomes
+ACEScg once the product's film is folded
+(include/umbra/render/film_color.h). The devices' films are merged into partial
 films, and the coordinator folds those into the product's film, each pixel
 weighted by its counts, each render var as its fold kind says
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,

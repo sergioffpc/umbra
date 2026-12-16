@@ -22,7 +22,7 @@ Public headers (`include/umbra/sampling/`):
   frame; `SamplerNumber`, the checked conversion of a frame's or a pass's
   number into the one it takes; `kSamplerCacheSize` and
   `InitializeSamplerCache`, the tables each device initializes once, in its
-  own memory; and `SampleDomain`, the domains a camera ray's samples are
+  own memory; and `SampleDomain`, the domains a path's first samples are
   drawn in, each a pattern independent of the others'.
 - `density.h`: `SolidAngleDensity<Space>`, `AreaDensity<Space>` and
   `WavelengthDensity`, the densities per steradian, per square meter and

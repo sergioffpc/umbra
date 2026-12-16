@@ -101,8 +101,9 @@ the watchdog that closes a connection whose send makes no progress;
 the periodic one, written on a thread of its own while the coordinator
 answers its render nodes, and the one written at once as the run stops;
 `film_display.h`, `FilmDisplay`, a product frame on the display, from its
-folded film, copied into buffers of the display's own between two folds,
-since the films swap at every fold; `product_film.h`, `ProductFilm`, a
+folded film, copied into buffers of the display's own between two folds, its
+light converted to ACEScg, since the films swap at every fold;
+`product_film.h`, `ProductFilm`, a
 product frame on the coordinator, its ledger of passes and its films, the
 frame of the run's checkpoint taken from them and the resume of a product
 frame from one; `frame_run.h`, `FrameRun`, one frame of the run as its
@@ -111,8 +112,9 @@ ends; `frame_passes.h`, `FramePasses`, the passes of one frame, from the
 block that hands each out to the partial film that folds it;
 `frame_measures.h`, `FrameMeasures`, what the coordinator measures of each
 render node over one frame, from which its blocks are sized and its entry of
-the frame's report is made; `frame_write.h`, `FrameWrite`, the denoise and
-write of a frame folded whole, on a thread of its own while the next frame
+the frame's report is made; `frame_write.h`, `FrameWrite`, the conversion
+to ACEScg, denoise and write of a frame folded whole, on a thread of its own
+while the next frame
 renders; `run.h`, `Run`, the run once it is prepared, its frames one after
 another, each handed out, written while the next renders, then reported.
 `coordinator.cc` holds `Coordinate` and the run's preparation: the stage's

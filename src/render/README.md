@@ -25,8 +25,9 @@ Public headers (`include/umbra/render/`):
   with the ranges of its passes, which the coordinator takes from its
   folded films, and `resume` writes.
 - `render_vars.h`: what a render var of each source is, in one table: the
-  name of its AOV, the source a device renders for it, its channels and
-  whether the denoise reads it; how a RenderVar prim's sourceType,
+  name of its AOV, the source a device renders for it, its channels, what a
+  film holds of it and whether the denoise reads it; how a RenderVar prim's
+  sourceType,
   sourceName and dataType give its quantity, channels and channel type; and
   the image a render product renders. Its tests are in `tests/render/`.
 - `settings_products.h`: the rules that turn a RenderSettings prim into
@@ -38,6 +39,9 @@ Public headers (`include/umbra/render/`):
 - `buffer_layout.h`: the render buffers a product renders into, one per
   var and the denoise's inputs, which the render delegate creates and the
   coordinator folds films into.
+- `film_color.h`: where a film's light, CIE XYZ, becomes ACEScg, before the
+  denoise, the display and the product's file. Its tests are in
+  `tests/render/`.
 - `product_file.h`, `channels.h`, `frame_rate.h`: a render product's
   OpenEXR file, the names of its channels, and the stage's frame rate as
   the exact fraction the file records.
