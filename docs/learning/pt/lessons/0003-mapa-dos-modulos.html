@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lição 3 · O mapa dos módulos</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main>
+<nav class="crumbs"><a href="../index.html">Aprender o umbra</a> › Lição 3</nav>
+
+<h1>O mapa dos módulos</h1>
+<p class="subtitle">Onde vive, no código, cada passo dos fluxos que já conheces.</p>
+
+<div class="goal">
+<strong>No fim desta lição</strong> consegues dizer a um contribuidor em que módulo de <code>src/</code> mexer para
+cada passo das lições 1 e 2, e que regras do grafo de módulos o lint lhe vai impor. Demora uns 20 minutos.
+</div>
+
+<h2>Antes de começar · da lição 2</h2>
+<p class="score"></p>
+
+<div class="q" data-correct="2">
+<div class="prompt">O que guarda o ledger?</div>
+<div class="opts">
+<button>Os dados de cada prim, para o frame seguinte.</button>
+<button>As host copies que ainda nenhum device leu.</button>
+<button>O que os devices têm, por tipo e dense id.</button>
+<button>A change set de cada frame que está in progress.</button>
+</div>
+<div class="why">O ledger regista o que os devices têm, não os dados. A change set é a diferença entre as host copies e ele.</div>
+</div>
+
+<div class="q" data-correct="0">
+<div class="prompt">Quantos frames in progress tem, no máximo, um render node?</div>
+<div class="opts">
+<button>Dois: o que os devices renderizam e o seguinte.</button>
+<button>Um: o sync só começa quando o render acaba.</button>
+<button>Três: o anterior, o atual e o seguinte.</button>
+<button>Um por device, pois cada um vai ao seu ritmo.</button>
+</div>
+<div class="why">O delegate faz sync de N+1 enquanto os devices renderizam N. Nenhum device tem dois frames.</div>
+</div>
+
+<div class="q" data-correct="3">
+<div class="prompt">De onde lê um GPU device a geometria enquanto renderiza?</div>
+<div class="opts">
+<button>Das host copies, por acesso direto à RAM do host.</button>
+<button>Do CPU device do mesmo NUMA node, que a partilha.</button>
+<button>Do ledger, que o delegate lhe envia em cada batch.</button>
+<button>Da memória do GPU, para onde a copiou no commit.</button>
+</div>
+<div class="why">Cada device renderiza só da sua memória (ADR 0013).</div>
+</div>
+
+<h2>A ideia central: um módulo, uma biblioteca, um grafo sem ciclos</h2>
+<p>
+Cada pasta de <code>src/</code> é um módulo: uma biblioteca estática do CMake. Um módulo só vê os seus headers e
+os dos módulos de que depende. O grafo entre eles não tem ciclos, e
+<code>python3 -m forge lint --only modules</code> verifica-o, mais as regras abaixo
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/forge/modules.py"><code>forge/modules.py</code></a>).
+</p>
+<p>
+Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e o que é que ele pode chamar.
+</p>
+
+<h2>As camadas, de baixo para cima</h2>
+<ol class="flow">
+<li><strong>Fundação:</strong> <code>core</code> (erros, log, quantidades, threads) e <code>math</code> (pontos, vetores e transforms tipados pelo espaço).</li>
+<li><strong>Bridges:</strong> <code>ext::*</code>, uma camada fina por biblioteca externa: usd, embree, optix, oidn, oiio…</li>
+<li><strong>Contrato dos devices:</strong> <code>device</code>, a interface que todos os devices implementam, mais as change sets, o pass counter e os films.</li>
+<li><strong>Rendering single-source:</strong> <code>sampling</code>, <code>spectrum</code>, <code>camera</code>, <code>film</code>, <code>light</code>, <code>material</code>, <code>integrator</code>. O mesmo código compila com clang para o CPU e com nvcc para o GPU.</li>
+<li><strong>Backends:</strong> <code>device/cpu</code> (Embree, oneTBB) e <code>device/gpu</code> (CUDA, OptiX).</li>
+<li><strong>Partilhados:</strong> <code>render</code> (products, vars, buffers, denoise, ficheiros) e <code>cluster</code> (a ligação TCP).</li>
+<li><strong>Render node:</strong> <code>delegate</code> (Hydra) e <code>remote</code> (o serviço do render node e o protocolo).</li>
+<li><strong>Coordinator:</strong> <code>coordinator</code>, <code>resume</code> (run directory e checkpoint), <code>discovery</code> (mDNS) e <code>movie</code>.</li>
+<li><strong>Aplicação:</strong> <code>apps/umbra</code>, a linha de comandos, que liga tudo.</li>
+</ol>
+
+<h2>Do fluxo ao código</h2>
+<table>
+<tr><th>Passo, das lições 1 e 2</th><th>Módulo</th></tr>
+<tr><td>Fork do render node, sinais, comandos</td><td><code>apps/umbra</code></td></tr>
+<tr><td>Ligação TCP, handshake, cluster token</td><td><code>cluster</code></td></tr>
+<tr><td>Encontrar o coordinator de um cluster</td><td><code>discovery</code></td></tr>
+<tr><td>Mensagens: pedir blocks, enviar partial films</td><td><code>remote</code></td></tr>
+<tr><td>Entregar blocks; fold no product film</td><td><code>coordinator</code></td></tr>
+<tr><td>Denoise e escrita dos EXR</td><td><code>render</code>, chamado pelo coordinator</td></tr>
+<tr><td>Sync, host copies, ledger, change set</td><td><code>delegate</code></td></tr>
+<tr><td>Interface Device, pass counter, host films, partial films</td><td><code>device</code></td></tr>
+<tr><td>BVH do Embree, tiles</td><td><code>device/cpu</code></td></tr>
+<tr><td>Rays da câmara, samples, acumulação no device film</td><td><code>camera</code>, <code>sampling</code>, <code>film</code></td></tr>
+</table>
+
+<h3>Explora o grafo</h3>
+<div class="module-map"></div>
+
+<h2>As regras que o lint impõe</h2>
+<ol class="flow">
+<li><strong>Sem ciclos.</strong> Nenhum módulo depende, por outros, de si próprio.</li>
+<li><strong>Sem OpenUSD abaixo do delegate.</strong> <code>core</code>, <code>device</code>, <code>render</code> e os backends não alcançam OpenUSD, <code>ext::usd</code> nem o delegate. Só o delegate fala Hydra
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0012-umbra-is-a-hydra-renderer.md">ADR 0012</a>).</li>
+<li><strong>O coordinator não renderiza.</strong> Não alcança Hydra, o delegate, os backends nem os módulos de rendering
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0035-only-the-render-node-renders.md">ADR 0035</a>).</li>
+<li><strong>O delegate e o remote não se conhecem.</strong> <code>apps/umbra</code> liga-os em <code>node_stage.h</code>: a sessão do delegate é o <code>NodeStage</code> por onde o remote renderiza.</li>
+<li><strong>O rendering fica longe das bridges.</strong> <code>device</code> e os módulos de rendering não alcançam nenhuma bridge, e os de rendering nenhum backend. O mesmo código tem de compilar com clang e com nvcc
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md">ADR 0066</a>).</li>
+<li><strong><code>math</code> só usa Imath e <code>core</code>.</strong> E nenhum módulo, fora <code>math</code> e as bridges, fala de Imath (<code>checks/imath.py</code>).</li>
+</ol>
+
+<h2>Exercício · Onde mexe o contribuidor?</h2>
+
+<div class="q" data-correct="1">
+<div class="prompt">Quer mudar como o render node pede o block seguinte.</div>
+<div class="opts">
+<button><code>coordinator</code></button>
+<button><code>remote</code></button>
+<button><code>cluster</code></button>
+<button><code>delegate</code></button>
+</div>
+<div class="why">O serviço do render node, que pede blocks e envia partial films, vive em <code>remote</code>.</div>
+</div>
+
+<div class="q" data-correct="3">
+<div class="prompt">Quer que o committer deixe de enviar um prim que só mudou de nome.</div>
+<div class="opts">
+<button><code>device/cpu</code></button>
+<button><code>render</code></button>
+<button><code>remote</code></button>
+<button><code>delegate</code></button>
+</div>
+<div class="why">O committer e o ledger vivem no delegate: é ele que decide o que entra na change set. O <code>device</code> só define a forma dela.</div>
+</div>
+
+<div class="q" data-correct="0">
+<div class="prompt">Quer mudar o tamanho dos tiles do CPU device.</div>
+<div class="opts">
+<button><code>device/cpu</code></button>
+<button><code>device</code></button>
+<button><code>film</code></button>
+<button><code>integrator</code></button>
+</div>
+<div class="why">Os tiles são do CPU device: o GPU não os tem, e o contrato <code>device</code> não sabe deles.</div>
+</div>
+
+<div class="q" data-correct="2">
+<div class="prompt">Quer escrever um novo tipo de render var no ficheiro EXR.</div>
+<div class="opts">
+<button><code>coordinator</code></button>
+<button><code>delegate</code></button>
+<button><code>render</code></button>
+<button><code>movie</code></button>
+</div>
+<div class="why">Render products, vars e a escrita dos ficheiros são do <code>render</code>, partilhado pelo delegate e pelo coordinator.</div>
+</div>
+
+<h2>Exercício · O que diz o lint?</h2>
+
+<div class="q" data-correct="1">
+<div class="prompt">O <code>coordinator</code> passa a incluir um header do <code>camera</code>, para calcular a vista. O que acontece?</div>
+<div class="opts">
+<button>Passa, porque o <code>camera</code> é single-source e não tem bridges.</button>
+<button>Falha: o coordinator não pode alcançar módulos de rendering.</button>
+<button>Passa, desde que o <code>camera</code> não dependa do delegate.</button>
+<button>Falha só se o <code>camera</code> depender de uma bridge.</button>
+</div>
+<div class="why">ADR 0035: o coordinator não renderiza. A vista de cada product chega-lhe do render node, no commit.</div>
+</div>
+
+<div class="q" data-correct="3">
+<div class="prompt">O <code>light</code> passa a usar <code>ext::embree</code> diretamente. O que acontece?</div>
+<div class="opts">
+<button>Passa, porque o <code>ext::embree</code> já depende do <code>light</code>.</button>
+<button>Passa, desde que só o CPU device use esse código.</button>
+<button>Falha só porque o <code>ext::embree</code> não está no <code>device</code>.</button>
+<button>Falha: um ciclo, e rendering a alcançar uma bridge.</button>
+</div>
+<div class="why">O <code>ext::embree</code> já depende do <code>light</code>: o inverso fecha um ciclo. E o código single-source não pode alcançar bridges, porque o nvcc também o compila.</div>
+</div>
+
+<div class="q" data-correct="0">
+<div class="prompt">Porque é que o delegate e o remote não dependem um do outro?</div>
+<div class="opts">
+<button>Para o remote não arrastar Hydra até ao coordinator.</button>
+<button>Para o delegate poder correr num processo separado.</button>
+<button>Porque o remote é compilado também pelo nvcc.</button>
+<button>Porque os dois definem a mesma interface Device.</button>
+</div>
+<div class="why">O coordinator liga o <code>remote</code> (as mensagens), e não pode alcançar Hydra. Por isso o <code>remote</code> não pode depender do delegate, e é a app que os liga.</div>
+</div>
+
+<div class="source">
+<strong>Fonte primária para ler a seguir:</strong>
+<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/architecture.md#level-1-the-executable-and-its-modules">architecture §5, Level 1</a>:
+o diagrama e o parágrafo que se lhe segue, “Each module is a static CMake library…”. São 5 minutos.
+</div>
+
+<p>Resumo para rever: <a href="../reference/mapa.html#modulos">o mapa do umbra, secção dos módulos</a>.</p>
+
+<p class="ask">
+Ficou alguma coisa por perceber? Pergunta-me. Na próxima sessão começamos com três perguntas sobre esta lição.
+</p>
+<footer class="next"><a href="0002-a-cena-chega-aos-devices.html">← Lição 2</a></footer>
+</main>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/module-map.js"></script>
+</body>
+</html>
