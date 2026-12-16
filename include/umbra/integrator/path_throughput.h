@@ -4,8 +4,8 @@
 // What a path carries from one vertex to the next, and how each light it meets
 // is weighed. Single-source, on the hot path, without allocating
 // (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns the
-// estimator of a whole path: its throughput, and multiple importance sampling
-// at each vertex.
+// estimator of a whole path: its throughput, multiple importance sampling at
+// each vertex, and Russian roulette.
 //
 // A path. The camera's ray meets a surface at x₁. The BSDF there draws a
 // direction, whose ray meets x₂, and so on (include/umbra/integrator/
@@ -37,6 +37,19 @@
 // directly, so it weighs 1. A delta, such as a mirror, also weighs 1, and
 // divides by the mean of the ratios alone.
 //
+// Russian roulette. A path has no fixed number of bounces, which would leave
+// out the light of the longer paths and darken the image. After
+// kBouncesBeforeRoulette bounces, a path goes on with a probability q, and its
+// throughput is divided by q when it does. The estimate keeps its mean,
+// whatever q is:
+//
+//   E = q · (β / q) + (1 − q) · 0 = β
+//
+// q follows what the path can still carry, β over the mean of the ratios, up
+// to kMostSurvival. So a dim path ends soon, and a bright one rarely. A path
+// of β = 0.2 goes on one time in five, with β = 1. Each path ends, with a
+// probability of at least 1 − kMostSurvival at each bounce.
+//
 // What reaches the film. Each light a path adds is finite and not negative,
 // and at most kMostLight. A sample beyond it gives no light, so no overflow
 // and no NaN reaches the film.
@@ -45,6 +58,9 @@
 // - Eric Veach and Leonidas J. Guibas, "Optimally Combining Sampling
 //   Techniques for Monte Carlo Rendering", SIGGRAPH 1995,
 //   doi:10.1145/218380.218498; multiple importance sampling at each vertex.
+// - James Arvo and David Kirk, "Particle Transport and Image Synthesis",
+//   Computer Graphics 24(4) (SIGGRAPH 1990), doi:10.1145/97880.97886;
+//   Russian roulette.
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering",
 //   4th edition, MIT Press, 2023, sections 13.4 and 14.2.3: a path tracer
 //   with MIS at each vertex, and its rescaled path probabilities.
@@ -52,6 +68,8 @@
 #pragma once
 
 #include <array>
+#include <cmath>
+#include <cstdint>
 #include <optional>
 
 #include "umbra/core/safety.h"
@@ -73,6 +91,13 @@ namespace umbra::integrator {
 // The most light one sample may give, in nits. No scene comes near it. A pixel
 // adds up its samples, so the bound leaves room for their sum in a float.
 inline constexpr float kMostLight = 1e30F;
+
+// The bounces a path makes before Russian roulette may end it. Fewer add
+// noise, and more add time.
+inline constexpr std::uint32_t kBouncesBeforeRoulette = 3;
+
+// The most probability with which roulette lets a path go on.
+inline constexpr float kMostSurvival = 0.95F;
 
 // A density of directions in the world, per steradian.
 using DirectionDensity = sampling::SolidAngleDensity<math::World>;
@@ -215,6 +240,30 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Bounce> Scatter(
     return std::nullopt;
   }
   return bounce;
+}
+
+// Whether `path`, after `bounces` bounces, goes on, by Russian roulette at
+// `uniform`, within [0, 1] (see the file's description). The path, its
+// throughput divided by its probability to go on, when it does.
+UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<PathWeight> Roulette(
+    const PathWeight& path, std::uint32_t bounces,
+    float uniform) UMBRA_NONBLOCKING {
+  UMBRA_EXPECTS(math::IsWithinUnit(uniform),
+                "the sampler's uniforms lie in [0, 1)");
+  if (bounces < kBouncesBeforeRoulette) {
+    return path;
+  }
+  const auto& [first, second, third, fourth] = path.throughput.Lanes();
+  const float largest =
+      std::fmax(std::fmax(first, second), std::fmax(third, fourth));
+  const float survival = std::fmin(kMostSurvival, largest / path.ratios.Mean());
+  if (!(uniform < survival)) {
+    return std::nullopt;
+  }
+  return PathWeight{
+      .throughput = 1.0F / survival * path.throughput,
+      .ratios = path.ratios,
+  };
 }
 
 }  // namespace umbra::integrator

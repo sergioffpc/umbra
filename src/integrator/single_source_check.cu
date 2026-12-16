@@ -180,8 +180,8 @@ __global__ void CallDensities(
 }
 
 // Calls the weights of a path once per thread: a light drawn at a vertex, the
-// path carried through the vertex by a BSDF's direction, and a light that
-// direction meets, writing their light at `out`.
+// path carried through the vertex by a BSDF's direction, Russian roulette, and
+// a light that direction meets, writing their light at `out`.
 __global__ void CallPathThroughput(const float* density, float* out) {
   const sampling::SpectralDensity<DirectionDensity> drawn(
       DirectionDensity(*density + static_cast<float>(threadIdx.x)));
@@ -197,9 +197,12 @@ __global__ void CallPathThroughput(const float* density, float* out) {
                 .cosine = 0.5F,
                 .density = drawn,
             });
+  const std::optional<PathWeight> survivor =
+      bounce.has_value() ? Roulette(bounce->path, kBouncesBeforeRoulette, 0.5F)
+                         : std::nullopt;
   const spectrum::SampledSpectrum met =
-      bounce.has_value()
-          ? LightMet(bounce->path, bounce->scattering, value, drawn)
+      survivor.has_value()
+          ? LightMet(*survivor, bounce->scattering, value, drawn)
           : spectrum::SampledSpectrum();
   out[threadIdx.x] = std::get<0>((sampled + met).Lanes());
 }

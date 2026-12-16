@@ -10,6 +10,10 @@
 //   the BSDF drew, must add the same, for any ratios of the path before.
 // - A light that only one strategy can draw counts whole for it.
 // - A delta divides by the mean of the ratios alone.
+// - Russian roulette keeps the mean of the throughput: summed over its uniform
+//   number by the midpoint rule, β / q times the chance q to go on is β. It
+//   never ends a path before kBouncesBeforeRoulette, ends one that carries
+//   nothing, and goes on at most kMostSurvival of the time.
 // - Nothing that leaves the floats, nor a NaN, reaches the light.
 
 #include "umbra/integrator/path_throughput.h"
@@ -17,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstdint>
 #include <limits>
 #include <optional>
 
@@ -140,6 +145,49 @@ TEST(PathThroughputTest, GivesNoLightBeyondTheFloats) {
       Spectrum());
   EXPECT_FALSE(Scatter(path, Drawn(Spectrum(1e30F), tiny)).has_value());
   EXPECT_FALSE(Scatter(path, Drawn(Spectrum(), tiny)).has_value());
+}
+
+TEST(PathThroughputTest, RouletteKeepsTheMean) {
+  for (const PathWeight& path : {
+           PathWeight{},
+           Uneven(),
+           PathWeight{.throughput = Spectrum({0.01F, 0.0F, 0.02F, 0.0F}),
+                      .ratios = {}},
+       }) {
+    constexpr int kSteps = 100000;
+    std::array<double, 4> sums{};
+    int survivors = 0;
+    for (int step = 0; step < kSteps; ++step) {
+      const float uniform = (static_cast<float>(step) + 0.5F) / kSteps;
+      const std::optional<PathWeight> survivor =
+          Roulette(path, kBouncesBeforeRoulette, uniform);
+      if (!survivor.has_value()) {
+        continue;
+      }
+      ++survivors;
+      for (std::size_t lane = 0; lane < 4; ++lane) {
+        sums.at(lane) +=
+            static_cast<double>(survivor->throughput.Lanes().at(lane)) / kSteps;
+      }
+    }
+    EXPECT_LE(survivors, static_cast<int>(kMostSurvival * kSteps) + 1);
+    for (std::size_t lane = 0; lane < 4; ++lane) {
+      const auto expected =
+          static_cast<double>(path.throughput.Lanes().at(lane));
+      EXPECT_NEAR(sums.at(lane), expected, 1e-3 * expected + 1e-9);
+    }
+  }
+}
+
+TEST(PathThroughputTest, RouletteSparesTheFirstBouncesAndEndsTheEmpty) {
+  const PathWeight dim{.throughput = Spectrum(1e-6F), .ratios = {}};
+  for (std::uint32_t bounces = 0; bounces < kBouncesBeforeRoulette; ++bounces) {
+    const std::optional<PathWeight> survivor = Roulette(dim, bounces, 0.99F);
+    ASSERT_TRUE(survivor.has_value());
+    EXPECT_EQ(survivor->throughput, dim.throughput);
+  }
+  const PathWeight empty{.throughput = Spectrum(), .ratios = {}};
+  EXPECT_FALSE(Roulette(empty, kBouncesBeforeRoulette, 0.0F).has_value());
 }
 
 }  // namespace
