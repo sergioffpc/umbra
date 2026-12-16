@@ -25,6 +25,7 @@ are written in English.
   - [Safety rules](#safety-rules)
   - [Math](#math)
   - [Documentation](#documentation)
+  - [Writing](#writing)
   - [Testing policy](#testing-policy)
 - [Proposing changes](#proposing-changes)
   - [Git flow](#git-flow)
@@ -749,6 +750,17 @@ clang-tidy families and the function limits below) or different
   `umbra-predicate-name`, and the unit rules, `umbra-unit-*`) honor
   `NOLINT(umbra-<rule>)` on the line, or `NOLINTNEXTLINE(umbra-<rule>)` on
   the line above, only when it carries a reason.
+- Comments and documents say what the code is ([Writing](#writing)).
+  `checks/tense.py`, one of the shared validators, checks it. It fails on:
+  - an issue number in a C++ or Python comment or docstring;
+  - a phrase about the past or the future, from its list `PHRASES`;
+  - a marker of work left to do: `TODO`, `FIXME` or `XXX`.
+
+  Text in backticks quotes code, so the validator skips phrases and
+  markers there. It skips the ADRs, `CHANGELOG.md`, `ROADMAP.md` and the
+  files out of the rules' scope. A line that must keep its wording, such
+  as a comment that quotes a message umbra prints, goes in `ALLOWED` with
+  its reason.
 - The namespace matches the directory: `umbra::<module>` in
   `include/umbra/<module>/`, `src/<module>/` and `tests/<module>/`
   (`umbra::ext::<dep>` for bridges), or a namespace nested in it.
@@ -868,13 +880,16 @@ Review checks these rules; no tool does.
 ### Documentation
 
 umbra's C++ teaches the rendering theory it implements
-(docs/adr/0020-code-teaches-rendering-theory.md). Review checks these rules;
-the `descriptions` job checks only that every file has a description block.
+(docs/adr/0020-code-teaches-rendering-theory.md, revised by
+docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md). Review
+checks these rules; the `descriptions` job checks only that every file has a
+description block. How to write the prose is in [Writing](#writing).
 
-- **Reader.** The reader knows modern C++ and is learning computer graphics.
-  Comments teach the theory (the mathematics, the physics of light, the
-  algorithms), never the language: `std::expected`, attributes and move
-  semantics are not explained.
+- **Reader.** The reader knows modern C++. They know nothing of computer
+  graphics, and nothing of umbra's design. Comments teach the theory (the
+  mathematics, the physics of light, the algorithms) and the design. They
+  never teach the language: `std::expected`, attributes and move semantics
+  are not explained.
 - **Scope.** The C++ in `src/`, `include/`, `apps/`, `tests/` and
   `benchmarks/`. Python, CMake, shell, Docker and YAML follow their own
   rules above; `third_party/` and its patches are out.
@@ -979,6 +994,88 @@ double focus_distance = 0.0;
 
 // The focus distance.
 double focus_distance = 0.0;
+```
+
+### Writing
+
+Every comment and document is plain, short and in the present tense
+(docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md). These
+rules cover C++ comments, Python comments and docstrings, and Markdown. They
+write for the reader of [Documentation](#documentation): someone who knows
+modern C++ and nothing of graphics or of umbra's design.
+
+1. **Present tense.** Say what the code is. History lives in git,
+   `CHANGELOG.md` and the ADRs. Plans live in issues and `ROADMAP.md`.
+   State a limit as a fact: "Volumes are not rendered.", not "not yet".
+   Code names no issue numbers.
+2. **One idea a sentence.** Aim for 20 words or fewer. Split any sentence
+   over 30. Do not chain clauses with semicolons.
+3. **Answer first.** The first sentence says what the thing is or does.
+4. **Intuition before formula.** Give one plain sentence, then the math,
+   then an example with numbers.
+5. **Name the subject, in the active voice.** "The coordinator sends the
+   block." Not "the block is let go". Repeat the noun rather than chain "it"
+   and "its".
+6. **Define a term where it is first used.** The owner file defines it in
+   full. Other files define it in one sentence and point at the owner.
+7. **Shape for sequences and comparisons.** Use numbered steps, tables, and
+   ASCII diagrams for state machines.
+8. **Concise is not compressed.** Cut filler and repetition. Keep the
+   articles, verbs and subjects that make a sentence parse.
+
+Words for state at run time are present tense too. "The render node no
+longer holds the pass" says what happens as the program runs. It does not
+say what the code used to do.
+
+**Exemptions.**
+
+- ADRs, `CHANGELOG.md` and `ROADMAP.md` record the past or plan the
+  future. Rule 1 does not bind them. Rules 2 to 8 do.
+- `third_party/` is out of scope.
+- `CODE_OF_CONDUCT.md` is out of scope. It is the Contributor Covenant's
+  text.
+- `docs/research/` and `docs/reviews/` are out of scope. They are dated
+  records that their own skills write.
+
+**Checks.**
+
+| Command | What it does | Fails |
+|---|---|---|
+| `python3 -m forge lint --only tense` | Finds issue numbers in code, phrases about the past or the future, and `TODO` markers ([Style and lint](#style-and-lint)). The pre-commit hook and CI run it too. | Yes |
+| `python3 -m forge lint --only readability` | Reports the length of the sentences, by group and by file. Add `--files all` to list every file. | Never: review applies the 30-word limit |
+| `python3 -m forge lint --only comment-only --since origin/develop` | Compares the branch with its merge base. Any change to code fails it: a C++ file's tokens, or a Python file's syntax tree without its docstrings. So does a change to any file but Markdown. | Yes |
+
+A pull request that only rewrites prose runs the comment-only guard. Its
+description gives the readability report of the files it rewrote, before
+and after.
+
+One step of an algorithm, compressed into one sentence of about 70 words:
+
+```cpp
+// 2. A film: a film ready is let go once its product's films are started
+//    and no film of the product is granted; its header begins it, its
+//    chunks fold into it, and once whole its passes are no more its render
+//    node's to hold, the render node is measured from it, the next film is
+//    let go, and the product frame ends once every pass of it is folded,
+//    which an empty block tells every render node.
+```
+
+and the same step, plain:
+
+```cpp
+// 2. Folding a film. A render node sends its passes back as a partial
+//    film. The coordinator receives one film of a product at a time:
+//    a. A film waits until the product's films are started and no other
+//       film of the product is being received. Then the coordinator
+//       grants it.
+//    b. The film's header starts the fold. Each chunk that follows is
+//       added into the product's film.
+//    c. After the last chunk, the render node no longer holds those
+//       passes. The coordinator measures the render node's rate from the
+//       film, and grants the next film.
+//    d. When every pass of the product is folded, the product's frame
+//       ends. The coordinator sends every render node an empty block to
+//       say so.
 ```
 
 ### Testing policy
@@ -1396,9 +1493,9 @@ After each edit by the `Write` or `Edit` tool, a hook runs
   the devcontainer, the agent is told once in a session and the file is left
   as it is;
 - it runs the shared file validators (SPDX, `NOLINT`, `SAFETY`,
-  assume-nonnull, `#pragma once`, namespaces, the limits of lines and the
-  description block) on the file, and hands their messages to the agent
-  unchanged. They rewrite nothing: the fix is the agent's.
+  assume-nonnull, `#pragma once`, namespaces, the limits of lines, the
+  tense of the prose and the description block) on the file, and hands
+  their messages to the agent unchanged. They rewrite nothing: the fix is the agent's.
 
 A file no formatter or validator covers, a file outside the checkout, in a
 submodule or ignored by git passes untouched; a file of another checkout,

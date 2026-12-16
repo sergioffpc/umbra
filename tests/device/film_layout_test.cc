@@ -82,8 +82,8 @@ TEST(PlanFilmTest, LaysThePlanesOutOneAfterAnother) {
   }
 }
 
-// A var of ranked entries has no fold yet (#574): no film holds one, so
-// that no fold meets a plane it cannot fold.
+// A var of ranked entries has no fold: no film holds one, so that no fold
+// meets a plane it cannot fold.
 TEST(PlanFilmTest, RefusesAVarOfRankedEntries) {
   std::array vars = {VarOf(VarSource::kColor, 4), VarOf(VarSource::kDepth, 1)};
   vars.at(1).fold = FoldKind::kRankedEntries;

@@ -156,8 +156,8 @@ class Options:
         since: The commit lint compares HEAD with, linting only what changed
             since; None to lint every file. For check, the commit since which
             the changes select the tests to run; None for every test.
-        only: The one check of lint that runs, descriptions or modules; None
-            for every check.
+        only: The one check of lint that runs: descriptions, modules, tense,
+            readability or comment-only; None for every check.
         json: The file that lint also writes its failures to as JSON
             records, ``-`` for standard output; None for none.
         junit: The file that check has ctest write its JUnit report to;
@@ -750,11 +750,9 @@ def lint_summary(options: Options) -> list[Step]:
 
 def lint_steps(options: Options) -> list[Step]:
     """Returns the steps of lint, before any Findings wraps them."""
-    if options.only == "descriptions":
-        return descriptions(options)
-    if options.only == "modules":
-        return modules(options)
-    since = [] if options.since is None else ["--since", options.since]
+    if options.only is not None:
+        return ONLY[options.only](options)
+    since = since_arguments(options)
     return [
         Call("checks.conventions"),
         Call("checks.claude_md"),
@@ -789,6 +787,41 @@ def modules(options: Options) -> list[Step]:
     """Returns the step that checks that the target graph is acyclic."""
     del options  # Unused: the check takes no options.
     return [Call("forge.modules")]
+
+
+def tense(options: Options) -> list[Step]:
+    """Returns the step that checks the prose is in the present tense."""
+    del options  # Unused: the check takes no options.
+    return [Call("checks.tense")]
+
+
+def readability(options: Options) -> list[Step]:
+    """Returns the step that reports the length of the prose's sentences."""
+    del options  # Unused: the report takes no options.
+    return [Call("checks.readability")]
+
+
+def comment_only(options: Options) -> list[Step]:
+    """Returns the step that checks a change since --since,
+    origin/develop by default, changes only comments, docstrings and
+    Markdown."""
+    return [Call("checks.comment_only", since_arguments(options))]
+
+
+def since_arguments(options: Options) -> list[str]:
+    """Returns the --since argument a check takes, if the command line
+    gives one."""
+    return [] if options.since is None else ["--since", options.since]
+
+
+# The step of each check that lint --only runs, by its name.
+ONLY: dict[str, Callable[[Options], list[Step]]] = {
+    "descriptions": descriptions,
+    "modules": modules,
+    "tense": tense,
+    "readability": readability,
+    "comment-only": comment_only,
+}
 
 
 def coverage(options: Options) -> list[Step]:
@@ -1527,6 +1560,16 @@ def output_file(given: str) -> str:
     return str(pathlib.Path(given).resolve())
 
 
+# The commit lint compares HEAD with: for the default lint, the files to
+# analyse; for lint --only comment-only, the change to check.
+LINT_SINCE = value(
+    "--since",
+    "since",
+    "analyse only the files changed since the commit BASE, and what they"
+    " affect. With --only comment-only, check the change since BASE.",
+    "BASE",
+)
+
 JSON = Arg(
     ("--json",),
     "json",
@@ -1811,16 +1854,7 @@ LINT = Command(
             " check and the static analysis.",
             lint,
             "--since HEAD^1",
-            args=(
-                value(
-                    "--since",
-                    "since",
-                    "analyse only the files changed since the commit BASE,"
-                    " and what they affect",
-                    "BASE",
-                ),
-                JSON,
-            ),
+            args=(LINT_SINCE, JSON),
             details=(
                 "The validators are the file validators on every tracked file,"
                 " CLAUDE.md against what it copies, the current branch name"
@@ -1839,23 +1873,33 @@ LINT = Command(
         Flavor(
             "Run one check: descriptions, that every C++ file in scope opens"
             " with a description block; modules, that the target graph is"
-            " acyclic.",
+            " acyclic; tense, that comments and documents say what the code"
+            " is; readability, a report of their sentences' length;"
+            " comment-only, that a change since --since changes no code.",
             lint,
             "--only descriptions",
             flag=Arg(
                 ("--only",),
                 "only",
                 "run only that check",
-                choices=("descriptions", "modules"),
+                choices=tuple(ONLY),
             ),
-            args=(JSON,),
+            args=(LINT_SINCE, JSON),
             details=(
                 "The description block continues the SPDX header's comment"
                 " after a bare '//' line, in src/, include/, apps/umbra/,"
                 " tests/ and benchmarks/; only its presence is checked, review"
                 " judges what it says. The target graph is the one CMake"
                 " writes, modules, executables and tests: CMake accepts cycles"
-                " between static libraries."
+                " between static libraries. tense fails on issue numbers in"
+                " code and on phrases about the past or the future. The ADRs,"
+                " CHANGELOG.md and ROADMAP.md are exempt, and the default lint"
+                " runs it too. readability never fails. comment-only reads"
+                " --since, origin/develop by default, and compares HEAD with"
+                " its merge base. It fails when a C++ file's tokens change, or"
+                " a Python file's syntax tree without its docstrings. A change"
+                " to any file but Markdown fails it too. The other checks"
+                " ignore --since."
             ),
         ),
         Flavor(
