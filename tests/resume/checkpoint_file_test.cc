@@ -32,6 +32,7 @@
 #include "umbra/device/device.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/render/checkpoint.h"
+#include "umbra/render/film_color.h"
 #include "umbra/render/render_product.h"
 #include "umbra/resume/resume.h"
 
@@ -48,6 +49,7 @@ render::CheckpointVar VarOf(std::string name, std::uint32_t channels,
   render::CheckpointVar var{
       .name = std::move(name),
       .channels = channels,
+      .value = render::FilmValue::kAsShown,
       .means = std::vector<float>(pixels * channels),
   };
   for (std::size_t index = 0; index < var.means.size(); ++index) {
@@ -103,6 +105,7 @@ render::CheckpointFrame AFrame() {
   // A pixel that took fewer samples than the others keeps its own count.
   beauty.samples.at(5) = 3.0F;
   beauty.vars.push_back(VarOf("color", 4, PixelsOf(beauty.data_size), 0.5F));
+  beauty.vars.back().value = render::FilmValue::kXyz;
   beauty.vars.push_back(VarOf("albedo", 3, PixelsOf(beauty.data_size), 7.0F));
   render::CheckpointProduct depth{
       .file = "depth.1001.exr",
@@ -155,6 +158,7 @@ void ExpectSameFrame(const render::CheckpointFrame& read,
     for (std::size_t var = 0; var < got.vars.size(); ++var) {
       EXPECT_EQ(got.vars.at(var).name, want.vars.at(var).name);
       EXPECT_EQ(got.vars.at(var).channels, want.vars.at(var).channels);
+      EXPECT_EQ(got.vars.at(var).value, want.vars.at(var).value);
       // float32 in the file, as in memory: the means come back exactly.
       EXPECT_EQ(got.vars.at(var).means, want.vars.at(var).means);
     }

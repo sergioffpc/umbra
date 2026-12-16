@@ -59,6 +59,7 @@ namespace umbra::integrator {
 // 32 × 1 pixels at `out`, whose running means it then updates.
 __global__ void CallSingleSource(const camera::CameraModel* model,
                                  const void* cache,
+                                 const spectrum::SpectralTables* tables,
                                  const light::LightShape* shape,
                                  const device::FilmLayout* layout, float* out) {
   const auto column = static_cast<std::int32_t>(threadIdx.x);
@@ -84,6 +85,7 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
   const PixelSampling sampling{
       .camera = model,
       .sampler_cache = cache,
+      .spectral_tables = tables,
       .frame = 0,
       .passes = {.first = 0, .end = 1},
   };

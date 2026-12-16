@@ -122,16 +122,14 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline SampledSpectrum WhiteAt(
 UMBRA_HOST_DEVICE [[nodiscard]] inline device::Xyz ToXyz(
     const SampledSpectrum& radiance, const PathWavelengths& wavelengths,
     const SpectralTables& tables) UMBRA_NONBLOCKING {
-  float x = 0.0F;
-  float y = 0.0F;
-  float z = 0.0F;
+  ObserverSample sums;
   const auto add = [&](float light, core::Nanometers<float> wavelength,
                        sampling::WavelengthDensity density) {
     const ObserverSample seen = ObserverAt(wavelength, tables);
     const float weighed = light / density;
-    x += weighed * seen.x;
-    y += weighed * seen.y;
-    z += weighed * seen.z;
+    sums.x += weighed * seen.x;
+    sums.y += weighed * seen.y;
+    sums.z += weighed * seen.z;
   };
   const auto& [first, second, third, fourth] = radiance.Lanes();
   add(first, std::get<0>(wavelengths.lanes),
@@ -143,7 +141,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline device::Xyz ToXyz(
   add(fourth, std::get<3>(wavelengths.lanes),
       std::get<3>(wavelengths.densities));
   constexpr float kMean = 1.0F / static_cast<float>(sampling::kPathWavelengths);
-  return {.xyz = {kMean * x, kMean * y, kMean * z}};
+  return {.xyz = {kMean * sums.x, kMean * sums.y, kMean * sums.z}};
 }
 
 }  // namespace umbra::spectrum

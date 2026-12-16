@@ -88,9 +88,10 @@ enum class AspectRatioConformPolicy : std::uint8_t {
 // and render products).
 enum class VarSource : std::uint8_t {
   // The radiance reaching the film (the flux a ray carries per unit projected
-  // area and solid angle, in W/(m²·sr); see src/delegate/light.h), RGB in
-  // ACEScg, with an alpha, the pixel's coverage. The placeholder integrator
-  // writes a stand-in, the unlit base color of the first hit (see
+  // area and solid angle, in W/(m²·sr); see src/delegate/light.h), as the
+  // observer sees it, CIE XYZ (include/umbra/device/colorimetry.h), with an
+  // alpha, the pixel's coverage. The placeholder integrator writes a
+  // stand-in, the unlit base color of the first hit (see
   // include/umbra/integrator/placeholder.h).
   kColor,
   // The distance along the camera ray to the first hit, in meters.

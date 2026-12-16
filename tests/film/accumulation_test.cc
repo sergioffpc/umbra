@@ -64,7 +64,8 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
       Planned(FrameOf({.x_end = 2, .y_end = 1}, vars));
   std::vector<float> film(layout.floats, -1.0F);
   const PixelValue value{
-      .color = {0.1F, 0.2F, 0.3F, 1.0F},
+      .color = {.xyz = {0.1F, 0.2F, 0.3F}},
+      .alpha = 1.0F,
       .albedo = {0.4F, 0.5F, 0.6F},
       .depth = core::Meters<float>(5.0F),
       .normal = {0.0F, 1.0F, 0.0F},
@@ -89,11 +90,13 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
       Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
   std::vector<float> film(layout.floats, 0.0F);
   AccumulatePixel({.color = {},
+                   .alpha = 0.0F,
                    .albedo = {},
                    .depth = core::Meters<float>(2.0F),
                    .normal = {}},
                   {.before = 0, .batch = 4}, 0, layout, film);
   AccumulatePixel({.color = {},
+                   .alpha = 0.0F,
                    .albedo = {},
                    .depth = core::Meters<float>(4.0F),
                    .normal = {}},
@@ -110,11 +113,13 @@ TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
   std::vector<float> film(layout.floats, 0.0F);
   constexpr float kInfinity = std::numeric_limits<float>::infinity();
   AccumulatePixel({.color = {},
+                   .alpha = 0.0F,
                    .albedo = {},
                    .depth = core::Meters<float>(kInfinity),
                    .normal = {}},
                   {.before = 0, .batch = 4}, 0, layout, film);
   AccumulatePixel({.color = {},
+                   .alpha = 0.0F,
                    .albedo = {},
                    .depth = core::Meters<float>(4.0F),
                    .normal = {}},
@@ -132,7 +137,7 @@ TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
       Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
   std::vector<float> film(layout.floats, 0.0F);
   PixelValue infinite_color;
-  infinite_color.color.at(1) = std::numeric_limits<float>::infinity();
+  infinite_color.color.xyz.at(1) = std::numeric_limits<float>::infinity();
   PixelValue nan_depth;
   nan_depth.depth =
       core::Meters<float>(std::numeric_limits<float>::quiet_NaN());
@@ -153,6 +158,7 @@ TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
       Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
   std::vector<float> film = {1.0F, 4.0F};
   AccumulatePixel({.color = {},
+                   .alpha = 0.0F,
                    .albedo = {},
                    .depth = core::Meters<float>(0.0F),
                    .normal = {}},

@@ -26,6 +26,10 @@
 //   umbra:product           the product's index in the render settings
 //   umbra:file              its file, once its frame has started
 //   umbra:var               the var's name, or kSamplesVar for the counts
+//   umbra:value             what its floats are, "CIE XYZ", for a var of
+//                           light; a part without it holds its var's own
+//                           channels, and a run whose film holds light does
+//                           not resume from one of RGB
 //   umbra:resolution        the product's resolution: "1920 1080"; a
 //                           checkpoint without it has each part's display
 //                           window the product's resolution
@@ -92,6 +96,9 @@ struct CheckpointIdentity {
 // The umbra:var of the part that holds a product's count plane: a name no
 // RenderVar prim, nor AOV, can have, since neither holds a colon.
 inline constexpr std::string_view kSamplesVar = "umbra:samples";
+
+// The `umbra:value` of a part of light, render::FilmValue::kXyz.
+inline constexpr std::string_view kXyzValue = "CIE XYZ";
 
 // Writes the checkpoint of `frame`, the frame in progress of the run
 // `identity`, at `path`, as the file this header describes. Fails when the

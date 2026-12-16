@@ -3,17 +3,20 @@
 
 # The tests of the physical properties of light transport, which the tests
 # of every rendering module share: the chi-square test of a sampling
-# routine, the white furnace, the reciprocity of a BSDF and the agreement
-# of two devices' films. GoogleTest's assertion results are their answers.
+# routine, the white furnace, the reciprocity of a BSDF, the agreement of two
+# devices' films and the noise of a color seen at four wavelengths. GoogleTest's assertion results are their answers.
 umbra_add_test_support(
   integrator
   SOURCES
   chi_square.cc
   device_agreement.cc
+  spectral_noise.cc
   white_furnace.cc
   DEPENDS
+  device
   math
-  sampling)
+  sampling
+  spectrum)
 find_package(GTest CONFIG REQUIRED)
 target_link_libraries(umbra_integrator_test_support PUBLIC GTest::gtest)
 
@@ -32,6 +35,7 @@ umbra_add_test(
   integrator
   light
   math
-  sampling)
+  sampling
+  spectrum)
 target_link_libraries(umbra_integrator_tests
                       PRIVATE umbra_integrator_test_support)

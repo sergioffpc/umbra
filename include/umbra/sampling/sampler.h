@@ -70,10 +70,10 @@
 // key, which randomizes the points while keeping their stratification. A
 // domain, opened by newDomain with a key of its own (SampleDomain), hashes
 // the sampler's state into a new key and shuffle, so that each quantity a
-// sample needs, the filter offset, the lens point, the time, draws its
-// first dimensions from an independent, well-stratified pattern instead of
-// from higher dimensions of one long point. drawSample turns the 32-bit
-// integers into floats in [0, 1).
+// sample needs, the filter offset, the lens point, the time, the wavelength,
+// draws its first dimensions from an independent, well-stratified pattern
+// instead of from higher dimensions of one long point. drawSample turns the
+// 32-bit integers into floats in [0, 1).
 //
 // Blue noise. Each pixel's points are a randomized PMJ02 sequence, so each
 // pixel converges as fast as the sequence allows; but if neighboring
@@ -165,7 +165,7 @@ inline void InitializeSamplerCache(std::span<std::byte> cache) {
   Sampler::initialiseCache(cache.data());
 }
 
-// The domains of a camera ray's samples: the keys newDomain hashes, each
+// The domains of a path's first samples: the keys newDomain hashes, each
 // giving its quantity a pattern independent of the others'.
 enum class SampleDomain : std::uint8_t {
   // Two dimensions: the offset from the pixel's center.
@@ -174,6 +174,8 @@ enum class SampleDomain : std::uint8_t {
   kLens,
   // One dimension: the time within the shutter.
   kTime,
+  // One dimension: the hero wavelength, as a fraction of the visible range.
+  kWavelength,
 };
 
 }  // namespace umbra::sampling

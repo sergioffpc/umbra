@@ -6,8 +6,10 @@
 // never from a render node. The film it folds into is one of two that swap
 // at the end of each fold (include/umbra/coordinator/film_fold.h), so the
 // display cannot view it: between two folds, the current film is copied
-// into pixels of the display's own, one buffer per var of the product, and
-// the display shows those until the next copy. The copy is of the floats
+// into pixels of the display's own, one buffer per var of the product, its
+// light converted to ACEScg on the way
+// (include/umbra/render/film_color.h), and the display shows those until the
+// next copy. The copy is of the floats
 // of a film, once per film folded, at most one every T per render node,
 // small against the fold itself. A denoised var has no plane in the film:
 // it shows nothing on the coordinator's display, whose product frame has
@@ -24,6 +26,7 @@
 #include "umbra/device/film_layout.h"
 #include "umbra/render/buffer_layout.h"
 #include "umbra/render/display.h"
+#include "umbra/render/film_color.h"
 #include "umbra/render/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -56,9 +59,14 @@ class FilmDisplay {
  private:
   render::Display* display_;
   const render::RenderProduct* product_;
-  // For each var of the product, in its order, where its plane starts in
-  // the film; none for a var a device does not render.
-  std::vector<std::optional<std::size_t>> offsets_;
+  // Where a var's plane starts in the film, and what it holds.
+  struct Plane {
+    std::size_t offset = 0;
+    render::FilmValue value = render::FilmValue::kAsShown;
+  };
+  // Each var's plane, in the product's order; none for a var a device does
+  // not render.
+  std::vector<std::optional<Plane>> planes_;
   // Each var's pixels, which the display shows, and the vars over them.
   std::vector<std::vector<float>> pixels_;
   std::vector<render::RenderedVar> vars_;

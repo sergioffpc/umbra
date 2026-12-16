@@ -276,15 +276,18 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline SampledSpectrum Uplift(
   const auto& [red, green, blue] = color.rgb;
   const float largest = std::fmax(red, std::fmax(green, blue));
   if (!(largest > 0.0F)) {
-    return SampledSpectrum();
+    return {};
   }
   UMBRA_EXPECTS(math::IsFinite(largest),
                 "no light is infinitely bright, nor any medium so dense");
-  const device::Color half{.rgb = {
-                               0.5F * (red / largest),
-                               0.5F * (green / largest),
-                               0.5F * (blue / largest),
-                           }};
+  const device::Color half{
+      .rgb =
+          {
+              0.5F * (red / largest),
+              0.5F * (green / largest),
+              0.5F * (blue / largest),
+          },
+  };
   const SampledSpectrum spectrum =
       (2.0F * largest) * at_wavelengths(ReflectanceOf(half, tables));
   return kind == SpectralKind::kIlluminant

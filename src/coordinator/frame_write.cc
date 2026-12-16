@@ -4,9 +4,12 @@
 // How a frame is denoised and written: see frame_write.h.
 //
 // 1. A product frame's render buffers are views: those a device renders,
-//    the planes of its folded film, with no copy; those denoised, buffers
-//    of their own, the first written by the denoise and copied into the
-//    others, since every denoised var holds the same image.
+//    the planes of its folded film, with no copy, but for a plane of light,
+//    whose ACEScg is made in a buffer of its own
+//    (include/umbra/render/film_color.h), since the film must stay XYZ for a
+//    checkpoint when the write fails; those denoised, buffers of their own, the
+//    first written by the denoise and copied into the others, since every
+//    denoised var holds the same image.
 // 2. The denoiser is created the first time a product needs it, on the
 //    host's CPU, and kept for the run; the write's thread is its only user.
 // 3. Each product is denoised, as a phase of its own, then written, with
@@ -42,6 +45,7 @@
 #include "umbra/render/buffer_layout.h"
 #include "umbra/render/checkpoint.h"
 #include "umbra/render/denoiser.h"
+#include "umbra/render/film_color.h"
 #include "umbra/render/frame_statistics.h"
 #include "umbra/render/product_file.h"
 #include "umbra/render/render_product.h"
@@ -62,13 +66,15 @@ bool HasDenoisedVar(const ProductFilm& film) {
 
 // The pixels of each of a product frame's render buffers, for its denoise
 // and its file: the planes of the slots a device renders, viewed in its
-// folded film, and the denoised slots' own buffers.
+// folded film or converted, and the denoised slots' own buffers.
 struct FrameBuffers {
   // One per slot, in order.
   std::vector<std::span<const float>> pixels;
   // The denoised slots' storage, in order: the first holds the denoise's
   // output, which the others copy.
   std::vector<std::vector<float>> denoised;
+  // The storage of the slots whose film holds light: its ACEScg.
+  std::vector<std::vector<float>> converted;
 };
 
 // The buffers of `film`, folded whole, over `planes`, its folded film.
@@ -77,17 +83,25 @@ FrameBuffers BuffersOf(const ProductFilm& film, std::span<const float> planes) {
                       static_cast<std::size_t>(film.product.window.height());
   FrameBuffers buffers;
   buffers.denoised.reserve(film.slots.size());
+  buffers.converted.reserve(film.slots.size());
   std::size_t plane = 0;
   for (const render::BufferSlot& slot : film.slots) {
     const std::size_t floats = pixels * slot.channels;
-    if (render::RenderVarOf(slot.source).rendered.has_value()) {
-      const device::FilmPlane& placed = film.layout.storage.at(plane);
-      buffers.pixels.push_back(
-          planes.subspan(static_cast<std::size_t>(placed.offset), floats));
-      ++plane;
-    } else {
+    const render::RenderVarTraits& var = render::RenderVarOf(slot.source);
+    if (!var.rendered.has_value()) {
       buffers.pixels.emplace_back(buffers.denoised.emplace_back(floats, 0.0F));
+      continue;
     }
+    const device::FilmPlane& placed = film.layout.storage.at(plane);
+    ++plane;
+    std::span<const float> shown =
+        planes.subspan(static_cast<std::size_t>(placed.offset), floats);
+    if (var.film != render::FilmValue::kAsShown) {
+      std::vector<float>& converted = buffers.converted.emplace_back(floats);
+      render::ShowPlane(var.film, shown, converted);
+      shown = converted;
+    }
+    buffers.pixels.push_back(shown);
   }
   return buffers;
 }

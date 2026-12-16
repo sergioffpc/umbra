@@ -21,11 +21,12 @@
 // What a pixel holds today is what the CPU device's integrator gives it
 // (include/umbra/device/film_layout.h): each sample's camera ray is traced to
 // its first hit, and the pixel keeps the mean, over its samples, of the base
-// color of what the ray meets (black where it meets nothing), the distance
-// along the ray to the hit, in meters, and the hit's geometric normal,
-// facing the ray. A pixel's samples are spread over it by the pixel filter,
-// a Blackman-Harris window 1.5 pixels wide, so 0.75 pixels on each side of
-// its center (include/umbra/film/pixel_filter.h).
+// color of what the ray meets (black where it meets nothing), which the color
+// var holds as the light of a spectrum, in CIE XYZ, and the albedo as it is,
+// the distance along the ray to the hit, in meters, and the hit's geometric
+// normal, facing the ray. A pixel's samples are spread over it by the pixel
+// filter, a Blackman-Harris window 1.5 pixels wide, so 0.75 pixels on each side
+// of its center (include/umbra/film/pixel_filter.h).
 //
 // Other tests check what the sync makes of the stage: a face authored as a
 // hole, and meshes of a broken topology, are left out; a point
@@ -83,10 +84,12 @@
 #include <vector>
 
 #include "diagnostics_capture.h"
+#include "spectral_noise.h"
 #include "stage_render.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/render/render_product.h"
+#include "umbra/spectrum/uplift.h"
 
 namespace umbra::delegate {
 namespace {
@@ -245,16 +248,19 @@ std::size_t IndexOf(std::size_t column, std::size_t row, std::size_t channels) {
 
 // A plane that fills an orthographic view: every ray meets it, at the same
 // distance and with the same normal, so every sample of every pixel is the
-// same and every pixel holds the plane's values exactly, up to rounding.
-// Each is the scene's: the color and albedo are the diffuseColor, ρ, a
-// neutral gray, which any conversion into ACEScg leaves as it is, since a
-// change of RGB primaries keeps equal RGB, white, equal (with the adaptation
-// of its white point); the depth is the plane's distance, 250 cm, so 2.5 m;
-// and the normal is the plane's, +Z, which faces rays going down -Z.
+// same, but for the wavelengths it sees the color at, and every pixel holds
+// the plane's values exactly, up to rounding; its color, in XYZ, within the
+// noise of its samples (tests/integrator/spectral_noise.h). Each is the
+// scene's: the color and albedo are the diffuseColor, ρ, a neutral gray, which
+// any conversion into ACEScg leaves as it is, since a change of RGB primaries
+// keeps equal RGB, white, equal (with the adaptation of its white point); the
+// depth is the plane's distance, 250 cm, so 2.5 m; and the normal is the
+// plane's, +Z, which faces rays going down -Z.
 TEST(SessionTest,
      PlaneFillingAnOrthographicViewShowsItsAlbedoDistanceAndNormal) {
+  constexpr int kSamples = 1024;
   const auto render =
-      Rendered(StageText(Projection::kOrthographic, -1000.0, 4));
+      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples));
   ASSERT_NE(render, nullptr);
   const std::vector<float> color = PixelsOf(*render, "color");
   const std::vector<float> albedo = PixelsOf(*render, "albedo");
@@ -265,11 +271,16 @@ TEST(SessionTest,
   ASSERT_EQ(albedo.size(), kPixels * kNormalChannels);
   ASSERT_EQ(normal.size(), kPixels * kNormalChannels);
   ASSERT_EQ(depth.size(), kPixels);
+  const integrator::testing::SpectralNoise noise =
+      integrator::testing::NoiseOf({.rgb = {kAlbedo, kAlbedo, kAlbedo}},
+                                   spectrum::SpectralKind::kReflectance);
   constexpr float kRounding = 1e-5F;
   for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
     for (std::size_t channel = 0; channel < 3; ++channel) {
-      EXPECT_NEAR(color.at((pixel * kColorChannels) + channel), kAlbedo,
-                  kRounding);
+      EXPECT_NEAR(color.at((pixel * kColorChannels) + channel),
+                  noise.limit.xyz.at(channel),
+                  integrator::testing::ToleranceOf(
+                      noise, channel, static_cast<double>(kAlbedo), kSamples));
       EXPECT_NEAR(albedo.at((pixel * kNormalChannels) + channel), kAlbedo,
                   kRounding);
     }
@@ -312,7 +323,8 @@ TEST(SessionTest, EmptyViewIsBlackAndInfinitelyFar) {
 // centers of the middle column's pixels, under an orthographic camera. The
 // pixel filter is symmetric about a pixel's center, so a sample's offset
 // falls on the plane's side with probability exactly 1/2: the middle
-// column's color is the Monte Carlo estimate of ρ/2.
+// column's albedo, the mean of the base colors its samples meet, is the Monte
+// Carlo estimate of ρ/2.
 //
 // Each sample is ρ or 0, a Bernoulli variable of p = 1/2 scaled by ρ, of
 // variance ρ²·p(1 − p) = ρ²/4; the mean of N independent samples has the
@@ -331,14 +343,14 @@ TEST(SessionTest, EdgeThroughPixelCentersCoversHalfOfEachPixel) {
   const auto render =
       Rendered(StageText(Projection::kOrthographic, 0.0, kSamples));
   ASSERT_NE(render, nullptr);
-  const std::vector<float> color = PixelsOf(*render, "color");
+  const std::vector<float> albedo = PixelsOf(*render, "albedo");
   const std::vector<float> depth = PixelsOf(*render, "depth");
   ASSERT_EQ(depth.size(), kResolution * kResolution);
   const float sigma =
       kAlbedo / (2.0F * std::sqrt(static_cast<float>(kSamples)));
   for (std::size_t row = 0; row < kResolution; ++row) {
     for (std::size_t column = 0; column < kResolution; ++column) {
-      const float red = color.at(IndexOf(column, row, kColorChannels));
+      const float red = albedo.at(IndexOf(column, row, kNormalChannels));
       const float distance = depth.at(IndexOf(column, row, 1));
       if (column < kMiddle) {
         EXPECT_EQ(red, 0.0F) << column << ", " << row;

@@ -53,6 +53,7 @@
 #include "umbra/device/pass_ranges.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/render/checkpoint.h"
+#include "umbra/render/film_color.h"
 #include "umbra/render/stage_identity.h"
 #include "umbra/resume/checkpoint_file.h"
 
@@ -238,9 +239,12 @@ std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
     product.samples = std::move(part.pixels);
     return {};
   }
+  const bool xyz =
+      AttributeOf<std::string>(part, "umbra:value") == std::string(kXyzValue);
   product.vars.push_back({
       .name = *std::move(var),
       .channels = static_cast<std::uint32_t>(part.channels.size()),
+      .value = xyz ? render::FilmValue::kXyz : render::FilmValue::kAsShown,
       .means = std::move(part.pixels),
   });
   return {};
