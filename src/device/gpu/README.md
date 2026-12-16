@@ -105,7 +105,8 @@ A device renders with the placeholder integrator's OptiX pipeline
 (`placeholder.cu`): a ray generation program that runs the single-source
 placeholder pixel of `umbra/integrator/placeholder.h` and the film's
 accumulation of `umbra/film/accumulation.h`, with the camera model, pixel
-filter and sampler, one thread per pixel of the data window, which
+filter, sampler and spectral tables, one thread per pixel of the data window,
+which
 draws the batch's samples of its pixel and takes their mean into the film's
 running mean; a closest-hit program for triangles, which finds the base
 color of the triangle's material by the prototype's id and the triangle's
@@ -115,7 +116,8 @@ kind, with motion blur, up to three levels deep. It writes the color, depth,
 normal and albedo the CPU devices write. The module makes each product's
 camera model on the host, from the device's copy of the camera, with the
 camera code of `src/device`, which it builds in. At its first render a
-device compiles the pipeline and uploads the sampler's cache; its film, in
-its memory, grows to the largest product it renders. The film's layout,
+device compiles the pipeline and uploads the sampler's cache and the spectral
+tables; its film, in its memory, grows to the largest product it renders. The
+film's layout,
 planned on the host with the film code of `src/device`, which the module
 also builds in, travels in each launch's parameters.

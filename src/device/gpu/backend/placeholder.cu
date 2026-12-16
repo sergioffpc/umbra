@@ -72,14 +72,13 @@ __device__ unsigned int PayloadOf(spectrum::SpectralKind kind) {
 
 // The first hit of `ray` in the IAS: its distance, infinite when it meets
 // nothing, its normal in world space, facing the ray, its base color and that
-// color's kind. The
-// payload starts as a miss, with FirstHit's placeholder normal +Z, of unit
-// length as every normal is; the miss program leaves it alone, and a
-// closest-hit program overwrites it through ReportHit. The ray carries its
-// time, so a moving instance or a deforming GAS is met where it is at that
-// time; it sees every instance (mask 0xFF), skips any-hit programs, and uses
-// SBT offset 0, stride 1 and miss record 0, so the hit record is the instance's
-// SBT offset.
+// color's kind. The payload starts as a miss, with FirstHit's placeholder
+// normal +Z, of unit length as every normal is; the miss program leaves it
+// alone, and a closest-hit program overwrites it through ReportHit. The ray
+// carries its time, so a moving instance or a deforming GAS is met where it is
+// at that time; it sees every instance (mask 0xFF), skips any-hit programs, and
+// uses SBT offset 0, stride 1 and miss record 0, so the hit record is the
+// instance's SBT offset.
 __device__ integrator::FirstHit TraceRay(const camera::CameraRay& ray) {
   unsigned int parameter = ext::optix::PayloadOf(light::kNoHit);
   unsigned int normal_x = 0;

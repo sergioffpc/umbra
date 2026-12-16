@@ -51,7 +51,9 @@ included, but its integrator is a placeholder that shades no light: the
 `depth` and `normal` render vars hold the scene's depth and normals, and
 `color` and `albedo` the base color of what each camera ray meets first,
 unlit: its material's (the diffuse color of a UsdPreviewSurface, the base
-color of a standard or OpenPBR surface), or a light's color. A material
+color of a standard or OpenPBR surface), or a light's color. `color` sees it
+at four wavelengths per sample, so it is noisy in color at few samples per
+pixel, and shows no base color brighter than 1. A material
 whose base color is textured or read from a primvar, such as
 `displayColor`, shows 18% gray. **Until 1.0.0, any release
 may break compatibility**: breaking changes bump the minor version.

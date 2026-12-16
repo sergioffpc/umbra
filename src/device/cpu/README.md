@@ -39,8 +39,9 @@ Sources (`src/device/cpu/`):
 - `trace.h`: the intersection of a ray with its TLAS, and the base
   color of what it meets, on the hot path.
 - `render.h`: its render state, everything its batches read, made on its
-  arena: its copies and BVHs, its film and sampler's cache, and the inputs
-  of the batch it renders; and the render of the sample passes it takes,
+  arena: its copies and BVHs, its film, sampler's cache and spectral tables,
+  and the inputs of the batch it renders; and the render of the sample passes
+  it takes,
   `kPassesPerBatch` at a time, each batch spread over the data window's
   rows and `[[clang::nonblocking]]` within it, and the copy of its film
   into the host's after a batch when a `CopyRequest` asks, and once at the

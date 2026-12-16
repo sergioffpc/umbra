@@ -260,7 +260,8 @@ is what it depends on, and review checks it; the graph itself is checked by
 on `device`, never the reverse. Between them lie the single-source
 rendering modules, `sampling`, `spectrum`, `camera`, `film`, `light`,
 `material` and `integrator`, which depend on `device` and which the devices'
-backends depend on: `device` reaches none of them, nor do `render`, the coordinator
+backends depend on: `device` reaches none of them, nor do `render`, the
+coordinator
 and `math`, and they reach no bridge and no backend
 ([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)).
 The bridges depend on `core`, and `ext::embree` on `device` and `light`
@@ -388,8 +389,8 @@ Both devices follow the same shape. The CPU device builds Embree BVHs and
 renders a few passes per batch over every pixel on its arena's threads; the
 GPU device builds OptiX GAS and IAS, and renders a batch of passes per
 launch over the whole data window. Both run the same
-single-source code for camera rays, the pixel filter, the sampler and the
-film, compiled by clang for the CPU and by nvcc for the GPU.
+single-source code for camera rays, the pixel filter, the sampler, a path's
+wavelengths and the film, compiled by clang for the CPU and by nvcc for the GPU.
 
 That the two walk the pixels alike is the placeholder's. It is decided and
 not built that each kind of device runs the path tracer its own way
@@ -1716,7 +1717,25 @@ is described in [src/ext/README.md](../src/ext/README.md).
 ACEScg is the reference color space. OpenColorIO, through its bridge,
 converts every color the delegate syncs from the color space it was authored
 in, with the config `$OCIO` names or OpenColorIO's built-in CG config
-([0007](adr/0007-spectral-rendering-from-acescg.md)). Movies leave ACEScg
+([0007](adr/0007-spectral-rendering-from-acescg.md)).
+
+Light is carried as spectra. Each sample of a pixel draws the four
+wavelengths of its path
+([0050](adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md)), and
+the ACEScg color it meets is uplifted to its spectrum at them. The observer
+reduces them to the CIE XYZ that the film's `color` holds: on every device,
+on the wire, in the coordinator's folded film and in a checkpoint, which says
+so, so that a film of RGB is never resumed into one of XYZ. Each device
+holds its own copy of the tables this reads, the uplift's and the
+observer's, about 1.2 MB, computed as umbra builds and embedded in the
+executable and in the GPU module (`src/spectrum/README.md`). The coordinator
+turns XYZ into ACEScg in one place, `render::ShowPlane`
+(`include/umbra/render/film_color.h`), before the denoise, the display and
+the product's file, whose `chromaticities` say that its colors are ACEScg.
+The render vars that hold no light, the albedo, the depth and the normal,
+are kept as they are.
+
+Movies leave ACEScg
 through the config's display `Rec.2100-PQ - Display` and its view
 `ACES 2.0 - HDR 1000 nits (P3 D65)`
 ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). Color

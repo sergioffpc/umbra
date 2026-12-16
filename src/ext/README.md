@@ -105,7 +105,8 @@ encodes.
 The OpenImageIO bridge, `umbra::ext::oiio`, sets OpenImageIO to loop on
 oneTBB with OpenEXR's own thread pool off, and logs its version. It writes
 and reads OpenEXR files: a render product as a single-part file of layers,
-with the camera and the frame's attributes, read back by its header and the
+with the camera, the chromaticities and the frame's attributes, read back by
+its header and the
 RGB of a layer; and the multipart file of a run's checkpoint, part by part.
 Every file is written to a temporary one renamed over it. It also digests
 bytes and files with OpenImageIO's SHA-1 (`oiio.h`). `umbra::render`
