@@ -83,7 +83,7 @@
     film: { role: "O pixel filter, e como um device junta um batch de samples ao seu device film.", deps: ["core", "device", "math"], apart: ["ext::*"].concat(BACKENDS, HYDRA) },
     light: { role: "As formas das luzes que os rays encontram, que o Embree e o OptiX chamam.", deps: ["core", "device", "math", "sampling", "spectrum"], apart: ["ext::*"].concat(BACKENDS, HYDRA) },
     material: { role: "O que os devices fazem de uma material network: hoje, a base color.", deps: ["core", "device", "math", "spectrum"], apart: ["ext::*"].concat(BACKENDS, HYDRA) },
-    integrator: { role: "O light transport: hoje um placeholder. É outra frente de aprendizagem.", deps: ["camera", "core", "device", "film", "light", "material", "math", "sampling", "spectrum"], apart: ["ext::*"].concat(BACKENDS, HYDRA) },
+    integrator: { role: "O light transport: o que um path calcula em cada stage. É outra frente de aprendizagem.", deps: ["camera", "core", "device", "film", "light", "material", "math", "sampling", "spectrum"], apart: ["ext::*"].concat(BACKENDS, HYDRA) },
     device: {
       role: "O contrato: a interface Device, as views de render data e change sets, o pass counter, o film layout, o HostFilm e os PartialFilms. Não conhece bridges nem módulos de rendering.",
       deps: ["core", "math"],
