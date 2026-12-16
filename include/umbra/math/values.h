@@ -43,6 +43,7 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
+#include "umbra/math/scalar.h"
 #include "umbra/math/spaces.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -190,8 +191,8 @@ class Normal {
  public:
   // The normal along `vector`: `vector` normalized, as Imath's normalized
   // does it. The zero vector has no direction, and a normal is of unit
-  // length always, so `vector` is not zero: checked by UMBRA_DEBUG_ASSERT,
-  // in a debug build only, as Direction::FromUnit checks its length
+  // length always, so `vector` is not zero: checked by UMBRA_EXPECTS, in a
+  // debug build only, as Direction::FromUnit checks its length
   // (docs/adr/0059-invariants-no-type-expresses-are-asserted.md). Where a
   // zero can occur, as on a miss, the caller tells it by other evidence,
   // and does not make a normal of it
@@ -221,8 +222,8 @@ class Normal {
   // The normal along `value`, normalized, which is not zero: see Along.
   UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Normal FromImath(
       const Imath::Vec3<T>& value) {
-    UMBRA_DEBUG_ASSERT(value != Imath::Vec3<T>(T{0}),
-                       "a normal is made from a vector that is not zero");
+    UMBRA_EXPECTS(value != Imath::Vec3<T>(T{0}),
+                  "a normal is made from a vector that is not zero");
     return Normal(value.normalized());
   }
   // Its components, as Imath holds them.
@@ -382,6 +383,13 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Length(
     const Vector<Space, T>& vector) UMBRA_NONBLOCKING {
   return imath_internal::ToImath(vector).length();
+}
+
+// Whether `point` is at a place: none of its coordinates is infinite or NaN.
+template <typename Space>
+UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsFinite(const Pointf<Space>& point)
+    UMBRA_NONBLOCKING {
+  return IsFinite(point.x()) && IsFinite(point.y()) && IsFinite(point.z());
 }
 
 // The point `fraction` of the way from `start` to `end`, along the line

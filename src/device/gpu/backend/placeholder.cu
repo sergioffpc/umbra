@@ -5,7 +5,8 @@
 // the driver's OptiX when a device first renders. The integrator is a
 // placeholder: it shades no light, and writes for each pixel the base color of
 // what its camera rays first meet, and the first hit's depth and normal, as the
-// CPU devices do (include/umbra/integrator/placeholder.h). A triangle's base
+// CPU devices do (include/umbra/integrator/placeholder.h), the color through
+// its spectrum at each path's wavelengths. A triangle's base
 // color is its material's, which the closest-hit program finds through the
 // prototype's materials and the base colors of the materials, uploaded by id at
 // each commit (include/umbra/material/base_color.h); a light's shape's is the
@@ -35,6 +36,8 @@
 #include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
+#include "umbra/spectrum/spectral_tables.h"
+#include "umbra/spectrum/uplift.h"
 
 // The launch's parameters, in constant memory, which OptiX fills from the
 // LaunchParams the host wrote before each launch; its name is the one the
@@ -62,15 +65,20 @@ __device__ Value ValueOf(float3 numbers) {
   return Value(numbers.x, numbers.y, numbers.z);
 }
 
+// `kind` as the bits of a payload register.
+__device__ unsigned int PayloadOf(spectrum::SpectralKind kind) {
+  return static_cast<unsigned int>(kind);
+}
+
 // The first hit of `ray` in the IAS: its distance, infinite when it meets
-// nothing, its normal in world space, facing the ray, and its base color. The
-// payload starts as a miss, with FirstHit's placeholder normal +Z, of unit
-// length as every normal is; the miss program leaves it alone, and a
-// closest-hit program overwrites it through ReportHit. The ray carries its
-// time, so a moving instance or a deforming GAS is met where it is at that
-// time; it sees every instance (mask 0xFF), skips any-hit programs, and uses
-// SBT offset 0, stride 1 and miss record 0, so the hit record is the instance's
-// SBT offset.
+// nothing, its normal in world space, facing the ray, its base color and that
+// color's kind. The payload starts as a miss, with FirstHit's placeholder
+// normal +Z, of unit length as every normal is; the miss program leaves it
+// alone, and a closest-hit program overwrites it through ReportHit. The ray
+// carries its time, so a moving instance or a deforming GAS is met where it is
+// at that time; it sees every instance (mask 0xFF), skips any-hit programs, and
+// uses SBT offset 0, stride 1 and miss record 0, so the hit record is the
+// instance's SBT offset.
 __device__ integrator::FirstHit TraceRay(const camera::CameraRay& ray) {
   unsigned int parameter = ext::optix::PayloadOf(light::kNoHit);
   unsigned int normal_x = 0;
@@ -79,6 +87,7 @@ __device__ integrator::FirstHit TraceRay(const camera::CameraRay& ray) {
   unsigned int red = 0;
   unsigned int green = 0;
   unsigned int blue = 0;
+  unsigned int kind = PayloadOf(spectrum::SpectralKind::kReflectance);
   ext::optix::Trace(params.top,
                     {
                         .origin = Float3Of(ray.origin),
@@ -94,7 +103,8 @@ __device__ integrator::FirstHit TraceRay(const camera::CameraRay& ray) {
                         .sbt_stride = 1,
                         .miss_record = 0,
                     },
-                    parameter, normal_x, normal_y, normal_z, red, green, blue);
+                    parameter, normal_x, normal_y, normal_z, red, green, blue,
+                    kind);
   return {
       .distance = math::DistanceAlong(ray.direction,
                                       ext::optix::ParameterOf(parameter)),
@@ -112,6 +122,7 @@ __device__ integrator::FirstHit TraceRay(const camera::CameraRay& ray) {
                       __uint_as_float(blue),
                   },
           },
+      .kind = static_cast<spectrum::SpectralKind>(kind),
   };
 }
 
@@ -161,8 +172,10 @@ __device__ device::Color TriangleBaseColor() {
 // normal reaches world space by the inverse transpose of the instance's
 // transform at the ray's time (include/umbra/math/transform.h), and is flipped
 // when it points along the ray, so the geometric normal faces the viewer
-// whichever way the triangle winds. `color` is the base color of what it hit.
-__device__ void ReportHit(float3 normal, const device::Color& color) {
+// whichever way the triangle winds. `color` is the base color of what it hit,
+// of `kind`.
+__device__ void ReportHit(float3 normal, const device::Color& color,
+                          spectrum::SpectralKind kind) {
   const auto world =
       math::Normalf<math::World>::Along(ValueOf<math::Vectorf<math::World>>(
           optixTransformNormalFromObjectToWorldSpace(normal)));
@@ -178,6 +191,7 @@ __device__ void ReportHit(float3 normal, const device::Color& color) {
   optixSetPayload_4(__float_as_uint(color.rgb[0]));
   optixSetPayload_5(__float_as_uint(color.rgb[1]));
   optixSetPayload_6(__float_as_uint(color.rgb[2]));
+  optixSetPayload_7(PayloadOf(kind));
 }
 
 }  // namespace
@@ -202,6 +216,9 @@ extern "C" __global__ void __raygen__placeholder() {
   const umbra::integrator::PixelSampling sampling{
       .camera = &params.camera,
       .sampler_cache = reinterpret_cast<const void*>(params.sampler_cache),
+      .spectral_tables =
+          reinterpret_cast<const umbra::spectrum::SpectralTables*>(
+              params.spectral_tables),
       .frame = params.frame,
       .passes = params.passes,
   };
@@ -237,7 +254,8 @@ extern "C" __global__ void __closesthit__triangle() {
   umbra::device::gpu::backend::ReportHit(
       umbra::device::gpu::backend::Float3Of(
           umbra::math::Cross(second - first, third - first)),
-      umbra::device::gpu::backend::TriangleBaseColor());
+      umbra::device::gpu::backend::TriangleBaseColor(),
+      umbra::spectrum::SpectralKind::kReflectance);
 }
 
 // The intersection program of the lights' shapes, which OptiX runs when the
@@ -271,15 +289,16 @@ extern "C" __global__ void __intersection__light_shape() {
 }
 
 // The closest-hit program of the lights' shapes: reports the normal the
-// intersection program handed over, and the light's color, by the instance
-// id, which is the light's id.
+// intersection program handed over, and the light's color, an illuminant, by
+// the instance id, which is the light's id.
 extern "C" __global__ void __closesthit__light() {
   umbra::device::gpu::backend::ReportHit(
       make_float3(__uint_as_float(optixGetAttribute_0()),
                   __uint_as_float(optixGetAttribute_1()),
                   __uint_as_float(optixGetAttribute_2())),
       umbra::device::gpu::backend::Load<umbra::device::Color>(
-          params.light_colors, optixGetInstanceId()));
+          params.light_colors, optixGetInstanceId()),
+      umbra::spectrum::SpectralKind::kIlluminant);
 }
 
 // NOLINTEND(readability-identifier-naming)

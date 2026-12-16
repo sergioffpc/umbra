@@ -698,6 +698,66 @@ Review checks these rules; no tool does
 - An exhaustive `switch` ends with `UMBRA_UNREACHABLE("why")` rather than
   a return no value reaches.
 
+#### Contracts
+
+A wrong value in the rendering code fails nothing: the image is a little
+wrong, or one pixel is. So its functions say what they take and what they
+give. Review checks these rules; no tool does
+([0059](docs/adr/0059-invariants-no-type-expresses-are-asserted.md)).
+
+- A public function of a rendering module (`sampling`, `spectrum`, `camera`,
+  `film`, `light`, `material`, `integrator`) states its contract, for what no
+  type
+  expresses, with two macros of the safety header:
+  `UMBRA_EXPECTS(condition, "why it holds")`, on entry, for what its caller
+  owes it, and `UMBRA_ENSURES(condition, "why it holds")`, before it
+  returns, for what it owes its caller.
+
+  ```cpp
+  // The direction of a sample about +Z, its density proportional to the
+  // cosine, at `uniform`.
+  math::Directionf<math::Object> SampleCosine(
+      const math::Point2f<math::UnitSquare>& uniform) UMBRA_NONBLOCKING {
+    UMBRA_EXPECTS(math::IsWithinUnit(uniform),
+                  "the sampler draws its numbers from the unit square");
+    ...
+    UMBRA_ENSURES(math::IsUnitLength(direction),
+                  "a point of the unit disk lifts onto the unit sphere");
+    return direction;
+  }
+  ```
+
+- It expects:
+  1. a uniform number within [0, 1]. The sampler draws from [0, 1), and a
+     function that cannot take 1 expects less than 1;
+  2. an index within its table: a light's, a material's, an entry of a
+     cumulative distribution;
+  3. a number that is finite, positive or within a range, where any other
+     would give a wrong result that looks like a right one.
+- It ensures:
+  1. a direction or a normal it computed is of unit length:
+     `math::IsUnitLength` (`include/umbra/math/direction.h`), which owns the
+     tolerance;
+  2. the density of a sample it drew is above 0, and finite, unless
+     `ToSolidAngle` gave it for a light seen edge on
+     ([0068](docs/adr/0068-densities-are-typed-by-their-measure.md));
+  3. a throughput, a radiance or a weight is finite and not negative.
+
+  A distance or a depth may be +∞, that of a ray that meets nothing.
+- A condition holds for every valid input, rounding included: a uniform of
+  exactly 1 where the code takes it, a length a few ulps from 1. One that
+  a valid input breaks is a bug, of the function or of its contract.
+- What a type checks as it is made is not checked again: a `Density` is
+  never negative nor NaN, a `Probability` lies within [0, 1], and
+  `Direction::FromUnit` takes a unit vector. Nor are the functions of a
+  module's `_internal` namespaces, whose callers are the module's own.
+- Both macros are `UMBRA_DEBUG_ASSERT`: checked in the debug and sanitizer
+  builds, free in Release, and a trap in a GPU kernel. Their line says which
+  side broke the contract, `precondition` or `postcondition`. So neither
+  replaces a check that Release needs, and that check runs before the
+  function that expects its result. An invariant between structures, or
+  one within a function, stays an `UMBRA_ASSERT` or an `UMBRA_DEBUG_ASSERT`.
+
 #### Style and lint
 
 C++ follows the
@@ -805,8 +865,9 @@ clang-tidy families and the function limits below) or different
   rules of `docs/architecture.md` (*Level 1*) keep it apart from: no
   OpenUSD below the render delegate, no bridge under `device`, no Hydra in
   the coordinator, `remote` or `resume`, no edge between `delegate` and
-  `remote`, and no single-source rendering module (`sampling`, `camera`,
-  `film`, `light`, `material`, `integrator`) reached by `device`, `render`,
+  `remote`, and no single-source rendering module (`sampling`, `spectrum`,
+  `camera`, `film`, `light`, `material`, `integrator`) reached by `device`,
+  `render`,
   the coordinator or `math`, nor reaching a bridge or a device's backend. `python3 -m forge lint --only modules` checks both, and
   CI runs it; its table of rules is `APART` in `forge/modules.py`. It also
   fails when a target other than a test or a benchmark reaches a

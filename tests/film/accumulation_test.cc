@@ -5,7 +5,8 @@
 // include/umbra/film/accumulation.h). A pixel's value is right when each
 // plane takes the channels its var holds, 0 beyond them, and when a later
 // batch is taken in by the running mean weighted by the pixel's own count,
-// not by the passes of the whole film.
+// not by the passes of the whole film. A depth may be infinite; a debug build
+// aborts on any other value that is not finite.
 
 #include "umbra/film/accumulation.h"
 
@@ -13,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <vector>
@@ -62,7 +64,8 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
       Planned(FrameOf({.x_end = 2, .y_end = 1}, vars));
   std::vector<float> film(layout.floats, -1.0F);
   const PixelValue value{
-      .color = {0.1F, 0.2F, 0.3F, 1.0F},
+      .color = {.xyz = {0.1F, 0.2F, 0.3F}},
+      .alpha = 1.0F,
       .albedo = {0.4F, 0.5F, 0.6F},
       .depth = core::Meters<float>(5.0F),
       .normal = {0.0F, 1.0F, 0.0F},
@@ -87,17 +90,65 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
       Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
   std::vector<float> film(layout.floats, 0.0F);
   AccumulatePixel({.color = {},
+                   .alpha = 0.0F,
                    .albedo = {},
                    .depth = core::Meters<float>(2.0F),
                    .normal = {}},
                   {.before = 0, .batch = 4}, 0, layout, film);
   AccumulatePixel({.color = {},
+                   .alpha = 0.0F,
                    .albedo = {},
                    .depth = core::Meters<float>(4.0F),
                    .normal = {}},
                   {.before = 4, .batch = 4}, 0, layout, film);
   EXPECT_EQ(film, (std::vector<float>{8.0F, 3.0F}));
 }
+
+// A ray that meets nothing has a depth of +∞, a value as any other: the mean
+// becomes infinite, and stays so.
+TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
+  const std::array vars = {VarOf(device::VarSource::kDepth, 1)};
+  const device::FilmLayout layout =
+      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+  std::vector<float> film(layout.floats, 0.0F);
+  constexpr float kInfinity = std::numeric_limits<float>::infinity();
+  AccumulatePixel({.color = {},
+                   .alpha = 0.0F,
+                   .albedo = {},
+                   .depth = core::Meters<float>(kInfinity),
+                   .normal = {}},
+                  {.before = 0, .batch = 4}, 0, layout, film);
+  AccumulatePixel({.color = {},
+                   .alpha = 0.0F,
+                   .albedo = {},
+                   .depth = core::Meters<float>(4.0F),
+                   .normal = {}},
+                  {.before = 4, .batch = 4}, 0, layout, film);
+  EXPECT_EQ(film, (std::vector<float>{8.0F, kInfinity}));
+}
+
+#ifndef NDEBUG
+
+// Any other value that is not finite would stay in the pixel for good.
+TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  const std::array vars = {VarOf(device::VarSource::kColor, 4)};
+  const device::FilmLayout layout =
+      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+  std::vector<float> film(layout.floats, 0.0F);
+  PixelValue infinite_color;
+  infinite_color.color.xyz.at(1) = std::numeric_limits<float>::infinity();
+  PixelValue nan_depth;
+  nan_depth.depth =
+      core::Meters<float>(std::numeric_limits<float>::quiet_NaN());
+  for (const PixelValue& value : {infinite_color, nan_depth}) {
+    EXPECT_DEATH(
+        AccumulatePixel(value, {.before = 0, .batch = 1}, 0, layout, film),
+        "fatal: invariant broken: precondition: a pixel's values are finite");
+  }
+}
+
+#endif
 
 // Each pixel weighs what it holds by its own count, not by the film's
 // passes: a pixel of 1 sample of 4 takes a batch of 3 samples of 0 to 1.
@@ -107,6 +158,7 @@ TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
       Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
   std::vector<float> film = {1.0F, 4.0F};
   AccumulatePixel({.color = {},
+                   .alpha = 0.0F,
                    .albedo = {},
                    .depth = core::Meters<float>(0.0F),
                    .normal = {}},

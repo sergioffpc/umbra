@@ -15,7 +15,8 @@ Public headers (`include/umbra/film/`):
 - `pixel_filter.h`: the pixel filter: Blackman-Harris, 1.5 pixels wide,
   sampled by filter importance sampling, so every sample weighs the same.
 - `accumulation.h`: `PixelValue`, the mean of a batch of a pixel's
-  samples, one value per quantity a render var holds; `ChannelsOf`, the
+  samples, one value per quantity a render var holds, its light in CIE XYZ;
+  `ChannelsOf`, the
   channels it gives a var, as `PixelChannels`; and `AccumulatePixel`,
   which takes it into each plane of the film by the running mean, weighted
   by the pixel's own count.

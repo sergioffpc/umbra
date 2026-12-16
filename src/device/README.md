@@ -47,6 +47,8 @@ Public headers (`include/umbra/device/`):
   - `prim_id.h`: the dense id of each kind of prim, and `PrimId`, any of
     them.
   - `color.h`: a color in ACEScg, with or without an alpha.
+  - `colorimetry.h`: light in CIE XYZ, which the film holds, and the
+    conversions between it and ACEScg.
   - `primvar.h`: a primvar, values per point, per face, per corner or for
     the whole mesh, and the rates they map at.
   - `instance.h`: an instance, a placement of a prototype or of a light,

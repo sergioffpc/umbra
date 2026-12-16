@@ -89,5 +89,7 @@ Public headers (`include/umbra/core/`):
 - `safety.h`: the `UMBRA_` annotation macros for lifetimes, nullability,
   thread safety and unsafe buffer regions, and the assertions of the
   invariants no type expresses, which abort with their message
-  (`UMBRA_ASSERT`, `UMBRA_DEBUG_ASSERT`, `UMBRA_UNREACHABLE`; see
+  (`UMBRA_ASSERT`, `UMBRA_DEBUG_ASSERT`, `UMBRA_UNREACHABLE`), those of the
+  rendering code's contracts among them (`UMBRA_EXPECTS`,
+  `UMBRA_ENSURES`; see
   `docs/adr/0059-invariants-no-type-expresses-are-asserted.md`).

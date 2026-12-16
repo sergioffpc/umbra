@@ -44,6 +44,7 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/render/film_color.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -141,6 +142,9 @@ struct CheckpointVar {
   std::string name;
   // Its values per pixel, 1 to 4.
   std::uint32_t channels = 1;
+  // What those values are: a film's of light are CIE XYZ, and a resumed run
+  // merges no other into it.
+  FilmValue value = FilmValue::kAsShown;
   // The running mean of the samples of the product's passes, `channels`
   // values per pixel of the data window, the pixels row by row from its
   // top left; all 0 for a product of no pass.

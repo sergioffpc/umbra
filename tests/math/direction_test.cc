@@ -7,8 +7,9 @@
 // values of unit length, directions and normals, of one space; a
 // transformed direction is a vector, since a scale changes its length. At
 // run time, on values worked by hand: the normalization gives the length
-// the vector had, the cosine is the cosine of the angle, the checked
-// construction aborts on a vector that is not of unit length in a debug
+// the vector had, the cosine is the cosine of the angle, a value of unit
+// length is told from the zero and the NaN a normalization may give, the
+// checked construction aborts on a vector that is not of unit length in a debug
 // build, and checks nothing in Release.
 
 #include "umbra/math/direction.h"
@@ -16,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <type_traits>
 
 #include "umbra/math/spaces.h"
@@ -128,6 +130,20 @@ TEST(DirectionTest, ChangesPrecisionOnlyWhenAsked) {
   const Directiond<World> precise =
       Directiond<World>::FromUnit({0.6, 0.8, 0.0});
   EXPECT_EQ(WorldDirection(precise).AsVector(), WorldVector(0.6F, 0.8F, 0.0F));
+}
+
+// Normalized values are of unit length but for what they were made from: the
+// zero vector, and one whose length overflows.
+TEST(DirectionTest, TellsAValueOfUnitLength) {
+  EXPECT_TRUE(
+      IsUnitLength(Normalized(WorldVector(1.0F, -2.0F, 3.0F)).direction));
+  EXPECT_TRUE(IsUnitLength(WorldNormal::Along({1.0F, -2.0F, 3.0F})));
+  EXPECT_TRUE(IsUnitLength(WorldVector(0.0F, 0.6F, 0.8F)));
+  EXPECT_FALSE(IsUnitLength(WorldVector(0.0F, 0.6F, 0.81F)));
+  EXPECT_FALSE(IsUnitLength(Normalized(WorldVector()).direction));
+  constexpr float kInfinity = std::numeric_limits<float>::infinity();
+  EXPECT_FALSE(
+      IsUnitLength(Normalized(WorldVector(kInfinity, 0.0F, 0.0F)).direction));
 }
 
 #ifdef NDEBUG

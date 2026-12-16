@@ -3,8 +3,8 @@
 //
 // What a render var of each source is, in one table that the render delegate
 // and the coordinator read: the name of its AOV, the source a device renders
-// for it, its channels and whether the denoise reads it; and the image a render
-// product renders.
+// for it, its channels, what a film holds of it and whether the denoise reads
+// it; and the image a render product renders.
 //
 // Render products and render vars. A render does not make one picture: it
 // writes render products, each an image file (an OpenEXR file in umbra),
@@ -57,9 +57,10 @@
 // - color: the radiance L reaching the camera through the pixel, the flux
 //   a ray carries per unit projected area and solid angle (see
 //   src/delegate/light.h), in W/(m²·sr) per channel of the reference color
-//   space, ACEScg, and its alpha, the pixel's coverage, in [0, 1]. The
-//   integrator is a placeholder, whose color is not radiance (see
-//   include/umbra/integrator/placeholder.h).
+//   space, ACEScg, and its alpha, the pixel's coverage, in [0, 1]. A film
+//   holds it in CIE XYZ, and it becomes ACEScg once the film is folded (see
+//   include/umbra/render/film_color.h). The integrator is a placeholder, whose
+//   color is not radiance (see include/umbra/integrator/placeholder.h).
 // - denoised: the color, denoised from the color, the albedo and the
 //   normal once the whole image is rendered, with the color's alpha (see
 //   include/umbra/render/denoiser.h). No device renders it.
@@ -93,6 +94,7 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/image.h"
+#include "umbra/render/film_color.h"
 #include "umbra/render/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -132,6 +134,8 @@ struct RenderVarTraits {
   // Its channels: 0 for a primvar var, which has as many as its dataType
   // has components.
   std::uint32_t channels = 0;
+  // What its plane of a film holds: light, of the sources that measure it.
+  FilmValue film = FilmValue::kAsShown;
   // Whether the denoise of a denoised var reads it.
   DenoiseRole denoise = DenoiseRole::kNone;
   // How its plane of a film folds with another film's: every source's
@@ -151,6 +155,7 @@ inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
             .kind = RenderVarKind::kRaw,
             .rendered = device::VarSource::kColor,
             .channels = 4,
+            .film = FilmValue::kXyz,
             .denoise = DenoiseRole::kInput,
         },
         {

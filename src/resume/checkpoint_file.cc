@@ -33,6 +33,7 @@
 #include "umbra/device/pass_ranges.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/render/checkpoint.h"
+#include "umbra/render/film_color.h"
 #include "umbra/render/stage_identity.h"
 
 namespace umbra::resume {
@@ -120,10 +121,11 @@ struct PartVar {
   const render::CheckpointFrame* frame;
   const render::CheckpointProduct* product;
   std::size_t index;
-  // The var's name, kSamplesVar for the counts, its channels and its
-  // values, viewed in the product.
+  // The var's name, kSamplesVar for the counts, its channels, what its
+  // values are and those values, viewed in the product.
   std::string_view var;
   std::uint32_t channels;
+  render::FilmValue value;
   std::span<const float> pixels;
   // "<product>/<var>".
   std::string name;
@@ -150,6 +152,9 @@ std::vector<ext::oiio::ExrAttribute> AttributesOf(
     attributes.push_back({.name = "umbra:file", .value = product.file});
   }
   attributes.push_back({.name = "umbra:var", .value = part.var});
+  if (part.value == render::FilmValue::kXyz) {
+    attributes.push_back({.name = "umbra:value", .value = kXyzValue});
+  }
   attributes.push_back({.name = "umbra:resolution", .value = part.resolution});
   attributes.push_back({
       .name = "umbra:samplesPerPixel",
@@ -177,6 +182,7 @@ std::vector<PartVar> PartVarsOf(
   for (std::size_t index = 0; index < frame.products.size(); ++index) {
     const render::CheckpointProduct& product = frame.products.at(index);
     const auto add = [&](std::string_view var, std::uint32_t channels,
+                         render::FilmValue value,
                          std::span<const float> pixels) {
       vars.push_back({
           .frame = &frame,
@@ -184,15 +190,16 @@ std::vector<PartVar> PartVarsOf(
           .index = index,
           .var = var,
           .channels = channels,
+          .value = value,
           .pixels = pixels,
           .name = std::format("{}/{}", index, var),
           .ranges = RangesText(product.ranges),
           .resolution = ResolutionText(product.resolution),
       });
     };
-    add(kSamplesVar, 1, product.samples);
+    add(kSamplesVar, 1, render::FilmValue::kAsShown, product.samples);
     for (const render::CheckpointVar& var : product.vars) {
-      add(var.name, var.channels, var.means);
+      add(var.name, var.channels, var.value, var.means);
     }
   }
   return vars;

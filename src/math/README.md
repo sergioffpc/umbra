@@ -25,8 +25,9 @@ Public headers (`include/umbra/math/`):
   `umbra::math` converts it, through `imath_internal::Access`.
 - `direction.h`: `Direction`, a vector of unit length, made by the
   normalization, which gives the length it divided by too, or by a
-  construction checked in debug builds; and the cosine, between directions
-  and normals only.
+  construction checked in debug builds; the cosine, between directions and
+  normals only; and `IsUnitLength`, which owns how near to 1 the length of a
+  unit vector is.
 - `ray.h`: `RayParameter`, how far along a ray a point lies, in lengths of
   the ray's direction; and `DistanceAlong` and `ParameterAt`, between it and
   meters, for a ray whose direction is a `Direction`.
@@ -56,7 +57,8 @@ Public headers (`include/umbra/math/`):
   interpolation of stretches, for the motion blur of the delegate. Host
   code.
 - `scalar.h`: the scalar functions of Imath that umbra uses: `Lerp`,
-  `Clamp` and `IsFinite`.
+  `Clamp` and `IsFinite`; and `IsWithinUnit`, whether a number lies within
+  [0, 1].
 - `random.h`: `Random48`, Imath's 48-bit generator, for the benchmarks'
   scenes. Host code.
 

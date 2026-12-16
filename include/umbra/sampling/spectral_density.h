@@ -46,6 +46,7 @@
 
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <type_traits>
 
 #include "umbra/core/safety.h"
@@ -80,8 +81,12 @@ class SpectralDensity {
   // The four densities of a sampler that does not depend on wavelength:
   // `density`, repeated.
   UMBRA_HOST_DEVICE constexpr explicit SpectralDensity(D density)
-      : SpectralDensity(std::array<D, kPathWavelengths>{density, density,
-                                                        density, density}) {}
+      : SpectralDensity(std::array<D, kPathWavelengths>{
+            density,
+            density,
+            density,
+            density,
+        }) {}
 
   // The density of each wavelength, in order.
   UMBRA_HOST_DEVICE constexpr explicit SpectralDensity(
@@ -113,15 +118,19 @@ class SpectralDensity {
   std::array<D, kPathWavelengths> lanes_;
 };
 
-// A weight per wavelength of a path, without unit, which multiplies the
-// throughput of that wavelength.
+// A weight per wavelength of a path, without unit, finite and not negative,
+// which multiplies the throughput of that wavelength.
 class SpectralWeight {
  public:
   // `weight` for every wavelength: 1, for a sample only its own strategy
   // can draw, such as a delta's (include/umbra/sampling/sampled_density.h).
   UMBRA_HOST_DEVICE constexpr explicit SpectralWeight(float weight)
-      : SpectralWeight(std::array<float, kPathWavelengths>{weight, weight,
-                                                           weight, weight}) {}
+      : SpectralWeight(std::array<float, kPathWavelengths>{
+            weight,
+            weight,
+            weight,
+            weight,
+        }) {}
 
   // The weight of each wavelength, in order.
   UMBRA_HOST_DEVICE constexpr explicit SpectralWeight(
@@ -130,6 +139,10 @@ class SpectralWeight {
     // Laid out as its floats, so that a SIMD register loads the four.
     static_assert(sizeof(SpectralWeight) == kPathWavelengths * sizeof(float));
     static_assert(std::is_trivially_copyable_v<SpectralWeight>);
+    UMBRA_EXPECTS(
+        IsWeight(std::get<0>(lanes)) && IsWeight(std::get<1>(lanes)) &&
+            IsWeight(std::get<2>(lanes)) && IsWeight(std::get<3>(lanes)),
+        "a weight multiplies light, and is finite and never negative");
   }
 
   // The weight of each wavelength, in order.
@@ -140,6 +153,11 @@ class SpectralWeight {
   }
 
  private:
+  // Whether `number` may be a weight: neither negative, infinite nor NaN.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr bool IsWeight(float number) {
+    return number >= 0.0F && number <= std::numeric_limits<float>::max();
+  }
+
   // One weight per wavelength.
   std::array<float, kPathWavelengths> lanes_;
 };

@@ -3,11 +3,11 @@
 //
 // How a GPU renders a render product with the placeholder integrator, from
 // its own memory (docs/adr/0013-devices-render-from-their-own-memory.md):
-// its pipeline, its sampler's cache, and a film that covers the product's
-// data window, in float32, for each of its render vars, which holds the
-// running mean of the samples it has rendered. It renders the sample passes
-// its host thread takes, a batch per launch over the whole data window, and
-// copies the film into host memory when the host asks
+// its pipeline, its sampler's cache, its spectral tables, and a film that
+// covers the product's data window, in float32, for each of its render vars,
+// which holds the running mean of the samples it has rendered. It renders the
+// sample passes its host thread takes, a batch per launch over the whole data
+// window, and copies the film into host memory when the host asks
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). See
 // include/umbra/device/film_layout.h for the film and its planes,
 // include/umbra/device/pass_counter.h for sample passes, and pipeline.h for the
@@ -55,13 +55,14 @@ struct Scene {
   std::uint32_t base_color_count = 0;
 };
 
-// What a GPU renders with. It keeps its pipeline, its sampler's cache and its
-// film across render products, and grows the film when a product needs more.
+// What a GPU renders with. It keeps its pipeline, its sampler's cache, its
+// spectral tables and its film across render products, and grows the film when
+// a product needs more.
 class Renderer {
  public:
   // Prepares the render of the product `frame` describes, of `scene`: makes
-  // the pipeline and uploads the sampler's cache, at its first render, and
-  // lays out the film for `frame`'s vars.
+  // the pipeline and uploads the sampler's cache and the spectral tables, at
+  // its first render, and lays out the film for `frame`'s vars.
   [[nodiscard]] Result<void> Prepare(const device::FrameParameters& frame,
                                      const Scene& scene,
                                      OptixDeviceContext context,
@@ -82,8 +83,8 @@ class Renderer {
                                       cudaStream_t stream) const;
 
  private:
-  // Makes the pipeline and uploads the sampler's cache, unless it holds
-  // them.
+  // Makes the pipeline and uploads the sampler's cache and the spectral
+  // tables, unless it holds them.
   [[nodiscard]] Result<void> Initialize(OptixDeviceContext context,
                                         cudaStream_t stream);
 
@@ -92,6 +93,9 @@ class Renderer {
   // The sampler's cache, uploaded at the first render
   // (include/umbra/sampling/sampler.h); empty before.
   ext::cuda::DeviceBuffer sampler_cache_;
+  // The spectral tables, uploaded at the first render
+  // (include/umbra/spectrum/spectral_tables.h); empty before.
+  ext::cuda::DeviceBuffer spectral_tables_;
   // The film of the product prepared, whose layout launch_ holds.
   ext::cuda::DeviceBuffer film_;
   // The LaunchParams of the product prepared, as the host writes them

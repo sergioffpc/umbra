@@ -5,7 +5,7 @@
 // keeps.
 //
 // 1. At the first render, make the pipeline and upload the sampler's
-//    cache, computed on the host.
+//    cache, computed on the host, and the spectral tables.
 // 2. Prepare: lay out the film for the product's vars, grow the film and
 //    the parameters' buffer when they are too small, and fill the launch's
 //    parameters for the product.
@@ -28,6 +28,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -40,6 +41,7 @@
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
 #include "umbra/sampling/sampler.h"
+#include "umbra/spectrum/spectral_tables.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -58,17 +60,30 @@ Result<void> Reserve(DeviceBuffer& buffer, std::size_t bytes) {
       [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
 }
 
-// Uploads a sampler's cache, initialized on the host, and waits for it, so
-// the host's copy can be freed.
+// Uploads `bytes` and waits for them, so that the host's copy can be freed;
+// `what` names them in the failure of the wait.
+Result<DeviceBuffer> UploadWhole(std::span<const std::byte> bytes,
+                                 std::string_view what, cudaStream_t stream) {
+  return DeviceBuffer::Upload(bytes, stream)
+      .and_then([&](DeviceBuffer uploaded) -> Result<DeviceBuffer> {
+        return ext::cuda::Synchronize(stream, "cannot upload {}", what)
+            .transform([&] { return std::move(uploaded); });
+      });
+}
+
+// Uploads a sampler's cache, initialized on the host.
 Result<DeviceBuffer> UploadSamplerCache(cudaStream_t stream) {
   std::vector<std::byte> cache(sampling::kSamplerCacheSize);
   sampling::InitializeSamplerCache(cache);
-  return DeviceBuffer::Upload(cache, stream)
-      .and_then([&](DeviceBuffer uploaded) -> Result<DeviceBuffer> {
-        return ext::cuda::Synchronize(stream,
-                                      "cannot upload the sampler's cache")
-            .transform([&] { return std::move(uploaded); });
-      });
+  return UploadWhole(cache, "the sampler's cache", stream);
+}
+
+// Uploads the spectral tables, initialized on the host.
+Result<DeviceBuffer> UploadSpectralTables(cudaStream_t stream) {
+  std::vector<spectrum::SpectralTables> tables(1);
+  spectrum::InitializeSpectralTables(tables.front());
+  return UploadWhole(std::as_bytes(std::span(tables)), "the spectral tables",
+                     stream);
 }
 
 // Copies `plane` of the film `launch` renders into `film`, in host memory,
@@ -115,6 +130,13 @@ Result<void> Renderer::Initialize(OptixDeviceContext context,
     }
     sampler_cache_ = *std::move(uploaded);
   }
+  if (spectral_tables_.size() == 0) {
+    auto uploaded = UploadSpectralTables(stream);
+    if (!uploaded.has_value()) {
+      return std::unexpected(uploaded.error());
+    }
+    spectral_tables_ = *std::move(uploaded);
+  }
   return {};
 }
 
@@ -138,6 +160,7 @@ Result<void> Renderer::Prepare(const device::FrameParameters& frame,
             .camera = scene.camera,
             .top = scene.top,
             .sampler_cache = sampler_cache_.address(),
+            .spectral_tables = spectral_tables_.address(),
             .light_shapes = scene.light_shapes,
             .light_colors = scene.light_colors,
             .prototype_materials = scene.prototype_materials,

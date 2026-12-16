@@ -9,8 +9,12 @@ which decides that light is transported as spectra, sampled per
 wavelength, and leaves open how many wavelengths a path carries and how
 they are weighted.
 
-It is decided and not built: the integrator is a placeholder that
-shades no light (README, "Status").
+It is built in part. A path carries its four wavelengths, and the film
+receives them reduced to CIE XYZ, on every device. The spectral multiple
+importance sampling and the dispersive event are decided and not built,
+since the integrator is a placeholder that shades no light (README,
+"Status"): its paths have one vertex, whose direction no wavelength
+changes.
 
 A path that carries one wavelength estimates one point of the spectrum per
 sample: a pixel's color then converges far more slowly than its brightness,
@@ -26,10 +30,13 @@ before the path tracer is built (#102), not changed after.
 
 ## The decision
 
-- **Four wavelengths per path.** The hero wavelength is sampled per path;
-  the other three sit at fixed offsets of a quarter of the visible range
-  from it, wrapping around the range. Four fill a SIMD register of four
-  floats on the CPU and a `float4` on the GPU.
+- **The visible range is 360 nm to 830 nm**, the one the CIE tabulates its
+  observers over: no light the observer sees is left out.
+- **Four wavelengths per path.** The hero wavelength is sampled per path,
+  uniformly over the visible range, from a domain of the sampler of its
+  own; the other three sit at fixed offsets of a quarter of the visible
+  range from it, wrapping around the range, so each is uniform too. Four
+  fill a SIMD register of four floats on the CPU and a `float4` on the GPU.
 - **Spectral multiple importance sampling.** Every direction a path samples
   is sampled for the hero wavelength, and each of the four wavelengths is
   weighted by the balance heuristic over the densities the four would have
@@ -49,6 +56,10 @@ before the path tracer is built (#102), not changed after.
 - Color noise falls well below that of one wavelength per path; a path
   that disperses falls back to one wavelength from its dispersive event
   on.
-- The visible range, how the hero is sampled over it (uniformly, or by a
-  density close to the observer's response), and the spectral MIS's exact
-  weights are #102's to settle with the integrator. #586 is done by #102.
+- The range's ends excite the observer little, so a uniform hero spends
+  part of its samples where they count for little. A density close to the
+  observer's response would leave less color noise; it would change the
+  hero's density alone, which every estimate already divides by, and is
+  left to a later change.
+- The spectral MIS's exact weights are #102's to settle with the
+  integrator. #586 is done by #102.

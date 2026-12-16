@@ -14,8 +14,9 @@
 //    product frame whose films have not started yet keeps the checkpoint it
 //    resumes from.
 // 3. A resume checks the checkpoint's product against the scene's: its
-//    file, samples per pixel, data window and planes. Its ledger then hands
-//    out only the passes the checkpoint lacks, and its film starts as the
+//    file, samples per pixel, data window and planes, what each holds
+//    included: a plane of RGB is never merged into one of XYZ. Its ledger then
+//    hands out only the passes the checkpoint lacks, and its film starts as the
 //    checkpoint's counts and means, each in its plane.
 
 #include "product_film.h"
@@ -40,6 +41,7 @@
 #include "umbra/device/frame_parameters.h"
 #include "umbra/render/buffer_layout.h"
 #include "umbra/render/checkpoint.h"
+#include "umbra/render/film_color.h"
 #include "umbra/render/render_product.h"
 #include "umbra/render/render_vars.h"
 
@@ -125,6 +127,11 @@ std::string CheckpointVarName(const ProductFilm& film, std::size_t slot) {
                    render::RenderVarOf(film.slots.at(slot).source).name);
 }
 
+// What the plane of the `slot`th render buffer of `film`'s product holds.
+render::FilmValue FilmValueOf(const ProductFilm& film, std::size_t slot) {
+  return render::RenderVarOf(film.slots.at(slot).source).film;
+}
+
 // Keeps in `out` the count plane and the vars' planes of `film`'s product
 // frame from `folded`, its current film; zeros when `folded` is empty, a
 // film of no pass.
@@ -140,6 +147,7 @@ void KeepPlanes(const ProductFilm& film, std::span<const float> folded,
     render::CheckpointVar& var = out.vars.emplace_back(render::CheckpointVar{
         .name = CheckpointVarName(film, plane.slot),
         .channels = plane.plane.channels,
+        .value = FilmValueOf(film, plane.slot),
         .means = std::vector<float>(floats, 0.0F),
     });
     if (!folded.empty()) {
@@ -250,12 +258,13 @@ std::expected<void, Error> Resume(ProductFilm& film,
     const render::CheckpointVar& var = resumed.vars.at(index);
     const device::FilmPlane& plane = planes.at(index).plane;
     matches = var.channels == plane.channels &&
+              var.value == FilmValueOf(film, planes.at(index).slot) &&
               var.means.size() == pixels * plane.channels;
   }
   if (!matches) {
     return std::unexpected(NotResumable(
         std::format("its product {} is not the scene's: its file, samples, "
-                    "data window or vars changed",
+                    "data window or vars changed, or what its films hold",
                     product.file)));
   }
   film.resumed = &resumed;

@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +33,7 @@
 #include "umbra/cluster/message.h"
 #include "umbra/coordinator/coordinator.h"
 #include "umbra/core/error.h"
+#include "umbra/device/colorimetry.h"
 #include "umbra/device/device.h"
 #include "umbra/device/image.h"
 #include "umbra/device/pass_ranges.h"
@@ -239,7 +241,14 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   EXPECT_EQ(display.calls, (std::vector<std::string>{
                                "Begin beauty.exr", "Update", "Update", "End",
                                "Begin aux.exr", "Update", "End"}));
-  EXPECT_EQ(display.shown, (std::vector<float>{1.0F, 2.5F, 7.0F}));
+  // The beauty shows the red of the ACEScg of its XYZ, the aux its depth.
+  const auto red = [](float mean) {
+    return std::get<0>(device::ToAcescg({.xyz = {mean, mean, mean}}).rgb);
+  };
+  ASSERT_EQ(display.shown.size(), 3U);
+  EXPECT_FLOAT_EQ(display.shown.at(0), red(1.0F));
+  EXPECT_FLOAT_EQ(display.shown.at(1), red(2.5F));
+  EXPECT_EQ(display.shown.at(2), 7.0F);
 }
 
 }  // namespace

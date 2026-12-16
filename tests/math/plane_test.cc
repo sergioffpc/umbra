@@ -4,8 +4,8 @@
 // Checks the 2D values of include/umbra/math/plane.h. At compile time: two
 // points do not add, and values of two planes do not mix. At run time, on
 // values worked by hand: the difference of two points is a vector, a point
-// plus a vector is a point, vectors add and scale, and a vector's length
-// is its Euclidean norm.
+// plus a vector is a point, vectors add and scale, a vector's length is its
+// Euclidean norm, and a point of the unit square is told from one outside.
 
 #include "umbra/math/plane.h"
 
@@ -44,6 +44,12 @@ TEST(PlaneTest, AddsAndScalesVectors) {
 
 TEST(PlaneTest, GivesAVectorsLength) {
   EXPECT_DOUBLE_EQ(Length(Vector2d<Raster>(3.0, 4.0)), 5.0);
+}
+
+TEST(PlaneTest, TellsAPointOfTheUnitSquare) {
+  EXPECT_TRUE(IsWithinUnit(Point2f<UnitSquare>(0.0F, 1.0F)));
+  EXPECT_FALSE(IsWithinUnit(Point2f<UnitSquare>(0.5F, 1.5F)));
+  EXPECT_FALSE(IsWithinUnit(Point2f<UnitSquare>(-0.5F, 0.5F)));
 }
 
 }  // namespace

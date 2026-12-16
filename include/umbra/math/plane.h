@@ -29,6 +29,7 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
+#include "umbra/math/scalar.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
 
@@ -165,6 +166,13 @@ template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Length(
     const Vector2<Space, T>& vector) UMBRA_NONBLOCKING {
   return imath_internal::ToImath(vector).length();
+}
+
+// Whether `point` lies within the unit square, its edges included, as two
+// uniform numbers do.
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr bool IsWithinUnit(
+    const Point2f<UnitSquare>& point) UMBRA_NONBLOCKING {
+  return IsWithinUnit(point.x()) && IsWithinUnit(point.y());
 }
 
 static_assert(values_internal::kLaysOutAs<Point2f<Raster>, Imath::V2f>);

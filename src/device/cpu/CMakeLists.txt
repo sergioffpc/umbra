@@ -22,4 +22,5 @@ umbra_add_module(
   integrator
   light
   material
-  sampling)
+  sampling
+  spectrum)

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device renders a render product: its film and sampler's cache,
-// in its node's memory, the batches of sample passes it takes from the
-// counter every device shares, and the hand-off of its film to the host
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+// How a CPU device renders a render product: its film, sampler's cache and
+// spectral tables, in its node's memory, the batches of sample passes it takes
+// from the counter every device shares, and the hand-off of its film to the
+// host (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 //
 // The integrator is a placeholder: each sample of a pixel is one camera
 // ray, traced to its first hit, and each batch's mean is taken into the
@@ -22,7 +22,8 @@
 // Within a batch the render neither allocates nor locks
 // (docs/adr/0003-no-allocations-on-the-hot-path.md), and reads only the
 // device's render state, made on its arena: its BVHs, its film, its
-// sampler's cache and a copy of what the product and the batch give it
+// sampler's cache, its spectral tables (include/umbra/spectrum/
+// spectral_tables.h) and a copy of what the product and the batch give it
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 
 #pragma once
@@ -45,27 +46,31 @@
 #include "umbra/device/host_film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/pass_counter.h"
+#include "umbra/spectrum/spectral_tables.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
 
-// What a CPU device renders with, besides its BVHs: the sampler's cache,
-// empty until the first render, and the film, the planes of the render
-// vars of the product rendering, one after another, each laid out as its
-// render buffer.
+// What a CPU device renders with, besides its BVHs: the sampler's cache and
+// the spectral tables, empty until the first render, and the film, the
+// planes of the render vars of the product rendering, one after another,
+// each laid out as its render buffer.
 struct Film {
   // The sampler's tables, kSamplerCacheSize bytes once initialized; the
   // same for every product.
   std::vector<std::byte> sampler_cache;
+  // The tables of the uplift and the observer; the same for every product.
+  std::unique_ptr<spectrum::SpectralTables> UMBRA_NULLABLE spectral_tables;
   // The planes, float32, as large as the largest product rendered so far:
   // it grows, never shrinks.
   std::vector<float> planes;
 };
 
-// What every tile of a batch reads besides the device's BVHs, film and
-// sampler's cache. StartProduct writes the product's part, RenderBatches the
-// batch's, between two batches; the tiles only read it.
+// What every tile of a batch reads besides the device's BVHs, film,
+// sampler's cache and spectral tables. StartProduct writes the product's
+// part, RenderBatches the batch's, between two batches; the tiles only read
+// it.
 struct BatchInputs {
   // A copy of the product's camera model, fixed while the product renders.
   camera::CameraModel camera;
@@ -83,14 +88,14 @@ struct BatchInputs {
   device::PassCounts counts;
 };
 
-// Everything a CPU device's batches read: its copies and BVHs, its film and
-// sampler's cache, and the inputs of the batch it renders. Made on the
-// device's arena, as everything it points at is, so that a batch reads only
-// memory the device allocated on its NUMA node.
+// Everything a CPU device's batches read: its copies and BVHs, its film,
+// sampler's cache and spectral tables, and the inputs of the batch it renders.
+// Made on the device's arena, as everything it points at is, so that a batch
+// reads only memory the device allocated on its NUMA node.
 struct RenderState {
   // Its copies of the prims, their BVHs and the TLAS.
   Held held;
-  // Its film and sampler's cache, kept across renders.
+  // Its film, sampler's cache and spectral tables, kept across renders.
   Film film;
   // The product and the batch it renders.
   BatchInputs inputs;
@@ -106,10 +111,10 @@ struct RenderState {
 
 // Readies `state`, on the device's arena, to render the product `frame`
 // describes, of `camera`, with a film of `layout` over its data window:
-// initializes the sampler's cache the first time, grows the film when it is
-// too small, and copies the camera, the layout, the window and the frame's
-// number into its inputs. Logs, as the device `name` at debug level, the
-// NUMA node of what it allocates.
+// initializes the sampler's cache and the spectral tables the first time, grows
+// the film when it is too small, and copies the camera, the layout, the window
+// and the frame's number into its inputs. Logs, as the device `name` at debug
+// level, the NUMA node of what it allocates.
 void StartProduct(RenderState& state, const camera::CameraModel& camera,
                   const device::FilmLayout& layout,
                   const device::FrameParameters& frame, std::string_view name);

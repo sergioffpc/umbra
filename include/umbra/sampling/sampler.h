@@ -70,10 +70,10 @@
 // key, which randomizes the points while keeping their stratification. A
 // domain, opened by newDomain with a key of its own (SampleDomain), hashes
 // the sampler's state into a new key and shuffle, so that each quantity a
-// sample needs, the filter offset, the lens point, the time, draws its
-// first dimensions from an independent, well-stratified pattern instead of
-// from higher dimensions of one long point. drawSample turns the 32-bit
-// integers into floats in [0, 1).
+// sample needs, the filter offset, the lens point, the time, the wavelength,
+// draws its first dimensions from an independent, well-stratified pattern
+// instead of from higher dimensions of one long point. drawSample turns the
+// 32-bit integers into floats in [0, 1).
 //
 // Blue noise. Each pixel's points are a randomized PMJ02 sequence, so each
 // pixel converges as fast as the sequence allows; but if neighboring
@@ -143,9 +143,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline int SamplerNumber(std::uint64_t number)
     UMBRA_NONBLOCKING {
   constexpr auto kMost =
       static_cast<std::uint64_t>(std::numeric_limits<int>::max());
-  UMBRA_DEBUG_ASSERT(number <= kMost,
-                     "a film counts at most 2^24 passes, and the time codes "
-                     "of a run's frames fit one message of 1 MiB");
+  UMBRA_EXPECTS(number <= kMost,
+                "a film counts at most 2^24 passes, and the time codes of a "
+                "run's frames fit one message of 1 MiB");
   return static_cast<int>(number);
 }
 
@@ -154,16 +154,18 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline int SamplerNumber(std::uint64_t number)
 // 32-bit entries, 1.5 MiB in all.
 inline constexpr std::size_t kSamplerCacheSize = Sampler::cacheSize;
 
-// Initializes `cache`, kSamplerCacheSize bytes aligned for std::uint32_t,
-// in the memory of the device that draws from it: it generates the PMJ02
-// pattern and copies the blue-noise tables. Host code, run once per device
-// before it renders; it neither allocates nor fails, and the cache is
-// read-only from then on, so every thread may share it.
+// Initializes `cache`, at least kSamplerCacheSize bytes aligned for
+// std::uint32_t, in the memory of the device that draws from it: it
+// generates the PMJ02 pattern and copies the blue-noise tables. Host code,
+// run once per device before it renders; it neither allocates nor fails, and
+// the cache is read-only from then on, so every thread may share it.
 inline void InitializeSamplerCache(std::span<std::byte> cache) {
+  UMBRA_EXPECTS(cache.size() >= kSamplerCacheSize,
+                "a device allocates its cache at the size this header gives");
   Sampler::initialiseCache(cache.data());
 }
 
-// The domains of a camera ray's samples: the keys newDomain hashes, each
+// The domains of a path's first samples: the keys newDomain hashes, each
 // giving its quantity a pattern independent of the others'.
 enum class SampleDomain : std::uint8_t {
   // Two dimensions: the offset from the pixel's center.
@@ -172,6 +174,8 @@ enum class SampleDomain : std::uint8_t {
   kLens,
   // One dimension: the time within the shutter.
   kTime,
+  // One dimension: the hero wavelength, as a fraction of the visible range.
+  kWavelength,
 };
 
 }  // namespace umbra::sampling

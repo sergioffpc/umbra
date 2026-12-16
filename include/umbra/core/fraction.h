@@ -50,8 +50,8 @@ class Fraction {
     // Laid out as its float, so that a GPU reads it as the host wrote it.
     static_assert(sizeof(Fraction) == sizeof(float));
     static_assert(std::is_trivially_copyable_v<Fraction>);
-    UMBRA_DEBUG_ASSERT(value >= 0.0F && value <= 1.0F,
-                       "a fraction is a share, within [0, 1]");
+    UMBRA_EXPECTS(value >= 0.0F && value <= 1.0F,
+                  "a fraction is a share, within [0, 1]");
   }
 
   // The raw share, for a boundary to hand over.

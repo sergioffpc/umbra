@@ -138,7 +138,9 @@ _Avoid:_ queue alone, which is the render farm's
 Where a device renders its sample passes, in its own memory: the running
 mean, in float32, of the samples it has rendered of every render var over a
 render product's data window, with each pixel's count of those samples and
-the ranges of passes it holds. The devices' films are merged into partial
+the ranges of passes it holds. It holds light as CIE XYZ, which becomes
+ACEScg once the product's film is folded
+(include/umbra/render/film_color.h). The devices' films are merged into partial
 films, and the coordinator folds those into the product's film, each pixel
 weighted by its counts, each render var as its fold kind says
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
@@ -639,7 +641,24 @@ texel once the renderer reads it
 **Spectral uplift**:
 The conversion of an ACEScg color into a spectrum the renderer samples per
 wavelength, scaled by its spectral kind: reflectance, unbounded or
-illuminant (docs/adr/0007-spectral-rendering-from-acescg.md).
+illuminant (docs/adr/0007-spectral-rendering-from-acescg.md,
+include/umbra/spectrum/uplift.h).
+
+**Hero wavelength**:
+The wavelength a path draws, which leads the three others it carries, each a
+quarter of the visible range after the one before
+(docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md,
+include/umbra/spectrum/wavelengths.h).
+
+**Observer**:
+The CIE 1931 2° standard observer: the response of an eye to each
+wavelength, through which the light of a path is reduced to CIE XYZ
+(include/umbra/spectrum/observer.h).
+
+**White**:
+The spectrum whose color is ACEScg's (1, 1, 1), that of daylight near
+6000 K: what a reflectance is seen under when its color is authored, and
+what an illuminant's uplift is scaled by (include/umbra/spectrum/observer.h).
 
 ## Acronyms
 

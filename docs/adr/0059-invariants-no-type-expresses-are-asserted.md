@@ -25,6 +25,9 @@ corrupted, or a run that hung.
   its condition is type-checked but never evaluated. It is the one the hot
   path uses (`0003-no-allocations-on-the-hot-path.md`), and it may stand
   in a nonblocking function.
+- **`UMBRA_EXPECTS` and `UMBRA_ENSURES`**, both `UMBRA_DEBUG_ASSERT`, state
+  the contract of a public function of a rendering module: see "The
+  rendering code states its contracts" below.
 - **`UMBRA_UNREACHABLE("why")`** ends an exhaustive `switch`: a value no
   enumerator names ends the process as a broken assertion does.
 - **The criterion.** An invariant that no type expresses, and whose
@@ -51,6 +54,36 @@ or per batch of passes, never per sample, so Release pays nothing it can
 measure for them. The hot path, which runs per sample, uses
 `UMBRA_DEBUG_ASSERT`, which costs a Release build nothing.
 
+## The rendering code states its contracts
+
+The criterion above is about state, and the rendering modules of
+docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md
+compute values. Their bugs are values too: a direction that is not of unit
+length, a density of 0, a NaN born in one sample. The types catch some
+(docs/adr/0063, 0067 and 0068), but a type says which space or measure a
+number is in, not that it is finite. Nothing fails where such a value is
+born; the image is a little wrong, or one pixel is lost, far from the
+cause.
+
+So a public function of these modules states its contract, for what no type
+expresses: `UMBRA_EXPECTS(condition, "why it holds")`, on entry, a
+precondition, what its caller owes it; `UMBRA_ENSURES(condition, "why it
+holds")`, before it returns, a postcondition, what it owes its caller. The
+names are those of the C++ Core Guidelines' support library. They are two so
+that the line of a broken one says which side broke it, `precondition` or
+`postcondition`.
+
+- They are `UMBRA_DEBUG_ASSERT`, since these functions run per sample: the
+  debug and sanitizer builds check them, and Release pays nothing. What
+  Release must guard against, it checks apart, before the function that
+  expects the result.
+- The contracts stand at the boundary of a module. Inside it, the types and
+  the tests keep the rest.
+- What a type checks as it is made, its constructor states as its own
+  contract, and no function checks it again.
+- What a contract states, uniforms, indices, unit lengths, densities and
+  weights, is in `CONTRIBUTING.md`, "Contracts".
+
 ## How it is written
 
 The line goes straight to the C library's `stderr`, which is unbuffered,
@@ -72,7 +105,14 @@ kernel's launch fails on the host, without the line.
   not why it should hold.
 - **An assertion on every function's preconditions.** Most would restate
   what the types already say, and the few that matter would drown among
-  them.
+  them. The contracts of the rendering modules keep to what no type says,
+  and to public functions.
+- **One macro for both sides of a contract**, `UMBRA_DEBUG_ASSERT` itself.
+  Its line would name the function but not whether to look for the bug in
+  it or in its caller.
+- **C++26's contracts**, `pre` and `post`. The language would state them on
+  the declaration, but the clang and the nvcc umbra builds with do not compile
+  them. The two macros map onto them one to one.
 
 ## What is not asserted yet
 
@@ -100,4 +140,11 @@ Two invariants of 0.2.1's bugs are kept otherwise, or not yet:
   the module, which must not trip it; the macros themselves have death
   tests (`tests/core/safety_test.cc`).
 - `UMBRA_DEBUG_ASSERT` checks nothing in Release builds, so an invariant
-  of the hot path is caught in Debug and under the sanitizers only.
+  of the hot path, and a contract, is caught in Debug and under the
+  sanitizers only.
+- A contract is part of a function's interface: changing one means checking
+  its callers, as changing a parameter does.
+- A debug build aborts on a value that breaks a contract, so every test that
+  renders checks the contracts on its way. An authored number that no
+  boundary checks, such as an infinite color, aborts it too, where Release
+  renders on.

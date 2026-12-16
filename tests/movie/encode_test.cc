@@ -142,6 +142,7 @@ class EncodeTest : public ::testing::Test {
         .world_to_camera = {},
         .world_to_ndc = {},
         .pixel_aspect_ratio = spec.pixel_aspect_ratio,
+        .chromaticities = std::nullopt,
         .software = "umbra tests",
         .time_code = spec.time_code,
         .frames_per_second = spec.rate,
