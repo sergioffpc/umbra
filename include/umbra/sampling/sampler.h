@@ -165,8 +165,8 @@ inline void InitializeSamplerCache(std::span<std::byte> cache) {
   Sampler::initialiseCache(cache.data());
 }
 
-// The domains of a path's first samples: the keys newDomain hashes, each
-// giving its quantity a pattern independent of the others'.
+// The domains of a path's samples: the keys newDomain hashes, each giving
+// its quantity a pattern independent of the others'.
 enum class SampleDomain : std::uint8_t {
   // Two dimensions: the offset from the pixel's center.
   kPixelFilter,
@@ -176,10 +176,18 @@ enum class SampleDomain : std::uint8_t {
   kTime,
   // One dimension: the hero wavelength, as a fraction of the visible range.
   kWavelength,
-  // One dimension: the light the first hit is lit by.
+  // One dimension: the light a vertex of the path is lit by.
   kLightChoice,
   // Two dimensions: the point on that light.
   kLightPoint,
+  // Two dimensions: the direction the BSDF draws for the path to go on in.
+  kBsdfDirection,
+  // One dimension: whether the path goes on, by Russian roulette.
+  kRoulette,
+  // No dimension: the key of the next vertex's domains. Each vertex opens it
+  // from the last, so a vertex's numbers depend on its pixel, its pass and its
+  // bounce.
+  kNextVertex,
 };
 
 }  // namespace umbra::sampling

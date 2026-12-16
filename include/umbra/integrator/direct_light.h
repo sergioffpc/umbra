@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Direct light: the light that goes from a lamp to a surface, and from the
-// surface straight to the camera. This file computes it for one path, at the
-// first surface its camera ray meets. This file also owns the theory of light
-// transport, as far as umbra renders it.
+// Direct light: the light that goes from a lamp to a surface, and from there
+// on along the path. This file computes it at one vertex of a path, each
+// surface the path meets. This file also owns the theory of light transport:
+// the rendering equation, which the others point at.
 //
 // Single-source, on the hot path, without allocating
 // (docs/adr/0003-no-allocations-on-the-hot-path.md). Each kind of device lays
@@ -29,28 +29,32 @@
 // What arrives at x left another point, so L stands on both sides. Light may go
 // from surface to surface many times before it reaches the camera.
 //
-// Direct light stops at the first surface. The camera sees L_e when its ray
-// meets a light. It sees L_d when its ray meets a surface:
+// Direct light is the part that comes straight from a light. The camera sees
+// L_e when its ray meets a light. At a surface, direct light is
 //
 //   L_d(x, ωₒ) = ∫ f(ωᵢ, ωₒ) V(x, y) L_e(y, −ωᵢ) |cos θᵢ| dωᵢ
 //
 // Here y is the point of a light that lies along ωᵢ. The visibility V is 1 when
 // nothing stands between x and y, and 0 when something does. The shape of
-// another light stands in the way as a surface does. Light that comes by way of
-// another surface is left out, so a corner that no light sees is black.
+// another light stands in the way as a surface does. The light that comes by
+// way of other surfaces is indirect light (include/umbra/integrator/
+// indirect_light.h). A path estimates direct light at each of its vertices.
 //
-// The estimate. Each path draws one point y on one light, which gives one
+// The estimate. Each vertex draws one point y on one light, which gives one
 // direction ωᵢ of density p (include/umbra/light/light_sampling.h). It computes
 //
 //   f(ωᵢ, ωₒ) L_e(y, −ωᵢ) |cos θᵢ| V(x, y) / p(ωᵢ)
 //
 // The mean of that number over a pixel's paths approaches L_d
 // (include/umbra/sampling/sampler.h). V is the costly part: it takes a shadow
-// ray from x to y. So V comes last, and only when the rest is not 0.
+// ray from x to y. So V comes last, and only when the rest is not 0. The ray
+// the BSDF draws for the path to go on may meet a light too, so the two
+// estimates are weighed against each other
+// (include/umbra/integrator/path_throughput.h).
 //
 // An example. A light of 1 nit fills 0.5 steradian straight above a matte
 // surface of albedo 0.5. Drawn evenly over that patch, p is 2 per steradian,
-// and one estimate is 0.5/π · 1 · 1 / 2 = 0.08 nits.
+// and one estimate is 0.5/π · 1 · 1 / 2 = 0.08 nits, before its weight.
 //
 // Sources:
 // - James T. Kajiya, "The Rendering Equation", Computer Graphics 20(4)
@@ -68,6 +72,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/device/color.h"
+#include "umbra/integrator/path_throughput.h"
 #include "umbra/light/emitter.h"
 #include "umbra/light/light_sampling.h"
 #include "umbra/material/lambert.h"
@@ -89,13 +94,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::integrator {
 
-// The most light one sample may give, in nits. No scene comes near it. A pixel
-// adds up its samples, so the bound leaves room for their sum in a float.
-inline constexpr float kMostLight = 1e30F;
-
-// The uniform numbers that draw a light for the first hit of the path of
-// `sampler`. Each quantity has a domain of its own, so it is independent of the
-// samples of the camera ray.
+// The uniform numbers that draw a light for the vertex of the path whose
+// numbers `sampler` draws. Each quantity has a domain of its own, so it is
+// independent of the samples of the camera ray, and of the other vertices.
 UMBRA_HOST_DEVICE [[nodiscard]] inline light::LightUniforms DrawLightUniforms(
     const sampling::Sampler& sampler) UMBRA_NONBLOCKING {
   std::array<float, 1> choice{};
@@ -113,42 +114,25 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsBlack(
   return light == spectrum::SampledSpectrum();
 }
 
-// f L_e |cos θᵢ| / p, the estimate of L_d without V: what `sample` sends along
-// `outgoing` by way of the surface of `bsdf`, if nothing stands between them.
-// Finite and not negative. 0 where the light gives nothing, and where it lies
-// behind the surface. Also 0 where the quotient exceeds kMostLight, as for a
-// light that touches the surface.
+// f L_e |cos θᵢ| / p, the estimate of L_d without V, weighed against the BSDF
+// and carried through `path`: what `sample` sends along `outgoing` by way of
+// the surface of `bsdf`, if nothing stands between them. Finite and not
+// negative. 0 where the light gives nothing, and where it lies behind the
+// surface. Also 0 where the quotient exceeds kMostLight, as for a light that
+// touches the surface. `Bsdf` is a material's BSDF, such as Lambert's.
+template <typename Bsdf>
 UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum
-UnoccludedLight(const material::Lambert<math::World>& bsdf,
+UnoccludedLight(const PathWeight& path, const Bsdf& bsdf,
                 const math::Directionf<math::World>& outgoing,
                 const light::LightSample& sample) UMBRA_NONBLOCKING {
-  using Density = sampling::SolidAngleDensity<math::World>;
   const spectrum::SampledSpectrum carried =
       std::fabs(math::Cosine(bsdf.normal(), sample.direction)) *
       (bsdf(sample.direction, outgoing) * sample.radiance);
   if (IsBlack(carried)) {
     return {};
   }
-  const auto& [first, second, third, fourth] = carried.Lanes();
-  const std::array<float, sampling::kPathWavelengths> lanes =
-      sample.density.Visit(
-          [&](const sampling::SpectralDensity<Density>& density) {
-            const Density drawn = density.Mean();
-            return std::array{
-                first / drawn,
-                second / drawn,
-                third / drawn,
-                fourth / drawn,
-            };
-          },
-          // A delta's density cancels the light's own.
-          [&](sampling::Delta /*delta*/) { return carried.Lanes(); });
-  // A NaN compares false, so it gives no light either.
-  const bool bounded =
-      std::get<0>(lanes) <= kMostLight && std::get<1>(lanes) <= kMostLight &&
-      std::get<2>(lanes) <= kMostLight && std::get<3>(lanes) <= kMostLight;
-  return bounded ? spectrum::SampledSpectrum(lanes)
-                 : spectrum::SampledSpectrum();
+  return LightSampled(path, carried, sample.density,
+                      bsdf.Density(sample.direction, outgoing));
 }
 
 // A ray that asks whether anything stands between two points. It goes from
@@ -202,32 +186,50 @@ struct DirectLight {
   ShadowRay shadow_ray;
 };
 
-// One estimate of L_d at `shaded`, at `wavelengths`, without V. It draws a
-// point on one of `lights` at `uniforms`. The surface is the fallback
-// material's, matte, of the albedo of `shaded`. Black when no light gives any.
+// A vertex of a path, as it is shaded.
+struct PathVertex {
+  // The surface the path met.
+  ShadedPoint shaded;
+  // The wavelengths the path carries.
+  spectrum::PathWavelengths wavelengths;
+  // What the path carries to the vertex.
+  PathWeight path;
+};
+
+// The BSDF of the fallback material at `vertex`: matte, of the albedo of its
+// surface, at its wavelengths, uplifted by `tables`.
+UMBRA_HOST_DEVICE [[nodiscard]] inline material::Lambert<math::World> BsdfAt(
+    const PathVertex& vertex,
+    const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
+  return {spectrum::Uplift(vertex.shaded.base_color,
+                           spectrum::SpectralKind::kReflectance,
+                           vertex.wavelengths, tables),
+          vertex.shaded.surface.normal};
+}
+
+// One estimate of L_d at `vertex`, of the surface `bsdf`, without V, carried
+// through the path. It draws a point on one of `lights` at `uniforms`. Black
+// when no light gives any.
 UMBRA_HOST_DEVICE [[nodiscard]] inline DirectLight SampleDirectLight(
-    const ShadedPoint& shaded, const spectrum::PathWavelengths& wavelengths,
+    const PathVertex& vertex, const material::Lambert<math::World>& bsdf,
     const light::LightUniforms& uniforms, const light::EmitterTable& lights,
     const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
   if (lights.cumulative.empty()) {
     return {};
   }
+  const ShadedPoint& shaded = vertex.shaded;
   const light::LightSample sample =
       light::SampleLight(lights,
                          {
                              .point = shaded.surface.point,
                              .time = shaded.time,
                          },
-                         wavelengths, uniforms, tables);
+                         vertex.wavelengths, uniforms, tables);
   if (IsBlack(sample.radiance)) {
     return {};
   }
-  const material::Lambert<math::World> bsdf(
-      spectrum::Uplift(shaded.base_color, spectrum::SpectralKind::kReflectance,
-                       wavelengths, tables),
-      shaded.surface.normal);
   return {
-      .light = UnoccludedLight(bsdf, shaded.outgoing, sample),
+      .light = UnoccludedLight(vertex.path, bsdf, shaded.outgoing, sample),
       .shadow_ray = ShadowRayBetween(
           shaded.surface,
           {

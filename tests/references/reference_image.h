@@ -64,25 +64,29 @@ struct Tolerance {
 // is lit, and the cosines and the distance to the light follow from the point.
 // So a last bit of t moves the light of a whole pixel.
 //
-// The absolute tolerance comes from a measurement on the Cornell box. Every t
-// that Embree reports is moved by a few ulps, up or down at random, and the
-// image is compared with its reference:
+// The tolerance comes from a measurement on the Cornell box. Every t that
+// Embree reports is moved by a few ulps, up or down at random, and the image
+// is compared with its reference.
 //
-//   ulps of t        1          4          16
-//   greatest error   2.3·10⁻⁶   8.1·10⁻⁶   3.2·10⁻⁵
-//
-// The error grows as the ulps do, about 2·10⁻⁶ each, and no sample changes
-// surface or shadow. The tolerance, 2·10⁻⁵, is eight times the error of one
+// The absolute tolerance covers the dim pixels. With direct light alone, the
+// greatest error was about 2·10⁻⁶ per ulp of t, and no sample changed surface
+// or shadow. The absolute tolerance, 2·10⁻⁵, is eight times the error of one
 // ulp, rounded up.
 //
-// The relative tolerance, 10⁻⁶, covers the light itself, which is seen without
-// a hit's rounding and is far brighter: it is eight float ulps.
+// The relative tolerance covers the bright ones. A path that bounces carries
+// the rounding of each of its vertices to all of the vertices after it, so a
+// pixel's error grows with its light. The least relative tolerance that the
+// moved image needs, over the absolute one:
+//
+//   ulps of t             1          4          8
+//   relative tolerance    7.2·10⁻⁵   3.5·10⁻⁴   7.0·10⁻⁴
+//
+// The relative tolerance, 6·10⁻⁴, is eight times that of one ulp, rounded up.
 //
 // A change of what is rendered stays far above both. The Cornell box has one
 // sample per pixel, so a sample that lands on another surface, or gains or
-// loses its shadow, moves its pixel by about the pixel's whole value. The
-// dimmest lit pixel holds 6.4·10⁻⁴, thirty times the tolerance.
-inline constexpr Tolerance kDeterministic{.absolute = 2e-5F, .relative = 1e-6F};
+// loses its shadow, moves its pixel by about the pixel's whole value.
+inline constexpr Tolerance kDeterministic{.absolute = 2e-5F, .relative = 6e-4F};
 
 // An image as an OpenEXR file holds it: its windows, its channels and its
 // pixels, as floats.

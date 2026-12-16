@@ -9,4 +9,5 @@ umbra_add_module(
   core
   device
   math
+  sampling
   spectrum)

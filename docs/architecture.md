@@ -53,8 +53,8 @@ umbra is a command-line path tracer for USD scenes. It opens a USD stage,
 reads it through Hydra, renders the render products its `UsdRender` settings
 describe on every CPU NUMA node of the machine at once, and
 writes each product as an OpenEXR file, its color optionally denoised. It
-can show the frames in tev as they render. It renders direct light, on the CPU
-devices alone (see the README's [Status](../README.md#status)).
+can show the frames in tev as they render. It renders the light that bounces
+from surface to surface, on the CPU devices alone (see the README's [Status](../README.md#status)).
 
 ### Quality goals
 
@@ -131,9 +131,9 @@ own, and other operating systems or GPU vendors.
 | The hot path never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)) | Allocation happens at the commit; render functions are `[[clang::nonblocking]]`, checked by clang and by RealtimeSanitizer. |
 | A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames one after another ([0036](adr/0036-frames-render-one-after-another.md)) | Devices of any speed share the work of a product without a scheduler, and a display shows the whole image as its samples accumulate. |
 | Films count samples per pixel, and each var folds by its kind ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)) | Every film, partial film and checkpoint starts with a count plane, each pixel's samples, the weight of every fold and merge of it; each var of `render`'s layout says whether it folds as running means or as ranked entries, and every fold dispatches on it; a partial film's chunks end on a pixel, so that no fold splits a pixel's floats. |
-| The path tracer is a wavefront of single-source stages ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | Built on the CPU device for direct light: the first hit of each camera ray, lit by one light chosen by its power. The stages are joined by path queues in the device's memory, and what each computes for a path is written once for clang and nvcc; only intersection (Embree, OptiX) and OSL shading differ per backend. Indirect light, OSL shading and the GPU device's path tracer are decided and not built. |
+| The path tracer is a wavefront of single-source stages ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | Built on the CPU device: at each vertex of a path, a light chosen by its power and a direction drawn by the BSDF, weighed by MIS, until Russian roulette ends the path. The stages are joined by path queues in the device's memory, and what each computes for a path is written once for clang and nvcc; only intersection (Embree, OptiX) and OSL shading differ per backend. The lights of the sky, OSL shading and the GPU device's path tracer are decided and not built. |
 | CPU and GPU devices run their own execution strategy, and share the math ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | A CPU device cuts each batch into tiles. One thread renders a tile, carrying its paths through the stages in a buffer that stays in its caches. A batch lasts about 100 ms on every device, its passes following the time the device measures per pass. Only CPU devices render: a GPU device computes no light, so a render leaves it out. Decided and not built: a GPU device runs a wavefront over queues of a fixed capacity, and one that fails as it renders sits the run out. |
-| Densities are typed by their measure ([0068](adr/0068-densities-are-typed-by-their-measure.md)) | A density, per unit solid angle, area or wavelength, carries its measure and space in `sampling`'s types, so that MIS compares only densities of one measure, and a delta is no density. The light sampling returns them, with the probability of the chosen light in the density. MIS and the indirect light of the path tracer are decided and not built. |
+| Densities are typed by their measure ([0068](adr/0068-densities-are-typed-by-their-measure.md)) | A density, per unit solid angle, area or wavelength, carries its measure and space in `sampling`'s types, so that MIS compares only densities of one measure, and a delta is no density. The light sampling and the BSDF's sampling return them, the light's with the probability of the chosen light in the density, and MIS weighs the two at each vertex. Densities never multiply along a path; their ratios to the hero's, without unit, do. |
 | Quantities carry their unit ([0069](adr/0069-quantities-carry-their-unit.md)) | A value with a unit or an identity is a type (`core::Quantity`, `Index`, `Count`, `Fraction`, an `enum class` identity), written with its unit by its `std::formatter`; raw numbers stand only as locals, at a dependency's or a format's boundary, or where they have no dimension. The modules use it for angles and lengths: render data and the devices hold `Radians` and `Meters`, the delegate converts the degrees and the stage's units as it reads them, a ray's `t` is a `math::RayParameter`, and the bridges of Embree and OptiX take and return typed values. The other quantities are raw until each module is migrated, and the clang-query rules `umbra-unit-*` warn of them. |
 | Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
 | Materials cross as neutral networks ([0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
@@ -300,7 +300,7 @@ any of these rules, and on a cycle.
 | `film` | The pixel filter, and how a device takes a batch of a pixel's samples into each plane of its film. Header-only, single-source. | [src/film/README.md](../src/film/README.md) |
 | `light` | The lights: their shapes, bounds and intersections, which Embree and OptiX both call; the table of the lights a device samples, with their radiance and power; and the sampling of a point on one. Single-source, but for the table's making. | [src/light/README.md](../src/light/README.md) |
 | `material` | What the devices make of a material network: its base color, resolved at each commit, and the matte BSDF that shades with it. | [src/material/README.md](../src/material/README.md) |
-| `integrator` | The light transport: the samples of a camera ray, the direct light of its first hit, and the placeholder a GPU device renders. Header-only, single-source; over every other rendering module. | [src/integrator/README.md](../src/integrator/README.md) |
+| `integrator` | The light transport: the samples of a camera ray, the light of a light at each vertex of a path, how a path goes on and what it carries, and the placeholder a GPU device renders. Header-only, single-source; over every other rendering module. | [src/integrator/README.md](../src/integrator/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 and arm64 alike. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
@@ -394,13 +394,16 @@ sampler, a path's wavelengths and the film, compiled by clang for the CPU and by
 Each kind of device walks its paths its own way
 ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)). A
 thread of a CPU device carries about a thousand paths of a tile at once, in a
-buffer that fits in its L2, through five stages:
+buffer that fits in its L2, through five stages. Stages 2 to 4 run once per
+bounce, until no path goes on:
 
 1. *Camera*: cast the camera rays, and draw each path's wavelengths.
 2. *Intersect*: find what each ray meets first, with its depth, normal and
    albedo.
-3. *Shade*: add the light of a light that the camera sees. Choose a point on a
-   light for every surface, and how much of its light the surface sends on.
+3. *Shade*: add the light of a light that a ray meets, weighed by MIS, and end
+   the path there. Choose a point on a light for every surface, and how much
+   of its light the surface sends on. Draw the direction the path goes on
+   along, unless Russian roulette ends it.
 4. *Shadow*: drop that light where something stands between the two.
 5. *Gather*: add each path's light to its pixel.
 
@@ -1787,13 +1790,13 @@ The rules are in [CONTRIBUTING.md](../CONTRIBUTING.md#math).
 
 The code every device runs (the sampler, a path's wavelengths and their
 reduction to a color, camera rays, the pixel filter and the film's
-accumulation, light shapes and their sampling, direct light) is written once,
-marked `UMBRA_HOST_DEVICE`, and compiled by clang for the CPU devices and by
+accumulation, light shapes and their sampling, the path tracer's light) is
+written once, marked `UMBRA_HOST_DEVICE`, and compiled by clang for the CPU devices and by
 nvcc for the GPU module.
 It lives in modules of its own, `sampling`, `spectrum`, `camera`, `film`,
 `light`, `material` and `integrator`, between `device` and the devices'
 backends; each backend supplies only the trace of a ray
-([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)). The path tracer will be written so too, as
+([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)). The path tracer is written so too, as
 wavefront stages joined by path queues
 ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)):
 what a stage computes for one path is single-source, but for intersection

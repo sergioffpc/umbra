@@ -26,22 +26,80 @@
 // they must for any BSDF. Swapping ωᵢ and ωₒ changes nothing: light travels the
 // same in reverse. And the surface never sends back more than it receives, as
 // long as ρ is at most 1. Both sides of a surface reflect alike.
+//
+// Sampling. A path that leaves the surface draws its direction ωᵢ in
+// proportion to cos θᵢ (include/umbra/material/bsdf_sample.h), on the side of
+// ωₒ. The density is
+//
+//   p(ωᵢ) = cos θᵢ / π   per steradian
+//
+// So f cos θᵢ / p = ρ: each direction carries the albedo, and the estimate
+// has no noise from the BSDF itself. The density is the same at every
+// wavelength. A direction 60° from the normal has p = 0.5/π = 0.16.
+//
+// The direction comes from a point of the unit disk, lifted onto the
+// hemisphere above it (Malley's method). Points spread evenly over the disk
+// lift to directions spread as cos θ, since the disk is the hemisphere seen
+// from above. The point at radius r = √u and angle φ = 2π v lifts to
+// (r cos φ, r sin φ, √(1 − u)) about the normal.
+//
+// Sources:
+// - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering",
+//   4th edition, MIT Press, 2023, section A.5.3: Malley's method.
+// - Tom Duff, James Burgess, Per Christensen, Christophe Hery, Andrew Kensler,
+//   Max Liani and Ryusuke Villemin, "Building an Orthonormal Basis,
+//   Revisited", Journal of Computer Graphics Techniques 6(1), 2017: the two
+//   directions across the normal.
 
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <numbers>
+#include <optional>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
+#include "umbra/material/bsdf_sample.h"
 #include "umbra/math/direction.h"
+#include "umbra/math/plane.h"
 #include "umbra/math/scalar.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/trigonometry.h"
 #include "umbra/math/values.h"
+#include "umbra/sampling/density.h"
+#include "umbra/sampling/spectral_density.h"
 #include "umbra/spectrum/sampled_spectrum.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::material {
+
+namespace lambert_internal {
+
+// The direction of `local`, a vector of unit length given about +Z, once +Z
+// turns to `normal`. The two other axes are Duff et al.'s, which need no
+// square root and hold for any normal.
+template <typename Space>
+UMBRA_HOST_DEVICE [[nodiscard]] inline math::Directionf<Space> AboutNormal(
+    const math::Vectorf<Space>& normal,
+    const math::Vectorf<Space>& local) UMBRA_NONBLOCKING {
+  const float sign = std::copysign(1.0F, normal.z());
+  const float inverse = -1.0F / (sign + normal.z());
+  const float shared = normal.x() * normal.y() * inverse;
+  const math::Vectorf<Space> across(
+      1.0F + (sign * normal.x() * normal.x() * inverse), sign * shared,
+      -sign * normal.x());
+  const math::Vectorf<Space> along(
+      shared, sign + (normal.y() * normal.y() * inverse), -normal.y());
+  // Normalized again, since rounding leaves the sum a few ulps off.
+  return math::Normalized((local.x() * across) + (local.y() * along) +
+                          (local.z() * normal))
+      .direction;
+}
+
+}  // namespace lambert_internal
 
 // Lambert's BSDF about the normal of one point, over the coordinate space
 // `Space`.
@@ -71,6 +129,57 @@ class Lambert {
         0.0F;
     return reflected ? std::numbers::inv_pi_v<float> * reflectance_
                      : spectrum::SampledSpectrum();
+  }
+
+  // The density with which Sample draws `incoming` for `outgoing`, at each
+  // wavelength: cos θᵢ / π on the side of `outgoing`, and 0 elsewhere.
+  UMBRA_HOST_DEVICE [[nodiscard]] sampling::SpectralDensity<
+      sampling::SolidAngleDensity<Space>>
+  Density(const math::Directionf<Space>& incoming,
+          const math::Directionf<Space>& outgoing) const UMBRA_NONBLOCKING {
+    const float cosine = math::Cosine(normal_, incoming);
+    const bool reflected = cosine * math::Cosine(normal_, outgoing) > 0.0F;
+    return sampling::SpectralDensity(sampling::SolidAngleDensity<Space>(
+        reflected ? std::fabs(cosine) * std::numbers::inv_pi_v<float> : 0.0F));
+  }
+
+  // A direction drawn for `outgoing` by the two numbers of `uniform`, each
+  // within [0, 1], in proportion to cos θᵢ (see the file's description). None
+  // where `outgoing` lies in the surface, or where rounding lays the direction
+  // in it.
+  UMBRA_HOST_DEVICE [[nodiscard]] std::optional<BsdfSample<Space>> Sample(
+      const math::Directionf<Space>& outgoing,
+      const math::Point2f<math::UnitSquare>& uniform) const UMBRA_NONBLOCKING {
+    UMBRA_EXPECTS(math::IsWithinUnit(uniform),
+                  "the sampler draws its numbers from the unit square");
+    const float side = math::Cosine(normal_, outgoing);
+    if (side == 0.0F) {
+      return std::nullopt;
+    }
+    const math::Vectorf<Space> normal =
+        std::copysign(1.0F, side) * normal_.AsVector();
+    const float radius = std::sqrt(uniform.x());
+    const core::Radians<float> angle(2.0F * std::numbers::pi_v<float> *
+                                     uniform.y());
+    const math::Directionf<Space> incoming = lambert_internal::AboutNormal(
+        normal, math::Vectorf<Space>(radius * math::Cos(angle),
+                                     radius * math::Sin(angle),
+                                     std::sqrt(1.0F - uniform.x())));
+    const float cosine =
+        math::Cosine(normal_, incoming) * std::copysign(1.0F, side);
+    const float density = cosine * std::numbers::inv_pi_v<float>;
+    if (!(density > 0.0F)) {
+      return std::nullopt;
+    }
+    UMBRA_ENSURES(math::IsUnitLength(incoming),
+                  "a direction is normalized after its sum");
+    return BsdfSample<Space>{
+        .incoming = incoming,
+        .value = std::numbers::inv_pi_v<float> * reflectance_,
+        .cosine = cosine,
+        .density = sampling::SpectralDensity(
+            sampling::SolidAngleDensity<Space>(density)),
+    };
   }
 
   // The normal it is about.

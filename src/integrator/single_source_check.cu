@@ -6,20 +6,22 @@
 // (sampling), the wavelengths, the observer and the uplift (spectrum),
 // camera rays (camera), the pixel filter and the film's
 // accumulation (film), the light shapes, the emitters and how they are
-// sampled (light), the fallback BSDF (material), direct light and the
-// placeholder integrator (integrator), the film's layout (device), the
-// directions of umbra::math that no other entry point calls, and the
-// quantities, indices, counts and fractions of core. They live in the
-// integrator, the module that depends on all the others. Nothing runs it.
-// Single-source code is written once and compiled by clang for the CPU devices
-// and by nvcc for the GPU devices (see include/umbra/core/single_source.h); a
-// function that only the CPU calls would otherwise never meet nvcc, and could
-// drift out of what nvcc accepts unseen. Building this file makes the build
-// fail as soon as one of them does. Its arithmetic means nothing: each result
-// feeds the output only so that no call is left unused.
+// sampled (light), the fallback BSDF (material), direct and indirect light,
+// the weights of a path and the placeholder integrator (integrator), the film's
+// layout (device), the directions of umbra::math that no other entry point
+// calls, and the quantities, indices, counts and fractions of core. They live
+// in the integrator, the module that depends on all the others. Nothing runs
+// it. Single-source code is written once and compiled by clang for the CPU
+// devices and by nvcc for the GPU devices (see
+// include/umbra/core/single_source.h); a function that only the CPU calls would
+// otherwise never meet nvcc, and could drift out of what nvcc accepts unseen.
+// Building this file makes the build fail as soon as one of them does. Its
+// arithmetic means nothing: each result feeds the output only so that no call
+// is left unused.
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #include "umbra/camera/camera_rays.h"
 #include "umbra/core/fraction.h"
@@ -32,8 +34,11 @@
 #include "umbra/film/pixel_filter.h"
 #include "umbra/integrator/camera_samples.h"
 #include "umbra/integrator/direct_light.h"
+#include "umbra/integrator/indirect_light.h"
+#include "umbra/integrator/path_throughput.h"
 #include "umbra/integrator/placeholder.h"
 #include "umbra/light/emitter.h"
+#include "umbra/light/light_sampling.h"
 #include "umbra/light/light_shapes.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/ray.h"
@@ -43,6 +48,7 @@
 #include "umbra/math/trigonometry.h"
 #include "umbra/math/values.h"
 #include "umbra/sampling/density.h"
+#include "umbra/sampling/hero_ratios.h"
 #include "umbra/sampling/mis_weight.h"
 #include "umbra/sampling/sampled_density.h"
 #include "umbra/sampling/sampler.h"
@@ -168,11 +174,39 @@ __global__ void CallDensities(
   const sampling::WavelengthDensity per_nanometer(0.0025F);
   out[threadIdx.x] = sampled.Visit(
       [&](const sampling::SpectralDensity<Directional>& drawn) {
-        const sampling::SpectralWeight weight =
-            sampling::MisWeight(drawn, other);
+        const sampling::SpectralWeight weight = sampling::MisWeight(
+            drawn, other, sampling::HeroRatios().After(other));
         return std::get<0>(weight.Lanes()) * (1.0F / drawn.Mean());
       },
       [&](sampling::Delta) { return 1.0F / per_nanometer; });
+}
+
+// Calls the weights of a path once per thread: a light drawn at a vertex, the
+// path carried through the vertex by a BSDF's direction, Russian roulette, and
+// a light that direction meets, writing their light at `out`.
+__global__ void CallPathThroughput(const float* density, float* out) {
+  const sampling::SpectralDensity<DirectionDensity> drawn(
+      DirectionDensity(*density + static_cast<float>(threadIdx.x)));
+  const spectrum::SampledSpectrum value(0.5F);
+  const PathWeight path;
+  const spectrum::SampledSpectrum sampled =
+      LightSampled(path, value, drawn, drawn);
+  const std::optional<Bounce> bounce = Scatter(
+      path, {
+                .incoming =
+                    math::Directionf<math::World>::FromUnit({0.0F, 0.0F, 1.0F}),
+                .value = value,
+                .cosine = 0.5F,
+                .density = drawn,
+            });
+  const std::optional<PathWeight> survivor =
+      bounce.has_value() ? Roulette(bounce->path, kBouncesBeforeRoulette, 0.5F)
+                         : std::nullopt;
+  const spectrum::SampledSpectrum met =
+      survivor.has_value()
+          ? LightMet(*survivor, bounce->scattering, value, drawn)
+          : spectrum::SampledSpectrum();
+  out[threadIdx.x] = std::get<0>((sampled + met).Lanes());
 }
 
 // Calls the uplift, the white and the observer once per thread, writing at
@@ -192,10 +226,11 @@ __global__ void CallSpectrum(const spectrum::SpectralTables* tables,
       spectrum::ToXyz(reflected + emitted, wavelengths, *tables).xyz);
 }
 
-// Calls the steps of direct light once per thread. It draws a light from the
-// emitters of `lights` for the point `shaded`, with the sampler of `cache`, and
-// writes the light at `out`. It adds the length of the shadow ray and what a
-// camera sees of the first emitter.
+// Calls the steps of direct and indirect light once per thread. It draws a
+// light from the emitters of `lights` for the point `shaded`, with the sampler
+// of `cache`, and writes the light at `out`. It adds the length of the shadow
+// ray, what a camera sees of the first emitter, the density of a point on it,
+// and the ray along which the path goes on.
 __global__ void CallDirectLight(const light::EmitterTable* lights,
                                 const math::Pointf<math::World>* shaded,
                                 const void* cache,
@@ -207,19 +242,25 @@ __global__ void CallDirectLight(const light::EmitterTable* lights,
   const spectrum::PathWavelengths wavelengths = DrawWavelengths(sampler);
   const auto up = math::Directionf<math::World>::FromUnit({0.0F, 0.0F, 1.0F});
   const auto normal = math::Normalf<math::World>::Along(up.AsVector());
+  const PathVertex vertex{
+      .shaded =
+          {
+              .surface =
+                  {
+                      .point = *shaded,
+                      .normal = normal,
+                      .reach = math::Reach(*shaded),
+                  },
+              .outgoing = up,
+              .base_color = {.rgb = {0.5F, 0.5F, 0.5F}},
+              .time = 0.5F,
+          },
+      .wavelengths = wavelengths,
+      .path = {},
+  };
+  const material::Lambert<math::World> bsdf = BsdfAt(vertex, *tables);
   const DirectLight direct = SampleDirectLight(
-      {
-          .surface =
-              {
-                  .point = *shaded,
-                  .normal = normal,
-                  .reach = math::Reach(*shaded),
-              },
-          .outgoing = up,
-          .base_color = {.rgb = {0.5F, 0.5F, 0.5F}},
-          .time = 0.5F,
-      },
-      wavelengths, DrawLightUniforms(sampler), *lights, *tables);
+      vertex, bsdf, DrawLightUniforms(sampler), *lights, *tables);
   const spectrum::SampledSpectrum seen =
       light::EmissionOf(*lights,
                         {
@@ -228,8 +269,17 @@ __global__ void CallDirectLight(const light::EmitterTable* lights,
                             .departure = {.normal = normal, .toward = up},
                         },
                         wavelengths, *tables);
+  const sampling::SolidAngleDensity<math::World> met =
+      light::DensityOf(*lights, {.point = *shaded, .time = 0.5F}, 0,
+                       *shaded + direct.shadow_ray.direction)
+          .Mean();
+  const std::optional<Continuation> next =
+      ContinuePath(vertex, bsdf, DrawBounceUniforms(NextVertex(sampler)), 0);
+  const float onward =
+      next.has_value() ? next->origin.z() + next->direction.z() : 0.0F;
   out[threadIdx.x] = math::Length(direct.shadow_ray.direction) +
-                     std::get<0>((direct.light + seen).Lanes());
+                     std::get<0>((direct.light + seen).Lanes()) + met.Value() +
+                     onward;
 }
 
 }  // namespace umbra::integrator

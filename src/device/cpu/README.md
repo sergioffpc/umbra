@@ -42,7 +42,8 @@ Sources (`src/device/cpu/`):
   anything blocks a shadow ray, and the base color of a hit.
 - `paths.h`: the paths a thread has under way, and the rays they wait for. It
   owns the list of the stages, and the size of a thread's buffer.
-- `stages.h`: the render of one tile, through those stages, on the hot path.
+- `stages.h`: the render of one tile, through those stages, on the hot path:
+  each wave of paths bounces through them until no path goes on.
 - `render.h`: its render state, everything its batches read, made on its
   arena: its copies and BVHs, its film, sampler's cache and spectral tables,
   the buffers of its threads' paths, and the inputs of the batch it renders;

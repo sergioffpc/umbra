@@ -66,6 +66,18 @@ TEST(DiscreteChoiceTest, ProbabilitiesAddUpToOne) {
   }
 }
 
+// What a choice returns is the width ProbabilityOf gives its element.
+TEST(DiscreteChoiceTest, GivesTheProbabilityOfEachElement) {
+  const std::vector<double> weights = {1.0, 0.0, 3.0, 4.0};
+  const std::vector<float> cumulative = CumulativeOf(weights);
+  const std::vector<float> probabilities = ProbabilitiesOf(cumulative);
+  for (std::uint32_t index = 0; index < weights.size(); ++index) {
+    EXPECT_EQ(ProbabilityOf(cumulative, index).Value(),
+              probabilities.at(index));
+  }
+  EXPECT_EQ(ProbabilityOf({}, 0), Probability());
+}
+
 TEST(DiscreteChoiceTest, ProbabilitiesAreProportionalToTheWeights) {
   const std::vector<float> probabilities =
       ProbabilitiesOf(CumulativeOf(std::vector<double>{3.0, 0.0, 1.0, 4.0}));

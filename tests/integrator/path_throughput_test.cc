@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of what a path carries and how its lights are weighed (see
+// include/umbra/integrator/path_throughput.h).
+//
+// - The balance heuristic gives one direction the same light whichever
+//   strategy drew it: f |cos θ| L over the sum of the two mixed densities. A
+//   light drawn by next event estimation, and the same light met by the ray
+//   the BSDF drew, must add the same, for any ratios of the path before.
+// - The ratios after a vertex follow from what its ray keeps.
+// - A light that only one strategy can draw counts whole for it.
+// - A delta divides by the mean of the ratios alone.
+// - Russian roulette keeps the mean of the throughput: summed over its uniform
+//   number by the midpoint rule, β / q times the chance q to go on is β. It
+//   never ends a path before kBouncesBeforeRoulette, ends one that carries
+//   nothing, and goes on at most kMostSurvival of the time.
+// - Nothing that leaves the floats, nor a NaN, reaches the light.
+
+#include "umbra/integrator/path_throughput.h"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <optional>
+
+#include "umbra/material/bsdf_sample.h"
+#include "umbra/math/direction.h"
+#include "umbra/math/spaces.h"
+#include "umbra/sampling/hero_ratios.h"
+#include "umbra/sampling/sampled_density.h"
+#include "umbra/sampling/spectral_density.h"
+#include "umbra/spectrum/sampled_spectrum.h"
+
+namespace umbra::integrator {
+namespace {
+
+using Densities = sampling::SpectralDensity<DirectionDensity>;
+using Spectrum = spectrum::SampledSpectrum;
+
+// The densities of the four wavelengths, per steradian.
+Densities Of(const std::array<float, 4>& lanes) {
+  return Densities(
+      std::array{DirectionDensity(lanes.at(0)), DirectionDensity(lanes.at(1)),
+                 DirectionDensity(lanes.at(2)), DirectionDensity(lanes.at(3))});
+}
+
+// A path whose earlier vertices left it the throughput (0.5, 0.2, 0.7, 0.1)
+// and uneven ratios.
+PathWeight Uneven() {
+  return {
+      .throughput = Spectrum({0.5F, 0.2F, 0.7F, 0.1F}),
+      .ratios = sampling::HeroRatios().After(Of({2.0F, 1.0F, 0.5F, 3.0F})),
+  };
+}
+
+// A direction a BSDF drew, of value `value` and of densities `density`.
+material::BsdfSample<math::World> Drawn(
+    const Spectrum& value,
+    const sampling::SampledDensity<DirectionDensity>& density) {
+  return {
+      .incoming = math::Directionf<math::World>::FromUnit({0.0F, 0.0F, 1.0F}),
+      .value = value,
+      .cosine = 0.6F,
+      .density = density,
+  };
+}
+
+// Whether `actual` is `expected` at each wavelength, within a float's rounding.
+void ExpectNear(const Spectrum& actual, const Spectrum& expected) {
+  for (std::size_t lane = 0; lane < 4; ++lane) {
+    EXPECT_NEAR(actual.Lanes().at(lane), expected.Lanes().at(lane),
+                1e-5F * expected.Lanes().at(lane))
+        << "lane " << lane;
+  }
+}
+
+TEST(PathThroughputTest, WeighsBothStrategiesAlike) {
+  const PathWeight path = Uneven();
+  const Spectrum value({0.3F, 0.1F, 0.2F, 0.25F});
+  const Spectrum radiance({4.0F, 1.0F, 2.0F, 8.0F});
+  for (const auto& [light, bsdf] : {
+           std::array{Of({0.5F, 0.5F, 0.5F, 0.5F}),
+                      Of({0.2F, 0.4F, 0.1F, 1.0F})},
+           std::array{Of({3.0F, 3.0F, 3.0F, 3.0F}),
+                      Of({0.9F, 0.1F, 2.0F, 0.3F})},
+       }) {
+    const Spectrum sampled =
+        LightSampled(path, 0.6F * (value * radiance), light, bsdf);
+    const std::optional<Bounce> bounce = Scatter(path, Drawn(value, bsdf));
+    ASSERT_TRUE(bounce.has_value());
+    const Spectrum met =
+        LightMet(bounce->path, bounce->scattering, radiance, light);
+    ExpectNear(met, sampled);
+    // f |cos θ| L β over D̃_light + D̃_bsdf.
+    const float both =
+        path.ratios.Mix(light).Value() + path.ratios.Mix(bsdf).Value();
+    ExpectNear(sampled,
+               1.0F / both * (path.throughput * (0.6F * (value * radiance))));
+  }
+}
+
+TEST(PathThroughputTest, KeepsTheRatiosInItsScattering) {
+  const PathWeight path = Uneven();
+  const std::optional<Bounce> drawn =
+      Scatter(path, Drawn(Spectrum(1.0F), Of({1.0F, 0.5F, 0.5F, 2.0F})));
+  ASSERT_TRUE(drawn.has_value());
+  EXPECT_EQ(RatiosAfter(drawn->scattering).Lanes(), drawn->path.ratios.Lanes());
+  EXPECT_EQ(RatiosAfter({.before = path.ratios, .density = sampling::Delta{}})
+                .Lanes(),
+            path.ratios.Lanes());
+}
+
+TEST(PathThroughputTest, CountsAStrategyWholeWhereTheOtherCannotDraw) {
+  const PathWeight path = Uneven();
+  const Spectrum carried(1.0F);
+  const Densities light = Of({2.0F, 2.0F, 2.0F, 2.0F});
+  const Densities none = Of({0.0F, 0.0F, 0.0F, 0.0F});
+  ExpectNear(LightSampled(path, carried, light, none),
+             1.0F / path.ratios.Mix(light).Value() * path.throughput);
+  const Densities bsdf = Of({1.0F, 0.5F, 0.5F, 2.0F});
+  const std::optional<Bounce> bounce =
+      Scatter(path, Drawn(Spectrum(1.0F), bsdf));
+  ASSERT_TRUE(bounce.has_value());
+  ExpectNear(LightMet(bounce->path, bounce->scattering, carried, none),
+             1.0F / bounce->path.ratios.Mean() * bounce->path.throughput);
+}
+
+TEST(PathThroughputTest, DividesADeltaByTheRatiosAlone) {
+  const PathWeight path = Uneven();
+  const Spectrum carried(2.0F);
+  const Densities any = Of({1.0F, 1.0F, 1.0F, 1.0F});
+  ExpectNear(LightSampled(path, carried, sampling::Delta{}, any),
+             1.0F / path.ratios.Mean() * (path.throughput * carried));
+  const std::optional<Bounce> bounce =
+      Scatter(path, Drawn(Spectrum(0.5F), sampling::Delta{}));
+  ASSERT_TRUE(bounce.has_value());
+  ExpectNear(bounce->path.throughput, 0.3F * path.throughput);
+  EXPECT_EQ(bounce->path.ratios.Lanes(), path.ratios.Lanes());
+  ExpectNear(LightMet(bounce->path, bounce->scattering, carried, any),
+             1.0F / path.ratios.Mean() * (bounce->path.throughput * carried));
+  // A camera's ray sees a light whole.
+  ExpectNear(LightMet(PathWeight{}, Scattering{}, carried, any), carried);
+}
+
+TEST(PathThroughputTest, GivesNoLightBeyondTheFloats) {
+  const PathWeight path;
+  const Densities tiny = Of({1e-30F, 1e-30F, 1e-30F, 1e-30F});
+  EXPECT_EQ(LightSampled(path, Spectrum(1e30F), tiny, tiny), Spectrum());
+  constexpr float kInfinity = std::numeric_limits<float>::infinity();
+  const Densities edge_on = Of({kInfinity, kInfinity, kInfinity, kInfinity});
+  EXPECT_EQ(LightSampled(path, Spectrum(1.0F), edge_on, tiny), Spectrum());
+  EXPECT_EQ(
+      LightMet(path, {.before = {}, .density = tiny}, Spectrum(1.0F), edge_on),
+      Spectrum());
+  EXPECT_FALSE(Scatter(path, Drawn(Spectrum(1e30F), tiny)).has_value());
+  EXPECT_FALSE(Scatter(path, Drawn(Spectrum(), tiny)).has_value());
+}
+
+TEST(PathThroughputTest, RouletteKeepsTheMean) {
+  for (const PathWeight& path : {
+           PathWeight{},
+           Uneven(),
+           PathWeight{.throughput = Spectrum({0.01F, 0.0F, 0.02F, 0.0F}),
+                      .ratios = {}},
+       }) {
+    constexpr int kSteps = 100000;
+    std::array<double, 4> sums{};
+    int survivors = 0;
+    for (int step = 0; step < kSteps; ++step) {
+      const float uniform = (static_cast<float>(step) + 0.5F) / kSteps;
+      const std::optional<PathWeight> survivor =
+          Roulette(path, kBouncesBeforeRoulette, uniform);
+      if (!survivor.has_value()) {
+        continue;
+      }
+      ++survivors;
+      for (std::size_t lane = 0; lane < 4; ++lane) {
+        sums.at(lane) +=
+            static_cast<double>(survivor->throughput.Lanes().at(lane)) / kSteps;
+      }
+    }
+    EXPECT_LE(survivors, static_cast<int>(kMostSurvival * kSteps) + 1);
+    for (std::size_t lane = 0; lane < 4; ++lane) {
+      const auto expected =
+          static_cast<double>(path.throughput.Lanes().at(lane));
+      EXPECT_NEAR(sums.at(lane), expected, 1e-3 * expected + 1e-9);
+    }
+  }
+}
+
+TEST(PathThroughputTest, RouletteSparesTheFirstBouncesAndEndsTheEmpty) {
+  const PathWeight dim{.throughput = Spectrum(1e-6F), .ratios = {}};
+  for (std::uint32_t bounces = 0; bounces < kBouncesBeforeRoulette; ++bounces) {
+    const std::optional<PathWeight> survivor = Roulette(dim, bounces, 0.99F);
+    ASSERT_TRUE(survivor.has_value());
+    EXPECT_EQ(survivor->throughput, dim.throughput);
+  }
+  const PathWeight empty{.throughput = Spectrum(), .ratios = {}};
+  EXPECT_FALSE(Roulette(empty, kBouncesBeforeRoulette, 0.0F).has_value());
+}
+
+}  // namespace
+}  // namespace umbra::integrator

@@ -162,6 +162,27 @@ UMBRA_HOST_DEVICE inline ShapeSample Mapped(const LightShape& shape,
 
 }  // namespace shape_sampling_internal
 
+// The normal of `shape`, on the side it emits from, at `point`, a point of its
+// surface in the light's own space: −Z for a rect and a disk, and away from the
+// center, or from the axis, for a sphere and a cylinder.
+UMBRA_HOST_DEVICE [[nodiscard]] inline math::Normalf<math::Light> NormalAt(
+    const LightShape& shape,
+    const math::Pointf<math::Light>& point) UMBRA_NONBLOCKING {
+  const math::Vectorf<math::Light> from_center =
+      point - math::Pointf<math::Light>();
+  switch (shape.kind) {
+    case LightShapeKind::kSphere:
+      return math::Normalf<math::Light>::Along(from_center);
+    case LightShapeKind::kCylinder:
+      return math::Normalf<math::Light>::Along(
+          {0.0F, from_center.y(), from_center.z()});
+    case LightShapeKind::kRect:
+    case LightShapeKind::kDisk:
+      break;
+  }
+  return shape_sampling_internal::AgainstZ();
+}
+
 // A point drawn uniformly over the surface of `shape` by the two numbers of
 // `uniform`. The shape has an area (HasArea).
 UMBRA_HOST_DEVICE [[nodiscard]] inline ShapeSample SampleShape(

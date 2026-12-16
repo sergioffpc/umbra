@@ -38,5 +38,11 @@ Public headers (`include/umbra/sampling/`):
   contribution is divided by; and `SpectralWeight`, a weight for each.
 - `sampled_density.h`: `SampledDensity`, what a strategy returns: the four
   densities or a `Delta`, which has none, read only by handling both.
+- `hero_ratios.h`: `HeroRatios`, the ratio per wavelength between the
+  density a path would have had with that wavelength as its hero and the
+  density it has. A path carries them from vertex to vertex, so that the
+  densities of its four wavelengths stay unbiased over the whole path. This
+  file owns that theory.
 - `mis_weight.h`: `MisWeight`, the weight of multiple importance sampling,
-  by the balance heuristic, and the theory of it.
+  by the balance heuristic, with the ratios of the path before the sample,
+  and the theory of it.

@@ -5,8 +5,9 @@ computes at each of its stages. Each backend lays out its paths in memory, and
 walks them through the stages, in its own way
 (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
 
-- A CPU device renders direct light. Its camera rays show the lights they
-  meet, and the light that each surface receives straight from a light.
+- A CPU device renders the path tracer. Its camera rays show the lights they
+  meet. At each surface a path meets, it draws a point on a light, and a
+  direction its BSDF goes on along, until Russian roulette ends it.
 - A GPU device renders a placeholder: the base color of the first surface each
   camera ray meets, without any light.
 
@@ -24,13 +25,25 @@ Public headers (`include/umbra/integrator/`):
   samples its pixels with, and `SamplerOf` gives the random numbers of one
   sample. `DrawCameraSamples` draws from them where the camera ray crosses the
   pixel and the lens, and when. `DrawWavelengths` draws the path's wavelengths.
-- `direct_light.h`: the light of a path's first hit. `DrawLightUniforms`
-  draws the numbers that choose a point on a light. `UnoccludedLight` is what
-  the surface sends on of that light when nothing is in the way.
-  `ShadowRayBetween` is the ray that finds out whether something is.
-  `SampleDirectLight` does all of it for one surface, choosing the light. This
-  file
-  owns the theory of light transport, as far as umbra renders it.
+- `direct_light.h`: the light of a light at a vertex of a path.
+  `DrawLightUniforms` draws the numbers that choose a point on a light.
+  `UnoccludedLight` is what the surface sends on of that light when nothing is
+  in the way, weighed against the BSDF. `ShadowRayBetween` is the ray that
+  finds out whether something is. `BsdfAt` is the BSDF of a `PathVertex`, and
+  `SampleDirectLight` does all of it for one vertex, choosing the light. This
+  file owns the theory of light transport, the rendering equation.
+- `path_throughput.h`: what a path carries from vertex to vertex, its
+  throughput and its ratios, in `PathWeight`. `LightSampled` and `LightMet`
+  weigh a light that next event estimation draws, and one that a BSDF's ray
+  meets, by multiple importance sampling. `Scatter` carries the path through
+  a vertex, and `Roulette` ends it at random once it has bounced
+  `kBouncesBeforeRoulette` times. This file owns the estimator of a whole
+  path.
+- `indirect_light.h`: how a path goes on from a vertex. `ContinuePath` draws
+  the BSDF's direction, carries the path through the vertex, plays Russian
+  roulette and moves the new ray's origin off the surface.
+  `DrawBounceUniforms` draws its numbers, and `NextVertex` gives the sampler
+  of the next vertex.
 - `pixel_sums.h`: `PixelSums`, which adds up the samples of one pixel and gives
   their mean, the value that the film takes.
 - `placeholder.h`: what a GPU device renders. `FirstHit` is what a camera ray

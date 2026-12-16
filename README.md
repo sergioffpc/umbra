@@ -47,10 +47,11 @@ works, applying my own ideas, without spending years developing it.
 
 Umbra is pre-1.0 and under active development. It reads a scene, commits it
 to its devices, and writes the render products, denoised color included. It
-renders direct light alone:
+renders light as it bounces from surface to surface:
 
-- **Light goes from a light to a surface, and from there to the camera.** No
-  light bounces from one surface to another. A ceiling above its lamp is black.
+- **Light goes from a light to the camera by way of any number of surfaces.**
+  A ceiling above its lamp is lit by the floor. A path ends where it meets a
+  light, or at random once it carries little light.
 - **Sphere, rect, disk and cylinder lights light the scene.** Distant lights,
   dome lights and mesh lights light nothing, and Umbra warns of them.
 - **Every surface is matte**, in the base color of its material: the diffuse

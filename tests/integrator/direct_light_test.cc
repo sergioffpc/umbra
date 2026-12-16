@@ -23,7 +23,9 @@
 // whichever way it faces. Lights chosen with a wrong probability would show.
 //
 // The estimates are divided by the white at their own wavelength, so
-// wavelengths add no noise.
+// wavelengths add no noise. They count the lights alone: the BSDF's density is
+// left out of their weight, which is then 1. tests/integrator/
+// indirect_light_test.cc weighs the two strategies together.
 //
 // Sources:
 // - Robert Siegel and John R. Howell, "Thermal Radiation Heat Transfer", and
@@ -88,6 +90,32 @@ InWorld Turn(double x_angle, double y_angle) {
                                 core::Radians<double>(0.0));
 }
 
+// Lambert's BSDF with no density, so that a light drawn alone weighs 1.
+class LightAlone {
+ public:
+  explicit LightAlone(const material::Lambert<math::World>& bsdf)
+      : bsdf_(bsdf) {}
+
+  spectrum::SampledSpectrum operator()(const Direction& incoming,
+                                       const Direction& outgoing) const {
+    return bsdf_(incoming, outgoing);
+  }
+
+  [[nodiscard]] const math::Normalf<math::World>& normal() const {
+    return bsdf_.normal();
+  }
+
+  [[nodiscard]] static sampling::SpectralDensity<
+      sampling::SolidAngleDensity<math::World>>
+  Density(const Direction& /*incoming*/, const Direction& /*outgoing*/) {
+    return sampling::SpectralDensity(
+        sampling::SolidAngleDensity<math::World>());
+  }
+
+ private:
+  material::Lambert<math::World> bsdf_;
+};
+
 // An estimate of Σ L F, the mean of kSamples samples. A surface of albedo 1 at
 // the origin, of normal `normal`, sends the light of `lights` back along that
 // normal. The result is over the light of white at the same wavelength.
@@ -102,9 +130,9 @@ double MeanLight(std::initializer_list<const device::Light*> lights,
   light::FinishEmitters(arrays);
   const spectrum::PathWavelengths wavelengths =
       spectrum::SampleWavelengths(0.4F);
-  const material::Lambert<math::World> bsdf(
+  const LightAlone bsdf(material::Lambert<math::World>(
       spectrum::SampledSpectrum(1.0F),
-      math::Normalf<math::World>::Along(normal));
+      math::Normalf<math::World>::Along(normal)));
   const Direction outgoing = math::Normalized(normal).direction;
   testing::SeededUniforms uniforms;
   double sum = 0.0;
@@ -113,7 +141,7 @@ double MeanLight(std::initializer_list<const device::Light*> lights,
         arrays.View(), {.point = {}, .time = 0.0F}, wavelengths,
         {.choice = uniforms.Next(), .point = uniforms.NextPair()}, *tables);
     sum += static_cast<double>(
-        UnoccludedLight(bsdf, outgoing, drawn).Lanes().front());
+        UnoccludedLight(PathWeight{}, bsdf, outgoing, drawn).Lanes().front());
   }
   const float white = spectrum::WhiteAt(wavelengths, *tables).Lanes().front();
   return sum / static_cast<double>(white) / kSamples;
@@ -250,11 +278,12 @@ TEST(DirectLightTest, ReturnsTheLightOfAClosedBox) {
 }
 
 // Two samples would break the film: one so near the surface that its quotient
-// overflows, and one seen edge on. Both give no light.
+// overflows, and one seen edge on. Both give no light. The light is drawn
+// alone: weighed against the BSDF, the first would not overflow.
 TEST(DirectLightTest, IsAlwaysFinite) {
   const Direction up = Direction::FromUnit(kUp);
-  const material::Lambert<math::World> bsdf(
-      spectrum::SampledSpectrum(1.0F), math::Normalf<math::World>::Along(kUp));
+  const LightAlone bsdf(material::Lambert<math::World>(
+      spectrum::SampledSpectrum(1.0F), math::Normalf<math::World>::Along(kUp)));
   for (const float density : {
            std::numeric_limits<float>::min(),
            std::numeric_limits<float>::infinity(),
@@ -268,7 +297,8 @@ TEST(DirectLightTest, IsAlwaysFinite) {
         .density = sampling::SpectralDensity(
             sampling::SolidAngleDensity<math::World>(density)),
     };
-    EXPECT_EQ(UnoccludedLight(bsdf, up, sample), spectrum::SampledSpectrum());
+    EXPECT_EQ(UnoccludedLight(PathWeight{}, bsdf, up, sample),
+              spectrum::SampledSpectrum());
   }
 }
 

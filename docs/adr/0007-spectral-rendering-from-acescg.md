@@ -14,10 +14,11 @@ The reference color space of this decision is built: every color value is
 converted to ACEScg through OpenColorIO as the render delegate syncs it, and
 a texture keeps its file and the name of its color space. So are the uplift,
 from a table computed as umbra builds, the film's CIE XYZ and the images'
-`chromaticities`. So is the direct light of a CPU device: it multiplies the
-spectrum of a light, its blackbody included, by that of a surface's base color,
-at the path's wavelengths. The rest is decided and not built: no closure but the
-fallback material's is uplifted, and nothing reads a texel. A color
+`chromaticities`. So is the light a CPU device transports: it multiplies the
+spectrum of a light, its blackbody included, by that of each surface's base
+color a path meets, at the path's wavelengths. The rest is decided and not
+built: no closure but the fallback material's is uplifted, and nothing reads a
+texel. A color
 is held with no spectral kind of its own: the field that holds it names its
 kind, as an emission's color is of the illuminant kind.
 

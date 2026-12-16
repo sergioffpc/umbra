@@ -34,7 +34,8 @@
 // among the four and independently of what the path drew before. The
 // samples of two vertices that one hero led are not independent: X and Y
 // drawn by one hero have the density (1/4) Σₖ p(X | λₖ) p(Y | λₖ), which is
-// not the product of the two means.
+// not the product of the two means. A path therefore carries a ratio per
+// wavelength (include/umbra/sampling/hero_ratios.h).
 //
 // Source:
 // - Alexander Wilkie, Sehera Nawaz, Marc Droske, Andrea Weidlich and

@@ -16,6 +16,10 @@
 // the density holds the probability of each. The last ones cover a light seen
 // edge on, one its transform flattens, and one at the shaded point. Each could
 // divide by zero, and must give no light instead.
+//
+// DensityOf gives the density of a point that a ray met on a light. For every
+// shape, stretched and tilted, beside a brighter light, it must be the density
+// SampleLight drew that point with.
 
 #include "umbra/light/light_sampling.h"
 
@@ -23,8 +27,10 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <initializer_list>
 #include <memory>
+#include <numbers>
 
 #include "chi_square.h"
 #include "placed_light.h"
@@ -80,6 +86,16 @@ class Sampled {
                                float time = 0.0F) const {
     return SampleLight(arrays_.View(), {.point = {}, .time = time},
                        wavelengths_, uniforms, *tables_);
+  }
+
+  // The mean density with which At draws `point` of the emitter `emitter`, at
+  // the time 0.
+  [[nodiscard]] float DensityAt(std::uint32_t emitter,
+                                const math::Pointf<math::World>& point) const {
+    return light::DensityOf(arrays_.View(), {.point = {}, .time = 0.0F},
+                            emitter, point)
+        .Mean()
+        .Value();
   }
 
  private:
@@ -229,6 +245,54 @@ TEST(SampleLightTest, GivesNothingWhereItHasNoDensity) {
     EXPECT_TRUE(math::IsUnitLength(sample.direction));
     EXPECT_TRUE(math::IsUnitLength(sample.normal));
   }
+}
+
+// A sphere, a disk, a rect and a cylinder, each stretched, tilted and raised
+// above the origin, beside a rect three times as bright.
+TEST(DensityOfTest, IsTheDensityOfTheSample) {
+  const ToWorld placed =
+      ToWorld::Scaling(1.5, 0.7, 1.2) *
+      math::Transformd<math::World, math::World>::EulerRotation(
+          core::Radians<double>(0.4), core::Radians<double>(-0.3),
+          core::Radians<double>(0.2)) *
+      math::Transformd<math::World, math::World>::Translation(0.3, -0.2, 2.0);
+  PlacedLight bright(kSquare, {ToWorld::Translation(1.0, 0.0, 3.0)});
+  bright.light.intensity = 3.0F;
+  for (const device::Light::Shape& shape : {
+           device::Light::Shape(device::Light::Sphere{.radius = Meters(0.5)}),
+           device::Light::Shape(device::Light::Disk{.radius = Meters(0.5)}),
+           kSquare,
+           device::Light::Shape(device::Light::Cylinder{.length = Meters(1.0),
+                                                        .radius = Meters(0.2)}),
+       }) {
+    const PlacedLight light(shape, {placed});
+    const Sampled sampled({&light.light, &bright.light});
+    integrator::testing::SeededUniforms uniforms;
+    for (int draw = 0; draw < 200; ++draw) {
+      const LightSample sample =
+          sampled.At({.choice = uniforms.Next(), .point = uniforms.NextPair()});
+      const float density = DensityOf(sample);
+      if (std::isinf(density)) {
+        continue;
+      }
+      // Seen nearly edge on, a point rounds to a density a little apart.
+      EXPECT_NEAR(sampled.DensityAt(sample.emitter, sample.point), density,
+                  1e-3F * density);
+    }
+  }
+}
+
+// A light without power is never chosen, so a ray that meets it has nothing to
+// weigh against. The other, of 1 m², is chosen always: its center is √2 m away,
+// at 45°, so its density is 2/cos 45° = 2√2.
+TEST(DensityOfTest, IsZeroForALightNeverChosen) {
+  PlacedLight dark(kSquare, {ToWorld::Translation(0.0, 0.0, 1.0)});
+  dark.light.intensity = 0.0F;
+  const PlacedLight lit(kSquare, {ToWorld::Translation(1.0, 0.0, 1.0)});
+  const Sampled sampled({&dark.light, &lit.light});
+  EXPECT_EQ(sampled.DensityAt(0, {0.0F, 0.0F, 1.0F}), 0.0F);
+  EXPECT_FLOAT_EQ(sampled.DensityAt(1, {1.0F, 0.0F, 1.0F}),
+                  2.0F * std::numbers::sqrt2_v<float>);
 }
 
 }  // namespace
