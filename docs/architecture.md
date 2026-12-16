@@ -186,8 +186,8 @@ own, and other operating systems or GPU vendors.
 │ Hydra render       │──►│                   views, change sets,       │
 │ delegate: sync,    │   │                   film layout, passes       │
 │ commit, render     │   │  ┌───────────────────────────────────────┐  │
-│ passes             │   │  │ sampling, camera, film, light,        │  │
-└──────┬─────────────┘   │  │ material ─► integrator: the           │  │
+│ passes             │   │  │ sampling, spectrum, camera, film,     │  │
+└──────┬─────────────┘   │  │ light, material ─► integrator: the    │  │
        │                 │  │ single-source rendering code          │  │
        │                 │  └───────────────────────────────────────┘  │
        │                 │  ┌───────────────┐   ┌────────────────────┐ │
@@ -258,9 +258,10 @@ theirs, so it sees, through them, the headers of their dependencies too:
 is what it depends on, and review checks it; the graph itself is checked by
 `forge lint --only modules` (`forge/modules.py`). A device module depends
 on `device`, never the reverse. Between them lie the single-source
-rendering modules, `sampling`, `camera`, `film`, `light`, `material` and
-`integrator`, which depend on `device` and which the devices' backends
-depend on: `device` reaches none of them, nor do `render`, the coordinator
+rendering modules, `sampling`, `spectrum`, `camera`, `film`, `light`,
+`material` and `integrator`, which depend on `device` and which the devices'
+backends depend on: `device` reaches none of them, nor do `render`, the
+coordinator
 and `math`, and they reach no bridge and no backend
 ([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)).
 The bridges depend on `core`, and `ext::embree` on `device` and `light`
@@ -296,6 +297,7 @@ any of these rules, and on a cycle.
 | `remote` | The render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, its service of a coordinator, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins with the stage's identity, renders each frame announced from the blocks of passes it asks for, through one `BlockFeed` per product frame, sends a partial film of each product frame every T and its figures of each frame (`render_node_figures.h`), and leaves cleanly when it is asked to stop or a device fails ([Level 2: a coordinator and its render nodes](#level-2-a-coordinator-and-its-render-nodes)); and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the film's layout and running mean, and the hand-off and merge of the devices' films. | [src/device/README.md](../src/device/README.md) |
 | `sampling` | The sampler every device draws its samples from, OpenQMC's PMJ02 with blue noise, and where umbra explains Monte Carlo estimation; and the densities samples are drawn with, typed by their measure and space ([0068](adr/0068-densities-are-typed-by-their-measure.md)): `SolidAngleDensity`, `AreaDensity`, `WavelengthDensity`, their four wavelengths, `Delta`, and the MIS weight. Header-only, single-source ([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)). | [src/sampling/README.md](../src/sampling/README.md) |
+| `spectrum` | Light by its wavelengths: the four a path carries, the uplift of an ACEScg color into its spectrum, scaled by its kind, and the reduction of a path's light to CIE XYZ through the CIE 1931 2° observer ([0007](adr/0007-spectral-rendering-from-acescg.md), [0050](adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md)). The tables it reads are computed as umbra builds, and each device holds a copy. Single-source. | [src/spectrum/README.md](../src/spectrum/README.md) |
 | `camera` | The camera model of a render product and the rays it casts through its pixels: pinhole, thin lens, orthographic. Single-source. | [src/camera/README.md](../src/camera/README.md) |
 | `film` | The pixel filter, and how a device takes a batch of a pixel's samples into each plane of its film. Header-only, single-source. | [src/film/README.md](../src/film/README.md) |
 | `light` | The shapes of the lights rays meet, their bounds and intersections, which Embree and OptiX both call. Header-only, single-source. | [src/light/README.md](../src/light/README.md) |
@@ -389,7 +391,7 @@ renders a batch of passes with its data window cut into square tiles
 every pass of the batch in its tile; the GPU device builds OptiX GAS and
 IAS, and renders a batch of passes per launch over the whole data window.
 Both run the same single-source code for camera rays, the pixel filter, the
-sampler and the film, compiled by clang for the CPU and by nvcc for the GPU.
+sampler, a path's wavelengths and the film, compiled by clang for the CPU and by nvcc for the GPU.
 
 That the two take each path alike, whole, is the placeholder's. It is
 decided and not built that each kind of device runs the path tracer its own
@@ -1720,7 +1722,25 @@ is described in [src/ext/README.md](../src/ext/README.md).
 ACEScg is the reference color space. OpenColorIO, through its bridge,
 converts every color the delegate syncs from the color space it was authored
 in, with the config `$OCIO` names or OpenColorIO's built-in CG config
-([0007](adr/0007-spectral-rendering-from-acescg.md)). Movies leave ACEScg
+([0007](adr/0007-spectral-rendering-from-acescg.md)).
+
+Light is carried as spectra. Each sample of a pixel draws the four
+wavelengths of its path
+([0050](adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md)), and
+the ACEScg color it meets is uplifted to its spectrum at them. The observer
+reduces them to the CIE XYZ that the film's `color` holds: on every device,
+on the wire, in the coordinator's folded film and in a checkpoint, which says
+so, so that a film of RGB is never resumed into one of XYZ. Each device
+holds its own copy of the tables this reads, the uplift's and the
+observer's, about 1.2 MB, computed as umbra builds and embedded in the
+executable and in the GPU module (`src/spectrum/README.md`). The coordinator
+turns XYZ into ACEScg in one place, `render::ShowPlane`
+(`include/umbra/render/film_color.h`), before the denoise, the display and
+the product's file, whose `chromaticities` say that its colors are ACEScg.
+The render vars that hold no light, the albedo, the depth and the normal,
+are kept as they are.
+
+Movies leave ACEScg
 through the config's display `Rec.2100-PQ - Display` and its view
 `ACES 2.0 - HDR 1000 nits (P3 D65)`
 ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). Color
@@ -1755,13 +1775,14 @@ The rules are in [CONTRIBUTING.md](../CONTRIBUTING.md#math).
 
 ### Single-source code
 
-The code every device runs (the sampler, camera rays, the pixel filter and
-the film's accumulation, light shapes, the placeholder integrator) is
-written once, marked `UMBRA_HOST_DEVICE`, and compiled by clang for the CPU
-devices and by nvcc for the GPU module, so the CPU and GPU devices render
-the same image. It lives in modules of its own, `sampling`, `camera`,
-`film`, `light`, `material` and `integrator`, between `device` and the
-devices' backends; each backend supplies only the trace of a ray
+The code every device runs (the sampler, a path's wavelengths and their
+reduction to a color, camera rays, the pixel filter and the film's
+accumulation, light shapes, the placeholder integrator) is written once,
+marked `UMBRA_HOST_DEVICE`, and compiled by clang for the CPU devices and by
+nvcc for the GPU module, so the CPU and GPU devices render the same image.
+It lives in modules of its own, `sampling`, `spectrum`, `camera`, `film`,
+`light`, `material` and `integrator`, between `device` and the devices'
+backends; each backend supplies only the trace of a ray
 ([0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)). The path tracer will be written so too, as
 wavefront stages joined by path queues
 ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)):
@@ -1852,7 +1873,10 @@ and the render nodes that hold them, or a film and the write or send that
 reads it, is asserted where it lives with `UMBRA_ASSERT`, on in every
 build: a broken one ends the process with its line and a crash report,
 rather than a frame corrupted silently or a run that hangs; the hot path
-uses `UMBRA_DEBUG_ASSERT`, compiled out of Release
+uses `UMBRA_DEBUG_ASSERT`, compiled out of Release, and the public functions
+of the rendering modules state their contracts with it, as `UMBRA_EXPECTS`
+and `UMBRA_ENSURES`: uniforms within [0, 1], directions of unit length,
+densities above 0, finite values
 ([0059](adr/0059-invariants-no-type-expresses-are-asserted.md)). umbra's own
 parsers of bytes from outside its build are fuzzed by ClusterFuzzLite: of the
 network, the mDNS records decoder, the framing, handshake and cluster token's

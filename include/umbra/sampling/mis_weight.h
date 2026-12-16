@@ -83,7 +83,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr SpectralWeight MisWeight(
     const SpectralDensity<D>& other) UMBRA_NONBLOCKING {
   const float own = drawn.Mean().Value();
   const float all = own + other.Mean().Value();
-  return SpectralWeight(own > 0.0F && math::IsFinite(all) ? own / all : 0.0F);
+  const float weight = own > 0.0F && math::IsFinite(all) ? own / all : 0.0F;
+  UMBRA_ENSURES(weight <= 1.0F,
+                "a strategy's density is at most the sum of the two");
+  return SpectralWeight(weight);
 }
 
 }  // namespace umbra::sampling

@@ -125,6 +125,7 @@
 #include "umbra/math/plane.h"
 #include "umbra/math/projection.h"
 #include "umbra/math/ray.h"
+#include "umbra/math/scalar.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/trigonometry.h"
@@ -291,7 +292,7 @@ UMBRA_HOST_DEVICE inline math::Point2f<math::Screen> ScreenPoint(
 struct LocalRay {
   // On the plane z = 0, in meters.
   math::Pointf<math::Camera> origin;
-  // Toward -Z, not normalized: GenerateRay normalizes it once.
+  // Toward -Z, not normalized: WorldRay normalizes it once.
   math::Vectorf<math::Camera> direction;
 };
 
@@ -328,28 +329,14 @@ UMBRA_HOST_DEVICE inline LocalRay CameraSpaceRay(
   };
 }
 
-}  // namespace camera_rays_internal
-
-// The ray `model` casts through the pixel at `column` and `row` of its image,
-// with `samples`: through the point the filter offsets from the pixel's
-// center, from the point of the lens the lens samples give toward the plane
-// in focus, at the time within the shutter the time sample gives, or at the
-// frame's without motion blur. Any column and row, overscan included.
-UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
-    const CameraModel& model, std::int32_t column, std::int32_t row,
-    const CameraSamples& samples) UMBRA_NONBLOCKING {
-  using camera_rays_internal::CameraSpaceRay;
-  using camera_rays_internal::CameraToWorld;
-  using camera_rays_internal::LocalRay;
-  using camera_rays_internal::ScreenPoint;
-  const LocalRay local = CameraSpaceRay(
-      model, ScreenPoint(model, column, row, samples.filter), samples.lens);
+// `local`, cast at `time`, in world space, by the transform the camera of
+// `model` has then.
+UMBRA_HOST_DEVICE inline CameraRay WorldRay(const CameraModel& model,
+                                            const LocalRay& local,
+                                            float time) UMBRA_NONBLOCKING {
   // Normalized in camera space, so that its z gives the clipping distances.
   const math::Directionf<math::Camera> direction =
       math::Normalized(local.direction).direction;
-  const float time = model.motion_blur == device::MotionBlur::kEnabled
-                         ? samples.time
-                         : model.frame_time;
   const math::Transformf<math::Camera, math::World> camera_to_world =
       CameraToWorld(model, time);
   // Normalized again in the world, its length there is how much the
@@ -368,6 +355,41 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
                                  in_world.length * model.far / axial),
       .time = time,
   };
+}
+
+}  // namespace camera_rays_internal
+
+// The ray `model` casts through the pixel at `column` and `row` of its image,
+// with `samples`: through the point the filter offsets from the pixel's
+// center, from the point of the lens the lens samples give toward the plane
+// in focus, at the time within the shutter the time sample gives, or at the
+// frame's without motion blur. Any column and row, overscan included. The
+// transforms of `model` have an inverse: one that flattens the ray gives it
+// no direction.
+UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
+    const CameraModel& model, std::int32_t column, std::int32_t row,
+    const CameraSamples& samples) UMBRA_NONBLOCKING {
+  using camera_rays_internal::CameraSpaceRay;
+  using camera_rays_internal::LocalRay;
+  using camera_rays_internal::ScreenPoint;
+  using camera_rays_internal::WorldRay;
+  UMBRA_EXPECTS(model.samples >= 1 && model.samples <= kMaxCameraSamples,
+                "a camera model holds the motion samples it counts");
+  UMBRA_EXPECTS(model.resolution.x() > 0.0F && model.resolution.y() > 0.0F,
+                "a pixel belongs to an image that has some");
+  UMBRA_EXPECTS(math::IsWithinUnit(samples.lens),
+                "a point of the lens is mapped from one of the unit square");
+  const LocalRay local = CameraSpaceRay(
+      model, ScreenPoint(model, column, row, samples.filter), samples.lens);
+  const float time = model.motion_blur == device::MotionBlur::kEnabled
+                         ? samples.time
+                         : model.frame_time;
+  UMBRA_EXPECTS(math::IsWithinUnit(time),
+                "a ray is cast while the shutter is open");
+  const CameraRay ray = WorldRay(model, local, time);
+  UMBRA_ENSURES(math::IsFinite(ray.origin) && math::IsUnitLength(ray.direction),
+                "a camera whose transform has an inverse flattens no ray");
+  return ray;
 }
 
 }  // namespace umbra::camera

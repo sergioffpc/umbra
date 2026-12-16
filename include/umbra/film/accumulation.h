@@ -18,19 +18,27 @@
 // running mean's update (UpdateMean), weighted by the pixel's own count, so
 // that a pixel's planes and its count always agree
 // (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+//
+// One NaN taken in stays in a pixel's mean for good, and so does an infinity
+// that is not the depth of a ray that meets nothing. So AccumulatePixel
+// expects the values it takes to be finite, such a depth apart; a PixelValue
+// itself may hold any, so that a sample can be judged before it is taken in.
 
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <span>
+#include <tuple>
 
 #include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/image.h"
+#include "umbra/math/scalar.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -91,6 +99,45 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
   return {};
 }
 
+namespace accumulation_internal {
+
+// Whether every one of `numbers` is finite.
+template <std::size_t kCount>
+UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsFinite(
+    const std::array<float, kCount>& numbers) UMBRA_NONBLOCKING {
+  return std::apply(
+      [](const auto... number) { return (math::IsFinite(number) && ...); },
+      numbers);
+}
+
+// Whether `depth` is one a pixel may have: finite, or +∞ when a ray meets
+// nothing; never NaN.
+UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsDepth(core::Meters<float> depth)
+    UMBRA_NONBLOCKING {
+  return math::IsFinite(depth.Value()) || depth > core::Meters<float>();
+}
+
+// Takes `channels`, the mean of a batch, into `pixel`, the floats a pixel
+// has in a plane, as `counts` weighs them: the first channels, as many as
+// the plane takes, and 0 in those it has beyond them.
+UMBRA_HOST_DEVICE inline void UpdatePixel(
+    const PixelChannels& channels, const device::PassCounts& counts,
+    std::span<float> pixel) UMBRA_NONBLOCKING {
+  const std::span<const float> given =
+      std::span(channels.values).first(channels.count);
+  auto next = pixel.begin();
+  for (const float channel :
+       given.first(given.size() < pixel.size() ? given.size() : pixel.size())) {
+    *next = device::UpdateMean(*next, channel, counts);
+    ++next;
+  }
+  for (; next != pixel.end(); ++next) {
+    *next = device::UpdateMean(*next, 0.0F, counts);
+  }
+}
+
+}  // namespace accumulation_internal
+
 // Takes `value`, the mean of a batch of the pixel of index `pixel` in the
 // data window (see PixelIndex), into each plane of `layout` in `film`, as
 // UpdateMean does: the first channels of its source, as many as the plane
@@ -98,17 +145,32 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
 // a color and a 2-channel depth holds 0 in its second. `counts` gives the
 // passes the whole film holds before the batch and the batch's, m: the
 // pixel's own n is its count's, or 0 when the film holds no pass, and its
-// count becomes n + m.
+// count becomes n + m, at most kMostSamplesCounted. `value` is finite, but
+// for a depth of +∞, the pixel lies in the film, and `film` holds at least
+// the floats of `layout`.
 UMBRA_HOST_DEVICE inline void AccumulatePixel(
     const PixelValue& value, const device::PassCounts& counts,
     std::uint64_t pixel, const device::FilmLayout& layout,
     std::span<float> film) UMBRA_NONBLOCKING {
+  UMBRA_EXPECTS(accumulation_internal::IsFinite(value.color) &&
+                    accumulation_internal::IsFinite(value.albedo) &&
+                    accumulation_internal::IsFinite(value.normal) &&
+                    accumulation_internal::IsDepth(value.depth),
+                "a pixel's values are finite, but for the depth of a ray that "
+                "meets nothing");
+  UMBRA_EXPECTS(pixel < layout.pixels && film.size() >= layout.floats,
+                "a device renders the pixels of the window its film is "
+                "planned and allocated for");
+  UMBRA_EXPECTS(layout.count <= device::kMaxFilmPlanes,
+                "PlanFilm refuses more vars than a layout has room for");
   // The count plane starts the film: the pixel's count is its index.
   float& count = film.subspan(pixel, 1).front();
   const device::PassCounts own{
       .before = counts.before == 0 ? 0U : device::SamplesOf(count),
       .batch = counts.batch,
   };
+  UMBRA_EXPECTS(own.before + own.batch <= device::kMostSamplesCounted,
+                "PlanFilm refuses more samples per pixel than a film counts");
   // By index up to `count`: on a GPU, `layout` lies in the launch
   // parameters, in constant memory (src/device/gpu/backend/placeholder.cu),
   // and OptiX miscompiles a loop over them that ends when a pointer into
@@ -120,22 +182,11 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
     // Device code has no at(); the index stays below `count`, which is at
     // most kMaxFilmPlanes, the size of storage.
     const device::FilmPlane& plane = *std::next(layout.storage.begin(), index);
-    const std::span<float> out =
-        film.subspan(plane.offset + (pixel * plane.channels), plane.channels);
-    const PixelChannels channels = ChannelsOf(value, plane.source);
-    const std::span<const float> given =
-        std::span(channels.values).first(channels.count);
     // Every plane a device renders holds means: PlanFilm refuses one of
     // ranked entries.
-    auto next = out.begin();
-    for (const float channel :
-         given.first(given.size() < out.size() ? given.size() : out.size())) {
-      *next = device::UpdateMean(*next, channel, own);
-      ++next;
-    }
-    for (; next != out.end(); ++next) {
-      *next = device::UpdateMean(*next, 0.0F, own);
-    }
+    accumulation_internal::UpdatePixel(
+        ChannelsOf(value, plane.source), own,
+        film.subspan(plane.offset + (pixel * plane.channels), plane.channels));
   }
   count = static_cast<float>(own.before + own.batch);
 }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The functions of one number that umbra takes from Imath: the linear
-// interpolation, the clamp and the finiteness test. Each forwards to
-// Imath's (docs/adr/0067-the-rest-of-imath-carries-its-space.md), so that
-// no module but this one names Imath; single-source, and never allocating
+// The functions of one number: the linear interpolation, the clamp and the
+// finiteness test, which forward to Imath's
+// (docs/adr/0067-the-rest-of-imath-carries-its-space.md), so that no module
+// but this one names Imath, and the test of a number within [0, 1], where
+// uniform numbers lie. Single-source, and never allocating
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 #pragma once
@@ -43,6 +44,12 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Clamp(
 UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsFinite(float value)
     UMBRA_NONBLOCKING {
   return Imath::finitef(value);
+}
+
+// Whether `value` lies within [0, 1], both included; a NaN does not.
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr bool IsWithinUnit(float value)
+    UMBRA_NONBLOCKING {
+  return value >= 0.0F && value <= 1.0F;
 }
 
 }  // namespace umbra::math
