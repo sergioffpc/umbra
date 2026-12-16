@@ -1,25 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The values of a plane: 2D points and vectors, typed as the 3D ones of
-// include/umbra/math/values.h are by their space (include/umbra/math/
-// spaces.h: Screen, Raster, Lens or UnitSquare) and their scalar. They hold
-// Imath's Vec2 and forward to Imath's operations
-// (docs/adr/0067-the-rest-of-imath-carries-its-space.md); single-source,
-// and never allocating (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// The values of a plane: 2D points and vectors. They are typed by their
+// space and their scalar, as the 3D values of include/umbra/math/values.h
+// are. The space is Screen, Raster, Lens or UnitSquare
+// (include/umbra/math/spaces.h). They hold the numbers of Imath's Vec2, and
+// forward to Imath's operations
+// (docs/adr/0067-the-rest-of-imath-carries-its-space.md). They are
+// single-source, and never allocate
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// The camera computes in four planes: a uniform sample lies in the unit
-// square; the concentric mapping takes it to a point of the lens's unit
-// disk, and the pixel filter to an offset in raster space, in pixels; and
-// a pixel's sample lands on a point of the screen window. As in 3D, a
-// point is a position and a vector a displacement: the difference of two
-// points is a vector, a point plus a vector is a point, and two points do
-// not add. A value of one plane does not mix with a value of another,
-// which is the mistake the tags are for: a raster offset in pixels added
-// to a screen point, unitless, compiles nowhere.
+// The camera computes in four planes:
 //
-// 2D values that are not geometry, as a color's chromaticity is, are not
-// these: they are types of their own in their modules.
+// - A uniform sample lies in the unit square.
+// - The concentric mapping takes the sample to a point of the lens's unit
+//   disk.
+// - The pixel filter takes the sample to an offset in raster space, in
+//   pixels.
+// - A pixel's sample lands on a point of the screen window.
+//
+// As in 3D, a point is a position, and a vector is a displacement. The
+// difference of two points is a vector. A point plus a vector is a point.
+// Two points do not add. A value of one plane does not mix with a value of
+// another, and the tags exist to prevent that mistake. For example, adding
+// a raster offset in pixels to a unitless screen point does not compile.
+//
+// 2D values that are not geometry, such as a color's chromaticity, are not
+// these types. They are types of their own in their modules.
 
 #pragma once
 
@@ -68,7 +75,8 @@ class Point2 {
     return {x_, y_};
   }
 
-  // Its two numbers, as Imath's Vec2 lays them out: see Point's.
+  // Its two numbers, laid out as Imath's Vec2 lays them out (see
+  // Point::x_).
   T x_{0};
   // See x_.
   T y_{0};
@@ -105,7 +113,7 @@ class Vector2 {
     return {x_, y_};
   }
 
-  // Its two numbers, as Imath's Vec2 lays them out.
+  // Its two numbers, laid out as Point2's are.
   T x_{0};
   // See x_.
   T y_{0};
@@ -168,8 +176,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Length(
   return imath_internal::ToImath(vector).length();
 }
 
-// Whether `point` lies within the unit square, its edges included, as two
-// uniform numbers do.
+// Whether `point` lies within the unit square, edges included. Two uniform
+// numbers always do.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr bool IsWithinUnit(
     const Point2f<UnitSquare>& point) UMBRA_NONBLOCKING {
   return IsWithinUnit(point.x()) && IsWithinUnit(point.y());

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The scalar domains of the math types' property tests (see
-// property_domains.h), each its edges or its range.
+// The scalar domains of the math types' property tests, which
+// property_domains.h describes. Each domain draws one of its edges or a
+// value from its range.
 
 #include "property_domains.h"
 

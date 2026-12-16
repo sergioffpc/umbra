@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of where a ray leaves a surface (see include/umbra/math/reach.h).
+// Tests where a ray leaves a surface (include/umbra/math/reach.h).
 //
-// The offset must count the numbers that round, and nothing else. It counts the
-// numbers a transform adds up even when they cancel, as for an object modeled
-// far from its own origin and moved back. It does not count how wide a floor
-// is.
+// The offset off a surface counts the numbers that round, and nothing
+// else. It counts the numbers a transform adds up, even when they cancel.
+// An object modeled far from its own origin and moved back is such a case.
+// The offset does not count how wide a floor is.
 //
-// tests/device/cpu_device_test.cc checks what the offset is for: rays that do
-// not meet the surface they leave, from a millimeter to the size of a planet.
+// tests/device/cpu_device_test.cc checks what the offset is for. A ray does
+// not meet the surface it leaves, at scales from a millimeter to a planet.
 
 #include "umbra/math/reach.h"
 
@@ -25,25 +25,32 @@
 namespace umbra::math {
 namespace {
 
-// The box of 2 m about `center` on every axis.
+// Gives the box of 2 m about `center` on every axis.
 Boxf<Object> BoxAbout(float center) {
   return {{center - 1.0F, center - 1.0F, center - 1.0F},
           {center + 1.0F, center + 1.0F, center + 1.0F}};
 }
 
+// A reach counts the magnitudes a transform adds up, even when they cancel.
+// A box about the origin, moved up 5 m, reaches 1 m in x and 6 m in y. A
+// box about 1000 m, moved back by 1000 m, sits in the same place. Its reach
+// is 1001 m in x and 2001 m in y.
 TEST(ReachTest, CountsWhatCancels) {
   const Reach near =
       ReachOf(BoxAbout(0.0F), Transformd<Object, World>::Translation(0, 5, 0));
   EXPECT_FLOAT_EQ(near.x(), 1.0F);
   EXPECT_FLOAT_EQ(near.y(), 6.0F);
-  // Modeled a kilometer away and moved back: the same place, and not the same
-  // rounding.
+  // The box is modeled a kilometer away and moved back. It sits in the same
+  // place, but its rounding is not the same.
   const Reach far = ReachOf(
       BoxAbout(1000.0F), Transformd<Object, World>::Translation(0, -1000, 0));
   EXPECT_FLOAT_EQ(far.x(), 1001.0F);
   EXPECT_FLOAT_EQ(far.y(), 2001.0F);
 }
 
+// A reach grows with the magnitudes of the transform, and reaches combine.
+// A scale of (3, −2, 0) gives a reach of (3, 2, 0). A sum adds reaches axis
+// by axis, and Larger keeps the larger reach on each axis.
 TEST(ReachTest, GrowsWithTheTransform) {
   const Reach scaled =
       ReachOf(BoxAbout(0.0F), Transformd<Object, World>::Scaling(3, -2, 0));
@@ -59,8 +66,9 @@ TEST(ReachTest, GrowsWithTheTransform) {
   EXPECT_FLOAT_EQ(larger.z(), 0.5F);
 }
 
-// A floor a hundred kilometers wide at a height of 1 m: the offset is that of
-// its height.
+// The offset counts only the reach along the surface's normal. The floor is
+// 100 km wide, at a height of 1 m. Its offset is that of its 1 m height,
+// on either side.
 TEST(OffSurfaceTest, CountsOnlyWhatLiesAcrossTheSurface) {
   const Reach reach(Pointf<World>(1e5F, 1.0F, 1e5F));
   const Normalf<World> up = Normalf<World>::Along({0.0F, 1.0F, 0.0F});

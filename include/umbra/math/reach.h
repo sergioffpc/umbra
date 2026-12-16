@@ -2,10 +2,10 @@
 // Copyright The Umbra Authors
 //
 // Where a ray starts when it leaves a surface, so that it does not meet that
-// same surface again. Single-source, on the hot path, without allocating
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns the theory
-// of self-intersection. Code that traces a ray from a surface, or to one,
-// points here.
+// same surface again. The file is single-source, and runs on the hot path
+// without allocating (docs/adr/0003-no-allocations-on-the-hot-path.md). This
+// file owns the theory of self-intersection. Code that traces a ray from a
+// surface, or to one, points here.
 //
 // The trouble. A ray meets a surface at a point, and the point is computed in
 // floats. Rounding leaves the point near the surface, on one side or the
@@ -26,9 +26,10 @@
 //
 // 1. How large are the numbers that placed the point? The ray's origin o and
 //    the step t·d count. So do the products of the instance's transform, p·A,
-//    and its translation. They count even when they cancel: an object modeled
-//    1 km from its own origin, and moved back, rounds as a point 1 km away
-//    does. The sum of their absolute values, along each axis, is a Reach, r.
+//    and its translation. They count even when they cancel. Take an object
+//    modeled 1 km from its own origin, and moved back. It rounds as a point
+//    1 km away does. The sum of their absolute values, along each axis, is
+//    a Reach, r.
 // 2. How much error do they make? Each operation rounds by about ε/2 of its
 //    result. A few dozen operations stand between a triangle's vertices and
 //    the point. Their errors have either sign, and few are as large as they
@@ -48,11 +49,11 @@
 //
 // Sources:
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering:
-//   From Theory to Implementation", 4th edition, MIT Press, 2023; section
-//   6.8, "Managing Rounding Error", the bound through a transform and its
+//   From Theory to Implementation", 4th edition, MIT Press, 2023. Section
+//   6.8, "Managing Rounding Error": the bound through a transform, and its
 //   part along the normal.
 // - Carsten Wächter and Nikolaus Binder, "A Fast and Robust Method for
-//   Avoiding Self-Intersection", Ray Tracing Gems, Apress, 2019; chapter 6,
+//   Avoiding Self-Intersection", Ray Tracing Gems, Apress, 2019. Chapter 6:
 //   why no constant offset is right.
 
 #pragma once
@@ -97,7 +98,8 @@ class Reach {
       const Reach& lhs, const Reach& rhs) UMBRA_NONBLOCKING {
     return {lhs.x_ + rhs.x_, lhs.y_ + rhs.y_, lhs.z_ + rhs.z_};
   }
-  // The larger of the two along each axis: that of a point either places.
+  // The larger of the two along each axis: the reach of a point that either
+  // set of numbers places.
   UMBRA_HOST_DEVICE [[nodiscard]] friend Reach Larger(
       const Reach& lhs, const Reach& rhs) UMBRA_NONBLOCKING {
     return {std::fmax(lhs.x_, rhs.x_), std::fmax(lhs.y_, rhs.y_),
@@ -125,9 +127,9 @@ class Reach {
 };
 
 // The reach of every point of `box`, placed in the world by `to_world`. It
-// adds up the absolute values of the products of the transform, so numbers
-// that cancel still count. Host code: a device runs it as it commits its
-// instances.
+// adds up the absolute values of the products of the transform. So numbers
+// that cancel still count. It is host code: a device runs it as it commits
+// its instances.
 template <typename Space, typename T>
 [[nodiscard]] Reach ReachOf(const Boxf<Space>& box,
                             const Transform<Space, World, T>& to_world) {
