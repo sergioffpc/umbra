@@ -2,26 +2,32 @@
 // Copyright The Umbra Authors
 //
 // How far along a ray a point lies: the ray's parameter t, and the distance
-// in meters it stands for. Single-source, and never allocating
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns what a
-// ray's parameter is, and when it is a distance.
+// in meters it stands for. This file owns what a ray's parameter is, and
+// when it is a distance. The file is single-source, and never allocates
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// A ray is the half-line r(t) = o + t·d, with o its origin and d its
-// direction. t counts lengths of d: r(1) is o + d, at |d| meters from o. So
-// t is a distance in meters only when d is of unit length, which its type
-// says: a math::Direction is, and a math::Vector, of any length, need not
-// be. A RayParameter is therefore a type of its own, which no length in
-// meters mixes with, and DistanceAlong, which turns it into Meters, takes a
-// Direction only.
+// A ray is the half-line
 //
-// Both kinds of ray are needed. A camera ray has a Direction in the world,
-// and its first hit's distance is a pixel's depth. The same ray carried into
-// the space of an instance, o' = M⁻¹(o) and d' = M⁻¹(d), has a Vector: M may
-// scale, and d' is not normalized again, because an affine map keeps ratios
-// along a line. The hit at t in the instance's space is then the hit at the
-// same t in the world, so that a traversal compares hits of instances of any
-// scale by their t alone, and no distance is ever converted
-// (include/umbra/math/transform.h).
+//   r(t) = o + t·d
+//
+// with o its origin and d its direction. t counts lengths of d. So r(1) is
+// o + d, at |d| meters from o. For example, with |d| = 2 m, r(3) lies 6 m
+// from o. t is a distance in meters only when d has unit length. The type
+// of d says whether it does. A math::Direction has unit length. A
+// math::Vector may have any length. So a RayParameter is a type of its own,
+// and no length in meters mixes with it. DistanceAlong turns a parameter
+// into Meters, and takes only a Direction.
+//
+// umbra needs both kinds of ray:
+//
+// - A camera ray has a Direction in the world. The distance to its first
+//   hit is a pixel's depth.
+// - The same ray, carried into the space of an instance, has a Vector. Its
+//   origin is o' = M⁻¹(o), and its direction d' = M⁻¹(d). M may scale, and
+//   nothing normalizes d' again. An affine map keeps ratios along a line. So
+//   the hit at t in the instance's space is the hit at the same t in the
+//   world. A traversal compares hits of instances of any scale by their t
+//   alone, and never converts a distance (include/umbra/math/transform.h).
 
 #pragma once
 
@@ -37,8 +43,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::math {
 
-// What a ray's parameter counts: lengths of the ray's own direction, which
-// is no unit of length, since each ray has its own.
+// What a ray's parameter counts: lengths of the ray's own direction. That
+// is no unit of length, since each ray has its own direction.
 struct RayStep {
   static constexpr core::UnitScaling kScaling = core::UnitScaling::kFixed;
   static constexpr std::string_view kSymbol = "|d|";
@@ -48,8 +54,8 @@ struct RayStep {
 template <typename T>
 using RayParameter = core::Quantity<RayStep, T>;
 
-// t·d, the vector from a ray's origin to its point at `parameter`, the ray's
-// `direction` being of any length.
+// t·d, the vector from a ray's origin to its point at `parameter`. The ray's
+// `direction` may have any length.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator*(
     RayParameter<T> parameter,
@@ -57,8 +63,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Vector<Space, T> operator*(
   return parameter.Value() * direction;
 }
 
-// The distance from a ray's origin to its point at `parameter`, in meters:
-// t itself, because the ray's `direction` is of unit length.
+// The distance from a ray's origin to its point at `parameter`, in meters.
+// It is t itself, because the ray's `direction` has unit length.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr core::Meters<T> DistanceAlong(
     const Direction<Space, T>& /*direction*/,
@@ -67,7 +73,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr core::Meters<T> DistanceAlong(
 }
 
 // The parameter of the point at `distance` from the origin of a ray whose
-// `direction` is of unit length: DistanceAlong's inverse.
+// `direction` has unit length. It is the inverse of DistanceAlong.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr RayParameter<T> ParameterAt(
     const Direction<Space, T>& /*direction*/,

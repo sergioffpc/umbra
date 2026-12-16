@@ -1,66 +1,67 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinate spaces umbra's points, vectors and normals are in, as
-// types: each value names its space in its type, so that a value used in
-// the wrong space does not compile
+// The coordinate spaces of umbra's points, vectors and normals, as types.
+// Each value names its space in its type. So a value used in the wrong
+// space does not compile
 // (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md). This
 // file owns what a coordinate space is.
 //
-// A coordinate space is a frame: an origin and three axes, in which a
-// point is given by its three coordinates. The same point of a scene has
-// other coordinates in another frame, and a transform carries them from
-// one to the other (see include/umbra/math/transform.h). umbra's frames
-// are right-handed and measure lengths in meters.
+// A coordinate space is a frame: an origin and three axes. A point is given
+// by its three coordinates in a frame. The same point of a scene has other
+// coordinates in another frame. A transform carries the coordinates from
+// one frame to the other (see include/umbra/math/transform.h). umbra's
+// frames are right-handed, and measure lengths in meters.
 //
-//   - World space: the frame of the stage once its units are meters, in
-//     which every prim is placed and every ray of a render travels.
-//   - Object space: a prototype's own frame, in which its points are
-//     authored; each instance places it in the world by its
-//     object-to-world transform.
-//   - Camera space: the camera's frame, its origin at the center of the
-//     lens, looking down its -Z axis, +X to the right of the image and +Y
-//     up (see include/umbra/camera/camera_rays.h).
-//   - Light space: a light's own frame, in which its shape is centered at
-//     the origin (see include/umbra/light/light_shapes.h).
-//   - Dome space: the frame of a dome light's texture, its top pole along
-//     +Y, in which the directions its texture is looked up with are given.
-//     A texture maps in a frame of its own, with its pole fixed; the
-//     stage aligns that pole with its up axis, and the dome's orientation
-//     carries this frame into the dome's light space
-//     (see include/umbra/device/light.h).
-//   - Shading space: the frame of a surface at a point, its normal along
-//     an axis, in which a BSDF is written. It arrives with the path
-//     tracer, and has no tag yet.
+// - World space is the frame of the stage once its units are meters. Every
+//   prim is placed in world space, and every ray of a render travels in it.
+// - Object space is a prototype's own frame, in which its points are
+//   authored. Each instance places the prototype in the world by its
+//   object-to-world transform.
+// - Camera space is the camera's frame. Its origin is at the center of the
+//   lens, and the camera looks down its -Z axis. +X points to the right of
+//   the image and +Y up (see include/umbra/camera/camera_rays.h).
+// - Light space is a light's own frame. The light's shape is centered at
+//   its origin (see include/umbra/light/light_shapes.h).
+// - Dome space is the frame of a dome light's texture, with the texture's
+//   top pole along +Y. The directions that look up the texture are given in
+//   dome space. A texture maps in a frame of its own, with its pole fixed.
+//   The stage aligns that pole with its up axis. The dome's orientation
+//   then carries dome space into the dome's light space
+//   (see include/umbra/device/light.h).
+// - Shading space is the frame of a surface at a point, with the normal
+//   along one axis. A BSDF is written in shading space. Shading space has
+//   no tag.
 //
 // Five more frames serve the camera, its projection and its samples
 // (include/umbra/camera/camera_rays.h):
 //
-//   - NDC: normalized device coordinates, the frame a projection gives
-//     (include/umbra/math/projection.h), as OpenEXR's worldToNDC has it:
-//     the image's screen window from (0, 0) at its top left to (1, 1) at
-//     its bottom right, and the clipping range from 0 to 1 in z. The
-//     camera's projection onto it divides by the depth, which no affine
-//     transform does, so no Transform reaches it: only a Projection.
-//   - Screen space: the plane of the screen window, in camera space, at a
-//     distance of 1 in front of a perspective camera's lens (unitless) or
-//     through an orthographic camera's origin (in meters), x to the right
-//     and y up. It is 2D.
-//   - Raster space: the image's pixels, x to the right and y down, in
-//     pixels, the center of the pixel at column c and row r at
-//     (c + 1/2, r + 1/2). It is 2D.
-//   - Lens space: the unit disk of the lens, its center at the origin; the
-//     lens's radius scales it into camera space. It is 2D.
-//   - The unit square: [0, 1)², where a uniform sample of two numbers
-//     lies before it is mapped to a point of one of the others, of the
-//     lens by the concentric mapping, or to an offset in raster space by
-//     the pixel filter. It is 2D.
+// - NDC (normalized device coordinates) is the frame a projection gives
+//   (include/umbra/math/projection.h). It follows OpenEXR's worldToNDC. The
+//   image's screen window runs from (0, 0) at its top left to (1, 1) at its
+//   bottom right. The clipping range runs from 0 to 1 in z. The camera's
+//   projection divides by the depth, which no affine transform does. So no
+//   Transform reaches NDC, only a Projection.
+// - Screen space is the plane of the screen window, in camera space. For a
+//   perspective camera, the plane lies at a distance of 1 in front of the
+//   lens, and is unitless. For an orthographic camera, the plane passes
+//   through the camera's origin, in meters. x points right and y up. It
+//   is 2D.
+// - Raster space holds the image's pixels, x to the right and y down, in
+//   pixels. The center of the pixel at column c and row r lies at
+//   (c + ½, r + ½). It is 2D.
+// - Lens space is the unit disk of the lens, centered at the origin. The
+//   lens's radius scales it into camera space. It is 2D.
+// - The unit square is [0, 1)². A uniform sample of two numbers lies there
+//   before a mapping moves it into another space. The concentric mapping
+//   takes it to a point of the lens. The pixel filter takes it to an
+//   offset in raster space. It is 2D.
 //
-// A tag is an empty type: it costs nothing at run time and exists only for
-// the compiler. A value of one space and a value of another are of
-// different types, so adding them, or applying a transform to a value
-// outside the space it starts from, is a compile error, where a mix-up of
-// spaces would otherwise render a plausible wrong image.
+// A tag is an empty type. It costs nothing at run time and exists only for
+// the compiler. Values of two spaces have different types. So adding them
+// is a compile error. Applying a transform to a value outside the space it
+// starts from is a compile error too. Without tags, a mix-up of spaces
+// would render a plausible but wrong image.
 
 #pragma once
 
@@ -82,11 +83,11 @@ struct Camera {};
 // Light space: a light's own frame, its shape centered at the origin.
 struct Light {};
 
-// Dome space: a dome light's texture's frame, its top pole along +Y.
+// Dome space: the frame of a dome light's texture, its top pole along +Y.
 struct Dome {};
 
-// NDC: the frame a camera's projection gives, its screen window from 0 to
-// 1 in x and y and its clipping range from 0 to 1 in z.
+// NDC: the frame a camera's projection gives. The screen window runs from
+// 0 to 1 in x and y, and the clipping range from 0 to 1 in z.
 struct Ndc {};
 
 // Screen space: the plane of a camera's screen window, y up.

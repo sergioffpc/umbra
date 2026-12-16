@@ -2,24 +2,29 @@
 // Copyright The Umbra Authors
 //
 // The input domains of umbra's math types, for the property tests
-// (FUZZ_TEST, see tests/main.cc): the sets of values a property is stated
-// over, from which FuzzTest draws the inputs it checks. Each is defined
-// here once, for every test that states a property over the same kind of
-// value.
+// (FUZZ_TEST, see tests/main.cc). A domain is the set of values that a
+// property is stated over. FuzzTest draws the inputs it checks from the
+// domain. This file defines each domain once, for every test that needs
+// that kind of value.
 //
-// A domain holds its edge values: they are the inputs where a helper built
-// on floating-point arithmetic fails, and drawing them by chance from a
-// range of 2³⁰ floats would almost never happen. A domain with edges draws
-// one of them about half the time, through OneOf, and the rest of its range
-// otherwise. The edges are those of the sampler and the lens: a uniform of
-// exactly 0 or of the largest float below 1, a coordinate of 0, a direction
-// along an axis.
+// A domain holds its edge values. An edge value is an input where a helper
+// built on floating-point arithmetic tends to fail. A random draw from
+// about 2³⁰ floats almost never hits one. So a domain with edges draws an
+// edge about half the time, through OneOf, and the rest of its range
+// otherwise. The edges come from the sampler and the lens:
 //
-// The transforms are invertible by construction, rather than filtered from
-// arbitrary matrices, so that their condition number, the factor by which they
-// can magnify a rounding error, is bounded: a scale of at most 8 and at least
-// 1/8 along each axis gives at most 64 in the 2-norm, 192 in ConditionNumber's,
-// and the properties state their tolerances in its terms.
+// - a uniform of exactly 0, or of the largest float below 1;
+// - a coordinate of 0;
+// - a direction along an axis.
+//
+// The transforms are invertible by construction. They are not filtered from
+// arbitrary matrices. So their condition number stays bounded. The
+// condition number is the factor by which a transform can magnify a
+// rounding error. A scale between 1/8 and 8 along each axis bounds it:
+//
+//   κ ≤ 64 in the 2-norm, κ ≤ 192 in ConditionNumber's norm
+//
+// The properties state their tolerances in terms of κ.
 
 #pragma once
 
@@ -41,14 +46,15 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::math::testing {
 
-// The largest float below 1: the last value a uniform in [0, 1) takes.
+// The largest float below 1. It is the last value a uniform in [0, 1)
+// takes.
 inline constexpr float kBelowOne = 0x1.fffffep-1F;
 
-// The largest coordinate, in absolute value, that Coordinates draws, in
-// meters: a scene a kilometer across.
+// The largest magnitude of a coordinate that Coordinates draws, in meters.
+// It spans a scene a kilometer across.
 inline constexpr double kLargestCoordinate = 1000.0;
 
-// The largest scale along an axis that InvertibleTransforms draws; the
+// The largest scale along an axis that InvertibleTransforms draws. The
 // smallest is its reciprocal.
 inline constexpr double kLargestScale = 8.0;
 
@@ -56,19 +62,20 @@ inline constexpr double kLargestScale = 8.0;
 // kBelowOne.
 fuzztest::Domain<float> Uniforms();
 
-// A coordinate in meters, from −kLargestCoordinate to kLargestCoordinate,
-// with its edges 0, ±1 and the two ends.
+// A coordinate in meters, from −kLargestCoordinate to kLargestCoordinate.
+// Its edges are 0, ±1 and the two ends.
 fuzztest::Domain<double> Coordinates();
 
-// A scale along one axis, of either sign, from 1/kLargestScale to
-// kLargestScale in magnitude: a mirror among them, and 1, the identity's.
+// A scale along one axis, from 1/kLargestScale to kLargestScale in
+// magnitude. It has either sign, so a mirror is among them. Its edges are
+// the two ends and 1, the identity's scale.
 fuzztest::Domain<double> Scales();
 
-// An angle of rotation, in radians, over a whole turn, with the quarter
-// turns, whose sines and cosines are 0 and ±1.
+// An angle of rotation, in radians, over a whole turn. Its edges are the
+// quarter turns, whose sines and cosines are 0 and ±1.
 fuzztest::Domain<core::Radians<double>> Angles();
 
-// A vector of `Space`, each of its coordinates drawn from Coordinates.
+// A vector of `Space`. Each coordinate is drawn from Coordinates.
 template <typename Space, typename T = double>
 fuzztest::Domain<Vector<Space, T>> Vectors() {
   return fuzztest::Map(
@@ -87,8 +94,9 @@ fuzztest::Domain<Point<Space, T>> Points() {
       Vectors<Space, T>());
 }
 
-// A direction of `Space`: one of the six along an axis, or any other,
-// normalized from a vector of Vectors whose length in T is not 0.
+// A direction of `Space`. It is one of the six along an axis, or any
+// other. Any other direction is normalized from a vector of Vectors whose
+// length in T is not 0.
 template <typename Space, typename T = double>
 fuzztest::Domain<Direction<Space, T>> Directions() {
   using Unit = Direction<Space, T>;
@@ -114,12 +122,17 @@ fuzztest::Domain<Direction<Space, T>> Directions() {
                                  Vectors<Space, T>())));
 }
 
-// An invertible affine transform from `From` to `To`: a scale along each
-// axis drawn from Scales, then a rotation by an angle from Angles about a
-// direction from Directions, then a translation by coordinates from
-// Coordinates, for row vectors. Its condition number is at most the ratio
-// of the largest scale to the smallest, kLargestScale², in the 2-norm, and
-// 3·kLargestScale² in ConditionNumber's, where a rotation's norm reaches √3.
+// An invertible affine transform from `From` to `To`. It applies three
+// steps, for row vectors:
+//
+// 1. A scale along each axis, drawn from Scales.
+// 2. A rotation by an angle from Angles, about a direction from Directions.
+// 3. A translation by coordinates from Coordinates.
+//
+// Its condition number in the 2-norm is at most kLargestScale². That is
+// the ratio of the largest scale to the smallest. In ConditionNumber's
+// norm, a rotation's norm reaches √3. So there the bound is
+// 3 · kLargestScale².
 template <typename From, typename To, typename T = double>
 fuzztest::Domain<Transform<From, To, T>> InvertibleTransforms() {
   return fuzztest::Map(
@@ -137,18 +150,22 @@ fuzztest::Domain<Transform<From, To, T>> InvertibleTransforms() {
       Scales(), Scales(), Scales(), Directions<From>(), Angles(), Points<To>());
 }
 
-// The largest of the magnitudes of the coordinates of `point`: the scale
-// of the rounding errors of an arithmetic that passes through it.
+// The largest magnitude among the coordinates of `point`. It sets the
+// scale of the rounding errors of arithmetic that passes through `point`.
 template <typename Space, typename T>
 T LargestCoordinate(const Point<Space, T>& point) {
   return std::max(
       {std::fabs(point.x()), std::fabs(point.y()), std::fabs(point.z())});
 }
 
-// The condition number of the linear part A of `transform`, ‖A‖ ‖A⁻¹‖ in
-// the norm that bounds a row vector's largest coordinate, A's largest
-// column sum of magnitudes: the factor by which carrying a value through
-// `transform` and back can magnify its rounding errors.
+// The condition number of the linear part A of `transform`. It is the
+// factor by which a round trip through `transform` and back can magnify
+// rounding errors:
+//
+//   κ = ‖A‖ ‖A⁻¹‖
+//
+// The norm bounds a row vector's largest coordinate. It is A's largest
+// column sum of magnitudes.
 template <typename From, typename To, typename T>
 T ConditionNumber(const Transform<From, To, T>& transform) {
   const auto norm = [](const std::array<T, 16>& numbers) {

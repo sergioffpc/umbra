@@ -2,13 +2,13 @@
 // Copyright The Umbra Authors
 //
 // A seeded sequence of pseudo-random numbers, which forwards to Imath's
-// Rand48 (docs/adr/0067-the-rest-of-imath-carries-its-space.md): the same
-// seed gives the same numbers on every machine and build, which a
-// benchmark's scene needs so that two runs time the same work. Host code.
+// Rand48 (docs/adr/0067-the-rest-of-imath-carries-its-space.md). The same
+// seed gives the same numbers on every machine and build. A benchmark's
+// scene needs that, so that two runs time the same work. It is host code.
 //
-// It is not the renderer's sampling: the samples of a render come from
-// low-discrepancy sequences (include/umbra/sampling/sampler.h), which
-// cover the sample space far more evenly than independent numbers do.
+// It is not the renderer's sampling. The samples of a render come from
+// low-discrepancy sequences (include/umbra/sampling/sampler.h). Those cover
+// the sample space far more evenly than independent numbers do.
 
 #pragma once
 

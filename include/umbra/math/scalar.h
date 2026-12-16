@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The functions of one number: the linear interpolation, the clamp and the
-// finiteness test, which forward to Imath's
-// (docs/adr/0067-the-rest-of-imath-carries-its-space.md), so that no module
-// but this one names Imath, and the test of a number within [0, 1], where
-// uniform numbers lie. Single-source, and never allocating
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// The functions of one number. The linear interpolation, the clamp and the
+// finiteness test forward to Imath's
+// (docs/adr/0067-the-rest-of-imath-carries-its-space.md). So no module but
+// this one names Imath. The file also tests whether a number lies within
+// [0, 1], where uniform numbers lie. It is single-source, and never
+// allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 #pragma once
 
@@ -21,8 +21,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::math {
 
-// The number `fraction` of the way from `start` to `end`:
-// (1 − fraction) start + fraction end, as Imath's lerp gives it.
+// The number `fraction` of the way from `start` to `end`, as Imath's lerp
+// gives it: (1 − fraction) start + fraction end. For example, 0.25 of the
+// way from 2 to 6 is 3.
 template <typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Lerp(
     T start, std::type_identity_t<T> end,
@@ -30,8 +31,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Lerp(
   return Imath::lerp(start, end, fraction);
 }
 
-// `value` within [`low`, `high`]: `low` below it, `high` above it, as
-// Imath's clamp gives it. A NaN is neither below nor above, and stays NaN.
+// `value` within [`low`, `high`], as Imath's clamp gives it. A value below
+// the range becomes `low`, and a value above it `high`. A NaN is neither
+// below nor above, and stays NaN.
 template <typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Clamp(
     T value, std::type_identity_t<T> low,
@@ -39,14 +41,14 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Clamp(
   return Imath::clamp(value, low, high);
 }
 
-// Whether `value` is finite: neither infinite nor NaN, as Imath's finitef
-// tells it.
+// Whether `value` is finite, neither infinite nor NaN, as Imath's finitef
+// tells.
 UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsFinite(float value)
     UMBRA_NONBLOCKING {
   return Imath::finitef(value);
 }
 
-// Whether `value` lies within [0, 1], both included; a NaN does not.
+// Whether `value` lies within [0, 1], both ends included. A NaN does not.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr bool IsWithinUnit(float value)
     UMBRA_NONBLOCKING {
   return value >= 0.0F && value <= 1.0F;

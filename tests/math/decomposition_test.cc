@@ -2,11 +2,14 @@
 // Copyright The Umbra Authors
 //
 // Checks the polar decomposition of include/umbra/math/decomposition.h on
-// transforms built by hand: a stretch, a quarter turn and a translation
-// decompose into those three and compose back; a mirroring transform keeps
-// a proper rotation, its mirror in the stretch, and composes back; a
-// singular transform has no decomposition; and stretches interpolate
-// number by number.
+// transforms built by hand:
+//
+// - A stretch, a quarter turn and a translation decompose into those three,
+//   and compose back.
+// - A transform with a mirror keeps a proper rotation. The mirror goes into
+//   the stretch, and the parts compose back.
+// - A singular transform has no decomposition.
+// - Stretches interpolate number by number.
 
 #include "umbra/math/decomposition.h"
 
@@ -27,7 +30,7 @@ namespace {
 
 using ObjectToWorld = Transformd<Object, World>;
 
-// The quarter turn about +Z, which carries +X to +Y.
+// Gives the quarter turn about +Z, which carries +X to +Y.
 Transformd<Object, World> QuarterTurn() {
   const double half = std::sin(0.25 * std::numbers::pi);
   return Rotationd<Object, World>::OfQuaternion(half, 0.0, 0.0, half)
@@ -43,6 +46,9 @@ void ExpectNear(const ObjectToWorld& actual, const ObjectToWorld& expected) {
   }
 }
 
+// A transform splits into a stretch, a rotation and a translation, which
+// compose back to it. The case scales by (2, 3, 4), turns a quarter about
+// +Z, then translates by (1, 2, 3).
 TEST(DecompositionTest, SplitsIntoAStretchARotationAndATranslation) {
   const ObjectToWorld transform =
       Transformd<Object, Object>::Scaling(2.0, 3.0, 4.0) * QuarterTurn() *
@@ -55,6 +61,9 @@ TEST(DecompositionTest, SplitsIntoAStretchARotationAndATranslation) {
   ExpectNear(Recompose(*parts), transform);
 }
 
+// The rotation of a decomposition is proper, with a positive determinant,
+// even when the transform mirrors. The case mirrors x, then turns a
+// quarter about +Z.
 TEST(DecompositionTest, KeepsAProperRotationForAMirror) {
   const ObjectToWorld transform =
       Transformd<Object, Object>::Scaling(-1.0, 1.0, 1.0) * QuarterTurn();
@@ -65,11 +74,14 @@ TEST(DecompositionTest, KeepsAProperRotationForAMirror) {
   ExpectNear(Recompose(*parts), transform);
 }
 
+// A singular transform has no decomposition. The case scales z by 0.
 TEST(DecompositionTest, HasNoneForASingularTransform) {
   EXPECT_FALSE(
       Decompose(Transformd<Object, World>::Scaling(1.0, 1.0, 0.0)).has_value());
 }
 
+// Stretches interpolate number by number. Half-way between uniform scales
+// of 1 and 3 lies the uniform scale of 2.
 TEST(DecompositionTest, InterpolatesStretchesNumberByNumber) {
   const auto stretch_of = [](double factor) {
     return Decompose(Transformd<Object, World>::Scaling(factor, factor, factor))
