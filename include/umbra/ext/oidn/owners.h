@@ -2,18 +2,23 @@
 // Copyright The Umbra Authors
 //
 // Owners of Open Image Denoise's handles: its devices, the buffers in their
-// memory and the filters that run on them, with the calls umbra::render's
-// denoiser makes through them. OIDN reports the errors of a
-// device and of what it made through the device: Device::Check returns
-// them.
+// memory, and the filters that run on them. The owners also make the calls
+// that umbra::render's denoiser makes through these handles. OIDN records
+// the errors of an OIDN device, and of what was made through it.
+// Device::Check returns them.
 //
-// OIDN's model: a device is where filters run (the CPU, or a GPU) and owns
-// their memory; a buffer is memory on a device; a filter is a trained
-// network (RT, for ray traced images) bound to named images in buffers
-// ("color", "albedo", "normal", "output") and to parameters ("hdr",
-// "cleanAux", "quality"), which take effect when the filter is committed
-// and run when it is executed. What those images and parameters mean for a
-// render is in include/umbra/render/denoiser.h.
+// OIDN's model has three objects:
+// - An OIDN device is where filters run: the CPU, or a GPU. It owns the
+//   filters' memory. It is OIDN's device, not one of umbra's devices.
+// - A buffer is memory on an OIDN device.
+// - A filter is a trained network, such as RT for ray traced images. It is
+//   bound to named images in buffers ("color", "albedo", "normal",
+//   "output"). It is bound to parameters too ("hdr", "cleanAux",
+//   "quality").
+//
+// The images and parameters take effect when OIDN commits the filter. They
+// are used when the filter executes. include/umbra/render/denoiser.h says
+// what those images and parameters mean for a render.
 
 #pragma once
 
@@ -31,40 +36,44 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::oidn {
 
-// An OIDN device, released when it is destroyed. Its output is off: its
-// errors are returned by Check, never printed.
+// An OIDN device, released when it is destroyed. Its output is off. Check
+// returns its errors, and OIDN never prints them.
 class UMBRA_OWNER Device {
  public:
-  // OIDN's CPU device, committed, whose threads are left unpinned: its arena
-  // takes the process's oneTBB threads (docs/adr/0001-onetbb-thread-pool.md).
-  // Fails with kUnavailable when OIDN cannot create it, with OIDN's cause.
+  // Creates and commits OIDN's CPU device. Its threads are left unpinned,
+  // so its arena takes the process's oneTBB threads
+  // (docs/adr/0001-onetbb-thread-pool.md). Fails with kUnavailable when OIDN
+  // cannot create it, with OIDN's cause.
   [[nodiscard]] static std::expected<Device, core::Error> CreateCpu();
 
-  // OIDN's CUDA device on the GPU of CUDA ordinal `ordinal`, on its default
-  // stream, committed. Fails as CreateCpu does.
+  // Creates and commits OIDN's CUDA device on the GPU of CUDA ordinal
+  // `ordinal`. The device runs on the GPU's default stream. Fails as
+  // CreateCpu does.
   [[nodiscard]] static std::expected<Device, core::Error> CreateCuda(
       int ordinal);
 
-  // Fails with the error OIDN reported for the device, or for what was made
-  // through it, since it was last asked, as the failure to `what`:
-  // "Open Image Denoise: cannot <what>: <message>". kUnavailable when memory
-  // ran out or the hardware is not supported, kInternal otherwise.
+  // Fails with the error OIDN recorded for the device since the last check.
+  // The error may come from the device or from what was made through it.
+  // The message names `what` as the failed action:
+  // "Open Image Denoise: cannot <what>: <message>". The code is kUnavailable
+  // when memory ran out or the hardware is not supported, and kInternal
+  // otherwise.
   [[nodiscard]] std::expected<void, core::Error> Check(
       std::string_view what) const;
 
-  // The threads of a CPU device, as OIDN chose them once committed; for the
-  // debug log only.
+  // The number of threads of a CPU device, as OIDN chose it at the commit.
+  // It is for the debug log only.
   [[nodiscard]] int threads() const;
 
  private:
-  // They are created on its handle.
+  // Buffers and filters are created on the device's handle.
   friend class Buffer;
   friend class Filter;
 
   // Releases `device`, OIDN's.
   static void Release(void* device);
 
-  // Owns `device`, a handle OIDN created; CreateCpu and CreateCuda commit
+  // Owns `device`, a handle OIDN created. CreateCpu and CreateCuda commit
   // it.
   explicit Device(void* device) : handle_(device) {}
 
@@ -72,31 +81,31 @@ class UMBRA_OWNER Device {
   core::HandleOwner<void* UMBRA_NULLABLE, &Device::Release> handle_;
 };
 
-// Bytes in the memory of a device, released when it is destroyed. Its
-// device reports the errors of its creation, writes and reads.
+// Bytes in the memory of an OIDN device, released when it is destroyed. Its
+// OIDN device reports the errors of its creation, writes and reads.
 class UMBRA_OWNER Buffer {
  public:
   // No buffer.
   Buffer() = default;
 
-  // `bytes` bytes, uninitialized, in the memory of `device`; none when the
-  // device cannot allocate them.
+  // Creates a buffer of `bytes` bytes, uninitialized, in the memory of
+  // `device`. Returns no buffer when the device cannot allocate them.
   [[nodiscard]] static Buffer Create(const Device& device, std::size_t bytes);
 
   // Whether it holds no buffer.
   [[nodiscard]] bool IsEmpty() const { return handle_.get() == nullptr; }
 
-  // Copies `values` to the start of the buffer, and waits until they are;
-  // `values` must fit the buffer.
+  // Copies `values` to the start of the buffer, and waits for the copy to
+  // end. `values` must fit the buffer.
   // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
   void Write(std::span<const float> values);
 
-  // Copies the start of the buffer into `values`, and waits until it is;
-  // `values` must not be larger than the buffer.
+  // Copies the start of the buffer into `values`, and waits for the copy to
+  // end. `values` must not be larger than the buffer.
   void Read(std::span<float> values) const;
 
  private:
-  // It binds the buffer's handle as an image.
+  // A filter binds the buffer's handle as an image.
   friend class Filter;
 
   // Releases `buffer`, OIDN's.
@@ -115,8 +124,8 @@ enum class ImageFormat : std::uint8_t {
   kFloat3,
 };
 
-// The quality of a filter, against its speed: a higher quality is slower
-// and keeps more of the image's detail.
+// The quality of a filter, traded against its speed. A higher quality is
+// slower, and keeps more of the image's detail.
 enum class Quality : std::uint8_t {
   // OIDN's default for the filter.
   kDefault,
@@ -129,37 +138,40 @@ enum class Quality : std::uint8_t {
 };
 
 // An image of a filter: `width` × `height` pixels of `format`, row by row,
-// from the start of `buffer`, `pixel_stride` bytes apart, or packed for 0;
-// none when `buffer` is null.
+// from the start of `buffer`. The image is none when `buffer` is null.
 struct Image {
-  // Not owned; null unbinds the image.
+  // The buffer that holds the pixels, not owned. Null unbinds the image.
   const Buffer* UMBRA_NULLABLE buffer = nullptr;
+  // The format of each pixel.
   ImageFormat format = ImageFormat::kFloat3;
-  // In pixels.
+  // The width of the image, in pixels.
   std::size_t width = 0;
+  // The height of the image, in pixels.
   std::size_t height = 0;
-  // In bytes from one pixel's start to the next; 16 reads the RGB of RGBA
-  // float32 pixels, skipping the alpha.
+  // The bytes from one pixel's start to the next. 0 packs the pixels. 16
+  // reads the RGB of RGBA float32 pixels, and skips the alpha.
   std::size_t pixel_stride = 0;
 };
 
-// What a filter calls, on OIDN's threads, as it progresses: `user` is what
-// SetProgressMonitor was given, `fraction` the share of its work done, from
-// 0 to 1. It returns whether the filter goes on. It must neither allocate
-// nor lock.
+// The function a filter calls, on OIDN's threads, as it progresses:
+// - `user`: what SetProgressMonitor was given;
+// - `fraction`: the share of the filter's work done, from 0 to 1.
+// It returns whether the filter goes on. It must neither allocate nor
+// lock.
 using ProgressMonitor = bool (*)(void* UMBRA_NULLABLE user, double fraction)
     [[clang::nonblocking]];
 
-// A filter on a device, released when it is destroyed. Its device reports
-// the errors of its creation, its parameters, its commit and its execution.
-// A parameter or an image set takes effect at the next Commit.
+// A filter on an OIDN device, released when it is destroyed. Its device
+// reports the errors of its creation, its parameters, its commit and its
+// execution. A parameter or an image that is set takes effect at the next
+// Commit.
 class UMBRA_OWNER Filter {
  public:
   // No filter.
   Filter() = default;
 
-  // A filter of OIDN's type `type` ("RT") on `device`; none when the device
-  // cannot create it.
+  // Creates a filter of OIDN's type `type` ("RT") on `device`. Returns no
+  // filter when the device cannot create it.
   [[nodiscard]] static Filter Create(const Device& device, const char* type);
 
   // Sets the bool parameter `name` ("hdr") to true.
@@ -173,14 +185,14 @@ class UMBRA_OWNER Filter {
   // Calls `monitor` with `user` as it progresses.
   void SetProgressMonitor(ProgressMonitor monitor, void* UMBRA_NULLABLE user);
 
-  // Binds the image `name` ("color", "output") to `image`, whose buffer
-  // outlives the binding.
+  // Binds the image `name` ("color", "output") to `image`. The image's
+  // buffer outlives the binding.
   void SetImage(const char* name, const Image& image);
 
   // Commits the parameters and images set since the last commit.
   void Commit();
 
-  // Runs the filter, and waits until it is done.
+  // Runs the filter, and waits for it to finish.
   void Execute();
   // NOLINTEND(readability-make-member-function-const)
 

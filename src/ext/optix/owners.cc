@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the OptiX bridge makes and destroys a context and what is compiled
+// How the OptiX bridge creates and destroys a context and what is compiled
 // on it.
 //
-// 1. A context is made on the CUDA context the runtime made current, with
-//    a callback that logs OptiX's warnings and errors.
-// 2. A context destroyed in a destructor logs its failure; the destroyers
+// 1. A context is created on the CUDA context that the runtime made
+//    current. The context's callback logs OptiX's warnings and errors.
+// 2. A context destroyed in a destructor logs its failure. The destroyers
 //    of modules, program groups and pipelines ignore theirs.
 
 #include "umbra/ext/optix/owners.h"
@@ -29,13 +29,13 @@
 namespace umbra::ext::optix {
 namespace {
 
-// The most verbose of OptiX's levels that are warnings: 1 fatal, 2 error,
-// 3 warning, 4 print. The context asks OptiX for this level and those
-// below it only.
+// The most verbose of OptiX's log levels that umbra logs as a warning. The
+// levels are 1 fatal, 2 error, 3 warning and 4 print. The context asks
+// OptiX for this level and the levels below it only.
 constexpr unsigned kWarningLevel = 3;
 
-// OptiX's warnings and errors, as warnings, and the rest at debug level:
-// the context's log callback.
+// The context's log callback. It logs OptiX's warnings and errors as
+// warnings, and any other message at debug level.
 void LogFromOptix(unsigned level, const char* UMBRA_NULLABLE tag,
                   const char* UMBRA_NULLABLE message,
                   void* UMBRA_NULLABLE /*data*/) {
@@ -70,7 +70,8 @@ Result<DeviceContext> DeviceContext::Create(const core::LazyFormat& what) {
   options.logCallbackFunction = LogFromOptix;
   options.logCallbackLevel = kWarningLevel;
   OptixDeviceContext context = nullptr;
-  // The current CUDA context, which the runtime made for the current GPU.
+  // A null CUDA context means the current one, which the runtime made for
+  // the current GPU.
   return Check(optixDeviceContextCreate(nullptr, &options, &context), what)
       .transform([&] { return DeviceContext(context); });
 }

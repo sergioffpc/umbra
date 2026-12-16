@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The mjansson/mdns bridge on the network: one socket per interface, set up
-// with the library and the options the shared port needs. Why each option
-// is set is explained in include/umbra/ext/mdns/socket.h.
+// The mjansson/mdns bridge that works on the network. It opens one socket
+// per interface with the library, and sets the options the shared port
+// needs. include/umbra/ext/mdns/socket.h explains why each option is set.
 //
 // How the sockets open:
-//   1. List the interfaces with getifaddrs(3) and keep, per interface name,
-//      the first IPv4 address of one that is up, has multicast and is not
-//      loopback, or of the one interface asked for.
-//   2. For each, create a UDP socket, set SO_REUSEADDR and SO_REUSEPORT
-//      and clear IP_MULTICAST_ALL, checking each: the library sets the
-//      first two too, but without checking, and a socket that cannot
-//      share the port must fail here, not bind alone.
-//   3. Let the library join the group on the interface's address, send by
-//      it (IP_MULTICAST_IF), bind port 5353 of every address and make the
-//      socket non-blocking.
-//   4. Raise the multicast TTL from the library's 1 to 255.
-// A message is sent with the library, to the group of the socket's family;
-// a datagram is received with recvfrom(2), which the library would only
-// hand to its own parser. Whether an address is this machine's is read
-// from the same list of interfaces, every one of them.
+//
+// 1. List the interfaces with getifaddrs(3). Keep the first IPv4 address of
+//    each interface that is up, has multicast and is not loopback. With an
+//    interface asked for, keep only that interface, if it meets the same
+//    conditions.
+// 2. For each interface, create a UDP socket. Set SO_REUSEADDR and
+//    SO_REUSEPORT, clear IP_MULTICAST_ALL, and check each result. The
+//    library sets the first two as well, but does not check them. A socket
+//    that cannot share the port must fail here, rather than bind alone.
+// 3. Let the library join the group on the interface's address, send by
+//    that address (IP_MULTICAST_IF), bind port 5353 of every address, and
+//    make the socket non-blocking.
+// 4. Raise the multicast TTL from the library's 1 to 255.
+//
+// The library sends each message to the group of the socket's family.
+// recvfrom(2) receives each datagram, since the library hands what it
+// receives only to its own parser. IsOwnAddress reads the same list of
+// interfaces, every one of them.
 
 #include "umbra/ext/mdns/socket.h"
 
@@ -65,19 +68,19 @@ using ::umbra::core::ErrorCode;
 // The IP TTL of every message sent (RFC 6762, section 11).
 constexpr unsigned char kMulticastTtl = 255;
 
-// The interface list of getifaddrs(3), freed with freeifaddrs.
+// The interface list of getifaddrs(3), which freeifaddrs frees.
 using InterfaceList = core::HandleOwner<ifaddrs*, freeifaddrs>;
 
-// An interface the sockets open on.
+// An interface that a socket opens on.
 struct Interface {
-  // Its name, "eth0".
+  // The interface's name, such as "eth0".
   std::string name;
-  // Its first IPv4 address, port 0.
+  // The interface's first IPv4 address, with port 0.
   sockaddr_in address{};
 };
 
-// The kUnavailable error of a system call that set errno: `what` failed on
-// `interface_name`.
+// The kUnavailable error of a system call that set errno. The message says
+// that `what` failed on `interface_name`.
 Error SystemError(std::string_view what, std::string_view interface_name) {
   return {ErrorCode::kUnavailable,
           std::format("mdns: cannot {} on {}: {}", what, interface_name,
@@ -92,8 +95,9 @@ Ipv4Address AddressOf(const sockaddr_in& address) {
   };
 }
 
-// Whether `entry` is an IPv4 address of an interface mDNS runs on: up,
-// with multicast, not loopback, and named `wanted` when there is one.
+// Whether `entry` is an IPv4 address of an interface that mDNS runs on: up,
+// with multicast, and not loopback. With `wanted`, the interface must also
+// have that name.
 bool IsCandidate(const ifaddrs& entry, std::optional<std::string_view> wanted) {
   constexpr unsigned kNeeded = IFF_UP | IFF_MULTICAST;
   if (entry.ifa_addr == nullptr || entry.ifa_addr->sa_family != AF_INET ||
@@ -139,16 +143,17 @@ std::expected<std::vector<Interface>, Error> FindInterfaces(
   return interfaces;
 }
 
-// An integer socket option and the value a socket on the shared port
+// An integer socket option, and the value that a socket on the shared port
 // needs.
 struct Option {
-  // The protocol level it belongs to, SOL_SOCKET or IPPROTO_IP.
+  // The protocol level of the option, SOL_SOCKET or IPPROTO_IP.
   int level;
-  // The option, SO_REUSEADDR for one.
+  // The option, such as SO_REUSEADDR.
   int name;
-  // The value it is set to: 1 turns a flag on, 0 off.
+  // The value of the option: 1 turns a flag on, and 0 turns it off.
   int value;
-  // What setting it is, for an error: "set SO_REUSEADDR".
+  // What setting the option does, for an error message, such as "set
+  // SO_REUSEADDR".
   std::string_view what;
 };
 
@@ -267,8 +272,8 @@ std::expected<void, Error> Socket::Send(
               std::format("mdns: a message of {} bytes is longer than {}",
                           message.size(), kMaxMessageSize)));
   }
-  // A send interrupted by a signal, before it sent anything, is sent again
-  // (CONTRIBUTING.md, "Interrupted system calls").
+  // When a signal interrupts the send before it sends anything, the loop
+  // sends again (CONTRIBUTING.md, "Interrupted system calls").
   while (mdns_multicast_send(descriptor_, message.data(), message.size()) !=
          0) {
     if (errno != EINTR) {
@@ -282,8 +287,8 @@ std::expected<std::optional<Datagram>, Error> Socket::Receive() const {
   std::vector<std::byte> bytes(kMaxMessageSize);
   sockaddr_in source{};
   socklen_t source_size = sizeof(source);
-  // The address is written as the generic sockaddr the call takes, which
-  // an AF_INET socket fills as a sockaddr_in.
+  // The call takes the generic sockaddr. An AF_INET socket fills it as a
+  // sockaddr_in.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
   auto* const generic_source = reinterpret_cast<sockaddr*>(&source);
   const auto received = recvfrom(descriptor_, bytes.data(), bytes.size(), 0,
@@ -316,7 +321,7 @@ std::expected<std::vector<Socket>, Error> OpenSockets(
       return std::unexpected(
           SystemError("create a UDP socket", interface.name));
     }
-    // Owned at once, so that a failed setup closes it.
+    // The Socket owns the descriptor at once, so a failed setup closes it.
     Socket owned(descriptor, interface.name, AddressOf(interface.address));
     if (auto set_up = SetUp(descriptor, interface); !set_up) {
       return std::unexpected(std::move(set_up).error());

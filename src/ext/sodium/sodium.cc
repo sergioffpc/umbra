@@ -2,12 +2,13 @@
 // Copyright The Umbra Authors
 //
 // The libsodium bridge: its initialization, HMAC-SHA-256, the comparison in
-// constant time, the random bytes and the wiping of a secret. What each is
-// for is in include/umbra/ext/sodium/sodium.h.
+// constant time, the random bytes and the wiping of a secret.
+// include/umbra/ext/sodium/sodium.h says what each is for.
 //
-// libsodium is C: it throws nothing, and takes its buffers as unsigned
-// char pointers and lengths, which umbra's spans of std::byte are viewed
-// as. Only sodium_init can fail; after it, the functions here cannot.
+// libsodium is C, and throws nothing. It takes its buffers as unsigned char
+// pointers and lengths. The bridge views umbra's spans of std::byte as such
+// buffers. Only sodium_init can fail. After it succeeds, the functions here
+// cannot fail.
 
 #include "umbra/ext/sodium/sodium.h"
 
@@ -32,14 +33,14 @@ using ::umbra::core::ErrorCode;
 
 static_assert(kHmacSha256Bytes == crypto_auth_hmacsha256_BYTES);
 
-// `bytes` as libsodium takes a buffer to read. unsigned char may alias any
-// object, and std::byte is its size.
+// Views `bytes` as libsodium takes a buffer to read. unsigned char may
+// alias any object, and std::byte has its size.
 const unsigned char* Input(std::span<const std::byte> bytes) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
   return reinterpret_cast<const unsigned char*>(bytes.data());
 }
 
-// `bytes` as libsodium takes a buffer to write; see Input.
+// Views `bytes` as libsodium takes a buffer to write. See Input.
 unsigned char* Output(std::span<std::byte> bytes) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see Input.
   return reinterpret_cast<unsigned char*>(bytes.data());
@@ -67,7 +68,7 @@ HmacSha256Tag HmacSha256(std::span<const std::byte> key,
   }
   HmacSha256Tag tag{};
   crypto_auth_hmacsha256_final(&state, Output(tag));
-  // The state holds the key, padded: wiped as a secret.
+  // The state holds the padded key, so it is wiped as a secret.
   sodium_memzero(&state, sizeof(state));
   return tag;
 }

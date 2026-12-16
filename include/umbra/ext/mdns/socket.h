@@ -1,28 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to mjansson/mdns, the half on the network: the sockets that
-// send and receive mDNS messages on the link, one per interface. The
-// messages themselves, and what mDNS and DNS-SD are, are in
-// include/umbra/ext/mdns/records.h.
+// The bridge to mjansson/mdns that works on the network. It opens the
+// sockets that send and receive mDNS messages on the link, one per
+// interface. include/umbra/ext/mdns/records.h owns the messages, and what
+// mDNS and DNS-SD are.
 //
-// mDNS runs on IPv4 multicast: a machine joins the group 224.0.0.251 on an
-// interface, and every message sent to the group on that link, port 5353,
-// reaches every machine that joined it there (RFC 6762, section 3). A
-// multicast datagram leaves by one interface, so a machine on several links
-// has one socket per interface, each joined to the group on its interface
-// and sending by it. Loopback carries no multicast, and is left out.
+// mDNS runs on IPv4 multicast (RFC 6762, section 3). A machine joins the
+// group 224.0.0.251 on an interface. Every message sent to the group on
+// that link, port 5353, reaches every machine that joined the group there.
+// A multicast datagram leaves by one interface. So a machine on several
+// links has one socket per interface. Each socket joins the group on its
+// interface, and sends by it. Loopback carries no multicast, so no socket
+// opens on it.
 //
-// Port 5353 is shared. A machine that runs avahi-daemon has a socket on it
-// already, so every socket here sets SO_REUSEADDR and SO_REUSEPORT before it
-// binds, and the kernel delivers each multicast datagram to every socket on
-// the port. Each socket also clears IP_MULTICAST_ALL, so it hears only the
-// group on its own interface and not every group any socket of the machine
-// joined: a socket restricted to one interface stays restricted. A socket
-// hears its own messages too (IP_MULTICAST_LOOP), as does every other
-// program of the machine, avahi-browse included. Messages leave with an IP
-// TTL of 255, which RFC 6762 (section 11) asks for, so a receiver can tell
-// they come from its own link.
+// Port 5353 is shared. A machine that runs avahi-daemon already has a
+// socket on it. So each socket here has these options:
+//
+// - SO_REUSEADDR and SO_REUSEPORT, set before it binds, so that the kernel
+//   delivers each multicast datagram to every socket on the port;
+// - IP_MULTICAST_ALL, cleared, so that the socket hears only the group on
+//   its own interface, not the groups other sockets joined;
+// - IP_MULTICAST_LOOP, so that the socket hears its own messages, as does
+//   every other program of the machine, avahi-browse included;
+// - an IP TTL of 255, which RFC 6762 (section 11) asks for, so that a
+//   receiver can tell the messages come from its own link.
 //
 // Sources:
 // - S. Cheshire, M. Krochmal, "Multicast DNS", RFC 6762, IETF, 2013,
@@ -51,28 +53,29 @@ namespace umbra::ext::mdns {
 
 // A datagram received on port 5353.
 struct Datagram {
-  // The address that sent it, which is the machine's own for its own
-  // messages.
+  // The address that sent the datagram. For the machine's own messages, it
+  // is the machine's own address.
   Ipv4Address source;
-  // The UDP port it was sent from: 5353 for a message of a responder, which
-  // RFC 6762 (section 6) asks a receiver to tell from the queries of a
-  // client that is not one, on another port.
+  // The UDP port the datagram came from. A responder sends from 5353. A
+  // client that is not a responder sends its queries from another port.
+  // RFC 6762 (section 6) asks a receiver to tell the two apart.
   std::uint16_t source_port = 0;
-  // Its UDP payload, at most kMaxMessageSize bytes: an mDNS message for
-  // Decode, or any bytes a peer sent.
+  // The UDP payload, at most kMaxMessageSize bytes: an mDNS message for
+  // Decode, or any bytes a peer sent. A longer datagram arrives cut to that
+  // size.
   std::vector<std::byte> bytes;
 };
 
 // A UDP socket on port 5353, joined to the mDNS group on one interface,
-// which it sends by; closed when destroyed. It never blocks: Receive returns
-// what has arrived, and WaitForDatagrams waits.
+// which it sends by. The socket closes when destroyed. It never blocks:
+// Receive returns what has arrived, and WaitForDatagrams waits.
 class UMBRA_OWNER Socket {
  public:
   Socket(const Socket&) = delete;
   Socket& operator=(const Socket&) = delete;
-  // Takes `other`'s socket, leaving it closed.
+  // Takes `other`'s socket, and leaves `other` closed.
   Socket(Socket&& other) noexcept;
-  // Closes its own socket and takes `other`'s, leaving it closed.
+  // Closes its own socket, takes `other`'s, and leaves `other` closed.
   Socket& operator=(Socket&& other) noexcept;
   // Closes the socket.
   ~Socket();
@@ -83,18 +86,19 @@ class UMBRA_OWNER Socket {
   }
   // See address_.
   [[nodiscard]] Ipv4Address address() const { return address_; }
-  // See descriptor_. For poll(2) alongside other descriptors; it stays
-  // owned by the socket.
+  // See descriptor_. Lets poll(2) wait on the socket alongside other
+  // descriptors. The socket keeps owning the descriptor.
   [[nodiscard]] int descriptor() const { return descriptor_; }
 
-  // Sends `message` to the mDNS group by the socket's interface. Fails
-  // with kUnavailable when the system refuses it, kOutOfRange when it is
-  // longer than kMaxMessageSize.
+  // Sends `message` to the mDNS group by the socket's interface. Fails with
+  // kOutOfRange when `message` is longer than kMaxMessageSize. Fails with
+  // kUnavailable when the system refuses to send it.
   [[nodiscard]] std::expected<void, core::Error> Send(
       std::span<const std::byte> message) const;
 
-  // The next datagram that has arrived, or nullopt when none has. Fails
-  // with kUnavailable when the system fails to receive.
+  // Returns the next datagram that has arrived. Returns nullopt when none
+  // has, or when a signal interrupts the call. Fails with kUnavailable when
+  // the system fails to receive.
   [[nodiscard]] std::expected<std::optional<Datagram>, core::Error> Receive()
       const;
 
@@ -102,39 +106,39 @@ class UMBRA_OWNER Socket {
   friend std::expected<std::vector<Socket>, core::Error> OpenSockets(
       std::optional<std::string_view> interface_name);
 
-  // Closes the socket, if it owns one, and owns none.
+  // Closes the socket, if it owns one. The socket then owns none.
   void Close();
 
-  // Owns `descriptor`, a socket set up on `interface_name` at `address`.
+  // Takes ownership of `descriptor`, a socket set up on `interface_name` at
+  // `address`.
   Socket(int descriptor, std::string interface_name, Ipv4Address address);
 
-  // The socket's file descriptor; -1 once moved from.
+  // The socket's file descriptor, or -1 once moved from or closed.
   int descriptor_;
-  // The name of its interface, "eth0".
+  // The name of the socket's interface, such as "eth0".
   std::string interface_;
-  // The interface's IPv4 address, the first the system lists for it: the
-  // address an A record gives for this link.
+  // The interface's IPv4 address, the first the system lists for it. An A
+  // record gives this address for this link.
   Ipv4Address address_;
 };
 
-// One socket per interface that is up, has multicast and an IPv4 address
-// and is not loopback, or, with `interface_name`, one on that interface
-// alone. Fails with kNotFound when there is no such interface, naming it
-// when it was given, and with kUnavailable when the system refuses a
-// socket.
+// Opens one socket per interface that is up, has multicast and an IPv4
+// address, and is not loopback. With `interface_name`, opens one socket on
+// that interface alone. Fails with kNotFound when no interface qualifies,
+// and names `interface_name` when given. Fails with kUnavailable when the
+// system refuses a socket.
 [[nodiscard]] std::expected<std::vector<Socket>, core::Error> OpenSockets(
     std::optional<std::string_view> interface_name);
 
-// Whether `address` is one of this machine's, on any interface, the
-// loopback's included: a coordinator found there runs on this machine.
+// Whether `address` belongs to this machine, on any interface, loopback
+// included. A coordinator found at such an address runs on this machine.
 // Fails with kUnavailable when the system cannot list the interfaces.
 [[nodiscard]] std::expected<bool, core::Error> IsOwnAddress(
     Ipv4Address address);
 
-// Waits until a datagram has arrived on any of `sockets`, or `timeout` has
-// passed, or a signal interrupted the wait; then each socket's Receive
-// returns what it has. Fails with kUnavailable when the system fails to
-// wait.
+// Waits until a datagram arrives on any of `sockets`, `timeout` passes, or
+// a signal interrupts the wait. Each socket's Receive then returns what it
+// has. Fails with kUnavailable when the system fails to wait.
 [[nodiscard]] std::expected<void, core::Error> WaitForDatagrams(
     std::span<const Socket> sockets, std::chrono::milliseconds timeout);
 

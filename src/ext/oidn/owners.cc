@@ -3,15 +3,18 @@
 //
 // How the owners of OIDN's handles call its C API.
 //
-// 1. A device is created for its kind, null meaning OIDN refused, in which
-//    case the process-wide error says why; then its output is silenced,
-//    a CPU device's threads left unpinned so that they share oneTBB's
-//    arena, and it is committed.
-// 2. Buffers and filters are created on the device's handle; a null handle
-//    becomes an empty owner, and the device's next Check reports the cause.
-// 3. Every other call forwards to OIDN unchecked: OIDN records the first
-//    error on the device, which Check reads and clears, so that a caller
-//    checks once after a run of calls rather than after each.
+// 1. An OIDN device is created for its kind:
+//    a. OIDN returns null when it refuses. The process-wide error then says
+//       why.
+//    b. The device's output is silenced.
+//    c. A CPU device's threads are left unpinned, so they share oneTBB's
+//       arena.
+//    d. The device is committed.
+// 2. Buffers and filters are created on the device's handle. A null handle
+//    becomes an empty owner. The device's next Check reports the cause.
+// 3. Every other call forwards to OIDN unchecked. OIDN records the first
+//    error on the device, and Check reads and clears it. A caller then
+//    checks once after a run of calls, rather than after each call.
 
 #include "umbra/ext/oidn/owners.h"
 
@@ -35,8 +38,9 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The error code of an OIDN error: kUnavailable for what the machine
-// lacks (memory, supported hardware), kInternal for a misuse or a fault.
+// Returns umbra's error code for an OIDN error. The code is kUnavailable
+// for what the machine lacks: memory, or supported hardware. It is
+// kInternal for a misuse or a fault.
 ErrorCode CodeOf(OIDNError error) {
   switch (error) {
     case OIDN_ERROR_OUT_OF_MEMORY:
@@ -48,8 +52,8 @@ ErrorCode CodeOf(OIDNError error) {
   return ErrorCode::kInternal;
 }
 
-// The error OIDN reports for `device`, or for the process when `device` is
-// null, since it was last asked, as the failure to do `what`.
+// Returns the error OIDN recorded for `device` since the last check, as the
+// failure to do `what`. A null `device` reads the process-wide error.
 std::expected<void, Error> CheckDevice(OIDNDevice UMBRA_NULLABLE device,
                                        std::string_view what) {
   const char* message = nullptr;
@@ -64,7 +68,8 @@ std::expected<void, Error> CheckDevice(OIDNDevice UMBRA_NULLABLE device,
                                            : std::string_view(message))));
 }
 
-// Why OIDN could not create a device.
+// Returns why OIDN could not create a device. Without a process-wide error,
+// it is kUnavailable with no cause.
 Error CreationError() {
   if (auto checked = CheckDevice(nullptr, "create its device");
       !checked.has_value()) {
@@ -82,8 +87,8 @@ enum class DeviceKind : std::uint8_t {
   kCuda,
 };
 
-// Commits `device`, which OIDN created on `kind`, with its output off; on
-// the CPU, with its threads left unpinned.
+// Commits `device`, which OIDN created on `kind`, with its output off. On
+// the CPU, its threads are left unpinned.
 std::expected<void, Error> Commit(OIDNDevice device, DeviceKind kind) {
   oidnSetDeviceInt(device, "verbose", 0);
   if (kind == DeviceKind::kCpu) {
@@ -93,7 +98,8 @@ std::expected<void, Error> Commit(OIDNDevice device, DeviceKind kind) {
   return CheckDevice(device, "create its device");
 }
 
-// OIDN's format of `format`; undefined for none, which OIDN rejects.
+// Returns OIDN's format for `format`. It is undefined for an unknown
+// format, which OIDN rejects.
 OIDNFormat FormatOf(ImageFormat format) {
   if (format == ImageFormat::kFloat3) {
     return OIDN_FORMAT_FLOAT3;
@@ -101,7 +107,7 @@ OIDNFormat FormatOf(ImageFormat format) {
   return OIDN_FORMAT_UNDEFINED;
 }
 
-// OIDN's quality of `quality`.
+// Returns OIDN's quality for `quality`.
 OIDNQuality QualityOf(Quality quality) {
   switch (quality) {
     case Quality::kDefault:
@@ -116,8 +122,8 @@ OIDNQuality QualityOf(Quality quality) {
   return OIDN_QUALITY_DEFAULT;
 }
 
-// OIDN's handles, which the owners hold as void* so that OIDN's header stays
-// out of the bridge's.
+// Cast the owners' handles back to OIDN's types. The owners hold them as
+// void*, so OIDN's header stays out of the bridge's header.
 OIDNDevice AsDevice(void* UMBRA_NULLABLE device) {
   return static_cast<OIDNDevice>(device);
 }

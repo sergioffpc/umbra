@@ -2,11 +2,12 @@
 // Copyright The Umbra Authors
 //
 // The conversions between Embree's types and umbra's. See
-// include/umbra/ext/embree/conversions.h for what each means; the CPU
-// device's use of them is in src/device/cpu/trace.h.
+// include/umbra/ext/embree/conversions.h for what each one means. The CPU
+// device uses them in src/device/cpu/trace.h.
 //
-// How: each converts field by field, and the lanes of a packet are a span
-// over Embree's valid mask.
+// How:
+// 1. Each conversion copies field by field.
+// 2. The lanes of a packet are a span over Embree's valid mask.
 
 #include "umbra/ext/embree/conversions.h"
 
@@ -55,8 +56,8 @@ RTCHit HitOf(const light::ShapeHit& shape_hit,
   hit.Ng_z = normal.z();
   hit.primID = args.primID;
   hit.geomID = args.geomID;
-  // The instance the ray is in, from Embree's instancing stack: one level
-  // deep in the CPU device's two-level BVH.
+  // The instance the ray is in, from Embree's instancing stack. The stack is
+  // one level deep in the CPU device's two-level BVH.
   hit.instID[0] = args.context->instID[0];
   return hit;
 }

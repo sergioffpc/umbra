@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to Open Image Denoise, which umbra::render denoises
-// through: its devices, buffers and filters are owned through `owners.h`,
-// and its errors are returned, never printed, since OIDN's own output is
-// off. What denoising is, and why umbra's runs as it does, is in
-// include/umbra/render/denoiser.h.
+// The bridge to Open Image Denoise (OIDN), which umbra::render denoises
+// through. The bridge owns OIDN's devices, buffers and filters through
+// `owners.h`. OIDN's own output is off, so the bridge returns OIDN's errors
+// and never prints them. include/umbra/render/denoiser.h says what
+// denoising is, and why umbra's denoiser runs as it does.
 
 #pragma once
 
@@ -18,11 +18,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::oidn {
 
-// Initializes Open Image Denoise for the process: logs its version at debug.
-// Call it once at startup, after core::SetLogSink. It creates no
-// device: umbra::render creates one only for a product that has a
-// denoised var. It cannot fail; the result keeps the bridges'
-// common signature.
+// Initializes Open Image Denoise for the process: it logs OIDN's version at
+// debug. Call it once at startup, after core::SetLogSink. It creates no
+// OIDN device. umbra::render creates one only for a render product that
+// holds the denoised color. It cannot fail. The result keeps the signature
+// that every bridge's Initialize shares.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
 }  // namespace umbra::ext::oidn

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Conversions between the CUDA runtime's types and those of the driver,
-// which OptiX takes: the GPU module holds addresses on a GPU as the
-// driver's CUdeviceptr, an integer, and hands the runtime pointers. Part of
+// Conversions from the CUDA driver's types to the CUDA runtime's. OptiX
+// takes the driver's types. The GPU module holds an address on a GPU as the
+// driver's CUdeviceptr, an integer, and hands the runtime a pointer. Part of
 // the CUDA bridge (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #pragma once
@@ -16,8 +16,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::cuda {
 
-// The pointer the CUDA runtime takes for `address`, on the GPU: the same
-// bits, which the host must never dereference. Null for 0.
+// The pointer the CUDA runtime takes for `address` on the GPU. It holds the
+// same bits, and the host must never dereference it. Null for 0.
 [[nodiscard]] void* PointerOf(CUdeviceptr address);
 
 }  // namespace umbra::ext::cuda

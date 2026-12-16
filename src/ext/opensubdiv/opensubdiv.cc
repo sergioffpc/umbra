@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The OpenSubdiv bridge's implementation: OpenSubdiv's Far layer reports
-// errors and warnings through two process-wide C callbacks, which this file
-// points at umbra's log.
+// The OpenSubdiv bridge points OpenSubdiv's diagnostics at umbra's log.
+// OpenSubdiv's Far layer reports errors and warnings through two
+// process-wide C callbacks.
 //
-// 1. Initialize installs LogError and LogWarning as Far's callbacks.
-// 2. It logs the version OpenSubdiv was built as, from its version macros.
+// Initialize takes two steps:
+// 1. Install LogError and LogWarning as Far's callbacks.
+// 2. Log the version OpenSubdiv was built as, from its version macros.
 
 #include "umbra/ext/opensubdiv/opensubdiv.h"
 
@@ -22,20 +23,22 @@
 namespace umbra::ext::opensubdiv {
 namespace {
 
-// OpenSubdiv's Far layer: topology refinement, and the diagnostics hooks.
+// OpenSubdiv's Far layer, which holds topology refinement and the
+// diagnostics hooks.
 namespace far = ::OpenSubdiv::Far;
 
 using ::umbra::core::LogComponent;
 using ::umbra::core::LogLevel;
 
-// OpenSubdiv's error callback. Every kind of error it reports is an error to
-// umbra; a fatal one ends the process inside OpenSubdiv after this returns.
+// OpenSubdiv's error callback. Every type of error OpenSubdiv reports is an
+// error to umbra, the fatal type included. OpenSubdiv goes on after this
+// callback returns. It does not end the process.
 void LogError(far::ErrorType /*type*/, const char* const message) {
   core::Log(LogLevel::kError, LogComponent::kOsd, std::string_view(message));
 }
 
-// OpenSubdiv's warning callback: a warning to umbra, such as a topology the
-// refiner repaired or ignored.
+// OpenSubdiv's warning callback. A warning to OpenSubdiv is a warning to
+// umbra, such as a topology the refiner repaired or ignored.
 void LogWarning(const char* const message) {
   core::Log(LogLevel::kWarning, LogComponent::kOsd, std::string_view(message));
 }

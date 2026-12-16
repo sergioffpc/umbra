@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Conversions between Embree's types and umbra's: matrices, the range of t a
-// ray is traced over, the bounds and rays of a user geometry's callbacks, and
-// the hits they report.
+// Conversions between Embree's types and umbra's. They cover matrices, the
+// range of t a ray is traced over, and the bounds and rays of a user
+// geometry's callbacks. They also cover the hits those callbacks report.
 //
-// Embree holds t, where along a ray something lies, as a float: tnear and
-// tfar, which count lengths of the ray's direction, whatever its length. The
-// functions that cross it take and give umbra's type of it, a
-// math::RayParameter (include/umbra/math/ray.h), so that no caller reads or
-// writes the raw number; the ones every ray calls are inline.
+// The ray parameter t says where along a ray something lies. Embree holds it
+// as a float, in tnear and tfar. Both count lengths of the ray's direction,
+// whatever that length is. The functions here take and give umbra's type for
+// t, a math::RayParameter (include/umbra/math/ray.h). No caller thus reads or
+// writes the raw number. The functions that every ray calls are inline.
 //
-// A user geometry is how the CPU device's lights with a shape enter
-// Embree's BVHs: Embree asks it for its primitive's bounds, and calls it
-// with packets of rays, in the light's own space, to intersect them with
-// the analytic shapes of include/umbra/light/light_shapes.h. See
-// src/device/cpu/trace.h for how a ray is traced. Every function here is a
-// conversion of layout; none computes.
+// A user geometry is how the CPU device's shaped lights enter Embree's BVHs.
+// Embree asks the user geometry for its primitive's bounds. Embree then calls
+// it with packets of rays, in light space, the light's own frame. The user
+// geometry intersects them with the analytic shapes of
+// include/umbra/light/light_shapes.h. See src/device/cpu/trace.h for how a
+// ray is traced. Every function here converts a layout, and none computes.
 
 #pragma once
 
@@ -39,11 +39,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::embree {
 
-// `transform`'s matrix, for row vectors, as the floats of Embree's
-// column-major matrix for column vectors: the same numbers in order, row by
-// row. A row-vector matrix M maps p·M; its transpose Mᵀ maps the column
-// vector Mᵀ·p to the same point, and Mᵀ stored by columns is M stored by
-// rows. Narrowed to float, Embree's precision; see
+// `transform`'s matrix as the 16 floats of Embree's column-major matrix. The
+// floats are the same numbers in the same order, row by row. umbra's matrix M
+// acts on row vectors, as p·M. Embree's acts on column vectors, and its
+// matrix is the transpose Mᵀ, as Mᵀ·p. Mᵀ stored by columns is M stored by
+// rows. The numbers narrow to float, Embree's precision. See
 // include/umbra/math/transform.h.
 template <typename From, typename To>
 [[nodiscard]] std::array<float, 16> EmbreeMatrix(
@@ -51,28 +51,30 @@ template <typename From, typename To>
   return math::RowMajor<float>(transform);
 }
 
-// `bounds`, a light's shape's in its own space, as Embree's, min and max
-// corners, in the same space; Embree's padding fields are 0.
+// `bounds`, the box around a light's shape in light space, as Embree's
+// bounds. The min and max corners stay in light space. Embree's padding
+// fields are 0.
 [[nodiscard]] RTCBounds EmbreeBounds(const math::Boxf<math::Light>& bounds);
 
-// Has `ray` traced from `t_min` to `t_max`, both included: its tnear and its
-// tfar.
+// Sets the range `ray` is traced over: tnear to `t_min` and tfar to `t_max`.
+// Both ends are included.
 inline void SetRange(RTCRay& ray, math::RayParameter<float> t_min,
                      math::RayParameter<float> t_max) [[clang::nonblocking]] {
   ray.tnear = t_min.Value();
   ray.tfar = t_max.Value();
 }
 
-// Where along `ray` its nearest hit so far is: its tfar, which Embree
-// shortens to each hit it finds, the same in the space of every instance.
+// Where along `ray` its nearest hit so far lies: the ray's tfar. Embree
+// shortens tfar to each hit it finds. The value is the same in the space of
+// every instance.
 [[nodiscard]] inline math::RayParameter<float> HitParameterOf(const RTCRay& ray)
     [[clang::nonblocking]] {
   return math::RayParameter<float>(ray.tfar);
 }
 
-// Records `parameter` as the nearest hit so far of the ray in `lane` of the
-// packet `rays`, of `count` rays: a user geometry's callback shortens its
-// tfar.
+// Records `parameter` as the nearest hit so far of the ray in `lane`. The
+// packet `rays` holds `count` rays. A user geometry's callback shortens the
+// ray's tfar this way.
 inline void SetHitParameter(RTCRayN* rays, unsigned int count,
                             unsigned int lane,
                             math::RayParameter<float> parameter)
@@ -80,29 +82,31 @@ inline void SetHitParameter(RTCRayN* rays, unsigned int count,
   RTCRayN_tfar(rays, count, lane) = parameter.Value();
 }
 
-// Records that something blocks the shadow ray in `lane` of the packet
-// `rays`, of `count` rays: Embree reads a tfar of −∞ as occluded.
+// Records that something blocks the shadow ray in `lane`. The packet `rays`
+// holds `count` rays. Embree reads a tfar of −∞ as occluded.
 inline void SetOccluded(RTCRayN* rays, unsigned int count, unsigned int lane)
     [[clang::nonblocking]] {
   RTCRayN_tfar(rays, count, lane) = -std::numeric_limits<float>::infinity();
 }
 
-// Whether something blocks `ray`, a shadow ray that rtcOccluded1 traced: Embree
-// then left its tfar at −∞.
+// Whether something blocks `ray`, a shadow ray that rtcOccluded1 traced.
+// Embree sets the tfar of a blocked ray to −∞.
 [[nodiscard]] inline bool IsOccluded(const RTCRay& ray) [[clang::nonblocking]] {
   return ray.tfar == -std::numeric_limits<float>::infinity();
 }
 
-// The lanes of a packet of `count` rays, nonzero where a ray is valid, from
-// the mask Embree passes a user geometry's callbacks.
+// The lanes of a packet of `count` rays, from the mask `valid` that Embree
+// passes a user geometry's callbacks. A lane is nonzero where its ray is
+// valid.
 [[nodiscard]] std::span<const int> Lanes(const int* valid UMBRA_LIFETIMEBOUND,
                                          unsigned int count)
     [[clang::nonblocking]];
 
 // The ray Embree passes a user geometry's callbacks, in the geometry's own
-// space: Embree has carried it through the instance's inverse transform, so
-// its direction may not be of unit length, and its [tnear, tfar] is the range
-// of t still open, tfar the nearest hit so far.
+// space. Embree has carried the ray through the instance's inverse
+// transform. Its direction may thus not be of unit length. Its
+// [tnear, tfar] is the range of t still open, and tfar is the nearest hit so
+// far.
 [[nodiscard]] inline light::ShapeRay ShapeRayOf(const RTCRay& ray)
     [[clang::nonblocking]] {
   return {
@@ -113,10 +117,10 @@ inline void SetOccluded(RTCRayN* rays, unsigned int count, unsigned int lane)
   };
 }
 
-// The hit of `shape_hit` on the user primitive `args` intersects, for Embree
-// to record: the shape's normal as the geometric normal, in the light's own
-// space, and the primitive, geometry and instance ids of `args`. The hit's t
-// goes to the ray's tfar, which SetHitParameter sets.
+// The hit `shape_hit` on the user primitive that `args` intersects, for
+// Embree to record. It holds the shape's normal, in light space, as the
+// geometric normal. It holds the primitive, geometry and instance ids of
+// `args`. The hit's t goes to the ray's tfar, which SetHitParameter sets.
 [[nodiscard]] RTCHit HitOf(const light::ShapeHit& shape_hit,
                            const RTCIntersectFunctionNArguments& args)
     [[clang::nonblocking]];

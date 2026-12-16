@@ -1,45 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a movie is written through FFmpeg. What AV1, the signal, HDR10 and MP4
-// are is explained in include/umbra/ext/ffmpeg/movie.h.
+// How the bridge writes a movie through FFmpeg.
+// include/umbra/ext/ffmpeg/movie.h explains AV1, the signal, HDR10 and MP4.
 //
-// Opening a movie:
-//   1. Check the spec: an even, positive size, positive ratios, an encoding
-//      in libaom's ranges, and metadata within PQ's and xy's ranges.
-//   2. Find FFmpeg's libaom AV1 encoder, and create an MP4 output, which
-//      also finds the MP4 muxer, on the file's name with .tmp appended,
-//      with one stream.
-//   3. Configure the encoder: the size, 10-bit 4:2:0, a time base of one
-//      tick per picture (1 / frame rate), the sample aspect ratio, the color
-//      description, the threads, no bitrate, and libaom's cq-level (crf to
-//      FFmpeg), cpu-used and row-mt, which with no bitrate select
-//      constant-quality mode. MP4 keeps the sequence header in the sample
-//      entry's av1C box rather than in the stream, so the encoder is asked
-//      for it as global header. Open it.
-//   4. Copy the encoder's parameters to the stream, which the muxer writes
-//      into the av01 sample entry, colr and pasp boxes, and add the
-//      mastering display and the content light levels to the stream as side
-//      data, which it writes as the mdcv and clli boxes. The chromaticities
-//      become fractions over 50000 and the luminances over 10000, the steps
-//      of those boxes.
-//   5. Open the file and write the MP4's header. Allocate the one picture
-//      and the one packet that every Append reuses.
+// Movie::Open opens a movie in five steps:
+// 1. Check the spec. The size is even and positive, and the ratios are
+//    positive. The encoding lies in libaom's ranges. The metadata lies in
+//    PQ's and xy's ranges.
+// 2. Find FFmpeg's libaom AV1 encoder. Create an MP4 output, with one
+//    stream, on the movie's file name with .tmp appended. Creating the
+//    output also finds the MP4 muxer.
+// 3. Configure the encoder, and open it. The configuration is:
+//    a. the size, and 10-bit 4:2:0;
+//    b. a time base of one tick per picture, 1 / frame rate;
+//    c. the sample aspect ratio, the color description and the threads;
+//    d. no bitrate, and libaom's cq-level (FFmpeg's crf), cpu-used and
+//       row-mt. With no bitrate, cq-level selects constant-quality mode;
+//    e. the global-header flag, which the MP4 muxer asks for. MP4 keeps
+//       the sequence header in the sample entry's av1C box, not in the
+//       stream.
+// 4. Describe the stream. Copy the encoder's parameters to the stream. The
+//    muxer writes them into the av01 sample entry and the colr and pasp
+//    boxes. Add the mastering display and the content light levels to the
+//    stream as side data. The muxer writes them as the mdcv and clli boxes.
+//    The chromaticities become fractions over 50000, and the luminances
+//    fractions over 10000. These are the steps of those boxes.
+// 5. Open the file and write the MP4's header. Allocate the one picture and
+//    the one packet that every Append reuses.
 //
-// Appending a picture:
-//   1. Check its planes' sizes, make the picture's buffers writable (the
-//      encoder may still hold the last ones), and copy each plane in, row
-//      by row, since FFmpeg pads its rows.
-//   2. Stamp it with its index as presentation time, send it to the
-//      encoder, and write every packet the encoder has ready, its times
-//      moved from the encoder's time base to the stream's, which the muxer
-//      chose.
+// Movie::Append appends a picture in two steps:
+// 1. Check the planes' sizes. Make the picture's buffers writable, since
+//    the encoder may still hold the last ones. Copy each plane in row by
+//    row, since FFmpeg pads its rows.
+// 2. Stamp the picture with its index as its presentation time, and send it
+//    to the encoder. Write every packet the encoder has ready. Each
+//    packet's times move from the encoder's time base to the stream's,
+//    which the muxer chose.
 //
-// Finishing it:
-//   1. Send the encoder the end of the stream, and write the packets it
-//      still held, until it says it has no more.
-//   2. Write the MP4's trailer, its moov box, close the file and rename it
-//      over the movie's file.
+// Movie::Finish finishes the movie in two steps:
+// 1. Send the encoder the end of the stream. Write the packets it still
+//    holds, until it says it has no more.
+// 2. Write the MP4's trailer, its moov box. Close the temporary file and
+//    rename it over the movie's file.
 
 #include "umbra/ext/ffmpeg/movie.h"
 
@@ -93,23 +96,27 @@ constexpr const char* kEncoderName = "libaom-av1";
 // FFmpeg's name of the MP4 muxer.
 constexpr const char* kMuxerName = "mp4";
 
-// The samples' format: three planes, Y′ then Cb then Cr, chroma at half
-// width and height, 10 bits in 16-bit words of the machine's byte order.
+// The samples' format: three planes, Y′ then Cb then Cr. The chroma planes
+// have half the width and half the height. Each sample has 10 bits in a
+// 16-bit word of the machine's byte order.
 constexpr AVPixelFormat kPixelFormat = AV_PIX_FMT_YUV420P10;
 
-// The steps of the mdcv box (ISO/IEC 14496-12 after SMPTE ST 2086): 0.00002
-// for a chromaticity, 0.0001 cd/m² for a luminance.
+// The steps of the mdcv box of ISO/IEC 14496-12, after SMPTE ST 2086. A
+// chromaticity coordinate is stored in steps of 1/50000, or 0.00002.
 constexpr int kChromaticityDenominator = 50000;
+// A luminance is stored in steps of 1/10000 cd/m², or 0.0001 cd/m².
 constexpr int kLuminanceDenominator = 10000;
 
 // PQ's peak, in cd/m².
 constexpr double kPqPeak = 10000.0;
 
-// libaom's ranges of cq-level and cpu-used, as FFmpeg accepts them.
+// libaom's greatest cq-level, as FFmpeg accepts it. The least is 0.
 constexpr std::int32_t kMaxQuality = 63;
+// libaom's greatest cpu-used, as FFmpeg accepts it. The least is 0.
 constexpr std::int32_t kMaxSpeed = 8;
 
-// FFmpeg's reason for its error `code`, a negative AVERROR.
+// FFmpeg's reason for its error `code`, a negative AVERROR. When FFmpeg
+// knows no reason, it names the code.
 std::string Reason(int code) {
   std::array<char, AV_ERROR_MAX_STRING_SIZE> text{};
   if (av_strerror(code, text.data(), text.size()) < 0) {
@@ -118,24 +125,26 @@ std::string Reason(int code) {
   return {text.data()};
 }
 
-// "cannot write '<file>': <reason>", kUnavailable.
+// The kUnavailable error "cannot write '<file>': <reason>".
 Error CannotWrite(std::string_view file, std::string_view reason) {
   return {ErrorCode::kUnavailable,
           std::format("cannot write '{}': {}", file, reason)};
 }
 
-// "cannot write '<file>': <what>: <FFmpeg's reason for code>".
+// The kUnavailable error "cannot write '<file>': <what>: <reason>", with
+// FFmpeg's reason for `code`.
 Error FfmpegError(std::string_view file, std::string_view what, int code) {
   return CannotWrite(file, std::format("{}: {}", what, Reason(code)));
 }
 
-// "cannot write '<file>': <reason>", kInvalidArgument.
+// The kInvalidArgument error "cannot write '<file>': <reason>".
 Error Invalid(std::string_view file, std::string_view reason) {
   return {ErrorCode::kInvalidArgument,
           std::format("cannot write '{}': {}", file, reason)};
 }
 
-// Frees an encoder, which avcodec_free_context nulls through a pointer.
+// Frees an encoder. avcodec_free_context takes a pointer to the pointer,
+// and nulls it.
 void FreeCodec(AVCodecContext* codec) { avcodec_free_context(&codec); }
 
 // Frees a picture and its buffers.
@@ -144,40 +153,45 @@ void FreeFrame(AVFrame* frame) { av_frame_free(&frame); }
 // Frees a packet and its data.
 void FreePacket(AVPacket* packet) { av_packet_free(&packet); }
 
-// Closes the file of an output, if it is open, and frees the output with
-// its streams.
+// Closes the file of an output, if the file is open. Then frees the output
+// and its streams.
 void FreeFormat(AVFormatContext* const format) {
   avio_closep(&format->pb);
   avformat_free_context(format);
 }
 
-// FFmpeg's rational of `ratio`.
+// `ratio` as FFmpeg's rational, still exact.
 AVRational RationalOf(Rational ratio) {
   return av_make_q(ratio.numerator, ratio.denominator);
 }
 
-// `value` as a fraction over `denominator`, rounded to the nearest step.
+// `value` as a fraction over `denominator`. StepsOf rounds the numerator to
+// the nearest integer, so the value lands on the nearest step of
+// 1 / `denominator`.
 AVRational StepsOf(double value, int denominator) {
   return av_make_q(
       static_cast<int>(std::lround(value * static_cast<double>(denominator))),
       denominator);
 }
 
-// FFmpeg's codes of the color description, which are H.273's. Each of
-// umbra's enumerations has one value so far.
+// FFmpeg's code of `primaries`, which is H.273's. Each of umbra's color
+// enumerations has one value. A value outside it maps to unspecified.
 AVColorPrimaries PrimariesOf(ColorPrimaries primaries) {
   return primaries == ColorPrimaries::kBt2020 ? AVCOL_PRI_BT2020
                                               : AVCOL_PRI_UNSPECIFIED;
 }
+// FFmpeg's code of `transfer`, which is H.273's.
 AVColorTransferCharacteristic TransferOf(TransferCharacteristics transfer) {
   return transfer == TransferCharacteristics::kPq ? AVCOL_TRC_SMPTE2084
                                                   : AVCOL_TRC_UNSPECIFIED;
 }
+// FFmpeg's code of `matrix`, which is H.273's.
 AVColorSpace MatrixOf(MatrixCoefficients matrix) {
   return matrix == MatrixCoefficients::kBt2020NonConstantLuminance
              ? AVCOL_SPC_BT2020_NCL
              : AVCOL_SPC_UNSPECIFIED;
 }
+// FFmpeg's code of `range`. AVCOL_RANGE_MPEG is the limited range.
 AVColorRange RangeOf(ColorRange range) {
   return range == ColorRange::kLimited ? AVCOL_RANGE_MPEG
                                        : AVCOL_RANGE_UNSPECIFIED;
@@ -194,8 +208,9 @@ int WithFlag(int flags, int flag) {
                           static_cast<unsigned>(flag));
 }
 
-// Sets libaom's options of `encoding` on the encoder `context`, not yet
-// open: cq-level, cpu-used and row-mt. Fails with FFmpeg's code.
+// Sets libaom's options of `encoding` on the encoder `context`, which is
+// not yet open. The options are cq-level, cpu-used and row-mt. On failure it
+// returns FFmpeg's negative code.
 int SetEncoderOptions(const AVCodecContext& context, const Encoding& encoding) {
   int result = av_opt_set_int(context.priv_data, "crf", encoding.quality, 0);
   if (result >= 0) {
@@ -212,14 +227,15 @@ bool IsPositive(Rational ratio) {
   return ratio.numerator > 0 && ratio.denominator > 0;
 }
 
-// Whether `chromaticity` is one: both xy coordinates in [0, 1].
+// Whether `chromaticity` is a valid one: both xy coordinates lie in
+// [0, 1].
 bool IsChromaticity(const Chromaticity& chromaticity) {
   return chromaticity.x >= 0.0 && chromaticity.x <= 1.0 &&
          chromaticity.y >= 0.0 && chromaticity.y <= 1.0;
 }
 
-// Checks the size, ratios and encoding of `spec`; fails with
-// kInvalidArgument, naming the first value out of range.
+// Checks the size, ratios and encoding of `spec`. It fails with
+// kInvalidArgument, and names the first group of values out of range.
 std::expected<void, Error> CheckPictures(const MovieSpec& spec) {
   const auto [width, height] = spec.size;
   if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) {
@@ -248,7 +264,7 @@ std::expected<void, Error> CheckPictures(const MovieSpec& spec) {
   return {};
 }
 
-// Checks the static metadata of `spec`; fails with kInvalidArgument.
+// Checks the static metadata of `spec`. It fails with kInvalidArgument.
 std::expected<void, Error> CheckMetadata(const MovieSpec& spec) {
   const MasteringDisplay& display = spec.mastering_display;
   const bool are_chromaticities =
@@ -272,8 +288,8 @@ std::expected<void, Error> CheckMetadata(const MovieSpec& spec) {
   return {};
 }
 
-// Adds the mastering display of `display` to `parameters`, as the side data
-// the muxer writes as the mdcv box; fails with FFmpeg's code.
+// Adds `display` to `parameters` as side data, which the muxer writes as
+// the mdcv box. On failure it returns FFmpeg's negative code.
 int AddMasteringDisplay(AVCodecParameters& parameters,
                         const MasteringDisplay& display) {
   std::size_t size = 0;
@@ -312,8 +328,8 @@ int AddMasteringDisplay(AVCodecParameters& parameters,
   return 0;
 }
 
-// Adds the content light levels of `light` to `parameters`, as the side
-// data the muxer writes as the clli box; fails with FFmpeg's code.
+// Adds `light` to `parameters` as side data, which the muxer writes as the
+// clli box. On failure it returns FFmpeg's negative code.
 int AddContentLightLevel(AVCodecParameters& parameters,
                          const ContentLightLevel& light) {
   std::size_t size = 0;
@@ -333,8 +349,9 @@ int AddContentLightLevel(AVCodecParameters& parameters,
   return 0;
 }
 
-// Copies `samples`, `width` × `height` rows without padding, into the plane
-// at `data`, whose rows are `linesize` bytes apart.
+// Copies `samples` into the plane at `data`. The samples are `height` rows
+// of `width` samples, without padding. The plane's rows lie `linesize` bytes
+// apart.
 void CopyPlane(std::span<const std::uint16_t> samples, std::int32_t width,
                std::int32_t height, std::uint8_t* data, int linesize) {
   const std::size_t row_bytes =
@@ -356,10 +373,10 @@ void CopyPlane(std::span<const std::uint16_t> samples, std::int32_t width,
 
 }  // namespace
 
-// The encoder and the output of a movie, and where it is in its life.
+// The encoder and the output of a movie, and the movie's state.
 struct Movie::Encoder {
-  // Where it is: open until Finish, or until an error leaves the encoder or
-  // the file in a state no call can continue from.
+  // The movie's state. It is open until Finish, or until an error leaves
+  // the encoder or the file in a state no call can continue from.
   enum class State : std::uint8_t { kOpen, kFailed, kFinished };
 
   Encoder() = default;
@@ -367,7 +384,8 @@ struct Movie::Encoder {
   Encoder& operator=(const Encoder&) = delete;
   Encoder(Encoder&&) = delete;
   Encoder& operator=(Encoder&&) = delete;
-  // Closes the file, and removes it unless the movie was finished.
+  // Closes the temporary file. It removes the file unless the movie is
+  // finished.
   ~Encoder() {
     format.reset();
     if (state != State::kFinished && !temporary.empty()) {
@@ -387,24 +405,26 @@ struct Movie::Encoder {
   // Opens the file, writes the MP4's header, and allocates the picture and
   // the packet that Append reuses.
   [[nodiscard]] std::expected<void, Error> WriteHeader();
-  // Sends the encoder `picture`, or the end of the stream when it is null,
-  // then writes every packet it has ready.
+  // Sends the encoder `picture`, or the end of the stream when `picture` is
+  // null. Then it writes every packet the encoder has ready.
   [[nodiscard]] std::expected<void, Error> Encode(const AVFrame* picture) const;
-  // Writes every packet the encoder has ready, until it needs a picture or
-  // has ended.
+  // Writes every packet the encoder has ready, until the encoder needs a
+  // picture or has ended.
   [[nodiscard]] std::expected<void, Error> WritePackets() const;
-  // Writes the trailer, closes the file and renames it over the movie's.
+  // Writes the trailer, closes the temporary file and renames it over the
+  // movie's file.
   [[nodiscard]] std::expected<MovieWritten, Error> Close();
 
   // The movie's file, which the error messages name.
   std::string file;
-  // The file it is written into, the movie's with .tmp appended.
+  // The temporary file the movie is written into: the movie's file name
+  // with .tmp appended.
   std::filesystem::path temporary;
   // The pictures' width and height, in pixels.
   std::array<std::int32_t, 2> size{};
   // The MP4 output, with its file once open.
   HandleOwner<AVFormatContext*, &FreeFormat> format;
-  // The output's one stream, owned by it.
+  // The output's one stream, which the output owns.
   AVStream* stream = nullptr;
   // libaom's encoder, through FFmpeg.
   HandleOwner<AVCodecContext*, &FreeCodec> codec;
@@ -539,7 +559,8 @@ std::expected<void, Error> Movie::Encoder::WritePackets() const {
     }
     av_packet_rescale_ts(received, codec.get()->time_base, stream->time_base);
     received->stream_index = stream->index;
-    // It takes the packet's data, and leaves the packet empty.
+    // av_interleaved_write_frame takes the packet's data, and leaves the
+    // packet empty.
     result = av_interleaved_write_frame(format.get(), received);
     if (result < 0) {
       return std::unexpected(FfmpegError(file, "cannot write", result));

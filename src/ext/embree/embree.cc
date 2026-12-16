@@ -6,16 +6,17 @@
 // src/device/cpu/trace.h for how the CPU device traces with Embree.
 //
 // How:
-//
-// 1. Initialize creates one device with Embree's default configuration,
-//    once; a second call finds it made.
-// 2. Every error Embree raises on it goes to umbra's log as the embree
-//    component, besides staying on the device for CheckBuild to read.
-// 3. BuildError and CheckBuild read the device's error on the calling
-//    thread, which reading clears, and turn it into kResourceExhausted
-//    when Embree ran out of memory, kUnavailable otherwise.
-// 4. NativeIsa asks the device whether it handles 16-ray packets natively,
-//    which only its AVX-512 kernels do; on arm64 it is always 2xNEON.
+// 1. Initialize creates one Embree device with Embree's default
+//    configuration. A second call finds the Embree device made.
+// 2. Every error Embree raises on the Embree device goes to umbra's log, as
+//    the embree component. The error also stays on the Embree device for
+//    CheckBuild to read.
+// 3. BuildError and CheckBuild read the error on the calling thread, which
+//    reading clears. They turn it into kResourceExhausted when Embree ran out
+//    of memory, and into kUnavailable otherwise.
+// 4. NativeIsa asks the Embree device whether it handles 16-ray packets
+//    natively. Only its AVX-512 kernels do. On arm64 the ISA is always
+//    2xNEON.
 
 #include "umbra/ext/embree/embree.h"
 
@@ -40,13 +41,15 @@ using ::umbra::core::ErrorCode;
 using ::umbra::core::LogComponent;
 using ::umbra::core::LogLevel;
 
-// The process's Embree device, released at exit.
+// The owner of the process's Embree device. A static, it releases the
+// Embree device at exit.
 core::HandleOwner<RTCDevice, rtcReleaseDevice>& OwnedDevice() {
   static core::HandleOwner<RTCDevice, rtcReleaseDevice> device;
   return device;
 }
 
-// The device's error function: every error Embree reports.
+// The Embree device's error function. It logs every error Embree reports,
+// with Embree's text for the code and its message.
 void LogError(void* /*user*/, RTCError code, const char* const message) {
   if (code == RTC_ERROR_NONE) {
     return;
@@ -85,8 +88,8 @@ std::expected<void, Error> Initialize() {
 RTCDevice UMBRA_NULLABLE ProcessDevice() { return OwnedDevice().get(); }
 
 Error BuildError(RTCError code, std::string_view what) {
-  // Embree catches what it throws, std::bad_alloc included, and records
-  // it as RTC_ERROR_OUT_OF_MEMORY.
+  // Embree catches what it throws, std::bad_alloc included. It records a
+  // std::bad_alloc as RTC_ERROR_OUT_OF_MEMORY.
   return {
       code == RTC_ERROR_OUT_OF_MEMORY ? ErrorCode::kResourceExhausted
                                       : ErrorCode::kUnavailable,
