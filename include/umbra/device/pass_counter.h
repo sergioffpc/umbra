@@ -16,22 +16,21 @@
 // one fetch_add of the batch's size, renders them, and comes back for more
 // until the counter reaches the product's samples per pixel; the last batch is
 // cut there, so the product renders exactly the samples it asks for. This
-// balances the load without measuring anything: a device twice as fast comes
-// back twice as often, and so renders twice the passes, and the devices finish
-// within about one batch of each other. A batch amortizes the one atomic
-// operation over every pixel of several passes, so the counter is touched once
-// per batch, outside the hot path. So is everything else the devices share
-// while a product renders: the counter's stop flag, the product's progress, a
-// checkpoint's copy request and the host's film a copy writes, each between two
-// batches. Within a batch, a device reads only its own memory
-// (docs/adr/0013-devices-render-from-their-own-memory.md). Each kind of device
-// takes batches of its own size, large enough to fill its hardware.
+// balances the load: a device twice as fast has twice the passes rendered when
+// it comes back, and the devices finish within about one batch of each other. A
+// batch amortizes the one atomic operation over every pixel of several passes,
+// so the counter is touched once per batch, outside the hot path. So is
+// everything else the devices share while a product renders: the counter's stop
+// flag, the product's progress, a checkpoint's copy request and the host's film
+// a copy writes, each between two batches. Within a batch, a device reads only
+// its own memory (docs/adr/0013-devices-render-from-their-own-memory.md). Each
+// device takes batches that last about as long as every other's, their passes
+// following the time it measures per pass (include/umbra/device/batch_size.h).
 //
 // The loop every device renders a product with, PassCounter::ForEachBatch,
-// takes the batches from the counter, records each into the device's
-// BatchLog when a trace asks for it (see include/umbra/device/batch_log.h),
-// and counts it into the product's progress. Traced or not, the log counts
-// the passes, and the time a feed kept the device waiting.
+// takes the batches from the counter, times each, which sizes the next one,
+// records it into the device's BatchLog (see
+// include/umbra/device/batch_log.h), and counts it into the product's progress.
 
 #pragma once
 
@@ -47,6 +46,7 @@
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/pass_ranges.h"
 
@@ -264,18 +264,18 @@ class PassCounter {
     return stopped_.load(std::memory_order_relaxed);
   }
 
-  // Allocates `log`'s records, then takes batches of `size` passes until
-  // none is left, from its feed when it has one, and has `render` render
-  // each, a PassBatch, into a std::expected<void, E>, then records it into
-  // `log`, when it records, counts it into the progress, and tells the
-  // feed, if any, that it is rendered (PassFeed::Rendered): it stops at
-  // the first batch `render` fails to render, and returns its failure. It is
-  // the loop every device renders a product with, on the thread that drives
-  // it, in the device's own memory; `size` is that kind of device's batch
-  // size.
+  // Allocates `log`'s records, then takes batches as large as `size` says
+  // until none is left, from its feed when it has one, and has `render`
+  // render each, a PassBatch, into a std::expected<void, E>, then takes its
+  // time into `size`, records it into `log`, counts it into the progress, and
+  // tells the feed, if any, that it is rendered (PassFeed::Rendered): it
+  // stops at the first batch `render` fails to render, and returns its
+  // failure. It is the loop every device renders a product with, on the
+  // thread that drives it, in the device's own memory, with a BatchSize of
+  // its own.
   template <typename Render>
   [[nodiscard]] std::invoke_result_t<const Render&, PassBatch> ForEachBatch(
-      std::uint32_t size, BatchLog& log, const Render& render) {
+      BatchSize size, BatchLog& log, const Render& render) {
     using Result = std::invoke_result_t<const Render&, PassBatch>;
     return ForEachBatch(size, log, render, [] { return Result(); });
   }
@@ -286,30 +286,22 @@ class PassCounter {
   // as a batch's does.
   template <typename Render, typename Idle>
   [[nodiscard]] std::invoke_result_t<const Render&, PassBatch> ForEachBatch(
-      std::uint32_t size, BatchLog& log, const Render& render,
-      const Idle& idle) {
+      BatchSize size, BatchLog& log, const Render& render, const Idle& idle) {
     using Result = std::invoke_result_t<const Render&, PassBatch>;
     log.Allocate();
-    const bool recording = log.IsRecording();
     IdleCall<Result, Idle> waiting(idle);
-    for (PassBatch batch = NextTimed(size, waiting, log); !batch.IsEmpty();
-         batch = NextTimed(size, waiting, log)) {
+    for (PassBatch batch = NextTimed(size.Next(), waiting, log);
+         !batch.IsEmpty(); batch = NextTimed(size.Next(), waiting, log)) {
       if (!waiting.result().has_value()) {
         return waiting.result();
       }
-      const auto start = recording ? std::chrono::steady_clock::now()
-                                   : std::chrono::steady_clock::time_point();
+      const auto start = std::chrono::steady_clock::now();
       if (auto rendered = render(batch); !rendered.has_value()) {
         return rendered;
       }
-      if (recording) {
-        log.Record({
-            .first = batch.first,
-            .passes = batch.size(),
-            .time = std::chrono::steady_clock::now() - start,
-        });
-      }
-      log.Count(batch.size());
+      const auto time = std::chrono::steady_clock::now() - start;
+      size.Rendered(batch.size(), time);
+      log.Record({.first = batch.first, .passes = batch.size(), .time = time});
       if (progress_ != nullptr) {
         progress_->Add(batch.size());
       }

@@ -52,6 +52,7 @@
 #include <vector>
 
 #include "umbra/core/error.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/image.h"
@@ -68,8 +69,8 @@ using Batches = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
 Batches TakeAll(PassCounter& passes, std::uint32_t size) {
   Batches batches;
   BatchLog unrecorded;
-  const std::expected<void, std::string> rendered =
-      passes.ForEachBatch(size, unrecorded, [&](PassBatch batch) {
+  const std::expected<void, std::string> rendered = passes.ForEachBatch(
+      BatchSize::Fixed(size), unrecorded, [&](PassBatch batch) {
         batches.emplace_back(batch.first, batch.end);
         return std::expected<void, std::string>();
       });
@@ -77,7 +78,7 @@ Batches TakeAll(PassCounter& passes, std::uint32_t size) {
   return batches;
 }
 
-// A log of room for 2 batches handed 3 keeps the first 2.
+// A log of room for 2 batches handed 3 keeps the first 2, and counts all 3.
 TEST(BatchLogTest, KeepsTheFirstBatchesOnceFull) {
   BatchLog log(2);
   log.Allocate();
@@ -86,6 +87,9 @@ TEST(BatchLogTest, KeepsTheFirstBatchesOnceFull) {
   }
   ASSERT_EQ(log.records().size(), 2U);
   EXPECT_EQ(log.records()[1].first, 1U);
+  EXPECT_EQ(log.batches(), 3U);
+  EXPECT_EQ(log.passes(), 3U);
+  EXPECT_EQ(log.time(), std::chrono::seconds(3));
 }
 
 // A feed that hands out `passes` passes one batch at a time, and before
@@ -116,9 +120,9 @@ class WaitingFeed final : public PassFeed {
   std::uint32_t next_ = 0;
 };
 
-// A log that records no batch still counts the passes its device rendered
-// and the time it waited for its feed: a render node reports both for
-// every device, traced or not.
+// A log that keeps no batch still counts them, the passes its device
+// rendered and the time it waited for its feed: a render node reports them
+// for every device, traced or not.
 TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
   constexpr std::chrono::milliseconds kWait{20};
   WaitingFeed feed(6, kWait);
@@ -126,7 +130,7 @@ TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
   BatchLog unrecorded;
   int idles = 0;
   const std::expected<void, std::string> rendered = passes.ForEachBatch(
-      2, unrecorded,
+      BatchSize::Fixed(2), unrecorded,
       [](PassBatch /*batch*/) { return std::expected<void, std::string>(); },
       [&idles] {
         ++idles;
@@ -135,6 +139,7 @@ TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
   ASSERT_TRUE(rendered.has_value());
   EXPECT_EQ(idles, 2);
   EXPECT_EQ(unrecorded.passes(), 6U);
+  EXPECT_EQ(unrecorded.batches(), 3U);
   EXPECT_GE(unrecorded.waited(), 2 * kWait);
   EXPECT_TRUE(unrecorded.records().empty());
 }
@@ -144,7 +149,7 @@ TEST(BatchLogTest, CountsNoWaitWithoutAFeed) {
   PassCounter passes(5);
   BatchLog unrecorded;
   const std::expected<void, std::string> rendered = passes.ForEachBatch(
-      2, unrecorded,
+      BatchSize::Fixed(2), unrecorded,
       [](PassBatch /*batch*/) { return std::expected<void, std::string>(); });
   ASSERT_TRUE(rendered.has_value());
   EXPECT_EQ(unrecorded.passes(), 5U);
@@ -231,8 +236,8 @@ TEST(PassCounterTest, StopsAtTheFirstBatchItFailsToRender) {
   Batches batches;
   BatchLog unrecorded;
 
-  const std::expected<void, std::string> rendered =
-      passes.ForEachBatch(1, unrecorded, [&](PassBatch batch) {
+  const std::expected<void, std::string> rendered = passes.ForEachBatch(
+      BatchSize::Fixed(1), unrecorded, [&](PassBatch batch) {
         batches.emplace_back(batch.first, batch.end);
         return batch.first == 1 ? std::expected<void, std::string>(
                                       std::unexpected("pass 1 failed"))
@@ -503,8 +508,8 @@ TEST(PassCounterTest, HandsOutNothingOnceStopped) {
   PassCounter passes(64);
   BatchLog unrecorded;
   std::uint32_t taken = 0;
-  const std::expected<void, std::string> rendered =
-      passes.ForEachBatch(4, unrecorded, [&](PassBatch batch) {
+  const std::expected<void, std::string> rendered = passes.ForEachBatch(
+      BatchSize::Fixed(4), unrecorded, [&](PassBatch batch) {
         taken += batch.size();
         if (taken == 8) {
           passes.Stop();
@@ -562,7 +567,7 @@ TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
       return std::expected<void, core::Error>();
     };
     const std::expected<void, core::Error> rendered = passes.ForEachBatch(
-        size, unrecorded,
+        BatchSize::Fixed(size), unrecorded,
         [&](PassBatch batch) -> std::expected<void, core::Error> {
           RenderBatch(film, hand_off.passes(), batch);
           return hand_off.AfterBatch(batch, copy);
@@ -674,7 +679,7 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
       return std::expected<void, core::Error>();
     };
     const std::expected<void, core::Error> rendered = passes.ForEachBatch(
-        size, unrecorded,
+        BatchSize::Fixed(size), unrecorded,
         [&](PassBatch batch) -> std::expected<void, core::Error> {
           RenderBatch(film, hand_off.passes(), batch);
           return hand_off.AfterBatch(batch, copy);
@@ -858,8 +863,8 @@ void RenderResumed(PassCounter& passes, HostFilm& film, Tally& tally,
   std::vector<double> sums(kMeans, 0.0);
   PassRanges ranges;
   BatchLog unrecorded;
-  const std::expected<void, std::string> result =
-      passes.ForEachBatch(size, unrecorded, [&](PassBatch batch) {
+  const std::expected<void, std::string> result = passes.ForEachBatch(
+      BatchSize::Fixed(size), unrecorded, [&](PassBatch batch) {
         for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
           tally.at(pass).fetch_add(1);
           for (std::size_t value = 0; value < sums.size(); ++value) {

@@ -20,9 +20,10 @@
 // weighted by their counts of it, which is the mean of all its samples, and
 // its count the sum of theirs. Each plane merges as its fold kind says
 // (FoldPixels): a plane of means value by value, a plane of ranked entries
-// pixel by pixel. The films merge in a fixed order, so the same counts give
-// the same image; one device gives the same image bit for bit from run to
-// run.
+// pixel by pixel. The films merge in a fixed order, so films of the same
+// passes give the same image. From run to run the image is the same up to
+// rounding: each device's batches follow the time it measures, and a running
+// mean rounds by how its passes were cut into batches.
 //
 // On a render node of a distributed render, the devices' films go to the
 // coordinator as partial films, each of the passes rendered since the one

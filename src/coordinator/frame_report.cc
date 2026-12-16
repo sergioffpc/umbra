@@ -208,6 +208,22 @@ std::string_view FitName(render::CommitFit fit) {
   return fit == render::CommitFit::kFits ? "fits" : "sat_out";
 }
 
+// A device's render of a product: its passes, its batches and the mean time
+// of one, its time and, of that, its time waiting for work.
+Value DeviceProductOf(const remote::DeviceProductFigures& product) {
+  return Object{
+      {.name = "passes", .value = product.passes},
+      {.name = "batches", .value = product.batches},
+      {
+          .name = "batch_seconds",
+          .value = product.batches > 0 ? Value(SecondsOf(product.batch_time))
+                                       : Value(),
+      },
+      {.name = "seconds", .value = SecondsOf(product.time)},
+      {.name = "waiting_seconds", .value = SecondsOf(product.waiting)},
+  };
+}
+
 // A device's part of the frame on a render node: its name and kind, its
 // fit, its commit, its passes and render of each product, and its time
 // waiting for work.
@@ -220,11 +236,7 @@ Value DeviceOf(const remote::DeviceFigures& device,
   products.reserve(device.products.size());
   for (const remote::DeviceProductFigures& product : device.products) {
     passes += product.passes;
-    products.emplace_back(Object{
-        {.name = "passes", .value = product.passes},
-        {.name = "seconds", .value = SecondsOf(product.time)},
-        {.name = "waiting_seconds", .value = SecondsOf(product.waiting)},
-    });
+    products.emplace_back(DeviceProductOf(product));
   }
   return Object{
       {.name = "name", .value = device.name},

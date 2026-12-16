@@ -8,6 +8,7 @@ umbra_add_test(
   umbra_device_tests
   SOURCES
   accel_update_test.cc
+  batch_size_test.cc
   change_set_check_test.cc
   change_set_test.cc
   cpu_copies_test.cc

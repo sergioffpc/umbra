@@ -41,7 +41,7 @@ Sources (`src/device/cpu/`):
 - `render.h`: its render state, everything its batches read, made on its
   arena: its copies and BVHs, its film and sampler's cache, and the inputs
   of the batch it renders; and the render of the sample passes it takes,
-  `kPassesPerBatch` at a time, each batch cut into square tiles of the data
+  in batches of about `kBatchTarget`, each cut into square tiles of the data
   window, `kTileSize` pixels a side, and `[[clang::nonblocking]]` within a
   tile, and the copy of its film
   into the host's after a batch when a `CopyRequest` asks, and once at the

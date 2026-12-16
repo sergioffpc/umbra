@@ -98,7 +98,7 @@ class UMBRA_OWNER Module {
   // A device on the usable GPU of CUDA ordinal `ordinal`, named
   // gpu<ordinal>, which commits into the GPU's memory and renders through
   // the module: the module must stay loaded while it lives. It renders a
-  // product in batches of kPassesPerLaunch sample passes, one launch each
+  // product in batches of about device::kBatchTarget, one launch each
   // over the whole data window, and copies its film into host memory once
   // the counter is exhausted, and after a batch when a copy request asks
   // (device::CopyRequest). Fails with kUnavailable, and the cause, when the

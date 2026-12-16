@@ -242,7 +242,11 @@ remote::RenderNodeFigures FiguresOfAFrame() {
       .name = "cpu0",
       .fit = render::CommitFit::kFits,
       .commit = {},
-      .products = {{.passes = 4, .time = {}, .waiting = {}}},
+      .products = {{.passes = 4,
+                    .batches = 1,
+                    .batch_time = {},
+                    .time = {},
+                    .waiting = {}}},
       .waiting = {},
   });
   figures.scene_file_system = "ext4";

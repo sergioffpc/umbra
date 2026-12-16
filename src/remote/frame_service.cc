@@ -63,6 +63,18 @@ std::string ListOf(std::span<const std::string> paths) {
   return list.empty() ? "none" : list;
 }
 
+// A device's render of a product, `rendered`, as kFigures carries it.
+DeviceProductFigures ProductFiguresOf(
+    const render::DeviceRenderStatistics& rendered) {
+  return {
+      .passes = rendered.passes,
+      .batches = rendered.batches,
+      .batch_time = rendered.batch_time,
+      .time = rendered.time,
+      .waiting = rendered.waiting,
+  };
+}
+
 }  // namespace
 
 void Beat(const std::stop_token& stop, Outbox& outbox, const FrameFeeds& feeds,
@@ -377,14 +389,9 @@ DeviceFigures FrameService::DeviceFiguresOf(
     const auto rendered =
         std::ranges::find(product.render.devices, device.name,
                           &render::DeviceRenderStatistics::name);
-    DeviceProductFigures& figures = device.products.emplace_back();
-    if (rendered != product.render.devices.end()) {
-      figures = {
-          .passes = rendered->passes,
-          .time = rendered->time,
-          .waiting = rendered->waiting,
-      };
-    }
+    const DeviceProductFigures& figures = device.products.emplace_back(
+        rendered != product.render.devices.end() ? ProductFiguresOf(*rendered)
+                                                 : DeviceProductFigures());
     device.waiting += figures.waiting;
   }
   device.waiting += tail;
