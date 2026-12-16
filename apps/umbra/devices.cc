@@ -9,10 +9,10 @@
 //    alike (docs/adr/0062-gpu-devices-on-both-architectures.md).
 // 2. RenderDevices names a device for every CPU node, then for every GPU
 //    the module calls usable, in CUDA ordinal order.
-// 3. ResolveDevices takes "all", or no value, for every device and "none"
-//    for no device, or splits --devices at commas and looks each name up,
-//    keeping the order given and rejecting empty, unknown or repeated
-//    names.
+// 3. ResolveDevices takes "all", or no value, for every device a render may
+//    use, and "none" for no device. Otherwise it splits --devices at commas and
+//    looks each name up, in the order given. It rejects empty, unknown and
+//    repeated names, and the GPUs, which compute no light (CanRender).
 // 4. CreateDevices makes a CPU device per chosen node and a GPU device per
 //    chosen GPU, loading the GPU module on the first GPU only.
 
@@ -32,6 +32,7 @@
 
 #include "umbra/core/cpu_topology.h"
 #include "umbra/core/error.h"
+#include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
@@ -53,6 +54,29 @@ using ::umbra::device::gpu::GpuUsability;
 // which main reports as a usage error.
 Error DeviceError(std::string message) {
   return {ErrorCode::kInvalidArgument, std::move(message)};
+}
+
+// Whether `spec`, a --devices value, asks for every device a render may use.
+bool IsEveryDevice(std::string_view spec) {
+  return spec.empty() || spec == "all";
+}
+
+// The device of `devices` named `name`. Fails when there is none, or when a
+// render may not use it.
+std::expected<RenderDevice, Error> FindDevice(
+    std::string_view name, std::span<const RenderDevice> devices) {
+  const auto found = std::ranges::find(devices, name, &RenderDevice::name);
+  if (found == devices.end()) {
+    return std::unexpected(DeviceError(std::format(
+        "unknown device '{}'; run umbra devices to list them", name)));
+  }
+  if (!CanRender(found->kind)) {
+    return std::unexpected(DeviceError(std::format(
+        "device '{}' cannot render: GPU devices compute no light, only CPU "
+        "devices do; name CPU devices, such as --devices=cpu0",
+        name)));
+  }
+  return *found;
 }
 
 // The GPUs the GPU module describes, from its default path, or why there are
@@ -150,10 +174,35 @@ std::vector<RenderDevice> RenderDevices(const Hardware& hardware) {
   return devices;
 }
 
+bool CanRender(DeviceKind kind) { return kind == DeviceKind::kCpu; }
+
+void WarnDevicesLeftOut(std::string_view spec,
+                        std::span<const RenderDevice> devices) {
+  if (!IsEveryDevice(spec)) {
+    return;
+  }
+  std::string names;
+  for (const RenderDevice& device : devices) {
+    if (!CanRender(device.kind)) {
+      names += names.empty() ? device.name : std::format(", {}", device.name);
+    }
+  }
+  if (!names.empty()) {
+    UMBRA_LOG_WARNING(kDevice,
+                      "Rendering without {}: GPU devices compute no light, "
+                      "only CPU devices do",
+                      names);
+  }
+}
+
 std::expected<std::vector<RenderDevice>, Error> ResolveDevices(
     std::string_view spec, std::span<const RenderDevice> devices) {
-  if (spec.empty() || spec == "all") {
-    return std::vector<RenderDevice>(devices.begin(), devices.end());
+  if (IsEveryDevice(spec)) {
+    std::vector<RenderDevice> every(devices.begin(), devices.end());
+    std::erase_if(every, [](const RenderDevice& device) {
+      return !CanRender(device.kind);
+    });
+    return every;
   }
   if (spec == "none") {
     return std::vector<RenderDevice>();
@@ -169,16 +218,15 @@ std::expected<std::vector<RenderDevice>, Error> ResolveDevices(
       return std::unexpected(DeviceError(
           std::format("--devices={}: a device name is empty", spec)));
     }
-    const auto found = std::ranges::find(devices, name, &RenderDevice::name);
-    if (found == devices.end()) {
-      return std::unexpected(DeviceError(std::format(
-          "unknown device '{}'; run umbra devices to list them", name)));
+    auto found = FindDevice(name, devices);
+    if (!found.has_value()) {
+      return std::unexpected(found.error());
     }
     if (std::ranges::contains(chosen, name, &RenderDevice::name)) {
       return std::unexpected(
           DeviceError(std::format("device '{}' is given twice", name)));
     }
-    chosen.push_back(*found);
+    chosen.push_back(*std::move(found));
   }
   return chosen;
 }

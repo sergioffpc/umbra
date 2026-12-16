@@ -211,7 +211,8 @@ std::string OptixVersion(int version) {
 }
 
 // Appends the lines of `gpu`, one of `gpus`, whose driver, CUDA and OptiX
-// versions it shows: one line when it is unusable, three when it is.
+// versions it shows: one line when it is unusable. A usable one has three, and
+// one more that says renders leave it out.
 void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
                std::string& text) {
   // A GPU the runtime cannot read has no name or compute capability to show.
@@ -241,6 +242,10 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
   std::format_to(std::back_inserter(text), "\n{}{}CUDA {}, OptiX {}\n", kIndent,
                  driver, CudaVersion(gpus.cuda_driver_version),
                  OptixVersion(gpus.optix_version));
+  if (!CanRender(DeviceKind::kGpu)) {
+    std::format_to(std::back_inserter(text),
+                   "{}left out of renders: it computes no light\n", kIndent);
+  }
 }
 
 // Appends the lines of every GPU, or one "gpu  none" line, with the reason

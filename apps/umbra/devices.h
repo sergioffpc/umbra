@@ -68,7 +68,7 @@ enum class DeviceKind : std::uint8_t {
 // ordinal 0.
 [[nodiscard]] std::string DeviceName(DeviceKind kind, int index);
 
-// A device a render can use, as --devices names it; not yet created.
+// A device of the machine, as --devices names it; not yet created.
 struct RenderDevice {
   // Whether `index` is a NUMA node or a CUDA ordinal.
   DeviceKind kind = DeviceKind::kCpu;
@@ -78,17 +78,30 @@ struct RenderDevice {
   std::string name;
 };
 
-// The devices of `hardware` a render can use: the CPU nodes, then the usable
-// GPUs.
+// The devices of `hardware` that --devices can name: the CPU nodes, then the
+// usable GPUs.
 [[nodiscard]] std::vector<RenderDevice> RenderDevices(const Hardware& hardware);
 
-// The devices a --devices value names ("cpu0,gpu0"), in its order, among
-// `devices`; every device for "all" or an empty `spec`, and none for
-// "none", which only `umbra render` takes, to fork no render node of its
-// own and render with the render nodes of its cluster alone. Fails with
-// kInvalidArgument on an empty, unknown or repeated name.
+// Whether a render may use the devices of `kind`. CPU devices compute the light
+// of a scene. GPU devices compute none: they show the base color of what each
+// camera ray meets (include/umbra/integrator/placeholder.h). The devices of a
+// frame share its passes, so a GPU next to a CPU would mix two images.
+[[nodiscard]] bool CanRender(DeviceKind kind);
+
+// The devices a --devices value names ("cpu0,cpu1"), in its order, among
+// `devices`. "all" and an empty `spec` give every device a render may use (see
+// CanRender). "none" gives no device: only `umbra render` takes it, to fork no
+// render node of its own and render with the render nodes of its cluster alone.
+// Fails with kInvalidArgument on an empty, unknown or repeated name, and on the
+// name of a device that a render may not use.
 [[nodiscard]] std::expected<std::vector<RenderDevice>, core::Error>
 ResolveDevices(std::string_view spec, std::span<const RenderDevice> devices);
+
+// Warns, once, of the devices among `devices` that the --devices value `spec`
+// leaves out because a render may not use them, and says why. Only "all" and an
+// empty `spec` leave any out.
+void WarnDevicesLeftOut(std::string_view spec,
+                        std::span<const RenderDevice> devices);
 
 // The devices of a render, made from the RenderDevices it chose, and the GPU
 // module the GPU devices are made through, which outlives them.

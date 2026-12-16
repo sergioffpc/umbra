@@ -13,8 +13,8 @@ Umbra is a physically based path tracer for USD scenes, run from the command
 line. Give it a USD stage, and it renders the render products the stage's
 render settings describe, frame by frame, writing each one as an OpenEXR
 file with its color, albedo, normals, depth and denoised color. It renders
-on every CPU and NVIDIA GPU of the machine at once, or on the ones you
-choose, and you can watch the frames clear up, pass by pass, in
+on every NUMA node of the machine at once, or on the ones you choose, and you
+can watch the frames clear up, pass by pass, in
 [tev](https://github.com/Tom94/tev). Its lights behave as real lights do:
 every light lights everything, and the artistic controls USD offers (light
 linking, diffuse and specular multipliers, …) are ignored, with a warning.
@@ -46,17 +46,22 @@ works, applying my own ideas, without spending years developing it.
 ## Status
 
 Umbra is pre-1.0 and under active development. It reads a scene, commits it
-to its CPU and GPU devices and writes the render products, denoised color
-included, but its integrator is a placeholder that shades no light: the
-`depth` and `normal` render vars hold the scene's depth and normals, and
-`color` and `albedo` the base color of what each camera ray meets first,
-unlit: its material's (the diffuse color of a UsdPreviewSurface, the base
-color of a standard or OpenPBR surface), or a light's color. `color` sees it
-at four wavelengths per sample, so it is noisy in color at few samples per
-pixel, and shows no base color brighter than 1. A material
-whose base color is textured or read from a primvar, such as
-`displayColor`, shows 18% gray. **Until 1.0.0, any release
-may break compatibility**: breaking changes bump the minor version.
+to its devices, and writes the render products, denoised color included. It
+renders direct light alone:
+
+- **Light goes from a light to a surface, and from there to the camera.** No
+  light bounces from one surface to another. A ceiling above its lamp is black.
+- **Sphere, rect, disk and cylinder lights light the scene.** Distant lights,
+  dome lights and mesh lights light nothing, and Umbra warns of them.
+- **Every surface is matte**, in the base color of its material: the diffuse
+  color of a UsdPreviewSurface, or the base color of a standard or OpenPBR
+  surface. A base color that is textured, or read from a primvar such as
+  `displayColor`, renders as 18% gray.
+- **CPU devices render.** GPU devices compute no light, so a render leaves them
+  out, with a warning.
+
+**Until 1.0.0, any release may break compatibility**: breaking changes bump the
+minor version.
 
 ## Install
 
@@ -75,7 +80,7 @@ CPU, such as the Cortex-A72 of AWS Graviton and the Raspberry Pi 4, lacks
 some, and umbra stops on it with a fatal error that names what is
 missing. Both images carry the GPU module: an
 arm64 server or workstation with an NVIDIA GPU, such as an Ampere Altra with
-an RTX 50 series card, renders on it as an amd64 machine does. A Mac has no
+an RTX 50 series card, lists it as an amd64 machine does. A Mac has no
 NVIDIA GPU, so there `umbra devices` lists CPU devices only. Both images run
 natively, never under emulation. The entrypoint is `umbra`, which runs as
 user and group 65532 in `/work`, the directory to mount scenes and outputs
@@ -100,12 +105,12 @@ directory.
 
 On a host with an NVIDIA GPU, amd64 or arm64, with the NVIDIA Container
 Toolkit installed, `--device nvidia.com/gpu=all` gives the container the
-GPUs and their driver:
+GPUs and their driver. `umbra devices` then lists them, and renders run on the
+CPU devices alone:
 
 ```sh
-podman run --rm -t --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work:z" \
-  --device nvidia.com/gpu=all ghcr.io/sergioffpc/umbra:latest \
-  render scene.usda --devices=gpu0
+podman run --rm -t --device nvidia.com/gpu=all \
+  ghcr.io/sergioffpc/umbra:latest devices
 ```
 
 On a machine with several NUMA nodes, each CPU device keeps its memory on its

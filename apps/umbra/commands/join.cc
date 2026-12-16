@@ -132,7 +132,8 @@ std::expected<void, Error> IgnoreTerminalSignals() {
   return {};
 }
 
-// The devices of a render node: those --devices names, all by default, on
+// The devices of a render node: those --devices names, every one a
+// render may use by default, on
 // the hardware it read.
 struct NodeDevices {
   // The machine's hardware.
@@ -447,6 +448,8 @@ int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command) {
     return Failure(host.error());
   }
   PrintDevices(global, *node);
+  devices::WarnDevicesLeftOut(command.Value("devices"),
+                              devices::RenderDevices(node->hardware));
   auto finder = OpenFinder(parsed->cluster, options.interface);
   if (!finder.has_value()) {
     return Failure(finder.error());

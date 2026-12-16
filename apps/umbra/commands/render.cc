@@ -411,7 +411,8 @@ coordinator::RunRequest RunRequestOf(const RenderRequest& request,
 // node of the fork, unless `global` has -q; reads the hardware for them,
 // which the render node reads too, so that a --devices that names no
 // device is a usage error here, which the coordinator would otherwise wait
-// on forever for a render node that never joins. Fails with
+// on forever for a render node that never joins. Warns of the devices the
+// render leaves out, which the render node does not repeat. Fails with
 // kInvalidArgument for such a --devices, or as reading the hardware does.
 std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
                                        const RenderRequest& request) {
@@ -423,11 +424,12 @@ std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
       return std::unexpected(read.error());
     }
     hardware = *std::move(read);
-    auto resolved = devices::ResolveDevices(request.devices,
-                                            devices::RenderDevices(*hardware));
+    const auto every = devices::RenderDevices(*hardware);
+    auto resolved = devices::ResolveDevices(request.devices, every);
     if (!resolved.has_value()) {
       return std::unexpected(resolved.error());
     }
+    devices::WarnDevicesLeftOut(request.devices, every);
     chosen = *std::move(resolved);
   }
   if (global.Count("quiet") > 0) {
