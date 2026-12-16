@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Sets the calling thread's flush-to-zero state. Subnormal numbers, their
-// cost and why a renderer flushes them: see
-// include/umbra/core/floating_point.h.
+// Sets the calling thread's flush-to-zero state.
+// include/umbra/core/floating_point.h explains subnormal numbers, their cost
+// and why a renderer flushes them.
 //
 // On amd64:
 //
 // 1. Set MXCSR's flush-to-zero bit (bit 15, FZ) through the SSE intrinsic.
-// 2. Set its denormals-are-zero bit (bit 6, DAZ) through the SSE3 one; each
-//    macro reads MXCSR, changes its bit and writes it back, so the rounding
-//    mode and exception masks stay as they were.
+// 2. Set MXCSR's denormals-are-zero bit (bit 6, DAZ) through the SSE3
+//    intrinsic.
+//
+// Each macro reads MXCSR, changes its bit and writes MXCSR back. The
+// rounding mode and the exception masks stay as they were.
 //
 // On arm64:
 //
 // 1. Read FPCR through the ACLE's system register intrinsic.
-// 2. Set its flush-to-zero bit (bit 24, FZ), which flushes the subnormal
-//    inputs and results of single- and double-precision arithmetic both,
-//    and write it back, so the rounding mode and the other controls stay as
-//    they were.
+// 2. Set FPCR's flush-to-zero bit (bit 24, FZ). FZ flushes the subnormal
+//    inputs and results of both single and double precision.
+// 3. Write FPCR back. The rounding mode and the other controls stay as they
+//    were.
 
 #include "umbra/core/floating_point.h"
 
@@ -36,8 +38,8 @@ namespace umbra::core {
 #ifdef __aarch64__
 namespace {
 
-// FPCR's bit 24, FZ: alone it does on arm64 what MXCSR's FTZ and DAZ do
-// together, for inputs and results both.
+// Is FPCR's bit 24, FZ. On arm64 it alone does what MXCSR's FTZ and DAZ do
+// together, for both inputs and results.
 constexpr std::uint64_t kFpcrFlushToZero = std::uint64_t{1} << 24U;
 
 }  // namespace

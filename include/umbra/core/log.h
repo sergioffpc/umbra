@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's log: the messages the libraries report, each at a level and from
-// a component, through the sink installed at run time. Core reports what
-// happens; the app presents it
-// (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md), as
-// docs/adr/0002-cli-diagnostics-on-stderr.md says the user sees it.
+// umbra's log: the messages the libraries report. Each message has a level
+// and a component, and goes through the sink installed at run time. Core
+// reports what happens, and the app presents it
+// (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md). What
+// the user sees is in docs/adr/0002-cli-diagnostics-on-stderr.md.
 //
-// A filter (LogFilter) holds the least severe level enabled for each
-// component. A message whose level is enabled reaches the sink as it was
-// logged, unformatted, with its level, component and source line; the
-// UMBRA_LOG_* macros format their message only when its level is enabled.
-// With no sink installed, as for a library used without the app or in a
-// test, no level is enabled: nothing is formatted, and nothing is written.
+// The filter. A filter (LogFilter) holds, for each component, the least
+// severe level it enables.
+//
+// The sink. A message whose level is enabled reaches the sink as it was
+// logged. It carries no prefix, and comes with its level, component and
+// source line. The app's sink formats it for the user.
+//
+// The cost. The UMBRA_LOG_* macros format their message only when its
+// level is enabled. With no sink installed, no level is enabled. That is
+// the case for a library used without the app, or in a test. Then nothing
+// is formatted, and nothing is written.
 
 #pragma once
 
@@ -30,11 +35,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::core {
 
 // The level of a message, from the most to the least severe. A threshold
-// enables its level and the more severe ones.
+// enables its own level and the more severe ones.
 enum class LogLevel : std::uint8_t {
-  // The error umbra gives up on, before it exits.
+  // An error that umbra gives up on, before it exits.
   kFatal,
-  // A failure umbra reports and goes on from.
+  // A failure that umbra reports and goes on from.
   kError,
   // Something the user may want to fix, such as an input umbra ignores.
   kWarning,
@@ -42,11 +47,11 @@ enum class LogLevel : std::uint8_t {
   kInfo,
   // Detail for a developer.
   kDebug,
-  // Per-frame or per-call detail; compiled only in debug builds.
+  // Detail per frame or per call. Only debug builds compile it.
   kTrace,
 };
 
-// The part of umbra, or the library, a message comes from.
+// The part of umbra, or the library, that a message comes from.
 enum class LogComponent : std::uint8_t {
   // umbra's own core and command line.
   kCore,
@@ -70,15 +75,15 @@ enum class LogComponent : std::uint8_t {
   kDevice,
   // Open Image Denoise.
   kOidn,
-  // A coordinator and its render nodes: how they find each other by mDNS, their
-  // connections and their handshake.
+  // A coordinator and its render nodes: how they find each other by mDNS,
+  // their connections and their handshake.
   kCluster,
   // FFmpeg, and libaom through it: the encoding of movies.
   kFfmpeg,
 };
 
-// The number of LogComponent enumerators, which index LogFilter's array;
-// it changes with them.
+// The number of LogComponent enumerators, which index LogFilter's array.
+// It changes when they change.
 inline constexpr std::size_t kLogComponentCount = 13;
 
 // The name of a level, as the user reads it ("warning").
@@ -87,10 +92,11 @@ inline constexpr std::size_t kLogComponentCount = 13;
 // The name of a component, as the user reads it ("gpu").
 [[nodiscard]] std::string_view LogComponentName(LogComponent component);
 
-// Whether trace messages exist in this build: only debug builds have them.
+// Whether trace messages exist in this build. Only debug builds have them.
 [[nodiscard]] bool IsTraceCompiled();
 
-// The threshold of every component: the least severe level it enables.
+// The threshold of every component. A threshold is the least severe level
+// that the component enables.
 class LogFilter {
  public:
   // Every component at `threshold`.
@@ -109,19 +115,19 @@ class LogFilter {
   std::array<LogLevel, kLogComponentCount> thresholds_{};
 };
 
-// Where a message comes from: a source file, relative to the repository, and
-// a line in it.
+// Where a message comes from: a source file, relative to the repository,
+// and a line in it.
 struct LogOrigin {
-  // The source file ("src/device/gpu/module.cc"): the build maps the
-  // repository's path away. The view must outlive the call it is passed to,
-  // as std::source_location's string literal does.
+  // The source file ("src/device/gpu/module.cc"). The build maps the
+  // repository's path away. The view outlives the call that takes it, as
+  // std::source_location's string literal does.
   std::string_view file;
-  // The line, from 1; 0 when unknown.
+  // The line, counted from 1. Zero when unknown.
   std::uint32_t line = 0;
 };
 
-// Where the messages of enabled levels go, installed at run time
-// (SetLogSink): the app's presentation, or a test's record.
+// Where the messages of enabled levels go. The sink is installed at run
+// time (SetLogSink). It is the app's presentation, or a test's record.
 class LogSink {
  public:
   LogSink() = default;
@@ -131,35 +137,36 @@ class LogSink {
   LogSink& operator=(LogSink&&) = delete;
   virtual ~LogSink() = default;
 
-  // Takes `message`, logged at `level` from `component` at `origin`, as it
-  // was logged: unformatted, with the newlines it has. Called from any
-  // thread, several at once.
+  // Takes `message`, logged at `level` from `component` at `origin`. The
+  // message is as it was logged: no prefix, with the newlines it has. Any
+  // thread calls this, several at once.
   virtual void Write(LogLevel level, LogComponent component,
                      std::string_view message, LogOrigin origin) = 0;
 };
 
-// Sets the thresholds every message is checked against; info for every
-// component until it is called. Any thread may call it.
+// Sets the thresholds that every message is checked against. Until it is
+// called, every component is at info. Any thread may call it.
 void SetLogFilter(const LogFilter& filter);
 
-// Installs `sink`, or none when null: enabled messages go to it from now
-// on. The sink must outlive every log call that may read it. Call it at
-// startup, before other threads log.
+// Installs `sink`, or no sink when `sink` is null. Enabled messages go to
+// it from now on. The sink outlives every log call that may read it. Call
+// this at startup, before other threads log.
 void SetLogSink(LogSink* UMBRA_NULLABLE sink);
 
-// Whether a message of `level` from `component` is enabled: a sink is
-// installed, and the filter enables the level. One comparison and two
-// relaxed loads, so a caller may ask before making a costly message.
+// Whether a message of `level` from `component` is enabled. It is enabled
+// when a sink is installed and the filter enables the level. The check is
+// two relaxed loads and a comparison. So a caller may ask before it makes
+// a costly message.
 [[nodiscard]] bool IsLogEnabled(LogComponent component, LogLevel level);
 
-// Hands `message` to the sink when its level is enabled; a trace message
-// names `origin`. For callers that already have the message, such as the
-// libraries' log callbacks and the GPU module; code that formats one uses
-// the UMBRA_LOG_* macros.
+// Hands `message` and `origin` to the sink when its level is enabled. The
+// app's sink shows `origin` on trace lines only. LogAt suits callers that
+// already have the message, such as the libraries' log callbacks and the
+// GPU module. Code that formats a message uses the UMBRA_LOG_* macros.
 void LogAt(LogLevel level, LogComponent component, std::string_view message,
            LogOrigin origin);
 
-// LogAt, from the caller's line.
+// Calls LogAt with the caller's source line as the origin.
 inline void Log(
     LogLevel level, LogComponent component, std::string_view message,
     std::source_location location = std::source_location::current()) {
@@ -169,9 +176,9 @@ inline void Log(
 
 }  // namespace umbra::core
 
-// Logs a std::format message at a level, from a component, given by the
-// names of their enumerators: UMBRA_LOG_INFO(kGpu, "{} GPUs", count). The
-// arguments are not evaluated when the level is disabled.
+// Logs a std::format message at a level, from a component. The macro takes
+// the names of their enumerators: UMBRA_LOG_INFO(kGpu, "{} GPUs", count).
+// When the level is disabled, the arguments are not evaluated.
 // NOLINTBEGIN(cppcoreguidelines-macro-usage): a function would format its
 // arguments even when the level is disabled.
 #define UMBRA_LOG_AT(level, component, ...)                            \
@@ -182,7 +189,7 @@ inline void Log(
                             std::format(__VA_ARGS__))                  \
        : void())
 
-// UMBRA_LOG_AT at each level but kFatal, which its few callers log with
+// UMBRA_LOG_AT at each level but kFatal. The few fatal messages go through
 // Log.
 #define UMBRA_LOG_ERROR(component, ...) \
   UMBRA_LOG_AT(kError, component, __VA_ARGS__)
@@ -193,7 +200,7 @@ inline void Log(
 #define UMBRA_LOG_DEBUG(component, ...) \
   UMBRA_LOG_AT(kDebug, component, __VA_ARGS__)
 
-// Trace messages are type-checked in every build but exist only in debug
+// Trace messages are type-checked in every build. They exist only in debug
 // builds.
 #ifdef NDEBUG
 #define UMBRA_LOG_TRACE(component, ...) \

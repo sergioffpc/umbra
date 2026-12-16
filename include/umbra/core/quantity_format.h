@@ -2,12 +2,13 @@
 // Copyright The Umbra Authors
 //
 // How a quantity, a fraction, an index and a count are written for a
-// person (docs/adr/0069-quantities-carry-their-unit.md, rule 11): a
-// std::formatter for each, so that std::format("{}", distance) and every
-// line of the log write a value with its unit, scaled to be read at a
-// glance. Host-only, since std::format is not on a GPU.
+// person (docs/adr/0069-quantities-carry-their-unit.md, rule 11). This file
+// gives each a std::formatter. std::format("{}", distance) and every line
+// of the log then write a value with its unit. The value is scaled to be
+// read at a glance. The file is host-only, since std::format is not on a
+// GPU.
 //
-// A quantity is scaled as its unit declares (include/umbra/core/quantity.h):
+// A quantity scales as its unit declares (include/umbra/core/quantity.h):
 //
 //   1 mm   10 km   2.5 µm      SI prefixes, a step of 1000
 //   1.5 KiB   900 B   3 GiB    binary prefixes, a step of 1024
@@ -16,29 +17,36 @@
 //   6500 K   550 nm   90°      no prefix at all
 //
 // A number has three significant digits, as many as a person compares at a
-// glance, and never fewer than the digits of its whole part ("1023 B"); the
-// zeros that end a decimal are left out ("1.5 KiB", not "1.50 KiB"). Below
-// a minute, a duration takes an SI prefix of the second; from a minute, it
-// is written in whole seconds, and from an hour in whole minutes. A unit of
-// time divisions holds seconds. An angle is written in degrees, whatever it
-// holds, since few people read radians, and its sign follows the number at
-// once.
+// glance. It never has fewer digits than its whole part ("1023 B"). The
+// zeros that end a decimal are dropped: "1.5 KiB", not "1.50 KiB".
 //
-// A column of values that must align fixes its unit in the format:
-// std::format("{:MiB}", size) writes "1024 MiB" for a GiB. The unit is
-// one the quantity's own scales to (a prefix of its symbol, or ns, µs, ms,
-// s, min and h for a duration); any other is a broken invariant, and a
-// compile error when the format string is a constant; at run time, as
-// with std::vformat, it aborts, since umbra throws no exception.
+// A duration's unit holds seconds. Below a minute, a duration takes an SI
+// prefix of the second. From a minute, it is written in whole seconds. From
+// an hour, it is written in whole minutes.
 //
-// A fraction (include/umbra/core/fraction.h) is written as a percentage,
-// with three significant digits ("12.5 %"); an index and a count
-// (include/umbra/core/index.h) as their numbers, with the format options
-// of an integer's.
+// An angle is written in degrees, whatever unit holds it, since few people
+// read radians. The degree sign follows the number with no space.
 //
-// What programs read, JSON, reports for machines, the wire and the files,
-// keeps raw numbers, with the unit in the key's name; these are for people
-// only.
+// A column of values that must align fixes its unit in the format.
+// std::format("{:MiB}", size) writes "1024 MiB" for a GiB. The fixed unit
+// must be one the quantity's own unit scales to:
+//
+// - for SI or binary scaling, the unit's symbol under one of its prefixes;
+// - for a duration, ns, µs, ms, s, min or h;
+// - for a fixed unit, its symbol.
+//
+// Any other unit breaks an invariant. With a constant format string, it is
+// a compile error. At run time, as with std::vformat, it aborts, since
+// umbra throws no exception.
+//
+// A fraction (include/umbra/core/fraction.h) is written as a percentage
+// with three significant digits ("12.5 %"). An index and a count
+// (include/umbra/core/index.h) are written as their numbers, with the
+// format options of an integer.
+//
+// These formats are for people only. What programs read keeps raw numbers,
+// with the unit in the key's name: JSON, reports for machines, the wire
+// and the files.
 
 #pragma once
 
@@ -58,29 +66,30 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::core::quantity_format_internal {
 
-// The SI prefixes, from pico to tera, each 1000 times the one before.
+// The SI prefixes, from pico to tera. Each is 1000 times the one before.
 inline constexpr std::array<std::string_view, 9> kSiPrefixes{
     "p", "n", "µ", "m", "", "k", "M", "G", "T",
 };
 // The index of no prefix in kSiPrefixes.
 inline constexpr std::size_t kSiUnprefixed = 4;
 
-// The binary prefixes, from none to exbi, each 1024 times the one before.
+// The binary prefixes, from none to exbi. Each is 1024 times the one
+// before.
 inline constexpr std::array<std::string_view, 7> kBinaryPrefixes{
     "", "Ki", "Mi", "Gi", "Ti", "Pi", "Ei",
 };
 
 // A unit of time a format may fix.
 struct TimeUnit {
-  // Its symbol, as a format names it.
+  // The unit's symbol, as a format names it.
   std::string_view symbol;
-  // Its length, in seconds: the formatter's own table, where time becomes
-  // text.
+  // The unit's length in seconds. This table belongs to the formatter,
+  // where time becomes text.
   // NOLINTNEXTLINE(umbra-unit-field): the formatter's table of time.
   double seconds;
 };
 
-// The units of time a format may fix, from the shortest.
+// The units of time a format may fix, shortest first.
 inline constexpr std::array<TimeUnit, 6> kTimeUnits{
     {
         {.symbol = "ns", .seconds = 1e-9},
@@ -92,9 +101,9 @@ inline constexpr std::array<TimeUnit, 6> kTimeUnits{
     },
 };
 
-// How many units of `symbol` one `unit` is, when `unit` is `symbol` under
-// one of `prefixes`, each `step` times the one before and the one at
-// `unprefixed` being none; 0 when it is under none of them.
+// How many units of `symbol` one `unit` is, or 0 when `unit` is not
+// `symbol` under one of `prefixes`. Each prefix is `step` times the one
+// before. The prefix at index `unprefixed` is the empty one.
 template <std::size_t N>
 [[nodiscard]] constexpr double PrefixedFactor(
     std::string_view unit, std::string_view symbol,
@@ -114,8 +123,8 @@ template <std::size_t N>
   return 0.0;
 }
 
-// How many units of `symbol`, scaled by `scaling`, one `unit` is; 0 when a
-// quantity of that unit is not written in `unit`.
+// How many units of `symbol`, scaled by `scaling`, one `unit` is. It is 0
+// when a quantity of that unit cannot be written in `unit`.
 [[nodiscard]] constexpr double UnitFactor(std::string_view unit,
                                           UnitScaling scaling,
                                           std::string_view symbol) {
@@ -139,7 +148,8 @@ template <std::size_t N>
 [[nodiscard]] std::string FormatScaled(double value, UnitScaling scaling,
                                        std::string_view symbol);
 
-// `value`, in units of which one `unit` holds `factor`, written in `unit`.
+// `value` written in `unit`, where one `unit` holds `factor` of the
+// value's units.
 [[nodiscard]] std::string FormatIn(double value, double factor,
                                    std::string_view unit);
 
@@ -149,10 +159,12 @@ template <std::size_t N>
 
 }  // namespace umbra::core::quantity_format_internal
 
-// A quantity with its unit, scaled, or in the unit its format fixes.
+// Writes a quantity with its unit, either scaled or in the unit its
+// format fixes.
 template <umbra::core::Unit U, typename Rep>
 struct std::formatter<umbra::core::Quantity<U, Rep>, char> {
-  // Reads the unit the format fixes, if any: what stands before its '}'.
+  // Reads the unit the format fixes, if any. That unit is the text before
+  // the closing '}'.
   constexpr std::format_parse_context::iterator parse(
       std::format_parse_context& context) {
     const auto* const end = std::ranges::find(context, '}');
@@ -179,13 +191,14 @@ struct std::formatter<umbra::core::Quantity<U, Rep>, char> {
   }
 
  private:
-  // The unit the format fixes; empty to scale the value.
+  // The unit the format fixes, or empty to scale the value.
   std::string_view fixed_;
   // How many of the quantity's units one of `fixed_` holds.
   double factor_ = 1.0;
 };
 
-// An angle in radians as the same angle in degrees, with its options.
+// Writes an angle in radians as the same angle in degrees, with the
+// options of degrees.
 template <std::floating_point Rep>
 struct std::formatter<umbra::core::Radians<Rep>, char>
     : std::formatter<umbra::core::Degrees<Rep>, char> {
@@ -198,7 +211,7 @@ struct std::formatter<umbra::core::Radians<Rep>, char>
   }
 };
 
-// A fraction as a percentage.
+// Writes a fraction as a percentage.
 template <>
 struct std::formatter<umbra::core::Fraction, char> {
   // Takes no option.
@@ -218,7 +231,7 @@ struct std::formatter<umbra::core::Fraction, char> {
   }
 };
 
-// An index as its number, with an integer's options.
+// Writes an index as its number, with the options of an integer.
 template <typename Tag>
 struct std::formatter<umbra::core::Index<Tag>, char>
     : std::formatter<typename Tag::Rep, char> {
@@ -231,7 +244,7 @@ struct std::formatter<umbra::core::Index<Tag>, char>
   }
 };
 
-// A count as its number, with an integer's options.
+// Writes a count as its number, with the options of an integer.
 template <typename Tag>
 struct std::formatter<umbra::core::Count<Tag>, char>
     : std::formatter<typename Tag::Rep, char> {

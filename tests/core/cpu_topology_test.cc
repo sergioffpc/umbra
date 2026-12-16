@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks ParseNumaNode, which reads the NUMA node of a GPU from its sysfs
-// numa_node text: a node number comes back as that node, and the kernel's
-// "-1" and any other text that names no node come back as none. A GPU then
-// shows its node, or none, and never a wrong one; NUMA and why a device's
-// node matters: see include/umbra/core/cpu_topology.h.
+// Tests ParseNumaNode, which reads a GPU's NUMA node from its sysfs
+// numa_node text. A node number comes back as that node. The kernel's "-1",
+// and any other text that names no node, come back as none. So a GPU shows
+// its node, or none, and never a wrong one. NUMA, and why a device's node
+// matters, are in include/umbra/core/cpu_topology.h.
 //
-// Checks ReadCpuNodes on a sysfs and procfs tree of the test's own: the
-// model comes from the model name line, or on arm64 from the implementer and
-// part numbers, and a cache whose size sysfs omits has size 0, unknown;
-// and a node directory that cannot be read fails the read, rather than
-// ending in an exception or a machine of fewer nodes than it has.
+// Tests ReadCpuNodes on a sysfs and procfs tree of the test's own:
+// - the model comes from the model name line, or on arm64 from the
+//   implementer and part numbers;
+// - a cache whose size sysfs omits has size 0, unknown;
+// - a node directory that cannot be read fails the read. The read neither
+//   throws nor reports fewer nodes than the machine has.
 
 #include "umbra/core/cpu_topology.h"
 
@@ -30,21 +31,23 @@
 namespace umbra::core {
 namespace {
 
-// With or without the newline the kernel ends the file with.
+// A non-negative decimal is that node. The case gives "0", and "1" with the
+// newline the kernel ends the file with.
 TEST(ParseNumaNodeTest, IsTheNodeOfANonNegativeDecimal) {
   EXPECT_EQ(ParseNumaNode("0"), std::optional<int>(0));
   EXPECT_EQ(ParseNumaNode("1\n"), std::optional<int>(1));
 }
 
-// The kernel writes -1 for a device attached to no node, as on a machine
-// with one node.
+// A negative value is no node. The kernel writes -1 for a device attached
+// to no node, as on a machine with one node. The case gives "-1" with and
+// without the newline.
 TEST(ParseNumaNodeTest, IsNoNodeForANegativeValue) {
   EXPECT_EQ(ParseNumaNode("-1"), std::nullopt);
   EXPECT_EQ(ParseNumaNode("-1\n"), std::nullopt);
 }
 
-// Text that is not a decimal, or is one past int's range, is rejected
-// rather than truncated to some other node.
+// Text that names no node is rejected, not truncated to some other node.
+// The case gives empty text, letters, and a decimal past int's range.
 TEST(ParseNumaNodeTest, IsNoNodeForTextThatIsNotANode) {
   EXPECT_EQ(ParseNumaNode(""), std::nullopt);
   EXPECT_EQ(ParseNumaNode("abc"), std::nullopt);
@@ -52,9 +55,9 @@ TEST(ParseNumaNodeTest, IsNoNodeForTextThatIsNotANode) {
   EXPECT_EQ(ParseNumaNode("2147483648"), std::nullopt);
 }
 
-// A machine of one CPU with no NUMA in sysfs, under a directory of its own,
-// whose /proc/cpuinfo is `cpuinfo` and whose one cache, an L1d, has the
-// sysfs size `cache_size`, or none when empty.
+// A machine of one CPU with no NUMA in sysfs, under a directory of its own.
+// Its /proc/cpuinfo is `cpuinfo`. Its one cache, an L1d, has the sysfs size
+// `cache_size`, or none when `cache_size` is empty.
 class FakeMachine {
  public:
   FakeMachine(std::string_view name, std::string_view cpuinfo,
@@ -76,7 +79,7 @@ class FakeMachine {
   FakeMachine& operator=(const FakeMachine&) = delete;
   ~FakeMachine() { std::filesystem::remove_all(root_); }
 
-  // Its only node, as ReadCpuNodes reads it.
+  // Returns the machine's only node, as ReadCpuNodes reads it.
   [[nodiscard]] CpuNode Node() const {
     const auto nodes = ReadCpuNodes(root_);
     EXPECT_TRUE(nodes.has_value());
@@ -84,7 +87,7 @@ class FakeMachine {
     return nodes.value_or(std::vector<CpuNode>{CpuNode{}}).front();
   }
 
-  // Its nodes, as ReadCpuNodes reads them, or its error.
+  // Returns the machine's nodes as ReadCpuNodes reads them, or its error.
   [[nodiscard]] std::expected<std::vector<CpuNode>, Error> Nodes() const {
     return ReadCpuNodes(root_);
   }
@@ -101,14 +104,16 @@ class FakeMachine {
   std::filesystem::path root_;
 };
 
-// An x86-64 CPU names its model.
+// The model is the model name line of procfs. The case is an x86-64 CPU,
+// which names its model.
 TEST(ReadCpuNodesTest, ModelIsTheModelNameLine) {
   const FakeMachine machine(
       "x86", "processor\t: 0\nmodel name\t: AMD EPYC 9654 96-Core\n", "32K");
   EXPECT_EQ(machine.Node().model, "AMD EPYC 9654 96-Core");
 }
 
-// An arm64 CPU gives only MIDR_EL1's numbers; a known core is named.
+// A known arm64 core is named from MIDR_EL1's numbers, the only model an
+// arm64 CPU gives. The case is ARM's part 0xd4f, a Neoverse-V2.
 TEST(ReadCpuNodesTest, ModelOfAKnownArmCoreIsItsName) {
   const FakeMachine machine(
       "neoverse",
@@ -116,7 +121,9 @@ TEST(ReadCpuNodesTest, ModelOfAKnownArmCoreIsItsName) {
   EXPECT_EQ(machine.Node().model, "ARM Neoverse-V2");
 }
 
-// A virtual machine on Apple silicon gives Apple's implementer and part 0.
+// An unknown arm64 part of a known vendor names the vendor and the part.
+// The case is a virtual machine on Apple silicon: Apple's implementer and
+// part 0.
 TEST(ReadCpuNodesTest, ModelOfAnUnknownArmPartIsItsVendorAndPart) {
   const FakeMachine machine(
       "apple", "processor\t: 0\nCPU implementer\t: 0x61\nCPU part\t: 0x000\n",
@@ -124,7 +131,8 @@ TEST(ReadCpuNodesTest, ModelOfAnUnknownArmPartIsItsVendorAndPart) {
   EXPECT_EQ(machine.Node().model, "Apple CPU, part 0x000");
 }
 
-// An implementer Arm has not assigned to a known vendor keeps its numbers.
+// An unknown arm64 implementer keeps its numbers. The case is 0x7f, which
+// Arm has not assigned to a known vendor.
 TEST(ReadCpuNodesTest, ModelOfAnUnknownArmImplementerIsItsNumbers) {
   const FakeMachine machine(
       "unknown_arm",
@@ -132,13 +140,15 @@ TEST(ReadCpuNodesTest, ModelOfAnUnknownArmImplementerIsItsNumbers) {
   EXPECT_EQ(machine.Node().model, "unknown CPU, implementer 0x7f, part 0x123");
 }
 
-// Neither a model name nor MIDR_EL1's numbers.
+// The model is "unknown CPU" without a name or numbers. The case gives
+// procfs neither a model name nor MIDR_EL1's numbers.
 TEST(ReadCpuNodesTest, ModelIsUnknownWithoutCpuinfo) {
   const FakeMachine machine("bare", "processor\t: 0\n", "32K");
   EXPECT_EQ(machine.Node().model, "unknown CPU");
 }
 
-// The sysfs size of a cache, in binary units.
+// A cache's size is its sysfs size, in binary units. The case is "48K",
+// which is 48 × 1024 bytes.
 TEST(ReadCpuNodesTest, CacheSizeIsItsSysfsSize) {
   const FakeMachine machine("sized", "processor\t: 0\n", "48K");
   const CpuNode node = machine.Node();
@@ -147,7 +157,8 @@ TEST(ReadCpuNodesTest, CacheSizeIsItsSysfsSize) {
   EXPECT_EQ(node.core_groups.front().caches.front().size_bytes, 48U * 1024U);
 }
 
-// Apple's Virtualization framework describes the caches without a size.
+// A cache whose size sysfs omits has size 0, unknown, and keeps its level.
+// The case is Apple's Virtualization framework, which gives no sizes.
 TEST(ReadCpuNodesTest, CacheSizeIsUnknownWhenSysfsOmitsIt) {
   const FakeMachine machine("unsized", "processor\t: 0\n", "");
   const CpuNode node = machine.Node();
@@ -157,9 +168,9 @@ TEST(ReadCpuNodesTest, CacheSizeIsUnknownWhenSysfsOmitsIt) {
   EXPECT_EQ(node.core_groups.front().caches.front().size_bytes, 0U);
 }
 
-// sysfs's node directory is there but is not a directory, so it cannot be
-// listed: the read fails, naming it, instead of taking the machine for
-// one without NUMA.
+// A node directory that cannot be read fails the read and names the
+// directory. The read does not take the machine for one without NUMA. In
+// the case, sysfs's node directory is a file, so it cannot be listed.
 TEST(ReadCpuNodesTest, ANodeDirectoryThatCannotBeReadFailsTheRead) {
   const FakeMachine machine("unreadable_nodes", "processor\t: 0\n", "32K");
   machine.Write("sys/devices/system/node", "");

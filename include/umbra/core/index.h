@@ -1,46 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Indices and counts, typed by what they number, so that a frame is not
-// taken for a pass, nor a position for a count
+// Indices and counts, typed by what they number. A frame is then not taken
+// for a pass, nor a position for a count
 // (docs/adr/0069-quantities-carry-their-unit.md, rule 3). This file owns
-// what an index and a count are; an identity, which only compares (a
-// render node, a port, a prim), is an enum class with an explicit
-// underlying type instead.
+// what an index and a count are.
 //
-// A frame, a pass and a render node's number are all unsigned integers,
-// and a function that takes a frame and a pass in one order, beside one
-// that takes them in the other, compiles whichever order a caller writes.
-// An Index<Tag> and a Count<Tag> name what they number in their type, as a
-// tag, and do not mix with those of another tag. They differ from each
-// other as a point differs from a vector (include/umbra/math/values.h):
+// An identity only compares, such as a render node, a port or a prim. An
+// identity is an enum class with an explicit underlying type instead.
 //
-//   - An index is a position in a sequence, which orders and steps: the
-//     frame being rendered, the next pass. Two indices do not add, since
-//     their sum depends on where the sequence starts.
-//   - A count is how many of a thing there are: the passes of a batch, the
-//     samples of a pixel. Counts of one tag add.
+// A frame, a pass and a render node's number are all unsigned integers. A
+// function may take a frame and a pass in one order, and another function
+// in the other order. As plain integers, both compile whichever order a
+// caller writes.
 //
-// An index plus a count is an index, and the difference of two indices is
-// the count between them:
+// Index<Tag> and Count<Tag> name what they number in their type, as a tag.
+// They do not mix with those of another tag. An index differs from a count
+// as a point differs from a vector (include/umbra/math/values.h):
+//
+// - An index is a position in a sequence, which orders and steps. Examples
+//   are the frame being rendered and the next pass. Two indices do not add,
+//   since their sum depends on where the sequence starts.
+// - A count is how many of a thing there are. Examples are the passes of a
+//   batch and the samples of a pixel. Counts of one tag add.
+//
+// An index plus a count is an index. The difference of two indices is the
+// count between them:
 //
 //   Index<Frame> first(10);
 //   Index<Frame> last = first + Count<Frame>(5);   // frame 15
 //   Count<Frame> frames = last - first;           // 5 frames
 //   first + last                                  // does not compile
 //
-// A tag is an empty type that declares its number's type, Rep, which is
-// unsigned and one width everywhere: a frame is as wide in a render node as
-// in the coordinator. A raw number becomes an index or a count by the
-// explicit constructor, at a boundary (the wire keeps its own widths), and
-// is read back by Value(); an index's position in an array is Position(),
+// A tag is an empty type that declares its number's type, Rep. Rep is
+// unsigned and has one width everywhere. A frame is as wide in a render
+// node as in the coordinator.
+//
+// A raw number becomes an index or a count only through the explicit
+// constructor, at a boundary. The wire keeps its own widths. Value() reads
+// the raw number back. Position() gives an index's position in an array,
 // written at the subscript:
 //
 //   // The film of this pass, in the array of the pass's films.
 //   films[pass.Position()]
 //
-// Both are single-source (include/umbra/core/single_source.h), laid out
-// as their Rep. They are written as numbers
+// Both types are single-source (include/umbra/core/single_source.h), and
+// laid out as their Rep. They are written as numbers
 // (include/umbra/core/quantity_format.h).
 
 #pragma once
@@ -56,14 +61,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::core {
 
-// What an index or a count numbers: an empty tag that declares the
-// unsigned type, Rep, it is counted in.
+// Is what an index or a count numbers. The tag is an empty type that
+// declares Rep, the unsigned type it is counted in.
 template <typename Tag>
 concept Numbered =
     std::is_empty_v<Tag> && std::is_unsigned_v<typename Tag::Rep>;
 
-// How many of the things `Tag` names there are. Counts of one tag add and
-// compare. A default count is zero.
+// Is how many of the things `Tag` names there are. Counts of one tag add
+// and compare. A default count is zero.
 template <Numbered Tag>
 class Count {
  public:
@@ -72,10 +77,11 @@ class Count {
 
   constexpr Count() = default;
 
-  // The count of `value` things: a raw number at a boundary becomes a
-  // count here, and nowhere implicitly.
+  // Makes the count of `value` things. A raw number at a boundary becomes
+  // a count here, and nowhere implicitly.
   UMBRA_HOST_DEVICE constexpr explicit Count(Rep value) : value_(value) {
-    // Laid out as its number, so that a GPU reads it as the host wrote it.
+    // The count is laid out as its number. A GPU reads it as the host wrote
+    // it.
     static_assert(sizeof(Count) == sizeof(Rep));
     static_assert(std::is_trivially_copyable_v<Count>);
   }
@@ -106,9 +112,9 @@ class Count {
   Rep value_{};
 };
 
-// A position in the sequence of the things `Tag` names. Indices of one tag
-// order and step; an index steps by a count, and two indices are a count
-// apart. A default index is the first, zero.
+// Is a position in the sequence of the things `Tag` names. Indices of one
+// tag order and step. An index steps by a count, and two indices are a
+// count apart. A default index is the first, zero.
 template <Numbered Tag>
 class Index {
  public:
@@ -117,10 +123,11 @@ class Index {
 
   constexpr Index() = default;
 
-  // The index `value`: a raw number at a boundary becomes an index here,
-  // and nowhere implicitly.
+  // Makes the index `value`. A raw number at a boundary becomes an index
+  // here, and nowhere implicitly.
   UMBRA_HOST_DEVICE constexpr explicit Index(Rep value) : value_(value) {
-    // Laid out as its number, so that a GPU reads it as the host wrote it.
+    // The index is laid out as its number. A GPU reads it as the host wrote
+    // it.
     static_assert(sizeof(Index) == sizeof(Rep));
     static_assert(std::is_trivially_copyable_v<Index>);
   }
@@ -128,8 +135,8 @@ class Index {
   // The raw number, for a boundary to hand over.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Rep Value() const { return value_; }
 
-  // The position in an array whose elements follow the sequence from its
-  // first, for the subscript.
+  // Gives the position for a subscript, in an array whose elements follow
+  // the sequence from its first.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr std::size_t Position() const {
     return static_cast<std::size_t>(value_);
   }
@@ -159,8 +166,9 @@ class Index {
     return index += count;
   }
 
-  // The count from `earlier` to `later`, which is not before it: an
-  // earlier index minus a later one is no count, and would wrap.
+  // Gives the count from `earlier` to `later`. `later` is not before
+  // `earlier`. An earlier index minus a later one is no count, and would
+  // wrap.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr Count<Tag> operator-(
       Index later, Index earlier) {
     UMBRA_EXPECTS(earlier.value_ <= later.value_,

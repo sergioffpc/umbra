@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the figures of the system are read. What they mean: see
+// This file reads the figures of the system. What they mean is in
 // include/umbra/core/system_figures.h.
 //
-// 1. At construction the meter finds the directory of umbra's cgroup v2
-//    (src/core/cgroup.h) and takes a sample of its counters: getrusage's
-//    major faults, the `some` total of memory.pressure, the `max` count of
-//    memory.events, and the `throttled_usec` of cpu.stat. A file it cannot
-//    read counts 0, or none for the PSI.
-// 2. Read() takes a second sample and subtracts, then reads the limits as
-//    they are: memory.max, a number of bytes or "max"; cpu.max, "<quota>
-//    <period>" or "max <period>"; and the affinity's count of CPUs.
+// 1. At construction, the meter finds the directory of umbra's cgroup v2
+//    (src/core/cgroup.h). It takes a sample of the counters:
+//    - getrusage's major faults;
+//    - the `some` total of memory.pressure;
+//    - the `max` count of memory.events;
+//    - the `throttled_usec` of cpu.stat.
+//    A file the meter cannot read counts 0, or none for the PSI.
+// 2. Read() takes a second sample and subtracts. Then it reads the limits
+//    as they are:
+//    - memory.max, a number of bytes or "max";
+//    - cpu.max, "<quota> <period>" or "max <period>";
+//    - the affinity's count of CPUs.
 // 3. A file system is a network one when statfs's f_type is the magic
-//    number of one of them (linux/magic.h and the kernel's fs/smb).
+//    number of one of them. The numbers come from linux/magic.h and the
+//    kernel's fs/smb.
 
 #include "umbra/core/system_figures.h"
 
@@ -33,13 +38,13 @@
 namespace umbra::core {
 namespace {
 
-// `end` − `start`, or 0 when the counter fell.
+// Returns `end` − `start`, or 0 when the counter fell.
 std::uint64_t Growth(std::uint64_t start, std::uint64_t end) {
   return end >= start ? end - start : 0;
 }
 
-// The page faults of umbra's threads that read from the disk, since it
-// started; 0 when they cannot be read.
+// Returns the page faults of umbra's threads that read from the disk, since
+// umbra started. It returns 0 when they cannot be read.
 std::uint64_t MajorFaults() {
   // NOLINTNEXTLINE(misc-include-cleaner): <sys/resource.h> declares it.
   rusage usage{};
@@ -51,15 +56,15 @@ std::uint64_t MajorFaults() {
   return faults < 0 ? 0 : static_cast<std::uint64_t>(faults);
 }
 
-// The file `name` of the cgroup at `directory`, or empty when the
-// directory is unknown.
+// Returns the path of file `name` of the cgroup at `directory`. It returns
+// empty when the directory is unknown.
 std::string FileOf(const std::string& directory, std::string_view name) {
   return directory.empty() ? std::string()
                            : directory + "/" + std::string(name);
 }
 
-// The memory limit in memory.max, in bytes; none for "max" or when it
-// cannot be read.
+// Returns the memory limit in memory.max, in bytes. It returns none for
+// "max" or when the file cannot be read.
 std::optional<std::uint64_t> MemoryLimit(const std::string& directory) {
   const auto line = internal::FirstLine(FileOf(directory, "memory.max"));
   if (!line.has_value()) {
@@ -68,8 +73,8 @@ std::optional<std::uint64_t> MemoryLimit(const std::string& directory) {
   return internal::LeadingNumber(*line);
 }
 
-// The CPU limit in cpu.max, in CPUs; none for "max" or when it cannot be
-// read.
+// Returns the CPU limit in cpu.max, in CPUs. It returns none for "max" or
+// when the file cannot be read.
 std::optional<double> CpuLimit(const std::string& directory) {
   const auto line = internal::FirstLine(FileOf(directory, "cpu.max"));
   if (!line.has_value()) {
@@ -88,9 +93,10 @@ std::optional<double> CpuLimit(const std::string& directory) {
   return static_cast<double>(*quota) / static_cast<double>(*period);
 }
 
-// The CPUs umbra may run on; 0 when its affinity cannot be read.
+// Returns the CPUs umbra may run on, or 0 when its affinity cannot be
+// read.
 std::uint64_t AffinityCpus() {
-  // Value-initialized: every CPU cleared, as CPU_ZERO would.
+  // Value-initialization clears every CPU, as CPU_ZERO would.
   cpu_set_t set{};
   if (sched_getaffinity(0, sizeof(set), &set) != 0) {
     return 0;
@@ -101,9 +107,9 @@ std::uint64_t AffinityCpus() {
 
 // A network file system: its statfs magic number, and its name.
 struct NetworkFileSystem {
-  // statfs's f_type for it.
+  // statfs's f_type for the file system.
   std::uint64_t magic = 0;
-  // Its name, as a hint gives it.
+  // The file system's name, as a hint gives it.
   std::string_view name;
 };
 

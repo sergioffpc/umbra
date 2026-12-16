@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the files of umbra's cgroup are found and parsed. What they hold: see
-// src/core/cgroup.h.
+// This file finds and parses the files of umbra's cgroup. What the files
+// hold is in src/core/cgroup.h.
 
 #include "cgroup.h"
 
@@ -52,9 +52,9 @@ std::string CgroupDirectory() {
     }
     std::string_view path(line);
     path.remove_prefix(kUnifiedPrefix.size());
-    // "/" is the root of the hierarchy umbra sees: in a container's cgroup
-    // namespace the container's own cgroup, whose files are there; outside
-    // one the machine's root, which has fewer of them.
+    // "/" is the root of the hierarchy umbra sees. In a container's cgroup
+    // namespace, it is the container's own cgroup, with all its files.
+    // Outside one, it is the machine's root, which has fewer files.
     if (path == "/") {
       path = "";
     }

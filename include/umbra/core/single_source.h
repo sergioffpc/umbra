@@ -1,28 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What single-source code is marked with: functions written once, compiled
-// by clang for the CPU devices and by nvcc for the GPU devices.
+// The marks of single-source code. Single-source code is written once.
+// clang compiles it for the CPU devices, and nvcc for the GPU devices.
 //
 // A CPU device and a GPU device must render the same image from the same
-// render data, sample for sample: the same camera rays, the same pixel
-// filter, the same sampler, the same light shapes and the same film
-// layout. Written twice, two copies of an algorithm drift apart in
-// rounding and in edge cases, and the two devices' sample passes of one
-// image would not agree. So the code of the hot path that does not depend on a
-// device's ray-tracing library is written once, in headers, as inline
-// functions on plain data: CameraModel, LightShape, FilmLayout, umbra::math's
-// types and Imath's, whose functions Imath itself marks IMATH_HOSTDEVICE.
-// clang compiles them into the CPU devices, and nvcc into the GPU devices'
-// kernels, where src/integrator/single_source_check.cu keeps them compiling.
+// render data, sample for sample. They need the same camera rays, pixel
+// filter, sampler, light shapes and film layout. Two copies of an
+// algorithm drift apart in rounding and in edge cases. The two devices'
+// sample passes of one image would then not agree.
 //
-// Single-source code holds to what a GPU kernel can run: no exceptions, no
-// virtual calls, no allocations
-// (docs/adr/0003-no-allocations-on-the-hot-path.md), no locks, no pointer
-// but into the device's own memory, and no std::span::at(), whose bounds
-// check may throw or abort, so it indexes with iterators whose bounds it
-// proves. Its types are plain data of a fixed size, so that a GPU reads
-// them as the host wrote them, byte for byte.
+// So the hot path's code is written once, except what depends on a
+// device's ray-tracing library. It lives in headers, as inline functions on
+// plain data. Examples are CameraModel, LightShape, FilmLayout, and the
+// types of umbra::math and Imath. Imath marks its own functions
+// IMATH_HOSTDEVICE. clang compiles this code into the CPU devices. nvcc
+// compiles it into the GPU devices' kernels.
+// src/integrator/single_source_check.cu keeps it compiling under nvcc.
+//
+// Single-source code holds to what a GPU kernel can run:
+//
+// - no exceptions;
+// - no virtual calls;
+// - no allocations (docs/adr/0003-no-allocations-on-the-hot-path.md);
+// - no locks;
+// - no pointer but into the device's own memory;
+// - no std::span::at(), whose bounds check may throw or abort. The code
+//   indexes with iterators whose bounds it proves instead.
+//
+// Its types are plain data of a fixed size. A GPU then reads them as the
+// host wrote them, byte for byte.
 
 #pragma once
 
@@ -30,16 +37,17 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-// UMBRA_HOST_DEVICE marks a function that runs on the host and on a GPU:
-// under nvcc, CUDA's __host__ __device__, which compiles it for both; under
-// clang, nothing, since a CPU device's code is the host's.
+// UMBRA_HOST_DEVICE marks a function that runs on the host and on a GPU.
+// Under nvcc it is CUDA's __host__ __device__, which compiles the function
+// for both. Under clang it is empty, since a CPU device's code is the
+// host's.
 //
-// UMBRA_NONBLOCKING declares, after its parameters, a function of the hot
-// path that neither allocates nor locks
-// (docs/adr/0003-no-allocations-on-the-hot-path.md): every thread of a
-// device renders pixels at once, and one that waits on the allocator or on
-// a lock stalls its pixels while it holds up the others. clang and the
-// RealtimeSanitizer hold it to that; under nvcc it is empty.
+// UMBRA_NONBLOCKING marks a function of the hot path that neither allocates
+// nor locks (docs/adr/0003-no-allocations-on-the-hot-path.md). It goes
+// after the parameters. Every thread of a device renders pixels at once. A
+// thread that waits on the allocator or on a lock stalls its own pixels.
+// It also holds up the other threads. clang and the RealtimeSanitizer hold
+// the function to the mark. Under nvcc the mark is empty.
 // NOLINTBEGIN(cppcoreguidelines-macro-usage): CUDA's execution space
 // specifiers are keywords that only nvcc knows.
 #ifdef __CUDACC__

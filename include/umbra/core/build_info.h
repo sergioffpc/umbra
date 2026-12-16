@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // How the running binary was built: the commit, build type, target
-// architecture and compiler, which `umbra version` shows and a bug report
-// quotes. cmake/GenerateBuildInfo.cmake writes the values into a copy of
+// architecture and compiler. `umbra version` shows it, and a bug report
+// quotes it. cmake/GenerateBuildInfo.cmake writes the values into a copy of
 // src/core/build_info.cc.in on every build.
 
 #pragma once
@@ -16,23 +16,24 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::core {
 
-// How this binary was built. The strings have static storage duration.
+// Says how this binary was built. The strings have static storage
+// duration.
 struct BuildInfo {
-  // Full hash of the commit built, followed by "-dirty" when tracked files
-  // had uncommitted changes; "unknown" when built outside a git checkout.
+  // The full hash of the commit built. "-dirty" follows it when tracked
+  // files had uncommitted changes. It is "unknown" outside a git checkout.
   std::string_view commit;
   // The CMake build type, e.g. "Release".
   std::string_view build_type;
-  // The target architecture: "x86-64-v3" on amd64,
-  // "armv8.2-a+fp16+dotprod+rcpc" on arm64 (UMBRA_ARCH in
-  // cmake/UmbraCompiler.cmake).
+  // The target architecture, UMBRA_ARCH in cmake/UmbraCompiler.cmake. By
+  // default it is "x86-64-v3" on amd64, and "armv8.2-a+fp16+dotprod+rcpc"
+  // on arm64.
   std::string_view arch;
   // The compiler name and version, e.g. "clang 23.1.6".
   std::string_view compiler;
 };
 
-// Returns how this binary was built; cheap, and the same for the whole run.
-// See BuildInfo.
+// Returns how this binary was built. The call is cheap, and the result is
+// the same for the whole run.
 BuildInfo GetBuildInfo();
 
 }  // namespace umbra::core

@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Writes quantities for a person: chooses the prefix or the division of
-// time a value reads best in, and rounds it to three significant digits
-// (see include/umbra/core/quantity_format.h).
+// Writes quantities for a person (include/umbra/core/quantity_format.h).
+// This file chooses the prefix or division of time a value reads best in.
+// It rounds the value to three significant digits.
 //
-// A prefix is chosen from the value's order of magnitude, its logarithm
-// in the base of the prefixes' step: that of 10⁴ meters in base 1000 is
-// 4/3, whose whole part, 1, is the power of 1000 the kilo prefix stands
-// for, so the value is written as 10 km. Rounding may carry the number up
-// to a whole step (999.7 m is 1000 m at three digits), where the next
-// prefix reads it better ("1 km"), so the number is rounded before the
-// prefix is settled.
+// The value's order of magnitude chooses the prefix. The order is the
+// whole part of the value's logarithm in the base of the prefixes' step:
+//
+//   log₁₀₀₀(10⁴ m) = 4/3, whole part 1, so 10⁴ m is written as 10 km
+//
+// Rounding may carry the number up to a whole step. 999.7 m rounds to
+// 1000 m at three digits, which the next prefix reads better: "1 km". So
+// the number is rounded before the prefix is settled.
 
 #include "umbra/core/quantity_format.h"
 
@@ -33,8 +34,8 @@ namespace {
 // The significant digits a number is written with.
 constexpr int kSignificantDigits = 3;
 
-// The decimals that give `value` its three significant digits, and none
-// when its whole part has as many or more.
+// The decimals that give `value` three significant digits. It is 0 when
+// the whole part has three digits or more.
 int DecimalsOf(double value) {
   if (value == 0.0 || !std::isfinite(value)) {
     return 0;
@@ -50,8 +51,8 @@ double Rounded(double value) {
   return std::round(value * scale) / scale;
 }
 
-// `value` with its three significant digits, without the zeros that end
-// a decimal.
+// `value` with three significant digits, without the zeros that end a
+// decimal.
 std::string WriteNumber(double value) {
   const double rounded = Rounded(value);
   std::string text = std::format("{:.{}f}", rounded, DecimalsOf(rounded));
@@ -64,9 +65,10 @@ std::string WriteNumber(double value) {
   return text == "-0" ? "0" : text;
 }
 
-// `value`, in units of `symbol` under the prefix at `unprefixed`, written
-// under the one of `prefixes`, each `step` times the one before, that
-// gives it a number from 1 to below `step`, or the nearest one.
+// `value` in units of `symbol`, written under one of `prefixes`. Each
+// prefix is `step` times the one before. The prefix at index `unprefixed`
+// is the empty one. The chosen prefix gives a number in [1, step), or
+// comes nearest when the prefixes run out.
 template <std::size_t N>
 std::string WritePrefixed(double value, std::string_view symbol,
                           const std::array<std::string_view, N>& prefixes,
@@ -89,8 +91,9 @@ std::string WritePrefixed(double value, std::string_view symbol,
                      symbol);
 }
 
-// `seconds` with the divisions of time: an SI prefix of the second below a
-// minute, then whole minutes and seconds, then whole hours and minutes.
+// `seconds` in the divisions of time. Below a minute, it takes an SI
+// prefix of the second. Below an hour, it is whole minutes and seconds.
+// From an hour, it is whole hours and minutes.
 // NOLINTNEXTLINE(umbra-unit-return,umbra-unit-parameter): time becomes text.
 std::string WriteDuration(double seconds) {
   constexpr double kMinute = 60.0;
@@ -109,8 +112,8 @@ std::string WriteDuration(double seconds) {
   return std::format("{}{} h {} min", sign, minutes / 60U, minutes % 60U);
 }
 
-// `value` followed by `unit`, a space between them, but for degrees, whose
-// sign stands against its number ("90°").
+// `value` followed by `unit`, with a space between them. The degree sign
+// takes no space: "90°".
 std::string WriteIn(double value, std::string_view unit) {
   return std::format("{}{}{}", WriteNumber(value),
                      unit == Degree::kSymbol ? "" : " ", unit);

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks Hamilton's method (include/umbra/core/apportion.h) on shares
-// worked by hand: the seats add up to those handed out, the largest
-// remainders get the seats left, a tie goes to the earlier part, and a
-// whole of nothing gives no seat.
+// Tests Hamilton's method (include/umbra/core/apportion.h) on shares worked
+// by hand. The tests check four properties:
+//
+// - The seats add up to those handed out.
+// - The largest remainders get the seats left.
+// - A tie goes to the earlier part.
+// - A whole of nothing gives no seat.
 
 #include "umbra/core/apportion.h"
 
@@ -18,33 +21,40 @@ namespace {
 
 using Seats = std::vector<std::uint64_t>;
 
+// The seats left go to the largest remainders. 1/7, 2/7 and 4/7 of 100
+// are 14.29, 28.57 and 57.14. They round down to 14, 28 and 57. The seat
+// left goes to 28.57, whose remainder is the largest.
 TEST(ApportionTest, GivesTheSeatsLeftToTheLargestRemainders) {
-  // 1/7, 2/7 and 4/7 of 100: 14.29, 28.57 and 57.14, rounded down to 14,
-  // 28 and 57, the seat left going to 28.57's remainder.
   const Seats parts{1, 2, 4};
   EXPECT_EQ(Apportion(parts, 7, 100), (Seats{14, 29, 57}));
 }
 
+// A tie goes to the earlier part. Three thirds of 100 round down to 33
+// each, and the seat left goes to the first.
 TEST(ApportionTest, GivesATieToTheEarlierPart) {
   const Seats parts{1, 1, 1};
   EXPECT_EQ(Apportion(parts, 3, 100), (Seats{34, 33, 33}));
 }
 
+// Any number of seats shares out, not only 100. A render node's 40% of the
+// render splits 3 to 1 between its devices. Three thirds of 7 seats give
+// 3, 2 and 2.
 TEST(ApportionTest, SharesOutAnyNumberOfSeats) {
-  // A render node's 40% of the render split 3 to 1 between its devices.
   const Seats parts{3, 1};
   EXPECT_EQ(Apportion(parts, 4, 40), (Seats{30, 10}));
   const Seats thirds{1, 1, 1};
   EXPECT_EQ(Apportion(thirds, 3, 7), (Seats{3, 2, 2}));
 }
 
+// A whole of 0 gives no seat: two empty parts of 0 get 0 each.
 TEST(ApportionTest, GivesNoSeatOfAWholeOfNothing) {
   const Seats parts{0, 0};
   EXPECT_EQ(Apportion(parts, 0, 100), (Seats{0, 0}));
 }
 
+// Parts that fall short of the whole get fewer seats than handed out. Half
+// of the whole is in no part, so half of the seats go to no part.
 TEST(ApportionTest, GivesFewerSeatsWhenThePartsFallShortOfTheWhole) {
-  // Half of the whole is in no part: half of the seats go to none.
   const Seats parts{1, 1};
   EXPECT_EQ(Apportion(parts, 4, 100), (Seats{25, 25}));
 }
