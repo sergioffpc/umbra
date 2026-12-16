@@ -44,7 +44,7 @@ struct IssueWords {
 
 // The words of every LightIssue a warning reports; ReportLightIssue logs
 // nothing for one missing here.
-constexpr std::array<IssueWords, 11> kIssueWords = {
+constexpr std::array<IssueWords, 14> kIssueWords = {
     IssueWords{
         .issue = LightIssue::kFilters,
         .subject = {"light has", "lights have"},
@@ -156,6 +156,35 @@ constexpr std::array<IssueWords, 11> kIssueWords = {
             {
                 "not read, rendered with its light's color",
                 "not read, rendered with their light's color",
+            },
+    },
+    IssueWords{
+        .issue = LightIssue::kNotSampled,
+        .subject = {"light lights", "lights light"},
+        .predicate =
+            {
+                "no surface: only sphere, rect, disk and cylinder lights with "
+                "an area do",
+                "no surface: only sphere, rect, disk and cylinder lights with "
+                "an area do",
+            },
+    },
+    IssueWords{
+        .issue = LightIssue::kTextureNotSampled,
+        .subject = {"rect light emits", "rect lights emit"},
+        .predicate =
+            {
+                "its color alone, without its texture",
+                "their color alone, without their texture",
+            },
+    },
+    IssueWords{
+        .issue = LightIssue::kIesSpread,
+        .subject = {"light spreads", "lights spread"},
+        .predicate =
+            {
+                "the mean of its IES profile evenly over its directions",
+                "the mean of their IES profiles evenly over their directions",
             },
     },
 };

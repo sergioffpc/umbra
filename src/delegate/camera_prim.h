@@ -18,7 +18,7 @@
 // src/delegate/light.h) becomes a pixel value. Its exposure f-stop is not the
 // lens's, so a pinhole is still exposed (see
 // include/umbra/device/camera.h); the scale is carried to the devices,
-// which do not apply it: the integrator is a placeholder.
+// which do not apply it: a pixel holds the light in nits, unexposed.
 
 #pragma once
 

@@ -39,9 +39,10 @@
 // dome whose texture does not resolve, warn and render without them; a var
 // umbra does not render is left out with a warning; and the debug lines of the
 // USD component break down the load, the sync and the commit of a stage that
-// holds every kind of prim, with no warning. One more checks the delegate's
-// edge: an exception thrown inside OpenUSD while the render plan is read comes
-// back as an error, not through the caller, which is built without exceptions.
+// holds every kind of prim, whose only warnings are of the lights that no
+// device samples. One more checks the delegate's edge: an exception thrown
+// inside OpenUSD while the render plan is read comes back as an error, not
+// through the caller, which is built without exceptions.
 //
 // The stages are in centimeters (metersPerUnit = 0.01), so that every
 // distance the buffers hold, in meters, checks the conversion from the
@@ -1328,7 +1329,16 @@ TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
   const std::size_t warnings = logged->CountAt(core::LogLevel::kWarning);
   logged.reset();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
-  EXPECT_EQ(warnings, 0U) << lines;
+  // The devices sample lights with an area alone, and spread an IES profile
+  // evenly: the log says so of the sun, the sky, the mesh light and the lamp.
+  for (const std::string_view expected : {
+           "2 lights light no surface",
+           "1 mesh light lights no surface",
+           "1 light spreads the mean of its IES profile",
+       }) {
+    EXPECT_TRUE(lines.contains(expected)) << expected << " in:\n" << lines;
+  }
+  EXPECT_EQ(warnings, 3U) << lines;
   for (const std::string_view expected : {
            "sync: ",
            "meshes",
