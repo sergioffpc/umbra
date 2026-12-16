@@ -387,7 +387,7 @@ def render(files: dict[str, Tally], worst: int | None) -> str:
     over, very = f">{LIMIT}", f">{VERY_LONG}"
     lines = [
         "group".ljust(width)
-        + f" {"sentences":>9} {"mean":>6} {over:>6} {"":>5} {very:>6}"
+        + f" {'sentences':>9} {'mean':>6} {over:>6} {'':>5} {very:>6}"
     ]
     for name in sorted(groups):
         lines.append(row(name, groups[name], width))
