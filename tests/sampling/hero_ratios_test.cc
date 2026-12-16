@@ -4,14 +4,17 @@
 // Checks the ratios of include/umbra/sampling/hero_ratios.h.
 //
 // - The example of the file's description, worked by hand.
-// - The hero's ratio stays 1, a ratio too large for a float stays finite, and
-//   a wavelength of ratio 0 adds nothing to a mix, even of infinite density.
-// - A path of two vertices, whose first vertex the hero draws by a density
-//   that depends on the wavelength, and whose second vertex two strategies
-//   draw, weighed by MIS. The expected value of the estimator, over the four
-//   wavelengths that may lead and over every sample, is the integral. Each
-//   vertex divided by the mean of its own densities gives another number:
-//   the bias the ratios remove. Both sums are taken by the midpoint rule.
+// - The hero's ratio stays 1. A ratio too large for a float stays finite. A
+//   wavelength of ratio 0 adds nothing to a mix, even of infinite density.
+// - A path of two vertices:
+//   - The hero draws the first vertex, by a density that depends on the
+//     wavelength.
+//   - Two strategies draw the second vertex, weighed by MIS.
+//
+//   The estimator's expected value is the integral. That value runs over the
+//   four wavelengths that may lead, and over every sample. Dividing each vertex
+//   by the mean of its own densities gives another number. The difference is
+//   the bias the ratios remove. The midpoint rule takes both sums.
 
 #include "umbra/sampling/hero_ratios.h"
 
@@ -98,9 +101,9 @@ enum class Division : std::uint8_t {
   kMeans,
 };
 
-// The expected value, over the hero and the samples, of the estimate of the
-// integral of (w + 1) x y² over [0, 1]² for wavelength w: x drawn by the
-// ramps, and y by either strategy, weighed by MIS.
+// The expected value of the estimate of the integral of (w + 1) x y² over
+// [0, 1]², for wavelength w. The value runs over the hero and the samples. The
+// ramps draw x. Either strategy draws y, weighed by MIS.
 std::array<double, 4> Expected(Division division) {
   constexpr int kSteps = 400;
   constexpr float kStep = 1.0F / kSteps;
