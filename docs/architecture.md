@@ -1125,8 +1125,9 @@ A batch lasts about 100 ms on every device (`kBatchTarget`,
 `include/umbra/device/batch_size.h`): a device's first batch of a product is
 one pass, and each later one is the target over its time per pass, smoothed
 by an exponential moving average, at least one pass and at most what its
-feed holds at hand
-([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
+feed holds at hand, and, while D devices take from the product, at most one
+part in 2D of that, so that no device takes the last passes while the others
+wait ([0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
 The cut of the passes thus changes from run to run, and with it how the
 running means round: an image is the same up to rounding, on one device too.
 

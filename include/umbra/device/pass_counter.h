@@ -25,7 +25,8 @@
 // a copy writes, each between two batches. Within a batch, a device reads only
 // its own memory (docs/adr/0013-devices-render-from-their-own-memory.md). Each
 // device takes batches that last about as long as every other's, their passes
-// following the time it measures per pass (include/umbra/device/batch_size.h).
+// following the time it measures per pass, and shorter near the end, so that
+// none keeps the others waiting (include/umbra/device/batch_size.h).
 //
 // The loop every device renders a product with, PassCounter::ForEachBatch,
 // takes the batches from the counter, times each, which sizes the next one,
@@ -115,8 +116,12 @@ class PassFeed {
   // is over once a Take gave none.
   [[nodiscard]] virtual bool IsOver() const { return true; }
 
-  // Whether it holds passes a Take would give at once.
-  [[nodiscard]] virtual bool HasAtHand() const { return false; }
+  // The passes it holds, which Takes would give at once; 0 for a feed that
+  // does not say.
+  [[nodiscard]] virtual std::uint32_t AtHand() const { return 0; }
+
+  // Whether it holds any.
+  [[nodiscard]] bool HasAtHand() const { return AtHand() > 0; }
 
   // The counter this feed feeds has been stopped: a Take that waits must stop
   // waiting, and give nothing. Callable from any thread. A feed that never
@@ -289,9 +294,11 @@ class PassCounter {
       BatchSize size, BatchLog& log, const Render& render, const Idle& idle) {
     using Result = std::invoke_result_t<const Render&, PassBatch>;
     log.Allocate();
+    const Taking taking(devices_);
     IdleCall<Result, Idle> waiting(idle);
-    for (PassBatch batch = NextTimed(size.Next(), waiting, log);
-         !batch.IsEmpty(); batch = NextTimed(size.Next(), waiting, log)) {
+    for (PassBatch batch = NextTimed(size.Next(Shared()), waiting, log);
+         !batch.IsEmpty();
+         batch = NextTimed(size.Next(Shared()), waiting, log)) {
       if (!waiting.result().has_value()) {
         return waiting.result();
       }
@@ -313,6 +320,38 @@ class PassCounter {
   }
 
  private:
+  // Counts a device into a counter's devices_ for as long as its
+  // ForEachBatch runs.
+  class Taking {
+   public:
+    explicit Taking(std::atomic<std::uint32_t>& devices UMBRA_LIFETIMEBOUND)
+        : devices_(&devices) {
+      // Relaxed, as the rest of the count: it sizes batches, and publishes
+      // nothing.
+      devices.fetch_add(1, std::memory_order_relaxed);
+    }
+    Taking(const Taking&) = delete;
+    Taking& operator=(const Taking&) = delete;
+    Taking(Taking&&) = delete;
+    Taking& operator=(Taking&&) = delete;
+    ~Taking() { devices_->fetch_sub(1, std::memory_order_relaxed); }
+
+   private:
+    std::atomic<std::uint32_t>* devices_;
+  };
+
+  // What the devices share now: the passes at hand, the feed's when there
+  // is one, and the devices in ForEachBatch. Both may change as they are
+  // read, which makes a batch a little larger or smaller, never wrong: the
+  // Take that follows cuts it. A resumed counter with gaps counts the held
+  // passes among those left.
+  [[nodiscard]] SharedPasses Shared() const {
+    return {
+        .left = feed_ != nullptr ? feed_->AtHand() : count_ - taken(),
+        .devices = devices_.load(std::memory_order_relaxed),
+    };
+  }
+
   // A FeedIdle that calls a copy of `Idle`, a callable that returns a
   // Result, and keeps its first failure; once one failed, it calls it no
   // more.
@@ -408,6 +447,9 @@ class PassCounter {
   // Where ForEachBatch takes its batches from on a render node; null for a
   // counter whose devices take them from next_. Not owned.
   PassFeed* UMBRA_NULLABLE feed_ = nullptr;
+  // The devices in ForEachBatch: written as each starts and ends with the
+  // product only, so its line stays in every device's cache meanwhile.
+  std::atomic<std::uint32_t> devices_{0};
   // See Stop. Written once, when the run stops, so its line stays in every
   // device's cache until then.
   std::atomic<bool> stopped_{false};

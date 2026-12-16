@@ -57,8 +57,7 @@ BlockFeed::BlockFeed(FeedBoard* UMBRA_NULLABLE board, std::size_t index)
 
 void BlockFeed::Post() {
   if (board_ != nullptr) {
-    board_->Set(index_,
-                state_ == State::kOpen || state_ == State::kLast ? held_ : 0);
+    board_->Set(index_, HandedOut());
   }
 }
 
@@ -75,9 +74,13 @@ bool BlockFeed::IsOver() const {
          (state_ == State::kLast && blocks_.empty());
 }
 
-bool BlockFeed::HasAtHand() const {
+std::uint32_t BlockFeed::AtHand() const {
   const std::scoped_lock lock(mutex_);
-  return (state_ == State::kOpen || state_ == State::kLast) && held_ > 0;
+  return HandedOut();
+}
+
+std::uint32_t BlockFeed::HandedOut() const {
+  return state_ == State::kOpen || state_ == State::kLast ? held_ : 0;
 }
 
 void BlockFeed::Give(device::PassBatch block) {

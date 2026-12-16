@@ -115,6 +115,11 @@ does to the others.
   exponential moving average, at least one pass and never more than its
   feed holds at hand. The constants `kPassesPerBatch` and
   `kPassesPerLaunch` go.
+- While D devices take from a product's passes, a batch is also at most
+  one part in 2D of those at hand, whatever the device's speed. Without it,
+  the first device to come back takes every pass a product has left when
+  they last it under 100 ms, and the others wait: `BM_PassTail` (#876)
+  measures occupancies far below those of batches of 4 passes.
 - 100 ms amortizes a launch and a batch's pass over the film, and keeps
   the tail of a product, the devices waiting for the last batches, within
   about one batch.

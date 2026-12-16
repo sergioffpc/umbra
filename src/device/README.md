@@ -108,7 +108,8 @@ Public headers (`include/umbra/device/`):
   disjoint ranges, which a checkpoint keeps with each film.
 - `batch_size.h`: `BatchSize`, how many passes a device's next batch takes,
   so that it lasts about `kBatchTarget`, 100 ms: one pass at first, then the
-  target over the device's time per pass, smoothed over its batches
+  target over the device's time per pass, smoothed over its batches, and no
+  more than its share of the passes left while other devices take from them
   (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
 - `batch_log.h`: `BatchLog`, a device's record of the batches it renders
   of a product, each batch's first pass, passes and time, for the trace the
