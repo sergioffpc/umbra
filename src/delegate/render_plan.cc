@@ -2,13 +2,15 @@
 // Copyright The Umbra Authors
 //
 // How the render plan of a stage is read from its layers, before the stage
-// is loaded and without Hydra; its contract is ReadRenderPlan's, in
+// is loaded and without Hydra. The contract is ReadRenderPlan's, in
 // include/umbra/delegate/session.h.
 //
-// ReadRenderPlan opens the stage without its payloads, finds the
-// RenderSettings prim, loads its prim and its products' alone, in case
-// payloads hold them, and reads its products' names through UsdRender
-// and the stage's time codes; nothing of Hydra is involved.
+// 1. ReadRenderPlan opens the stage without its payloads.
+// 2. It finds the RenderSettings prim.
+// 3. It loads the settings' prim and its products' prims alone, in case
+//    payloads hold them.
+// 4. It reads the products' names through UsdRender, and the stage's time
+//    codes. Nothing of Hydra is involved.
 
 #include <pxr/base/tf/token.h>
 #include <pxr/pxr.h>
@@ -53,7 +55,7 @@ std::optional<TimeCodes> TimeCodesOf(const pxr::UsdStage& stage) {
 }
 
 // The orderedVars of `product`, each with its source as the render reads
-// it: a var without a sourceName is the quantity it is named after. Each
+// it. A var without a sourceName is the quantity it is named after. Each
 // var's prim is loaded first, without its descendants, in case a payload
 // holds it.
 std::vector<PlannedVar> PlannedVars(pxr::UsdStage& stage,
@@ -77,9 +79,10 @@ std::vector<PlannedVar> PlannedVars(pxr::UsdStage& stage,
   return vars;
 }
 
-// Each product `settings` renders, in its order, with its productName as
-// authored, its frame tokens unexpanded, and its vars. Each product's prim
-// is loaded first, without its descendants, in case a payload holds it.
+// Each product `settings` renders, in its order, with its vars. The
+// productName is as authored, with its frame tokens unexpanded. Each
+// product's prim is loaded first, without its descendants, in case a
+// payload holds it.
 std::vector<PlannedProduct> PlannedProducts(
     pxr::UsdStage& stage, const pxr::UsdRenderSettings& settings) {
   pxr::SdfPathVector targets;
@@ -112,7 +115,7 @@ std::expected<RenderPlan, Error> ReadRenderPlanOf(std::string_view path,
   if (!settings_path.has_value()) {
     return std::unexpected(settings_path.error());
   }
-  // A payload may hold the settings: their prim is loaded, alone.
+  // A payload may hold the settings, so their prim is loaded alone.
   (*stage)->Load(*settings_path, pxr::UsdLoadWithoutDescendants);
   const pxr::UsdRenderSettings prim =
       pxr::UsdRenderSettings::Get(*stage, *settings_path);

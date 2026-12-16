@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the parse of an IES profile's photometry,
-// src/delegate/ies_photometry.h. Its counts size the arrays pxrIES reads
-// into, so a profile is refused by its counts alone, before anything is read
-// into memory, when its text has too few values for them, and one whose
-// values are as many as it counts still reads, whatever separates them.
+// Tests the parse of an IES profile's photometry,
+// src/delegate/ies_photometry.h. A profile's counts size the arrays that
+// pxrIES reads into. So the parse must refuse a profile by its counts alone
+// when its text has too few values for them. The refusal comes before
+// anything is read into memory. A profile with as many values as it counts
+// must still read, whatever separates them.
 
 #include "ies_photometry.h"
 
@@ -18,8 +19,9 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// A profile of `vertical` and `horizontal` angles of the photometric type
-// `type`, after the TILT line and data `tilt`, with the values of 2 and 1.
+// Builds a profile whose counts are `vertical` and `horizontal` angles, of
+// the photometric type `type`. The TILT line and data `tilt` come first.
+// The values that follow are those of 2 vertical and 1 horizontal angle.
 std::string ProfileOf(std::string_view tilt, std::string_view vertical,
                       std::string_view horizontal, std::string_view type) {
   return std::format(
@@ -28,8 +30,9 @@ std::string ProfileOf(std::string_view tilt, std::string_view vertical,
       tilt, vertical, horizontal, type);
 }
 
-// The count says 2 TILT angles and has their 2 factors, and the text ends
-// at the last candela: nothing is left over.
+// A profile with exactly as many values as it counts reads, for every form
+// of the TILT line. The included count says 2 TILT angles and has their 2
+// factors. The text ends at the last candela, so nothing is left over.
 TEST(ParseIesPhotometryTest, ReadsAsManyValuesAsItCounts) {
   for (const std::string_view tilt :
        {"NONE", "lamp.dat", "INCLUDE\n1\n2\n0, 90\n1,0.5"}) {
@@ -41,8 +44,8 @@ TEST(ParseIesPhotometryTest, ReadsAsManyValuesAsItCounts) {
   }
 }
 
-// A negative count of TILT angles spoils the TILT data alone, which its own
-// parser refuses: the photometry after it is still read.
+// A negative count of TILT angles spoils only the TILT data, which the TILT
+// parser refuses. The photometry after the TILT data still reads.
 TEST(ParseIesPhotometryTest, ReadsPastANegativeTiltCount) {
   const auto profile =
       ParseIesPhotometry(ProfileOf("INCLUDE\n1\n-2", "2", "1", "1"));
@@ -50,6 +53,9 @@ TEST(ParseIesPhotometryTest, ReadsPastANegativeTiltCount) {
   EXPECT_EQ(profile->candelas.front(), 100.0F);
 }
 
+// The parse refuses a count beyond the values the text holds. The cases
+// are huge and negative counts of vertical and horizontal angles, and a
+// huge count of TILT angles.
 TEST(ParseIesPhotometryTest, RefusesCountsBeyondItsValues) {
   for (const std::string& text :
        {ProfileOf("NONE", "2000000000", "1", "1"),
@@ -62,6 +68,8 @@ TEST(ParseIesPhotometryTest, RefusesCountsBeyondItsValues) {
   }
 }
 
+// The parse refuses a photometric type other than 1, 2 or 3. The cases are
+// 0, 4 and 180.
 TEST(ParseIesPhotometryTest, RefusesAPhotometricTypeLm63DoesNotHave) {
   for (const std::string_view type : {"0", "4", "180"}) {
     EXPECT_FALSE(

@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the description of a commit is counted from its change set. What it
-// describes, and when, is in src/delegate/commit_description.h.
+// How the description of a commit is counted from its change set.
+// src/delegate/commit_description.h says what it describes, and when.
 //
-// 1. Name the settings, their camera and each product with its vars.
-// 2. Count over the prototypes added their triangles, instances and the
-//    names of their primvars.
-// 3. Count the materials added by kind, the files of the textures they
-//    read, and the prototypes whose own material is the display color one.
+// 1. Name the settings, their camera, and each product with its render
+//    vars.
+// 2. Over the prototypes added, count their triangles, their instances and
+//    the names of their primvars.
+// 3. Count the materials added by kind, and the files of the textures they
+//    read. Count the prototypes whose own material is the display color
+//    material.
 // 4. Count the lights added by shape, one per instance, the most first.
-// 5. Count what moves: a prototype with more than one array of points, an
-//    instance with more than one transform, and the most motion samples of
-//    any, cameras included.
+// 5. Count what moves:
+//    - a prototype with more than one array of points;
+//    - an instance with more than one transform;
+//    - the most motion samples of any of them, cameras included.
 // 6. Count the prims updated and removed, of every kind.
 
 #include "commit_description.h"
@@ -41,6 +44,7 @@
 namespace umbra::delegate::internal {
 namespace {
 
+// Names a product's file and its render vars, as in
 // "render/beauty.0012.exr [color, depth]".
 std::string DescribeProduct(const RenderProduct& product) {
   std::string vars;
@@ -50,8 +54,9 @@ std::string DescribeProduct(const RenderProduct& product) {
   return std::format("{} [{}]", product.file, vars);
 }
 
-// "1.24M triangles in 3.4k meshes, 18 primvars, 2.1M instances of 3.4k
-// prototypes": the primvars counted by name, the normals apart.
+// Counts the geometry added, as in "1.24M triangles in 3.4k meshes,
+// 18 primvars, 2.1M instances of 3.4k prototypes". The primvars are counted
+// by name. A prototype holds its normals apart, and they are not counted.
 std::string DescribeGeometry(const device::ChangeSet& changes) {
   std::size_t triangles = 0;
   std::size_t instances = 0;
@@ -78,7 +83,7 @@ std::string DescribeGeometry(const device::ChangeSet& changes) {
 
 // The kinds of material the debug line counts.
 struct MaterialKinds {
-  // Networks of MaterialX nodes, but a UsdPreviewSurface.
+  // Networks of MaterialX nodes whose surface is not a UsdPreviewSurface.
   std::size_t materialx = 0;
   // Networks whose surface is a UsdPreviewSurface node.
   std::size_t preview_surface = 0;
@@ -86,8 +91,9 @@ struct MaterialKinds {
   std::size_t osl = 0;
 };
 
-// Counts `material` into `kinds`: OSL when a node is an .oso shader,
-// UsdPreviewSurface when its surface is, MaterialX otherwise.
+// Counts `material` into `kinds`. It is OSL when a node is an .oso shader.
+// It is UsdPreviewSurface when its surface is one. It is MaterialX
+// otherwise.
 void CountKind(const device::MaterialNetwork& material, MaterialKinds& kinds) {
   if (std::ranges::any_of(material.nodes, [](const device::MaterialNode& node) {
         return node.kind == device::ShaderKind::kOsl;
@@ -101,8 +107,8 @@ void CountKind(const device::MaterialNetwork& material, MaterialKinds& kinds) {
   }
 }
 
-// "MaterialX 40, UsdPreviewSurface 15, OSL 2": the kinds counted, but those
-// of none.
+// Names the kinds counted, as in "MaterialX 40, UsdPreviewSurface 15,
+// OSL 2". A kind with a count of 0 is left out.
 std::string DescribeKinds(const MaterialKinds& kinds) {
   const auto named = std::to_array<std::pair<std::string_view, std::size_t>>({
       {"MaterialX", kinds.materialx},
@@ -119,8 +125,8 @@ std::string DescribeKinds(const MaterialKinds& kinds) {
   return counts;
 }
 
-// The prototypes added whose own material is `display_color`, the display
-// color material.
+// Counts the prototypes added whose own material is `display_color`, the
+// display color material.
 std::size_t CountOnDisplayColor(
     const device::ChangeSet& changes,
     std::optional<device::MaterialId> display_color) {
@@ -142,8 +148,8 @@ void InsertTextureIds(const device::MaterialNode& node,
   }
 }
 
-// The files of the textures the materials `changes` adds read, by their
-// ids in `textures`.
+// The files of the textures that the materials added by `changes` read.
+// Each texture id is looked up in `textures`.
 std::set<std::string_view> MaterialTextures(const device::ChangeSet& changes,
                                             const HeldTextures& textures) {
   std::set<device::TextureId> read;
@@ -161,8 +167,9 @@ std::set<std::string_view> MaterialTextures(const device::ChangeSet& changes,
   return files;
 }
 
-// "57 materials (MaterialX 40, UsdPreviewSurface 15, OSL 2), 210 textures,
-// 300 meshes on displayColor": those added, the textures counted by file.
+// Counts the materials added, as in "57 materials (MaterialX 40,
+// UsdPreviewSurface 15, OSL 2), 210 textures, 300 meshes on displayColor".
+// The textures are counted by file.
 std::string DescribeMaterials(const device::ChangeSet& changes,
                               const HeldTextures& textures,
                               std::optional<device::MaterialId> display_color) {
@@ -185,8 +192,9 @@ std::string DescribeMaterials(const device::ChangeSet& changes,
                      core::Plural(on_display_color, "mesh", "meshes"));
 }
 
-// "14 lights (rect 8, sphere 4, distant 1, dome 1)": the lights counted by
-// kind, one for each instance, the most first.
+// Counts the lights added by kind, as in "14 lights (rect 8, sphere 4,
+// distant 1, dome 1)". Each instance counts as one light. The kind with the
+// most lights comes first.
 std::string DescribeLights(const device::ChangeSet& changes) {
   constexpr auto kKinds = device::kLightShapeNames;
   std::array<std::size_t, kKinds.size()> counts{};
@@ -195,8 +203,8 @@ std::string DescribeLights(const device::ChangeSet& changes) {
     counts.at(light.shape.index()) += light.instances.size();
     lights += light.instances.size();
   }
-  // The shapes in order of their count, most first; a stable sort keeps
-  // ties in the order of kLightShapeNames.
+  // Order the shapes by their count, most first. A stable sort keeps ties
+  // in the order of kLightShapeNames.
   std::array<std::size_t, kKinds.size()> order{};
   std::ranges::iota(order, std::size_t{0});
   std::ranges::stable_sort(
@@ -214,12 +222,12 @@ std::string DescribeLights(const device::ChangeSet& changes) {
                      kinds.empty() ? "" : std::format(" ({})", kinds));
 }
 
-// The motion of what the debug line counts: how many move, and the most
-// motion samples of any.
+// The motion of what the debug line counts. It holds how many things move,
+// and the most motion samples of any.
 struct MotionCount {
   // How many of what was counted have more than one motion sample.
   std::size_t moving = 0;
-  // The most motion samples of any; 1 when nothing moves.
+  // The most motion samples of any. It is 1 when nothing moves.
   std::size_t samples = 1;
 
   // Counts something with `count` motion samples.
@@ -229,9 +237,10 @@ struct MotionCount {
   }
 };
 
-// "shutter -0.25..0.25, 1.2k moving (max 4 samples)": the prototypes whose
-// points move and the instances that move, of prototypes and of lights, and
-// the most motion samples of any of them or of a camera.
+// Describes the motion, as in "shutter -0.25..0.25, 1.2k moving (max 4
+// samples)". It counts the prototypes whose points move, and the instances
+// that move, of prototypes and of lights. It gives the most motion samples
+// of any of them or of a camera.
 std::string DescribeMotion(const device::ChangeSet& changes,
                            const device::Shutter& shutter) {
   MotionCount motion;
@@ -255,7 +264,7 @@ std::string DescribeMotion(const device::ChangeSet& changes,
                      core::Plural(motion.samples, "sample", "samples"));
 }
 
-// The number of prims `changes` updates; textures are never updated.
+// The number of prims `changes` updates. Textures are never updated.
 std::size_t CountUpdated(const device::ChangeSet& changes) {
   return changes.prototypes.updated.size() + changes.lights.updated.size() +
          changes.materials.updated.size() + changes.cameras.updated.size();

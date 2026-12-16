@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a Material prim syncs: see src/delegate/material_prim.h.
+// Syncs a Material prim. src/delegate/material_prim.h describes the prim.
 
 #include "material_prim.h"
 
@@ -29,8 +29,8 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// The translation of a material prim before it syncs, and after its host
-// copy is committed: no network.
+// Returns the translation of a material prim before it syncs, and after its
+// host copy is committed. It holds no network.
 TranslatedMaterial NotSynced() {
   return {
       .network = std::unexpected("not synced"),
@@ -65,8 +65,8 @@ void MaterialPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
   }
   const pxr::HdContainerDataSourceHandle prim =
       PrimDataSource(*scene_delegate, GetId());
-  // The network of the first render context of MaterialRenderContexts the
-  // material authors.
+  // Takes the network of the first render context of MaterialRenderContexts
+  // that the material authors.
   const pxr::HdMaterialNetworkSchema schema =
       pxr::HdMaterialSchema::GetFromParent(prim).GetMaterialNetwork(
           MaterialRenderContexts());

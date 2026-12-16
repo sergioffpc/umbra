@@ -1,31 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a commit runs: the render settings first, since they decide which
-// cameras the devices need, then the content of the frame, then the change
-// set, handed to every device at once. The sync-then-commit model it
-// belongs to is in src/delegate/hydra.h.
+// How a commit runs. The render settings come first, since they decide
+// which cameras the devices need. The content of the frame follows. Last,
+// the commit builds the change set and hands it to every device at once.
+// The sync-then-commit model is in src/delegate/hydra.h.
 //
 // 1. Find the RenderSettings prim the render uses, and check its dicing
 //    rate.
-// 2. Index the settings' camera, then convert the render products, each
-//    indexing its own camera; any camera held that no settings or product
-//    sees through any more is removed.
-// 3. Commit the materials that synced, then the lights, then each mesh as
-//    a prototype; a prototype reads its materials, made on demand for
-//    umbra's own, so materials no prototype reads any more are removed only
-//    after every mesh.
-// 4. Report the warnings of the content, then fail on the first fatal
-//    error, a material's before a light's; warn of light linking last.
-// 5. Build the change set as views of the host copies, kept with the
-//    committer whose arrays it views; check it, when the ledger has a
-//    change set check (include/umbra/device/change_set_check.h), and
-//    describe it in the debug log when that is enabled. Each device
-//    commits it later, as it moves to the frame
+// 2. Index the settings' camera. Then convert the render products, each of
+//    which indexes its own camera. Remove each held camera that no settings
+//    or product sees through any more.
+// 3. Commit the content:
+//    a. Commit the materials that synced, then the lights.
+//    b. Commit each mesh as a prototype. A prototype reads its materials,
+//       and umbra's own materials are made on demand.
+//    c. Remove the materials that no prototype reads any more. This waits
+//       until every mesh is committed.
+// 4. Report the warnings of the content. Then fail on the first fatal
+//    error, a material's before a light's. Warn of light linking last.
+// 5. Build the change set as views of the host copies. The change set is
+//    kept with the committer whose arrays it views.
+//    a. Check the change set, when the ledger has a change set check
+//       (include/umbra/device/change_set_check.h).
+//    b. Describe the change set in the debug log, when that is enabled.
+//    Each device commits the change set later, as it moves to the frame
 //    (src/delegate/frame_render.h).
-// 6. Recycle the ids this commit freed, for the next commit, which builds
-//    its change set only once every device has committed this one, and
-//    record the shutter the prims were sampled over.
+// 6. Recycle the ids this commit freed, for the next commit. The next
+//    commit builds its change set only once every device has committed this
+//    one. Record the shutter the prims were sampled over.
 
 #include "commit.h"
 
@@ -61,8 +64,8 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// One commit: the change set it builds from the synced prims and the
-// ledger, and the warnings it reports.
+// One commit. It builds the change set from the synced prims and the
+// ledger, and reports the warnings.
 class FrameCommit {
  public:
   FrameCommit(const CommitInputs& inputs UMBRA_LIFETIMEBOUND,
@@ -84,18 +87,18 @@ class FrameCommit {
   FrameCommit& operator=(FrameCommit&&) = delete;
   ~FrameCommit() = default;
 
-  // The render settings of `settings` and the frame parameters, with the
-  // cameras they see through; the description is left empty. Once every
-  // product has indexed its camera, the cameras none indexed are unseen
-  // and removed. Of the frame parameters, which the render pass completes
-  // for each product, only the shutter and the settings' camera are known
-  // here.
+  // Gives the render settings of `settings` and the frame parameters, and
+  // commits the cameras they see through. The description stays empty.
+  // Once every product has indexed its camera, the cameras that none
+  // indexed are unseen, and are removed. The render pass completes the
+  // frame parameters for each product. Here, only the shutter and the
+  // settings' camera are known.
   std::expected<Committed, Error> CommitSettings(
       const RenderSettingsPrim& settings);
 
-  // Adds to the change set what changed in what the frame renders, its
-  // geometry with its materials and its lights, the warnings about them
-  // reported; or gives the error that stops the render.
+  // Adds to the change set what changed in what the frame renders: its
+  // geometry, with its materials, and its lights. Reports the warnings
+  // about them. Gives the error that stops the render, if any.
   std::expected<void, Error> CommitContent();
 
   // The change set, valid while the committer and the host copies live.
@@ -113,16 +116,16 @@ class FrameCommit {
   // prims resampled or rendered without motion blur.
   void TallyInstancers();
 
-  // What the commit was asked for, and the prims Hydra synced; both
-  // outlive the commit.
+  // What the commit was asked for. It outlives the commit.
   const CommitInputs* inputs_;
+  // The prims Hydra synced. They outlive the commit.
   const SyncedPrims* prims_;
   // What the devices hold, which this commit reads and updates.
   Ledger* ledger_;
   // The warnings, deduplicated against those of earlier commits.
   Warnings warnings_;
-  // The change set being built. The members below hold pointers to it, and
-  // to one another, so their order of declaration is their order of
+  // The change set being built. The members below hold pointers to it and
+  // to one another. So their order of declaration is their order of
   // construction.
   ChangeSetBuilder changes_;
   // The textures, which the materials and lights read.
@@ -137,8 +140,8 @@ class FrameCommit {
   std::string camera_;
 };
 
-// An invalid argument when `settings`, at `path`, have an invalid dicing
-// rate.
+// Fails with an invalid argument when `settings`, at `path`, have an
+// invalid dicing rate.
 std::expected<void, Error> CheckDicingRate(const RenderSettingsPrim& settings,
                                            const std::string& path) {
   if (const std::string& invalid = settings.dicing_rate().invalid;
@@ -240,17 +243,19 @@ std::string FrameCommit::DescribeCommit(
                   });
 }
 
-// A commit's change set, with the committer whose arrays it views: both
-// live until every device has committed it.
+// A commit's change set, with the committer whose arrays it views. Both
+// live until every device has committed the change set.
 struct HeldChanges {
-  // The commit of `prims` against `ledger`, as `inputs` asks; its change set
-  // is empty until built.
+  // The commit of `prims` against `ledger`, as `inputs` asks. The change
+  // set is empty until the commit builds it.
   HeldChanges(const CommitInputs& inputs UMBRA_LIFETIMEBOUND,
               const SyncedPrims& prims UMBRA_LIFETIMEBOUND,
               Ledger& ledger UMBRA_LIFETIMEBOUND)
       : commit(inputs, prims, ledger) {}
 
+  // The commit, whose arrays the change set views.
   FrameCommit commit;
+  // The change set the commit built.
   device::ChangeSet changes;
 };
 
@@ -274,8 +279,8 @@ std::expected<Committed, Error> Commit(const CommitInputs& inputs,
     return std::unexpected(std::move(content.error()));
   }
   held->changes = commit.Build();
-  // Before any device commits it: an inconsistency stops the render here,
-  // rather than a device rendering the wrong prim.
+  // Check before any device commits the change set. An inconsistency stops
+  // the render here, rather than a device rendering the wrong prim.
   if (ledger.check != nullptr) {
     if (auto checked = ledger.check->Check(held->changes);
         !checked.has_value()) {
@@ -287,12 +292,12 @@ std::expected<Committed, Error> Commit(const CommitInputs& inputs,
     committed->description =
         commit.DescribeCommit(committed->settings, held->changes);
   }
-  // Freed ids become free only now, so that no id is removed and added in
-  // the same change set.
+  // Freed ids become free only now. So no id is removed and added in the
+  // same change set.
   ledger.Recycle();
   ledger.shutter = prims.shutter;
-  // The devices copy from the same views, each as it moves to the frame:
-  // the change set is read only, and each device writes only its own
+  // The devices copy from the same views, each as it moves to the frame.
+  // The change set is read only, and each device writes only its own
   // memory.
   committed->changes =
       std::shared_ptr<const device::ChangeSet>(held, &held->changes);

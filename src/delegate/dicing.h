@@ -1,52 +1,59 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How finely a subdivision surface is tessellated: until its edges look
-// shorter than the dicing rate, in pixels, from the active camera, on the
-// instance closest to it over the shutter
-// (docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md); and the
-// view the subdivided meshes are diced for, from that camera and its images.
+// Dicing decides how finely a subdivision surface is cut into triangles.
+// umbra cuts each edge until it looks shorter than the dicing rate, in
+// pixels, from the active camera. It measures from the instance closest to
+// the camera over the shutter
+// (docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md). This file
+// also builds the dicing view: the camera and images the meshes are diced
+// for.
 //
-// Dicing is screen-space adaptive tessellation: a smooth surface is cut
-// into triangles small enough that no facet shows in the image, and no
-// smaller. A fixed refinement level cannot do both: the level that hides
-// the facets of a close surface wastes millions of triangles on a distant
-// one. Measuring each edge on screen instead gives every part of the image
-// about the same density of triangles. The limit surface and its
-// refinement: see src/delegate/subdivision.h.
+// Dicing is screen-space adaptive tessellation. It cuts a smooth surface
+// into triangles just small enough that no facet shows in the image. A
+// fixed refinement level cannot do that everywhere. The level that hides the
+// facets of a close surface wastes millions of triangles on a distant one.
+// Measuring each edge on screen gives every part of the image about the same
+// density of triangles. The limit surface and its refinement are explained
+// in src/delegate/subdivision.h.
 //
-// An edge's length on screen. A pinhole camera of focal length f (meters)
-// projects a segment of length ℓ (meters) at distance d (meters) from the
-// eye, facing it, onto the film at length f ℓ / d: the segment subtends an
-// angle of about ℓ / d radians, small as edges are. A film of width A
-// (meters, the aperture) holding R pixels across has R / A pixels per
-// meter, so the segment spans
+// An edge's length on screen. A pinhole camera makes a far edge look
+// shorter, in proportion to its distance. Take a camera of focal length f,
+// and a segment of length ℓ at distance d from the eye, facing it, all in
+// meters. The segment subtends an angle of about ℓ / d radians, since edges
+// are small. It projects onto the film at length f · ℓ / d. A film of width
+// A (the aperture, in meters) with R pixels across has R / A pixels per
+// meter. So the segment spans
 //
-//   p = (R f / A) · ℓ / d pixels,
+//   p = (R · f / A) · ℓ / d pixels,
 //
-// where R f / A is the camera's pixels per radian. umbra takes d as the
-// distance from the eye to the nearer of the edge's two ends, no less than
-// the near clipping distance, so that an edge that reaches the camera is
-// cut finely but finitely. An orthographic camera projects without
-// perspective: p = (R / A) · ℓ, R / A its pixels per meter. Pinhole
-// projection, the aperture and how it conforms to the image: see
-// include/umbra/camera/camera_rays.h and include/umbra/device/image.h.
+// where R · f / A is the camera's pixels per radian. For example, R = 1920,
+// f = 0.035 m and A = 0.036 m give about 1867 pixels per radian. An edge of
+// 1 cm at 2 m then spans about 9.3 pixels.
 //
-// The estimate ignores foreshortening: an edge seen edge-on projects
-// shorter than ℓ / d, but umbra cuts it as if it faced the camera. A
-// surface seen at a grazing angle, or in a reflection or refraction that
-// magnifies it, is then diced as finely as one that faces the camera, and
-// one surface does not change its triangles as its orientation changes.
+// umbra takes d as the distance from the eye to the nearer of the edge's two
+// ends. d is never less than the near clipping distance. So an edge that
+// reaches the camera is cut finely, but into a finite number of segments. An
+// orthographic camera projects without perspective: p = (R / A) · ℓ, with
+// R / A its pixels per meter. Pinhole projection and the aperture are
+// explained in include/umbra/camera/camera_rays.h. How the aperture conforms
+// to the image is in include/umbra/device/image.h.
+//
+// The estimate ignores foreshortening. An edge seen edge-on projects shorter
+// than ℓ / d, but umbra cuts it as if it faced the camera. So a surface seen
+// at a grazing angle is diced as finely as one that faces the camera. So is
+// a surface that a reflection or a refraction magnifies. And a surface keeps
+// its triangles when its orientation changes.
 //
 // The edge rate. An edge p pixels long is cut into n = ⌈p / r⌉ segments of
-// equal parameter, r the dicing rate in pixels, 1 ≤ n ≤ kMaxEdgeRate. Each
-// segment then looks at most about r pixels long.
+// equal parameter, with r the dicing rate in pixels. n stays within
+// 1 ≤ n ≤ kMaxEdgeRate. Each segment then looks at most about r pixels long.
 //
-// Where it is measured. A prototype is diced once for all its instances,
-// and the camera moves over the shutter. umbra measures from the pair of
-// instance transform and camera position, among every motion sample of
-// each, that brings the eye closest to the instance's bounds: no instance
-// then shows a segment longer than r at any time within the shutter.
+// Where it is measured. A prototype is diced once for all its instances, and
+// the camera moves over the shutter. umbra looks at every motion sample of
+// each instance's transform and of the camera's position. It measures from
+// the pair that brings the eye closest to the instance's bounds. Then no
+// instance shows a segment longer than r at any time in the shutter.
 
 #pragma once
 
@@ -67,64 +74,66 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal::subdivision {
 
-// The most segments an edge is cut into, whatever its length on screen: it
-// bounds the triangles of a surface that reaches the camera, to about
+// The most segments an edge is cut into, whatever its length on screen. It
+// bounds the triangles of a surface that reaches the camera to about
 // kMaxEdgeRate² per quad face of the cage.
 inline constexpr std::uint32_t kMaxEdgeRate = 1024;
 
-// How the active camera's image scales a length: the factor from a length
-// in meters, over its distance for a perspective camera, to pixels.
+// How the active camera's image scales a length to pixels. The length is in
+// meters. A perspective camera divides it by its distance first.
 struct ImageScale {
   // Whether the length is divided by its distance from the eye.
   device::Projection projection = device::Projection::kPerspective;
-  // The pixels a length spans: per radian of the camera's view for a
-  // perspective camera (R f / A above), per meter for an orthographic one
-  // (R / A). 0 when there is no camera: every edge is then one segment.
+  // The pixels a length spans. A perspective camera gives pixels per radian
+  // of its view (R · f / A above). An orthographic camera gives pixels per
+  // meter (R / A). The value is 0 when there is no camera, and every edge is
+  // then one segment.
   double pixels_per_unit = 0.0;
-  // The distance from the camera below which nothing is seen: its near clipping
-  // plane. The least d a perspective length is divided by, so that a point at
-  // the eye gives a finite length.
+  // The distance of the camera's near clipping plane. Nothing nearer is
+  // seen. A perspective length is divided by no d less than this, so a
+  // point at the eye gives a finite length.
   core::Meters<double> near{0.0};
 
   friend bool operator==(const ImageScale&, const ImageScale&) = default;
 };
 
 // Where a surface is seen from: the transform of its closest instance, and
-// the position of the camera then. The subdivision maps its points to world
-// space through `object_to_world` and measures edges from `eye`.
+// the camera's position at that time. The subdivision maps the surface's
+// points to world space through `object_to_world`. It measures edges from
+// `eye`.
 struct Viewpoint {
-  // In meters: the identity by default.
+  // In meters. The identity by default.
   math::Transformd<math::Object, math::World> object_to_world;
-  // In meters: the origin by default.
+  // In meters. The origin by default.
   math::Pointd<math::World> eye;
 };
 
-// The length in pixels of the segment from `from` to `until`, in meters,
-// seen from `eye` through `scale`: p = pixels_per_unit · ℓ / d
-// for a perspective camera, ℓ its length and d the distance from the eye to
-// its nearer end (no less than the near plane), as if it faced the camera;
-// p = pixels_per_unit · ℓ for an orthographic one. Foreshortening is
-// ignored, so that a surface seen at a grazing angle, or in a reflection,
-// is diced as finely as one that faces the camera.
+// The length in pixels of the segment from `from` to `until`, seen from
+// `eye` through `scale`. The points are in meters. A perspective camera
+// gives p = pixels_per_unit · ℓ / d, as if the segment faced the camera.
+// Here ℓ is the segment's length, and d the distance from the eye to its
+// nearer end, no less than the near plane. An orthographic camera gives
+// p = pixels_per_unit · ℓ. The length ignores foreshortening, as the file
+// description explains.
 // NOLINTNEXTLINE(umbra-unit-geometry): in pixels.
 [[nodiscard]] double PixelLength(const ImageScale& scale,
                                  const math::Pointd<math::World>& eye,
                                  const math::Pointd<math::World>& from,
                                  const math::Pointd<math::World>& until);
 
-// The segments an edge `pixels` long is cut into so that each is at most
-// `dicing_rate` pixels long, ⌈pixels / dicing_rate⌉: at least 1, at most
-// kMaxEdgeRate, which a NaN or infinite length also gets. `dicing_rate` is
-// positive.
+// The number of segments that an edge `pixels` long is cut into, so that
+// each is at most `dicing_rate` pixels long. The count is
+// ⌈pixels / dicing_rate⌉, at least 1 and at most kMaxEdgeRate. A NaN or
+// infinite length gets kMaxEdgeRate. `dicing_rate` is positive.
 [[nodiscard]] std::uint32_t EdgeRate(double pixels, double dicing_rate);
 
-// The viewpoint of the instance closest to the camera over the shutter: of
-// every motion sample of every instance's transform, and every position of
-// the camera over the shutter, the pair whose distance from the eye to the
-// bounds of `points`, in world space, is the least. `instances` gives the
-// motion samples of each instance's transform; `eyes` those of the camera's
-// position. With no instance or no eye, the identity and the eye at the
-// origin.
+// The viewpoint of the instance closest to the camera over the shutter.
+// `instances` gives the motion samples of each instance's transform. `eyes`
+// gives the camera's positions over the shutter. Of every transform and
+// every eye, the function picks the pair with the least distance from the
+// eye to the bounds of `points`, in world space. With no eye, the result is
+// the identity and the eye at the origin. With no instance, it is the
+// identity and the first eye.
 [[nodiscard]] Viewpoint ClosestViewpoint(
     std::span<const device::Float3> points,
     std::span<
@@ -136,29 +145,29 @@ struct Viewpoint {
 
 namespace umbra::delegate::internal {
 
-// What subdivided meshes are diced for: the image of the active camera, its
-// positions over the shutter, in meters, and the dicing rate, in pixels
-// (docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md). No
-// position when there is no camera: every edge is then one segment. When it
-// changes from one frame to the next, every subdivided mesh is refined
-// again, so equality is exact.
+// What subdivided meshes are diced for: the image of the active camera, the
+// camera's positions over the shutter in meters, and the dicing rate in
+// pixels (docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md).
+// With no camera there is no position, and every edge is one segment. When
+// the dicing view changes from one frame to the next, every subdivided mesh
+// is refined again. So equality is exact.
 struct DicingView {
   // How the camera's largest image scales a length.
   subdivision::ImageScale scale;
   // The camera's position, in meters, at each motion sample of its
-  // transform; empty when there is no camera.
+  // transform. Empty when there is no camera.
   std::vector<math::Pointd<math::World>> eyes;
-  // The dicing rate r, in pixels: `umbra:dicingRate`, positive.
+  // The dicing rate r, in pixels, from `umbra:dicingRate`. Positive.
   double rate = 1.0;
 
   friend bool operator==(const DicingView&, const DicingView&) = default;
 };
 
-// The view of `camera`, sampled over the shutter, whose images are
-// `images`, for a dicing rate of `rate` pixels: its positions, one per
-// motion sample of its transform, and how its images scale a length. Of
+// The dicing view of `camera` over the shutter, for its `images` and a
+// dicing rate of `rate` pixels. It holds one camera position per motion
+// sample of the camera's transform, and how the images scale a length. Of
 // several images, the one with the most pixels per unit of aperture sets
-// the scale, so that none of them shows facets.
+// the scale. Then none of the images shows facets.
 [[nodiscard]] DicingView DicingViewOf(const host::Camera& camera,
                                       std::span<const device::Image> images,
                                       double rate);

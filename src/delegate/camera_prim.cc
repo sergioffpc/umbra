@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The sync and the placement of a Camera prim. The physical camera it
-// describes is summarized in src/delegate/camera_prim.h and explained in
-// include/umbra/camera/camera_rays.h.
+// The sync and the placement of a Camera prim. src/delegate/camera_prim.h
+// summarizes the physical camera, and include/umbra/camera/camera_rays.h
+// explains it.
 //
-// How a camera syncs and is placed:
-//   1. Sync lets HdCamera read its attributes (focal length and apertures
-//      already in the stage's units, f-stop, focus distance, clipping range,
-//      exposure scale), then samples its transform over its own shutter.
-//   2. Place, once the render's shutter is known, resamples those samples
-//      to equally spaced times over it (see src/delegate/motion_samples.h).
-//   3. Converted scales every length, the translations of the transforms
-//      among them, into meters; the f-number and the exposure scale have
-//      no unit and are kept.
+// 1. Sync lets HdCamera read the camera's attributes: focal length and
+//    apertures, already in the stage's units, f-stop, focus distance,
+//    clipping range and exposure scale. Sync then samples the camera's
+//    transform over its own shutter.
+// 2. Once the render's shutter is known, Place resamples those samples to
+//    equally spaced times over it (see src/delegate/motion_samples.h).
+// 3. Converted scales every length into meters, the translations of the
+//    transforms among them. The f-number and the exposure scale have no
+//    unit, and stay as they are.
 
 #include "camera_prim.h"
 
@@ -55,7 +55,7 @@ void CameraPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
       .open = GetShutterOpen(),
       .close = GetShutterClose(),
   };
-  // A fallback camera, which has no path, has no samples to give.
+  // A fallback camera has no path, so it has no samples to give.
   transform_samples_ =
       SampleTransform(*scene_delegate, GetId(), CameraToWorld(),
                       GetId().IsEmpty() ? host::Shutter{} : shutter);
@@ -70,9 +70,9 @@ math::Transformd<math::Camera, math::World> CameraPrim::CameraToWorld() const {
 host::Camera CameraPrim::Converted(
     std::span<const math::Transformd<math::Camera, math::World>>
         camera_to_world) const {
-  // Lengths are in the stage's units, the apertures and focal length too once
-  // Hydra has read them: UsdGeomCamera authors those in tenths of a scene
-  // unit, and usdImaging divides them by 10 as it hands them to Hydra.
+  // Lengths are in the stage's units. So are the apertures and focal length
+  // once Hydra has read them. UsdGeomCamera authors those in tenths of a
+  // stage unit, and usdImaging divides them by 10 for Hydra.
   const auto meters = [this](float units) {
     return ToMeters(SceneUnits<float>(units), meters_per_unit_);
   };

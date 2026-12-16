@@ -1,35 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The ledger: what the devices hold after a commit, which the next one
-// starts from, so that it gives them only what changed
-// (docs/adr/0013-devices-render-from-their-own-memory.md). Each kind of
-// prim is a held table, by key, whose ids are dense and reused once freed.
+// The ledger records what the devices hold after a commit. The next commit
+// starts from it, so the change set gives the devices only what changed
+// (docs/adr/0013-devices-render-from-their-own-memory.md). Each kind of prim
+// is a held table, by key. Its ids are dense, and an id is reused once freed.
 //
-// The devices keep no names: they hold each prim in a table indexed by its
-// id, the same id on every device, and refer to other prims by id (an
-// instance to its prototype, a mesh to its materials, a material to its
-// textures). The ledger is the host's side of that agreement. A commit
-// compares the prims Hydra synced with what the ledger holds: a prim not
-// held is added under a new id, a prim held is updated when it changed,
-// and a prim held that is gone is removed and its id freed. The change set
-// carries those differences only (src/delegate/views.h), since devices
-// keep what they hold between commits.
+// The devices keep no names. A device holds each prim in a table indexed by
+// the prim's id, and the id is the same on every device. Prims refer to
+// other prims by id:
 //
-// Ids stay dense, so that a device's tables are arrays as long as the id
-// count: a freed id is taken again before a new one. It is not taken again
-// in the commit that freed it, so that no change set both removes and adds
-// the same id, and a device may apply removals and additions in any order.
+// - an instance to its prototype;
+// - a mesh to its materials;
+// - a material to its textures.
 //
-// Textures and materials are held while something reads them: each counts
-// its readers, and the commit removes it when the count falls to 0. A
-// texture is held once by its file and color space however many materials
-// and lights read it.
+// The ledger is the host's side of that agreement. A commit compares the
+// prims that Hydra synced with what the ledger holds:
 //
-// When the device component logs at debug level as it is made, the ledger
-// also keeps a change set check (include/umbra/device/change_set_check.h):
-// a record of what the devices hold made from the change sets alone, which
-// each change set built against the ledger must agree with.
+// - a prim not held is added under a new id;
+// - a prim held is updated when it changed;
+// - a prim held that is gone is removed, and its id is freed.
+//
+// The change set carries only those differences (src/delegate/views.h). The
+// devices keep what they hold between commits.
+//
+// Ids stay dense, so a device's tables are arrays as long as the id count.
+// A freed id is taken again before a new one. The commit that frees an id
+// does not take it again. So no change set both removes and adds the same
+// id, and a device may apply removals and additions in any order.
+//
+// The ledger holds a texture or a material while something reads it. Each
+// counts its readers, and the commit removes it when the count falls to 0.
+// The ledger holds a texture once, by its file and color space, however many
+// materials and lights read it.
+//
+// The ledger may also keep a change set check
+// (include/umbra/device/change_set_check.h). It does so when the device
+// component logs at debug level as the ledger is made. The check records
+// what the devices hold from the change sets alone. Each change set built
+// against the ledger must agree with it.
 
 #pragma once
 
@@ -59,14 +68,14 @@ namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
 
-// The ids of one kind, dense: an id freed is taken again, but not before
-// the next commit. Every id taken is below count(), and the ids below it
-// that are not taken are free or freed.
+// The dense ids of one kind of prim. A freed id is taken again, but not
+// before the next commit. Every id taken is below count(). The ids below
+// count() that are not taken are free or freed.
 template <typename Id>
 class IdPool {
  public:
-  // A free id, or the next one: reusing ids keeps the devices' tables no
-  // longer than the most prims held at once.
+  // Takes a free id, or else the next new one. Reusing ids keeps the
+  // devices' tables no longer than the most prims held at once.
   [[nodiscard]] Id Take() {
     if (!free_.empty()) {
       const Id taken = free_.back();
@@ -76,7 +85,7 @@ class IdPool {
     return static_cast<Id>(count_++);
   }
 
-  // Frees `freed`, for a later commit.
+  // Frees `freed`. A later commit may take it again.
   void Free(Id freed) { freed_.push_back(freed); }
 
   // Makes the ids freed by this commit free for the next.
@@ -85,22 +94,22 @@ class IdPool {
     freed_.clear();
   }
 
-  // The number of ids: every id taken is below it.
+  // The number of ids. Every id taken is below it.
   [[nodiscard]] std::uint32_t count() const { return count_; }
 
  private:
   // One more than the highest id ever taken.
   std::uint32_t count_ = 0;
-  // The ids freed by earlier commits, which Take reuses, last freed first.
+  // The ids freed by earlier commits. Take reuses them, last freed first.
   std::vector<Id> free_;
-  // The ids freed by this commit, which Take may not reuse until Recycle.
+  // The ids freed by this commit. Take does not reuse them until Recycle.
   std::vector<Id> freed_;
 };
 
-// The prims of one kind the devices hold, by key: each `Held` has the id
-// taken when it was added, `Held::id`, which is freed when it is removed.
-// `Held` also keeps what the commit must know of the prim between commits,
-// such as what it reads.
+// The prims of one kind that the devices hold, by key. Each `Held` has the
+// id taken when it was added, `Held::id`. The table frees the id when it
+// removes the prim. `Held` also keeps what the commit must know of the prim
+// between commits, such as what the prim reads.
 template <typename Key, typename Held>
 class HeldTable {
  public:
@@ -109,7 +118,8 @@ class HeldTable {
   // A prim held, with its key.
   using Entry = std::pair<const Key, Held>;
 
-  // The prim held at `key`, or null; valid until it is removed.
+  // The prim held at `key`, or null. The pointer is valid until the table
+  // removes the prim.
   [[nodiscard]] Held* UMBRA_NULLABLE Find(const Key& key) UMBRA_LIFETIMEBOUND {
     const auto found = held_.find(key);
     return found == held_.end() ? nullptr : &found->second;
@@ -120,7 +130,7 @@ class HeldTable {
     return found == held_.end() ? nullptr : &found->second;
   }
 
-  // The prim held at `key`, which must be.
+  // The prim held at `key`. The table must hold it.
   [[nodiscard]] Held& at(const Key& key) UMBRA_LIFETIMEBOUND {
     return held_.at(key);
   }
@@ -128,8 +138,9 @@ class HeldTable {
     return held_.at(key);
   }
 
-  // The prim at `key`, added with an id of its own when it is not held, and
-  // whether it was: the commit then adds it, and otherwise updates it.
+  // The prim at `key`, and whether the table added it. A prim not held is
+  // added with an id of its own. The commit then adds an added prim to the
+  // change set, and updates any other.
   std::pair<Entry&, bool> Hold(const Key& key) UMBRA_LIFETIMEBOUND {
     const auto [held, added] = held_.try_emplace(key);
     if (added) {
@@ -138,9 +149,9 @@ class HeldTable {
     return {*held, added};
   }
 
-  // Removes the prim held at `key`, if any: `release(held)`, then frees its
-  // id. `release` gives the change set the removal and lets go of what the
-  // prim read.
+  // Removes the prim held at `key`, if any. It calls `release(held)`, then
+  // frees the id. `release` gives the change set the removal, and stops the
+  // prim's reads of other prims.
   template <typename Release>
   void Remove(const Key& key, Release release) {
     const auto held = held_.find(key);
@@ -152,7 +163,8 @@ class HeldTable {
     held_.erase(held);
   }
 
-  // Removes, as Remove does, every prim held for which `gone(key, held)`.
+  // Removes, as Remove does, every prim held for which `gone(key, held)` is
+  // true.
   template <typename Gone, typename Release>
   void RemoveIf(Gone gone, Release release) {
     std::erase_if(held_, [&](const Entry& entry) {
@@ -180,10 +192,10 @@ class HeldTable {
   [[nodiscard]] auto begin() const UMBRA_LIFETIMEBOUND { return held_.begin(); }
   [[nodiscard]] auto end() const UMBRA_LIFETIMEBOUND { return held_.end(); }
 
-  // The number of ids: every id taken is below it.
+  // The number of ids. Every id taken is below it.
   [[nodiscard]] std::uint32_t id_count() const { return ids_.count(); }
 
-  // Makes the ids the commit freed free for the next.
+  // Makes the ids that this commit freed free for the next commit.
   void Recycle() { ids_.Recycle(); }
 
  private:
@@ -193,74 +205,81 @@ class HeldTable {
   IdPool<Id> ids_;
 };
 
-// A camera the devices hold: a camera reads nothing, so its id is all the
-// commit keeps.
+// A camera that the devices hold. A camera reads nothing, so the commit
+// keeps only its id.
 struct HeldCamera {
   device::CameraId id{};
 };
 
-// A texture the devices hold: its id, and the materials and lights that
-// read it.
+// A texture that the devices hold: its id, and the count of its readers.
 struct HeldTexture {
   device::TextureId id{};
-  // How many reads of it the materials and lights hold; it is removed at 0.
+  // The number of reads of the texture that materials and lights hold. The
+  // commit removes the texture at 0.
   std::size_t readers = 0;
 };
 
-// A prototype the devices hold: its id, and the keys of its materials.
+// A prototype that the devices hold: its id, and the keys of its materials.
 struct HeldPrototype {
   device::PrototypeId id{};
-  // The keys, in the ledger's materials, of the materials it reads, in the
-  // order of host::Mesh::materials; it gives up reading them when it
-  // changes material or is removed.
+  // The keys in the ledger's materials of the materials that the prototype
+  // reads, in the order of host::Mesh::materials. The prototype stops
+  // reading them when it changes material or is removed.
   std::vector<std::string> materials;
 };
 
-// A material the devices hold: its id, the textures it reads, and the
-// prototypes that read it.
+// A material that the devices hold: its id, the textures it reads, and the
+// count of prototypes that read it.
 struct HeldMaterial {
   device::MaterialId id{};
-  // The textures it reads, each read counted in that texture's readers.
+  // The textures that the material reads. Each read counts in that
+  // texture's readers.
   std::vector<host::Texture> textures;
-  // How many entries of the prototypes' materials name it; one of umbra's
-  // own materials is removed at 0, a material prim only when destroyed.
+  // The number of entries of the prototypes' materials that name the
+  // material. The commit removes one of umbra's own materials at 0. It
+  // removes a material prim only when Hydra destroys the prim.
   std::size_t readers = 0;
 };
 
-// A light the devices hold: its id, and the textures it reads.
+// A light that the devices hold: its id, and the textures it reads.
 struct HeldLight {
   device::LightId id{};
-  // The textures it reads, each read counted in that texture's readers.
+  // The textures that the light reads. Each read counts in that texture's
+  // readers.
   std::vector<host::Texture> textures;
 };
 
-// The textures held, by file and color space: one entry for every reader
-// of the same texels.
+// The textures held, by file and color space. Every reader of the same
+// texels shares one entry.
 using HeldTextures = HeldTable<host::Texture, HeldTexture>;
 
-// What the devices hold after a commit, which the next one starts from: each
-// prim by its path, and what it reads. A material is held by the path of its
-// prim, or by the name of one of umbra's.
+// The ledger: what the devices hold after a commit, which the next commit
+// starts from. It holds each prim by its path, with what the prim reads. It
+// holds a material by the path of its prim, or by the name of one of
+// umbra's own materials.
 struct Ledger {
-  // The meshes the devices hold as prototypes, by the path of their prim.
+  // The meshes that the devices hold as prototypes, by the path of their
+  // prim.
   HeldTable<pxr::SdfPath, HeldPrototype> prototypes;
-  // The lights the devices hold, by the path of their prim.
+  // The lights that the devices hold, by the path of their prim.
   HeldTable<pxr::SdfPath, HeldLight> lights;
-  // The materials the devices hold, by the path of their prim or the name
-  // of one of umbra's.
+  // The materials that the devices hold, by the path of their prim or the
+  // name of one of umbra's own.
   HeldTable<std::string, HeldMaterial> materials;
-  // The cameras the devices hold, by the path of their prim.
+  // The cameras that the devices hold, by the path of their prim.
   HeldTable<pxr::SdfPath, HeldCamera> cameras;
+  // The textures that the devices hold, by file and color space.
   HeldTextures textures;
-  // The shutter the prims were sampled over; none before the first commit.
-  // A commit whose shutter differs places every camera again.
+  // The shutter that the prims were sampled over. It is empty before the
+  // first commit. A commit whose shutter differs places every camera again.
   std::optional<host::Shutter> shutter;
-  // The warnings logged: a later commit does not log them again.
+  // The warnings logged. A later commit does not log them again.
   std::set<std::string> warnings;
-  // The check of every change set built against the ledger, which records
-  // what the devices hold apart from it, when the device component logs at
-  // debug level as the ledger is made; null otherwise. Made with the
-  // ledger, so that it sees every change set from the first.
+  // The check of every change set built against the ledger. It records what
+  // the devices hold, apart from the ledger. It exists when the device
+  // component logs at debug level as the ledger is made, and is null
+  // otherwise. It is made with the ledger, so it sees every change set from
+  // the first.
   std::unique_ptr<device::ChangeSetCheck> check =
       core::IsLogEnabled(core::LogComponent::kDevice, core::LogLevel::kDebug)
           ? std::make_unique<device::ChangeSetCheck>()
@@ -277,8 +296,8 @@ struct Ledger {
     };
   }
 
-  // Makes the ids the commit freed free for the next; called once every
-  // device has committed.
+  // Makes the ids that this commit freed free for the next commit. It is
+  // called once every device has committed.
   void Recycle() {
     prototypes.Recycle();
     lights.Recycle();

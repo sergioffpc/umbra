@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The RenderSettings prim a render uses, chosen the same way by a session
-// and by a render plan (include/umbra/delegate/session.h).
+// The RenderSettings prim a render uses. A session and a render plan choose
+// it the same way (include/umbra/delegate/session.h).
 
 #pragma once
 

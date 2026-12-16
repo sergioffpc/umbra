@@ -1,44 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The frames in progress of a session (GLOSSARY.md, "Frame in progress"):
-// each is one object, which owns everything the frame holds while it is in
-// progress. The session and the render task reach a frame only through
-// it.
+// The frames in progress of a session (GLOSSARY.md, "Frame in progress").
+// Each frame in progress is one object, which owns everything the frame holds
+// while it is in progress. The session and the render task reach a frame only
+// through that object.
 //
-// The frames render one after another, and the host syncs one ahead
-// (docs/adr/0036-frames-render-one-after-another.md; the theory is in
-// src/delegate/frame_render.h): the host syncs frame N+1 while the devices
-// render frame N, and holds it from the devices until the session commits
-// it, once N is finished. So at most kFramesInProgress frames, two, are in
-// progress, and FramesInProgress refuses to begin a third.
+// The frames render one after another, and the host syncs one frame ahead
+// (docs/adr/0036-frames-render-one-after-another.md). The theory is in
+// src/delegate/frame_render.h. The host syncs frame N+1 while the devices
+// render frame N. The host holds frame N+1 from the devices until N is
+// finished and the session commits N+1. So at most kFramesInProgress frames,
+// two, are in progress. FramesInProgress refuses to begin a third.
 //
-// What a frame owns, and for how long. The object is made as the session
-// starts the frame, before its sync, so that the sync and the commit have it
-// to fill, and destroyed once the frame is finished; what it owns lives
-// exactly that long, but for the host copies:
+// What a frame owns, and for how long. The session makes the object as it
+// starts the frame, before the sync, so the sync and the commit have it to
+// fill. The object is destroyed once the frame is finished. What the object
+// owns lives exactly that long, except the host copies. It owns:
 //
-// - Its commit (src/delegate/hydra.h): the change set every device commits
-//   as it moves to the frame, the commit's phase and figures, and the host
-//   copies the change set views. The frame frees the host copies of every
-//   prim itself once every device has committed it, on the thread of the
-//   last device to commit. When some device never will (the frame was
-//   never handed to the devices, its commit failed, or the render halted),
-//   it frees them as the next frame begins, before that frame's sync
-//   rewrites them, once no device can still be reading them. So no sync
-//   ever rewrites the host copies a device reads, and no caller has to
-//   remember to free them.
-// - The render settings and the frame parameters its commit gave, which
-//   its render passes read.
-// - Its products (FrameProduct): each one's render pass, render buffers and
-//   the render pass state that binds them, which the render task creates for
-//   the frame (src/delegate/render_task.h), and how the devices ended it.
-//   The frame pipeline tells the frame as each device commits it, and as
-//   each of its products starts, becomes the oldest and is finished
-//   (ProductEvents).
+// - Its commit (src/delegate/hydra.h). The commit holds the change set that
+//   every device commits as it moves to the frame. It holds the commit's
+//   phase and figures, and the host copies that the change set views.
+// - The render settings and the frame parameters that its commit gave. The
+//   frame's render passes read them.
+// - Its products (FrameProduct). Each product has its render pass, its render
+//   buffers, and the render pass state that binds them. The render task
+//   creates them for the frame (src/delegate/render_task.h). Each product also
+//   records how the devices ended it.
 // - Its statistics.
 //
-// The frames are finished in the order they began, each ending as it is
+// The frame itself frees the host copies of every prim:
+//
+// 1. Once every device has committed the frame, the frame frees them. This
+//    runs on the thread of the last device to commit.
+// 2. Some device may never commit the frame. The frame may never be handed
+//    to the devices, its commit may fail, or the render may halt. Then the
+//    frame frees the host copies as the next frame begins. That is before
+//    the next frame's sync rewrites them, once no device can still read them.
+//
+// So no sync ever rewrites the host copies that a device reads. No caller has
+// to remember to free them.
+//
+// The frame pipeline tells the frame as each device commits it. It also
+// tells the frame as each product starts, becomes the oldest, and is finished
+// (ProductEvents).
+//
+// The frames are finished in the order they began. Each frame ends as it is
 // finished.
 
 #pragma once
@@ -74,46 +81,47 @@ namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
 
-// What makes and owns every frame in progress; below.
+// Makes and owns every frame in progress. It is defined below.
 class FramesInProgress;
 
-// The commit of one frame on the devices; defined in the source.
+// The commit of one frame on the devices. It is defined in the source.
 class CommitTally;
 
-// The render buffers of a rendered product, which its partial films are
-// merged into: one per var, in its order, then one per input of its
-// denoise (color, normal, albedo) it has no var of, which the coordinator
-// denoises from.
+// The render buffers of a rendered product, which its partial films merge
+// into. The product has one buffer per render var, in the vars' order. Then
+// it has one buffer per denoise input (color, normal, albedo) that it has no
+// var of. The coordinator denoises from those inputs.
 using ProductBuffers = std::vector<std::unique_ptr<RenderBuffer>>;
 
 // One render product of a frame in progress, as the render task prepares it.
 struct FrameProduct {
-  // Its render pass, which prepares it.
+  // The product's render pass, which prepares it.
   std::shared_ptr<RenderPass> pass;
-  // Its render buffers, which the partial films' merges write into, set to
-  // 0 as they are created.
+  // The product's render buffers, which the partial films' merges write into.
+  // They are set to 0 as they are created.
   ProductBuffers buffers;
-  // The render pass state that binds the buffers to their AOVs.
+  // The render pass state that binds the buffers to their render vars.
   std::shared_ptr<pxr::HdRenderPassState> state;
-  // How the devices ended it; not started until they tell.
+  // How the devices ended the product. It is kNotStarted until they tell.
   ProductEnd end = ProductEnd::kNotStarted;
 };
 
-// One frame in progress, from the start of its sync to its finish; see the
-// file's description. FramesInProgress makes it. Its products are prepared
-// and finished on the calling thread; the devices' threads tell it of its
-// commit and its products through ProductEvents.
+// One frame in progress, from the start of its sync to its finish. The file
+// description says what it owns. FramesInProgress makes it. The calling
+// thread prepares and finishes its products. The devices' threads tell it of
+// its commit and its products through ProductEvents.
 class FrameInProgress final : public ProductEvents {
  public:
-  // The frame at `time_code`, none for the default time, of `owner`, starting
-  // now.
+  // The frame of `owner` at `time_code`, starting now. An empty `time_code`
+  // is the default time.
   FrameInProgress(FramesInProgress& owner UMBRA_LIFETIMEBOUND,
                   std::optional<double> time_code);
   FrameInProgress(const FrameInProgress&) = delete;
   FrameInProgress& operator=(const FrameInProgress&) = delete;
   FrameInProgress(FrameInProgress&&) = delete;
   FrameInProgress& operator=(FrameInProgress&&) = delete;
-  // Frees the host copies if it has not: no device holds the frame by then.
+  // Frees the host copies if the frame has not freed them yet. No device
+  // holds the frame by then.
   ~FrameInProgress() override;
 
   // See statistics_.
@@ -122,32 +130,32 @@ class FrameInProgress final : public ProductEvents {
     return statistics_;
   }
 
-  // Its change set is built, now, in the commit's `phase`, begun as the
-  // build began: from here the frame counts each device as it commits it
-  // (Commit). The last device to commit ends the phase, on its thread,
-  // keeps the commit's figures and logs each device's line. Without a
-  // phase, it keeps the figures alone.
+  // Records that the frame's change set is built, in the commit's `phase`.
+  // The phase began as the build began. From here, the frame counts each
+  // device as it commits the frame (Commit). The last device to commit ends
+  // the phase on its own thread. It keeps the commit's figures and logs each
+  // device's line. Without a phase, it keeps only the figures.
   void StartCommit(std::unique_ptr<core::ProgressPhase> UMBRA_NULLABLE phase);
-  // The commit's figures, once every device has committed or sat the
-  // frame out; empty otherwise, as when a commit failed or never started.
-  // Take leaves them empty; Read leaves them as they are.
+  // The commit's figures, once every device has committed or sat the frame
+  // out. They are empty otherwise, as when a commit failed or never started.
+  // Take leaves them empty. Read leaves them as they are.
   [[nodiscard]] render::CommitStatistics TakeCommitStatistics();
   [[nodiscard]] render::CommitStatistics ReadCommitStatistics() const;
 
-  // Keeps what its commit gave: settings_, parameters_ and changes_.
+  // Keeps what the frame's commit gave: settings_, parameters_ and changes_.
   void Adopt(RenderSettings settings, device::FrameParameters parameters,
              std::shared_ptr<const device::ChangeSet> changes);
-  // See settings_; empty before Adopt.
+  // See settings_. It is empty before Adopt.
   [[nodiscard]] const RenderSettings& settings() const UMBRA_LIFETIMEBOUND {
     return settings_;
   }
-  // See parameters_; empty before Adopt.
+  // See parameters_. It is empty before Adopt.
   [[nodiscard]] const device::FrameParameters& parameters() const
       UMBRA_LIFETIMEBOUND {
     return parameters_;
   }
 
-  // See products_; the render task fills them.
+  // See products_. The render task fills them.
   [[nodiscard]] std::vector<FrameProduct>& products() UMBRA_LIFETIMEBOUND {
     return products_;
   }
@@ -156,33 +164,34 @@ class FrameInProgress final : public ProductEvents {
     return products_;
   }
 
-  // Holds the frame from the devices: keeps `renders`, one per product, in
-  // their order, for `pipeline`, which outlives the frame. Hand then adds
-  // the frame to it, once the frame before is finished, so that the
-  // devices commit the frame only when asked, while the frame before
-  // renders; the pipeline tells the frame as each device commits it and
-  // each product goes (ProductEvents). Hand does nothing for a frame not
-  // held, or handed already. Hold is called at most once, after Adopt.
+  // Hold holds the frame from the devices. It keeps `renders`, one per
+  // product in the products' order, for `pipeline`, which outlives the frame.
+  // Hand then adds the frame to the pipeline, once the frame before is
+  // finished. So the devices commit the frame only when asked, while the
+  // frame before renders. The pipeline tells the frame as each device commits
+  // it and as each product moves on (ProductEvents). Hand does nothing for a
+  // frame not held, or already handed. Hold is called at most once, after
+  // Adopt.
   void Hold(FramePipeline& pipeline UMBRA_LIFETIME_CAPTURE_BY_THIS,
             std::vector<ProductRender> renders);
   void Hand();
-  // Whether it is handed: the devices commit and render it.
+  // Whether the frame is handed, so the devices commit and render it.
   [[nodiscard]] bool IsHanded() const { return handed_ == Handed::kYes; }
-  // Whether it is held and not handed yet.
+  // Whether the frame is held and not handed yet.
   [[nodiscard]] bool IsHeld() const {
     return pipeline_ != nullptr && handed_ == Handed::kNo;
   }
 
-  // `device` moves to the frame: it commits the change set, which is
-  // timed and counted, or sits the frame out, counted as committed, when it
-  // runs out of memory as it commits it (kResourceExhausted). A device that
-  // ran out sits out the rest of the run: it is retired, and every later
-  // frame fails its commit with kResourceExhausted at once, without giving
-  // it the change set. On the device's thread.
+  // Moves `device` to the frame, on the device's thread. The device commits
+  // the change set, and the commit is timed and counted. A device that runs
+  // out of memory as it commits (kResourceExhausted) sits the frame out. It
+  // counts as committed. Such a device sits out the rest of the run too. It
+  // is retired, and every later frame fails its commit with
+  // kResourceExhausted at once, without giving it the change set.
   [[nodiscard]] std::expected<void, core::Error> Commit(
       device::Device& device) override;
-  // ProductEvents': each tells the product's render pass. Finished also
-  // keeps how the product ended.
+  // The ProductEvents overrides. Each tells the product's render pass.
+  // Finished also keeps how the product ended.
   void Started(std::size_t index) override;
   void Oldest(std::size_t index) override;
   void Finished(std::size_t index, ProductEnd end,
@@ -191,72 +200,80 @@ class FrameInProgress final : public ProductEvents {
  private:
   friend class FramesInProgress;
 
-  // Whether the host copies the change set views are freed.
+  // Whether the host copies that the change set views are freed.
   enum class HostCopies : std::uint8_t { kHeld, kFreed };
 
-  // Waits until every device has committed the frame, or never will, then
-  // frees the host copies if it has not; does nothing for a frame held and
-  // not handed, whose change set no device has yet. Only for the frame
-  // begun last: the frame pipeline waits on the frame it was given last.
+  // Waits until every device has committed the frame, or never will. Then it
+  // frees the host copies, if the frame has not freed them. It does nothing
+  // for a frame held and not handed, because no device has its change set
+  // yet. It works only for the frame begun last, because the frame pipeline
+  // waits on the frame it was given last.
   void AwaitCommitted();
-  // Frees the host copies, once: further calls do nothing.
+  // Frees the host copies once. Further calls do nothing.
   void FreeHostCopies() UMBRA_EXCLUDES(host_copies_mutex_);
 
-  // What made it, which outlives it.
+  // The object that made the frame, which outlives it.
   FramesInProgress* owner_;
-  // Its figures, which its phases fill as each ends; see
+  // The frame's figures. Its phases fill them as each phase ends. See
   // Session::statistics.
   render::FrameStatistics statistics_;
-  // See StartCommit; null before.
+  // See StartCommit. It is null before StartCommit.
   std::unique_ptr<CommitTally> commit_;
-  // The render settings its commit gave, which stay on the host.
+  // The render settings that the frame's commit gave. They stay on the host.
   RenderSettings settings_;
-  // The frame parameters its commit gave, which its render passes read.
+  // The frame parameters that the frame's commit gave. Its render passes read
+  // them.
   device::FrameParameters parameters_;
-  // The change set every device commits as it moves to the frame, which
+  // The change set that every device commits as it moves to the frame. It
   // views the host copies until they are freed.
   std::shared_ptr<const device::ChangeSet> changes_;
-  // Its products, in the settings' order.
+  // The frame's products, in the render settings' order.
   std::vector<FrameProduct> products_;
-  // What the frame pipeline renders, one per product; see Hold.
+  // What the frame pipeline renders, one per product. See Hold.
   std::vector<ProductRender> renders_;
-  // The pipeline it is held for, or handed to; null until then.
+  // The pipeline that the frame is held for, or handed to. It is null until
+  // Hold.
   FramePipeline* UMBRA_NULLABLE pipeline_ = nullptr;
-  // Whether it is added to pipeline_.
+  // Whether the frame is added to pipeline_.
   enum class Handed : std::uint8_t { kNo, kYes };
   Handed handed_ = Handed::kNo;
-  // Guards host_copies_: the last device to commit frees the host copies
-  // on its thread, the calling thread when no device will.
+  // Guards host_copies_. The last device to commit frees the host copies on
+  // its thread. The calling thread frees them when no device will.
   std::mutex host_copies_mutex_;
   // See HostCopies.
   HostCopies host_copies_ UMBRA_GUARDED_BY(host_copies_mutex_) =
       HostCopies::kHeld;
 };
 
-// The frames in progress at most: the one the devices render, and the one
-// the host syncs ahead, held from the devices until the first is finished.
+// The most frames in progress at once. One is the frame the devices render.
+// The other is the frame the host syncs ahead, held from the devices until
+// the first is finished.
 inline constexpr std::size_t kFramesInProgress = 2;
 
-// The frames in progress of a session, the oldest first: kFramesInProgress at
-// most. Each is begun, finished and ended in that order on the calling
-// thread. They keep, for the whole run, which devices ran out of memory
+// The frames in progress of a session, the oldest first, kFramesInProgress
+// at most. The calling thread begins, finishes and ends each frame, in that
+// order. For the whole run, the frames keep which devices ran out of memory
 // as they committed a frame (FrameInProgress::Commit).
 //
-// Why such a device sits out the rest of the run, rather than the one frame.
-// Its commit stopped halfway: it holds a part of the frame's render data,
-// and the next frame's change set gives only what changed since the frame it
-// missed. To render again it would need every prim whole, as on a first
-// frame, which nothing on the host holds by then: the host copies are freed
-// once every device has committed a frame, a device that sat it out
-// counted (docs/adr/0013-devices-render-from-their-own-memory.md), and the
-// next sync converts only the prims that changed. With the same scene, a
-// device that did not fit one frame is likely not to fit the next either.
+// Such a device sits out the rest of the run, not only the one frame:
+//
+// - Its commit stopped halfway, so it holds a part of the frame's render
+//   data.
+// - The next frame's change set gives only what changed since the frame that
+//   the device missed.
+// - To render again, the device would need every prim whole, as on a first
+//   frame. Nothing on the host holds that by then. The host copies are freed
+//   once every device has committed a frame, a device that sat it out
+//   counted (docs/adr/0013-devices-render-from-their-own-memory.md). The next
+//   sync converts only the prims that changed.
+// - With the same scene, a device that did not fit one frame is likely not
+//   to fit the next either.
 class FramesInProgress {
  public:
-  // Frames rendered on `devices`, which outlive it, whose host copies
-  // `free_host_copies` frees: those of every prim
-  // (RenderDelegate::FreeHostCopies). It may be called on a device's
-  // thread, while the calling thread renders no frame's sync.
+  // Frames rendered on `devices`, which outlive the object.
+  // `free_host_copies` frees the host copies of every prim
+  // (RenderDelegate::FreeHostCopies). It may run on a device's thread, while
+  // the calling thread runs no frame's sync.
   FramesInProgress(std::span<device::Device* const> devices
                        UMBRA_LIFETIME_CAPTURE_BY_THIS,
                    std::function<void()> free_host_copies);
@@ -266,30 +283,34 @@ class FramesInProgress {
   FramesInProgress& operator=(FramesInProgress&&) = delete;
   ~FramesInProgress();
 
-  // Begins the frame at `time_code`, none for the default time, before its
-  // sync: first waits until every device has committed the frame begun last, if
-  // any, or never will, and frees the host copies its change set views, if they
-  // are not yet, so that the sync may rewrite them. Fails with kInternal
-  // while kFramesInProgress frames are in progress: the next frame waits
-  // until the oldest has ended (End), and while the frame begun last is
-  // held from the devices.
+  // Begins the frame at `time_code` before its sync. An empty `time_code` is
+  // the default time. Begin first waits until every device has committed the
+  // frame begun last, if any, or never will. Then it frees the host copies
+  // that the frame's change set views, if they are not freed yet. The sync
+  // may then rewrite them. Begin fails with kInternal in two cases:
+  //
+  // - kFramesInProgress frames are in progress, so the next frame waits
+  //   until the oldest has ended (End);
+  // - the frame begun last is held from the devices.
   [[nodiscard]] std::expected<FrameInProgress*, core::Error> Begin(
       std::optional<double> time_code) UMBRA_EXCLUDES(mutex_);
 
-  // The frame begun last; null when no frame is in progress.
+  // The frame begun last. It is null when no frame is in progress.
   [[nodiscard]] FrameInProgress* UMBRA_NULLABLE Newest() UMBRA_EXCLUDES(mutex_);
   // Waits until every device has committed the frame begun last, or never
-  // will, and frees the host copies its change set views; returns at once
-  // with no frame in progress.
+  // will. Then it frees the host copies that the frame's change set views.
+  // It returns at once when no frame is in progress.
   void AwaitNewestCommitted() UMBRA_EXCLUDES(mutex_);
   // How many frames in progress are not finished.
   [[nodiscard]] std::size_t Unfinished() const UMBRA_EXCLUDES(mutex_);
-  // Finishes the oldest frame not finished, and gives it, for its products
-  // to be finished; null when every frame in progress is finished.
+  // Finishes the oldest frame not finished, and returns it so that its
+  // products can be finished. It returns null when every frame in progress
+  // is finished.
   [[nodiscard]] FrameInProgress* UMBRA_NULLABLE FinishNext()
       UMBRA_EXCLUDES(mutex_);
-  // Ends the oldest frame, once finished: destroys it, and everything it
-  // owns. Does nothing when the oldest frame is not finished.
+  // Ends the oldest frame, once it is finished. End destroys the frame and
+  // everything it owns. It does nothing when the oldest frame is not
+  // finished.
   void End() UMBRA_EXCLUDES(mutex_);
 
  private:
@@ -298,16 +319,16 @@ class FramesInProgress {
   // Whether a frame's products are finished.
   enum class Stage : std::uint8_t { kRendering, kFinished };
 
-  // A frame in progress and what the frames keep of it under the lock.
+  // A frame in progress, and what the frames keep of it under the lock.
   struct Entry {
     // See Stage.
     Stage stage = Stage::kRendering;
-    // The frame; never null.
+    // The frame. It is never null.
     std::unique_ptr<FrameInProgress> frame;
   };
 
-  // Whether a device takes the frames' change sets, or ran out of memory
-  // as it committed one and sits out the rest of the run.
+  // Whether a device takes the frames' change sets. A retired device ran out
+  // of memory as it committed one, and sits out the rest of the run.
   enum class Standing : std::uint8_t { kInRun, kRetired };
 
   // Retires `device`, one of devices_, for the rest of the run.
@@ -320,8 +341,8 @@ class FramesInProgress {
   std::span<device::Device* const> devices_;
   // See the constructor.
   std::function<void()> free_host_copies_;
-  // Guards standings_: each device's thread reads and writes its own, but
-  // the vector is one.
+  // Guards standings_. Each device's thread reads and writes only its own
+  // standing, but the devices share one vector.
   mutable std::mutex standings_mutex_;
   // The standing of each device, in the devices' order.
   std::vector<Standing> standings_ UMBRA_GUARDED_BY(standings_mutex_);

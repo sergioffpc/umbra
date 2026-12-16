@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The commit of the materials to the devices, as the change set, the
-// reference counts of the prototypes that read them, and the warnings
-// about them. What a material network is is explained in
-// src/delegate/material.h.
+// How a commit gives the materials to the devices, in the change set. It
+// counts the prototypes that read each material, and warns about the
+// materials. src/delegate/material.h explains what a material network is.
 //
-// How the materials commit:
-//   1. Each material prim that synced is held by its path: its network,
-//      or a fallback material made for it when it does not translate. Its
-//      textures replace those it read, and it is added or updated.
-//   2. As prototypes commit, each reads the materials of its keys: umbra's
-//      two are made and added on their first read, and every read counts.
-//   3. Once the geometry has committed, a material no prototype reads is
-//      removed if its prim is gone or it is one of umbra's; its textures
-//      are released.
+// 1. Hold each material prim that synced by its path. The material is its
+//    network, or a fallback material made for it when it does not
+//    translate. Its textures replace those it read, and it is added or
+//    updated.
+// 2. As each prototype commits, it reads the materials of its keys.
+//    umbra's two materials are made and added on their first read. Every
+//    read counts.
+// 3. Once the geometry has committed, remove each material that no
+//    prototype reads, if its prim is gone or it is one of umbra's. Release
+//    its textures.
 
 #include "commit_materials.h"
 
@@ -41,7 +41,7 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// The materials, the textures and the terminals the warnings about
+// The materials, the textures and the terminals that the warnings about
 // materials report.
 class MaterialTallies {
  public:
@@ -70,8 +70,8 @@ class MaterialTallies {
   void ReportUntranslated(Warnings& warnings) const;
   // Warns of the textures that do not resolve, with the first node.
   void ReportUnresolved(Warnings& warnings) const;
-  // Warns once per terminal umbra does not render, of the materials that
-  // connect it.
+  // Warns once for each terminal umbra does not render, of the materials
+  // that connect it.
   void ReportTerminals(Warnings& warnings) const;
 
   // The materials that do not translate, with why.
@@ -130,7 +130,7 @@ auto TexturesOf(const host::MaterialNode& node) {
 }
 
 // The textures the parameters of `network` read, node after node, in
-// order: what the material holds in the textures table.
+// order. They are what the material holds in the textures table.
 std::vector<host::Texture> TexturesOf(const host::MaterialNetwork& network) {
   return std::ranges::to<std::vector>(
       network.nodes | std::views::transform([](const host::MaterialNode& node) {
@@ -155,8 +155,8 @@ HeldMaterial& Materials::Commit(const std::string& key,
 }
 
 void Materials::CommitPrim(const pxr::SdfPath& path, const MaterialPrim& prim) {
-  // A translation that failed is an error that stops the render (an asset
-  // inside a package): nothing is committed.
+  // A translation that failed is an error that stops the render, such as an
+  // asset inside a package. Nothing is committed.
   if (!prim.translation().has_value()) {
     if (!fatal_.has_value()) {
       fatal_ = prim.translation().error();
@@ -195,8 +195,8 @@ std::vector<device::MaterialId> Materials::Read(
   std::vector<device::MaterialId> ids;
   ids.reserve(keys.size());
   for (const std::string& key : keys) {
-    // Only umbra's two can be missing: every material prim was committed
-    // by CommitPrims.
+    // Only umbra's two materials can be missing. CommitPrims committed every
+    // material prim.
     HeldMaterial* held = ledger_->materials.Find(key);
     if (held == nullptr) {
       held = &Commit(key, made_.emplace_back(key == kDisplayColorMaterial

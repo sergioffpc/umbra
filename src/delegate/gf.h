@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The vectors, quaternions and matrices of Gf, OpenUSD's math library, as
-// the values umbra holds them in: their components; umbra's points,
-// vectors, transforms and rotations, each in the space Hydra gives it in
-// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
-// They are converted where Hydra hands them over; past that read the render
-// delegate computes only with umbra's math types.
+// The conversion of Gf's vectors, quaternions and matrices into umbra's
+// values. Gf is OpenUSD's math library. A Gf value becomes its components,
+// or one of umbra's points, vectors, transforms and rotations. Each keeps
+// the coordinate space Hydra gives it in
+// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md). The
+// render delegate converts each value where Hydra hands it over. Past that
+// read, the render delegate computes only with umbra's math types.
 //
-// Gf and umbra's math agree on conventions, so the conversion copies numbers
-// and never reorders them: both store matrices row-major and transform row
-// vectors, p' = p M, the translation in the last row
-// (see include/umbra/math/transform.h); both write a quaternion
-// q = r + v as its real part r and its imaginary vector v = (i, j, k).
-// Everything widens to double, so that composing and interpolating
-// transforms loses no precision before render data narrows what it needs;
-// a mesh's points alone stay in the float Hydra gives them in.
+// Gf and umbra's math agree on conventions, so the conversion copies the
+// numbers and never reorders them:
+//
+// - Both store matrices row-major.
+// - Both transform row vectors, p' = p M, with the translation in the last
+//   row (see include/umbra/math/transform.h).
+// - Both write a quaternion q = r + v as its real part r and its imaginary
+//   vector v = (i, j, k).
+//
+// Every value widens to double. Then composing and blending transforms
+// loses no precision before render data narrows what it needs. Only a
+// mesh's points stay in the float Hydra gives them in.
 
 #pragma once
 
@@ -32,9 +37,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::delegate::internal {
 
 // The components of a Gf vector of 2, 3 or 4 (GfVec2i, GfVec3f, GfVec4d,
-// ...), as T, read from its named fields in the order x, y, z, w. The
-// conversion to T is a static_cast: GfHalf widens exactly, and a narrowing
-// T rounds to nearest.
+// ...), as T. They are read from the named fields in the order x, y, z, w.
+// The conversion to T is a static_cast. GfHalf widens exactly, and a
+// narrowing T rounds to nearest.
 template <typename T, std::size_t N, typename Vector>
   requires(Vector::dimension == N)
 std::array<T, N> Components(const Vector& vector) {
@@ -57,9 +62,9 @@ std::array<T, N> Components(const Vector& vector) {
   }
 }
 
-// The components of a square Gf matrix (GfMatrix3f, GfMatrix4d, ...), as
-// T, row-major: element (row, column) at row × rows + column, the order
-// Transform::FromRows takes them in. N is the count of elements, 9 or 16.
+// The components of a square Gf matrix (GfMatrix3f, GfMatrix4d, ...), as T,
+// row-major. Element (row, column) sits at row × rows + column, the order
+// Transform::FromRows takes. N is the count of elements, 9 or 16.
 template <typename T, std::size_t N, typename Matrix>
   requires(Matrix::numRows * Matrix::numColumns == N)
 std::array<T, N> Components(const Matrix& matrix) {
@@ -76,7 +81,7 @@ std::array<T, N> Components(const Matrix& matrix) {
 }
 
 // A Gf vector of 3 (GfVec3f, GfVec3d, GfVec3h) as a point of `Space`, the
-// space Hydra gives it in, in T: double unless a caller keeps Hydra's float.
+// space Hydra gives it in. T is double, unless a caller keeps Hydra's float.
 template <typename Space, typename T = double, typename Vector>
   requires(Vector::dimension == 3)
 math::Point<Space, T> PointOf(const Vector& vector) {
@@ -94,25 +99,26 @@ math::Vectord<Space> VectorOf(const Vector& vector) {
 }
 
 // The transform from `From` to `To` whose matrix, for row vectors, is
-// `numbers`, row-major: element (row, column) at 4 × row + column.
+// `numbers`, row-major. Element (row, column) sits at 4 × row + column.
 template <typename From, typename To>
 math::Transformd<From, To> TransformOfRows(
     const std::array<double, 16>& numbers) {
   return math::Transformd<From, To>::FromRows(numbers);
 }
 
-// A 4 × 4 Gf matrix (GfMatrix4f, GfMatrix4d) as the transform from `From` to
-// `To` that Hydra gives it as, in double: a transform for row vectors, as
-// Gf's is, element for element and not transposed. Its translation stays in
-// the stage's units; see src/delegate/meters.h.
+// A 4 × 4 Gf matrix (GfMatrix4f, GfMatrix4d) as the transform from `From`
+// to `To` that Hydra means, in double. Like Gf's, it is a transform for row
+// vectors, copied element for element and not transposed. Its translation
+// stays in the stage's units (see src/delegate/meters.h).
 template <typename From, typename To, typename Matrix>
   requires(Matrix::numRows == 4 && Matrix::numColumns == 4)
 math::Transformd<From, To> TransformOf(const Matrix& matrix) {
   return TransformOfRows<From, To>(Components<double, 16>(matrix));
 }
 
-// A Gf vector of 3 (GfVec3f, GfVec3d, GfVec3h), a scale per axis, unitless,
-// as the transform within `Space` that applies it: diag(x, y, z, 1).
+// A Gf vector of 3 (GfVec3f, GfVec3d, GfVec3h) that holds a unitless scale
+// per axis, as the transform within `Space` that applies it:
+// diag(x, y, z, 1).
 template <typename Space, typename Vector>
   requires(Vector::dimension == 3)
 math::Transformd<Space, Space> ScaleOf(const Vector& scale) {
@@ -126,9 +132,9 @@ math::Transformd<Space, Space> ScaleOf(const Vector& scale) {
   return TransformOfRows<Space, Space>(numbers);
 }
 
-// A Gf vector of 3 (GfVec3f, GfVec3d, GfVec3h), a translation in the
-// stage's units, as the transform within `Space` that applies it: the
-// identity with the translation in its last row.
+// A Gf vector of 3 (GfVec3f, GfVec3d, GfVec3h) that holds a translation in
+// the stage's units, as the transform within `Space` that applies it. The
+// transform is the identity with the translation in its last row.
 template <typename Space, typename Vector>
   requires(Vector::dimension == 3)
 math::Transformd<Space, Space> TranslationOf(const Vector& translation) {
@@ -142,8 +148,8 @@ math::Transformd<Space, Space> TranslationOf(const Vector& translation) {
   return TransformOfRows<Space, Space>(numbers);
 }
 
-// The components of a Gf quaternion (GfQuath, GfQuatf, GfQuatd), in
-// double: its real part, then its imaginary vector, not normalized.
+// The components of a Gf quaternion (GfQuath, GfQuatf, GfQuatd), in double:
+// the real part, then the imaginary vector, not normalized.
 template <typename Quaternion>
   requires requires(const Quaternion& quaternion) {
     quaternion.GetReal();
@@ -161,9 +167,9 @@ std::array<double, 4> QuaternionComponents(const Quaternion& quaternion) {
 }
 
 // A Gf quaternion (GfQuath, GfQuatf, GfQuatd) as the rotation within
-// `Space` it stands for, in double: normalized first, since q and q/|q|
-// are the same rotation, and the identity for the zero quaternion (see
-// include/umbra/math/rotation.h).
+// `Space` it stands for, in double. The quaternion is normalized first,
+// since q and q/|q| are the same rotation. The zero quaternion gives the
+// identity (see include/umbra/math/rotation.h).
 template <typename Space, typename Quaternion>
 math::Rotationd<Space, Space> RotationOf(const Quaternion& quaternion) {
   const std::array<double, 4> components = QuaternionComponents(quaternion);

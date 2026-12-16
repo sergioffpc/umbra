@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The read of an IES profile: the file through Ar, its photometry and its
-// TILT data through their parsers. What a profile is, its type C angles and
-// its power are explained in src/delegate/ies_profile.h.
+// Reads an IES profile. Ar reads the file, and two parsers read its
+// photometry and its TILT data. src/delegate/ies_profile.h explains what a
+// profile is, its type C angles and its power.
 //
 // How a profile is read:
-//   1. Open the resolved asset through Ar and read all its text.
-//   2. Parse its photometry from the text (src/delegate/ies_photometry.h).
-//   3. Read the TILT line from the same text: none, the included data, or
-//      the TILT file Ar resolves next to the profile. TILT data that does
-//      not read is reported, and the profile is kept without it.
-// Every exception Ar throws is caught and becomes the reason the profile, or
-// its TILT data, is not read.
+//
+// 1. Open the resolved asset through Ar and read all its text.
+// 2. Parse the photometry from the text (src/delegate/ies_photometry.h).
+// 3. Read the TILT line from the same text. It gives no TILT data, the
+//    included data, or a TILT file that Ar resolves next to the profile.
+//    TILT data that does not read is reported, and the profile is kept
+//    without it.
+//
+// The read catches every exception Ar throws. The exception becomes the
+// reason the profile, or its TILT data, is not read.
 
 #include "ies_profile.h"
 
@@ -39,11 +42,12 @@ namespace pxr = PXR_NS;
 
 namespace {
 
-// Why a profile, or its TILT data, is not read.
+// The reason a profile, or its TILT data, is not read.
 using Failure = std::unexpected<std::string>;
 
-// The text of the asset at `resolved`, or none when it cannot be opened or
-// read whole. Through Ar, so a profile inside a package reads too.
+// Reads the text of the asset at `resolved`. Returns none when the asset
+// does not open or does not read whole. It reads through Ar, so a profile
+// inside a package reads too.
 std::optional<std::string> ReadAsset(const std::string& resolved) {
   const std::shared_ptr<pxr::ArAsset> asset =
       pxr::ArGetResolver().OpenAsset(pxr::ArResolvedPath(resolved));
@@ -57,9 +61,9 @@ std::optional<std::string> ReadAsset(const std::string& resolved) {
   return text;
 }
 
-// The TILT data of the TILT file `name`, which Ar resolves next to the
-// profile at `resolved`, as a path relative to it. Fails with why when it
-// does not resolve, cannot be opened, or does not parse.
+// Reads the TILT data of the TILT file `name`. Ar resolves `name` as a path
+// relative to the profile at `resolved`. Fails with the reason when the
+// TILT file does not resolve, does not open, or does not parse.
 std::expected<IesTilt, std::string> ReadTiltFile(const std::string& name,
                                                  const std::string& resolved) {
   const pxr::ArResolver& resolver = pxr::ArGetResolver();
@@ -79,9 +83,9 @@ std::expected<IesTilt, std::string> ReadTiltFile(const std::string& name,
   return tilt;
 }
 
-// The TILT data of the profile `text`, which Ar resolved to `resolved`:
-// none for TILT=NONE. Fails with why when the line or its data does not
-// parse, or the TILT file does not read.
+// Reads the TILT data of the profile `text`, which Ar resolved to
+// `resolved`. Returns none for TILT=NONE. Fails with the reason when the
+// TILT line or its data does not parse, or the TILT file does not read.
 std::expected<std::optional<IesTilt>, std::string> ReadTilt(
     const std::string& text, const std::string& resolved) {
   auto line = ParseIesTiltLine(text);
@@ -97,9 +101,10 @@ std::expected<std::optional<IesTilt>, std::string> ReadTilt(
   return std::nullopt;
 }
 
-// Reads the TILT data of the profile `text`, which Ar resolved to
-// `resolved`, into `tilt`; why it is not read, or empty. Catches what Ar
-// throws, so that a TILT file that fails never loses the profile.
+// Reads the TILT data of the profile `text` into `tilt`. Ar resolved the
+// profile to `resolved`. Returns the reason the TILT data is not read, or
+// empty. Catches what Ar throws, so a failed TILT file never loses the
+// profile.
 std::string ReadTiltInto(const std::string& text, const std::string& resolved,
                          std::optional<IesTilt>& tilt) {
   try {

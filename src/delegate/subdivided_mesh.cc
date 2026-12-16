@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a mesh that stands for its limit surface becomes its host copy
-// (RefineMesh): its cage read, refined (subdivision::Refine) and
-// assembled. Subdivision surfaces: see src/delegate/subdivision.h.
+// RefineMesh turns a mesh that stands for its limit surface into its host
+// copy. It reads the cage, refines it (subdivision::Refine) and assembles
+// the result. Subdivision surfaces are explained in
+// src/delegate/subdivision.h.
 //
-// 1. Its cage is read and checked as a polygon mesh's topology, and its
-//    holes, creases and corners kept where they name a face or a point.
-// 2. Its primvars are sorted: constant and uniform ones are kept as they
-//    are, per whole mesh and per source face; vertex, varying and
-//    faceVarying ones of floats are refined; authored normals, skinning
-//    inputs and integer primvars that would need refining are left out.
-// 3. The cage is diced for the view of its closest instance and refined
-//    (subdivision::Refine), and the refinement assembled into the host copy,
-//    its normals and faceVarying primvars per corner.
+// 1. RefineMesh reads the cage and checks it as a polygon mesh's topology.
+//    It keeps the holes, creases and corners that name a face or a point.
+// 2. It sorts the primvars:
+//    a. Constant and uniform primvars are kept as they are, per whole mesh
+//       and per source face.
+//    b. Vertex, varying and faceVarying primvars of floats are refined.
+//    c. Authored normals, skinning inputs, and integer primvars that would
+//       need refining are left out.
+// 3. It dices the cage for the view of its closest instance, and refines it
+//    (subdivision::Refine).
+// 4. It assembles the refinement into the host copy. The normals and the
+//    faceVarying primvars are per corner.
 
 #include "subdivided_mesh.h"
 
@@ -51,36 +55,36 @@ namespace {
 
 using host::HostBuffer;
 
-// A primvar of a subdivided mesh that OpenSubdiv refines: per point, or
-// per face-vertex.
+// A primvar of a subdivided mesh that OpenSubdiv refines, per point or per
+// face-vertex.
 struct RefinedPrimvar {
   std::string name;
-  // kPerVertex for vertex and varying, kPerCorner for faceVarying.
+  // kPerVertex for vertex and varying primvars, kPerCorner for faceVarying.
   host::PrimvarRate rate = host::PrimvarRate::kPerVertex;
-  // kLinear for varying, kSmooth for vertex; unused per corner.
+  // kLinear for varying, kSmooth for vertex. Unused per corner.
   subdivision::Smoothness smoothness = subdivision::Smoothness::kSmooth;
   std::uint32_t components = 1;
-  // One element per point, indices applied, or the distinct values of a
-  // faceVarying primvar.
+  // One element per point, with indices applied. For a faceVarying primvar,
+  // the distinct values.
   HostBuffer<float> numbers;
-  // kPerCorner only: the value of each face-vertex.
+  // kPerCorner only. The value of each face-vertex.
   std::vector<std::uint32_t> indices;
 };
 
-// The primvars of a subdivided mesh: those kept as they are, constant and
-// uniform, and those refined.
+// The primvars of a subdivided mesh: the constant and uniform ones kept as
+// they are, and those refined.
 struct SubdividedPrimvars {
-  // Constant and uniform: they need no refining, since every triangle keeps
-  // its source face.
+  // Constant and uniform primvars. They need no refining, since every
+  // triangle keeps its source face.
   std::vector<host::Primvar> kept;
-  // In their order; Refine returns their values in the same order.
+  // In their order. Refine returns their values in the same order.
   std::vector<RefinedPrimvar> refined;
 };
 
-// A primvar of a subdivided mesh that OpenSubdiv refines, from its values
-// at `rate`, kPerVertex or kPerCorner, of floats. A faceVarying one keeps
-// its indices, which become its OpenSubdiv channel; a per-point one has
-// them applied. Fails when its count does not match.
+// A primvar of a subdivided mesh that OpenSubdiv refines, from its float
+// values at `rate`, kPerVertex or kPerCorner. A faceVarying primvar keeps
+// its indices, which become its OpenSubdiv channel. A primvar per point has
+// its indices applied. Fails when the count of values does not match.
 std::expected<RefinedPrimvar, std::string> Refined(Values values,
                                                    const SourcePrimvar& source,
                                                    host::PrimvarRate rate,
@@ -113,8 +117,8 @@ std::expected<RefinedPrimvar, std::string> Refined(Values values,
   return refined;
 }
 
-// Sorts a primvar of a subdivided mesh of `points` points into `out`: kept,
-// refined, or dropped with a debug message.
+// Sorts a primvar of a subdivided mesh of `points` points into `out`. The
+// primvar is kept, refined, or dropped with a debug message.
 std::expected<void, std::string> SortPrimvar(const SourcePrimvar& source,
                                              const Polygons& shape,
                                              std::size_t points,
@@ -157,7 +161,7 @@ std::expected<void, std::string> SortPrimvar(const SourcePrimvar& source,
   return {};
 }
 
-// The primvars of `source`, a subdivided mesh of `points` points, but its
+// The primvars of `source`, a subdivided mesh of `points` points, except its
 // points, its normals and its skinning inputs.
 std::expected<SubdividedPrimvars, std::string> SortPrimvars(
     const SourceMesh& source, const Polygons& shape, std::size_t points) {
@@ -175,8 +179,8 @@ std::expected<SubdividedPrimvars, std::string> SortPrimvars(
   return sorted;
 }
 
-// The scheme of a subdivisionScheme token: Catmull-Clark for any token
-// other than loop and bilinear, as for USD's default.
+// The scheme of a subdivisionScheme token. Any token other than loop and
+// bilinear gives Catmull-Clark, USD's default.
 subdivision::Scheme SchemeOf(const pxr::TfToken& scheme) {
   if (scheme == pxr::PxOsdOpenSubdivTokens->loop) {
     return subdivision::Scheme::kLoop;
@@ -187,8 +191,8 @@ subdivision::Scheme SchemeOf(const pxr::TfToken& scheme) {
   return subdivision::Scheme::kCatmullClark;
 }
 
-// The boundary rule of an interpolateBoundary token: edgeAndCorner, USD's
-// default, for any token other than none and edgeOnly.
+// The boundary rule of an interpolateBoundary token. Any token other than
+// none and edgeOnly gives edgeAndCorner, USD's default.
 subdivision::BoundaryInterpolation BoundaryOf(const pxr::TfToken& rule) {
   if (rule == pxr::PxOsdOpenSubdivTokens->none) {
     return subdivision::BoundaryInterpolation::kNone;
@@ -199,8 +203,8 @@ subdivision::BoundaryInterpolation BoundaryOf(const pxr::TfToken& rule) {
   return subdivision::BoundaryInterpolation::kEdgeAndCorner;
 }
 
-// The face-varying rule of a faceVaryingLinearInterpolation token:
-// cornersPlus1, USD's default, for any token not in the table.
+// The face-varying rule of a faceVaryingLinearInterpolation token. Any token
+// not in the table gives cornersPlus1, USD's default.
 subdivision::FaceVaryingInterpolation FaceVaryingOf(const pxr::TfToken& rule) {
   using subdivision::FaceVaryingInterpolation;
   const auto& tokens = *pxr::PxOsdOpenSubdivTokens;
@@ -219,7 +223,7 @@ subdivision::FaceVaryingInterpolation FaceVaryingOf(const pxr::TfToken& rule) {
                               : FaceVaryingInterpolation::kCornersPlus1;
 }
 
-// The values of `array`, copied into a vector, which may be indexed with
+// The values of `array`, copied into a vector that may be indexed with
 // bounds checks.
 template <typename T>
 std::vector<T> CopyOf(const pxr::VtArray<T>& array) {
@@ -231,26 +235,28 @@ bool IsPoint(int point, std::size_t points) {
   return std::cmp_greater_equal(point, 0) && std::cmp_less(point, points);
 }
 
-// The creases of `tags`, as the scene delegate gives them: each crease a
-// chain of points, `lengths` of them, laid end to end in `indices`.
+// The creases of `tags`, as the scene delegate gives them. Each crease is a
+// chain of points, `lengths` of them. The chains lie end to end in
+// `indices`.
 struct CreaseTags {
   // The points of every crease, crease after crease.
   std::vector<int> indices;
-  // The points of each crease: a crease of n points has n − 1 edges.
+  // The number of points of each crease. A crease of n points has n − 1
+  // edges.
   std::vector<int> lengths;
   // One sharpness per crease, or one per edge of every crease in order.
   std::vector<float> weights;
 };
 
-// The sharp edges, between points below `points`, of crease number
-// `crease` of `tags`, whose points start at `first` in `tags.indices`;
-// `made` sharp edges precede them.
+// The sharp edges of crease number `crease` of `tags`, between points below
+// `points`. The crease's points start at `first` in `tags.indices`. `made`
+// sharp edges precede them.
 std::vector<subdivision::Crease> CreaseEdges(const CreaseTags& tags,
                                              std::size_t crease,
                                              std::size_t first,
                                              std::size_t made,
                                              std::size_t points) {
-  // USD allows a sharpness per crease or per edge; the count tells which.
+  // USD allows a sharpness per crease or per edge. The count tells which.
   const bool per_crease = tags.weights.size() == tags.lengths.size();
   const auto length =
       static_cast<std::size_t>(std::max(tags.lengths.at(crease), 0));
@@ -272,8 +278,8 @@ std::vector<subdivision::Crease> CreaseEdges(const CreaseTags& tags,
   return edges;
 }
 
-// The sharp edges of the creases of `tags`, between points below `points`:
-// each crease a chain of points, sharp as a whole or edge by edge.
+// The sharp edges of the creases of `tags`, between points below `points`.
+// Each crease is a chain of points, sharp as a whole or edge by edge.
 std::vector<subdivision::Crease> CreasesOf(const pxr::PxOsdSubdivTags& tags,
                                            std::size_t points) {
   const CreaseTags crease_tags{
@@ -294,7 +300,7 @@ std::vector<subdivision::Crease> CreasesOf(const pxr::PxOsdSubdivTags& tags,
 }
 
 // The sharp corners of `tags`, at points below `points`, each with its
-// sharpness; corners with no weight, or out of range, are ignored.
+// sharpness. Corners with no weight, or out of range, are ignored.
 std::vector<subdivision::Corner> CornersOf(const pxr::PxOsdSubdivTags& tags,
                                            std::size_t points) {
   const std::vector<int> indices = CopyOf(tags.GetCornerIndices());
@@ -313,25 +319,26 @@ std::vector<subdivision::Corner> CornersOf(const pxr::PxOsdSubdivTags& tags,
   return corners;
 }
 
-// What a cage points into, besides the source mesh: it must outlive the
+// What a cage points into, besides the source mesh. It must outlive the
 // Cage and the refinement.
 struct CageArrays {
-  // Its faces, checked.
+  // The cage's faces, checked.
   Polygons shape;
-  // Its holes, in range.
+  // The cage's holes, in range.
   std::vector<std::uint32_t> holes;
   std::vector<subdivision::Crease> creases;
   std::vector<subdivision::Corner> corners;
-  // Its points at the frame, in meters.
+  // The cage's points at the frame, in meters.
   HostBuffer<host::Float3> frame;
-  // Its points at each motion sample, in meters; empty when still.
+  // The cage's points at each motion sample, in meters. Empty when the
+  // points do not move.
   std::vector<HostBuffer<host::Float3>> motion;
   // A view of each of `motion`, as the Cage takes them.
   std::vector<std::span<const host::Float3>> motion_spans;
 };
 
-// The control cage of `source`, from `arrays`, with its rules read from its
-// topology and subdivision tags.
+// The control cage of `source`, from `arrays`. Its rules come from the
+// mesh's topology and subdivision tags.
 subdivision::Cage CageOf(const SourceMesh& source, const CageArrays& arrays) {
   const pxr::PxOsdSubdivTags& tags = source.subdiv_tags;
   return {
@@ -385,9 +392,9 @@ std::expected<void, std::string> ReadCage(const SourceMesh& source,
   return {};
 }
 
-// What `view` dices a surface whose points at the frame are `frame` for:
-// its closest instance of `instances`, over every motion sample of each
-// instance and of the camera. See src/delegate/dicing.h.
+// What `view` dices a surface for, given its points `frame` at the frame.
+// The viewpoint is the closest of `instances`, over every motion sample of
+// each instance and of the camera. See src/delegate/dicing.h.
 subdivision::Dicing DicingOf(const DicingView& view,
                              std::span<const host::Float3> frame,
                              std::span<const host::Instance> instances) {
@@ -404,10 +411,11 @@ subdivision::Dicing DicingOf(const DicingView& view,
   };
 }
 
-// The primvars of a refined mesh: `sorted`, those refined at the rates
-// `refinement` gives them. Refine returns point values and face-varying
-// values each in the order they were given, so two counters walk them.
-// Every faceVarying primvar shares the refinement's corner indices.
+// The primvars of a refined mesh: those of `sorted`, with the refined ones
+// taking their values from `refinement`. Refine returns point values and
+// face-varying values each in the order they were given. So two counters
+// walk them. Every faceVarying primvar shares the refinement's corner
+// indices.
 std::vector<host::Primvar> RefinedPrimvars(
     SubdividedPrimvars sorted, subdivision::Refinement& refinement) {
   std::vector<host::Primvar> primvars = std::move(sorted.kept);
@@ -431,8 +439,8 @@ std::vector<host::Primvar> RefinedPrimvars(
 }
 
 // The host copy of `source`, refined into `refinement` from its cage
-// `shape`, its primvars `sorted`. Its normals are the limit surface's, per
-// corner, and always computed: they follow the points. Its
+// `shape`, with its primvars `sorted`. Its normals are the limit surface's,
+// per corner. They are always computed, from the points. Its
 // face_vertex_counts stay the cage's, which source faces index.
 ConvertedMesh Assemble(const SourceMesh& source, Polygons shape,
                        SubdividedPrimvars sorted,

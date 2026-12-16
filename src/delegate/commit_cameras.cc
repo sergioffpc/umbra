@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the cameras of a commit are indexed. Why only the cameras seen
-// through are committed, and when one is placed again, is in
-// src/delegate/commit_cameras.h.
+// How a commit indexes its cameras. src/delegate/commit_cameras.h says why
+// only the cameras seen through are committed, and when one is placed
+// again.
 //
-// 1. A camera already indexed by this commit keeps its id.
-// 2. A camera the ledger does not hold is taken an id, placed over the
-//    shutter and added; one it holds is placed and updated when it synced
-//    or the shutter changed, and left as the devices hold it otherwise.
-// 3. Once every product has indexed its camera, the held cameras none
-//    indexed are removed and their ids freed.
+// 1. A camera that this commit already indexed keeps its id.
+// 2. A camera the ledger does not hold takes an id. The commit places it
+//    over the shutter and adds it.
+// 3. A camera the ledger holds is placed and updated when it synced or the
+//    shutter changed. Otherwise it stays as the devices hold it.
+// 4. Once every product has indexed its camera, the commit removes the
+//    held cameras that none indexed, and frees their ids.
 
 #include "commit_cameras.h"
 
@@ -32,9 +33,9 @@ namespace umbra::delegate::internal {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// A camera model holds every motion sample of a camera's transform: the
-// device's fixed array is at least as long as the most samples the delegate
-// resamples a prim to.
+// A camera model holds every motion sample of a camera's transform. The
+// device's fixed array is at least as long as the most samples the render
+// delegate resamples a prim to.
 static_assert(camera::kMaxCameraSamples >= kMaxMotionSamples);
 
 std::expected<device::CameraId, Error> Cameras::Index(const pxr::SdfPath& path,
@@ -56,8 +57,8 @@ std::expected<device::CameraId, Error> Cameras::Index(const pxr::SdfPath& path,
   CameraPrim& camera = *synced->second;
   const auto [held, added] = ledger_->cameras.Hold(path);
   const device::CameraId camera_id = held.second.id;
-  // Place resamples the camera's transform over this commit's shutter, so
-  // it runs only when the host copy is about to be viewed.
+  // Place resamples the camera's transform over this commit's shutter. So
+  // it runs only when the change set is about to view the host copy.
   if (added) {
     camera.Place(prims_->shutter);
     changes_->AddCamera(camera_id, camera.camera());

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The cameras a commit gives the devices: those the render settings and
-// their products see through, and no other camera of the stage.
+// The cameras a commit gives the devices. They are the cameras the render
+// settings and their products see through, and no other camera of the
+// stage.
 //
 // A camera's host copy holds its transform at each motion sample within
-// the frame's shutter (src/delegate/motion_samples.h), so a camera must be
-// placed again when it syncs and also when the shutter changes, though
-// nothing on it did. The camera model the devices build from it is in
-// include/umbra/camera/camera_rays.h.
+// the frame's shutter (src/delegate/motion_samples.h). So the commit places
+// a camera again when it syncs. It also places the camera again when the
+// shutter changes, even though nothing on the camera did. The devices build
+// their camera model from the host copy
+// (include/umbra/camera/camera_rays.h).
 
 #pragma once
 
@@ -32,18 +34,20 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
 
-// Whether the shutter changed since the last commit: every camera is then
-// placed again.
+// Whether the shutter changed since the last commit. When it changed, the
+// commit places every camera again.
 enum class ShutterChange : std::uint8_t {
-  // The same shutter as the last commit: only cameras that synced change.
+  // The same shutter as the last commit. Only the cameras that synced
+  // change.
   kSame,
   // Another shutter, or the first commit.
   kChanged,
 };
 
-// The cameras the settings and their products see through: each added the
-// first commit it is, updated when it synced or the shutter changed, and
-// removed once it is not.
+// The cameras the settings and their products see through. A camera is
+// added at the first commit that sees through it. It is updated when it
+// synced or the shutter changed. It is removed once no commit sees through
+// it.
 class Cameras {
  public:
   Cameras(const SyncedPrims& prims UMBRA_LIFETIMEBOUND,
@@ -56,13 +60,13 @@ class Cameras {
         changes_(&changes),
         shutter_(shutter) {}
 
-  // The id of the camera at `path`, which `owner` names: fails when there
-  // is none, or it is not a Camera.
+  // The id of the camera at `path`. `owner` names who sees through it, for
+  // the error. Fails when there is no camera, or it is not a Camera.
   std::expected<device::CameraId, core::Error> Index(const pxr::SdfPath& path,
                                                      std::string_view owner);
 
-  // Removes the cameras held that no longer are seen through; called once
-  // the settings and every product have indexed theirs.
+  // Removes the held cameras that are no longer seen through. The commit
+  // calls it once the settings and every product have indexed theirs.
   void RemoveUnseen();
 
   // The camera at `path`, which Index gave an id, with its host copy as
@@ -73,9 +77,10 @@ class Cameras {
   }
 
  private:
-  // The synced prims, whose cameras are placed here, and the ledger, whose
-  // held cameras this updates; both outlive the commit.
+  // The synced prims, whose cameras are placed here. They outlive the
+  // commit.
   const SyncedPrims* prims_;
+  // The ledger, whose held cameras this updates. It outlives the commit.
   Ledger* ledger_;
   // Where each camera indexed reports what resampling did with its motion.
   MotionTallies* motion_;
@@ -83,7 +88,7 @@ class Cameras {
   ChangeSetBuilder* changes_;
   // Whether every held camera must be placed again.
   ShutterChange shutter_;
-  // The cameras seen through by this commit, with their ids: a camera
+  // The cameras this commit sees through, with their ids. A camera that
   // several products share is placed and committed once.
   std::map<pxr::SdfPath, device::CameraId> seen_;
 };

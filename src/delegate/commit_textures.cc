@@ -4,11 +4,13 @@
 // The reference counts of the textures the devices hold.
 //
 // How a reader changes its textures:
-//   1. Count a reader of each texture it now reads, adding to the change
-//      set each texture no one read before.
-//   2. Then count a reader less of each it read, removing each texture no
-//      one reads any more. Counting the new ones first keeps a texture
-//      both read and still read from being removed and added again.
+// 1. Count one more reader of each texture it now reads. Add to the change
+//    set each texture that no one read before.
+// 2. Count one reader less of each texture it read before. Remove each
+//    texture that no one reads any more.
+//
+// Counting the new textures first matters for a texture in both lists. It
+// is never removed and added again.
 
 #include "commit_textures.h"
 

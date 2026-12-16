@@ -2,18 +2,21 @@
 // Copyright The Umbra Authors
 //
 // Tests of the frames in progress (src/delegate/frames_in_progress.h), the
-// one owner of a frame from its sync to its finish. A frame's change set
-// views the host copies its sync wrote (src/delegate/hydra.h), so they must
-// live while any device has still to commit it, and the next sync must not
-// rewrite them before then; once every device has, nothing reads them, and
-// the frame frees them itself, with no caller to remember it. And since
-// the host syncs at most one frame ahead of the devices
-// (docs/adr/0036-frames-render-one-after-another.md), a third frame cannot
+// one owner of a frame from its sync to its finish.
+//
+// A frame's change set views the host copies that its sync wrote
+// (src/delegate/hydra.h). So the host copies must live while any device has
+// still to commit the frame. The next sync must not rewrite them before then.
+// Once every device has committed, nothing reads them. The frame then frees
+// them itself, so no caller has to remember it.
+//
+// The host syncs at most one frame ahead of the devices
+// (docs/adr/0036-frames-render-one-after-another.md). So a third frame cannot
 // begin while two are in progress, until the oldest has ended.
 //
-// The devices are two CPU devices, which commit an empty change set; the
-// host copies stand for those of every prim, which the frames free through
-// the function they are given.
+// The devices are two CPU devices, which commit an empty change set. A vector
+// stands for the host copies of every prim. The frames free it through the
+// function they are given.
 
 #include "frames_in_progress.h"
 
@@ -33,7 +36,8 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// The host copies outlive the first device's commit, and go with the last.
+// The host copies live until every device has committed the frame. With two
+// devices, they outlive the first device's commit and go with the last.
 TEST(FramesInProgressTest, HostCopiesLiveUntilEveryDeviceHasCommitted) {
   ASSERT_TRUE(StageRender::Initialize().has_value());
   device::cpu::CpuDevice cpu0(0);
@@ -53,9 +57,9 @@ TEST(FramesInProgressTest, HostCopiesLiveUntilEveryDeviceHasCommitted) {
   EXPECT_FALSE(host_copies.has_value());
 }
 
-// A frame never handed to the devices, as when its render failed before,
-// has no device to commit it: its host copies are freed as the next
-// frame begins, before that frame's sync would rewrite them.
+// A frame that no device commits frees its host copies as the next frame
+// begins, before that frame's sync would rewrite them. The case is a frame
+// never handed to the devices, as when an earlier render failed.
 TEST(FramesInProgressTest, AFrameNoDeviceCommitsFreesItsHostCopiesAtTheNext) {
   int freed = 0;
   FramesInProgress frames({}, [&freed] { ++freed; });
@@ -66,8 +70,8 @@ TEST(FramesInProgressTest, AFrameNoDeviceCommitsFreesItsHostCopiesAtTheNext) {
   EXPECT_EQ(freed, 1);
 }
 
-// Two frames in progress refuse a third, even once the oldest is finished,
-// until it has ended.
+// At most two frames are in progress. Two frames refuse a third, even once
+// the oldest is finished, until the oldest has ended.
 TEST(FramesInProgressTest, AThirdFrameWaitsUntilTheOldestHasEnded) {
   FramesInProgress frames({}, [] {});
   ASSERT_TRUE(frames.Begin(1.0).has_value());
@@ -77,7 +81,7 @@ TEST(FramesInProgressTest, AThirdFrameWaitsUntilTheOldestHasEnded) {
   ASSERT_FALSE(third.has_value());
   EXPECT_EQ(third.error().code(), core::ErrorCode::kInternal);
 
-  // Finished, frame 1 is still in progress until it has ended.
+  // Frame 1 is finished, but it is still in progress until it has ended.
   FrameInProgress* const oldest = frames.FinishNext();
   ASSERT_NE(oldest, nullptr);
   EXPECT_EQ(oldest->statistics().time_code, 1.0);
