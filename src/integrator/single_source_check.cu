@@ -43,6 +43,7 @@
 #include "umbra/math/trigonometry.h"
 #include "umbra/math/values.h"
 #include "umbra/sampling/density.h"
+#include "umbra/sampling/hero_ratios.h"
 #include "umbra/sampling/mis_weight.h"
 #include "umbra/sampling/sampled_density.h"
 #include "umbra/sampling/sampler.h"
@@ -168,8 +169,8 @@ __global__ void CallDensities(
   const sampling::WavelengthDensity per_nanometer(0.0025F);
   out[threadIdx.x] = sampled.Visit(
       [&](const sampling::SpectralDensity<Directional>& drawn) {
-        const sampling::SpectralWeight weight =
-            sampling::MisWeight(drawn, other);
+        const sampling::SpectralWeight weight = sampling::MisWeight(
+            drawn, other, sampling::HeroRatios().After(other));
         return std::get<0>(weight.Lanes()) * (1.0F / drawn.Mean());
       },
       [&](sampling::Delta) { return 1.0F / per_nanometer; });

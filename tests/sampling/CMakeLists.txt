@@ -6,6 +6,7 @@ umbra_add_test(
   SOURCES
   density_test.cc
   discrete_choice_test.cc
+  hero_ratios_test.cc
   mis_weight_test.cc
   sampled_density_test.cc
   spectral_density_test.cc

@@ -44,9 +44,15 @@
 // Every wavelength gets that one weight, which the wavelengths together
 // decide, and divides its contribution by the mean of the strategy that drew
 // the sample (SpectralDensity::Mean): the quotient becomes f over the mean
-// of one strategy plus the mean of the other. It holds where that mean is
-// the density of the sample, with a hero drawn uniformly and independently
-// of the path before.
+// of one strategy plus the mean of the other.
+//
+// At a vertex after the first, the hero has led the whole path before it. So
+// each wavelength's density counts in proportion to that wavelength's ratio
+// for the path so far (include/umbra/sampling/hero_ratios.h, which owns why):
+//
+//   w₁(x) = Σₖ rₖ p₁(x | λₖ) / (Σₖ rₖ p₁(x | λₖ) + Σₖ rₖ p₂(x | λₖ))
+//
+// At the first vertex every rₖ is 1, which gives the weight above.
 //
 // Two samples are outside the heuristic. A light seen edge on has an
 // infinite density and gives nothing: its sample weighs 0, and so does the
@@ -66,6 +72,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/math/scalar.h"
+#include "umbra/sampling/hero_ratios.h"
 #include "umbra/sampling/spectral_density.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -74,15 +81,17 @@ namespace umbra::sampling {
 
 // The weight, per wavelength, of a sample that one strategy drew with the
 // densities `drawn` and the other would have drawn with `other`, by the
-// balance heuristic over the eight: within [0, 1], and adding up to 1 in
-// every wavelength with the weight the other strategy gives the same sample.
-// Both are 0 where either density is infinite, or neither strategy draws.
+// balance heuristic over the eight, each counted by its wavelength's ratio of
+// `ratios`, those of the path before the sample: within [0, 1], and adding up
+// to 1 in every wavelength with the weight the other strategy gives the same
+// sample. Both are 0 where either density is infinite, or neither strategy
+// draws.
 template <typename D>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr SpectralWeight MisWeight(
-    const SpectralDensity<D>& drawn,
-    const SpectralDensity<D>& other) UMBRA_NONBLOCKING {
-  const float own = drawn.Mean().Value();
-  const float all = own + other.Mean().Value();
+    const SpectralDensity<D>& drawn, const SpectralDensity<D>& other,
+    const HeroRatios& ratios = HeroRatios()) UMBRA_NONBLOCKING {
+  const float own = ratios.Mix(drawn).Value();
+  const float all = own + ratios.Mix(other).Value();
   const float weight = own > 0.0F && math::IsFinite(all) ? own / all : 0.0F;
   UMBRA_ENSURES(weight <= 1.0F,
                 "a strategy's density is at most the sum of the two");
