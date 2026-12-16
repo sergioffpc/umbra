@@ -1,21 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a frame's passes are handed out in blocks and folded from the
-// partial films that hold them: see frame_passes.h.
+// How the coordinator hands out a frame's passes in blocks, and folds them
+// from the partial films that hold them. See frame_passes.h.
 //
-// 1. A block: a request of the frame is answered with passes of the
-//    oldest product that has passes to hand out, returned passes first, as
-//    many as BlockSize gives; with none to hand out, it waits, and is
-//    served again as passes return or a product frame ends.
-// 2. A film: a film ready is let go once its product film is started
-//    and no film of the product is granted; its header begins it, its
-//    chunks fold into it, and once whole its passes are no more its render
-//    node's to hold, the render node is measured from it, the next film is
-//    let go, and the product frame ends once every pass of it is folded,
-//    which an empty block tells every render node.
-// 3. A render node gone returns the passes it held: its film arriving is
-//    dropped, the next film let go, and what it waited for forgotten.
+// 1. Handing out a block. A render node asks for a block of the frame:
+//    a. The coordinator answers with passes of the oldest product that has
+//       passes to hand out. Returned passes go first. BlockSize gives how
+//       many.
+//    b. When no product has passes to hand out, the request waits. The
+//       coordinator serves it again when passes return, or when a product
+//       frame ends.
+// 2. Folding a film. A render node sends its passes back as a partial
+//    film. The coordinator receives one film of a product at a time:
+//    a. A film waits until the product film is started and no other film
+//       of the product is granted. Then the coordinator grants it.
+//    b. The film's header starts the fold. Each chunk that follows is
+//       added into the product film.
+//    c. After the last chunk, the render node no longer holds those
+//       passes. The coordinator measures the render node's rate from the
+//       film, and grants the next film.
+//    d. When every pass of the product is folded, the product frame ends.
+//       The coordinator sends every render node an empty block to say so.
+// 3. Losing a render node. A render node that is gone returns the passes
+//    it held:
+//    a. The coordinator drops the film the render node was sending, and
+//       grants the next film.
+//    b. The coordinator forgets the films and the block request of that
+//       render node that waited.
 
 #include "frame_passes.h"
 
@@ -468,7 +480,8 @@ void FramePasses::StartShowing(const ProductFrameState& film) {
   if (display_ == nullptr) {
     return;
   }
-  // Its films not yet free, it shows once its first film folds.
+  // A product film not started, or with no pass folded, shows after its
+  // first fold.
   FilmDisplay& shown =
       shown_film_.emplace(*display_, film.product, film.slots, film.layout);
   if (film.fold != nullptr && film.fold->folded().passes() > 0) {

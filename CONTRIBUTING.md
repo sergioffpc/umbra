@@ -1099,20 +1099,28 @@ say what the code used to do.
 - **Pronouns.** "It" and "its" are fine when the sentence, or the one
   before, has one noun they can mean. In a short comment on a member, that
   noun is often the member's class.
+- **Members.** A comment on a function may open with its verb: "Starts
+  each product frame." The function is the subject.
 - **Lists.** A list item is a sentence or a fragment. Fragments may end
   with a semicolon, and the last with a period. That is a list, not a chain
-  of clauses.
+  of clauses. A long list of parameters is a list too, one fragment a
+  parameter.
+- **Lists in comments.** Start a list item or a numbered step at the `//`:
+  `// 1.` or `// -`. An indented block after a blank `//` line is a
+  formula, and the readability report skips it.
 - **Sub-steps.** Letter the sub-steps of a numbered step: a, b, c. Other
-  comments can then cite "step 2b".
-- **Formulas, tables and diagrams.** In a comment, give each its own
-  lines, after a blank `//` line and indented by two spaces. The
-  readability report skips them. A sentence built around a long formula
+  comments can then cite "step 2b". When a step's number changes, every
+  comment that cites the step changes with it.
+- **Formulas, tables, diagrams and output.** In a comment, give each its
+  own lines, after a blank `//` line and indented by two spaces. A sample
+  of a program's output takes the same shape. The readability report skips
+  them. A sentence built around a long formula
   names it, and the formula follows on its own lines.
 - **Line breaks.** Keep a short expression, an interval, or a number and
   its unit on one line: "[0, 1)", "256 × 256", "2 m". A `//` line never
   ends with `\`, which splices the next line into the comment.
-- **Tests.** A test's comment says first the property it checks, then the
-  case that shows it.
+- **Tests.** Every test has its own comment. It says first the property
+  the test checks, then the case that shows it.
 
 **Exemptions.**
 
@@ -1123,13 +1131,17 @@ say what the code used to do.
   text.
 - `docs/research/` and `docs/reviews/` are out of scope. They are dated
   records that their own skills write.
+- String literals are code, such as the messages of logs, errors and
+  asserts. A pull request that only rewrites prose leaves them as they are.
+- Comments in CMake, shell, Docker and YAML follow their own rules above.
+  The comment-only guard does not accept a change to them.
 
 **Checks.**
 
 | Command | What it does | Fails |
 |---|---|---|
 | `python3 -m forge lint --only tense` | Finds issue numbers in code, phrases about the past or the future, and `TODO` markers ([Style and lint](#style-and-lint)). The pre-commit hook and CI run it too. | Yes |
-| `python3 -m forge lint --only readability` | Reports the length of the sentences, by group and by file. Add `--files all` to list every file. | Never: review applies the 30-word limit |
+| `python3 -m forge lint --only readability` | Reports the length of the sentences, by group and by file. `python3 -m checks.readability --files all <path>...` reports given files, each one listed. | Never: review applies the 30-word limit |
 | `python3 -m forge lint --only comment-only --since origin/develop` | Compares the branch with its merge base. Any change to code fails it: a C++ file's tokens, or a Python file's syntax tree without its docstrings. So does a change to any file but Markdown. | Yes |
 
 A pull request that only rewrites prose runs the comment-only guard. Its

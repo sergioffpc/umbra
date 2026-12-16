@@ -1,31 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render nodes of a run, as the coordinator holds them: those joining,
-// which have been sent the run and are opening the stage, and those
-// accepted, which render. What joining is, and why the coordinator checks
-// each render node's identity, is in include/umbra/coordinator/coordinator.h.
+// The render nodes of a run, as the coordinator holds them. A joining render
+// node has been sent the run, and is opening the stage. An accepted render
+// node renders. include/umbra/coordinator/coordinator.h says what joining
+// is, and why the coordinator checks each render node's stage identity.
 //
-// One thread, the coordinator's, receives every render node's messages, so
-// that the run's state needs no lock: it goes round the connections in turn,
-// taking at most one message of each per round, so that a render node
-// sending a film's chunks keeps no other waiting, and rests a moment when
-// none has anything. The listener accepts on a thread of its own, since a
-// handshake over TCP may take seconds; a connection it opens waits for the
-// next round, which sends it the run.
+// One thread, the coordinator's, receives every render node's messages. The
+// run's state thus needs no lock. The thread goes round the connections in
+// turn, and takes at most one message from each per round. A render node
+// that sends a film's chunks thus keeps no other render node waiting. When
+// no connection has anything, the thread rests a moment. The listener
+// accepts on a thread of its own, since a handshake over TCP may take
+// seconds. A connection the listener opens waits for the next round, which
+// sends it the run.
 //
-// Liveness (include/umbra/remote/liveness.h). The same thread holds a render
-// node accepted lost once it has heard nothing from it for kSilence, judged
-// when its connection has nothing waiting. A thread of its own (`heartbeat`)
-// sends every render node in the run a heartbeat every kHeartbeatInterval,
-// whatever the coordinator's thread is doing. That thread may be joining the
-// last frame's write, longer than kSilence: without the heartbeat thread, every
-// render node would then hold the coordinator lost. The two threads take turns
-// to send, one whole message at a time, so that no two sends to a connection
-// interleave and at most one send is under way at a time: a watchdog thread
-// looks at it, and closes the connection of one that has made no progress for
-// kSilence, which ends the send, and loses the render node, so that a render
-// node that stopped reading holds up no other.
+// Liveness (include/umbra/remote/liveness.h). Four threads keep the render
+// nodes and the coordinator alive to each other:
+//
+// - The coordinator's thread holds an accepted render node lost once it has
+//   heard nothing from it for kSilence. It judges this when the render
+//   node's connection has nothing waiting.
+// - A heartbeat thread sends every render node in the run a heartbeat every
+//   kHeartbeatInterval, whatever the coordinator's thread is doing. The
+//   coordinator's thread may spend longer than kSilence joining the last
+//   frame's write. Without the heartbeat thread, every render node would
+//   then hold the coordinator lost.
+// - The coordinator's thread and the heartbeat thread take turns to send,
+//   one whole message at a time. No two sends to a connection interleave,
+//   and at most one send is under way at a time.
+// - A watchdog thread looks at the send under way. It closes the connection
+//   of a send that has made no progress for kSilence. Closing ends the send,
+//   and loses the render node. A render node that stopped reading thus holds
+//   up no other.
 
 #pragma once
 
@@ -60,69 +67,72 @@ namespace umbra::coordinator {
 
 // A render node of the run, from its connection on.
 struct Member {
-  // Its connections; the first is the one the run uses.
+  // The render node's connections. The run uses the first.
   cluster::Link link;
-  // As it joined: its number from the start, its host and devices once
-  // accepted.
+  // The render node as it joined. Its number is set from the start, and its
+  // host and devices once it is accepted.
   RenderNodeRun figures;
-  // Whether it has been accepted yet, and whether it is gone since: lost,
-  // or left.
+  // Whether the render node has been accepted yet, and whether it is gone
+  // since. A gone render node was lost, or left.
   enum class State : std::uint8_t { kJoining, kAccepted, kGone };
   State state = State::kJoining;
-  // The devices that fit the current frame, once it has committed it.
+  // The number of devices that fit the current frame, once the render node
+  // has committed the frame.
   std::optional<std::uint32_t> fit;
-  // What its films cost the coordinator, and the T chosen for it from
-  // them, which its next block carries
-  // (include/umbra/coordinator/film_interval.h).
+  // What the render node's films cost the coordinator, and the T chosen
+  // for the render node from that cost. The render node's next block
+  // carries T (include/umbra/coordinator/film_interval.h).
   FilmCosts film_costs;
   FilmInterval film_interval;
-  // When it was last heard from, once accepted.
+  // When the render node was last heard from, once it is accepted.
   std::chrono::steady_clock::time_point heard;
-  // Guards closed, which the heartbeat's thread writes too.
+  // Guards `closed`, which the heartbeat thread writes too.
   std::mutex closed_mutex;
-  // Why its connection was closed under it, once it was: a send to it that
-  // failed, or made no progress.
+  // Why the render node's connection was closed under it, once it was. A
+  // send to the render node failed, or made no progress.
   std::string closed UMBRA_GUARDED_BY(closed_mutex);
 
-  // How the coordinator's lines name it: "render node 2 (render-02)", or
-  // "render node 2 (joining)" before it says its host.
+  // How the coordinator's log lines name the render node: "render node 2
+  // (render-02)". Before it reports its host: "render node 2 (joining)".
   [[nodiscard]] std::string Name() const;
 
-  // Whether it renders: accepted, and not gone.
+  // Whether the render node renders: it is accepted, and not gone.
   [[nodiscard]] bool IsLive() const { return state == State::kAccepted; }
 };
 
 // What happened among the render nodes, as Members::Next gives it.
 struct MemberEvent {
-  // What it is.
+  // The kind of event.
   enum class Kind : std::uint8_t {
-    // Nothing for the run: no message, or one Members dealt with itself.
+    // Nothing for the run. There was no message, or Members dealt with it.
     kNone,
     // `member` has just been accepted.
     kJoined,
     // `member`, accepted, sent `received`.
     kMessage,
-    // `member`, accepted, is lost: its connection closed or failed, or it
+    // `member`, accepted, is lost. Its connection closed or failed, or it
     // was silent too long.
     kLost,
   };
   Kind kind = Kind::kNone;
-  // The render node; null for kNone.
+  // The render node, or null for kNone.
   Member* UMBRA_NULLABLE member = nullptr;
-  // The message, for kMessage: its payload valid until the next Next.
+  // The message, for kMessage. Its payload stays valid until the next call
+  // to Next.
   cluster::Received received;
-  // Why it is lost, for kLost.
+  // Why the render node is lost, for kLost.
   std::string reason;
 };
 
-// The render nodes of a run, as above. Not thread-safe but for its
-// listener's, heartbeat's and watchdog's threads, which are its own.
+// The render nodes of a run, as the file's description says. Members is not
+// thread-safe. Only its own threads run alongside its caller: the listener,
+// heartbeat and watchdog threads.
 class Members {
  public:
-  // The render nodes that connect to `listener`, their liveness timed by
-  // `clock`; `listener` and `clock` outlive it. Starts accepting at once,
-  // before the run is known: each connection is greeted, and waits for its
-  // run, until Begin.
+  // The render nodes that connect to `listener`. `clock` times their
+  // liveness. `listener` and `clock` outlive Members. It starts accepting at
+  // once, before the run is known. It greets each connection, which waits
+  // for its run until Begin.
   Members(cluster::Listener& listener UMBRA_LIFETIME_CAPTURE_BY_THIS,
           const remote::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS);
   Members(const Members&) = delete;
@@ -132,14 +142,14 @@ class Members {
   // Stops accepting, and closes every connection.
   ~Members();
 
-  // The frame in progress, which the run sent to a render node that
-  // connects from now on names.
+  // Sets the frame in progress. The run sent to each render node that
+  // connects from now on names this frame.
   void SetCurrentFrame(std::uint32_t frame) { run_.current_frame = frame; }
 
-  // The run is known: each render node, those that connected before
-  // included, is sent `run`, its current frame updated by SetCurrentFrame,
-  // and accepted when its stage's identity is `identity`. Call it once,
-  // before the first Next.
+  // Sets the run, once it is known. Each render node, those that connected
+  // before included, is sent `run`, with its current frame as
+  // SetCurrentFrame updates it. A render node is accepted when its stage
+  // identity is `identity`. Call Begin once, before the first Next.
   void Begin(remote::RunMessage run, render::StageIdentity identity) {
     UMBRA_ASSERT(begun_ == Begun::kNo,
                  "the coordinator knows its run once, as it starts it");
@@ -148,16 +158,23 @@ class Members {
     begun_ = Begun::kYes;
   }
 
-  // Sends the run to each render node that has connected since, then looks
-  // at the next connection in turn that has a message, and gives what it
-  // means for the run; a joining render node's join, or leave, it deals
-  // with itself, and gives kJoined when it accepts it; an accepted one
-  // silent for kSilence it gives as lost. Waits a moment when no connection
-  // has anything. Fails with the listener's error when it fails.
+  // Gives the next event of the run:
+  //
+  // 1. Send the run to each render node that has connected since the last
+  //    call.
+  // 2. Look at the next connection in turn that has a message, and give
+  //    what it means for the run.
+  //    a. Deal with a joining render node's join or leave here. Give
+  //       kJoined when the render node is accepted.
+  //    b. Give an accepted render node silent for kSilence as lost.
+  // 3. Wait a moment when no connection has anything.
+  //
+  // Fails with the listener's error when the listener fails.
   [[nodiscard]] std::expected<MemberEvent, core::Error> Next();
 
-  // Sends `message` to `member`, under the watchdog's eye; a send that
-  // fails closes the connection, which the next look at it gives as lost.
+  // Sends `message` to `member`, under the watchdog's eye. A send that
+  // fails closes the connection. The next look at the connection gives the
+  // render node as lost.
   template <typename Message>
   void Send(Member& member, const Message& message)
       UMBRA_EXCLUDES(wire_mutex_) {
@@ -169,12 +186,13 @@ class Members {
   void SendEmpty(Member& member, cluster::MessageKind kind)
       UMBRA_EXCLUDES(wire_mutex_);
 
-  // `member`, accepted, is gone from the run: lost or left. Its connection
-  // closes, and nothing more is read from it, nor sent to it a heartbeat;
-  // it stays in accepted().
+  // Removes `member`, accepted, which is gone from the run: lost or left.
+  // Its connection closes. Nothing more is read from it, and no heartbeat
+  // is sent to it. It stays in accepted().
   void Remove(Member& member) UMBRA_EXCLUDES(in_run_mutex_);
 
-  // The render node of number `number`, accepted; null when there is none.
+  // The accepted render node of number `number`, or null when there is
+  // none.
   [[nodiscard]] Member* UMBRA_NULLABLE Find(std::uint32_t number) const;
 
   // The render nodes accepted, in the order they joined, those gone since
@@ -187,9 +205,9 @@ class Members {
   // Whether a render node accepted is still in the run.
   [[nodiscard]] bool HasLive() const;
 
-  // Whether a render node is on its way into the run: its connection open,
-  // sent the run, and not accepted yet, or accepted by the listener and
-  // not admitted yet.
+  // Whether a render node is on its way into the run. Either its connection
+  // is open, it was sent the run, and it is not accepted yet. Or the
+  // listener accepted its connection, and it is not admitted yet.
   [[nodiscard]] bool HasJoining() UMBRA_EXCLUDES(mutex_);
 
   // The render nodes refused, or unable to open the stage.
@@ -198,62 +216,65 @@ class Members {
     return turned_away_;
   }
 
-  // Ends the run: says so to each render node in it (kEnd); its
-  // connection stays open for its last figures, until Close.
+  // Ends the run, and says so to each render node in it (kEnd). Each
+  // connection stays open for the render node's last figures, until Close.
   void End() UMBRA_EXCLUDES(wire_mutex_);
 
-  // Closes every connection, the run cut short.
+  // Closes every connection, which cuts the run short.
   void Close() UMBRA_EXCLUDES(in_run_mutex_);
 
  private:
-  // Sends the run to the render node of `link`, which joins then.
+  // Sends the run to the render node of `link`, which then joins.
   void Admit(cluster::Link link);
-  // The connection of the render node at `index` of members_ closed or
-  // failed: gives kLost for one accepted, and forgets one joining.
+  // Handles the connection of the render node at `index` of members_,
+  // which closed or failed. Gives kLost for an accepted render node, and
+  // forgets a joining one.
   [[nodiscard]] MemberEvent Lost(std::size_t index);
-  // The render node at `index` of members_ sent `received`: gives it for
-  // one accepted, and deals with it for one joining, as Joining does.
+  // Handles `received`, which the render node at `index` of members_ sent.
+  // Gives the message for an accepted render node. Deals with it, as
+  // Joining does, for a joining one.
   [[nodiscard]] MemberEvent Received(std::size_t index,
                                      const cluster::Received& received);
-  // The joining render node at `index` of members_ sent `received`: accepts
-  // or refuses its join, or turns it away for its leave or anything else;
-  // gives kJoined when it accepts it.
+  // Handles `received`, which the joining render node at `index` of
+  // members_ sent. Accepts or refuses its join. Turns it away for a leave
+  // or any other message. Gives kJoined when it accepts the render node.
   [[nodiscard]] MemberEvent Joining(std::size_t index,
                                     const cluster::Received& received);
-  // Accepts the joining render node at `index`, of `join`, or refuses it
-  // when its identity is not the coordinator's.
+  // Accepts the joining render node at `index`, which sent `join`. Refuses
+  // it when its stage identity is not the coordinator's.
   [[nodiscard]] MemberEvent Join(std::size_t index, remote::NodeJoin join)
       UMBRA_EXCLUDES(in_run_mutex_);
-  // Refuses the joining render node at `index`, which joined, for `reason`:
-  // warns of it, says it to the render node (kRefused), and turns it away.
+  // Refuses the joining render node at `index`, which joined, for `reason`.
+  // Warns of it, tells the render node (kRefused), and turns it away.
   void Refuse(std::size_t index, std::string reason);
   // Turns the joining render node at `index` away for `reason`, which was
-  // warned of: keeps it in turned_away_, closes its connection and forgets
-  // it.
+  // already warned of. Keeps it in turned_away_, closes its connection and
+  // forgets it.
   void TurnAway(std::size_t index, std::string reason);
   // Accepts the connections the listener opens, until stopped.
   void Accept(const std::stop_token& stop);
   // Sends a heartbeat to each render node in the run every
   // kHeartbeatInterval of the clock, until stopped.
   void Beat(const std::stop_token& stop) UMBRA_EXCLUDES(in_run_mutex_);
-  // Has `send` send a message on `member`'s connection, watched, as Send
-  // says, once no other send is under way.
+  // Has `send` send a message on `member`'s connection, once no other send
+  // is under way. The watchdog watches the send, as Send says.
   void Sent(Member& member,
             const std::function<std::expected<void, core::Error>(
                 cluster::Connection&)>& send) UMBRA_EXCLUDES(wire_mutex_);
-  // Looks at the connection of the render node at `index` of members_:
-  // what it means for the run when it has a message, is closed, or is of
-  // a render node silent too long; none when it has nothing.
+  // Looks at the connection of the render node at `index` of members_.
+  // Gives what it means for the run when the connection has a message, is
+  // closed, or is of a render node silent too long. Gives nothing when the
+  // connection has nothing.
   [[nodiscard]] std::optional<MemberEvent> Look(std::size_t index);
-  // Watches the send under way, if any, until stopped: closes its
-  // connection once it has made no progress for kSilence.
+  // Watches the send under way, when there is one, until stopped. Closes
+  // the send's connection once it has made no progress for kSilence.
   void Watch(const std::stop_token& stop);
 
   cluster::Listener* listener_;
   // Whether Begin has been called.
   enum class Begun : std::uint8_t { kNo, kYes };
-  // Whether Begin has given the run, which Next sends to each render node:
-  // without it, a render node would be sent an empty run.
+  // Whether Begin has given the run, which Next sends to each render node.
+  // Without the run, a render node would be sent an empty run.
   Begun begun_ = Begun::kNo;
   remote::RunMessage run_;
   render::StageIdentity identity_;
@@ -275,27 +296,27 @@ class Members {
   std::optional<core::Error> failed_ UMBRA_GUARDED_BY(mutex_);
   // Guards in_run_.
   std::mutex in_run_mutex_;
-  // The render nodes the heartbeat's thread beats for: accepted, and
-  // neither removed nor closed since. A Member accepted is never destroyed
-  // before Members, so the heartbeat's thread may send to one it copied
-  // from here after the coordinator's thread removed it: the send then
-  // fails on its closed connection.
+  // The render nodes the heartbeat thread beats for: accepted, and neither
+  // removed nor closed since. An accepted Member lives as long as Members.
+  // The heartbeat thread may thus send to a Member it copied from here,
+  // after the coordinator's thread removed it. The send then fails on its
+  // closed connection.
   std::vector<Member*> in_run_ UMBRA_GUARDED_BY(in_run_mutex_);
   // Held through each whole send, the coordinator's and the heartbeat's,
-  // so that they take turns: see the file's description.
+  // so that the two take turns. See the file's description.
   std::mutex wire_mutex_;
   // Guards the send under way, which the watchdog looks at.
   std::mutex send_mutex_;
-  // The connection of the send under way; null between sends.
+  // The connection of the send under way, or null between sends.
   cluster::Connection* UMBRA_NULLABLE sending_ UMBRA_GUARDED_BY(send_mutex_) =
       nullptr;
-  // Counts the sends, so that the watchdog tells one from the next.
+  // Counts the sends, so that the watchdog tells one send from the next.
   std::uint64_t sends_ UMBRA_GUARDED_BY(send_mutex_) = 0;
   // Whether the watchdog closed the connection of the send under way.
   enum class Stalled : std::uint8_t { kNo, kYes };
   Stalled stalled_ UMBRA_GUARDED_BY(send_mutex_) = Stalled::kNo;
-  // Accepts, watches the sends, and beats; declared last, so that they
-  // stop before what they use goes.
+  // The threads that accept, watch the sends, and beat. They are declared
+  // last, so they stop before what they use is destroyed.
   std::jthread accepting_;
   std::jthread watching_;
   std::jthread beating_;

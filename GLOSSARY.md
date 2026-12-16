@@ -196,6 +196,11 @@ _Avoid:_ the device's film, local film
 The device films of one render node merged, each pixel weighted by its
 counts, which the render node sends its coordinator every film interval T
 (`device::PartialFilms`, include/umbra/device/product_passes.h).
+The render node says a partial film is ready, and sends it once the
+coordinator grants it (`kFilmSend`). The coordinator grants one partial
+film of a product frame at a time, and only once the product film is
+started.
+_Avoid:_ let a film go
 
 **Product film**:
 The fold of every partial film of one product frame, which the coordinator

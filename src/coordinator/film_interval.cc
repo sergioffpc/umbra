@@ -4,12 +4,13 @@
 // How the coordinator computes a render node's T from its film costs. The
 // rule, and why, is in include/umbra/coordinator/film_interval.h.
 //
-// 1. A film's cost folds into its product's smoothed cost: the first sets
-//    it, each later one moves it by α of the difference.
-// 2. C sums the smoothed costs of every product the render node sent a
+// 1. A film's cost goes into its product's smoothed cost. The first film
+//    sets the smoothed cost. Each later film moves it by α of the
+//    difference.
+// 2. C sums the smoothed costs of every product the render node has sent a
 //    film of.
-// 3. T = N·C/f, kept as the wanted T, then clamped to the bounds; with no
-//    render node counted, N is taken as 1, the render node itself.
+// 3. T = N·C/f is kept as the wanted T, then clamped to the bounds. When no
+//    render node is counted, N is 1, the render node itself.
 
 #include "umbra/coordinator/film_interval.h"
 

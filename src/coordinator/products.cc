@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator converts the products of the render settings that
-// UsdRender reads without Hydra: it describes them to the render module,
-// which converts them by the rules the render delegate converts them by
-// (include/umbra/render/settings_products.h), and places their files.
+// How the coordinator converts the products of the render settings. The
+// coordinator reads the settings with UsdRender, without Hydra. It describes
+// the products to the render module, and places their files. The render
+// module converts them by the rules the render delegate uses too
+// (include/umbra/render/settings_products.h).
 //
-// 1. Each value ext::usd reads is copied into its render description: the
-//    framing's motion blur and depth of field into the devices' enums, and
-//    umbra:samplesPerPixel, unchecked, with whether it is an int.
+// 1. The coordinator copies each value ext::usd reads into the render
+//    description:
+//    a. the framing's motion blur and depth of field, as the devices' enums;
+//    b. umbra:samplesPerPixel, unchecked, with whether it is an int.
 // 2. render::ProductsOf converts the description.
-// 3. Each product's file is resolved against the directory unless absolute,
-//    and prepared for writing.
+// 3. Each relative file resolves against the directory. Then the file is
+//    prepared for writing.
 
 #include "umbra/coordinator/products.h"
 
@@ -33,7 +35,7 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::render::RenderProduct;
 
-// umbra:samplesPerPixel as `authored` on a prim, for the render module.
+// umbra:samplesPerPixel as a prim authors it, in the render module's type.
 render::AuthoredSamples SamplesOf(
     const ext::usd::AuthoredValue<std::int32_t>& authored) {
   switch (authored.authored) {
@@ -50,7 +52,8 @@ render::AuthoredSamples SamplesOf(
   return {};
 }
 
-// `framing`, its motion blur and depth of field as the devices' enums.
+// `framing` in the render module's type. Its motion blur and depth of field
+// become the devices' enums.
 render::SettingsFraming FramingOf(const ext::usd::Framing& framing) {
   return {
       .resolution = framing.resolution,
@@ -67,7 +70,7 @@ render::SettingsFraming FramingOf(const ext::usd::Framing& framing) {
   };
 }
 
-// `product` described to the render module, its vars in their order.
+// `product` described to the render module, with its render vars in order.
 render::ProductDescription DescriptionOf(
     const ext::usd::SettingsProduct& product) {
   render::ProductDescription description{
@@ -94,8 +97,7 @@ render::ProductDescription DescriptionOf(
   return description;
 }
 
-// `settings` described to the render module, its products in their
-// order.
+// `settings` described to the render module, with its products in order.
 render::SettingsDescription DescriptionOf(
     const ext::usd::SettingsPrim& settings) {
   render::SettingsDescription description{

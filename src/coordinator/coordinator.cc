@@ -1,35 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator prepares a distributed render before its first
-// frame, then runs it. What it does, and why a fold of the partial films is
-// the image of every pass rendered, is in
-// include/umbra/coordinator/coordinator.h.
+// How the coordinator prepares a distributed render before its first frame,
+// and then runs it. include/umbra/coordinator/coordinator.h says what the
+// coordinator does. It also says why a fold of the partial films is the
+// image of every pass rendered.
 //
 // 0. Start accepting render nodes (Members, members.h) before anything
-//    slow: each that connects is greeted at once, and waits for its run,
-//    so that none gives up on a welcome while the stage opens and is read.
-// 1. Open the stage, with every payload loaded as a render node loads it,
-//    and read all the run needs of it (StageRead): the RenderSettings prim
-//    the render uses, the products of the settings at every frame's time
-//    code, its timeCodesPerSecond, and its identity, the digests of the
-//    layers it used and its value clips name, read as the render delegate
-//    reads a render node's (ext::usd::UsedLayersOf), and of the color
-//    configuration. Then close it: the coordinator holds no composed scene
-//    while its render nodes, the one on its own machine among them, hold
-//    theirs.
-// 2. Reserve each product's product film (ProductFilm) for its largest frame,
-//    from the products read: the floats of the planes of the vars a device
-//    renders, as the render delegate lays them out (render::LayoutOf,
-//    device::PlanFilm; ProductFrameState, product_frame_state.h).
-// 3. Begin the run among the render nodes: each that connected, or
-//    connects, is sent the run, with the frame in progress, and its join is
-//    accepted when its identity is the coordinator's, refused otherwise.
-//    Without a cluster, a run with no render node in it or joining fails
-//    once the one it counts on has ended (RunRequest::awaited).
+//    slow. The coordinator greets each render node that connects at once.
+//    The render node then waits for its run. No render node gives up on a
+//    welcome while the stage opens and is read.
+// 1. Open the stage, with every payload loaded as a render node loads it.
+//    Read all that the run needs of it (StageRead):
+//    a. the RenderSettings prim the render uses;
+//    b. the products of the settings at every frame's time code;
+//    c. the stage's timeCodesPerSecond;
+//    d. the stage identity: the digests of the layers the stage used and
+//       its value clips name, and of the color configuration. The layers
+//       are read as the render delegate of a render node reads them
+//       (ext::usd::UsedLayersOf).
+//    Then close the stage. The coordinator holds no composed scene while its
+//    render nodes hold theirs, the one on its own machine among them.
+// 2. Reserve each product's product film (ProductFilm) for its largest
+//    frame, from the products read. A film holds the floats of the planes
+//    of the render vars a device renders. The render delegate lays them out
+//    (render::LayoutOf, device::PlanFilm; ProductFrameState,
+//    product_frame_state.h).
+// 3. Begin the run among the render nodes. The coordinator sends each
+//    render node that connected, or connects later, the run, with the frame
+//    in progress. It accepts the render node's join when its identity is
+//    the coordinator's, and refuses it otherwise. A run without a cluster,
+//    with no render node in it or joining, fails once the render node it
+//    counts on has ended (RunRequest::awaited).
 //
-// The run itself, frame after frame, steps 4 to 7: see
-// src/coordinator/run.cc.
+// Steps 4 to 7 run the render frame after frame: see src/coordinator/run.cc.
 
 #include "umbra/coordinator/coordinator.h"
 
@@ -70,9 +74,10 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The path of the RenderSettings prim the run renders with, `given` or the
-// stage's, as ext::usd::SettingsPathOf finds it. Unlike it, fails with
-// kInvalidArgument and render::kNoSettingsMessage when neither names one.
+// The path of the RenderSettings prim the run renders with: `given`, or the
+// stage's, as ext::usd::SettingsPathOf finds it. Unlike SettingsPathOf, it
+// fails with kInvalidArgument and render::kNoSettingsMessage when neither
+// names a prim.
 std::expected<std::string, Error> RunSettingsPath(const ext::usd::Scene& stage,
                                                   std::string_view given) {
   return stage.SettingsPath(given).and_then(
@@ -86,9 +91,9 @@ std::expected<std::string, Error> RunSettingsPath(const ext::usd::Scene& stage,
       });
 }
 
-// The products of the frame at `time_code`, frame `frame` of `request`,
-// whose RenderSettings prim on `stage` is at `settings`; fails as reading
-// the settings or ProductsOf does.
+// The products of frame `frame` of `request`, at that frame's time code.
+// The RenderSettings prim is at `settings` on `stage`. Fails as reading the
+// settings or ProductsOf does.
 std::expected<std::vector<render::RenderProduct>, Error> FrameProductsOf(
     const ext::usd::Scene& stage, const std::string& settings,
     const RunRequest& request, std::uint32_t frame) {
@@ -103,11 +108,11 @@ std::expected<std::vector<render::RenderProduct>, Error> FrameProductsOf(
       });
 }
 
-// Reserves the product film of each product of the run, for its largest
-// frame over every frame of the run: `products` are those of each frame,
-// as StageRead holds them, by their index, a product that some frames lack
-// included. Logs the memory reserved at info. Fails as FilmsOf does, and
-// with kOutOfRange when the memory cannot be had.
+// Reserves the product film of each product of the run, for the product's
+// largest frame over every frame of the run. `products` holds the products
+// of each frame, as StageRead holds them, by their index. A product that
+// some frames lack is included. Logs the memory reserved at info. Fails as
+// FilmsOf does, and with kOutOfRange when the memory cannot be had.
 std::expected<std::vector<ProductFilm>, Error> ReserveFilms(
     const std::vector<std::vector<render::RenderProduct>>& products) {
   std::vector<std::uint64_t> largest;
@@ -142,9 +147,9 @@ std::expected<std::vector<ProductFilm>, Error> ReserveFilms(
   return folds;
 }
 
-// The identity of `stage`, which a render node's must match: see
-// include/umbra/render/stage_identity.h. Its layers are read as a render
-// node's delegate reads its own (ext::usd::UsedLayersOf).
+// The identity of `stage`, which a render node's stage identity must match
+// (include/umbra/render/stage_identity.h). The layers are read as the render
+// delegate of a render node reads its own (ext::usd::UsedLayersOf).
 std::expected<render::StageIdentity, Error> IdentityOfStage(
     const ext::usd::Scene& stage) {
   std::vector<render::LayerSource> sources;
@@ -158,9 +163,9 @@ std::expected<render::StageIdentity, Error> IdentityOfStage(
   return render::IdentityOf(sources);
 }
 
-// Opens the stage of `request`, every payload loaded as a render node loads
-// it, so that its identity digests the layers a render node's does, reads
-// what the run needs of it, and closes it. Fails as opening the stage,
+// Opens the stage of `request`, reads what the run needs of it, and closes
+// it. Every payload is loaded as a render node loads it. The identity thus
+// digests the same layers as a render node's. Fails as opening the stage,
 // RunSettingsPath, FrameProductsOf and IdentityOfStage do.
 std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
   const auto stage = ext::usd::Scene::Open(request.scene);
@@ -190,11 +195,12 @@ std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
   return read;
 }
 
-// Where the run of `request`, whose checkpoints are `checkpoints`, and
-// which `identity` is, starts: at its first frame, or, when it resumes, at
-// its checkpoint's frame, taking up the checkpoint's frame in progress.
-// Fails, as NotResumable, when the checkpoint cannot be read, is not of
-// this run, or its frame is not among the run's.
+// Where the run of `request` starts. `checkpoints` are the run's
+// checkpoints, and `identity` is the run's identity. A new run starts at its
+// first frame. A resumed run starts at its checkpoint's frame, and takes up
+// the checkpoint's frame in progress. Fails, as NotResumable, when the
+// checkpoint cannot be read or is of another run. It also fails when the
+// checkpoint's frame is not among the run's.
 std::expected<RunStartAt, Error> StartOf(
     const RunRequest& request, const RunCheckpoints& checkpoints,
     const resume::CheckpointIdentity& identity) {
@@ -229,10 +235,11 @@ std::expected<RunStartAt, Error> StartOf(
   };
 }
 
-// The checkpoints of the run of `request`, whose RenderSettings prim is at
-// `settings` and whose stage is `identity`, timed by `clock`, and where the
-// run starts, as StartOf gives it; a new run with none when the request
-// asks for none. Fails as StartOf does.
+// The checkpoints of the run of `request`, and where the run starts, as
+// StartOf gives it. The run's RenderSettings prim is at `settings`, its
+// stage identity is `identity`, and `clock` times its checkpoints. When the
+// request asks for no checkpoints, the run is new and has none. Fails as
+// StartOf does.
 std::expected<std::pair<RunStartAt, std::unique_ptr<Checkpoints>>, Error>
 CheckpointsOf(const RunRequest& request, const std::string& settings,
               const render::StageIdentity& identity,
@@ -262,11 +269,11 @@ CheckpointsOf(const RunRequest& request, const std::string& settings,
 std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                                             const RunRequest& request,
                                             const remote::Clock& clock) {
-  // Render nodes are greeted from now on, while the stage opens, which may
-  // take longer than a render node waits for its welcome: each then waits
-  // for its run.
+  // The coordinator greets render nodes from now on, while the stage opens.
+  // Opening may take longer than a render node waits for its welcome. Each
+  // render node then waits for its run.
   Members members(listener, clock);
-  // The stage is closed once read, before the run begins.
+  // ReadStage closes the stage once read, before the run begins.
   auto read = ReadStage(request);
   if (!read.has_value()) {
     return std::unexpected(read.error());

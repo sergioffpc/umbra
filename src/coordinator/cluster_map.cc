@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the cluster map is read from the frames' reports, as
-// include/umbra/coordinator/cluster_map.h describes it:
+// How the coordinator reads the cluster map from the frames' reports. The
+// map is described in include/umbra/coordinator/cluster_map.h.
 //
-// 1. Each render node's row gathers, frame after frame, the passes folded
-//    from its films, the frames in which a device sat out, whether it was
-//    lost, and from each frame's figures, when it sent them, its sync,
-//    commit, peak RSS and devices' held memory, and each device's passes,
-//    time and waits; its time in the frame is its longest device's, or
-//    the frame's render without figures.
-// 2. The render nodes' passes then give their percentages of the render's,
-//    and each render node's passes are split between its devices as their
-//    figures' passes are, then its percentage between them, each by
-//    Hamilton's method, so that the rows add up.
+// 1. Each render node's row gathers, frame after frame:
+//    a. the passes folded from its films;
+//    b. the frames in which a device sat out, and whether it is lost;
+//    c. from each frame's figures, when it sent them: its sync, commit, peak
+//       RSS and devices' held memory, and each device's passes, time and
+//       waits.
+//    The render node's time in a frame is its longest device's time. Without
+//    figures, it is the frame's render.
+// 2. The render nodes' passes give their percentages of the render's.
+// 3. Each render node's passes split between its devices as the devices'
+//    figures do. Then its percentage splits between them too. Hamilton's
+//    method does each split, so the rows add up.
 
 #include "umbra/coordinator/cluster_map.h"
 
@@ -40,10 +42,10 @@
 namespace umbra::coordinator {
 namespace {
 
-// The seats of a whole percentage.
+// The seats of a whole percentage, for Hamilton's method.
 constexpr std::uint64_t kPercent = 100;
 
-// `part` as a whole percentage of `whole`; 0 of a whole of nothing.
+// `part` as a whole percentage of `whole`. 0 when `whole` is empty.
 std::uint64_t PercentOf(render::PhaseTime part, render::PhaseTime whole) {
   if (whole.count() <= 0.0) {
     return 0;
@@ -53,7 +55,7 @@ std::uint64_t PercentOf(render::PhaseTime part, render::PhaseTime whole) {
                    static_cast<double>(kPercent)));
 }
 
-// `passes` per second of `time`; none of no time.
+// `passes` per second of `time`. None when `time` is 0.
 std::optional<double> RateOf(std::uint64_t passes, render::PhaseTime time) {
   if (time.count() <= 0.0) {
     return std::nullopt;
@@ -61,7 +63,7 @@ std::optional<double> RateOf(std::uint64_t passes, render::PhaseTime time) {
   return static_cast<double>(passes) / time.count();
 }
 
-// A row's rate as the map shows it: "102.4 passes/s", or "no rate".
+// A row's rate as the map shows it, such as "102.4 passes/s", or "no rate".
 std::string RateText(std::optional<double> rate) {
   return rate.has_value() ? core::FormatRate(*rate, "passes")
                           : std::string("no rate");
@@ -69,25 +71,26 @@ std::string RateText(std::optional<double> rate) {
 
 // A device of a render node as the map gathers it, before the split.
 struct DeviceSums {
-  // Its row so far: name, kind, time and waits.
+  // The device's row so far: name, kind, time and waits.
   DeviceRow row;
-  // The passes its figures say it rendered, every frame's summed.
+  // The passes the device's figures say it rendered, summed over frames.
   std::uint64_t reported = 0;
 };
 
 // A render node as the map gathers it, before the percentages.
 struct NodeSums {
-  // Its row so far.
+  // The render node's row so far.
   RenderNodeRow row;
-  // Its devices.
+  // The render node's devices, as the map gathers them.
   std::vector<DeviceSums> devices;
-  // The sums of its sync and commit over the frames it sent figures of.
+  // The sum of the render node's sync over the frames it sent figures of.
   render::PhaseTime sync{};
+  // The sum of the render node's commit over the same frames.
   render::PhaseTime commit{};
 };
 
-// The device of `node` named `name`, added after the others when its join
-// did not name it.
+// The device of `node` named `name`. A device the join did not name is
+// added after the others.
 DeviceSums& DeviceNamed(NodeSums& node, const std::string& name) {
   const auto found = std::ranges::find(
       node.devices, name, [](const DeviceSums& one) { return one.row.name; });
@@ -99,8 +102,8 @@ DeviceSums& DeviceNamed(NodeSums& node, const std::string& name) {
   return added;
 }
 
-// The row of the render node of `frame`, added after the others the first
-// time it takes part, with its devices as it joined.
+// The sums of the render node of `frame`. The first time a render node takes
+// part, its sums are added after the others, with the devices of its join.
 NodeSums& NodeOf(std::vector<NodeSums>& nodes, const RenderNodeFrame& frame) {
   const auto found = std::ranges::find(
       nodes, frame.number, [](const NodeSums& one) { return one.row.number; });
@@ -118,9 +121,9 @@ NodeSums& NodeOf(std::vector<NodeSums>& nodes, const RenderNodeFrame& frame) {
   return added;
 }
 
-// Adds `figures`' device to `sums`: its passes, its time on each product
-// and its waits, those after its last product added to its time. Gives
-// its time in the frame.
+// Adds the device of `figures` to `sums`: its passes, its time on each
+// product and its waits. The waits after its last product add to its time.
+// Returns the device's time in the frame.
 render::PhaseTime Add(DeviceSums& sums, const remote::DeviceFigures& figures) {
   render::PhaseTime time{};
   render::PhaseTime waiting_in_products{};
@@ -135,7 +138,8 @@ render::PhaseTime Add(DeviceSums& sums, const remote::DeviceFigures& figures) {
   return time;
 }
 
-// Adds `frame`, a render node's part of the frame `report`, to its sums.
+// Adds `frame`, a render node's part of the frame `report`, to the render
+// node's sums.
 void Add(NodeSums& sums, const RenderNodeFrame& frame,
          const FrameReport& report) {
   RenderNodeRow& row = sums.row;
@@ -171,8 +175,9 @@ void Add(NodeSums& sums, const RenderNodeFrame& frame,
   row.render += longest;
 }
 
-// `sums`' row, its means taken and its passes and percentage split between
-// its devices as their figures' passes are.
+// The finished row of `sums`. It takes the means of sync and commit. It
+// splits the passes and the percentage between the devices, as the devices'
+// figures split their passes.
 RenderNodeRow Finished(NodeSums sums) {
   RenderNodeRow row = std::move(sums.row);
   if (row.frames_with_figures > 0) {
@@ -199,14 +204,15 @@ RenderNodeRow Finished(NodeSums sums) {
   return row;
 }
 
-// The time code of a frame as the map names it: "1001", or "default".
+// The time code of a frame as the map names it, such as "1001", or
+// "default".
 std::string FrameName(std::optional<double> time_code) {
   return time_code.has_value() ? std::format("{}", *time_code)
                                : std::string("default");
 }
 
-// "    a device sat out: frames 1001, 1003", a line of `row`'s; empty when
-// none did.
+// The line of `row` that lists the frames a device sat out, such as
+// "    a device sat out: frames 1001, 1003". Empty when no device sat out.
 std::string SatOutText(const RenderNodeRow& row) {
   if (row.sat_out.empty()) {
     return {};
@@ -220,8 +226,8 @@ std::string SatOutText(const RenderNodeRow& row) {
                      frames);
 }
 
-// The lines of `row`, a render node, without its devices' rows: a heading
-// that names it, then each figure on an indented line of its own.
+// The lines of `row`, a render node, without its devices' rows. A heading
+// names the render node. Each figure follows on an indented line of its own.
 std::string NodeLines(const RenderNodeRow& row) {
   std::string lines = std::format(
       "  {}, {} {}{}\n    passes: {} ({}%), {}\n", row.Name(),
@@ -244,8 +250,8 @@ std::string NodeLines(const RenderNodeRow& row) {
   return lines + SatOutText(row);
 }
 
-// Whether `node`'s figures split its passes between its devices: they
-// named a pass of one, or it has none to split.
+// Whether the figures of `node` split its passes between its devices. They
+// do when they name a pass of a device, or when there is nothing to split.
 bool IsSplit(const RenderNodeRow& node) {
   return node.passes == 0 ||
          std::ranges::any_of(node.devices, [](const DeviceRow& device) {

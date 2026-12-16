@@ -1,35 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The progress of a product frame on the coordinator of a distributed
-// render: how many of its passes are rendered, as its "Rendering <file>"
-// line shows them. This file owns how a distributed render counts its
-// progress.
+// The progress of a product frame on the coordinator: how many of its
+// sample passes are rendered. The product frame's "Rendering <file>" line
+// shows this count. This file owns how the coordinator counts progress.
 //
-// A pass reaches the coordinator in a partial film, at most one every T per
-// render node (include/umbra/remote/render_node.h): up to 60 s apart
-// (include/umbra/coordinator/film_interval.h). Counted from the films alone,
-// the progress would stand still for T, then jump. So each render node also
-// says, in its heartbeat, every second, how many passes of each product frame
-// its devices have finished so far, sent or not
-// (include/umbra/remote/protocol.h), and the progress counts
+// A pass reaches the coordinator in a partial film. Each render node sends
+// at most one partial film every film interval T
+// (include/umbra/remote/render_node.h). T may be as long as 60 s
+// (include/umbra/coordinator/film_interval.h). Progress counted from the
+// films alone would stand still for T, then jump.
 //
-//   folded + Σ over render nodes r of max(0, finished(r) − folded(r))
+// So each render node also sends a heartbeat every second
+// (include/umbra/remote/protocol.h). The heartbeat says how many passes of
+// each product frame the render node's devices have finished, sent or not.
+// The progress adds what the folded films hold to what the render nodes
+// finished beyond it:
 //
-// where folded is every pass of the films folded, and folded(r) those of
-// r's films: what r finished that no folded film holds yet. It moves on
-// every heartbeat, at most a heartbeat behind the devices. A pass counts
-// once: before its film folds, in finished(r) − folded(r); after, in
-// folded, and no more in the difference. A film that folds before the
-// heartbeat that reports its passes is counted by folded, and the
-// difference stays at 0 until the heartbeats catch up.
+//   progress = folded + Σᵣ max(0, finished(r) − folded(r))
 //
-// A render node that is lost takes its finished, unsent passes off the
-// progress: they return to be handed out again, and count again as they
-// render again, on whichever render node renders them. The passes of its
-// films folded stay counted. The rate a block is sized by is measured from
-// the films only (include/umbra/coordinator/coordinator.h): a heartbeat
-// says a pass is finished, not that it reached the coordinator.
+// with
+//
+//   folded       the passes of every folded film;
+//   folded(r)    the passes of the folded films of render node r;
+//   finished(r)  the passes r has finished, from its last heartbeat.
+//
+// For example, say render node 1 has 40 passes folded and has finished 55.
+// Render node 2 has 30 folded and has finished 30. The progress is
+// 70 + 15 + 0 = 85 passes.
+//
+// The progress moves on every heartbeat, at most a heartbeat behind the
+// devices. A pass counts once. Before its film folds, it counts in
+// finished(r) − folded(r). After, it counts in folded, and no longer in the
+// difference. A film may fold before the heartbeat that reports its passes.
+// Then folded counts the film, and the difference stays at 0 until the
+// heartbeats catch up.
+//
+// A lost render node takes its finished, unsent passes off the progress.
+// Those passes return to be handed out again. They count again as another
+// render node renders them. The passes of the lost render node's folded
+// films stay counted.
+//
+// The coordinator sizes blocks by a rate it measures from the films only
+// (include/umbra/coordinator/coordinator.h). A heartbeat says that a pass is
+// finished, not that the pass reached the coordinator.
 
 #pragma once
 
@@ -43,53 +57,60 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
 
-// The passes of one product frame rendered so far, as above, counted into
-// its phase, if any. A render node is named by its number in the run. Not
-// thread-safe: the coordinator's thread that receives calls it.
+// The passes of one product frame rendered so far, as the file description
+// counts them. The count goes into the product frame's phase, if there is
+// one. A render node is named by its number in the run. The class is not
+// thread-safe. Only the coordinator's receiving thread calls it.
 class ProductProgress {
  public:
-  // A product frame with no pass rendered, which counts into `phase`, if
-  // any, which outlives it.
+  // A product frame with no pass rendered. The progress counts into
+  // `phase`, if there is one, and `phase` outlives the progress.
   explicit ProductProgress(core::ProgressPhase* UMBRA_NULLABLE phase
                                UMBRA_LIFETIME_CAPTURE_BY_THIS = nullptr)
       : phase_(phase) {}
 
-  // Render node `render_node` has finished `finished` passes of the product
-  // frame so far, as its heartbeat says; nothing once it is lost.
+  // Records a heartbeat: `render_node` has finished `finished` passes of
+  // the product frame so far. A heartbeat of a lost render node counts
+  // nothing.
   void Heard(std::uint32_t render_node, std::uint32_t finished);
 
-  // A film of `passes` passes from `render_node` has folded.
+  // Records that a partial film of `passes` passes from `render_node` is
+  // folded.
   void Folded(std::uint32_t render_node, std::uint32_t passes);
 
-  // `render_node` is lost: its finished passes no folded film holds count
-  // no more, and neither do its later heartbeats.
+  // Records that `render_node` is lost. Its finished passes that no folded
+  // film holds no longer count. Its later heartbeats count nothing.
   void Lost(std::uint32_t render_node);
 
  private:
-  // What one render node finished and had folded.
+  // What one render node has finished and has had folded.
   struct Sender {
+    // The passes the render node has finished, from its latest heartbeat.
     std::uint32_t finished = 0;
+    // The passes of the render node's folded films.
     std::uint32_t folded = 0;
-    // Whether it is lost, after which it counts no unsent pass.
+    // Whether the render node is lost. A lost render node counts no unsent
+    // pass.
     enum class State : std::uint8_t { kRendering, kLost };
     State state = State::kRendering;
 
-    // Its finished passes that no folded film holds.
+    // The render node's finished passes that no folded film holds.
     [[nodiscard]] std::uint32_t Unsent() const {
       return state == State::kLost || finished <= folded ? 0
                                                          : finished - folded;
     }
   };
 
-  // Applies `change` to the sender of `render_node`, and moves the phase by
-  // what that changed.
+  // Applies `change` to the sender of `render_node`. Then moves the phase by
+  // the change in progress.
   template <typename Change>
   void Update(std::uint32_t render_node, const Change& change);
 
+  // The phase the progress counts into, or null for none.
   core::ProgressPhase* UMBRA_NULLABLE phase_;
-  // By render node number.
+  // Each render node's sender, by render node number.
   std::map<std::uint32_t, Sender> senders_;
-  // The passes of every film folded.
+  // The passes of every folded film.
   std::uint32_t folded_ = 0;
 };
 
