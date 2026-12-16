@@ -4,14 +4,18 @@
 
 The penumbra image (docker/penumbra.Dockerfile) runs penumbra as user and
 group 65532, from /var/lib/penumbra, with ``--help`` as its default command.
-penumbra must be of the CMake project version, since it is released and
-versioned with umbra, and an engine refuses an agent of another version
-(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md). With no
-network, it then runs: ``--version``, ``engine --help`` and ``agent
---help``; and the podman client the agent drives, ``podman --version``.
+penumbra must be of the CMake project version, for two reasons:
 
-It needs docker, and pulls the image when docker does not have it. The
-image is checked on the machine's own architecture.
+- penumbra is released and versioned with umbra.
+- An engine refuses an agent of another version
+  (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+
+With no network, the command then runs penumbra's ``--version``,
+``engine --help`` and ``agent --help``. It also runs ``podman --version``,
+the podman client that the agent drives.
+
+The command needs docker. It pulls the image when docker does not have it.
+It checks the image on the machine's own architecture.
 
 Usage: python3 -m forge release --penumbra-image IMAGE
 """
@@ -45,8 +49,10 @@ def config_errors(config: dict) -> list[str]:
 
 
 def run(image: str, *args: str, entrypoint: str | None = None) -> str | None:
-    """Runs the image with no network, and returns its standard output, or
-    None when it fails."""
+    """Runs the image with no network, and returns its standard output.
+
+    Returns None when the run fails.
+    """
     command = ["docker", "run", "--rm", "--network=none"]
     if entrypoint:
         command.append(f"--entrypoint={entrypoint}")
@@ -87,7 +93,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: The arguments without the program name: the image.
 
     Returns:
-        The process exit status: 0 when the image keeps its contract.
+        The process exit status: 0 when the image keeps its contract, 1
+        otherwise.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("image", help="the image, in docker or its registry")

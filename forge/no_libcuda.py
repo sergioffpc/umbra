@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""No ELF file may need the CUDA driver, but the modules loaded at run time.
+"""No ELF file may need the CUDA driver, except the modules loaded at run time.
 
-Fails when an ELF file under the given files or directories has the CUDA
-driver, libcuda.so.1, among its NEEDED entries, unless it is a module loaded
-at run time (RUNTIME_MODULES): umbra and its dependencies run on hosts
-without an NVIDIA driver, and only those modules, loaded with dlopen when a
-usable GPU exists, may need it. Also fails when there is no ELF file at all
-(a wrong path). Needs llvm-readelf. ``python3 -m forge audit`` checks the
-build trees with it, and the deps workflow the deps image.
+The check fails when an ELF file under the given files or directories has the
+CUDA driver, libcuda.so.1, among its NEEDED entries. A module loaded at run
+time (RUNTIME_MODULES) is the exception. umbra and its dependencies run on
+hosts without an NVIDIA driver. Only those modules may need the driver. They
+are loaded with dlopen when a usable GPU exists.
+
+The check also fails when there is no ELF file at all, as for a wrong path.
+It needs llvm-readelf. ``python3 -m forge audit`` checks the build trees with
+it, and the deps workflow checks the deps image.
 
 Usage: python3 -m forge audit --no-libcuda PATH...
 """
@@ -39,8 +41,10 @@ def is_runtime_module(path: str) -> bool:
 
 
 def file_errors(path: str) -> list[str]:
-    """Returns the error of one ELF file, if it needs libcuda.so.1 and is not
-    a module loaded at run time; such a module is reported as a note.
+    """Returns the error of one ELF file.
+
+    A file that needs libcuda.so.1 has an error, unless it is a module loaded
+    at run time. Such a module is reported as a note.
 
     Raises:
         StepError: llvm-readelf cannot start.

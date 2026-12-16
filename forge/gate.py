@@ -1,20 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Whether the build, sanitizer, lint and penumbra jobs a pull request needs
-passed.
+"""Whether the jobs that a pull request needs passed.
 
-The rulesets of develop and main require one check, ``gate``, in place of
-each architecture's build and sanitizer job. A matrix job that its ``if``
-skips is reported under its unexpanded name, such as ``build-debug (${{
-matrix.arch }})``, never as ``build-debug (amd64)``, so a ruleset that named
-the architectures' jobs would wait forever on a pull request that changes no
-C++. The gate job needs those jobs, lint's on both architectures, and
-penumbra's, and
-runs whatever they did: it passes when each passed or was skipped, and fails
-when one failed or was cancelled.
+The jobs are the build, sanitizer, lint and penumbra jobs. The rulesets of
+develop and main require one check, ``gate``, in place of each
+architecture's build and sanitizer job. A matrix job that its ``if`` skips
+is reported under its unexpanded name, such as
+``build-debug (${{ matrix.arch }})``. It is never reported as
+``build-debug (amd64)``. A ruleset that named the architectures' jobs then
+waits forever on a pull request that changes no C++.
 
-It reads the needed jobs' results from NEEDS, the JSON of the workflow's
-``needs`` context, set by the job.
+The gate job needs the build and sanitizer jobs, lint's jobs on both
+architectures, and penumbra's job. It runs whatever they did. It passes
+when each job passed or was skipped. It fails when one failed or was
+cancelled.
+
+The gate reads the needed jobs' results from NEEDS, which the job sets to
+the JSON of the workflow's ``needs`` context.
 
 Usage: python3 -m forge ci --gate
 """
@@ -24,8 +26,9 @@ import json
 import os
 import sys
 
-# The results of a needed job that pass the gate: it ran and passed, or the
-# kinds of files the pull request changes did not need it.
+# The results of a needed job that pass the gate. Either the job ran and
+# passed, or the kinds of files that the pull request changes do not need
+# it.
 PASSING = frozenset({"success", "skipped"})
 
 
@@ -33,8 +36,8 @@ def failed(needs: dict[str, dict[str, object]]) -> list[str]:
     """Returns the needed jobs whose result does not pass the gate.
 
     Args:
-        needs: The ``needs`` context: each job's name and its fields, of
-            which ``result`` is read.
+        needs: The ``needs`` context: each job's name and its fields. Only
+            ``result`` is read.
 
     Returns:
         ``name: result`` for each job that failed or was cancelled, sorted.

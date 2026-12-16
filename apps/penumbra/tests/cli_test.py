@@ -28,16 +28,26 @@ class CommandLineTest(unittest.TestCase):
     """penumbra's program, with no command or for help."""
 
     def test_help_names_the_program(self):
+        """The help names the program and says what it is.
+
+        ``penumbra --help`` exits with 0 and prints the usage line.
+        """
         ran = run("--help")
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertIn("usage: penumbra", ran.stdout)
         self.assertIn("umbra's render farm manager", ran.stdout)
 
     def test_no_command_is_a_usage_error(self):
+        """penumbra without a command is a usage error, and exits with 2."""
         ran = run()
         self.assertEqual(ran.returncode, 2)
 
     def test_the_version_is_umbras(self):
+        """penumbra's version is umbra's.
+
+        ``__version__`` and ``penumbra --version`` both give the project version
+        of the root CMakeLists.txt.
+        """
         project = re.search(
             r"project\(umbra VERSION (\S+)",
             CMAKE_LISTS.read_text(encoding="utf-8"),

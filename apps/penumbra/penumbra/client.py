@@ -3,14 +3,14 @@
 """A client of the engine's public API, which the command line uses.
 
 Each method is one call of the public API
-(docs/adr/0054-penumbra-is-umbras-render-farm-manager.md): the command line
-does nothing to the engine that any other client cannot, and a test holds
-that this client calls nothing outside the API's OpenAPI description. The
-agents' calls are not here (penumbra.agent.engine).
+(docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). The command
+line does nothing to the engine that any other client cannot do. A test
+checks that this client calls nothing outside the API's OpenAPI
+description. The agents' calls live in penumbra.agent.engine.
 
-The engine is reached at PENUMBRA_ENGINE, ``http://localhost:8740`` by
-default, with the farm token (penumbra.token). An error the engine answers
-is raised as ClientError, with its status and the engine's message.
+The client reaches the engine at PENUMBRA_ENGINE, ``http://localhost:8740``
+by default, with the farm token (penumbra.token). An error that the engine
+answers raises ClientError, with its status and the engine's message.
 """
 
 from collections.abc import Iterator
@@ -26,7 +26,7 @@ from penumbra import token as token_module
 ENVIRONMENT = "PENUMBRA_ENGINE"
 DEFAULT_URL = "http://localhost:8740"
 PREFIX = "/api/v1"
-# How long a call may take, in seconds; a stream of output waits forever
+# How long a call may take, in seconds. A stream of output waits forever
 # for its next line.
 TIMEOUT = 30.0
 
@@ -35,8 +35,10 @@ class ClientError(Exception):
     """A call the engine refused, or that could not reach it."""
 
     def __init__(self, status: int | None, message: str):
-        """Records the HTTP status, None when the engine was not reached,
-        and the message a person can read."""
+        """Records the HTTP status and a message a person can read.
+
+        The status is None when the call did not reach the engine.
+        """
         super().__init__(message)
         self.status = status
         self.message = message
@@ -56,8 +58,11 @@ class Client:
     """The engine's public API, one method per call."""
 
     def __init__(self, http: httpx.Client):
-        """Calls the engine through an HTTP client that carries its URL and
-        the farm token (see connect)."""
+        """Makes a client over an HTTP client.
+
+        The HTTP client carries the engine's URL and the farm token (see
+        connect).
+        """
         self._http = http
 
     @classmethod
@@ -143,8 +148,8 @@ class Client:
     ) -> Iterator[models.OutputLine]:
         """Follows the output of some jobs, or of the farm, from now on.
 
-        The call is made before this returns, so that whatever the farm
-        records after it is in the stream.
+        The method makes the call before it returns. Whatever the farm
+        records after the return is then in the stream.
 
         Returns:
             The lines as they come, until the caller closes the iterator.

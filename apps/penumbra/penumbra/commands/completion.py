@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra completion bash``: prints the bash script that completes
-penumbra's commands and their options, as ``umbra completion bash`` does
-umbra's.
+"""``penumbra completion bash`` prints the bash completion of penumbra.
 
-The script is written from the parser itself, so it completes whatever
-options penumbra has. Source it from ~/.bashrc:
+The script completes penumbra's commands and their options, as ``umbra
+completion bash`` does for umbra's. The command writes the script from the
+parser itself, so the script completes whatever options penumbra has.
+Source it from ~/.bashrc:
 
     penumbra completion bash > ~/.local/share/penumbra/penumbra.bash
     echo 'source ~/.local/share/penumbra/penumbra.bash' >> ~/.bashrc

@@ -2,15 +2,25 @@
 # Copyright The Umbra Authors
 """The versions manifest of the third-party submodules and their licenses.
 
-Every row of third_party/versions.md whose Path cell is code names a
-submodule, its upstream release tag, the commit the tag points to and its
-license, an SPDX expression compared whole with LICENSES, or with
-LIMITED_LICENSES for the submodules each one is limited to. Every gitlink of
-the tree must be listed, every listed path must be a gitlink at that commit,
-and the tag must exist upstream (its URL in .gitmodules) and point to that
-commit, peeled when annotated. Needs git and access to the upstream
-repositories. deps --bump-submodules reads the manifest through this
-module too.
+Every row of third_party/versions.md whose Path cell is code names four
+things of a submodule:
+
+- its path;
+- its upstream release tag;
+- the commit the tag points to;
+- its license, an SPDX expression.
+
+The command compares the license whole with LICENSES. A license of
+LIMITED_LICENSES is allowed only for the submodules it is limited to. The
+command checks three more rules:
+
+- Every gitlink of the tree is listed.
+- Every listed path is a gitlink at that commit.
+- The tag exists upstream, at the URL in .gitmodules, and points to that
+  commit, peeled when annotated.
+
+The command needs git and access to the upstream repositories. deps
+--bump-submodules reads the manifest through this module too.
 
 Usage: python3 -m forge deps --third-party
 """
@@ -43,8 +53,8 @@ LICENSES = frozenset(
         "libtiff",
     }
 )
-# Licenses allowed only for the submodules named: FFmpeg's LGPL, which a
-# release may ship as shared libraries only, with their source
+# Licenses allowed only for the submodules named. FFmpeg's LGPL is one. A
+# release may ship FFmpeg as shared libraries only, with their source
 # (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
 LIMITED_LICENSES = types.MappingProxyType(
     {"LGPL-2.1-or-later": frozenset({"third_party/FFmpeg"})}
@@ -86,8 +96,8 @@ def read_manifest() -> tuple[list[Entry], list[str]]:
     """Reads the rows of the manifest.
 
     Returns:
-        The entries, in order, a path listed twice keeping its last row, and
-        the errors.
+        The entries in order, and the errors. A path listed twice keeps its
+        last row.
     """
     entries: dict[str, Entry] = {}
     errors = []
@@ -141,7 +151,7 @@ def upstream_commit(url: str, tag: str) -> str | None:
         tag: The tag's name.
 
     Returns:
-        The commit; an empty string when the tag does not exist, and None
+        The commit. An empty string when the tag does not exist, and None
         when the repository cannot be listed.
     """
     result = git.call(
@@ -212,7 +222,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Checks the manifest against the tree, the licenses and the tags.
 
     Args:
-        argv: The arguments without the program name; there are none.
+        argv: The arguments without the program name. There are none.
 
     Returns:
         The process exit status: 0 when every check passes, 1 otherwise.

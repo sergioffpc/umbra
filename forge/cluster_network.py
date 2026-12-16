@@ -3,25 +3,28 @@
 """Runs a command in a network namespace of its own, with a network for mDNS.
 
 The macro benchmark of a cluster (forge.bench_cluster) runs a coordinator
-and render nodes as umbra processes, which find one another by mDNS. mDNS needs
-an interface with multicast other than loopback, and the benchmark must not
-touch the host's network, so this enters a new network namespace, where
-only loopback exists, and creates one there:
+and render nodes as umbra processes. They find one another by mDNS. mDNS
+needs an interface with multicast other than loopback. The benchmark must
+not touch the host's network. So this module enters a new network
+namespace, where only loopback exists, and creates the interface there:
 
-1. Enter a new network namespace: directly as root, which needs
-   CAP_SYS_ADMIN (a CI container started with it), or else inside a new user
-   namespace, where the user is root, which needs no privilege where the
-   kernel allows unprivileged user namespaces (a devcontainer).
-2. Refuse to go on unless the namespace holds loopback alone, so that the
-   host's network is never changed.
-3. Create a veth pair, umbra0 and umbra1, over netlink: a veth is the one
-   kind of link a container's host has always loaded, since it gives the
-   container its own network. umbra0 gets 10.77.0.1/24; both ends and
+1. Enter a new network namespace, in one of two ways:
+   a. As root, directly. That needs CAP_SYS_ADMIN, as in a CI container
+      started with it.
+   b. Otherwise, inside a new user namespace, where the user is root. That
+      needs no privilege where the kernel allows unprivileged user
+      namespaces, as in a devcontainer.
+2. Refuse to go on unless the namespace holds loopback alone. The host's
+   network is then never changed.
+3. Create a veth pair, umbra0 and umbra1, over netlink. A veth is the one
+   kind of link that a container's host always has loaded, since it gives
+   the container its own network. umbra0 gets 10.77.0.1/24. Both ends and
    loopback go up, with multicast, which a veth has from the start.
 4. Run the command there, with UMBRA_TEST_INTERFACE=umbra0, and return its
    exit status.
 
-The namespace ends with the last process in it, its interfaces with it.
+The namespace ends with the last process in it, and its interfaces end
+with it.
 """
 
 from collections.abc import Sequence
@@ -35,15 +38,15 @@ import sys
 from checks import git
 from forge import github
 
-# The interface the cluster's processes use, and its peer.
+# The interface that the cluster's processes use, and its peer.
 INTERFACE = "umbra0"
 PEER = "umbra1"
 # The address of INTERFACE and its network's mask.
 ADDRESS = "10.77.0.1"
 NETMASK = "255.255.255.0"
 
-# Netlink (linux/netlink.h, linux/rtnetlink.h, linux/if_link.h,
-# linux/veth.h): the message, flags, attribute types used to create a link.
+# The netlink message, flags and attribute types that create a link
+# (linux/netlink.h, linux/rtnetlink.h, linux/if_link.h, linux/veth.h).
 RTM_NEWLINK = 16
 NLM_F_REQUEST = 0x1
 NLM_F_ACK = 0x4
@@ -84,7 +87,7 @@ def enter_namespace() -> None:
     uid, gid = os.getuid(), os.getgid()
     os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET)
     # Map root in the namespace to the user outside, as unshare
-    # --map-root-user does; setgroups must be denied before the gid map.
+    # --map-root-user does. setgroups must be denied before the gid map.
     with open("/proc/self/setgroups", "w", encoding="ascii") as setgroups:
         setgroups.write("deny")
     with open("/proc/self/uid_map", "w", encoding="ascii") as uid_map:
@@ -102,8 +105,9 @@ def attribute(kind: int, payload: bytes) -> bytes:
     """Returns a netlink attribute, padded to 4 bytes.
 
     Args:
-        kind: Its type.
-        payload: Its value, itself attributes when it nests them.
+        kind: The attribute's type.
+        payload: The attribute's value. A nesting attribute's value is
+            itself attributes.
     """
     length = 4 + len(payload)
     return struct.pack("HH", length, kind) + payload + b"\0" * (-length % 4)
@@ -113,7 +117,7 @@ def create_veth(name: str, peer: str) -> None:
     """Creates a veth pair, `name` and `peer`, over netlink (step 3).
 
     Raises:
-        StepError: The kernel refuses it.
+        StepError: The kernel refuses the pair.
     """
     peer_info = attribute(
         VETH_INFO_PEER, IFINFOMSG + attribute(IFLA_IFNAME, f"{peer}\0".encode())

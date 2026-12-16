@@ -2,13 +2,14 @@
 # Copyright The Umbra Authors
 """The farm token, which the engine, its agents and its clients share.
 
-The engine answers nothing without it
+The engine answers nothing without the farm token
 (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md). Each
-program reads it from PENUMBRA_TOKEN, or else from a file only its owner
-can read: PENUMBRA_TOKEN_FILE, or ~/.config/penumbra/token. A file that its
-group or others can read is refused, as umbra refuses such a cluster token
-file. A client sends it as a bearer token, ``Authorization: Bearer
-<token>``; the engine compares it in constant time.
+program reads the token from PENUMBRA_TOKEN. Otherwise it reads a file that
+only its owner can read: PENUMBRA_TOKEN_FILE, or ~/.config/penumbra/token.
+The program refuses a file that grants its group or others any access, as
+umbra refuses such a cluster token file. A client sends the token as a
+bearer token, ``Authorization: Bearer <token>``. The engine compares it in
+constant time.
 """
 
 import hmac
@@ -39,11 +40,11 @@ def read_file(path: pathlib.Path) -> str:
         path: The file.
 
     Returns:
-        Its first line, stripped.
+        The file's first line, stripped.
 
     Raises:
-        TokenError: The file cannot be read, is empty, or its group or
-            others can read or write it.
+        TokenError: The file cannot be read, is empty, or grants its group
+            or others any access.
     """
     try:
         mode = path.stat().st_mode
@@ -67,7 +68,7 @@ def load(path: pathlib.Path | None = None) -> str:
     """Returns the farm token.
 
     Args:
-        path: The token file, which wins over the environment; None for
+        path: The token file, which wins over the environment. None takes
             PENUMBRA_TOKEN, or else the file of default_file.
 
     Raises:
@@ -87,8 +88,11 @@ def load(path: pathlib.Path | None = None) -> str:
 
 
 def matches(given: str, token: str) -> bool:
-    """Returns whether a token given by a client is the farm's, in time
-    that does not depend on where they differ."""
+    """Returns whether a token that a client gives is the farm's.
+
+    The time the comparison takes does not depend on where the tokens
+    differ.
+    """
     return hmac.compare_digest(given.encode(), token.encode())
 
 

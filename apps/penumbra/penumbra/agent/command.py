@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra agent``: runs the agent of this host until SIGTERM.
+"""``penumbra agent`` runs the agent of this host until SIGTERM.
 
-It reaches the engine at --engine, or PENUMBRA_ENGINE, with the farm token
-(penumbra.token), and podman at --podman, the URL of the rootless podman
-socket the agent's container is given. It introduces the host under
---name, the machine's name by default, with its CPUs, its NVIDIA GPUs, as
-/dev/nvidia<N> shows them, and its memory. On SIGTERM or SIGINT, it stops
-its invocation, which suspends, reports it and says goodbye.
+The agent reaches the engine at --engine, or PENUMBRA_ENGINE, with the farm
+token (penumbra.token). It reaches podman at --podman, the URL of the
+rootless podman socket that the agent's container is given.
+
+The agent introduces the host under --name, the machine's name by default.
+The introduction gives the host's CPUs, its memory, and its NVIDIA GPUs as
+/dev/nvidia<N> shows them. On SIGTERM or SIGINT, the agent stops its
+invocation, which suspends. It then reports the invocation and says
+goodbye.
 """
 
 import argparse
@@ -70,7 +73,7 @@ def run(arguments: argparse.Namespace) -> int:
     """Runs the agent until SIGTERM or SIGINT.
 
     Returns:
-        0 once stopped; 2 when the token is refused; 1 when the engine
+        0 once stopped. 2 when the token is refused. 1 when the engine
         refuses the agent.
     """
     logging.basicConfig(

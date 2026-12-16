@@ -2,14 +2,18 @@
 # Copyright The Umbra Authors
 """Writes the coverage of each module, from the reports of forge coverage.
 
-Reads the per-file summaries that the coverage-report target writes,
-build/coverage/report/summary.json and, when the GPU module is built,
-gpu-summary.json (see cmake/GenerateCoverageReport.cmake), and writes a
-Markdown table of the lines, functions and branches covered in each module,
-with the totals. A file's module is the deepest directory of src/ with a
-CMakeLists.txt that holds it, or its headers in include/umbra/. It informs
-and never fails for a percentage. Under GitHub Actions, the table goes to
-the job's summary (GITHUB_STEP_SUMMARY); elsewhere it is printed.
+The command reads the per-file summaries that the coverage-report target
+writes (cmake/GenerateCoverageReport.cmake):
+
+- build/coverage/report/summary.json;
+- gpu-summary.json, when the GPU module is built.
+
+It writes a Markdown table of the lines, functions and branches covered in
+each module, with the totals. A file's module is the deepest directory of
+src/ with a CMakeLists.txt that holds the file. A header in include/umbra/
+belongs to the module of the matching directory of src/. The table
+informs, and never fails for a percentage. Under GitHub Actions, the table
+goes to the job's summary (GITHUB_STEP_SUMMARY). Elsewhere, it is printed.
 
 Usage: python3 -m forge coverage --summary
 """
@@ -25,8 +29,8 @@ from checks import git
 from forge import github
 
 REPORT_DIR = git.REPO_ROOT / "build" / "coverage" / "report"
-# The summaries, each with the title of its table; the GPU module's is
-# written only when it is built.
+# The summaries, each with the title of its table. The GPU module's
+# summary is written only when the GPU module is built.
 REPORTS = (
     ("summary.json", "Coverage per module"),
     (
@@ -34,7 +38,8 @@ REPORTS = (
         "The GPU module, which runs only on a GPU, reported apart",
     ),
 )
-# The measures of a table, as llvm-cov names them and as the table shows them.
+# The measures of a table, as llvm-cov names them and as the table shows
+# them.
 MEASURES = (
     ("lines", "Lines"),
     ("functions", "Functions"),
@@ -94,8 +99,8 @@ def module_counts(
     """Returns each module's counts of each measure, from llvm-cov's files.
 
     Args:
-        files: The ``files`` of an llvm-cov export: each a ``filename`` and
-            its ``summary``.
+        files: The ``files`` of an llvm-cov export. Each has a
+            ``filename`` and its ``summary``.
     """
     modules: dict[str, dict[str, Counts]] = {}
     for file in files:

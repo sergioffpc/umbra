@@ -3,40 +3,43 @@
 """Keeps CI's compiler caches to one per preset, architecture and ref.
 
 Each build, sanitizer and coverage job restores the newest ccache of its
-preset and architecture and saves a new one under a key that ends in the
-run's id and attempt::
+preset and architecture. The job saves a new one under a key that ends in
+the run's id and attempt::
 
     ccache-<arch>-<image>-<preset>-<run_id>-<run_attempt>
     ccache-<image>-coverage-<run_id>-<run_attempt>     (amd64 only)
 
-GitHub scopes a cache to the ref that saved it, and a pull request restores
-its own ref's caches, then its base branch's. Left alone, every run would
-add a copy, each the one before plus this run's misses, until the
-repository's 10 GB quota made GitHub evict the least recently used, often
-develop's, which every new pull request starts from. Three flavors keep the
-caches to the size of one build each:
+GitHub scopes a cache to the ref that saved it. A pull request restores its
+own ref's caches, then its base branch's. Without pruning, every run adds a
+copy: the one before, plus this run's misses. The copies grow until the
+repository's 10 GB quota makes GitHub evict the least recently used. That is
+often develop's cache, which every new pull request starts from. Three
+flavors keep the caches to the size of one build each:
 
-- ``--trim``, in a build job after a successful build: evicts every entry of
-  the local ccache that the build did not use. ccache touches an entry on
-  each hit, and the job zeroes the statistics just before the build, so an
-  entry last used before that time was only restored. What is left is this
-  build's, the size of one build. A failed build saves its cache untrimmed.
-- ``--prune``, in a job that runs after the build jobs: for each preset
-  whose job passed (its result in NEEDS, the JSON of the ``needs`` context,
-  which for a matrix job is a success only when every architecture passed),
-  deletes every other ccache of the same architecture and preset on the
-  run's ref, whatever image its key names, once the run's own cache of that
-  family is there. A failed or cancelled job deletes nothing, so the last
-  good cache survives beside the untrimmed one; the next successful run
-  removes both. Only caches of earlier runs, or earlier attempts of this
-  one, are deleted, never a newer run's.
-- ``--drop``, when a pull request closes: deletes every cache of its merge
-  ref, ``refs/pull/<n>/merge``, since only that pull request restores them.
+- ``--trim`` runs in a build job after a successful build. It evicts every
+  entry of the local ccache that the build did not use. ccache touches an
+  entry on each hit, and the job zeroes the statistics just before the
+  build. An entry last used before that time was only restored. What is
+  left is this build's, the size of one build. A failed build saves its
+  cache untrimmed.
+- ``--prune`` runs in a job after the build jobs. It looks at each preset
+  whose job passed, read from NEEDS, the JSON of the ``needs`` context. A
+  matrix job is a success there only when every architecture passed. A
+  family is one preset on one architecture. Once the run's own cache of a
+  family is there, ``--prune`` deletes the family's other ccaches on the
+  run's ref. The image that a key names does not matter. A
+  failed or cancelled job deletes nothing. The last good cache then
+  survives beside the untrimmed one, and the next successful run removes
+  both. ``--prune`` deletes only caches of earlier runs, or of earlier
+  attempts of this run, never a newer run's.
+- ``--drop`` runs when a pull request closes. It deletes every cache of the
+  pull request's merge ref, ``refs/pull/<n>/merge``. Only that pull request
+  restores them.
 
---prune and --drop need the GitHub Actions variables GITHUB_REPOSITORY and
-GITHUB_REF (--prune also GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT and NEEDS; --drop
-GITHUB_EVENT_PATH), and gh, authenticated by GH_TOKEN with ``actions:
-write``.
+--prune and --drop need GITHUB_REPOSITORY, a GitHub Actions variable. They
+need gh, authenticated by GH_TOKEN with ``actions: write``. --prune also
+needs GITHUB_REF, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT and NEEDS. --drop also
+needs GITHUB_EVENT_PATH.
 
 Usage: python3 -m forge ci --trim-ccache
        python3 -m forge ci --prune-caches
@@ -56,9 +59,12 @@ import urllib.parse
 
 from forge import github
 
-# A ccache's key: the architecture (absent from coverage's), the image,
-# which may hold dashes, the preset, the run's id and attempt. The image is
-# greedy, so the preset is the last word before the run.
+# A ccache's key holds, in order:
+# - the architecture, absent from coverage's key;
+# - the image, which may hold dashes;
+# - the preset;
+# - the run's id and attempt.
+# The image is greedy, so the preset is the last word before the run.
 KEY = re.compile(
     r"ccache-(?:(?P<arch>amd64|arm64)-)?.+-(?P<preset>[a-z]+)"
     r"-(?P<run>\d+)-(?P<attempt>\d+)"
@@ -76,8 +82,9 @@ JOB_PRESETS = {
 
 @dataclasses.dataclass(frozen=True)
 class Family:
-    """The caches that succeed one another on a ref: one preset's, on one
-    architecture.
+    """The caches of one preset and architecture, which succeed one another.
+
+    Each family lives on one ref.
 
     Attributes:
         arch: amd64 or arm64; None for coverage, which runs on amd64 only
@@ -110,8 +117,10 @@ class Key:
 
 
 def parse_key(key: str) -> Key | None:
-    """Returns what a cache's key says, or None for a key of another cache,
-    such as clang-tidy's."""
+    """Returns what a cache's key says.
+
+    Returns None for the key of another cache, such as clang-tidy's.
+    """
     match = KEY.fullmatch(key)
     if match is None:
         return None
@@ -137,9 +146,10 @@ def superseded(
         attempt: This run's attempt.
 
     Returns:
-        Each ccache of a family of those presets, saved before this run's
-        attempt, when this attempt saved one of that family, in the given
-        order.
+        The ccaches that meet three conditions, in the given order:
+        - the family has one of those presets;
+        - this attempt saved a cache of the family;
+        - the ccache was saved before this attempt.
     """
     ours = (run, attempt)
     keys = [(parse_key(cache["key"]), cache) for cache in caches]
@@ -168,8 +178,11 @@ def built_presets(needs: Mapping[str, Mapping[str, Any]]) -> set[str]:
 
 
 def zeroed_timestamp(stats: str) -> int:
-    """Returns when ccache's statistics were zeroed, from ``ccache
-    --print-stats``, in seconds since the epoch; 0 when never."""
+    """Returns when ccache's statistics were zeroed.
+
+    The function reads the output of ``ccache --print-stats``. The time is in
+    seconds since the epoch, or 0 when the statistics were never zeroed.
+    """
     for line in stats.splitlines():
         name, _, value = line.partition("\t")
         if name == "stats_zeroed_timestamp":
@@ -178,11 +191,11 @@ def zeroed_timestamp(stats: str) -> int:
 
 
 def eviction_age(zeroed: int, now: float) -> int:
-    """Returns the age, in whole seconds, past which an entry was last used
-    before the statistics were zeroed, at the time ``now``.
+    """Returns the age of the entries that the build did not use.
 
-    The age is rounded up, so that an entry used in the second of the
-    zeroing is kept.
+    An entry older than this age, at the time ``now``, was last used before
+    the statistics were zeroed. The age is in whole seconds. It is rounded
+    up, so that an entry used in the second of the zeroing is kept.
 
     Raises:
         github.StepError: The statistics were never zeroed, so the build's
@@ -295,7 +308,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             --prune and --drop.
 
     Returns:
-        The process exit status, 0; a failure of ccache or the GitHub API
+        The process exit status, 0. A failure of ccache or the GitHub API
         raises github.StepError.
     """
     parser = argparse.ArgumentParser(prog="forge.ci_caches")

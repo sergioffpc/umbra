@@ -1,27 +1,33 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""No arm64 ELF file may need SVE, but in functions selected at run time.
+"""No arm64 ELF file may need SVE, except in functions selected at run time.
 
-Fails when an AArch64 ELF file under the given files or directories holds an
-SVE, SVE2 or SME instruction outside a function that is selected only at run
-time, after the CPU is found to have the extension. The arm64 image targets
-Armv8.2-A without SVE, which the Apple M1 and the Neoverse N1 lack and
-GitHub's arm64 runners have
-(docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md): code that uses SVE
-unconditionally runs in CI and dies with SIGILL on the M1 or the N1. Files
-of other machines are skipped. Also fails when there is no ELF file at all (a
-wrong path). Needs llvm-objdump, which is told to decode SVE, SVE2, SVE2.1,
-SME and SME2 alike: the instructions of an extension it is not given come out
-as <unknown>. The deps workflow checks the arm64 deps image with it.
+The check reads the AArch64 ELF files under the given files or directories.
+It fails when one holds an SVE, SVE2 or SME instruction outside a function
+selected at run time. Such a function runs only after the CPU is found to
+have the extension. The arm64 image targets Armv8.2-A without SVE
+(docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md). The Apple M1 and the
+Neoverse N1 lack SVE, and GitHub's arm64 runners have it. So code that uses
+SVE unconditionally runs in CI, and dies with SIGILL on the M1 or the N1.
+
+The check skips files of other machines. It also fails when there is no ELF
+file at all, as for a wrong path. It needs llvm-objdump. The check tells
+llvm-objdump to decode SVE, SVE2, SVE2.1, SME and SME2 alike. The
+instructions of an extension it is not given come out as <unknown>. The deps
+workflow checks the arm64 deps image with it.
 
 A function is selected at run time when its name says so, by one of two
-conventions: a suffix ``_sve``, ``_sve2``, ``_sme`` or ``_sme2``, as libaom
-names its SVE and SVE2 versions and calls them only when it detects SVE
-(CONFIG_RUNTIME_CPU_DETECT); or a suffix ``_sve_length`` or
-``_sme_length``, as FFmpeg's ``ff_aarch64_sve_length`` and
-``ff_aarch64_sme_length``, which it calls only once its CPU flags have SVE or
-SME. The compiler's suffixes for a function's parts (.cold, .isra.0) may
-follow either. Those are conventions, not a proof: a library that names or
+conventions:
+
+- A suffix ``_sve``, ``_sve2``, ``_sme`` or ``_sme2``. libaom names its SVE
+  and SVE2 versions so, and calls them only when it detects SVE
+  (CONFIG_RUNTIME_CPU_DETECT).
+- A suffix ``_sve_length`` or ``_sme_length``, as FFmpeg's
+  ``ff_aarch64_sve_length`` and ``ff_aarch64_sme_length``. FFmpeg calls them
+  only once its CPU flags have SVE or SME.
+
+The compiler's suffixes for a function's parts (.cold, .isra.0) may follow
+either. Those are conventions, not a proof. A library that names or
 dispatches otherwise needs its own pattern here.
 
 Usage: python3 -m forge audit --no-sve PATH...
@@ -36,16 +42,18 @@ import subprocess
 from forge import elf
 from forge import github
 
-# The names of the functions selected only after detecting SVE or SME: the
-# suffix of the name, before those that the compiler gives to a function's
-# parts (.cold, .isra.0).
+# The names of the functions selected only after detecting SVE or SME. The
+# pattern matches the suffix of the name, before those that the compiler
+# gives to a function's parts (.cold, .isra.0).
 RUNTIME_DISPATCHED = re.compile(r"_s(ve|me)(2|_length)?(\.|$)")
-# An SVE instruction: a Z (vector), P or PN (predicate) register, the vector
-# length scaling of an address (mul vl), or one of the instructions that
-# scale a general register by the vector length or set the first-fault
-# register, which name neither, such as the prologue's addvl sp, sp, #-N.
-# SME's streaming mode, its own vector length, its ZA array and SME2's ZT0
-# register count too.
+# An SVE instruction names one of these:
+# - a Z (vector), P or PN (predicate) register;
+# - the vector length scaling of an address (mul vl).
+# Some SVE instructions name neither. They scale a general register by the
+# vector length, or set the first-fault register. An example is the
+# prologue's addvl sp, sp, #-N. SVE_MNEMONIC lists them. SME's streaming
+# mode, its own vector length, its ZA array and SME2's ZT0 register count
+# too.
 SVE_OPERAND = re.compile(
     r"\b(z|p|pn)[0-9]{1,2}\b|\bmul vl\b|\bza([0-9]|\b)|\bzt0\b"
 )
@@ -71,7 +79,7 @@ def sve_functions(lines: Iterable[str]) -> Counter[str]:
 
     Returns:
         The number of SVE instructions by function, for the functions that
-        have any; the instructions before the first symbol count under "?".
+        have any. The instructions before the first symbol count under "?".
     """
     counts: Counter[str] = Counter()
     function = "?"
@@ -114,8 +122,9 @@ def disassembled_sve(path: str) -> Counter[str]:
 
 
 def file_errors(path: str) -> list[str] | None:
-    """Returns the error of one ELF file, if it needs SVE, or None when it is
-    not AArch64.
+    """Returns the error of one ELF file, if it needs SVE.
+
+    Returns None when the file is not AArch64.
 
     Raises:
         StepError: llvm-objdump cannot start, or fails.
@@ -137,8 +146,9 @@ def file_errors(path: str) -> list[str] | None:
 
 
 def check(paths: Sequence[str]) -> int:
-    """Checks the AArch64 ELF files under the given paths, reporting each
-    error.
+    """Checks the AArch64 ELF files under the given paths.
+
+    The function reports each error.
 
     Args:
         paths: Files or directories.

@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The invocations' output: one file each, under the engine's data
-directory, never in the database.
+"""The invocations' output, one file each.
 
+The files are under the engine's data directory, never in the database.
 An agent sends its invocation's new output with each heartbeat, as lines of
-``podman logs --timestamps``; the engine appends them, as they came, to
-``<data>/output/<invocation>.log``. The file is the invocation's whole
-output, which ``penumbra log`` shows, and is deleted with its job once the
-retention period is over.
+``podman logs --timestamps``. The engine appends the lines, as they came,
+to ``<data>/output/<invocation>.log``. The file is the invocation's whole
+output, which ``penumbra log`` shows. The engine deletes the file with its
+job once the retention period is over.
 """
 
 from collections.abc import Iterable
@@ -34,8 +34,10 @@ class Output:
                 file.write(text)
 
     def read(self, invocation: int, offset: int = 0) -> bytes:
-        """Returns an invocation's output from a byte offset on; nothing
-        when it has none."""
+        """Returns an invocation's output from a byte offset on.
+
+        An invocation with no output gives nothing.
+        """
         try:
             with self.path(invocation).open("rb") as file:
                 file.seek(offset)

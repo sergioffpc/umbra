@@ -4,49 +4,52 @@
 
 Each changed file is of one kind:
 
-- ``docs``: the Markdown files and docs/;
+- ``docs``: the Markdown files and docs/.
 - ``python``: the Python of forge/, checks/ and the git hooks, and the
-  clang-query rules, which only the lint job reads; except the modules the
-  build jobs run: the entry points of BUILD_ENTRIES and every module of
-  forge/ and checks/ they import, directly or not, packages included;
+  clang-query rules. Only the lint job reads them. The modules that the
+  build jobs run are not of this kind. Those are the entry points of
+  BUILD_ENTRIES, and every module of forge/ and checks/ that they import,
+  directly or not, packages included.
 - ``penumbra``: penumbra's project, apps/penumbra/, and the forge module
-  that runs its tests, which only the penumbra job runs, besides lint;
+  that runs its tests. Only the penumbra job runs them, besides lint.
 - ``workflows``: the workflows other than ci.yml, which lint checks with
-  actionlint, and the scanners' configurations of the vulnerabilities
-  workflow, .github/vulnerabilities/, which only that workflow reads;
-- ``cpp``: everything else, the C++ code and what builds it: its sources,
-  tests, CMake files, dependencies, Dockerfiles, sanitizer settings, ci.yml
-  and the Python modules the build jobs run. A file of no other kind is of
-  this one, so that a file nothing names still builds;
+  actionlint. The kind also holds the scanners' configurations in
+  .github/vulnerabilities/. Only the vulnerabilities workflow reads them.
+- ``cpp``: everything else, the C++ code and what builds it. That is its
+  sources, tests, CMake files, dependencies, Dockerfiles, sanitizer
+  settings, ci.yml and the Python modules that the build jobs run. A file
+  of no other kind is of this one, so a file that nothing names still
+  builds.
 - ``comments``: a file that would be ``cpp``, C++ or Python, whose change
   is comments only. The comment-only guard decides it
   (``checks.comment_only.same_code``): the C++ tokens, or the Python syntax
   tree without its docstrings, are the same before and after. Lint still
-  checks such a file, since a comment can break it: clang-tidy counts a
+  checks such a file, since a comment can break it. clang-tidy counts a
   function's comment lines, and the file length limits count them too.
-  Only a file the pull request modifies can be of this kind. A file it
+  Only a file that the pull request modifies can be of this kind. A file it
   adds, deletes or renames, or one the guard cannot read, keeps the kind
-  its path gives, so that an unsure case still builds.
+  its path gives, so an unsure case still builds.
 
-The step outputs say which jobs run:
+The step outputs:
 
-- ``code`` is ``true`` when the pull request changes a file other than
+- ``code``: ``true`` when the pull request changes a file other than
   documentation, ``comments`` files included. The image job and lint run
   on it.
-- ``cpp`` is ``true`` when it changes a ``cpp`` file. The build and
-  sanitizer jobs run on it, and so does the coverage job, which runs on
-  pushes and dispatched runs only.
-- ``penumbra`` is ``true`` when it changes a ``penumbra`` file. The
-  penumbra job runs on it.
+- ``cpp``: ``true`` when the pull request changes a ``cpp`` file. The build
+  and sanitizer jobs run on it. So does the coverage job, which runs only
+  on pushes and dispatched runs.
+- ``penumbra``: ``true`` when the pull request changes a ``penumbra`` file.
+  The penumbra job runs on it.
 
 A skipped required check counts as passed. The files are those of the
-whole pull request, renames counted by both names. A file's content before
-the change is that of the first parent of the merge commit that the job
-checks out: the base branch's tip. So the checkout needs a depth of 2.
-Every event without a pull request, a push or a dispatched run, sets all
-three outputs to ``true``. The command needs the GitHub Actions variables
-GITHUB_EVENT_PATH and GITHUB_REPOSITORY, and gh, authenticated by
-GH_TOKEN.
+whole pull request, a renamed file counted by both names. A file's content
+before the change is that of the first parent of the merge commit that the
+job checks out: the base branch's tip. So the checkout needs a depth of 2.
+Every event without a pull request, such as a push or a dispatched run,
+sets all three outputs to ``true``.
+
+The command needs the GitHub Actions variables GITHUB_EVENT_PATH and
+GITHUB_REPOSITORY. It also needs gh, authenticated by GH_TOKEN.
 
 Usage: python3 -m forge ci --changes
 """
@@ -76,14 +79,17 @@ class Kind(enum.Enum):
     COMMENTS = "comments"
 
 
-# The workflow of the build jobs: a change to it changes how they build.
+# The workflow of the build jobs. A change to it changes how they build.
 CI_WORKFLOW = ".github/workflows/ci.yml"
-# The Python modules the build, sanitizer and module jobs run, as files:
-# forge's command line (check, coverage, audit, lint --only modules), the
-# modules that audit and lint --only modules call, and the one that trims
-# their compiler caches and deletes those they supersede. The
-# module that only the coverage job calls, forge/coverage_summary.py, is not
-# one: that job runs on no pull request, so a change to it needs only lint.
+# The Python modules that the build, sanitizer and module jobs run, as
+# files:
+# - forge's command line: check, coverage, audit, lint --only modules;
+# - the modules that audit and lint --only modules call;
+# - the module that trims the jobs' compiler caches, and deletes the caches
+#   that newer ones supersede.
+# forge/coverage_summary.py is not one of them. Only the coverage job calls
+# it, and that job runs on no pull request. So a change to it needs only
+# lint.
 BUILD_ENTRIES = (
     "forge/__main__.py",
     "forge/ci_caches.py",
@@ -94,8 +100,8 @@ BUILD_ENTRIES = (
 )
 # The repository's Python packages, which import one another.
 PACKAGES = ("forge", "checks")
-# What only the penumbra job runs, besides lint: penumbra's project, and the
-# forge module that installs its dependencies and runs its tests.
+# What only the penumbra job runs, besides lint: penumbra's project, and
+# the forge module that installs its dependencies and runs its tests.
 PENUMBRA_PATHS = ("apps/penumbra/", "forge/penumbra.py")
 # The directories of what only the lint job reads.
 LINT_ONLY_DIRS = ("forge/", "checks/", ".githooks/")
@@ -109,9 +115,10 @@ def imported_files(path: str) -> set[str]:
         path: The file, relative to the repository root.
 
     Returns:
-        The files of the modules it imports with ``import forge.x``,
-        ``from forge import x`` or ``from forge.x import y``, and of their
-        packages, relative to the repository root.
+        The files of the modules that the file imports, and of their
+        packages, relative to the repository root. An import is
+        ``import forge.x``, ``from forge import x`` or
+        ``from forge.x import y``.
     """
     tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
     names: list[str] = []

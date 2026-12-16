@@ -5,14 +5,18 @@
 
 run-clang-tidy runs this script as its clang-tidy (``-clang-tidy-binary``),
 with clang-tidy's own arguments. ctcache hashes the translation unit
-preprocessed with ``-E -P``, which drops the preprocessor's directives, so a
-change that only adds a macro or an include would match an earlier clean
-run, though clang-tidy checks both (macro names, include-cleaner). This
-script makes ctcache keep them, with ``-dD -dI``, then runs it.
+preprocessed with ``-E -P``, which drops the preprocessor's directives. A
+change that only adds a macro or an include then matches an earlier clean
+run. Yet clang-tidy checks both, through macro names and include-cleaner.
+This script makes ctcache keep the directives, with ``-dD -dI``, then runs
+ctcache.
 
-The environment chooses the cache: ``CTCACHE_CLIENT`` is ctcache's
-clang_tidy_cache.py, ``CTCACHE_CLANG_TIDY`` the clang-tidy it runs, and
-ctcache reads its own variables (``CTCACHE_DIR`` and the like).
+The environment chooses the cache:
+
+- ``CTCACHE_CLIENT`` is ctcache's clang_tidy_cache.py;
+- ``CTCACHE_CLANG_TIDY`` is the clang-tidy it runs;
+- ctcache reads its own variables, such as ``CTCACHE_DIR``.
+
 ``checks.lint`` sets them.
 
 Usage: clang_tidy_cache.py CLANG_TIDY_ARGUMENT...
@@ -49,8 +53,8 @@ def keep_directives(ctcache) -> None:
         ctcache: ctcache's client module.
     """
     options = ctcache.ClangTidyCacheOpts
-    # ctcache has no option for its preprocessor flags: its method that
-    # sets them is wrapped.
+    # ctcache has no option for its preprocessor flags. This function wraps
+    # the method that sets them.
     # pylint: disable=protected-access
     adjust = options._adjust_compiler_args
 

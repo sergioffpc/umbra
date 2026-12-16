@@ -16,6 +16,7 @@ class ViolationsTest(unittest.TestCase):
     """The matches in umbra's code, less the exempt ones."""
 
     def test_a_unit_rule_exempts_the_bridges_and_the_encoders(self):
+        """A unit rule matches nothing in the bridges and the encoders."""
         for path in (
             "src/ext/ffmpeg/encoder.cc",
             "include/umbra/ext/embree/conversions.h",
@@ -28,6 +29,7 @@ class ViolationsTest(unittest.TestCase):
                 self.assertEqual(found, set())
 
     def test_the_bool_rules_exempt_no_bridge(self):
+        """The bool rules exempt no bridge or encoder: a match in one stays."""
         found = clang_query.violations(
             note("src/remote/protocol.cc", "umbra-bool-field")
         )
@@ -38,9 +40,13 @@ class ViolationsTest(unittest.TestCase):
 
 
 class PartitionTest(unittest.TestCase):
-    """The unit rules warn, but for a migrated module's; the others fail."""
+    """Unit rules warn, but geometry fails in a migrated module.
+
+    Other rules fail.
+    """
 
     def test_the_unit_rules_are_warnings(self):
+        """Outside the migrated modules, unit rules warn and bool rules fail."""
         found = clang_query.violations(
             note("src/core/quantity_format.cc", "umbra-unit-parameter")
             + note("src/core/quantity_format.cc", "umbra-unit-return")
@@ -54,6 +60,10 @@ class PartitionTest(unittest.TestCase):
         )
 
     def test_the_geometry_rule_fails_in_the_migrated_modules(self):
+        """The geometry rule fails in a migrated module and warns elsewhere.
+
+        Another unit rule warns even in a migrated module.
+        """
         found = clang_query.violations(
             note("src/delegate/light.cc", "umbra-unit-geometry")
             + note("include/umbra/light/light_shapes.h", "umbra-unit-geometry")

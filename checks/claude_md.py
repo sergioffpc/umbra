@@ -2,11 +2,14 @@
 # Copyright The Umbra Authors
 """The copies in CLAUDE.md match what they copy.
 
-CLAUDE.md, the agents' page for the daily work, is written by hand and owns
-none of what it says: it copies the function limits from ``.clang-tidy``,
-cites forge's command lines, and indexes the ADRs of ``docs/adr/`` by module
-(CONTRIBUTING.md, Pull requests). This validator fails when a copy has
-drifted from its owner:
+CLAUDE.md is the agents' page for the daily work. A person writes it by hand,
+and it owns none of what it says (CONTRIBUTING.md, Pull requests). CLAUDE.md:
+
+- copies the function limits from ``.clang-tidy``;
+- cites forge's command lines;
+- indexes the ADRs of ``docs/adr/`` by module.
+
+This validator fails when a copy differs from its owner:
 
 - a function limit, on the line that names ``readability-function-size``,
   differs from the number ``.clang-tidy`` sets, or is missing;
@@ -19,8 +22,7 @@ drifted from its owner:
 
 The rules in prose are not checked: each names its owner in CONTRIBUTING.md.
 
-With --json FILE the failures are also written as JSON records (see
-``checks.report``).
+--json FILE also writes the failures as JSON records (see ``checks.report``).
 
 Usage: python3 -m checks.claude_md [--staged] [--json FILE]
 """
@@ -71,11 +73,13 @@ class Limit(NamedTuple):
     option: str
 
 
+# The prefix of the .clang-tidy options that set the function size limits.
 FUNCTION_SIZE = "readability-function-size."
-# What the line of CLAUDE.md that copies the function limits names, so that
-# a number of lines or parameters elsewhere in it is not taken for a limit.
 # The rule that names this validator's failures.
 RULE = "claude_md"
+# What the line of CLAUDE.md that copies the function limits names. Only
+# that line is read for the limits. A number of lines or parameters
+# elsewhere in CLAUDE.md is not taken for a limit.
 LIMITS_RULE = "readability-function-size"
 LIMITS = (
     Limit(
@@ -201,10 +205,10 @@ def forge_command_lines(claude: str) -> list[tuple[int, list[str]]]:
 def forge_refusal(argv: list[str]) -> str | None:
     """Returns why forge refuses a command line, or None if it takes it.
 
-    forge's own command line parses it, flavors and options checked, with
-    an execute that runs nothing. Only a usage error refuses it: a flavor
-    only CI runs, whose variables are not set here, is still a command
-    forge has.
+    forge's own command line parses it and checks its flavors and options.
+    Its execute runs nothing. Only a usage error refuses it. A flavor that
+    only CI runs is still a command forge has, though its variables are not
+    set here.
 
     Args:
         argv: The arguments after ``python3 -m forge``.

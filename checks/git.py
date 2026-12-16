@@ -2,9 +2,9 @@
 # Copyright The Umbra Authors
 """Thin helpers to run git and the other tools from the repository root.
 
-The root is the working tree git runs in, so that a hook run from a git
-worktree checks that worktree, even when ``core.hooksPath`` names the hooks
-of another checkout.
+The root is the working tree git runs in. A hook run from a git worktree
+then checks that worktree, even when ``core.hooksPath`` names the hooks of
+another checkout.
 """
 
 from collections.abc import Mapping, Sequence
@@ -20,10 +20,10 @@ PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent
 def checked_root() -> pathlib.Path:
     """The working tree the checks run on.
 
-    It is the top level of the working tree git runs in, which for a hook is
-    the worktree being committed, whichever checkout the hook file itself
-    lives in. Outside a checkout of this repository, it is the checkout this
-    package was loaded from.
+    It is the top level of the working tree git runs in. For a hook, that is
+    the worktree being committed, whichever checkout holds the hook file.
+    Outside a checkout of this repository, it is the checkout this package
+    was loaded from.
 
     Returns:
         The absolute path of the working tree's top level.
@@ -134,9 +134,10 @@ def tee(
 ) -> subprocess.CompletedProcess[str]:
     """Runs a command from the repository root, keeping a copy of its output.
 
-    The command's standard output is passed through to this process's, line
-    by line as the command writes it, and kept, so that its findings can be
-    read; its standard error is passed through. A failure does not raise.
+    This function passes the command's standard output through to this
+    process's, line by line as the command writes it. It also keeps a copy,
+    from which the caller reads the findings. The command's standard error
+    passes through. A failure does not raise.
 
     Args:
         args: The program and its arguments.

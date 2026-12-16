@@ -192,9 +192,12 @@ def group(path: str) -> str:
         path: The file, relative to the repository root.
 
     Returns:
-        The module, for its headers, sources, tests and benchmarks; the app,
-        for an app; the ADRs together; otherwise the file's directory, or
-        "(root)" for a file at the root.
+        One of:
+
+        - the module, for its headers, sources, tests and benchmarks;
+        - the app, for an app;
+        - the ADRs together;
+        - otherwise the file's directory, or "(root)" for a file at the root.
     """
     if path.startswith(APP_TESTS):
         return "apps/umbra"

@@ -2,8 +2,9 @@
 # Copyright The Umbra Authors
 """Alembic's environment for the engine's migrations.
 
-penumbra.engine.database runs it with the connection to migrate in the
-configuration's ``connection`` attribute; it never connects on its own.
+penumbra.engine.database runs it. The configuration's ``connection``
+attribute holds the connection to migrate. The environment never connects
+on its own.
 """
 
 from alembic import context

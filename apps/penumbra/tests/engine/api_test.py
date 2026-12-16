@@ -44,6 +44,11 @@ class TokenTest(ApiTestCase):
     """The engine answers nothing without the farm token."""
 
     def test_every_call_without_the_token_is_refused(self):
+        """Every call without the farm token is refused with 401.
+
+        Public calls and an agent's call, with no token or a wrong one, all get
+        the one error shape, which names the farm token.
+        """
         for headers in ({}, token.header("wrong")):
             for method, path in (
                 ("get", "/farm"),
@@ -63,9 +68,13 @@ class TokenTest(ApiTestCase):
 
 
 class VersionTest(ApiTestCase):
-    """An agent of another version is refused, naming both."""
+    """The engine refuses an agent of another version, naming both."""
 
     def test_an_agent_of_another_version_is_refused(self):
+        """An agent of another version is refused with 409.
+
+        The message names both versions.
+        """
         response = self.introduce_over_http(version="9.9.9")
         self.assertEqual(response.status_code, 409)
         message = response.json()["error"]["message"]
@@ -73,6 +82,10 @@ class VersionTest(ApiTestCase):
         self.assertIn(penumbra.__version__, message)
 
     def test_an_agent_of_the_engines_version_is_welcome(self):
+        """An agent of the engine's version is welcome.
+
+        The answer gives the farm's mounts.
+        """
         response = self.introduce_over_http()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
@@ -84,6 +97,12 @@ class AgentTest(ApiTestCase):
     """An agent's life, over HTTP."""
 
     def test_an_agent_takes_beats_and_reports(self):
+        """An agent takes a task, beats and reports over HTTP.
+
+        The host takes the job's one task, and then nothing. The heartbeat keeps
+        the job's image. The report of 0 completes the job, and the output keeps
+        the line the heartbeat sent.
+        """
         submitted = self.client.post(
             f"{api.PREFIX}/jobs",
             json=fixtures.job(frames=(1,)).model_dump(),
@@ -120,6 +139,10 @@ class AgentTest(ApiTestCase):
         self.assertEqual(output.text, "Rendered frame 1\n")
 
     def test_a_heartbeat_of_a_host_never_introduced_is_not_found(self):
+        """A heartbeat of a host that never introduced itself is not found.
+
+        The answer is 404, in the one error shape.
+        """
         response = self.agent("heartbeat", {"host": "nobody"})
         self.assertEqual(response.status_code, 404)
         self.assertEqual(

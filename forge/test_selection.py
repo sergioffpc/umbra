@@ -3,25 +3,37 @@
 """The tests that a narrowed check runs: selected, built and listed.
 
 ``check --filter REGEX`` and ``check --since BASE`` run only some of a
-preset's tests, after its configure. This step chooses the test executables,
-builds them and no more, and writes the names of the tests to run, one per
-line, to the file that the ctest step after it reads (``--tests-from-file``).
+preset's tests, after its configure. This step does three things:
 
-The test executables are those ctest knows under the preset and the label.
-With --since, only those the files changed since the commit BASE can affect:
-the changes of the working tree count too, committed or not, and new files
-git does not ignore. A changed C++ file affects the translation units that
-include it (checks.affected); each of them, the targets that compile it; and
-each target, every target that depends on it in the graph that the
-configure wrote with --graphviz, links it or is built after it. A change
-the graphs cannot place, such as the build configuration, the image, or a
-data file a test reads, selects every test executable: running more is safe,
-running fewer is not. Files that no C++ test reads (the documentation,
-forge, the checks, penumbra, the workflows) select none.
+1. It chooses the test executables.
+2. It builds those executables and no more.
+3. It writes the names of the tests to run, one per line, to a file. The
+   ctest step after it reads the file (``--tests-from-file``).
 
-With --filter, the tests whose name matches REGEX, among those of the chosen
-executables: a filter that matches none is an error. A change that reaches
-no test executable selects none, which is not one: nothing is built or run.
+The test executables are those that ctest knows under the preset and the
+label. With --since, only the executables that the files changed since the
+commit BASE can affect are chosen. Every change of the working tree counts,
+committed or not, and so do the new files that git does not ignore.
+
+A change spreads in three steps:
+
+1. A changed C++ file affects the translation units that include it
+   (checks.affected).
+2. A translation unit affects the targets that compile it.
+3. A target affects every target that depends on it in the graph that the
+   configure writes with --graphviz. Such a target links it, or is built
+   after it.
+
+The graphs cannot place some changes, such as the build configuration,
+the image, or a data file that a test reads. Such a change selects every
+test executable. Running more tests is safe, and running
+fewer is not. Files that no C++ test reads select none: the documentation,
+forge, the checks, penumbra and the workflows.
+
+With --filter, the step selects the tests whose name matches REGEX, among
+those of the chosen executables. A filter that matches no test is an
+error. A change that reaches no test executable selects none, and that is
+no error: nothing is built or run.
 
 Usage: python3 -m forge check [--filter REGEX] [--since BASE]
 """
@@ -40,9 +52,9 @@ from forge import commands
 from forge import github
 from forge import modules
 
-# The files a change to which may change any test: the build configuration
-# (every CMakeLists.txt among them), and the toolchain and the dependencies
-# the image pins. A directory ends with a slash.
+# The files whose change may change any test. They are the build
+# configuration, every CMakeLists.txt among them, and the toolchain and the
+# dependencies that the image pins. A directory ends with a slash.
 WIDE_PATHS = (
     "CMakePresets.json",
     "cmake/",
@@ -52,9 +64,12 @@ WIDE_PATHS = (
     ".devcontainer/",
 )
 BUILD_FILE = "CMakeLists.txt"
-# The files that no C++ test builds or reads: the documentation, the Python
-# of forge, the checks and penumbra, the workflows, and the configuration of
-# the tools that only check the sources. A directory ends with a slash.
+# The files that no C++ test builds or reads:
+# - the documentation;
+# - the Python of forge, the checks and penumbra;
+# - the workflows;
+# - the configuration of the tools that only check the sources.
+# A directory ends with a slash.
 UNTESTED_PATHS = (
     "docs/",
     ".github/",
@@ -67,7 +82,7 @@ UNTESTED_PATHS = (
     ".pylintrc",
 )
 UNTESTED_SUFFIXES = (".md",)
-# The directories of umbra's own code, whose every target the tests reach.
+# The directories of umbra's own code. The tests reach their every target.
 UMBRA_CODE = ("src/", "include/", "apps/umbra/")
 # A CTest name that gtest_discover_tests registers for an executable not
 # built yet, after the executable's name.
@@ -75,8 +90,10 @@ NOT_BUILT = "_NOT_BUILT"
 
 
 def matches(path: str, prefixes: Iterable[str]) -> bool:
-    """Returns whether a file is one of the paths, or under a directory of
-    them (ending with a slash)."""
+    """Returns whether a file is one of the paths, or under one of them.
+
+    A path that ends with a slash is a directory.
+    """
     return any(
         path.startswith(prefix) if prefix.endswith("/") else path == prefix
         for prefix in prefixes
@@ -94,8 +111,11 @@ def is_untested(path: str) -> bool:
 
 
 def is_placed(path: str) -> bool:
-    """Returns whether the include graph places the file: a C++ file that
-    is compiled as it is, not configured into the build tree."""
+    """Returns whether the include graph places the file.
+
+    The graph places a C++ file that is compiled as it is, not configured
+    into the build tree.
+    """
     return sources.is_cpp(path) and not path.endswith(".in")
 
 
@@ -107,8 +127,8 @@ def changed_since(base: str) -> list[str]:
 
     Returns:
         The files that differ between the commit and the working tree,
-        deleted ones included, and the new files git does not ignore,
-        relative to the repository root.
+        deleted files included, and the new files that git does not ignore.
+        The paths are relative to the repository root.
 
     Raises:
         github.StepError: git cannot compare with the commit.
@@ -138,17 +158,20 @@ def affected_targets(
 
     Args:
         changed: The changed files, relative to the repository root.
-        preset: The configured preset, whose compilation database and
-            target graph place them.
+        preset: The configured preset. Its compilation database and target
+            graph place the files.
         executables: The test executables ctest knows.
 
     Returns:
-        The targets that compile a translation unit the change affects, and
-        those that depend on them; None when the change may affect every
-        target, or the graphs cannot say which: a C++ file no target
-        compiles, even through the files that include it, or a target of
-        umbra's own code that no other depends on in the graph, such as the
-        device programs a custom command embeds.
+        The targets that compile a translation unit that the change
+        affects, and the targets that depend on them. None when the change
+        may affect every target, or when the graphs cannot say which. The
+        graphs cannot place these:
+        - a C++ file that no target compiles, even through the files that
+          include it;
+        - a target of umbra's own code that no other target depends on in
+          the graph, such as the device programs that a custom command
+          embeds.
     """
     placed = []
     for path in changed:
@@ -198,7 +221,8 @@ def listed(options: commands.Options) -> list[tuple[str, str]]:
 
     Returns:
         Each test's name and the target of its executable. A test
-        executable not built yet is listed as one test, named after it.
+        executable that is not built is listed as one test, named after the
+        executable.
 
     Raises:
         github.StepError: ctest cannot list the tests.
@@ -230,9 +254,11 @@ def select(options: commands.Options) -> int:
             and the verbosity.
 
     Returns:
-        The exit status: 0 when the tests are written, none among them when
-        the change reaches no test; the build's status when it fails; 1 when
-        the filter matches no test.
+        The exit status:
+        - 0 when the tests are written, with none written when the change
+          reaches no test;
+        - the build's status when the build fails;
+        - 1 when the filter matches no test.
     """
     unfiltered = commands.Options(preset=options.preset, label=options.label)
     executables = {target for _, target in listed(unfiltered)}

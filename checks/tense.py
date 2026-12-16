@@ -16,8 +16,8 @@ in a code span. An issue number in code fails even there.
 
 The list of phrases is short on purpose. umbra uses words such as "no
 longer", "for now" and "later" for what happens as a program runs ("the
-render node no longer holds the pass"). Those are present tense, so they
-are not flagged; review judges the rest.
+render node no longer holds the pass"). Those are present tense, so this
+validator does not flag them. Review judges the rest.
 
 ``checks.prose`` reads the prose and says which files are in the rules'
 scope. The records are left out too, since they may speak of the past and
@@ -68,11 +68,14 @@ PHRASE = re.compile(
 )
 # Markers of work left to do, in capitals only: "todo" is a word.
 MARKER = re.compile(r"\b(TODO|FIXME|XXX)\b")
-# An issue's number: a hash and three digits or more, an issue's URL, the
-# word issue then a hash and digits, or the word issue and digits in
-# parentheses. Not after & as in an HTML entity. Shorter numbers after a
-# hash are a stack trace's frames, and the word issue alone before a number
-# may be the verb.
+# An issue's number, written as one of:
+# - a hash and three digits or more;
+# - an issue's URL;
+# - the word issue, then a hash and digits;
+# - the word issue and digits, in parentheses.
+# A hash after & starts an HTML entity, not an issue's number. Shorter
+# numbers after a hash are a stack trace's frames. The word issue alone
+# before a number may be the verb.
 ISSUE = re.compile(
     r"(?<![\w&])#\d{3,}\b|\bissues/\d+\b|\b[Ii]ssue #\d+\b" r"|\([Ii]ssue \d+\)"
 )
@@ -135,7 +138,7 @@ def line_failures(
         The failures, in the order they appear on the line.
     """
     found = []
-    # A code span quotes a phrase or a marker; it becomes spaces of its
+    # A code span quotes a phrase or a marker. It becomes spaces of its
     # length, so the positions still order the failures. An issue number
     # in code fails even in a span.
     text = CODE_SPAN.sub(lambda span: " " * len(span.group(0)), line.text)

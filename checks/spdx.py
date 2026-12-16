@@ -2,9 +2,9 @@
 # Copyright The Umbra Authors
 """SPDX license headers.
 
-Every source file (code, build and tool configuration; see
-``sources.is_source``) identifies its license as Apache-2.0 in a comment
-within its first lines: ``SPDX-License-Identifier: Apache-2.0``.
+Every source file identifies its license as Apache-2.0 in a comment within
+its first lines: ``SPDX-License-Identifier: Apache-2.0``. Source files are
+code, build and tool configuration (see ``sources.is_source``).
 
 Usage: python3 -m checks.spdx [--staged] [--json FILE] [PATH...]
 """

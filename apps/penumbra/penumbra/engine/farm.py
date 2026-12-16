@@ -1,37 +1,41 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""What the engine does with its state: the queue, the hosts and the
-invocations, with no HTTP
+"""The farm holds the engine's state and the rules that change it.
+
+The state is the queue, the hosts and the invocations. The farm speaks no
+HTTP: penumbra.engine.api serves it
 (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md,
 docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
 
-- **The queue is first in, first out**: a host takes the first queued task
-  of the oldest job, in the order of its frames, but a task queued again
+- **The queue is first in, first out.** A host takes the first queued task
+  of the oldest job, in the order of the job's frames. A task queued again
   after a suspend (75) or a loss goes first of its job. There are no
   priorities and no preemption. A host runs one task at a time.
-- **The exit status alone decides** what happens to a task: 0 completed;
-  75 suspended, queued again first of its job, unless it was stopped; 1, a
-  signal or any other status: queued again up to ``retries`` times, then
-  failed; 2 failed at once, since a retry repeats a usage error; 130
-  cancelled, by someone on its host. A task that fails leaves the rest of
-  its job running.
-- **A lost task**, whose host sent no heartbeat for L seconds, is queued
-  again first of its job, without counting a retry: its agent has fenced
-  itself by then, and stopped writing to the run directory.
-- **A host is quarantined** by the engine after K faults of its own in a
-  row, an image it could not pull or a container it could not start: it
-  takes no work until it is enabled again. Its faults use none of the task's
-  retries.
-- **A stopped task** is taken out of the queue, or, running, is suspended
-  by its agent, which the next heartbeat's answer orders; its exit then
-  leaves it stopped. Nothing is deleted: rendering the job again resumes
-  it.
-- **A finished job**, with no task queued or running, is forgotten with its
-  output after the retention period.
+- **The exit status alone decides** what happens to a task. A task that
+  fails leaves the rest of its job running. Each status leads to one state:
+  - 0: completed;
+  - 75: suspended, and queued again first of its job;
+  - 1, a signal or any other status: queued again up to ``retries``
+    times, then failed;
+  - 2: failed at once, since a retry repeats a usage error;
+  - 130: cancelled, by someone on its host.
+- **A lost task** is one whose host sent no heartbeat for L seconds. The
+  engine queues it again first of its job, and counts no retry. By then its
+  agent has fenced itself, and stopped writing to the run directory.
+- **A host is quarantined** after K faults of its own in a row. A fault is
+  an image the host could not pull or a container it could not start. A
+  quarantined host takes no work until someone enables it again. Its faults
+  use none of the task's retries.
+- **A stopped task** leaves the queue at once when it is queued. When it
+  runs, the next heartbeat's answer orders its agent to suspend it. Any exit
+  but 0 then leaves it stopped. Nothing is deleted: rendering the job again
+  resumes it.
+- **A finished job** has no task queued or running. The engine forgets it,
+  with its output, after the retention period.
 
-Every change happens in one transaction, under one lock: the engine is one
-process, and the database is its alone. The clock is injected, so that
-tests move time on.
+Every change happens in one transaction, under one lock. The engine is one
+process, and the database belongs to it alone. The clock is injected, so
+that tests can move time on.
 """
 
 import collections
@@ -52,8 +56,10 @@ from penumbra.engine import schema
 
 
 class FarmError(Exception):
-    """A request the farm refuses, with its HTTP status and a message a
-    person can read."""
+    """A request the farm refuses.
+
+    The error carries its HTTP status and a message a person can read.
+    """
 
     status = 400
 
@@ -63,13 +69,13 @@ class FarmError(Exception):
 
 
 class NotFound(FarmError):
-    """What a request names does not exist."""
+    """The thing a request names does not exist."""
 
     status = 404
 
 
 class Conflict(FarmError):
-    """What a request asks makes no sense for the farm's state."""
+    """A request that makes no sense in the farm's state."""
 
     status = 409
 
@@ -104,11 +110,15 @@ class OutputSource:
 
 
 def job_state(states: Sequence[models.TaskState]) -> models.JobState:
-    """Returns a job's state, from its tasks'.
+    """Returns a job's state, from the states of its tasks.
 
-    Running when one runs; queued when one waits; completed when all did;
-    failed when, none active, one failed or was cancelled; stopped
-    otherwise.
+    The first rule that holds decides:
+
+    1. running, when a task runs;
+    2. queued, when a task waits;
+    3. completed, when every task completed;
+    4. failed, when a task failed or was cancelled;
+    5. stopped, otherwise.
     """
     counts = collections.Counter(states)
     if counts[models.TaskState.RUNNING]:
@@ -140,7 +150,7 @@ class Farm:
         output: output_module.Output,
         clock: Callable[[], float] = time.time,
     ):
-        """Runs the farm over a migrated database.
+        """Makes the farm over a migrated database.
 
         Args:
             database: The engine's database, migrated.
@@ -163,7 +173,7 @@ class Farm:
         """Returns the farm's time, in seconds since the epoch."""
         return self._clock()
 
-    # The public API: what the command line and any client do.
+    # The public API: the calls of the command line and of any client.
 
     def farm(self) -> models.Farm:
         """Returns the farm's version, current image and mounts."""
@@ -174,12 +184,12 @@ class Farm:
         )
 
     def submit(self, job: models.JobSubmission) -> models.JobView:
-        """Queues a resolved job, checked by its client.
+        """Queues a resolved job, which its client has checked.
 
         Raises:
             Invalid: Two of its tasks share a name or a run directory.
             Conflict: A run directory of its tasks belongs to a job still in
-                the queue, which is named.
+                the queue. The message names that job.
         """
         names = [task.name for task in job.tasks]
         directories = [task.directory for task in job.tasks]
@@ -266,8 +276,10 @@ class Farm:
             return self._task_view(c, self._task_row(c, job_id, name))
 
     def stop_job(self, job_id: int) -> models.JobView:
-        """Stops a job: takes its queued tasks out of the queue, and has its
-        running tasks suspended by their agents.
+        """Stops a job.
+
+        The queued tasks leave the queue. The agents of the running tasks
+        suspend them.
 
         Raises:
             NotFound: The engine keeps no such job.
@@ -291,7 +303,7 @@ class Farm:
             return self._job_view(c, row)
 
     def stop_task(self, job_id: int, name: str) -> models.TaskView:
-        """Stops a task, as stop_job stops each of a job's.
+        """Stops a task, as stop_job stops each task of a job.
 
         Raises:
             NotFound: The engine keeps no such job or task.
@@ -317,8 +329,9 @@ class Farm:
     def invocations(
         self, job_id: int, name: str | None = None
     ) -> list[models.InvocationView]:
-        """Returns the invocations of a job, or of one of its tasks, in the
-        order they started.
+        """Returns the invocations of a job, or of one of its tasks.
+
+        The invocations come in the order they started.
 
         Raises:
             NotFound: The engine keeps no such job or task.
@@ -358,8 +371,9 @@ class Farm:
             return [self._host_view(c, row) for row in rows]
 
     def disable(self, name: str) -> models.HostView:
-        """Takes a host out of the farm: it takes no more tasks, and the one
-        it runs finishes.
+        """Takes a host out of the farm.
+
+        The host takes no more tasks. The task it runs goes on to its end.
 
         Raises:
             NotFound: No such host introduced itself.
@@ -380,6 +394,8 @@ class Farm:
     def enable(self, name: str) -> models.HostView:
         """Puts a host back in the farm, out of quarantine too.
 
+        Enabling a host clears its faults.
+
         Raises:
             NotFound: No such host introduced itself.
             Conflict: It is enabled already.
@@ -396,7 +412,7 @@ class Farm:
             self._event(c, f"host {name} enabled", host=name)
             return self._host_view(c, self._host_row(c, name))
 
-    # What the stream of output reads.
+    # The reads of the stream of output.
 
     def last_event(self) -> int:
         """Returns the id of the newest event; 0 when there is none."""
@@ -429,9 +445,15 @@ class Farm:
             ]
 
     def output_sources(self, jobs: Iterable[int] | None) -> list[OutputSource]:
-        """Returns the invocations whose output may still grow, or grew
-        since the stream last read it: those running, and those that ended
-        within L, of some jobs or of the farm."""
+        """Returns the invocations whose output the stream reads.
+
+        These are the invocations whose output may still grow, or grew
+        since the stream last read it. They are the running ones, and those
+        that ended within L.
+
+        Args:
+            jobs: The jobs whose invocations are wanted; None for the farm.
+        """
         since = self._clock() - self._config.loss
         query = self._invocations_query().where(
             sa.or_(
@@ -457,6 +479,9 @@ class Farm:
 
     def introduce(self, introduction: models.Introduction) -> models.Welcome:
         """Records a host whose agent starts, or starts again.
+
+        Returns:
+            The farm's timing and mounts, which the agent follows.
 
         Raises:
             Conflict: The agent is of another version than the engine.
@@ -510,9 +535,11 @@ class Farm:
         )
 
     def heartbeat(self, beat: models.Heartbeat) -> models.HeartbeatAnswer:
-        """Records an agent's heartbeat and its invocation's new output, and
-        answers its orders: whether to stop the invocation, and which
-        images to keep.
+        """Records an agent's heartbeat and its invocation's new output.
+
+        The answer carries the engine's orders. It says whether to stop the
+        invocation, and which images to keep. The images to keep are those
+        of the jobs that have not finished.
 
         Raises:
             NotFound: The host has not introduced itself.
@@ -536,12 +563,12 @@ class Farm:
             return models.HeartbeatAnswer(stop=stop, images=list(images))
 
     def take(self, name: str) -> models.Assignment | None:
-        """Hands a host the first task of the queue, if it takes work.
+        """Hands a host the first task of the queue, if the host takes work.
 
         Returns:
-            The invocation to run; None when the host is disabled,
-            quarantined, lacks a mount, runs a task already, or the queue
-            is empty.
+            The invocation to run. None when the host is disabled,
+            quarantined, lacks a mount or runs a task already, or when the
+            queue is empty.
 
         Raises:
             NotFound: The host has not introduced itself.
@@ -604,9 +631,10 @@ class Farm:
     def report(self, report: models.Report) -> models.Acknowledgement:
         """Records how an invocation ended, and decides its task's state.
 
-        An invocation the engine no longer keeps, or that ended already, a
-        loss or an earlier report, is acknowledged and changes nothing, so
-        that an agent that restarts can report every container it finds.
+        Some reports change nothing, and the engine acknowledges them all
+        the same. Such a report names an invocation the engine no longer
+        keeps, or one that ended already, by a loss or an earlier report.
+        An agent that restarts can then report every container it finds.
 
         Raises:
             NotFound: The host has not introduced itself.
@@ -637,8 +665,10 @@ class Farm:
             return models.Acknowledgement()
 
     def goodbye(self, name: str) -> None:
-        """Records that a host's agent stopped: the host is offline at once,
-        and an invocation it left running is lost at the next sweep.
+        """Records that a host's agent stopped.
+
+        The host is offline at once. An invocation that the agent left
+        running is lost at the next sweep.
 
         Raises:
             NotFound: The host has not introduced itself.
@@ -655,13 +685,16 @@ class Farm:
     # Time.
 
     def sweep(self) -> None:
-        """Queues again the tasks whose host was silent for L, and forgets
-        the jobs finished longer ago than the retention period."""
+        """Applies the farm's time limits.
+
+        The sweep queues again the tasks whose host was silent for L. It
+        forgets the jobs that finished longer ago than the retention period.
+        """
         with self._lock, self._db.begin() as c:
             self._lose(c)
             self._forget(c)
 
-    # What the methods above share.
+    # The helpers of the methods above.
 
     def _event(
         self,
@@ -681,8 +714,11 @@ class Farm:
     def _refuse_busy_directories(
         self, c: sa.Connection, directories: Sequence[str]
     ) -> None:
-        """Refuses run directories that a task still in the queue holds,
-        naming the jobs."""
+        """Refuses run directories that a task still in the queue holds.
+
+        Raises:
+            Conflict: A run directory is busy. The message names its jobs.
+        """
         busy = c.execute(
             sa.select(schema.tasks.c.directory, schema.tasks.c.job_id)
             .where(
@@ -759,8 +795,11 @@ class Farm:
         ).first()
 
     def _stop(self, c: sa.Connection, task: sa.Row) -> None:
-        """Stops an active task: out of the queue when queued; marked, for
-        its agent to suspend it, when running."""
+        """Stops an active task.
+
+        A queued task leaves the queue. A running task is marked, and its
+        agent suspends it.
+        """
         if task.state == models.TaskState.QUEUED:
             self._set_task(c, task.id, state=models.TaskState.STOPPED, stop=1)
         else:
@@ -789,8 +828,12 @@ class Farm:
     def _beat_invocation(
         self, c: sa.Connection, host_id: int, beat: models.Heartbeat
     ) -> bool:
-        """Records a heartbeat's output, and returns whether its invocation
-        must stop: when it was stopped, lost, or is unknown."""
+        """Records a heartbeat's output.
+
+        Returns:
+            Whether the invocation must stop. It must when the engine does
+            not know it, when it ended already, or when its task is stopped.
+        """
         invocation = c.execute(
             schema.invocations.select().where(
                 schema.invocations.c.id == beat.invocation,
@@ -817,9 +860,12 @@ class Farm:
         task: sa.Row,
         fault: str | None,
     ) -> None:
-        """Records an invocation its host could not run: the task is queued
-        again first of its job, with no retry counted, and the host is
-        quarantined at its K-th fault in a row."""
+        """Records an invocation that its host could not run.
+
+        The task is queued again first of its job, and no retry is counted.
+        A stopped task stays stopped instead. The host is quarantined at its
+        K-th fault in a row.
+        """
         fault = fault or "the agent reported no exit status"
         self._end_invocation(
             c, invocation, state=models.InvocationState.FAULTED, fault=fault
@@ -861,8 +907,11 @@ class Farm:
         task: sa.Row,
         status: int,
     ) -> None:
-        """Records an invocation's exit status, which decides its task's
-        state, and clears its host's faults."""
+        """Records an invocation's exit status.
+
+        The exit status decides the task's state. An exit clears the host's
+        faults.
+        """
         self._end_invocation(
             c,
             invocation,
@@ -888,8 +937,12 @@ class Farm:
     def _after_exit(
         self, task: sa.Row, status: int
     ) -> tuple[models.TaskState, int, int, str]:
-        """Returns a task's state, front, attempts and the event's words
-        after an invocation's exit status."""
+        """Returns what an invocation's exit status makes of its task.
+
+        Returns:
+            The task's state, front and attempts, and the words of the
+            event.
+        """
         if status == exit_status.SUCCESS:
             return models.TaskState.COMPLETED, 0, task.attempts, "completed"
         if task.stop:
@@ -927,8 +980,11 @@ class Farm:
         )
 
     def _lose(self, c: sa.Connection) -> None:
-        """Queues again, first of its job, each task whose host was silent
-        for L, its invocation lost."""
+        """Ends as lost each invocation whose host was silent for L.
+
+        The task of a lost invocation is queued again first of its job. A
+        stopped task stays stopped instead.
+        """
         silent = self._clock() - self._config.loss
         lost = c.execute(
             sa.select(
@@ -966,8 +1022,11 @@ class Farm:
             self._update_finished(c, row.job_id)
 
     def _forget(self, c: sa.Connection) -> None:
-        """Deletes the jobs finished longer ago than the retention period,
-        with their tasks, invocations, events and output."""
+        """Deletes the jobs that finished longer ago than the retention
+        period.
+
+        Their tasks, invocations, events and output go with them.
+        """
         before = self._clock() - self._config.retention
         old = (
             c.execute(
@@ -1005,8 +1064,10 @@ class Farm:
             self._output.delete(invocation)
 
     def _invocations_query(self) -> sa.Select:
-        """Returns the query of invocations with their task and host, in
-        the order they started."""
+        """Returns the query of invocations with their task and host.
+
+        The query gives the invocations in the order they started.
+        """
         return (
             sa.select(
                 schema.invocations,

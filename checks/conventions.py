@@ -2,16 +2,23 @@
 # Copyright The Umbra Authors
 """Runs every file validator.
 
-The validators check SPDX headers, the NOLINT format, SAFETY comments,
-assume-nonnull headers, #pragma once in headers, namespaces matching their
-directory, Imath named only in umbra::math and the bridges, the limits of
-lines of sources and headers, prose in the present tense and the size
-budget of the reference images.
-This module
-validates the given files, all tracked files when none is given, or with
---staged the staged content of the staged files (the pre-commit hook). With
---json FILE it also writes the failures as JSON records (see
-``checks.report``).
+The validators check:
+
+- SPDX headers;
+- the NOLINT format;
+- SAFETY comments;
+- assume-nonnull headers;
+- #pragma once in headers;
+- namespaces that match their directory;
+- Imath named only in umbra::math and the bridges;
+- the limits of lines of sources and headers;
+- prose in the present tense;
+- the size budget of the reference images.
+
+This module validates the given files, or all tracked files when none is
+given. With --staged, it validates the staged content of the staged files,
+as the pre-commit hook does. --json FILE also writes the failures as JSON
+records (see ``checks.report``).
 
 Usage: python3 -m checks.conventions [--staged] [--json FILE] [PATH...]
 """
@@ -32,7 +39,7 @@ from checks import sources
 from checks import spdx
 from checks import tense
 
-# (subject of the errors, validator module)
+# Each validator: the subject of its errors, and its module.
 VALIDATORS = (
     ("missing SPDX header", spdx),
     ("invalid NOLINT", nolint),

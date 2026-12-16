@@ -2,13 +2,19 @@
 # Copyright The Umbra Authors
 """The version, changelog and tags of a release or hotfix branch.
 
-The version in the branch name (release/X.Y.Z or hotfix/X.Y.Z) must equal the
-CMake project version and git-cliff's bumped version, must not be tagged
-yet, and CHANGELOG.md must have a dated section for it. Every release tag
-must be signed: only the presence of a signature is checked, since no
-allowed-signers file is committed. The branch is --branch, or in GitHub
-Actions the head of the pull request or the branch of the run. Needs the
-whole history and the tags, and git-cliff.
+The branch name, release/X.Y.Z or hotfix/X.Y.Z, gives the version. The
+command checks four rules:
+
+- The version equals the CMake project version and git-cliff's bumped
+  version.
+- The version has no tag.
+- CHANGELOG.md has a dated section for the version.
+- Every release tag is signed. The command checks only that a signature is
+  there, since no allowed-signers file is committed.
+
+The branch is --branch. In GitHub Actions, it is by default the head of the
+pull request, or the branch of the run. The command needs the whole history,
+the tags, and git-cliff.
 
 Usage: python3 -m forge release [--branch NAME]
 """
@@ -23,7 +29,8 @@ import subprocess
 from checks import git
 from forge import github
 
-# project(umbra ... VERSION X.Y.Z ...), the CMakeLists.txt joined on one line.
+# project(umbra ... VERSION X.Y.Z ...), in the CMakeLists.txt joined on one
+# line.
 PROJECT_VERSION = re.compile(
     r".*project\(\s*umbra\s[^)]*VERSION\s+(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"
 )

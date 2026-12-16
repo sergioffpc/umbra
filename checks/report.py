@@ -2,12 +2,12 @@
 # Copyright The Umbra Authors
 """Uniform error reporting for the hooks and CI, as prose and as records.
 
-A failure is one problem a check found: the file and the line it is on, when
-it has them, the rule that found it and a message. ``fail`` prints failures
-as prose to stderr, for a person at a terminal, and records them; on request
-(``--json FILE``) the recorded failures are also written as JSON, for a
-program, so that both come from the same failure and neither is parsed from
-the other.
+A failure is one problem a check found. It holds the file and the line it is
+on, when it has them, the rule that found it, and a message. ``fail`` prints
+failures as prose to stderr, for a person at a terminal, and records them.
+On request (``--json FILE``), this module also writes the recorded failures
+as JSON, for a program. Both come from the same failure, and neither is
+parsed from the other.
 
 The JSON is an array of records, one per failure, empty when nothing failed.
 A record has four fields:
@@ -136,8 +136,8 @@ def fail(subject: str, failures: Iterable[Failure]) -> int:
 def warn(subject: str, warnings: Iterable[Failure]) -> None:
     """Prints problems about a subject to stderr that fail nothing.
 
-    A warning is neither recorded nor written as JSON: it is for a person,
-    while a rule is on its way to failing the build.
+    A warning is neither recorded nor written as JSON. It is for a person,
+    about a rule that does not fail the build.
 
     Args:
         subject: What was validated, for example ``"unit rules matched"``.
@@ -160,9 +160,10 @@ def exit_status(
 ) -> int:
     """Reports a tool that exited with a non-zero status.
 
-    The tool printed its own findings; they are recorded as they are. The
-    exit status is printed, and recorded only when the tool's output gave
-    no finding, so that a failed run never records nothing.
+    The tool printed its own findings, and this function records them as
+    they are. It prints the exit status. It records the exit status only
+    when the tool's output gave no finding, so a failed run always records
+    something.
 
     Args:
         subject: What failed, for example ``"clang-tidy found problems"``.
@@ -215,9 +216,9 @@ def write_json(failures: Iterable[Failure], path: str) -> None:
 def json_records(path: str | None) -> Iterator[None]:
     """Writes the failures recorded inside the block as JSON records.
 
-    When the records go to standard output, everything else printed there
-    inside the block, by this process or by the tools it runs, goes to
-    stderr instead, so that standard output holds the records alone.
+    The records may go to standard output. Then everything else printed
+    there inside the block goes to stderr instead, from this process or from
+    the tools it runs. Standard output then holds the records alone.
 
     Args:
         path: The file to write the records to, STDOUT for standard output,

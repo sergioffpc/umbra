@@ -2,14 +2,16 @@
 # Copyright The Umbra Authors
 """Every C++ file in scope opens with a description block.
 
-The block continues the comment that holds the SPDX header: a bare ``//``
-line after the copyright line, then at least one line of prose, before any
-blank line or code. It says what the file is, the theory it implements and,
-in a ``.cc``, how (CONTRIBUTING.md, Documentation). This validator checks
-only that the block is there, never what it says: review judges that.
+The block continues the comment that holds the SPDX header. It is a bare
+``//`` line after the copyright line, then at least one line of prose. It
+comes before any blank line or code. The block says what the file is and
+the theory it implements. In a ``.cc``, it also says how (CONTRIBUTING.md,
+Documentation).
+This validator checks only that the block is there, never what it says.
+Review judges that.
 
 The scope is umbra's own C++: ``src/``, ``include/``, ``apps/umbra/``,
-``tests/`` and ``benchmarks/``; ``apps/penumbra/`` is Python.
+``tests/`` and ``benchmarks/``. ``apps/penumbra/`` is Python.
 
 Usage: python3 -m checks.file_description [--staged] [--json FILE] [PATH...]
 """

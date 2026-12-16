@@ -2,12 +2,14 @@
 # Copyright The Umbra Authors
 """Writes the failures of a lint, from its JSON records, to the job's summary.
 
-Reads the records that ``forge lint --json FILE`` wrote (see
-``checks.report``) and writes a Markdown table of the failures, each with its
-file and line, its rule and its message. Under GitHub Actions the table goes
-to the job's summary (GITHUB_STEP_SUMMARY); elsewhere it is printed. A
-missing file is said, and is not a failure: the summary informs, and the lint
-step has failed already.
+The command reads the records that ``forge lint --json FILE`` writes (see
+``checks.report``). It writes a Markdown table of the failures. Each
+failure has its file and line, its rule and its message. Under GitHub
+Actions, the table goes to the job's summary (GITHUB_STEP_SUMMARY).
+Elsewhere, it is printed.
+
+The summary says when the file is missing, and that is not a failure. The
+summary only informs, and the lint step has failed already.
 
 Usage: python3 -m forge lint --summary FILE
 """
@@ -25,7 +27,7 @@ TITLE = "Lint failures"
 
 
 def location(record: Mapping[str, Any]) -> str:
-    """Returns where a failure is, ``file:line``, as much as it has."""
+    """Returns where a failure is, ``file:line``, as far as it is known."""
     parts = [record.get("file"), record.get("line")]
     return ":".join(str(part) for part in parts if part is not None)
 

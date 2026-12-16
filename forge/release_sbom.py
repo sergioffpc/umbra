@@ -2,15 +2,17 @@
 # Copyright The Umbra Authors
 """The SBOM of the latest release's image, for a vulnerability scan.
 
-The vulnerabilities workflow scans what the latest release ships, the
-packages of its image, through the SPDX SBOM its GitHub Release carries,
-``umbra-X.Y.Z-ARCH.spdx.json`` (see forge/release_assets.py), rather than
-the image itself: the SBOM is what the release attested, and holds the Ubuntu
-packages Chisel cut into the image beside umbra's submodules. Pre-releases and
-drafts are not releases. Until the first release there is no SBOM: the step
-says so and sets its output ``found`` to ``false``, and the scan of the image
-is skipped; otherwise ``found`` is ``true`` and the SBOM is written to the
-output file. Needs gh, authenticated by GH_TOKEN.
+The vulnerabilities workflow scans what the latest release ships: the
+packages of its image. It scans them through the SPDX SBOM that the GitHub
+Release carries, ``umbra-X.Y.Z-ARCH.spdx.json`` (see
+forge/release_assets.py), rather than the image itself. The SBOM is what the
+release attested. It holds the Ubuntu packages that Chisel cut into the
+image, beside umbra's submodules. Pre-releases and drafts are not releases.
+
+Before the first release there is no SBOM. The step then says so, and sets
+its output ``found`` to ``false``, and the workflow skips the scan of the
+image. Otherwise the step sets ``found`` to ``true``, and writes the SBOM to
+the output file. The command needs gh, authenticated by GH_TOKEN.
 
 Usage: python3 -m forge deps --release-sbom FILE --arch ARCH
 """
@@ -26,7 +28,9 @@ from forge import release_assets
 
 
 def latest_release() -> dict | None:
-    """Returns the tag and assets of the latest release, or None when none.
+    """Returns the tag and assets of the latest release, or None.
+
+    Returns None when there is no release.
 
     Raises:
         StepError: gh fails for another reason than there being none.
@@ -59,9 +63,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             ``--output FILE --arch ARCH``.
 
     Returns:
-        The process exit status: 0 when it wrote the SBOM or there is no
-        release yet, 1 when the latest release has no SBOM of the
-        architecture.
+        The process exit status:
+        - 0 when it writes the SBOM, or when there is no release;
+        - 1 when the latest release has no SBOM of the architecture.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", required=True, type=pathlib.Path)

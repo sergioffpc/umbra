@@ -3,18 +3,19 @@
 """Joins the platform images of a layer image into one manifest list.
 
 A layer image is built natively once per architecture, on a runner of that
-architecture (docs/adr/0029-linux-arm64-is-a-native-target.md), and each
-build is pushed as its platform image, ``REF-<arch>``
-(``layer_image.platform_ref``). A manifest list, or image index, is a manifest
-that names one image manifest per platform: this command pushes, as ``REF``,
-the list of the platform images of every architecture in
-``layer_image.ARCHES``, so that ``docker pull REF`` and ``podman pull REF``,
-and the devcontainer that pins ``REF``, take the image of the machine they run
-on. No image is copied: the list refers to the platform images by digest.
+architecture (docs/adr/0029-linux-arm64-is-a-native-target.md). Each build is
+pushed as its platform image, ``REF-<arch>`` (``layer_image.platform_ref``).
 
-It then reads the pushed list back and fails unless it names a
-``linux/<arch>`` image for every architecture. Needs docker with buildx,
-logged in to the registry, and every platform image published.
+A manifest list, or image index, is a manifest that names one image manifest
+per platform. This command pushes, as ``REF``, the list of the platform
+images of every architecture in ``layer_image.ARCHES``. ``docker pull REF``
+and ``podman pull REF`` then take the image of the machine they run on. So
+does the devcontainer that pins ``REF``. No image is copied, since the list
+refers to the platform images by digest.
+
+The command then reads the pushed list back. It fails unless the list names
+a ``linux/<arch>`` image for every architecture. The command needs docker with
+buildx, logged in to the registry, and every platform image published.
 
 Usage: python3 -m forge image --manifest-list REF
 """

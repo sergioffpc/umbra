@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The engine's database: connected by URL, and migrated at start-up.
+"""The engine's database, connected by URL and migrated at start-up.
 
 SQLAlchemy reaches the database by its URL: a file of SQLite by default, or
-PostgreSQL or MySQL. Only the engine connects to it. At start-up, Alembic
-upgrades its schema to the newest revision of migrations/versions/, from
-nothing on an empty database, so an engine of a newer release migrates the
-database an older one left. SQLite enforces foreign keys only when each
-connection asks it to, which every connection here does.
+PostgreSQL or MySQL. Only the engine connects to it.
+
+At start-up, Alembic upgrades the schema to the newest revision of
+migrations/versions/. An empty database is built from nothing. An engine
+of a newer release thus migrates the database that an older one left.
+
+SQLite enforces foreign keys only when a connection asks it to. Every
+connection here asks.
 """
 
 import pathlib
@@ -61,7 +64,8 @@ def migrate(engine: sa.Engine, revision: str = "head") -> None:
 
     Args:
         engine: The database.
-        revision: The revision to upgrade to; the newest by default.
+        revision: The revision to upgrade to. The default is the
+            newest.
     """
     configuration = migrations_config()
     with engine.begin() as connection:
