@@ -85,7 +85,7 @@ constexpr std::chrono::seconds kPatience{240};
 constexpr std::chrono::milliseconds kPoll{20};
 
 // A stage of one product, of floats, so that its file holds the floats the
-// films folded: a sphere lit by a distant light, seen by a perspective
+// films folded: a sphere lit by a spherical lamp, seen by a perspective
 // camera, each pixel's samples different, at the sphere's edges above all,
 // so that every pass counts. The sphere moves over the frames, which the
 // product's file names, so that each frame is an image of its own.
@@ -120,11 +120,12 @@ def Xform "World"
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 
-    def DistantLight "sun"
+    def SphereLight "lamp"
     {
-        float inputs:intensity = 3
-        float3 xformOp:rotateXYZ = (-30, 20, 0)
-        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        float inputs:radius = 0.5
+        float inputs:intensity = 100
+        double3 xformOp:translate = (2, 2, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 }
 
@@ -513,7 +514,9 @@ class EndToEndTest : public testing::Test {
                                 const std::filesystem::path& scene,
                                 std::vector<std::string> options = {}) {
     std::vector<std::string> arguments{
-        "encode", std::format("--root={}", (directory_ / root).string())};
+        "encode",
+        std::format("--root={}", (directory_ / root).string()),
+    };
     std::ranges::move(options, std::back_inserter(arguments));
     arguments.push_back(scene.string());
     return std::make_unique<Umbra>(
@@ -527,7 +530,9 @@ class EndToEndTest : public testing::Test {
                                 const std::filesystem::path& scene,
                                 std::vector<std::string> options) {
     std::vector<std::string> arguments{
-        "render", std::format("--root={}", (directory_ / root).string())};
+        "render",
+        std::format("--root={}", (directory_ / root).string()),
+    };
     std::ranges::move(options, std::back_inserter(arguments));
     arguments.push_back(scene.string());
     return std::make_unique<Umbra>(
@@ -540,8 +545,10 @@ class EndToEndTest : public testing::Test {
   std::pair<Ended, std::string> DryRun(const std::filesystem::path& scene,
                                        std::vector<std::string> options = {}) {
     std::vector<std::string> arguments{
-        "render", "--dry-run",
-        std::format("--root={}", (directory_ / "run").string())};
+        "render",
+        "--dry-run",
+        std::format("--root={}", (directory_ / "run").string()),
+    };
     std::ranges::move(options, std::back_inserter(arguments));
     arguments.push_back(scene.string());
     const std::filesystem::path output =
@@ -571,13 +578,17 @@ class EndToEndTest : public testing::Test {
                          std::vector<std::string> options = {}) {
     const std::string cluster = std::format("e2e-{}", getpid());
     std::vector<std::string> coordinator{
-        "--devices=none", std::format("--cluster={}", cluster),
-        std::format("--interface={}", interface)};
+        "--devices=none",
+        std::format("--cluster={}", cluster),
+        std::format("--interface={}", interface),
+    };
     std::ranges::move(options, std::back_inserter(coordinator));
     auto run = Render(root, scene, coordinator);
     const std::vector<std::string> node{
         std::format("--cluster={}", cluster),
-        std::format("--interface={}", interface), "--devices=cpu0"};
+        std::format("--interface={}", interface),
+        "--devices=cpu0",
+    };
     auto first = Join("first", node);
     auto second = Join("second", node);
     const Ended ended = run->Wait();
@@ -638,9 +649,12 @@ def Xform "World"
 
     def "geometry" (references = @{}@) {{}}
 
-    def DistantLight "sun"
+    def SphereLight "lamp"
     {{
-        float inputs:intensity = 3
+        float inputs:radius = 0.5
+        float inputs:intensity = 300
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
     }}
 }}
 
@@ -871,9 +885,13 @@ TEST_F(EndToEndTest, ARunDirectoryWithFilesAndNoCheckpointIsRefused) {
 // What the run directory holds decides what a run does: no option says it.
 TEST_F(EndToEndTest, TheRunDirectoryOptionsAreUnknown) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
-  for (const std::string_view option :
-       {"--overwrite", "--resume", "--stats", "--no-checkpoint",
-        "--checkpoint-interval=10m"}) {
+  for (const std::string_view option : {
+           "--overwrite",
+           "--resume",
+           "--stats",
+           "--no-checkpoint",
+           "--checkpoint-interval=10m",
+       }) {
     const Ended ended = Render("run", scene, {std::string(option)})->Wait();
     EXPECT_EQ(ended.status, 2) << option << ": " << ended.errors;
     EXPECT_TRUE(ended.errors.contains("unknown option"))
@@ -1167,7 +1185,8 @@ TEST_F(EndToEndTest, ATokenFileOthersCanReadIsAUsageError) {
                                          std::filesystem::perms::group_read);
   const std::vector<std::string> options{
       "--cluster=e2e-token",
-      std::format("--cluster-token-file={}", file.string())};
+      std::format("--cluster-token-file={}", file.string()),
+  };
   const Ended readable = Join("readable", options)->Wait();
   EXPECT_EQ(readable.status, 2) << readable.errors;
   EXPECT_TRUE(readable.errors.contains("chmod 600")) << readable.errors;
@@ -1190,15 +1209,19 @@ TEST_F(EndToEndTest, TheDisplayStreamsToTheTevItsUrlNames) {
   ASSERT_TRUE(ipv4.Listening());
   const Ended to_ipv4 =
       Render("ipv4", scene,
-             {"--devices=cpu0",
-              std::format("--display=tev://127.0.0.1:{}", ipv4.Port())})
+             {
+                 "--devices=cpu0",
+                 std::format("--display=tev://127.0.0.1:{}", ipv4.Port()),
+             })
           ->Wait();
   ASSERT_EQ(to_ipv4.status, 0) << to_ipv4.errors;
   EXPECT_TRUE(ipv4.ReceivedAnImage()) << to_ipv4.errors;
   const Ended upper =
       Render("upper", scene,
-             {"--devices=cpu0",
-              std::format("--display=TEV://127.0.0.1:{}", ipv4.Port())})
+             {
+                 "--devices=cpu0",
+                 std::format("--display=TEV://127.0.0.1:{}", ipv4.Port()),
+             })
           ->Wait();
   ASSERT_EQ(upper.status, 0) << upper.errors;
   EXPECT_TRUE(ipv4.ReceivedAnImage()) << upper.errors;
@@ -1207,8 +1230,10 @@ TEST_F(EndToEndTest, TheDisplayStreamsToTheTevItsUrlNames) {
   if (ipv6.Listening()) {
     const Ended to_ipv6 =
         Render("ipv6", scene,
-               {"--devices=cpu0",
-                std::format("--display=tev://[::1]:{}", ipv6.Port())})
+               {
+                   "--devices=cpu0",
+                   std::format("--display=tev://[::1]:{}", ipv6.Port()),
+               })
             ->Wait();
     ASSERT_EQ(to_ipv6.status, 0) << to_ipv6.errors;
     EXPECT_TRUE(ipv6.ReceivedAnImage()) << to_ipv6.errors;
@@ -1250,26 +1275,28 @@ TEST_F(EndToEndTest, TheDisplayWithoutAPortStreamsToTevsDefaultPort) {
 // port that is not a number from 1 to 65535, another scheme.
 TEST_F(EndToEndTest, ADisplayThatIsNotATevUrlIsAUsageErrorNamingTheForm) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
-  for (const std::string_view value : {"tev:127.0.0.1",
-                                       "tev:127.0.0.1:9000",
-                                       "tev:[::1]:9000",
-                                       "tev://127.0.0.1/image",
-                                       "tev://127.0.0.1?port=9000",
-                                       "tev://127.0.0.1#image",
-                                       "tev://user@127.0.0.1",
-                                       "tev://",
-                                       "tev://:9000",
-                                       "tev://[]:9000",
-                                       "tev://::1",
-                                       "tev://[::1",
-                                       "tev://[::1]9000",
-                                       "tev://127.0.0.1:",
-                                       "tev://127.0.0.1:port",
-                                       "tev://127.0.0.1:0",
-                                       "tev://127.0.0.1:65536",
-                                       "viewer://127.0.0.1",
-                                       "tevx",
-                                       "tev:/127.0.0.1"}) {
+  for (const std::string_view value : {
+           "tev:127.0.0.1",
+           "tev:127.0.0.1:9000",
+           "tev:[::1]:9000",
+           "tev://127.0.0.1/image",
+           "tev://127.0.0.1?port=9000",
+           "tev://127.0.0.1#image",
+           "tev://user@127.0.0.1",
+           "tev://",
+           "tev://:9000",
+           "tev://[]:9000",
+           "tev://::1",
+           "tev://[::1",
+           "tev://[::1]9000",
+           "tev://127.0.0.1:",
+           "tev://127.0.0.1:port",
+           "tev://127.0.0.1:0",
+           "tev://127.0.0.1:65536",
+           "viewer://127.0.0.1",
+           "tevx",
+           "tev:/127.0.0.1",
+       }) {
     const Ended ended =
         Render("run", scene, {std::format("--display={}", value)})->Wait();
     EXPECT_EQ(ended.status, 2) << value << ": " << ended.errors;

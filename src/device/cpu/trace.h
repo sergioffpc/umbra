@@ -86,6 +86,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/color.h"
 #include "umbra/device/cpu/cpu_device.h"
+#include "umbra/integrator/direct_light.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -95,11 +96,25 @@ namespace umbra::device::cpu::internal {
 // instance id; none when it meets nothing, or when there is no TLAS
 // (before the first commit, or after one failed). `placements` must hold an
 // entry for every instance id of `top`, as Tlas::Build returns them. The
-// hit's normal faces the ray. Never allocates or locks; threads may call it at
-// once on the same TLAS.
+// hit's normal faces the ray, and its side says which side of a light that is.
+// Never allocates or locks; threads may call it at once on the same TLAS.
 [[nodiscard]] std::optional<Hit> Intersect(
     RTCScene UMBRA_NULLABLE top, std::span<const Placement> placements,
     const Ray& ray) [[clang::nonblocking]];
+
+// Whether `ray` meets anything in `top` between its two ends, at `time`, from 0
+// when the shutter opens to 1 when it closes. Any hit will do, so this costs
+// less than finding the nearest. False when there is no TLAS. Never allocates
+// or locks.
+[[nodiscard]] bool IsOccluded(RTCScene UMBRA_NULLABLE top,
+                              const integrator::ShadowRay& ray, float time)
+    [[clang::nonblocking]];
+
+// The instance that `hit` met, of `held`'s TLAS since its last commit. Never
+// allocates or locks.
+[[nodiscard]] const Placement& PlacementOf(const Held& held UMBRA_LIFETIMEBOUND,
+                                           const Hit& hit)
+    [[clang::nonblocking]];
 
 // The base color of what `hit` met, which Intersect found in the TLAS
 // of `held` since its last commit, linear RGB in ACEScg: its material's,

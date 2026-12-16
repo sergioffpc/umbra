@@ -11,8 +11,8 @@ directory, under `renders/` in the directory it is rendered from (see
   right, a white back wall, a beige floor and a light gray ceiling, and two
   blocks, the short one yellow and the tall one blue. The measured box is
   white but for its two side walls: each of its white surfaces has a color
-  of its own here, so that the unlit renders of the placeholder integrator
-  tell them apart. Its meshes are the measured polygons, rendered as
+  of its own here, so that the albedo tells them apart. The light has 60 nits,
+  which makes the walls about 1 nit bright, as a viewer shows best. Its meshes are the measured polygons, rendered as
   authored, not subdivided. It renders a 512×512
   product, `renders/cornell_box/final/default/cornell_box.exr`, at 256
   samples per pixel, with the color, albedo, normal, depth and denoised
@@ -24,7 +24,7 @@ To render it on every device, from a directory of your own:
 umbra render <repository>/examples/cornell_box.usda
 ```
 
-`--devices=cpu0` or `--devices=gpu0` picks the devices, and
+`--devices=cpu0` picks the devices, and
 `--display=tev` shows the frame in tev as it renders, or
 `--display=tev://<host>[:<port>]` in a tev elsewhere.
 

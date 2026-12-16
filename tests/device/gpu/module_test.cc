@@ -3,8 +3,14 @@
 //
 // Checks that a GPU device, loaded through the GPU module, traces the same
 // first hits as the CPU device: the depth, the geometric normal and the
-// base color, as color and albedo, of every pixel agree, but for a few
-// pixels on edges.
+// base color, as the albedo, of every pixel agree, but for a few pixels on
+// edges.
+//
+// The color of the two is not the same: a CPU device renders direct light, and
+// a GPU device the placeholder (include/umbra/integrator/placeholder.h), which
+// shows each base color as light. So the GPU's color is compared with what that
+// single-source code gives on the host, for the first hits of the CPU's film.
+// It checks the GPU's uplift, its wavelengths and its reduction to XYZ.
 //
 // The two devices trace with independent ray tracers, Embree on the CPU
 // (src/device/cpu/trace.h) and OptiX on the GPU
@@ -39,6 +45,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -46,8 +53,11 @@
 #include <vector>
 
 #include "device_agreement.h"
+#include "umbra/camera/camera_rays.h"
+#include "umbra/camera/frame_camera.h"
 #include "umbra/core/quantity.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/color.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
@@ -55,9 +65,15 @@
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/embree.h"
+#include "umbra/film/accumulation.h"
+#include "umbra/integrator/camera_samples.h"
+#include "umbra/integrator/placeholder.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
+#include "umbra/sampling/sampler.h"
+#include "umbra/spectrum/spectral_tables.h"
+#include "umbra/spectrum/uplift.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -201,6 +217,13 @@ constexpr std::array<std::uint32_t, 12> kCubeTriangleMaterials = {
     0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1,
 };
 
+// The colors of the lights of Scene, the sphere's and the rect's.
+constexpr device::Color kSphereColor{.rgb = {1.0F, 0.9F, 0.7F}};
+constexpr device::Color kRectColor{.rgb = {0.6F, 0.8F, 1.0F}};
+
+// The samples per pixel of Render.
+constexpr std::uint32_t kSamples = 4;
+
 // The scene both devices render: a ground; a cube placed three times, one
 // of which moves within the shutter; a cube whose points deform within it;
 // a sphere light and a tilted rect light, each of its own color.
@@ -263,11 +286,14 @@ class Scene {
               sphere_instances_),
         Light(1, "/rect",
               device::Light::Rect{
-                  .width = Meters(2.0), .height = Meters(1.0), .texture = {}},
+                  .width = Meters(2.0),
+                  .height = Meters(1.0),
+                  .texture = {},
+              },
               rect_instances_),
     };
-    lights_.at(0).color = {.rgb = {1.0F, 0.9F, 0.7F}};
-    lights_.at(1).color = {.rgb = {0.6F, 0.8F, 1.0F}};
+    lights_.at(0).color = kSphereColor;
+    lights_.at(1).color = kRectColor;
     device::Camera camera;
     camera.path = "/camera";
     camera.camera_to_world = camera_at_;
@@ -360,8 +386,8 @@ constexpr std::size_t kPixels =
     static_cast<std::size_t>(kResolution.at(0)) * kResolution.at(1);
 
 // The render buffers of a render, every var of which comes from the first
-// hit alone: depth in meters (+∞ on a miss), the normal in world space, and
-// the base color, as RGB color and as albedo.
+// hit alone on a GPU device: depth in meters (+∞ on a miss), the normal in
+// world space, the base color as the albedo, and the color it shows as light.
 struct Buffers {
   std::vector<float> depth = std::vector<float>(kPixels);
   std::vector<float> normal = std::vector<float>(3 * kPixels);
@@ -410,7 +436,7 @@ Buffers Render(device::Device& device, std::uint32_t number = 0) {
                       .y_end = kResolution.at(1),
                   },
           },
-      .samples_per_pixel = 4,
+      .samples_per_pixel = kSamples,
       .vars = vars,
   };
   device::PassCounter passes(frame.samples_per_pixel);
@@ -440,12 +466,88 @@ std::unique_ptr<device::Device> UsableGpu(const Module& module) {
   return created.has_value() ? *std::move(created) : nullptr;
 }
 
+// What each pixel's base color is the color of: a light's, when it is one of
+// the scene's lights', and a surface's otherwise.
+spectrum::SpectralKind KindOf(const device::Color& base_color) {
+  const auto is = [&](const device::Color& light) {
+    return std::ranges::equal(
+        base_color.rgb, light.rgb,
+        [](float lhs, float rhs) { return std::abs(lhs - rhs) <= 1e-5F; });
+  };
+  return is(kSphereColor) || is(kRectColor)
+             ? spectrum::SpectralKind::kIlluminant
+             : spectrum::SpectralKind::kReflectance;
+}
+
+// The color the placeholder gives frame `number` for the first hits of `films`,
+// computed on the host: in each pixel, every sample meets its mean albedo. That
+// is what the GPU must render, except in the pixels whose samples meet more
+// than one base color.
+std::vector<float> PlaceholderColor(const Buffers& films,
+                                    std::uint32_t number) {
+  std::vector<std::byte> cache(sampling::kSamplerCacheSize);
+  sampling::InitializeSamplerCache(cache);
+  const auto tables = std::make_unique<spectrum::SpectralTables>();
+  spectrum::InitializeSpectralTables(*tables);
+  // The color depends on no camera ray, which the trace below ignores.
+  Scene scene;
+  const device::ChangeSet changes = scene.Changes();
+  const camera::CameraModel camera = camera::MakeCameraModel(
+      changes.cameras.added.front(),
+      {
+          .shutter = {.open = -0.25, .close = 0.25},
+          .camera = device::CameraId{0},
+          .image = {.resolution = kResolution, .window = {}},
+          .samples_per_pixel = kSamples,
+          .vars = {},
+      });
+  const integrator::PixelSampling sampling{
+      .camera = &camera,
+      .sampler_cache = cache.data(),
+      .spectral_tables = tables.get(),
+      .frame = number,
+      .passes = {.first = 0, .end = kSamples},
+  };
+  std::vector<float> color;
+  for (std::int32_t row = 0; row < kResolution.at(1); ++row) {
+    for (std::int32_t column = 0; column < kResolution.at(0); ++column) {
+      const std::size_t first = color.size();
+      const device::Color base_color{
+          .rgb =
+              {
+                  films.albedo.at(first),
+                  films.albedo.at(first + 1),
+                  films.albedo.at(first + 2),
+              },
+      };
+      const film::PixelValue value = integrator::PlaceholderPixel(
+          sampling, column, row, [&](const camera::CameraRay& /*ray*/) {
+            return integrator::FirstHit{
+                .distance = core::Meters<float>(1.0F),
+                .base_color = base_color,
+                .kind = KindOf(base_color),
+            };
+          });
+      std::ranges::copy(value.color.xyz, std::back_inserter(color));
+    }
+  }
+  return color;
+}
+
+// How closely the GPU's color must match the placeholder's on the host. A pixel
+// whose samples meet two base colors shows the mean of two spectra, and not the
+// spectrum of their mean. Such pixels lie on the edges between the scene's
+// colors, at most one in ten.
+constexpr integrator::testing::Agreement kColorAgreement{
+    .most_mismatches = kPixels / 10,
+};
+
 // How closely the films must agree: rounding, but for the edge pixels.
 constexpr integrator::testing::Agreement kAgreement =
     integrator::testing::EdgeAgreement(kPixels);
 
-// The GPU's depth, normals, colors and albedos match the CPU's within
-// kAgreement, on an image most of whose rays hit.
+// The GPU's depth, normals and albedos match the CPU's within kAgreement, and
+// its colors the placeholder's, on an image most of whose rays hit.
 TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();
@@ -469,18 +571,20 @@ TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
   using integrator::testing::FilmsAgree;
   EXPECT_TRUE(FilmsAgree(expected.depth, actual.depth, 1, kAgreement));
   EXPECT_TRUE(FilmsAgree(expected.normal, actual.normal, 3, kAgreement));
-  EXPECT_TRUE(FilmsAgree(expected.color, actual.color, 3, kAgreement));
   EXPECT_TRUE(FilmsAgree(expected.albedo, actual.albedo, 3, kAgreement));
-  // The colors are those of the materials and lights, not all one: the
+  EXPECT_TRUE(FilmsAgree(PlaceholderColor(expected, 0), actual.color, 3,
+                         kColorAgreement));
+  // The base colors are those of the materials and lights, not all one: the
   // ground's red covers part of the image.
-  EXPECT_NE(std::ranges::min(expected.color), std::ranges::max(expected.color));
+  EXPECT_NE(std::ranges::min(expected.albedo),
+            std::ranges::max(expected.albedo));
   // Most rays hit something: the comparison is not of two empty images.
   EXPECT_GT(std::ranges::count_if(
                 expected.depth, [](float depth) { return !std::isinf(depth); }),
             static_cast<std::ptrdiff_t>(kPixels / 4));
 }
 
-// Through a thin lens, by a moving camera, the GPU's depth and colors match
+// Through a thin lens, by a moving camera, the GPU's depth and albedos match
 // the CPU's within kAgreement: both devices cast the same camera rays, from
 // the same points of the lens at the same times, at the first frame of a run
 // and at a later one, whose rays are others.
@@ -507,7 +611,7 @@ TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
     const Buffers actual = Render(*gpu, number);
     EXPECT_TRUE(FilmsAgree(expected.depth, actual.depth, 1, kAgreement))
         << "frame " << number;
-    EXPECT_TRUE(FilmsAgree(expected.color, actual.color, 3, kAgreement))
+    EXPECT_TRUE(FilmsAgree(expected.albedo, actual.albedo, 3, kAgreement))
         << "frame " << number;
     // Not an empty image: the depth varies over it, as the scene does.
     EXPECT_NE(std::ranges::min(expected.depth),

@@ -115,9 +115,9 @@ void __libc_free(void* pointer) noexcept;
 
 namespace {
 
-// The integrator the devices render with; see
-// include/umbra/integrator/placeholder.h.
-constexpr std::string_view kIntegrator = "placeholder";
+// The integrator the CPU devices render with; see
+// include/umbra/integrator/direct_light.h.
+constexpr std::string_view kIntegrator = "direct-light";
 
 // The flags a run starts from, before the command line's.
 constexpr std::string_view kDefaultFlags[] = {

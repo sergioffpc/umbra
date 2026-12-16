@@ -28,6 +28,13 @@ extern "C" void rtcIntersect1(RTCScene, struct RTCRayHit*,
                               struct RTCIntersectArguments* UMBRA_NULLABLE)
     [[clang::nonblocking]];
 
+// Finds out whether a ray meets anything in a committed scene. Like
+// rtcIntersect1, it runs on the calling thread and calls the geometries'
+// nonblocking callbacks.
+extern "C" void rtcOccluded1(RTCScene, struct RTCRay*,
+                             struct RTCOccludedArguments* UMBRA_NULLABLE)
+    [[clang::nonblocking]];
+
 // Reads an instance's transform at a time from a committed scene.
 extern "C" void rtcGetGeometryTransformFromScene(RTCScene, unsigned int, float,
                                                  enum RTCFormat, void*)

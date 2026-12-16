@@ -23,6 +23,9 @@
 //    BVH, an object's or a light's, is carried to world space by the
 //    instance's transform at the ray's time, and turned to face the ray.
 //
+// IsOccluded fills Embree's ray alone, and rtcOccluded1 stops at the first
+// thing it meets.
+//
 // BaseColorOf looks the hit up by id in the colors the commit resolved,
 // checking the id against their count.
 
@@ -37,6 +40,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <type_traits>
 #include <utility>
 
 #include "bvh.h"
@@ -47,7 +51,10 @@
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/conversions.h"
 #include "umbra/ext/embree/nonblocking.h"
+#include "umbra/integrator/direct_light.h"
+#include "umbra/light/emitter.h"
 #include "umbra/material/base_color.h"
+#include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
@@ -55,37 +62,56 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
-// Embree's ray and hit record for `ray`, ready for rtcIntersect1: the ray
-// as given, its mask all ones so that every geometry is visible (umbra
-// sets no geometry masks), and the geometry and instance ids invalid,
-// which is how Embree reports a miss.
+// `ray` as Embree's. Its mask is all ones, so it sees every geometry, since
+// umbra sets no geometry masks.
+RTCRay RayOf(const Ray& ray) [[clang::nonblocking]] {
+  RTCRay traced{};
+  traced.org_x = ray.origin.x();
+  traced.org_y = ray.origin.y();
+  traced.org_z = ray.origin.z();
+  traced.dir_x = ray.direction.x();
+  traced.dir_y = ray.direction.y();
+  traced.dir_z = ray.direction.z();
+  ext::embree::SetRange(traced, ray.t_min, ray.t_max);
+  traced.time = ray.time;
+  traced.mask = ~0U;
+  return traced;
+}
+
+// Embree's ray and hit record for `ray`, ready for rtcIntersect1. Its geometry
+// and instance ids are invalid, which is how Embree reports a miss.
 RTCRayHit RayHitOf(const Ray& ray) [[clang::nonblocking]] {
   RTCRayHit ray_hit{};
-  ray_hit.ray.org_x = ray.origin.x();
-  ray_hit.ray.org_y = ray.origin.y();
-  ray_hit.ray.org_z = ray.origin.z();
-  ray_hit.ray.dir_x = ray.direction.x();
-  ray_hit.ray.dir_y = ray.direction.y();
-  ray_hit.ray.dir_z = ray.direction.z();
-  ext::embree::SetRange(ray_hit.ray, ray.t_min, ray.t_max);
-  ray_hit.ray.time = ray.time;
-  ray_hit.ray.mask = ~0U;
+  ray_hit.ray = RayOf(ray);
   ray_hit.hit.geomID = RTC_INVALID_GEOMETRY_ID;
   ray_hit.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
   return ray_hit;
 }
 
-// The geometric normal of `ray_hit`, in `Space`, the space of the BVH the
-// instance it met places, carried to world space by that instance's
-// transform at the ray's time, and turned to face the ray, so that a
-// two-sided surface shows the side the ray came from. Embree's normal is
-// not of unit length, and is normalized as it becomes a normal; the
-// transform carries it by its cofactor matrix (see
-// include/umbra/math/transform.h), which flips it when the transform
-// mirrors, a flip that turning it to face the ray undoes.
+// How the surface at a hit faces the ray that met it.
+struct Facing {
+  // The geometric normal, in the world, turned to face the ray.
+  math::Normalf<math::World> normal;
+  // The side the ray met.
+  HitSide side = HitSide::kFront;
+};
+
+// How the surface that `ray_hit` met faces `ray`. Embree gives its normal in
+// `Space`, the space of the BVH the instance places. Three steps bring it to
+// the world:
+//
+// 1. The normal is made of unit length, which Embree's is not.
+// 2. The instance's transform at the ray's time carries it, by its cofactor
+//    matrix (include/umbra/math/transform.h).
+// 3. The normal is turned to face the ray, so a two-sided surface shows the
+//    side the ray came from.
+//
+// A transform that mirrors turns a normal over in step 2. That does not matter
+// to a prototype, whose sides look alike. It does to a light, which emits from
+// one side, so light::EmittingSide turns it back first.
 template <typename Space>
-math::Normalf<math::World> WorldNormal(RTCScene top, const RTCRayHit& ray_hit,
-                                       const Ray& ray) [[clang::nonblocking]] {
+Facing FacingOf(RTCScene top, const RTCRayHit& ray_hit, const Ray& ray)
+    [[clang::nonblocking]] {
   const auto normal = math::Normalf<Space>::Along(
       {ray_hit.hit.Ng_x, ray_hit.hit.Ng_y, ray_hit.hit.Ng_z});
   // Embree's column-major 4×4 matrix for column vectors is, number for
@@ -94,8 +120,19 @@ math::Normalf<math::World> WorldNormal(RTCScene top, const RTCRayHit& ray_hit,
   math::Transformf<Space, math::World> to_world;
   rtcGetGeometryTransformFromScene(top, ray_hit.hit.instID[0], ray.time,
                                    RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, &to_world);
-  const math::Normalf<math::World> world = to_world(normal);
-  return math::Dot(world, ray.direction) > 0.0F ? -world : world;
+  if constexpr (std::is_same_v<Space, math::Light>) {
+    const math::Normalf<math::World> emitting =
+        light::EmittingSide(to_world, normal);
+    return math::Dot(emitting, ray.direction) > 0.0F
+               ? Facing{.normal = -emitting, .side = HitSide::kBack}
+               : Facing{.normal = emitting, .side = HitSide::kFront};
+  } else {
+    const math::Normalf<math::World> world = to_world(normal);
+    return {
+        .normal = math::Dot(world, ray.direction) > 0.0F ? -world : world,
+        .side = HitSide::kFront,
+    };
+  }
 }
 
 // The material of the triangle `primitive` of the prototype `placement`
@@ -138,19 +175,45 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
   const Placement& placement =
       placements.subspan(ray_hit.hit.instID[0], 1).front();
   const bool prototype = placement.kind == HitKind::kPrototype;
+  // Embree's normal is in the object's space for a prototype, and in the
+  // light's for a light.
+  const Facing facing = prototype ? FacingOf<math::Object>(top, ray_hit, ray)
+                                  : FacingOf<math::Light>(top, ray_hit, ray);
   return Hit{
       .kind = placement.kind,
       .id = placement.id,
       .instance = placement.instance,
+      .placement = ray_hit.hit.instID[0],
+      .side = facing.side,
       // A light's user geometry has one primitive.
       .primitive = prototype ? ray_hit.hit.primID : 0U,
       .parameter = ext::embree::HitParameterOf(ray_hit.ray),
-      // In the object's space for a prototype, the light's for a light.
-      .normal = prototype ? WorldNormal<math::Object>(top, ray_hit, ray)
-                          : WorldNormal<math::Light>(top, ray_hit, ray),
+      .normal = facing.normal,
       .material =
           prototype ? MaterialOf(placement, ray_hit.hit.primID) : std::nullopt,
   };
+}
+
+bool IsOccluded(RTCScene UMBRA_NULLABLE top, const integrator::ShadowRay& ray,
+                float time) [[clang::nonblocking]] {
+  if (top == nullptr) {
+    return false;
+  }
+  RTCRay traced = RayOf({
+      .origin = ray.origin,
+      .direction = ray.direction,
+      .time = time,
+      .t_min = math::RayParameter<float>(0.0F),
+      .t_max = math::RayParameter<float>(1.0F),
+  });
+  // Default occlusion arguments: any hit, with no filter function.
+  rtcOccluded1(top, &traced, nullptr);
+  return ext::embree::IsOccluded(traced);
+}
+
+const Placement& PlacementOf(const Held& held, const Hit& hit)
+    [[clang::nonblocking]] {
+  return std::span(held.placements).subspan(hit.placement, 1).front();
 }
 
 device::Color BaseColorOf(const Held& held, const Hit& hit)

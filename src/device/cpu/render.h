@@ -6,19 +6,22 @@
 // from the counter every device shares, and the hand-off of its film to the
 // host (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 //
-// The integrator is a placeholder: each sample of a pixel is one camera
-// ray, traced to its first hit, and each batch's mean is taken into the
-// pixel's running mean, as include/umbra/integrator/placeholder.h and
-// include/umbra/film/accumulation.h give it. See
-// include/umbra/device/pass_counter.h for sample passes and the counter devices
-// share, include/umbra/camera/camera_rays.h for the camera rays,
-// include/umbra/sampling/sampler.h for the sampler and src/device/cpu/trace.h
-// for how a ray is traced. A batch is one pass or more over every pixel, cut
-// into square tiles of the data window, each rendered by one of the arena's
-// threads through every pass of the batch before it takes another: its rays
-// start side by side, so they meet the same nodes of the BVHs, and the
-// pixels it writes are few enough to stay in its core's caches
+// Each sample of a pixel is one path, which carries direct light
+// (include/umbra/integrator/direct_light.h). The mean of a batch's paths joins
+// the pixel's running mean (include/umbra/film/accumulation.h).
+//
+// A batch is one pass or more over every pixel. It is cut into square tiles of
+// the data window. One thread of the arena renders a tile through every pass of
+// the batch, and then takes another tile. The rays of a tile start side by
+// side, so they meet the same nodes of the BVHs. The tile's pixels are few
+// enough to stay in the core's caches
 // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+// Within a tile, the thread carries its paths through stages, in a buffer of
+// its own (src/device/cpu/paths.h).
+//
+// See include/umbra/device/pass_counter.h for sample passes and the counter
+// devices share, and src/device/cpu/trace.h for how a ray is traced.
+//
 // Within a batch the render neither allocates nor locks
 // (docs/adr/0003-no-allocations-on-the-hot-path.md), and reads only the
 // device's render state, made on its arena: its BVHs, its film, its
@@ -36,6 +39,7 @@
 #include <vector>
 
 #include "held.h"
+#include "paths.h"
 #include "umbra/camera/camera_rays.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
@@ -99,6 +103,9 @@ struct RenderState {
   Film film;
   // The product and the batch it renders.
   BatchInputs inputs;
+  // The paths of each thread of the arena, by the thread's index in it. Made as
+  // the first product starts, and never read before they are written.
+  std::vector<std::unique_ptr<PathBuffer>> paths;
   // The side of its tiles, in pixels; at least 1.
   std::int32_t tile_size = kTileSize;
 };
@@ -113,8 +120,9 @@ struct RenderState {
 // describes, of `camera`, with a film of `layout` over its data window:
 // initializes the sampler's cache and the spectral tables the first time, grows
 // the film when it is too small, and copies the camera, the layout, the window
-// and the frame's number into its inputs. Logs, as the device `name` at debug
-// level, the NUMA node of what it allocates.
+// and the frame's number into its inputs. It also makes the threads' path
+// buffers the first time. Logs, as the device `name` at debug level, the NUMA
+// node of what it allocates.
 void StartProduct(RenderState& state, const camera::CameraModel& camera,
                   const device::FilmLayout& layout,
                   const device::FrameParameters& frame, std::string_view name);

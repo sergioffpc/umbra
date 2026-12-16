@@ -21,7 +21,9 @@
 // 5. It builds, refits or rebuilds the BVH of each prototype as planned,
 //    in parallel on the arena, then builds the BVH of each light's shape.
 // 6. It rebuilds the TLAS from every prototype's and shaped light's
-//    instances, each placement with the prototype's materials.
+//    instances. Each placement holds the prototype's materials, or the light's
+//    emitter. The emitters are made anew too, with the probability of choosing
+//    each (include/umbra/light/emitter.h).
 // 7. It resolves the base color of every material network held, and takes
 //    every light's color, into tables by id (device::ValuesById), as the
 //    base color is resolved by include/umbra/material/base_color.h.
@@ -45,7 +47,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -63,6 +64,7 @@
 #include "umbra/device/held_prims.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/render_data.h"
+#include "umbra/light/emitter.h"
 #include "umbra/light/light_shapes.h"
 #include "umbra/material/base_color.h"
 
@@ -358,36 +360,55 @@ Status CommitCopies(device::IdTable<Copy<View>, Id>& table,
   });
 }
 
-// Places every instance of `record`, of the prim `prim` of `kind`, in
-// `top`, numbering them in the order of its instances.
-template <typename Record>
-void PlaceInstances(const Record& record, HitKind kind, std::uint32_t prim,
-                    Tlas& top) {
-  Placement placement{
-      .kind = kind,
-      .id = prim,
-      .instance = 0,
-      .materials = {},
-      .triangle_materials = {},
-  };
-  // A prototype's hits name the material of their triangle.
-  if constexpr (std::is_same_v<Record, PrototypeRecord>) {
-    placement.materials = record.copy.view.materials;
-    placement.triangle_materials = record.copy.view.triangle_materials;
-  }
-  for (const auto& placed : record.copy.view.instances) {
-    top.Add(record.bvh, placed, placement);
-    ++placement.instance;
-  }
+// Places every instance of every prototype of `prototypes` in `top`, in the
+// order of its instances.
+void PlacePrototypes(
+    const device::IdTable<PrototypeRecord, device::PrototypeId>& prototypes,
+    Tlas& top) {
+  prototypes.ForEach(
+      [&](device::PrototypeId prim, const PrototypeRecord& record) {
+        Placement placement{
+            .kind = HitKind::kPrototype,
+            .id = std::to_underlying(prim),
+            // A prototype's hits name the material of their triangle.
+            .materials = record.copy.view.materials,
+            .triangle_materials = record.copy.view.triangle_materials,
+            .reach = {},
+        };
+        for (const auto& placed : record.copy.view.instances) {
+          top.Add(record.bvh, placed, placement);
+          ++placement.instance;
+        }
+      });
 }
 
-// Places every instance of the records of `table` in `top`.
-template <typename Record, typename Id>
-void PlaceAll(const device::IdTable<Record, Id>& table, HitKind kind,
-              Tlas& top) {
-  table.ForEach([&](Id prim, const Record& record) {
-    PlaceInstances(record, kind, std::to_underlying(prim), top);
+// Places every instance of every light of `lights` that has a shape in `top`,
+// and makes an emitter of each, in the same order. So a hit on an instance
+// names its emitter.
+light::EmitterArrays PlaceLights(
+    const device::IdTable<LightRecord, device::LightId>& lights, Tlas& top) {
+  light::EmitterArrays emitters;
+  lights.ForEach([&](device::LightId prim, const LightRecord& record) {
+    if (!record.shape.has_value()) {
+      return;
+    }
+    Placement placement{
+        .kind = HitKind::kLight,
+        .id = std::to_underlying(prim),
+        .materials = {},
+        .triangle_materials = {},
+        .emitter = static_cast<std::uint32_t>(emitters.emitters.size()),
+        .reach = {},
+    };
+    light::AddEmitters(record.copy.view, emitters);
+    for (const auto& placed : record.copy.view.instances) {
+      top.Add(record.bvh, placed, placement);
+      ++placement.instance;
+      ++placement.emitter;
+    }
   });
+  light::FinishEmitters(emitters);
+  return emitters;
 }
 
 // Resolves the base color of every material network held, and takes the
@@ -405,18 +426,19 @@ void ResolveColors(Held& held, const device::IdCounts& ids) {
       [](const LightRecord& light) { return light.copy.view.color; });
 }
 
-// Builds a new TLAS of every instance of every prototype and shaped
-// light held, and replaces the old one with it and its placements.
+// Builds a new TLAS of every instance of every prototype and shaped light held,
+// and the emitters of those lights. Replaces the old ones with them.
 Status RebuildTlas(Held& held, RTCDevice device) {
   Tlas top(device);
-  PlaceAll(held.prototypes, HitKind::kPrototype, top);
-  PlaceAll(held.lights, HitKind::kLight, top);
+  PlacePrototypes(held.prototypes, top);
+  light::EmitterArrays emitters = PlaceLights(held.lights, top);
   auto built = std::move(top).Build();
   if (!built.has_value()) {
     return std::unexpected(std::move(built.error()));
   }
   held.top = std::move(built->first);
   held.placements = std::move(built->second);
+  held.emitters = std::move(emitters);
   return {};
 }
 
@@ -520,6 +542,14 @@ Status BuildAll(Held& held, const device::ChangeSet& changes,
           [&] { return BuildLights(held, changes.lights.updated, device); });
 }
 
+// The bytes of `emitters`.
+std::uint64_t EmitterBytes(const light::EmitterArrays& emitters) {
+  return (emitters.emitters.capacity() * sizeof(light::Emitter)) +
+         (emitters.placements.capacity() * sizeof(light::Placement)) +
+         (emitters.powers.capacity() * sizeof(double)) +
+         (emitters.cumulative.capacity() * sizeof(float));
+}
+
 }  // namespace
 
 Status Commit(Held& held, const device::ChangeSet& changes, RTCDevice device,
@@ -566,6 +596,7 @@ std::uint64_t HeldBytes(const Held& held) {
          TableBytes(held.materials, storage_bytes) +
          TableBytes(held.textures, storage_bytes) +
          (held.placements.capacity() * sizeof(Placement)) +
+         EmitterBytes(held.emitters) +
          ((held.base_colors.capacity() + held.light_colors.capacity()) *
           sizeof(device::Color));
 }

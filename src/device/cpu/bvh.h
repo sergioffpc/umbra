@@ -29,6 +29,7 @@
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
 #include "umbra/light/light_shapes.h"
+#include "umbra/math/reach.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -89,6 +90,13 @@ struct Placement {
   // TLAS; empty for a light.
   std::span<const device::MaterialId> materials;
   std::span<const std::uint32_t> triangle_materials;
+  // A light's emitter, by its index in the device's table of them
+  // (include/umbra/light/emitter.h); 0 for a prototype, which has none.
+  std::uint32_t emitter = 0;
+  // How large the numbers are that place its surface in the world, over the
+  // shutter. They bound the rounding of a point on it
+  // (include/umbra/math/reach.h). Tlas::Add fills it in.
+  math::Reach reach;
 };
 
 // The TLAS being built: an instance of a BVH per placement. It is
@@ -101,8 +109,8 @@ class Tlas {
 
   // Places `bvh` with the transforms of `instance`, a prototype's or a
   // light's, one time step per motion sample, and records `placement` for its
-  // instance id. Does nothing when `bvh` or the TLAS is null; an Embree
-  // failure shows at Build.
+  // instance id, with the reach of its surface. Does nothing when `bvh` or the
+  // TLAS is null; an Embree failure shows at Build.
   template <typename Space>
   void Add(const Scene& bvh, const device::Placement<Space>& instance,
            const Placement& placement);
