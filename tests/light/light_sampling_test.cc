@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of one light sample, drawn among all the lights for a point (see
+// include/umbra/light/light_sampling.h).
+//
+// The density returned must be the one the direction was drawn with. That holds
+// only if the choice of the light, the light's transform and the change to a
+// solid angle are all in it. The test uses a rect that its transform stretches
+// and tilts. It computes where each direction meets the rect's plane from the
+// geometry alone. The points there must be uniform over the rect, by the
+// chi-square test of tests/integrator/chi_square.h, and the density must be the
+// area one steradian covers there.
+//
+// Another test draws from two lights of different brightness, and checks that
+// the density holds the probability of each. The last ones cover a light seen
+// edge on, one its transform flattens, and one at the shaded point. Each could
+// divide by zero, and must give no light instead.
+
+#include "umbra/light/light_sampling.h"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cmath>
+#include <initializer_list>
+#include <memory>
+
+#include "chi_square.h"
+#include "placed_light.h"
+#include "seeded_uniforms.h"
+#include "umbra/core/quantity.h"
+#include "umbra/device/light.h"
+#include "umbra/light/emitter.h"
+#include "umbra/math/direction.h"
+#include "umbra/math/plane.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
+#include "umbra/sampling/density.h"
+#include "umbra/sampling/sampled_density.h"
+#include "umbra/sampling/spectral_density.h"
+#include "umbra/spectrum/sampled_spectrum.h"
+#include "umbra/spectrum/spectral_tables.h"
+#include "umbra/spectrum/wavelengths.h"
+
+namespace umbra::light {
+namespace {
+
+using integrator::testing::ChartDensity;
+using integrator::testing::ChartPoint;
+using integrator::testing::PlacedLight;
+// A length of a light's shape, as the render data hold it.
+using Meters = core::Meters<double>;
+// Where a light is placed.
+using ToWorld = math::Transformd<math::Light, math::World>;
+// A density of directions in the world.
+using Density = sampling::SolidAngleDensity<math::World>;
+
+// A rect 1 m by 1 m.
+const device::Light::Shape kSquare = device::Light::Rect{
+    .width = Meters(1.0),
+    .height = Meters(1.0),
+    .texture = {},
+};
+
+// Lights, and what samples them for a point at the origin.
+class Sampled {
+ public:
+  explicit Sampled(std::initializer_list<const device::Light*> lights) {
+    spectrum::InitializeSpectralTables(*tables_);
+    for (const device::Light* const light : lights) {
+      AddEmitters(*light, arrays_);
+    }
+    FinishEmitters(arrays_);
+  }
+
+  // The sample at `uniforms`, at `time`.
+  [[nodiscard]] LightSample At(const LightUniforms& uniforms,
+                               float time = 0.0F) const {
+    return SampleLight(
+        arrays_.View(),
+        {.point = {}, .time = time, .wavelengths = &wavelengths_}, uniforms,
+        *tables_);
+  }
+
+ private:
+  // The emitters of the lights.
+  EmitterArrays arrays_;
+  // The tables their colors are uplifted by.
+  std::unique_ptr<spectrum::SpectralTables> tables_ =
+      std::make_unique<spectrum::SpectralTables>();
+  // Those of the path.
+  spectrum::PathWavelengths wavelengths_ = spectrum::SampleWavelengths(0.4F);
+};
+
+// The density `sample` was drawn with.
+float DensityOf(const LightSample& sample) {
+  return sample.density.Visit(
+      [](const sampling::SpectralDensity<Density>& density) {
+        return density.Mean().Value();
+      },
+      [](sampling::Delta /*delta*/) { return 0.0F; });
+}
+
+// A rect stretched to 2 m by 0.5 m, tilted by 0.6 rad about X and raised 1.5 m,
+// so that its −Z side looks down on the origin.
+ToWorld Tilted() {
+  return ToWorld::Scaling(2.0, 0.5, 1.0) *
+         math::Transformd<math::World, math::World>::EulerRotation(
+             core::Radians<double>(0.6), core::Radians<double>(0.0),
+             core::Radians<double>(0.0)) *
+         math::Transformd<math::World, math::World>::Translation(0.2, 0.3, 1.5);
+}
+
+// Where a direction from the origin meets the plane of the tilted rect, worked
+// out from the geometry.
+struct PlaneHit {
+  // In the rect's own axes as the world holds them, in meters from its center.
+  ChartPoint on_rect;
+  // d² / |cos θ'|, with d the distance and θ' the angle to the rect's normal:
+  // how many square meters of the plane a steradian about the direction holds.
+  double per_steradian = 0.0;
+};
+
+// That of the direction of `sample`.
+PlaneHit Meet(const LightSample& sample) {
+  const std::array direction = {
+      static_cast<double>(sample.direction.x()),
+      static_cast<double>(sample.direction.y()),
+      static_cast<double>(sample.direction.z()),
+  };
+  // The rect's frame: its center, the tilted Y axis and its normal.
+  constexpr std::array kCenter = {0.2, 0.3, 1.5};
+  const std::array across = {0.0, std::cos(0.6), std::sin(0.6)};
+  const std::array normal = {0.0, std::sin(0.6), -std::cos(0.6)};
+  const auto dot = [](const std::array<double, 3>& a,
+                      const std::array<double, 3>& b) {
+    return (a.at(0) * b.at(0)) + (a.at(1) * b.at(1)) + (a.at(2) * b.at(2));
+  };
+  const double cosine = dot(direction, normal);
+  const double distance = dot(kCenter, normal) / cosine;
+  const std::array from_center = {
+      (distance * direction.at(0)) - kCenter.at(0),
+      (distance * direction.at(1)) - kCenter.at(1),
+      (distance * direction.at(2)) - kCenter.at(2),
+  };
+  return {
+      .on_rect = {from_center.at(0), dot(from_center, across)},
+      .per_steradian = distance * distance / std::abs(cosine),
+  };
+}
+// The rect has an area of 1 m² in the world, and the directions meet it
+// uniformly. So their density per steradian is the area that one steradian
+// covers there, which is the density SampleLight must return.
+TEST(SampleLightTest, FollowsItsDensityOverDirections) {
+  const PlacedLight rect(kSquare, {Tilted()});
+  const Sampled lights({&rect.light});
+  const auto sampler = [&](const math::Point2f<math::UnitSquare>& uniform) {
+    return Meet(lights.At({.choice = 0.5F, .point = uniform})).on_rect;
+  };
+  const auto density = [](const ChartPoint& /*point*/) {
+    return ChartDensity(1.0F);
+  };
+  // A little past the edges, where rounding may leave a point.
+  constexpr double kEdge = 1.0 + 1e-5;
+  EXPECT_TRUE(
+      integrator::testing::FollowsDensity(sampler, density,
+                                          {
+                                              .min = {-kEdge, -0.25 * kEdge},
+                                              .max = {kEdge, 0.25 * kEdge},
+                                              .columns = 32,
+                                              .rows = 32,
+                                          },
+                                          1000000));
+  integrator::testing::SeededUniforms uniforms;
+  for (int draw = 0; draw < 1000; ++draw) {
+    const LightSample sample =
+        lights.At({.choice = 0.5F, .point = uniforms.NextPair()});
+    const double expected = Meet(sample).per_steradian;
+    EXPECT_NEAR(static_cast<double>(DensityOf(sample)), expected,
+                1e-4 * expected);
+  }
+}
+
+// Two lights have the same size, and one is three times as bright. So they are
+// chosen with probabilities 1/4 and 3/4, which multiply the density of a point.
+TEST(SampleLightTest, ReturnsTheProbabilityOfTheChoiceInItsDensity) {
+  const PlacedLight rect(kSquare, {Tilted()});
+  PlacedLight bright(kSquare, {Tilted()});
+  bright.light.intensity = 3.0F;
+  const Sampled alone({&rect.light});
+  const Sampled both({&rect.light, &bright.light});
+  const math::Point2f<math::UnitSquare> point(0.3F, 0.7F);
+  const float density = DensityOf(alone.At({.choice = 0.5F, .point = point}));
+  const LightSample first = both.At({.choice = 0.2F, .point = point});
+  EXPECT_EQ(first.emitter, 0U);
+  EXPECT_FLOAT_EQ(DensityOf(first), 0.25F * density);
+  const LightSample second = both.At({.choice = 0.3F, .point = point});
+  EXPECT_EQ(second.emitter, 1U);
+  EXPECT_FLOAT_EQ(DensityOf(second), 0.75F * density);
+  EXPECT_FLOAT_EQ(second.radiance.Lanes().front(),
+                  3.0F * first.radiance.Lanes().front());
+}
+
+// A light turned away gives nothing, with a density that is still its own.
+TEST(SampleLightTest, GivesNothingFromBehind) {
+  const PlacedLight away(kSquare, {ToWorld::Translation(0.0, 0.0, -2.0)});
+  const LightSample sample =
+      Sampled({&away.light}).At({.choice = 0.5F, .point = {0.5F, 0.5F}});
+  EXPECT_EQ(sample.radiance, spectrum::SampledSpectrum());
+  EXPECT_FLOAT_EQ(DensityOf(sample), 4.0F);
+}
+
+// Three lights have no finite density: one in a plane with the point, one that
+// its transform shrinks to nothing at the time of the path, and one drawn at
+// the point itself. None gives a NaN.
+TEST(SampleLightTest, GivesNothingWhereItHasNoDensity) {
+  const PlacedLight edge_on(kSquare, {ToWorld::Translation(3.0, 0.0, 0.0)});
+  const PlacedLight vanishing(kSquare, {
+                                           ToWorld::Translation(0.0, 0.0, 1.0),
+                                           ToWorld::Scaling(0.0, 0.0, 0.0),
+                                       });
+  const PlacedLight around(kSquare, {ToWorld()});
+  for (const device::Light* const light :
+       {&edge_on.light, &vanishing.light, &around.light}) {
+    const LightSample sample =
+        Sampled({light}).At({.choice = 0.5F, .point = {0.5F, 0.5F}}, 1.0F);
+    EXPECT_EQ(sample.radiance, spectrum::SampledSpectrum());
+    EXPECT_TRUE(std::isinf(DensityOf(sample)));
+    EXPECT_TRUE(math::IsUnitLength(sample.direction));
+    EXPECT_TRUE(math::IsUnitLength(sample.normal));
+  }
+}
+
+}  // namespace
+}  // namespace umbra::light

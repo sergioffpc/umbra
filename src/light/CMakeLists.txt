@@ -1,5 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 
-# Header-only: the shapes of the lights rays meet.
-umbra_add_module(light DEPENDS core device math)
+# The shapes of the lights, how points are drawn on them, and what they emit.
+# All of it is header-only, except the table of emitters that host code makes.
+umbra_add_module(
+  light
+  SOURCES
+  emitter.cc
+  DEPENDS
+  core
+  device
+  math
+  sampling
+  spectrum)
