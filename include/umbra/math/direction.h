@@ -8,7 +8,8 @@
 // (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md);
 // single-source, and never allocating
 // (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns what
-// a direction is, and why a cosine needs one.
+// a direction is, why a cosine needs one, and how near to 1 a length is
+// that of a unit vector.
 //
 // A direction is a vector of unit length: where a camera ray goes, the way
 // to a light. It is made only by normalizing a vector, which gives the
@@ -30,6 +31,11 @@
 // so. So the cosine is a function of its own, Cosine, which takes
 // directions and normals only; Dot, which takes vectors, gives the dot
 // product, of whatever length.
+//
+// The type does not say everything. The zero vector normalized is zero, and
+// a vector that holds an infinity or a NaN normalizes to NaN, so a function
+// that returns a direction or a normal it computed states, as its contract,
+// that it is of unit length: IsUnitLength (see CONTRIBUTING.md, "Contracts").
 
 #pragma once
 
@@ -48,6 +54,25 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::math {
 
+// How far from 1 the squared length of a unit vector may be: a vector
+// normalized in T, then carried by a rotation or narrowed from double, is of
+// unit length only to within its roundings, each of up to half an epsilon of
+// T, a few for the normalization and a dozen for a 3×3 product, doubled in
+// the square. 64 epsilons cover them with room, and are still under 10⁻⁵ in
+// float, far below any mistaken length.
+template <typename T>
+inline constexpr T kUnitLengthTolerance =
+    T{64} * std::numeric_limits<T>::epsilon();
+
+// Whether `vector` is of unit length, within kUnitLengthTolerance; one that
+// holds an infinity or a NaN is not.
+template <typename Space, typename T>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr bool IsUnitLength(
+    const Vector<Space, T>& vector) UMBRA_NONBLOCKING {
+  return Imath::equalWithAbsError(imath_internal::ToImath(vector).length2(),
+                                  T{1}, kUnitLengthTolerance<T>);
+}
+
 // A vector normalized, which makes the directions of unit length: declared
 // here for Direction to name it as a friend, defined after it.
 template <typename Space, typename T>
@@ -58,16 +83,14 @@ template <typename Space, typename T>
 class Direction {
  public:
   // `unit`, a vector its caller knows to be of unit length: the checked
-  // construction. Its length is checked by UMBRA_DEBUG_ASSERT, in a debug
-  // build only, so that it costs the hot path nothing in Release
+  // construction. Its length is checked by UMBRA_EXPECTS, in a debug build
+  // only, so that it costs the hot path nothing in Release
   // (docs/adr/0059-invariants-no-type-expresses-are-asserted.md); a vector
   // of any length is normalized instead (see Normalized).
   UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Direction FromUnit(
       const Vector<Space, T>& unit) UMBRA_NONBLOCKING {
-    UMBRA_DEBUG_ASSERT(
-        Imath::equalWithAbsError(imath_internal::ToImath(unit).length2(), T{1},
-                                 kTolerance),
-        "a direction is made from a vector of unit length");
+    UMBRA_EXPECTS(IsUnitLength(unit),
+                  "a direction is made from a vector of unit length");
     return Direction(imath_internal::ToImath(unit));
   }
   // The direction `other` is, in the precision of T: an explicit
@@ -107,14 +130,6 @@ class Direction {
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Imath::Vec3<T> ToImath() const {
     return {x_, y_, z_};
   }
-
-  // How far from 1 the squared length of a vector FromUnit takes may be: a
-  // vector normalized in T, then carried by a rotation or narrowed from
-  // double, is of unit length only to within its roundings, each of up to
-  // half an epsilon of T, a few for the normalization and a dozen for a
-  // 3×3 product, doubled in the square. 64 epsilons cover them with room,
-  // and are still under 10⁻⁵ in float, far below any mistaken length.
-  static constexpr T kTolerance = T{64} * std::numeric_limits<T>::epsilon();
 
   // Holds `unit`, of unit length.
   UMBRA_HOST_DEVICE constexpr explicit Direction(const Imath::Vec3<T>& unit)
@@ -208,6 +223,16 @@ template <>
 inline constexpr bool kOfUnitLength<Normal> = true;
 
 }  // namespace values_internal
+
+// Whether `value`, a direction or a normal, is of unit length, as its type
+// says: false for the zero that normalizing the zero vector gives, and for
+// the NaN of a vector that is not finite.
+template <template <typename, typename> class Kind, typename Space, typename T>
+  requires(values_internal::kOfUnitLength<Kind>)
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr bool IsUnitLength(
+    const Kind<Space, T>& value) UMBRA_NONBLOCKING {
+  return IsUnitLength(value.AsVector());
+}
 
 // The cosine of the angle between `left` and `right`, two values of unit
 // length of one space, directions or normals: their dot product, by

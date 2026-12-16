@@ -80,6 +80,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/math/direction.h"
+#include "umbra/math/scalar.h"
 #include "umbra/math/transform.h"
 #include "umbra/math/values.h"
 
@@ -116,7 +117,7 @@ class Density {
     // Laid out as its float, so that a GPU reads it as the host wrote it.
     static_assert(sizeof(Density) == sizeof(float));
     static_assert(std::is_trivially_copyable_v<Density>);
-    UMBRA_DEBUG_ASSERT(value >= 0.0F, "a density is never negative, nor NaN");
+    UMBRA_EXPECTS(value >= 0.0F, "a density is never negative, nor NaN");
   }
 
   // The raw number, per unit of `Measure`.
@@ -132,12 +133,16 @@ class Density {
   }
 
   // `contribution`, one wavelength of what the sample drawn with `density`
-  // carries, divided by it: the one step of the estimator a density is for.
-  // A strategy draws no sample where its density is 0, so it is not.
+  // carries, finite and not negative, divided by it: the one step of the
+  // estimator a density is for. A strategy draws no sample where its density
+  // is 0, so it is not.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr float operator/(
       float contribution, Density density) {
-    UMBRA_DEBUG_ASSERT(density.value_ > 0.0F,
-                       "a strategy draws no sample where its density is 0");
+    UMBRA_EXPECTS(contribution >= 0.0F &&
+                      contribution <= std::numeric_limits<float>::max(),
+                  "the light a sample carries is finite, and never negative");
+    UMBRA_EXPECTS(density.value_ > 0.0F,
+                  "a strategy draws no sample where its density is 0");
     return contribution / density.value_;
   }
 
@@ -177,8 +182,8 @@ class Probability {
     // Laid out as its float, so that a GPU reads it as the host wrote it.
     static_assert(sizeof(Probability) == sizeof(float));
     static_assert(std::is_trivially_copyable_v<Probability>);
-    UMBRA_DEBUG_ASSERT(value >= 0.0F && value <= 1.0F,
-                       "a probability lies within [0, 1]");
+    UMBRA_EXPECTS(math::IsWithinUnit(value),
+                  "a probability lies within [0, 1]");
   }
 
   // The raw number.
@@ -213,12 +218,18 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Density<Measure> operator*(
 // The density per unit solid angle, at `shaded`, of the direction to
 // `on_light`, a point of a light drawn with `density` per unit area where the
 // light's normal is `light_normal`: p_A d² / |cos θ|. Infinite where the
-// light is seen edge on, and where the two points are one.
+// light is seen edge on, and where the two points are one. `density` and the
+// points are finite: an infinite point, or a NaN, would pass for a light
+// seen edge on.
 template <typename Space>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr SolidAngleDensity<Space> ToSolidAngle(
     AreaDensity<Space> density, const math::Pointf<Space>& shaded,
     const math::Pointf<Space>& on_light,
     const math::Normalf<Space>& light_normal) UMBRA_NONBLOCKING {
+  UMBRA_EXPECTS(math::IsFinite(density.Value()),
+                "only a density per unit solid angle is infinite");
+  UMBRA_EXPECTS(math::IsFinite(shaded) && math::IsFinite(on_light),
+                "a ray meets a surface, and a light is sampled, at a point");
   // The direction between two points that are one is 0, and so is its cosine.
   const math::Normalization<Space, float> to_light =
       math::Normalized(on_light - shaded);
@@ -237,7 +248,10 @@ template <typename From, typename To>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr AreaDensity<To> ToSpace(
     AreaDensity<From> density, const math::Normalf<From>& normal,
     const math::Transformf<From, To>& transform) UMBRA_NONBLOCKING {
-  return AreaDensity<To>(density.Value() / math::AreaScale(transform, normal));
+  const float scale = math::AreaScale(transform, normal);
+  UMBRA_EXPECTS(scale > 0.0F && math::IsFinite(scale),
+                "a transform with an inverse flattens no area");
+  return AreaDensity<To>(density.Value() / scale);
 }
 
 // `density`, per unit solid angle at `direction`, in the space `transform`
@@ -247,8 +261,10 @@ template <typename From, typename To>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr SolidAngleDensity<To> ToSpace(
     SolidAngleDensity<From> density, const math::Directionf<From>& direction,
     const math::Transformf<From, To>& transform) UMBRA_NONBLOCKING {
-  return SolidAngleDensity<To>(density.Value() /
-                               math::SteradianScale(transform, direction));
+  const float scale = math::SteradianScale(transform, direction);
+  UMBRA_EXPECTS(scale > 0.0F && math::IsFinite(scale),
+                "a transform with an inverse flattens no solid angle");
+  return SolidAngleDensity<To>(density.Value() / scale);
 }
 
 }  // namespace umbra::sampling

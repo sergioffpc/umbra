@@ -298,12 +298,16 @@ UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
 UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
     UMBRA_NONBLOCKING {
   using pixel_filter_internal::InverseCumulative;
+  UMBRA_EXPECTS(math::IsWithinUnit(uniform),
+                "a uniform number is a fraction of the distribution");
   // Whether the offset lies right of the center, mirrored from the lower
   // half; 1 − u is exact in float there, where u ≥ 1/2.
   const bool mirrored = uniform > 0.5F;
   const float lower = mirrored ? 1.0F - uniform : uniform;
   // From s in [0, 1/2] to the offset in pixels from the center, left of it.
   const float offset = (InverseCumulative(lower) - 0.5F) * kPixelFilterWidth;
+  UMBRA_ENSURES(std::fabs(offset) <= 0.5F * kPixelFilterWidth,
+                "the root is solved within a bracket, the filter's width");
   return mirrored ? -offset : offset;
 }
 

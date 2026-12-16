@@ -57,12 +57,15 @@ class SampledDensity {
   // NOLINTBEGIN(misc-explicit-constructor): see above.
   // NOLINTBEGIN(google-explicit-constructor): see above.
 
-  // The sample drawn with `density`.
+  // The sample drawn with `density`, whose mean, the density it was drawn
+  // with, is not 0.
   UMBRA_HOST_DEVICE constexpr SampledDensity(const SpectralDensity<D>& density)
       : density_(density) {
     static_assert(std::is_trivially_copyable_v<SampledDensity>);
     static_assert(sizeof(SampledDensity) ==
                   sizeof(SpectralDensity<D>) + sizeof(Kind));
+    UMBRA_EXPECTS(density.Mean() > D(),
+                  "a strategy draws no sample where its density is 0");
   }
 
   // The one sample its strategy can draw.

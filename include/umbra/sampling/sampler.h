@@ -143,9 +143,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline int SamplerNumber(std::uint64_t number)
     UMBRA_NONBLOCKING {
   constexpr auto kMost =
       static_cast<std::uint64_t>(std::numeric_limits<int>::max());
-  UMBRA_DEBUG_ASSERT(number <= kMost,
-                     "a film counts at most 2^24 passes, and the time codes "
-                     "of a run's frames fit one message of 1 MiB");
+  UMBRA_EXPECTS(number <= kMost,
+                "a film counts at most 2^24 passes, and the time codes of a "
+                "run's frames fit one message of 1 MiB");
   return static_cast<int>(number);
 }
 
@@ -154,12 +154,14 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline int SamplerNumber(std::uint64_t number)
 // 32-bit entries, 1.5 MiB in all.
 inline constexpr std::size_t kSamplerCacheSize = Sampler::cacheSize;
 
-// Initializes `cache`, kSamplerCacheSize bytes aligned for std::uint32_t,
-// in the memory of the device that draws from it: it generates the PMJ02
-// pattern and copies the blue-noise tables. Host code, run once per device
-// before it renders; it neither allocates nor fails, and the cache is
-// read-only from then on, so every thread may share it.
+// Initializes `cache`, at least kSamplerCacheSize bytes aligned for
+// std::uint32_t, in the memory of the device that draws from it: it
+// generates the PMJ02 pattern and copies the blue-noise tables. Host code,
+// run once per device before it renders; it neither allocates nor fails, and
+// the cache is read-only from then on, so every thread may share it.
 inline void InitializeSamplerCache(std::span<std::byte> cache) {
+  UMBRA_EXPECTS(cache.size() >= kSamplerCacheSize,
+                "a device allocates its cache at the size this header gives");
   Sampler::initialiseCache(cache.data());
 }
 

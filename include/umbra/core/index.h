@@ -163,8 +163,8 @@ class Index {
   // earlier index minus a later one is no count, and would wrap.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr Count<Tag> operator-(
       Index later, Index earlier) {
-    UMBRA_DEBUG_ASSERT(earlier.value_ <= later.value_,
-                       "an index is subtracted from one no earlier");
+    UMBRA_EXPECTS(earlier.value_ <= later.value_,
+                  "an index is subtracted from one no earlier");
     return Count<Tag>(static_cast<Rep>(later.value_ - earlier.value_));
   }
 

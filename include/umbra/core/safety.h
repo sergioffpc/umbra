@@ -4,9 +4,10 @@
 // Safety annotation macros. They give clang the information its lifetime,
 // nullability, thread-safety and buffer-usage analyses need; the warnings
 // those analyses emit are errors (see cmake/UmbraSafety.cmake). Beside them,
-// the assertions check at run time the invariants no type and no analysis
-// can see, those that hold between structures, and end the process when
-// one breaks (docs/adr/0059-invariants-no-type-expresses-are-asserted.md).
+// the assertions check at run time what no type and no analysis can see, the
+// invariants that hold between structures and the contracts of the rendering
+// code, and end the process when one breaks
+// (docs/adr/0059-invariants-no-type-expresses-are-asserted.md).
 
 #pragma once
 
@@ -233,6 +234,22 @@ UMBRA_ASSUME_NONNULL_END
 #else
 #define UMBRA_DEBUG_ASSERT(condition, why) UMBRA_ASSERT(condition, why)
 #endif
+
+// The contract of a public function of a rendering module, for what no type
+// expresses: UMBRA_EXPECTS, on entry, a precondition, what its caller owes
+// it; UMBRA_ENSURES, before it returns, a postcondition, what it owes its
+// caller. `why`, a string literal, says why the condition holds. What a
+// contract states, and what it does not, is in CONTRIBUTING.md, "Contracts".
+//
+// Each is an UMBRA_DEBUG_ASSERT, checked in debug and sanitizer builds and
+// free in Release, whose line says which side broke the contract:
+//
+//   fatal: invariant broken: precondition: <why> (<condition>), at ...
+#define UMBRA_EXPECTS(condition, why) \
+  UMBRA_DEBUG_ASSERT(condition, "precondition: " why)
+// See UMBRA_EXPECTS.
+#define UMBRA_ENSURES(condition, why) \
+  UMBRA_DEBUG_ASSERT(condition, "postcondition: " why)
 
 // Marks the end of an exhaustive switch, which no value reaches; `why`, a
 // string literal, says why. Reached, it ends the process as a broken

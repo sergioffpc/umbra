@@ -5,7 +5,8 @@
 // include/umbra/film/accumulation.h). A pixel's value is right when each
 // plane takes the channels its var holds, 0 beyond them, and when a later
 // batch is taken in by the running mean weighted by the pixel's own count,
-// not by the passes of the whole film.
+// not by the passes of the whole film. A depth may be infinite; a debug build
+// aborts on any other value that is not finite.
 
 #include "umbra/film/accumulation.h"
 
@@ -13,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <vector>
@@ -98,6 +100,50 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
                   {.before = 4, .batch = 4}, 0, layout, film);
   EXPECT_EQ(film, (std::vector<float>{8.0F, 3.0F}));
 }
+
+// A ray that meets nothing has a depth of +∞, a value as any other: the mean
+// becomes infinite, and stays so.
+TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
+  const std::array vars = {VarOf(device::VarSource::kDepth, 1)};
+  const device::FilmLayout layout =
+      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+  std::vector<float> film(layout.floats, 0.0F);
+  constexpr float kInfinity = std::numeric_limits<float>::infinity();
+  AccumulatePixel({.color = {},
+                   .albedo = {},
+                   .depth = core::Meters<float>(kInfinity),
+                   .normal = {}},
+                  {.before = 0, .batch = 4}, 0, layout, film);
+  AccumulatePixel({.color = {},
+                   .albedo = {},
+                   .depth = core::Meters<float>(4.0F),
+                   .normal = {}},
+                  {.before = 4, .batch = 4}, 0, layout, film);
+  EXPECT_EQ(film, (std::vector<float>{8.0F, kInfinity}));
+}
+
+#ifndef NDEBUG
+
+// Any other value that is not finite would stay in the pixel for good.
+TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  const std::array vars = {VarOf(device::VarSource::kColor, 4)};
+  const device::FilmLayout layout =
+      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+  std::vector<float> film(layout.floats, 0.0F);
+  PixelValue infinite_color;
+  infinite_color.color.at(1) = std::numeric_limits<float>::infinity();
+  PixelValue nan_depth;
+  nan_depth.depth =
+      core::Meters<float>(std::numeric_limits<float>::quiet_NaN());
+  for (const PixelValue& value : {infinite_color, nan_depth}) {
+    EXPECT_DEATH(
+        AccumulatePixel(value, {.before = 0, .batch = 1}, 0, layout, film),
+        "fatal: invariant broken: precondition: a pixel's values are finite");
+  }
+}
+
+#endif
 
 // Each pixel weighs what it holds by its own count, not by the film's
 // passes: a pixel of 1 sample of 4 takes a batch of 3 samples of 0 to 1.

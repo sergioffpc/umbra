@@ -90,6 +90,7 @@
 #include "umbra/core/single_source.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/box.h"
+#include "umbra/math/direction.h"
 #include "umbra/math/ray.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
@@ -427,6 +428,22 @@ UMBRA_HOST_DEVICE inline ShapeHit IntersectCylinder(
   };
 }
 
+// The hit of `ray` on `shape`, by its kind: see Intersect.
+UMBRA_HOST_DEVICE inline ShapeHit HitOf(const LightShape& shape,
+                                        const ShapeRay& ray) UMBRA_NONBLOCKING {
+  switch (shape.kind) {
+    case LightShapeKind::kSphere:
+      return IntersectSphere(ray, shape.radius);
+    case LightShapeKind::kRect:
+      return IntersectRect(ray, shape.width, shape.height);
+    case LightShapeKind::kDisk:
+      return IntersectDisk(ray, shape.radius);
+    case LightShapeKind::kCylinder:
+      return IntersectCylinder(ray, shape);
+  }
+  return {};
+}
+
 }  // namespace light_shapes_internal
 
 // The box that bounds `shape`, in meters in the light's space, tight: a
@@ -461,18 +478,13 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline math::Boxf<math::Light> BoundsOf(
 // its t and the shape's normal there.
 UMBRA_HOST_DEVICE [[nodiscard]] inline ShapeHit Intersect(
     const LightShape& shape, const ShapeRay& ray) UMBRA_NONBLOCKING {
-  switch (shape.kind) {
-    case LightShapeKind::kSphere:
-      return light_shapes_internal::IntersectSphere(ray, shape.radius);
-    case LightShapeKind::kRect:
-      return light_shapes_internal::IntersectRect(ray, shape.width,
-                                                  shape.height);
-    case LightShapeKind::kDisk:
-      return light_shapes_internal::IntersectDisk(ray, shape.radius);
-    case LightShapeKind::kCylinder:
-      return light_shapes_internal::IntersectCylinder(ray, shape);
-  }
-  return {};
+  const ShapeHit hit = light_shapes_internal::HitOf(shape, ray);
+  UMBRA_ENSURES(
+      !IsHit(hit) || (hit.parameter >= ray.t_min && hit.parameter <= ray.t_max),
+      "a root beyond the ray's range is a miss");
+  UMBRA_ENSURES(math::IsUnitLength(hit.normal),
+                "a shape of no radius has no surface, and is never met");
+  return hit;
 }
 
 }  // namespace umbra::light

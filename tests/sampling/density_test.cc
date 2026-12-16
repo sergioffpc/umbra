@@ -249,6 +249,17 @@ TEST(DensityDeathTest, AbortsOnWhatIsNoDensity) {
                "fatal: invariant broken: .*where its density");
 }
 
+// A point that is not finite would give the density of a light seen edge on,
+// and weigh 0 unseen: a debug build aborts.
+TEST(ToSolidAngleDeathTest, AbortsOnAPointThatIsNotFinite) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  const WorldPoint nowhere(std::numeric_limits<float>::quiet_NaN(), 0.0F, 0.0F);
+  EXPECT_DEATH(
+      static_cast<void>(ToSolidAngle(AreaDensity<World>(1.0F), nowhere, {},
+                                     WorldNormal::Along({0.0F, 0.0F, 1.0F}))),
+      "fatal: invariant broken: precondition: .*at a point");
+}
+
 #endif
 
 }  // namespace

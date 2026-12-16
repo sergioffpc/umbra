@@ -1847,7 +1847,10 @@ and the render nodes that hold them, or a film and the write or send that
 reads it, is asserted where it lives with `UMBRA_ASSERT`, on in every
 build: a broken one ends the process with its line and a crash report,
 rather than a frame corrupted silently or a run that hangs; the hot path
-uses `UMBRA_DEBUG_ASSERT`, compiled out of Release
+uses `UMBRA_DEBUG_ASSERT`, compiled out of Release, and the public functions
+of the rendering modules state their contracts with it, as `UMBRA_EXPECTS`
+and `UMBRA_ENSURES`: uniforms within [0, 1], directions of unit length,
+densities above 0, finite values
 ([0059](adr/0059-invariants-no-type-expresses-are-asserted.md)). The parsers
 of bytes from the network, the mDNS records decoder, the framing, handshake
 and cluster token's messages of a cluster's connections, and the decoders of
