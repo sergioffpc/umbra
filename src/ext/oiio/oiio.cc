@@ -202,6 +202,13 @@ OIIO::ImageSpec SpecOf(const ExrImage& image) {
                  image.world_to_camera.data());
   spec.attribute("worldtoNDC", OIIO::TypeMatrix44, image.world_to_ndc.data());
   spec.attribute("PixelAspectRatio", image.pixel_aspect_ratio);
+  if (image.chromaticities.has_value()) {
+    const std::array<float, 8>& chromaticities = *image.chromaticities;
+    spec.attribute("chromaticities",
+                   OIIO::TypeDesc(OIIO::TypeDesc::FLOAT,
+                                  static_cast<int>(chromaticities.size())),
+                   chromaticities.data());
+  }
   spec.attribute("software", image.software);
   if (image.time_code.has_value()) {
     const double time_code = *image.time_code;
@@ -529,6 +536,7 @@ std::vector<float> InterleavedOf(const ExrPart& part, std::size_t channels) {
       .world_to_camera = {},
       .world_to_ndc = {},
       .pixel_aspect_ratio = 1.0F,
+      .chromaticities = std::nullopt,
       .software = {},
       .time_code = std::nullopt,
       .frames_per_second = std::nullopt,

@@ -102,6 +102,9 @@ struct ExrImage {
   std::array<float, 16> world_to_ndc{};
   // The width of a pixel over its height, as displayed.
   float pixel_aspect_ratio = 1.0F;
+  // Its chromaticities attribute, which says what its R, G and B mean: the
+  // CIE x and y of their primaries, then of their white; none to write none.
+  std::optional<std::array<float, 8>> chromaticities;
   // What wrote it: its software attribute.
   std::string_view software;
   // Its USD time code, written as its frame attribute; none at the default
