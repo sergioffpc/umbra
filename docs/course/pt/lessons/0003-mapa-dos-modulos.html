@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lição 3 · O mapa dos módulos</title>
-<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../../assets/style.css">
 </head>
 <body>
 <main>
@@ -18,7 +18,7 @@
 cada passo das lições 1 e 2, e que regras do grafo de módulos o lint lhe vai impor. Demora uns 20 minutos.
 </div>
 
-<h2>Antes de começar · da lição 2</h2>
+<h2>Antes de começar · das lições 2 e 1</h2>
 <p class="score"></p>
 
 <div class="q" data-correct="2">
@@ -29,7 +29,7 @@ cada passo das lições 1 e 2, e que regras do grafo de módulos o lint lhe vai 
 <button>O que os devices têm, por tipo e dense id.</button>
 <button>A change set de cada frame que está in progress.</button>
 </div>
-<div class="why">O ledger regista o que os devices têm, não os dados. A change set é a diferença entre as host copies e ele.</div>
+<div class="why">Da lição 2: o ledger regista o que os devices têm, não os dados. A change set é a diferença entre as host copies e ele.</div>
 </div>
 
 <div class="q" data-correct="0">
@@ -40,18 +40,18 @@ cada passo das lições 1 e 2, e que regras do grafo de módulos o lint lhe vai 
 <button>Três: o anterior, o atual e o seguinte.</button>
 <button>Um por device, pois cada um vai ao seu ritmo.</button>
 </div>
-<div class="why">O delegate faz sync de N+1 enquanto os devices renderizam N. Nenhum device tem dois frames.</div>
+<div class="why">Da lição 2: o delegate faz sync de N+1 enquanto os devices renderizam N. Nenhum device tem dois frames (ADR 0036).</div>
 </div>
 
-<div class="q" data-correct="3">
-<div class="prompt">De onde lê um GPU device a geometria enquanto renderiza?</div>
+<div class="q" data-correct="1">
+<div class="prompt">Numa só máquina, como chega o render node do fork ao seu coordinator?</div>
 <div class="opts">
-<button>Das host copies, por acesso direto à RAM do host.</button>
-<button>Do CPU device do mesmo NUMA node, que a partilha.</button>
-<button>Do ledger, que o delegate lhe envia em cada batch.</button>
-<button>Da memória do GPU, para onde a copiou no commit.</button>
+<button>Por memória partilhada, já que ambos correm numa máquina.</button>
+<button>Por TCP no loopback, como o render node de um cluster.</button>
+<button>Por um pipe que o fork abre entre os dois processos.</button>
+<button>Por Hydra, que o coordinator abre para o processo filho.</button>
 </div>
-<div class="why">Cada device renderiza só da sua memória (ADR 0013).</div>
+<div class="why">Da lição 1: uma render local e uma render de cluster correm o mesmo código sobre o mesmo transporte (ADR 0037).</div>
 </div>
 
 <h2>A ideia central: um módulo, uma biblioteca, um grafo sem ciclos</h2>
@@ -78,7 +78,23 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <li><strong>Aplicação:</strong> <code>apps/umbra</code>, a linha de comandos, que liga tudo.</li>
 </ol>
 
-<h2>Do fluxo ao código</h2>
+<h2>As regras que o lint impõe</h2>
+<ol class="flow">
+<li><strong>Sem ciclos.</strong> Nenhum módulo depende, por outros, de si próprio.</li>
+<li><strong>Sem OpenUSD abaixo do delegate.</strong> <code>core</code>, <code>device</code>, <code>render</code> e os backends não alcançam OpenUSD, <code>ext::usd</code> nem o delegate. Só o delegate fala Hydra
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0012-umbra-is-a-hydra-renderer.md">ADR 0012</a>).</li>
+<li><strong>O coordinator não renderiza.</strong> Não alcança Hydra, o delegate, os backends nem os módulos de rendering
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0035-only-the-render-node-renders.md">ADR 0035</a>).</li>
+<li><strong>O delegate e o remote não se conhecem.</strong> <code>apps/umbra</code> liga-os em <code>node_stage.h</code>: a sessão do delegate é o <code>NodeStage</code> por onde o remote renderiza.</li>
+<li><strong>O rendering fica longe das bridges.</strong> <code>device</code> e os módulos de rendering não alcançam nenhuma bridge, e os de rendering nenhum backend. O mesmo código tem de compilar com clang e com nvcc
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md">ADR 0066</a>).</li>
+<li><strong><code>math</code> só usa Imath e <code>core</code>.</strong> E nenhum módulo, fora <code>math</code> e as bridges, fala de Imath (<code>checks/imath.py</code>).</li>
+</ol>
+
+<h3>Explora o grafo</h3>
+<div class="module-map"></div>
+
+<h2>Onde vive no código</h2>
 <table>
 <tr><th>Passo, das lições 1 e 2</th><th>Módulo</th></tr>
 <tr><td>Fork do render node, sinais, comandos</td><td><code>apps/umbra</code></td></tr>
@@ -93,23 +109,8 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <tr><td>Rays da câmara, samples, acumulação no device film</td><td><code>camera</code>, <code>sampling</code>, <code>film</code></td></tr>
 </table>
 
-<h3>Explora o grafo</h3>
-<div class="module-map"></div>
-
-<h2>As regras que o lint impõe</h2>
-<ol class="flow">
-<li><strong>Sem ciclos.</strong> Nenhum módulo depende, por outros, de si próprio.</li>
-<li><strong>Sem OpenUSD abaixo do delegate.</strong> <code>core</code>, <code>device</code>, <code>render</code> e os backends não alcançam OpenUSD, <code>ext::usd</code> nem o delegate. Só o delegate fala Hydra
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0012-umbra-is-a-hydra-renderer.md">ADR 0012</a>).</li>
-<li><strong>O coordinator não renderiza.</strong> Não alcança Hydra, o delegate, os backends nem os módulos de rendering
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0035-only-the-render-node-renders.md">ADR 0035</a>).</li>
-<li><strong>O delegate e o remote não se conhecem.</strong> <code>apps/umbra</code> liga-os em <code>node_stage.h</code>: a sessão do delegate é o <code>NodeStage</code> por onde o remote renderiza.</li>
-<li><strong>O rendering fica longe das bridges.</strong> <code>device</code> e os módulos de rendering não alcançam nenhuma bridge, e os de rendering nenhum backend. O mesmo código tem de compilar com clang e com nvcc
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md">ADR 0066</a>).</li>
-<li><strong><code>math</code> só usa Imath e <code>core</code>.</strong> E nenhum módulo, fora <code>math</code> e as bridges, fala de Imath (<code>checks/imath.py</code>).</li>
-</ol>
-
-<h2>Exercício · Onde mexe o contribuidor?</h2>
+<h2>Exercício</h2>
+<h3>Onde mexe o contribuidor?</h3>
 
 <div class="q" data-correct="1">
 <div class="prompt">Quer mudar como o render node pede o block seguinte.</div>
@@ -119,7 +120,7 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <button><code>cluster</code></button>
 <button><code>delegate</code></button>
 </div>
-<div class="why">O serviço do render node, que pede blocks e envia partial films, vive em <code>remote</code>.</div>
+<div class="why">O serviço do render node, que pede blocks e envia partial films, vive em <code>remote</code> (<code>src/remote/frame_feeds.h</code>).</div>
 </div>
 
 <div class="q" data-correct="3">
@@ -155,7 +156,7 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <div class="why">Render products, vars e a escrita dos ficheiros são do <code>render</code>, partilhado pelo delegate e pelo coordinator.</div>
 </div>
 
-<h2>Exercício · O que diz o lint?</h2>
+<h3>O que diz o lint?</h3>
 
 <div class="q" data-correct="1">
 <div class="prompt">O <code>coordinator</code> passa a incluir um header do <code>camera</code>, para calcular a vista. O que acontece?</div>
@@ -179,15 +180,18 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <div class="why">O <code>ext::embree</code> já depende do <code>light</code>: o inverso fecha um ciclo. E o código single-source não pode alcançar bridges, porque o nvcc também o compila.</div>
 </div>
 
-<div class="q" data-correct="0">
-<div class="prompt">Porque é que o delegate e o remote não dependem um do outro?</div>
-<div class="opts">
-<button>Para o remote não arrastar Hydra até ao coordinator.</button>
-<button>Para o delegate poder correr num processo separado.</button>
-<button>Porque o remote é compilado também pelo nvcc.</button>
-<button>Porque os dois definem a mesma interface Device.</button>
+<h2>Recordar · explica por palavras tuas</h2>
+<div class="recall">
+<p>Em três ou quatro frases: como encontras o módulo onde vai uma mudança, e o que impede o código de alcançar o módulo errado?</p>
+<textarea placeholder="Escreve de memória antes de ver a resposta."></textarea>
+<button class="reveal">Ver uma resposta</button>
+<div class="answer">
+<p>Cada pasta de <code>src/</code> é um módulo, uma biblioteca estática do CMake numa camada, de <code>core</code> até
+<code>apps/umbra</code>. Um passo do fluxo pertence ao módulo dono do seu conceito: blocks e partial films ao
+<code>remote</code>, o conteúdo da change set ao <code>delegate</code>, os tiles ao <code>device/cpu</code>. Um módulo só
+vê os seus headers e os dos módulos de que depende. <code>python3 -m forge lint --only modules</code> rejeita ciclos,
+OpenUSD abaixo do delegate, um coordinator que alcança o rendering, e rendering que alcança uma bridge.</p>
 </div>
-<div class="why">O coordinator liga o <code>remote</code> (as mensagens), e não pode alcançar Hydra. Por isso o <code>remote</code> não pode depender do delegate, e é a app que os liga.</div>
 </div>
 
 <div class="source">
@@ -196,14 +200,14 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 o diagrama e o parágrafo que se lhe segue, “Each module is a static CMake library…”. São 5 minutos.
 </div>
 
-<p>Resumo para rever: <a href="../reference/mapa.html#modulos">o mapa do umbra, secção dos módulos</a>.</p>
+<p>Resumo para rever: <a href="../reference/mapa.html#modules">o mapa do umbra, secção dos módulos</a>.</p>
 
 <p class="ask">
 Ficou alguma coisa por perceber? Pergunta-me. Na próxima sessão começamos com três perguntas sobre esta lição.
 </p>
-<footer class="next"><a href="0002-a-cena-chega-aos-devices.html">← Lição 2</a></footer>
+<footer class="next"><a href="0002-a-cena-chega-aos-devices.html">← Lição 2</a> · <a href="0004-o-path-tracer.html">Lição 4 →</a></footer>
 </main>
-<script src="../assets/quiz.js"></script>
-<script src="../assets/module-map.js"></script>
+<script src="../../assets/quiz.js"></script>
+<script src="../../assets/module-map.js"></script>
 </body>
 </html>

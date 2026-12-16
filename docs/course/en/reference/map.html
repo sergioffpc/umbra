@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reference · The umbra map</title>
-<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../../assets/style.css">
 </head>
 <body>
 <main>
@@ -17,7 +17,7 @@
 <p>USD stage, through Hydra → <code>umbra</code> → one OpenEXR per render product and frame
 (and, with <code>umbra encode</code>, one MP4 per product).</p>
 
-<h2>The two roles <span class="aside">· <a href="../lessons/0001-two-processes.html">lesson 1</a></span></h2>
+<h2 id="roles">The two roles <span class="aside">· <a href="../lessons/0001-two-processes.html">lesson 1</a></span></h2>
 <table>
 <tr><th>Coordinator</th><th>Render node</th></tr>
 <tr><td>No scene, no Hydra, no devices</td><td>Opens the stage; the delegate syncs → host copies</td></tr>
@@ -50,7 +50,7 @@
 <li>Devices receive only triangles: subdivision surfaces are diced in the sync.</li>
 </ul>
 
-<h2 id="modulos">The modules <span class="aside">· <a href="../lessons/0003-the-module-map.html">lesson 3</a></span></h2>
+<h2 id="modules">The modules <span class="aside">· <a href="../lessons/0003-the-module-map.html">lesson 3</a></span></h2>
 <table>
 <tr><th>Layer</th><th>Modules</th></tr>
 <tr><td>Application</td><td><code>apps/umbra</code></td></tr>
@@ -64,6 +64,50 @@
 <tr><td>Foundation</td><td><code>core</code>, <code>math</code></td></tr>
 </table>
 <p>Rules (<code>forge lint --only modules</code>): no cycles; no OpenUSD below the delegate; the coordinator reaches neither Hydra, the delegate, the backends nor rendering; delegate and remote do not know each other (the app connects them); <code>device</code> and rendering do not reach the bridges, and rendering does not reach the backends; <code>math</code> uses only Imath and <code>core</code>.</p>
+
+<h2 id="path-tracer">The path tracer <span class="aside">· <a href="../lessons/0004-the-path-tracer.html">lesson 4</a></span></h2>
+<p>A sample is one random path from the camera. Each sample divides what it finds by the density it was drawn with, <code>f/p</code>; the mean converges to the image.</p>
+<p>At each vertex: next event estimation (a light chosen by power, a point on it, a shadow ray) → the BSDF draws the next direction → MIS weighs the two → Russian roulette may end the path.</p>
+<ul>
+<li>Throughput: <code>β = Π f |cos θ| / p</code>. Albedo 0.5 twice gives β = 0.25.</li>
+<li>Balance heuristic: <code>w₁ = p₁ / (p₁ + p₂)</code>, so <code>w₁ f / p₁ = f / (p₁ + p₂)</code>.</li>
+<li>Roulette: go on with <code>q = min(β, 0.95)</code>, then <code>β ← β / q</code>. The mean stays β.</li>
+<li>A path ends when its ray meets nothing, meets a light, or the roulette ends it.</li>
+</ul>
+
+<h2 id="cpu">How the CPU runs its paths <span class="aside">· <a href="../lessons/0005-how-the-cpu-runs-its-paths.html">lesson 5</a></span></h2>
+<p>Stages: 1 camera → 2 intersect → 3 shade → 4 shadow → 5 gather. Stages 2–4 repeat once a bounce. Hits and shadow rays are queues without gaps.</p>
+<table>
+<tr><th>Figure</th><th>Value</th><th>Why</th></tr>
+<tr><td>Buffer</td><td>256 KiB, a structure of arrays</td><td>half of the smallest L2; the rest for BVH nodes</td></tr>
+<tr><td>Paths a wave</td><td>1024</td><td>256 KiB / ≈ 250 B a path</td></tr>
+<tr><td>Block</td><td>16 × 16 = 256 pixels, 4 passes a wave</td><td>1024 / 256</td></tr>
+<tr><td>Tile</td><td>16 pixels a side</td><td>measured by <code>BM_RenderTiles</code></td></tr>
+<tr><td>Batch</td><td>≈ 100 ms: first 1 pass, then 100 ms / EMA (α = ½); near the end at most 1/(2D) of what is left</td><td><code>batch_size.h</code>, ADR 0071</td></tr>
+</table>
+<p>A path's random numbers depend on its pixel, pass and bounce: the order of tiles and threads does not change the image.</p>
+
+<h2 id="spectral">Four wavelengths and a hero <span class="aside">· <a href="../lessons/0006-four-wavelengths.html">lesson 6</a></span></h2>
+<ul>
+<li>Range 360–830 nm, R = 470 nm. <code>λ₀ = 360 + R·u</code>; the others at R/4 = 117.5 nm steps, wrapped. Each has density 1/R.</li>
+<li>The hero draws every direction; all four take it. A sample's density is the mean of the four.</li>
+<li>Along a path: the ratio <code>rₖ = Π p(X | λₖ) / p(X | λ₀)</code>. β divides by the hero's density; the light by the mean of the ratios. The hero's ratio is 1.</li>
+<li>Colors are ACEScg, made spectra by the uplift. The film takes the four reduced to CIE XYZ.</li>
+</ul>
+
+<h2 id="types">Types that catch bias <span class="aside">· <a href="../lessons/0007-types-that-catch-bias.html">lesson 7</a></span></h2>
+<table>
+<tr><th>Tool</th><th>Catches</th><th>When</th></tr>
+<tr><td><code>SolidAngleDensity</code>, <code>AreaDensity</code>, <code>WavelengthDensity</code>, <code>Probability</code>, <code>Delta</code></td><td>densities of different measures or spaces mixed</td><td>compile time</td></tr>
+<tr><td><code>Quantity</code>: <code>Meters</code>, <code>Radians</code>, <code>Degrees</code>…</td><td>units mixed; a raw number with a unit</td><td>compile time</td></tr>
+<tr><td><code>UMBRA_EXPECTS</code>, <code>UMBRA_ENSURES</code></td><td>a value no type checks: finite, unit length, in [0, 1)</td><td>Debug and sanitizer builds</td></tr>
+<tr><td><code>UMBRA_ASSERT</code></td><td>an invariant between structures</td><td>every build, then a crash report</td></tr>
+</table>
+<p>Area to solid angle: <code>p_ω = p_A d² / |cos θ|</code> (<code>ToSolidAngle</code>). Input from files, the network or OpenUSD is an error in <code>std::expected</code>, never an assert.</p>
+
+<h2 id="writing">Writing as umbra writes <span class="aside">· <a href="../lessons/0008-writing-as-umbra-writes.html">lesson 8</a></span></h2>
+<p>The reader knows modern C++, and nothing of graphics or of umbra's design. Eight rules: 1 present tense, no issues; 2 one idea a sentence, ≤ 20 words, never over 30; 3 the answer first; 4 intuition, formula, example; 5 the subject named, active voice; 6 a term defined where first used; 7 steps, tables, diagrams; 8 concise, not compressed.</p>
+<p><code>forge lint --only tense</code> fails; <code>--only readability</code> reports. ADRs, <code>CHANGELOG.md</code> and <code>ROADMAP.md</code> are exempt from rule 1.</p>
 
 <h2>Messages</h2>
 <p><code>kRun</code> → <code>kJoin</code> (the stage's identity) → per frame: <code>kFrame</code>,
@@ -82,6 +126,12 @@
 <tr><td>One TCP connection per render node, local or remote; fork before threads</td><td>0037</td></tr>
 <tr><td>Frames in sample passes from one counter; batches of ≈ 100 ms</td><td>0021</td></tr>
 <tr><td>The coordinator chooses each render node's T (1–60 s)</td><td>0040</td></tr>
+<tr><td>A path tracer in single-source stages; unidirectional, with NEE and MIS</td><td>0011, 0068</td></tr>
+<tr><td>CPU and GPU share the math, and each has its own control flow</td><td>0071</td></tr>
+<tr><td>Four wavelengths per path, led by a hero</td><td>0050</td></tr>
+<tr><td>Densities typed by their measure; quantities carry their unit</td><td>0068, 0069</td></tr>
+<tr><td>Invariants no type expresses are asserted; rendering states contracts</td><td>0059</td></tr>
+<tr><td>Comments and documents are plain, in the present tense</td><td>0072</td></tr>
 </table>
 </main>
 </body>

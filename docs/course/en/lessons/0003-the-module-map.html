@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lesson 3 · The module map</title>
-<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../../assets/style.css">
 </head>
 <body>
 <main>
@@ -18,7 +18,7 @@
 each step of lessons 1 and 2. You can also say which rules of the module graph the lint enforces. It takes about 20 minutes.
 </div>
 
-<h2>Before you start · from lesson 2</h2>
+<h2>Before you start · from lessons 2 and 1</h2>
 <p class="score"></p>
 
 <div class="q" data-correct="2">
@@ -29,7 +29,7 @@ each step of lessons 1 and 2. You can also say which rules of the module graph t
 <button>What the devices hold, by type and dense id.</button>
 <button>The change set of each frame in progress.</button>
 </div>
-<div class="why">The ledger records what the devices hold, not the data. The change set is the difference between the host copies and the ledger.</div>
+<div class="why">From lesson 2: the ledger records what the devices hold, not the data. The change set is the difference between the host copies and the ledger.</div>
 </div>
 
 <div class="q" data-correct="0">
@@ -40,21 +40,21 @@ each step of lessons 1 and 2. You can also say which rules of the module graph t
 <button>Three: the previous, the current and the next.</button>
 <button>One per device, since each goes at its own pace.</button>
 </div>
-<div class="why">The delegate syncs N+1 while the devices render N. No device holds two frames.</div>
+<div class="why">From lesson 2: the delegate syncs N+1 while the devices render N. No device holds two frames (ADR 0036).</div>
 </div>
 
-<div class="q" data-correct="3">
-<div class="prompt">Where does a GPU device read the geometry from while it renders?</div>
+<div class="q" data-correct="1">
+<div class="prompt">On one machine, how does the forked render node reach its coordinator?</div>
 <div class="opts">
-<button>From the host copies, by direct access to host RAM.</button>
-<button>From the CPU device of the same NUMA node, which shares it.</button>
-<button>From the ledger, which the delegate sends it in each batch.</button>
-<button>From GPU memory, where it copied it at the commit.</button>
+<button>Through shared memory, since both run on one machine.</button>
+<button>Over TCP on the loopback, as a cluster's render node does.</button>
+<button>Through a pipe that the fork opens between the two.</button>
+<button>Through Hydra, which the coordinator opens for the child.</button>
 </div>
-<div class="why">Each device renders only from its own memory (ADR 0013).</div>
+<div class="why">From lesson 1: a local render and a cluster render run the same code over the same transport (ADR 0037).</div>
 </div>
 
-<h2>The core idea: one module, one library, a graph without cycles</h2>
+<h2>The central idea: one module, one library, a graph without cycles</h2>
 <p>
 Each folder of <code>src/</code> is a module: a static CMake library. A module sees only its own headers and
 those of the modules it depends on. The graph between them has no cycles.
@@ -78,7 +78,23 @@ For a contributor, this answers two questions: where does this code go, and what
 <li><strong>Application:</strong> <code>apps/umbra</code>, the command line, which wires everything together.</li>
 </ol>
 
-<h2>From the flow to the code</h2>
+<h2>The rules the lint enforces</h2>
+<ol class="flow">
+<li><strong>No cycles.</strong> No module depends on itself through others.</li>
+<li><strong>No OpenUSD below the delegate.</strong> <code>core</code>, <code>device</code>, <code>render</code> and the backends reach neither OpenUSD, <code>ext::usd</code> nor the delegate. Only the delegate speaks Hydra
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0012-umbra-is-a-hydra-renderer.md">ADR 0012</a>).</li>
+<li><strong>The coordinator does not render.</strong> It reaches neither Hydra, the delegate, the backends nor the rendering modules
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0035-only-the-render-node-renders.md">ADR 0035</a>).</li>
+<li><strong>The delegate and remote do not know each other.</strong> <code>apps/umbra</code> wires them in <code>node_stage.h</code>: the delegate's session is the <code>NodeStage</code> through which remote renders.</li>
+<li><strong>Rendering stays away from the bridges.</strong> <code>device</code> and the rendering modules reach no bridge, and the rendering modules reach no backend. The same code must compile with clang and with nvcc
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md">ADR 0066</a>).</li>
+<li><strong><code>math</code> uses only Imath and <code>core</code>.</strong> And no module except <code>math</code> and the bridges names Imath (<code>checks/imath.py</code>).</li>
+</ol>
+
+<h3>Explore the graph</h3>
+<div class="module-map"></div>
+
+<h2>Where it lives in the code</h2>
 <table>
 <tr><th>Step, from lessons 1 and 2</th><th>Module</th></tr>
 <tr><td>Render node fork, signals, commands</td><td><code>apps/umbra</code></td></tr>
@@ -93,23 +109,8 @@ For a contributor, this answers two questions: where does this code go, and what
 <tr><td>Camera rays, samples, accumulation into the device film</td><td><code>camera</code>, <code>sampling</code>, <code>film</code></td></tr>
 </table>
 
-<h3>Explore the graph</h3>
-<div class="module-map"></div>
-
-<h2>The rules the lint enforces</h2>
-<ol class="flow">
-<li><strong>No cycles.</strong> No module depends on itself through others.</li>
-<li><strong>No OpenUSD below the delegate.</strong> <code>core</code>, <code>device</code>, <code>render</code> and the backends reach neither OpenUSD, <code>ext::usd</code> nor the delegate. Only the delegate speaks Hydra
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0012-umbra-is-a-hydra-renderer.md">ADR 0012</a>).</li>
-<li><strong>The coordinator does not render.</strong> It reaches neither Hydra, the delegate, the backends nor the rendering modules
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0035-only-the-render-node-renders.md">ADR 0035</a>).</li>
-<li><strong>The delegate and remote do not know each other.</strong> <code>apps/umbra</code> wires them in <code>node_stage.h</code>: the delegate's session is the <code>NodeStage</code> through which remote renders.</li>
-<li><strong>Rendering stays away from the bridges.</strong> <code>device</code> and the rendering modules reach no bridge, and the rendering modules reach no backend. The same code must compile with clang and with nvcc
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md">ADR 0066</a>).</li>
-<li><strong><code>math</code> uses only Imath and <code>core</code>.</strong> And no module except <code>math</code> and the bridges names Imath (<code>checks/imath.py</code>).</li>
-</ol>
-
-<h2>Exercise · Where does the contributor make the change?</h2>
+<h2>Exercise</h2>
+<h3>Where does the contributor make the change?</h3>
 
 <div class="q" data-correct="1">
 <div class="prompt">They want to change how the render node asks for the next block.</div>
@@ -119,7 +120,7 @@ For a contributor, this answers two questions: where does this code go, and what
 <button><code>cluster</code></button>
 <button><code>delegate</code></button>
 </div>
-<div class="why">The render node service, which asks for blocks and sends partial films, lives in <code>remote</code>.</div>
+<div class="why">The render node service, which asks for blocks and sends partial films, lives in <code>remote</code> (<code>src/remote/frame_feeds.h</code>).</div>
 </div>
 
 <div class="q" data-correct="3">
@@ -155,7 +156,7 @@ For a contributor, this answers two questions: where does this code go, and what
 <div class="why">Render products, vars and file writing belong to <code>render</code>, which the delegate and the coordinator share.</div>
 </div>
 
-<h2>Exercise · What does the lint say?</h2>
+<h3>What does the lint say?</h3>
 
 <div class="q" data-correct="1">
 <div class="prompt"><code>coordinator</code> now includes a header from <code>camera</code>, to compute the view. What happens?</div>
@@ -179,15 +180,18 @@ For a contributor, this answers two questions: where does this code go, and what
 <div class="why"><code>ext::embree</code> already depends on <code>light</code>, so the reverse closes a cycle. And single-source code cannot reach bridges, because nvcc compiles it too.</div>
 </div>
 
-<div class="q" data-correct="0">
-<div class="prompt">Why do the delegate and remote not depend on each other?</div>
-<div class="opts">
-<button>So that remote does not drag Hydra into the coordinator.</button>
-<button>So that the delegate can run in a separate process.</button>
-<button>Because nvcc compiles remote too.</button>
-<button>Because both define the same Device interface.</button>
+<h2>Recall · explain in your own words</h2>
+<div class="recall">
+<p>In three or four sentences: how do you find the module a change goes into, and what stops code from reaching the wrong module?</p>
+<textarea placeholder="Write from memory before you see the answer."></textarea>
+<button class="reveal">Show an answer</button>
+<div class="answer">
+<p>Each folder of <code>src/</code> is a module, a static CMake library in a layer, from <code>core</code> up to
+<code>apps/umbra</code>. A step of the flow belongs to the module that owns its concept: blocks and partial films to
+<code>remote</code>, the change set's contents to <code>delegate</code>, tiles to <code>device/cpu</code>. A module sees
+only its own headers and those of the modules it depends on. <code>python3 -m forge lint --only modules</code> rejects
+cycles, OpenUSD below the delegate, a coordinator that reaches rendering, and rendering that reaches a bridge.</p>
 </div>
-<div class="why">The coordinator links <code>remote</code> (the messages), and it cannot reach Hydra. So <code>remote</code> cannot depend on the delegate, and the app wires the two together.</div>
 </div>
 
 <div class="source">
@@ -196,14 +200,14 @@ For a contributor, this answers two questions: where does this code go, and what
 the diagram and the paragraph after it, “Each module is a static CMake library…”. It takes 5 minutes.
 </div>
 
-<p>Summary to review: <a href="../reference/map.html#modulos">the umbra map, modules section</a>.</p>
+<p>Summary to review: <a href="../reference/map.html#modules">the umbra map, modules section</a>.</p>
 
 <p class="ask">
-Is anything still unclear? Ask me. The next session starts with three questions on this lesson.
+Is anything still unclear? Ask me. The next session starts with three questions about this lesson.
 </p>
-<footer class="next"><a href="0002-the-scene-reaches-the-devices.html">← Lesson 2</a></footer>
+<footer class="next"><a href="0002-the-scene-reaches-the-devices.html">← Lesson 2</a> · <a href="0004-the-path-tracer.html">Lesson 4 →</a></footer>
 </main>
-<script src="../assets/quiz.js"></script>
-<script src="../assets/module-map.js"></script>
+<script src="../../assets/quiz.js"></script>
+<script src="../../assets/module-map.js"></script>
 </body>
 </html>

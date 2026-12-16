@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lesson 2 · How the scene reaches the devices</title>
-<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../../assets/style.css">
 </head>
 <body>
 <main>
@@ -16,7 +16,7 @@
 <div class="goal">
 <strong>By the end of this lesson</strong> you can explain the step “open the scene and load the frame into the devices” of
 <a href="0001-two-processes.html">lesson 1</a>: what host copies, change sets and the commit are, and why
-each device renders only from its own memory. It takes about 15 minutes.
+each device renders only from its own memory. It takes about 20 minutes.
 </div>
 
 <h2>Before you start · from lesson 1</h2>
@@ -112,6 +112,21 @@ A subdivision surface is diced into triangles in the sync, by its size on screen
 No device needs to know how to subdivide.
 </p>
 
+<h2>Where it lives in the code</h2>
+<table>
+<tr><th>Step</th><th>File</th></tr>
+<tr><td>Hydra syncs the dirty prims</td><td><code>src/delegate/hydra.h</code></td></tr>
+<tr><td>Host copies, in umbra's types</td><td><code>src/delegate/host_copy.h</code></td></tr>
+<tr><td>Subdivision surfaces diced into triangles</td><td><code>src/delegate/dicing.h</code>, <code>src/delegate/subdivision.h</code></td></tr>
+<tr><td>The ledger</td><td><code>src/delegate/ledger.h</code></td></tr>
+<tr><td>The commit builds the change set</td><td><code>src/delegate/commit.h</code></td></tr>
+<tr><td>The frames in progress, one synced ahead</td><td><code>src/delegate/frames_in_progress.h</code></td></tr>
+<tr><td>The change set's shape: added, updated, removed, by id</td><td><code>include/umbra/device/change_set.h</code></td></tr>
+<tr><td>The device interface and its <code>Commit</code></td><td><code>include/umbra/device/device.h</code></td></tr>
+<tr><td>Keep, refit or rebuild an acceleration structure</td><td><code>include/umbra/device/accel_update.h</code></td></tr>
+<tr><td>A CPU device's commit, into its own memory</td><td><code>src/device/cpu/commit.h</code></td></tr>
+</table>
+
 <h2>Exercise · Explain it to a contributor</h2>
 
 <div class="q" data-correct="2">
@@ -122,7 +137,7 @@ No device needs to know how to subdivide.
 <button>In its own memory, copied in the commit.</button>
 <button>In the USD stage, through Hydra's render index.</button>
 </div>
-<div class="why">The devices read the host copies only during the commit. After that, they render only from their own copies.</div>
+<div class="why">The devices read the host copies only during the commit. After that, they render only from their own copies (ADR 0013).</div>
 </div>
 
 <div class="q" data-correct="1">
@@ -133,7 +148,7 @@ No device needs to know how to subdivide.
 <button>The sphere removed and a new sphere added.</button>
 <button>Nothing: a transform does not enter a change set.</button>
 </div>
-<div class="why">The change set is the difference between the host copies and the ledger. Only what changed crosses over.</div>
+<div class="why">The change set is the difference between the host copies and the ledger. Only what changed crosses over (<code>change_set.h</code>).</div>
 </div>
 
 <div class="q" data-correct="3">
@@ -144,7 +159,7 @@ No device needs to know how to subdivide.
 <button>Never: the delegate keeps them until the end of the run.</button>
 <button>When every device has committed the frame.</button>
 </div>
-<div class="why">The change set points at the host copies, so they live until the last device finishes the commit.</div>
+<div class="why">The change set points at the host copies, so they live until the last device finishes the commit (<code>change_set.h</code>).</div>
 </div>
 
 <div class="q" data-correct="0">
@@ -155,7 +170,7 @@ No device needs to know how to subdivide.
 <button>To count the sample passes each device has rendered.</button>
 <button>To choose which device receives each prim of the change set.</button>
 </div>
-<div class="why">The ledger records each prim by kind and dense id. The next change set is the difference between the host copies and it.</div>
+<div class="why">The ledger records each prim by kind and dense id. The next change set is the difference between the host copies and it (<code>src/delegate/ledger.h</code>).</div>
 </div>
 
 <div class="q" data-correct="2">
@@ -166,7 +181,7 @@ No device needs to know how to subdivide.
 <button>So that the commit of N+1 is ready when N finishes.</button>
 <button>So that the host copies of N last until the end of N+1.</button>
 </div>
-<div class="why">The sync is slow. Run alongside the render, it keeps the devices from waiting between frames. No device holds two frames.</div>
+<div class="why">The sync is slow. Run alongside the render, it keeps the devices from waiting between frames. No device holds two frames (ADR 0036).</div>
 </div>
 
 <div class="q" data-correct="1">
@@ -174,10 +189,23 @@ No device needs to know how to subdivide.
 <div class="opts">
 <button>That it is possible, if the CPU device does it too.</button>
 <button>That the devices receive only triangles: dicing happens in the sync.</button>
-<button>That the coordinator subdivides, not the R.</button>
+<button>That the coordinator subdivides them, and sends the triangles.</button>
 <button>That subdivision happens in the commit, inside each device.</button>
 </div>
 <div class="why">ADR 0016: subdivision happens in the sync, by the size on screen. Changing that takes a new ADR.</div>
+</div>
+
+<h2>Recall · explain in your own words</h2>
+<div class="recall">
+<p>In three or four sentences: how does a sphere that moves in frame 2 reach a GPU's memory, and why does the GPU not read it from the host?</p>
+<textarea placeholder="Write from memory before you see the answer."></textarea>
+<button class="reveal">Show an answer</button>
+<div class="answer">
+<p>Hydra syncs the dirty sphere, and the delegate converts it into a host copy in umbra's types. The committer compares
+the host copies with the ledger, and puts only the sphere in the change set, marked updated. In the commit, each device
+copies it into its own memory and updates its acceleration structures. The GPU renders only from its own memory, because
+reading the host's memory while it renders is much slower.</p>
+</div>
 </div>
 
 <div class="source">
@@ -191,9 +219,9 @@ Read the first paragraph after the list of revisions and the section “Sync, th
 <p class="ask">
 Is anything still unclear? Ask me. The next session starts with three questions about this lesson.
 </p>
-<footer class="next"><a href="0001-two-processes.html">← Lesson 1</a> · <a href="0003-the-module-map.html">Lesson 3: the module map →</a></footer>
+<footer class="next"><a href="0001-two-processes.html">← Lesson 1</a> · <a href="0003-the-module-map.html">Lesson 3 →</a></footer>
 </main>
-<script src="../assets/quiz.js"></script>
-<script src="../assets/commit-sim.js"></script>
+<script src="../../assets/quiz.js"></script>
+<script src="../../assets/commit-sim.js"></script>
 </body>
 </html>

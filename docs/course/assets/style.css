@@ -1,4 +1,4 @@
-/* Folha de estilo partilhada por todas as lições e referências. */
+/* The style sheet that every lesson and reference shares, in both languages. */
 :root {
   --ink: #1d1d1b;
   --muted: #6b6b66;
@@ -46,7 +46,7 @@ th { font-weight: 600; }
 .ask { font-style: italic; color: var(--muted); margin-top: 3rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
 footer.next { margin-top: 2rem; font-size: .9rem; }
 
-/* Componentes de exercício: ver assets/quiz.js. */
+/* Exercise components: see assets/quiz.js. */
 .recall textarea {
   width: 100%; min-height: 7rem; font: inherit; font-size: .9rem; padding: .6rem;
   background: var(--paper); color: var(--ink); border: 1px solid var(--rule); border-radius: 4px;
@@ -73,7 +73,7 @@ button.wrong { background: var(--bad-bg); border-color: var(--bad); color: var(-
 ol.flow li { margin: .15rem 0; }
 ol.flow ol { margin: .3rem 0 .3rem; }
 
-/* Simulação de um frame entre C e R, no estilo do mockup A: ver assets/work-sim.js. */
+/* A frame simulated between C and R: see assets/work-sim.js. */
 .work-sim, .commit-sim { --c: #7a2e1f; --c-bg: #f6eee4; --r: #2f5f8f; --r-bg: #e9f0f6; --dev: #c0602f; --dev-bg: #f2d2bf;
   font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: .76rem; margin: 1.5rem -7rem; }
 @media (prefers-color-scheme: dark) { .work-sim, .commit-sim { --c: #e49a7f; --c-bg: #2c2420; --r: #7fb0dc; --r-bg: #1f2830; --dev: #e8875a; --dev-bg: #4a3022; } }
@@ -127,7 +127,7 @@ ol.flow ol { margin: .3rem 0 .3rem; }
 .ws-msg.right .ws-arrow { color: var(--c); } .ws-msg.left .ws-arrow { color: var(--r); }
 .ws-arrow { font-weight: 700; }
 
-/* Simulação do commit: ver assets/commit-sim.js. */
+/* The commit simulation: see assets/commit-sim.js. */
 .cs-caption { min-height: 3.2em; margin-bottom: .7rem; padding: .5rem .7rem; border-left: 3px solid var(--accent); background: var(--code-bg); border-radius: 0 4px 4px 0; }
 .cs-grid { display: grid; grid-template-columns: 1.15fr 8rem 1fr; gap: .7rem; align-items: start; }
 @media (max-width: 46rem) { .cs-grid { grid-template-columns: 1fr; } }
@@ -151,7 +151,7 @@ ol.flow ol { margin: .3rem 0 .3rem; }
 .cs-frames { display: flex; flex-direction: column; gap: .4rem; }
 .cs-frame { border: 1px dashed var(--rule); border-radius: 4px; padding: .3rem .45rem; }
 
-/* Mapa dos módulos: ver assets/module-map.js. */
+/* The module map: see assets/module-map.js. */
 .module-map { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: .8rem; margin: 1.5rem 0; border: 1px solid var(--rule); border-radius: 6px; padding: .8rem; }
 .mm-board { display: flex; flex-direction: column; gap: .3rem; margin: .5rem 0; }
 .mm-layer { display: grid; grid-template-columns: 11rem 1fr; gap: .5rem; align-items: center; border-top: 1px dashed var(--rule); padding-top: .3rem; }
@@ -165,3 +165,29 @@ ol.flow ol { margin: .3rem 0 .3rem; }
 .mm-panel p { margin: .2rem 0 .4rem; }
 .mm-line { font-size: .75rem; }
 .mm-line.apart { color: var(--bad); }
+
+/* The wavelengths of a path: see assets/hero-sim.js. */
+.hero-sim { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: .8rem; margin: 1.5rem 0; border: 1px solid var(--rule); border-radius: 6px; padding: .8rem; }
+.hs-label input { width: 14rem; vertical-align: middle; }
+.hs-band { position: relative; height: 26px; border-radius: 4px; margin: 1.6rem 0 .2rem; }
+.hs-mark { position: absolute; top: -1.3rem; transform: translateX(-50%); font-size: .65rem; color: var(--muted); }
+.hs-mark::after { content: ""; position: absolute; left: 50%; top: 1.1rem; width: 2px; height: 30px; background: var(--ink); transform: translateX(-50%); }
+.hs-mark.hero { color: var(--accent); font-weight: 700; }
+.hs-mark.hero::after { width: 3px; background: var(--accent); }
+.hs-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .7rem; }
+.hs-list { margin: .6rem 0 .3rem; padding-left: 1.2rem; }
+.hs-swatch { display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .4rem; vertical-align: middle; border: 1px solid var(--rule); }
+.hs-note { color: var(--muted); margin: .2rem 0 0; }
+.status { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: .7rem; padding: .05rem .4rem; border-radius: 3px; white-space: nowrap; }
+.status.done { background: var(--ok-bg); color: var(--ok); }
+.status.open { background: var(--bad-bg); color: var(--bad); }
+
+/* A Monte Carlo estimator: see assets/estimator-sim.js. */
+.estimator-sim { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: .8rem; margin: 1.5rem 0; border: 1px solid var(--rule); border-radius: 6px; padding: .8rem; }
+.es-controls { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; margin-bottom: .4rem; }
+.es-controls select { font: inherit; padding: .25rem; background: var(--paper); color: var(--ink); border: 1px solid var(--rule); border-radius: 4px; }
+.es-plot { width: 100%; height: 120px; background: var(--code-bg); border-radius: 4px; margin: .4rem 0; }
+.es-true { stroke: var(--ok); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.es-line { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.es-figures { width: auto; font-size: .8rem; margin: .3rem 0 0; }
+.es-figures td { padding: .15rem .8rem .15rem 0; }

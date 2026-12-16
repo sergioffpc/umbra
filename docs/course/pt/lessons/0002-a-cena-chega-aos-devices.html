@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lição 2 · Como a cena chega aos devices</title>
-<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../../assets/style.css">
 </head>
 <body>
 <main>
@@ -16,7 +16,7 @@
 <div class="goal">
 <strong>No fim desta lição</strong> consegues explicar o passo “abre a cena e carrega o frame nos devices” da
 <a href="0001-dois-processos.html">lição 1</a>: o que são host copies, change sets e o commit, e porque é que
-cada device renderiza só da sua memória. Demora uns 15 minutos.
+cada device renderiza só da sua memória. Demora uns 20 minutos.
 </div>
 
 <h2>Antes de começar · da lição 1</h2>
@@ -112,6 +112,21 @@ Uma subdivision surface é dividida em triângulos no sync, pelo seu tamanho no 
 Nenhum device precisa de saber subdividir.
 </p>
 
+<h2>Onde vive no código</h2>
+<table>
+<tr><th>Passo</th><th>Ficheiro</th></tr>
+<tr><td>Hydra faz sync dos prims dirty</td><td><code>src/delegate/hydra.h</code></td></tr>
+<tr><td>As host copies, nos tipos do umbra</td><td><code>src/delegate/host_copy.h</code></td></tr>
+<tr><td>As subdivision surfaces divididas em triângulos</td><td><code>src/delegate/dicing.h</code>, <code>src/delegate/subdivision.h</code></td></tr>
+<tr><td>O ledger</td><td><code>src/delegate/ledger.h</code></td></tr>
+<tr><td>O commit constrói a change set</td><td><code>src/delegate/commit.h</code></td></tr>
+<tr><td>Os frames in progress, um em sync à frente</td><td><code>src/delegate/frames_in_progress.h</code></td></tr>
+<tr><td>A forma da change set: added, updated, removed, por id</td><td><code>include/umbra/device/change_set.h</code></td></tr>
+<tr><td>A interface Device e o seu <code>Commit</code></td><td><code>include/umbra/device/device.h</code></td></tr>
+<tr><td>Manter, refit ou reconstruir uma acceleration structure</td><td><code>include/umbra/device/accel_update.h</code></td></tr>
+<tr><td>O commit de um CPU device, para a sua memória</td><td><code>src/device/cpu/commit.h</code></td></tr>
+</table>
+
 <h2>Exercício · Explica a um contribuidor</h2>
 
 <div class="q" data-correct="2">
@@ -122,7 +137,7 @@ Nenhum device precisa de saber subdividir.
 <button>Na sua própria memória, copiada no commit.</button>
 <button>Na stage USD, através do render index do Hydra.</button>
 </div>
-<div class="why">Os devices só leem as host copies durante o commit. Depois, renderizam só das suas cópias.</div>
+<div class="why">Os devices só leem as host copies durante o commit. Depois, renderizam só das suas cópias (ADR 0013).</div>
 </div>
 
 <div class="q" data-correct="1">
@@ -133,7 +148,7 @@ Nenhum device precisa de saber subdividir.
 <button>A esfera removida e uma esfera nova adicionada.</button>
 <button>Nada: um transform não entra numa change set.</button>
 </div>
-<div class="why">A change set é a diferença entre as host copies e o ledger. Só o que mudou atravessa.</div>
+<div class="why">A change set é a diferença entre as host copies e o ledger. Só o que mudou atravessa (<code>change_set.h</code>).</div>
 </div>
 
 <div class="q" data-correct="3">
@@ -144,7 +159,7 @@ Nenhum device precisa de saber subdividir.
 <button>Nunca: o delegate guarda-as até ao fim da run.</button>
 <button>Quando todos os devices fizeram commit do frame.</button>
 </div>
-<div class="why">A change set aponta para as host copies, por isso vivem até o último device acabar o commit.</div>
+<div class="why">A change set aponta para as host copies, por isso vivem até o último device acabar o commit (<code>change_set.h</code>).</div>
 </div>
 
 <div class="q" data-correct="0">
@@ -155,7 +170,7 @@ Nenhum device precisa de saber subdividir.
 <button>Contar os sample passes que cada device já renderizou.</button>
 <button>Escolher que device recebe cada prim da change set.</button>
 </div>
-<div class="why">O ledger regista cada prim por tipo e dense id. A próxima change set é a diferença entre as host copies e ele.</div>
+<div class="why">O ledger regista cada prim por tipo e dense id. A próxima change set é a diferença entre as host copies e ele (<code>src/delegate/ledger.h</code>).</div>
 </div>
 
 <div class="q" data-correct="2">
@@ -166,7 +181,7 @@ Nenhum device precisa de saber subdividir.
 <button>Para que o commit de N+1 esteja pronto quando N acaba.</button>
 <button>Para que as host copies de N durem até ao fim de N+1.</button>
 </div>
-<div class="why">O sync é lento. Feito em paralelo com o render, os devices não esperam por ele entre frames. Nenhum device tem dois frames.</div>
+<div class="why">O sync é lento. Feito em paralelo com o render, os devices não esperam por ele entre frames. Nenhum device tem dois frames (ADR 0036).</div>
 </div>
 
 <div class="q" data-correct="1">
@@ -174,10 +189,23 @@ Nenhum device precisa de saber subdividir.
 <div class="opts">
 <button>Que é possível, se o CPU device também passar a fazê-lo.</button>
 <button>Que os devices só recebem triângulos: divide-se no sync.</button>
-<button>Que a subdivisão é feita pelo coordinator, não pelo R.</button>
+<button>Que a subdivisão é feita pelo coordinator, que envia os triângulos.</button>
 <button>Que a subdivisão acontece no commit, dentro de cada device.</button>
 </div>
 <div class="why">ADR 0016: a subdivisão é feita no sync, pelo tamanho no ecrã. Mudar isso pede um ADR novo.</div>
+</div>
+
+<h2>Recordar · explica por palavras tuas</h2>
+<div class="recall">
+<p>Em três ou quatro frases: como chega à memória de um GPU uma esfera que se move no frame 2, e porque é que o GPU não a lê do host?</p>
+<textarea placeholder="Escreve de memória antes de ver a resposta."></textarea>
+<button class="reveal">Ver uma resposta</button>
+<div class="answer">
+<p>Hydra faz sync da esfera dirty, e o delegate converte-a numa host copy, nos tipos do umbra. O committer compara as
+host copies com o ledger, e põe só a esfera na change set, marcada updated. No commit, cada device copia-a para a sua
+memória e atualiza as suas acceleration structures. O GPU renderiza só da sua memória, porque ler a memória do host
+enquanto renderiza é muito mais lento.</p>
+</div>
 </div>
 
 <div class="source">
@@ -191,9 +219,9 @@ Lê o primeiro parágrafo depois da lista de revisões e a secção “Sync, the
 <p class="ask">
 Ficou alguma coisa por perceber? Pergunta-me. Na próxima sessão começamos com três perguntas sobre esta lição.
 </p>
-<footer class="next"><a href="0001-dois-processos.html">← Lição 1</a> · <a href="0003-mapa-dos-modulos.html">Lição 3: o mapa dos módulos →</a></footer>
+<footer class="next"><a href="0001-dois-processos.html">← Lição 1</a> · <a href="0003-mapa-dos-modulos.html">Lição 3 →</a></footer>
 </main>
-<script src="../assets/quiz.js"></script>
-<script src="../assets/commit-sim.js"></script>
+<script src="../../assets/quiz.js"></script>
+<script src="../../assets/commit-sim.js"></script>
 </body>
 </html>
