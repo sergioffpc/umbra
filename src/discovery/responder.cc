@@ -1,30 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinator's claim to the name of its cluster, as a state machine;
-// probing, announcing and answering are explained in
-// include/umbra/discovery/responder.h.
+// The coordinator's claim to the name of its cluster, as a state machine.
+// include/umbra/discovery/responder.h explains probing, announcing and
+// answering.
 //
 // How Poll steps through the claim:
-//   1. Probing: at each deadline, send a probe, until three are sent; at
-//      the deadline after the third, the name is the coordinator's.
-//   2. Announcing: send the announcement at once and once more a second
-//      later; then announced.
-//   3. Whenever an answer is due, send the announcement, which answers
-//      every query pending, unsolicited or not.
 //
-// How a tie between two probes is broken (RFC 6762, section 8.2):
-//   1. Rebuild the data of each record proposed for the name, the
-//      coordinator's and the rival's, as it is on the wire, uncompressed:
-//      an SRV record's priority, weight, port and target name, and a TXT
-//      record's strings, each after its length. The bridge decodes the
-//      records into their fields, so the bytes are rebuilt from those: the
-//      priority and weight of an SRV record, which it drops, are taken as 0,
-//      as umbra's responder writes them, and a TXT string with
-//      no value is rebuilt without its `=`.
-//   2. Sort each side's records by type, then data; all are of class IN.
-//   3. Compare the two sorted lists lexicographically, record by record.
-//      Equal lists are the coordinator's own probe; the later list wins.
+// 1. Probing. At each deadline, Poll sends a probe, until three are sent. At
+//    the deadline after the third, the name is the coordinator's.
+// 2. Announcing. Poll sends the announcement at once, and once more a second
+//    later. Then the name is announced.
+// 3. Answering. Whenever an answer is due, Poll sends the announcement. One
+//    announcement answers every pending query, unsolicited or not.
+//
+// How the responder breaks a tie between two probes (RFC 6762, section 8.2):
+//
+// 1. It rebuilds the data of each record proposed for the name, both the
+//    coordinator's and the rival's. The data is as on the wire,
+//    uncompressed:
+//    a. An SRV record holds its priority, weight, port and target name.
+//    b. A TXT record holds its strings, each after its length.
+// 2. The bridge decodes records into fields, so the responder rebuilds the
+//    bytes from those fields:
+//    a. The bridge drops an SRV record's priority and weight. The responder
+//       takes them as 0, as umbra's responder writes them.
+//    b. A TXT string with no value is rebuilt without its `=`.
+// 3. It sorts each side's records by type, then data. All records are of
+//    class IN.
+// 4. It compares the two sorted lists lexicographically, record by record.
+//    Equal lists are the coordinator's own probe. The later list wins.
 
 #include "umbra/discovery/responder.h"
 
@@ -61,13 +66,14 @@ using ::umbra::ext::mdns::SrvData;
 using ::umbra::ext::mdns::TxtData;
 using ::umbra::ext::mdns::TxtEntry;
 
-// How many probes claim a name, and the time between them, and after the
-// last, in which an answer means a conflict (RFC 6762, section 8.1).
+// How many probes claim a name, and the time between them (RFC 6762,
+// section 8.1). The same time follows the last probe. An answer within it
+// means a conflict.
 constexpr int kProbes = 3;
 constexpr milliseconds kProbeInterval{250};
 // The longest random wait before the first probe (section 8.1).
 constexpr milliseconds kMaxProbeDelay{250};
-// How long a machine that lost a tie-break waits before it probes again
+// How long a machine that loses a tie-break waits before it probes again
 // (section 8.2).
 constexpr seconds kTieBreakDelay{1};
 // How many unsolicited announcements follow the probes, and the time
@@ -78,30 +84,31 @@ constexpr seconds kAnnouncementInterval{1};
 // (section 6.2).
 constexpr seconds kAnswerInterval{1};
 constexpr milliseconds kProbeAnswerInterval{250};
-// The random delay before an answer to a question for a shared record, the
-// PTR record of the service type (section 6).
+// The bounds of the random delay before an answer to a question for a
+// shared record (section 6). The shared record is the PTR record of the
+// service type.
 constexpr milliseconds kMinSharedDelay{20};
 constexpr milliseconds kMaxSharedDelay{120};
 // The TTL of a PTR record of the service type, in seconds, as the bridge
-// announces it (section 10); a known answer with half of it left
+// announces it (section 10). A known answer with half of the TTL left
 // suppresses the answer (section 7.1).
 constexpr std::uint32_t kPtrTtl = 4500;
 
 // One record proposed for the name, as the tie-break compares it: its type,
-// then its data as on the wire. All are of class IN.
+// then its data as on the wire. All records are of class IN.
 struct Proposed {
   // The record's type, by its number on the wire.
   std::uint16_t type = 0;
-  // Its data, uncompressed.
+  // The record's data, uncompressed.
   std::vector<std::byte> data;
 
-  // Type first, then data as unsigned bytes, shorter first when one is a
-  // prefix of the other (RFC 6762, section 8.2).
+  // Orders by type first, then by data as unsigned bytes. The shorter data
+  // comes first when one is a prefix of the other (RFC 6762, section 8.2).
   friend auto operator<=>(const Proposed&, const Proposed&) = default;
 };
 
-// `text` after its length, one byte, as a label or a TXT string is
-// written; the caller has checked it is at most 255 bytes.
+// Writes `text` after its length, in one byte, as a label or a TXT string
+// is written. The caller checks that `text` is at most 255 bytes.
 std::vector<std::byte> Counted(std::string_view text) {
   std::vector<std::byte> bytes;
   bytes.reserve(text.size() + 1);
@@ -112,9 +119,10 @@ std::vector<std::byte> Counted(std::string_view text) {
   return bytes;
 }
 
-// The data of an SRV record of `srv`: a priority and weight of 0, its port,
-// big-endian, and its target uncompressed, each label after its length,
-// then the root's 0.
+// Builds the data of an SRV record of `srv`:
+// - a priority and weight of 0;
+// - the port, big-endian;
+// - the target uncompressed, each label after its length, then the root's 0.
 Proposed SrvRecord(const SrvData& srv) {
   constexpr unsigned kByteBits = 8;
   constexpr unsigned kByteMask = 0xffU;
@@ -141,8 +149,9 @@ Proposed SrvRecord(const SrvData& srv) {
   return record;
 }
 
-// The data of a TXT record of `entries`: each string after its length, or
-// one empty string when there are none (RFC 6763, section 6.1).
+// Builds the data of a TXT record of `entries`: each string after its
+// length. With no entries, the data is one empty string (RFC 6763,
+// section 6.1).
 Proposed TxtRecord(std::span<const TxtEntry> entries) {
   Proposed record{
       .type = static_cast<std::uint16_t>(RecordType::kTxt),
@@ -160,8 +169,9 @@ Proposed TxtRecord(std::span<const TxtEntry> entries) {
   return record;
 }
 
-// The records `message` proposes for `name` in its authority section,
-// sorted for the tie-break; empty when it is no probe for the name.
+// The records that `message` proposes for `name` in its authority section,
+// sorted for the tie-break. Empty when `message` is not a probe for the
+// name.
 std::vector<Proposed> ProposedFor(const Message& message,
                                   std::string_view name) {
   std::vector<Proposed> proposed;
@@ -180,18 +190,19 @@ std::vector<Proposed> ProposedFor(const Message& message,
   return proposed;
 }
 
-// The records a message holds of a name, and who holds them.
+// The records that a message holds of a name, and who holds them.
 struct Claim {
   // The SRV and TXT records, sorted.
   std::vector<Proposed> records;
-  // Who sent them: the SRV record's host, if it is among them.
+  // The machine that sent them. Its host comes from the SRV record, if the
+  // message holds one.
   Rival rival;
 };
 
-// The records of `name` in `message` that someone holds, in any section,
-// as the tie-break compares them, sorted, and the machine that holds them;
-// nullopt when `message`, from `source`, holds none. A goodbye's records,
-// at a TTL of 0, claim nothing.
+// The records of `name` that `message` holds in any section, and the
+// machine that holds them. The records are sorted, as the tie-break compares
+// them. Nullopt when `message`, from `source`, holds none. A goodbye's
+// records, at a TTL of 0, claim nothing.
 std::optional<Claim> ClaimOf(const Message& message, std::string_view name,
                              ext::mdns::Ipv4Address source) {
   std::optional<Claim> claim;
@@ -215,8 +226,8 @@ std::optional<Claim> ClaimOf(const Message& message, std::string_view name,
   return claim;
 }
 
-// The records `instance` proposes and announces as its own, its SRV and
-// TXT, sorted for the tie-break.
+// The SRV and TXT records that `instance` proposes and announces as its
+// own, sorted for the tie-break.
 std::vector<Proposed> OwnRecords(const ext::mdns::Instance& instance) {
   std::vector<Proposed> own = {
       SrvRecord({.port = instance.port, .target = instance.host + ".local."}),
@@ -226,8 +237,8 @@ std::vector<Proposed> OwnRecords(const ext::mdns::Instance& instance) {
   return own;
 }
 
-// Whether `message` holds the PTR record of the service type that points
-// at `name`, with at least half its TTL left: a known answer.
+// Whether `message` holds a known answer: the PTR record of the service
+// type that points at `name`, with at least half its TTL left.
 bool HasKnownAnswer(const Message& message, std::string_view name) {
   return std::ranges::any_of(message.records, [&](const auto& record) {
     const auto* const ptr = std::get_if<PtrData>(&record.data);
@@ -238,7 +249,7 @@ bool HasKnownAnswer(const Message& message, std::string_view name) {
 }
 
 // Whether a question of `type` asks for an instance's own records, its SRV
-// or TXT.
+// or TXT record.
 bool IsInstanceQuestion(RecordType type) {
   return type == RecordType::kAny || type == RecordType::kSrv ||
          type == RecordType::kTxt;
@@ -290,7 +301,7 @@ std::optional<Outgoing> Responder::Poll(Clock::time_point now) {
         next_ = now + kProbeInterval;
         return Outgoing::kProbe;
       }
-      // The last probe went unanswered: the name is the coordinator's.
+      // The last probe is unanswered, so the name is the coordinator's.
       state_ = ResponderState::kAnnouncing;
       next_ = now;
       return PollAnnouncements(now);
@@ -319,7 +330,7 @@ std::optional<Outgoing> Responder::PollAnnouncements(Clock::time_point now) {
       next_ = Clock::time_point::max();
     }
   }
-  // One announcement answers every query pending, whenever it is due.
+  // One announcement answers every pending query, whenever it is due.
   answer_.reset();
   last_sent_ = now;
   return Outgoing::kAnnouncement;
@@ -346,8 +357,8 @@ std::optional<Rival> Responder::ReceiveResponse(const Message& message,
     return std::nullopt;
   }
   if (state_ == ResponderState::kProbing) {
-    // Any answer while probing, even one equal to the coordinator's own
-    // records, is another machine's: the coordinator has sent no response.
+    // Any answer while probing is another machine's, even one equal to the
+    // coordinator's own records. A probing coordinator sends no response.
     state_ = ResponderState::kConflict;
     conflict_ = claim->rival;
     return claim->rival;
@@ -356,16 +367,16 @@ std::optional<Rival> Responder::ReceiveResponse(const Message& message,
   if (std::ranges::all_of(claim->records, [&](const Proposed& record) {
         return std::ranges::contains(own, record);
       })) {
-    // The coordinator's own announcement, looped back.
+    // The coordinator's own announcement, which the system loops back.
     return std::nullopt;
   }
   if (std::ranges::contains(rivals_, claim->rival)) {
     return std::nullopt;
   }
-  // Defend the name once per rival, at once: the cache-flush bit of the
-  // announcement makes every cache drop the rival's records of it. Defending
-  // at every announcement of the rival's would have two coordinators
-  // announce at each other without end.
+  // Defends the name once per rival, at once. The cache-flush bit of the
+  // announcement makes every cache drop the rival's records. A defense at
+  // every announcement of the rival would have two coordinators announce at
+  // each other without end.
   ScheduleAnswer(now, kProbeAnswerInterval);
   rivals_.push_back(claim->rival);
   return claim->rival;
@@ -375,7 +386,7 @@ void Responder::ReceiveQuery(const Message& message, Clock::time_point now) {
   const std::vector<Proposed> theirs = ProposedFor(message, instance_name_);
   if (state_ == ResponderState::kProbing) {
     const std::vector<Proposed> own = OwnRecords(instance_);
-    // Equal lists are the coordinator's own probe; a later list wins.
+    // Equal lists are the coordinator's own probe. A later list wins.
     if (!theirs.empty() &&
         std::lexicographical_compare_three_way(
             own.begin(), own.end(), theirs.begin(), theirs.end()) < 0) {

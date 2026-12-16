@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the handshake over the transport in memory (see
-// tests/cluster/in_memory_transport.h, and the handshake in
-// include/umbra/cluster/transport.h). Two ends of a protocol must agree on
-// it before either reads the other's messages, and two builds of umbra may
-// lay its messages out differently, or compute a sample pass differently;
-// so a cluster runs one build, and the protocol has no version of its own
-// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md,
-// docs/adr/0057-the-protocol-has-no-version-of-its-own.md). Each greeting
-// carries its sender's build, its version and its commit; both ends check
-// it, and two builds refuse each other with an error that names both, so
-// that a person knows which machine to upgrade.
+// Tests the handshake over the transport in memory
+// (tests/cluster/in_memory_transport.h). include/umbra/cluster/transport.h
+// owns the handshake.
 //
-// The transport in memory runs both ends' handshake in one call, from one
-// thread, so these tests are deterministic. The failures of a peer that
-// closes or sends garbage need a socket, and are in tcp_transport_test.cc.
+// Two ends of a protocol must agree on it before either reads the other's
+// messages. Two builds of umbra may lay out the messages differently. They
+// may also compute a sample pass differently. So a cluster runs one build,
+// and the protocol has no version of its own
+// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md,
+// docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+//
+// Each greeting carries the sender's build: its version and its commit. Both
+// ends check the build. Two builds refuse each other with an error that names
+// both. So a person knows which machine to upgrade.
+//
+// The transport in memory runs the handshake of both ends in one call, from
+// one thread. So these tests are deterministic. A peer that closes or sends
+// garbage needs a socket, so tcp_transport_test.cc tests those failures.
 
 #include "in_memory_transport.h"
 
@@ -39,19 +42,19 @@ namespace {
 
 using core::ErrorCode;
 
-// The coordinator's endpoint, as a render node would know it; the transport in
-// memory has one coordinator whatever it says.
+// The coordinator's endpoint, as a render node knows it. The transport in
+// memory has one coordinator, whatever the endpoint says.
 constexpr Endpoint kCoordinator{.address = {10, 0, 0, 1}, .port = 7300};
 
-// A build other than this umbra's: the same version, built from another
-// commit, as of a machine left on a branch's earlier commit.
+// Gives a build other than this umbra's, with the same version and another
+// commit. A machine left on an earlier commit of a branch runs such a build.
 Build OtherCommit() {
   return {.version = ThisBuild().version,
           .commit = "0123456789abcdef0123456789abcdef01234567"};
 }
 
-// A build other than this umbra's, built from the same commit and of
-// another version, as of a release tagged on it after the fact.
+// Gives a build other than this umbra's, with the same commit and another
+// version. A release tagged on the commit later makes such a build.
 Build OtherVersion() {
   return {.version = "99.98.97", .commit = ThisBuild().commit};
 }
@@ -61,11 +64,11 @@ bool NamesBuild(std::string_view text, const Build& build) {
   return text.contains(build.version) && text.contains(build.commit);
 }
 
-// A Receive's timeout; the transport in memory never waits.
+// The timeout of a Receive. The transport in memory never waits.
 constexpr std::chrono::milliseconds kNow{0};
 
-// Sends a message of `kind` from `sender` and checks that `receiver` receives
-// it whole: the same kind and the same bytes, in order.
+// Sends a message of `kind` from `sender`. Checks that `receiver` receives
+// the message whole: the same kind and the same bytes, in order.
 void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
   const std::array<std::byte, 5> payload = {
       std::byte{0x00}, std::byte{0x7f}, std::byte{0x80},
@@ -79,9 +82,9 @@ void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
   EXPECT_TRUE(std::ranges::equal(received->payload, payload));
 }
 
-// A render node of this umbra's build is accepted: both ends hold a Link of
-// the same session, the first, and its connection carries messages both
-// ways. The kinds sent are those it carries in a render.
+// A coordinator accepts a render node of its own build. Both ends hold a
+// Link of the same session, the first one. The connection carries messages
+// both ways. The test sends the kinds of message that a render sends.
 TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsBuild) {
   InMemoryNetwork network;
   auto render_node = network.Connect(kCoordinator);
@@ -105,8 +108,8 @@ TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsBuild) {
                 MessageKind::kFilmChunk);
 }
 
-// The coordinator gives each render node the next session id, counting up from
-// 1, so that no two render nodes share one.
+// The coordinator gives each render node its own session id. Two render
+// nodes connect and get the ids 1 and 2.
 TEST(InMemoryTransportTest, GivesEachRenderNodeItsOwnSession) {
   InMemoryNetwork network;
   const auto first = network.Connect(kCoordinator);
@@ -117,9 +120,10 @@ TEST(InMemoryTransportTest, GivesEachRenderNodeItsOwnSession) {
   EXPECT_EQ(second->session, 2U);
 }
 
-// A refusal costs the coordinator one render node, not its listening: a render
-// node of its build that comes after is accepted, with the first session, as
-// the refused one took none.
+// A refusal costs the coordinator one render node, and the coordinator goes
+// on listening. A render node of another commit is refused. The next render
+// node, of the coordinator's build, gets the first session id. The refused
+// render node took none.
 TEST(InMemoryTransportTest, AcceptsARenderNodeAfterRefusingOne) {
   InMemoryNetwork network;
   const core::testing::LogCapture logged;
@@ -136,10 +140,9 @@ TEST(InMemoryTransportTest, AcceptsARenderNodeAfterRefusingOne) {
   EXPECT_EQ((*accepted)->session, render_node->session);
 }
 
-// A render node of this umbra's build pairs with a coordinator of the same
-// build, which is what every other test of this file connects; here both
-// builds are named, so that the check compares them rather than finding
-// one end's missing.
+// A render node pairs with a coordinator of the same build. The other tests
+// of this file connect such a pair too. Here the test names both builds. So
+// the check compares two builds, rather than one end's default.
 TEST(InMemoryTransportTest, PairsARenderNodeOfItsBuild) {
   InMemoryNetwork network(ThisBuild());
   const auto render_node = network.ConnectAs(kCoordinator, ThisBuild());
@@ -149,12 +152,15 @@ TEST(InMemoryTransportTest, PairsARenderNodeOfItsBuild) {
   EXPECT_TRUE(accepted->has_value());
 }
 
-// A render node of another build, built from another commit, is refused on
-// both ends, though its version is the coordinator's: its passes might not
-// be the coordinator's passes. Its Connect fails with kFailedPrecondition,
-// since trying again changes nothing, naming both builds, the
-// coordinator's from its welcome; the coordinator gives no Link for it, and
-// warns, naming both.
+// Both ends refuse a render node of another commit, though its version is
+// the coordinator's. The render node's passes might differ from the
+// coordinator's. The case shows this:
+//
+// - Connect fails with kFailedPrecondition, since a retry changes nothing.
+// - The error names both builds. The coordinator's build comes from its
+//   welcome.
+// - The coordinator gives no Link for the render node.
+// - The coordinator warns, and names both builds.
 TEST(InMemoryTransportTest, RefusesARenderNodeOfAnotherBuild) {
   InMemoryNetwork network;
   const core::testing::LogCapture logged;
@@ -174,10 +180,10 @@ TEST(InMemoryTransportTest, RefusesARenderNodeOfAnotherBuild) {
   EXPECT_FALSE(accepted->has_value());
 }
 
-// A coordinator of another build, of another version from the same commit,
-// refuses a render node of this one alike, whichever end is the newer: a
-// build is its version and its commit, and either differing makes another
-// build.
+// A coordinator of another build refuses a render node of this build alike,
+// whichever end is newer. A build is a version and a commit. A difference in
+// either one makes another build. Here the coordinator has another version
+// of the same commit.
 TEST(InMemoryTransportTest, IsRefusedByACoordinatorOfAnotherBuild) {
   InMemoryNetwork network(OtherVersion());
   const core::testing::LogCapture logged;

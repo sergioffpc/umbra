@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a frame's header is written and how a FrameReader rebuilds messages
-// from a stream; the format is in include/umbra/cluster/frame.h.
+// How a frame's header is written, and how a FrameReader rebuilds messages
+// from a stream. include/umbra/cluster/frame.h owns the format.
 //
 // 1. Space() hands out the rest of the header until its 12 bytes are in.
-// 2. Advance, as the header completes, decodes the length and the kind and
+// 2. Advance decodes the length and the kind as the header completes. It
 //    checks them against the kind's MaxPayload, so a bad header goes no
-//    further; it allocates nothing either way.
+//    further. Advance allocates nothing either way.
 // 3. Space() then hands out the rest of the payload's buffer, until the
-//    payload is whole; a message with no payload is complete with its
-//    header. When the bytes have filled the buffer, it grows it to the
-//    largest of 64 KiB, twice its size and its capacity, but never beyond
-//    the length: the bytes a peer claims are allocated only as they come,
-//    a doubling at a time, and a buffer as large as an earlier message's is
-//    reused whole.
-// 4. Next forgets the message and keeps the payload's capacity.
+//    payload is whole. A message with no payload is complete with its
+//    header.
+// 4. When the bytes fill the buffer, Space() grows it. The new size is the
+//    largest of 64 KiB, twice the size and the capacity, but never beyond
+//    the length. So the bytes a peer claims are allocated only as they
+//    come, a doubling at a time. A buffer as large as an earlier message's
+//    is reused whole.
+// 5. Next forgets the message and keeps the payload's capacity.
 
 #include "umbra/cluster/frame.h"
 
@@ -40,8 +41,8 @@ using core::ErrorCode;
 // The offset of the kind in a header, after the 8 bytes of the length.
 constexpr std::size_t kKindOffset = 8;
 
-// The size the payload's buffer grows to first: a message of no more bytes
-// is read in one piece.
+// The size the payload's buffer grows to first, 64 KiB. A message of no
+// more bytes is read in one piece.
 constexpr std::uint64_t kFirstPayloadBytes = std::uint64_t{64} << 10U;
 
 }  // namespace

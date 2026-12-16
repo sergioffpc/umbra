@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render node's search for its coordinator on the network: it queries the
-// link and listens to the announcements on it until its cluster's
-// coordinator is ready to be connected to, and says what it learns on
-// stderr. It drives the state machine of include/umbra/discovery/browser.h,
-// which explains querying, the coordinator's records, the build and the
-// backoff, over the sockets of include/umbra/ext/mdns/socket.h.
-// What a cluster is is in include/umbra/discovery/cluster.h.
+// The render node's search for its coordinator on the network. It queries
+// the link and listens to the announcements on it, until its cluster's
+// coordinator is ready to be connected to. It says what it learns on stderr.
+// It drives the state machine of include/umbra/discovery/browser.h over the
+// sockets of include/umbra/ext/mdns/socket.h. browser.h explains querying,
+// the coordinator's records, the build and the backoff.
+// include/umbra/discovery/cluster.h explains what a cluster is.
 //
-// A render node's life is a loop around Next: it finds a coordinator, connects
-// to it and joins it, or fails and backs off, or is refused, as of another
-// build, and ignores it; when it leaves, it searches again, for the next
-// coordinator of its cluster
-// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+// A render node's life is a loop around Next
+// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md):
+//
+// 1. Next finds a coordinator.
+// 2. The render node connects to the coordinator and joins it. Or the
+//    connection fails, and the render node backs off. Or the coordinator
+//    refuses it, for another build, and the render node ignores that
+//    coordinator.
+// 3. When the render node leaves, it searches again, for the next
+//    coordinator of its cluster.
 
 #pragma once
 
@@ -35,57 +40,64 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::discovery {
 
-// A render node's search for the coordinator of its cluster. Not thread-safe;
-// the render node's main thread drives it.
+// A render node's search for the coordinator of its cluster. It is not
+// thread-safe: the render node's main thread drives it.
 class Finder {
  public:
-  // Searches for the coordinator of `cluster`, whose name CheckClusterName
-  // accepts, on `sockets`, which it takes and which ext::mdns::OpenSockets
-  // opened. Fails when the query cannot be encoded.
+  // Searches for the coordinator of `cluster` on `sockets`.
+  // CheckClusterName accepts the name `cluster`. ext::mdns::OpenSockets
+  // opened the sockets, and the Finder takes them. Fails when the query
+  // cannot be encoded.
   [[nodiscard]] static std::expected<Finder, core::Error> Create(
       std::vector<ext::mdns::Socket> sockets, std::string_view cluster);
 
   // Queries and listens until a coordinator is ready to be connected to,
-  // and returns it; or returns nullopt once `should_stop` returns true,
-  // which it asks at least every 100 ms and after every signal. What it
-  // learns goes to the log, a coordinator found or gone, at info. Fails
-  // with kUnavailable when the system fails to wait or receive; a query the
-  // system fails to send is only logged at debug, since the link may come
-  // back.
+  // and returns that coordinator. Returns nullopt once `should_stop` returns
+  // true. Next calls `should_stop` at least every 100 ms, and after every
+  // signal. Next logs what it learns at info: a coordinator found or gone.
+  // Fails with kUnavailable when the system fails to wait or receive. A
+  // query that the system fails to send is only logged at debug, since the
+  // link may come back.
   [[nodiscard]] std::expected<std::optional<Coordinator>, core::Error> Next(
       const std::function<bool()>& should_stop);
 
-  // Records that connecting to the coordinator Next returned failed: the
-  // next Next returns it again after a wait of 1 s, doubling to 30 s, unless
-  // a new coordinator is announced first.
+  // Records that connecting to the coordinator that Next returned failed.
+  // The next call of Next returns it again after a wait. The wait starts at
+  // 1 s and doubles up to 30 s. A new coordinator announced meanwhile comes
+  // first.
   void Failed();
 
-  // Records that the coordinator Next returned refused the render node: at the
-  // handshake, as of another build or cluster token, or at its join. Next does
-  // not return it again until it withdraws its announcement or its records
-  // expire, or another coordinator of the cluster is announced.
+  // Records that the coordinator that Next returned refused the render node.
+  // The refusal comes at the handshake, for another build or cluster token,
+  // or at the join. Next does not return that coordinator again until one
+  // of three things happens:
+  //
+  // - The coordinator withdraws its announcement.
+  // - Its records expire.
+  // - Another coordinator of the cluster announces itself.
   void Refused();
 
-  // Records that the render node joined `coordinator`, which Next returned:
-  // Next returns it no more until the render node leaves it.
+  // Records that the render node joined `coordinator`, which Next returned.
+  // Next does not return it again until the render node leaves it.
   void Joined(const Coordinator& coordinator);
 
-  // Records that the render node left the coordinator it joined: Next may
-  // return it again a second later, unless it withdraws its announcement
-  // first.
+  // Records that the render node left the coordinator that it joined. Next
+  // may return that coordinator again 1 s later, unless the coordinator
+  // withdraws its announcement first.
   void Left();
 
  private:
-  // Takes what Create made.
+  // Takes the sockets, the cluster's name and the encoded query from
+  // Create.
   Finder(std::vector<ext::mdns::Socket> sockets, std::string_view cluster,
          std::vector<std::byte> query);
 
-  // Sends the query on every socket when one is due.
+  // Sends the query on every socket when a query is due.
   void QueryIfDue();
-  // Logs what the browser learned.
+  // Logs each event of `events`, as the overload for one event does.
   void Report(const std::vector<BrowseEvent>& events) const;
-  // Logs one thing the browser learned, a coordinator found or gone, at
-  // info.
+  // Logs one thing that the browser learned at info: a coordinator found or
+  // gone.
   void Report(const BrowseEvent& event) const;
 
   // The sockets, one per interface.
@@ -94,7 +106,7 @@ class Finder {
   std::string cluster_;
   // The query for the instances of `_umbra._tcp`, encoded once.
   std::vector<std::byte> query_;
-  // The search itself.
+  // The state machine of the search, which the Finder drives.
   Browser browser_;
 };
 

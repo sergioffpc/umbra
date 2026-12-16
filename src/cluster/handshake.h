@@ -2,17 +2,22 @@
 // Copyright The Umbra Authors
 //
 // The messages that open each connection between a render node and its
-// coordinator, written once for every transport: the greetings, whose
-// handshake is in include/umbra/cluster/transport.h, and the challenge,
-// answer and verdict of the cluster token, whose exchange is in
-// include/umbra/cluster/token.h. This file reads and writes them, and
-// checks the greetings; the token's proofs are computed and checked in
-// src/cluster/authentication.h, so that the fuzz target of these parsers
-// (fuzz/cluster_connection_fuzzer.cc) needs no cryptography. Each step is a
-// function of its own, so that the tests' transport in memory
-// (tests/cluster/in_memory_transport.h) runs both ends' steps
-// in turn, in one thread, and a TCP transport runs each end's on its own
-// machine.
+// coordinator. Every transport sends them the same way. They are two groups:
+//
+// - the greetings, hello and welcome, whose handshake
+//   include/umbra/cluster/transport.h owns;
+// - the challenge, answer and verdict of the cluster token, whose exchange
+//   include/umbra/cluster/token.h owns.
+//
+// This file reads and writes these messages, and checks the greetings.
+// src/cluster/authentication.h computes and checks the token's proofs. So
+// the fuzz target of these parsers (fuzz/cluster_connection_fuzzer.cc)
+// needs no cryptography.
+//
+// Each step of the handshake is a function of its own. The tests' transport
+// in memory (tests/cluster/in_memory_transport.h) runs the steps of both
+// ends in turn, in one thread. A TCP transport runs each end's steps on that
+// end's machine.
 
 #pragma once
 
@@ -34,49 +39,52 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
 
-// The role a greeting gives its connection: the render node's one
-// connection, small messages and films in chunks. A render node has had
-// one connection to its coordinator since
-// docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md, so
-// this is the one role there is; the greetings still carry it, since their
-// layout must stay the same in every build for two builds to refuse each
-// other (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+// The role a greeting gives its connection. It is the render node's one
+// connection, which carries small messages and films in chunks. A render
+// node has one connection to its coordinator
+// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). So
+// this is the only role. The greetings carry it because their layout stays
+// the same in every build. Two builds can then refuse each other
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 inline constexpr std::uint32_t kControlRole = 1;
 
-// A hello or a welcome: its fields after the magic, each fixed field a
-// little-endian 32-bit number on the wire, each string of the build a
-// little-endian 32-bit length and its bytes (kMaxGreetingBytes at most).
-// Its layout is the same in every build (include/umbra/cluster/message.h).
+// A hello or a welcome: the fields that follow the magic. On the wire, each
+// fixed field is a little-endian 32-bit number. Each string of the build is
+// a little-endian 32-bit length, then its bytes. A greeting takes at most
+// kMaxGreetingBytes. Its layout is the same in every build
+// (include/umbra/cluster/message.h).
 struct Greeting {
-  // The role of the connection it opens: kControlRole, unless the peer is
-  // not umbra.
+  // The role of the connection the greeting opens. It is kControlRole,
+  // unless the peer is not umbra.
   std::uint32_t role = kControlRole;
-  // The render node's session id: 0 in a hello, which asks for one, and in
-  // a welcome that refuses; the id the welcome gives otherwise.
+  // The render node's session id. A hello holds 0 to ask for one. A
+  // welcome holds the id it gives, or 0 when it refuses.
   std::uint32_t session = 0;
-  // The build of umbra of the end that sends it, ThisBuild but in a test
-  // of the refusal of another; each of its strings printable ASCII of at
-  // most kMaxBuildFieldBytes.
+  // The build of the end that sends the greeting. It is ThisBuild, except
+  // in a test that another build is refused. Each of its strings is
+  // printable ASCII of at most kMaxBuildFieldBytes.
   Build build;
 };
 
-// A nonce of the token's challenge or answer (include/umbra/cluster/token.h).
+// A nonce of the token's challenge or answer: random bytes drawn for one
+// connection (include/umbra/cluster/token.h).
 using Nonce = std::array<std::byte, kNonceBytes>;
 
-// A proof of the cluster token: an HMAC-SHA-256 tag.
+// A proof that an end holds the cluster token: an HMAC-SHA-256 tag. See
+// src/cluster/authentication.cc for what it covers.
 using Proof = std::array<std::byte, kProofBytes>;
 
-// Whether an end holds a cluster token: the first field of a challenge
-// and of an answer, a little-endian 32-bit 0 or 1 on the wire.
+// Whether an end holds a cluster token. It is the first field of a
+// challenge and of an answer: a little-endian 32-bit 0 or 1 on the wire.
 // NOLINTNEXTLINE(performance-enum-size): its width is the field's on the wire.
 enum class TokenHeld : std::uint32_t {
-  // The end holds none: its cluster is open to any machine.
+  // The end holds no token. Its cluster is open to any machine.
   kNo = 0,
-  // The end holds one, and proves it.
+  // The end holds a token, and proves it.
   kYes = 1,
 };
 
-// kChallenge, the coordinator's, after its welcome.
+// The coordinator's kChallenge message, which follows its welcome.
 struct Challenge {
   // Whether the coordinator holds a cluster token.
   TokenHeld token = TokenHeld::kNo;
@@ -84,25 +92,27 @@ struct Challenge {
   Nonce nonce{};
 };
 
-// kAnswer, the render node's.
+// The render node's kAnswer message, its reply to the challenge.
 struct Answer {
   // Whether the render node holds a cluster token.
   TokenHeld token = TokenHeld::kNo;
   // The nonce the coordinator's proof covers, drawn for this connection.
   Nonce nonce{};
-  // The render node's proof; zeros without a token.
+  // The render node's proof. It is all zeros when either end holds no
+  // token.
   Proof proof{};
 };
 
-// What the coordinator decides on an answer, a little-endian 32-bit number
-// on the wire.
+// What the coordinator decides on an answer. On the wire it is a
+// little-endian 32-bit number.
 // NOLINTNEXTLINE(performance-enum-size): its width is the field's on the wire.
 enum class Verdict : std::uint32_t {
-  // The render node joins; the coordinator's proof follows, when it holds
-  // a token.
+  // The render node joins. The verdict carries the coordinator's proof
+  // when the coordinator holds a token.
   kAccepted = 0,
-  // The render node's proof is not of the coordinator's token: another
-  // token, or an answer to another connection's challenge.
+  // The render node's proof does not match the coordinator's token. The
+  // render node holds another token, or replays an answer to another
+  // connection's challenge.
   kWrongProof = 1,
   // The coordinator holds a token and the render node none.
   kTokenMissing = 2,
@@ -110,87 +120,94 @@ enum class Verdict : std::uint32_t {
   kTokenUnexpected = 3,
 };
 
-// kVerdict, the coordinator's answer to the answer.
+// The coordinator's kVerdict message, its reply to the answer.
 struct TokenVerdict {
-  // Whether the render node joins, and why not.
+  // Whether the render node joins, and if not, why.
   Verdict verdict = Verdict::kAccepted;
-  // The coordinator's proof, when it accepts with a token; zeros otherwise.
+  // The coordinator's proof when it accepts and holds a token. It is all
+  // zeros otherwise.
   Proof proof{};
 };
 
-// The payload of `greeting`, as SendGreeting sends it: what a render
-// node's proof covers of its hello. Fails as SendGreeting does.
+// Encodes `greeting` as SendGreeting sends it. A render node's proof covers
+// this payload of its hello. Fails as SendGreeting does.
 [[nodiscard]] std::expected<std::vector<std::byte>, core::Error> EncodeGreeting(
     const Greeting& greeting);
 
 // Sends `greeting` as a message of `kind`, kHello or kWelcome. Fails with
-// kInvalidArgument, before anything is sent, when a string of its build is
-// not printable ASCII or is longer than kMaxBuildFieldBytes.
+// kInvalidArgument, and sends nothing, in two cases: a string of the build
+// is not printable ASCII, or is longer than kMaxBuildFieldBytes.
 [[nodiscard]] std::expected<void, core::Error> SendGreeting(
     Connection& connection, MessageKind kind, const Greeting& greeting);
 
-// The render node's second step, after it sent `hello`: waits at most `timeout`
-// for the coordinator's welcome and checks it, giving the session id. Fails
-// with kFailedPrecondition when its build is not hello's, naming both; with
-// kPeerGone when the connection closes or is reset first; with kUnavailable
-// when none comes in time, when it is not a welcome, or when its role or
-// session do not answer hello.
+// The render node's second step, after it sends `hello`. Waits at most
+// `timeout` for the coordinator's welcome, checks it, and returns the
+// session id. Fails with:
+//
+// - kFailedPrecondition when the welcome's build differs from the hello's,
+//   naming both;
+// - kPeerGone when the connection closes or resets first;
+// - kUnavailable when no welcome comes in time, the message is not a
+//   welcome, or its role or session do not answer the hello.
 [[nodiscard]] std::expected<std::uint32_t, core::Error> AwaitWelcome(
     Connection& connection, const Greeting& hello,
     std::chrono::milliseconds timeout);
 
-// The coordinator's step: waits at most `timeout` for a render node's hello and
-// checks it against `build`, the coordinator's own, giving it. When the
-// builds differ, it sends a welcome of its own build and of session 0,
-// closes the connection and fails with kFailedPrecondition, naming both; it
-// fails with kPeerGone when the connection closes or is reset first, and with
-// kUnavailable when no hello comes in time or it is not one.
+// The coordinator's step. Waits at most `timeout` for a render node's hello,
+// checks it against `build`, the coordinator's own, and returns the hello.
+// When the builds differ, the coordinator sends a welcome of its own build
+// and session 0. It then closes the connection and fails with
+// kFailedPrecondition, naming both builds. It fails with kPeerGone when the
+// connection closes or resets first. It fails with kUnavailable when no
+// hello comes in time, or the message is not a hello of kControlRole.
 [[nodiscard]] std::expected<Greeting, core::Error> AwaitHello(
     Connection& connection, const Build& build,
     std::chrono::milliseconds timeout);
 
-// Sends `challenge` as kChallenge.
+// Sends `challenge` as a kChallenge message of kChallengeBytes.
 [[nodiscard]] std::expected<void, core::Error> SendChallenge(
     Connection& connection, const Challenge& challenge);
 
 // Waits at most `timeout` for the coordinator's challenge. Fails with
-// kPeerGone when the connection closes or is reset first, and with
-// kUnavailable when none comes in time, or it is not a challenge of
-// kChallengeBytes whose first field is 0 or 1.
+// kPeerGone when the connection closes or resets first. Fails with
+// kUnavailable when no challenge comes in time. It fails the same way when
+// the message is not a challenge of kChallengeBytes whose first field is 0
+// or 1.
 [[nodiscard]] std::expected<Challenge, core::Error> AwaitChallenge(
     Connection& connection, std::chrono::milliseconds timeout);
 
-// Sends `answer` as kAnswer.
+// Sends `answer` as a kAnswer message of kAnswerBytes.
 [[nodiscard]] std::expected<void, core::Error> SendAnswer(
     Connection& connection, const Answer& answer);
 
 // Waits at most `timeout` for the render node's answer. Fails with
-// kPeerGone when the connection closes or is reset first, and with
-// kUnavailable when none comes in time, or it is not an answer of
-// kAnswerBytes whose first field is 0 or 1.
+// kPeerGone when the connection closes or resets first. Fails with
+// kUnavailable when no answer comes in time. It fails the same way when the
+// message is not an answer of kAnswerBytes whose first field is 0 or 1.
 [[nodiscard]] std::expected<Answer, core::Error> AwaitAnswer(
     Connection& connection, std::chrono::milliseconds timeout);
 
-// Sends `verdict` as kVerdict.
+// Sends `verdict` as a kVerdict message of kVerdictBytes.
 [[nodiscard]] std::expected<void, core::Error> SendVerdict(
     Connection& connection, const TokenVerdict& verdict);
 
 // Waits at most `timeout` for the coordinator's verdict. Fails with
-// kPeerGone when the connection closes or is reset first, and with
-// kUnavailable when none comes in time, or it is not a verdict of
-// kVerdictBytes whose first field is a Verdict.
+// kPeerGone when the connection closes or resets first. Fails with
+// kUnavailable when no verdict comes in time. It fails the same way when the
+// message is not a verdict of kVerdictBytes whose first field is a Verdict.
 [[nodiscard]] std::expected<TokenVerdict, core::Error> AwaitVerdict(
     Connection& connection, std::chrono::milliseconds timeout);
 
-// The error of a handshake that failed for `reason`, of kind `code`:
-// kPeerGone when the peer closed or reset the connection.
+// The error of a handshake that fails for `reason`, with the code `code`.
+// The code is kPeerGone when the peer closes or resets the connection, and
+// kUnavailable otherwise.
 [[nodiscard]] core::Error HandshakeFailed(
     std::string_view reason,
     core::ErrorCode code = core::ErrorCode::kUnavailable);
 
-// Warns that the coordinator refused the connection from `peer`, for
-// `reason`. A refused render node does not stop the coordinator, so the warning
-// is the error's only report.
+// Warns that the coordinator refuses the connection from `peer`, for
+// `reason`. A refused render node does not stop the coordinator. So this
+// warning is the only report of the error.
 void WarnRefused(const Endpoint& peer, const core::Error& reason);
 
 }  // namespace umbra::cluster

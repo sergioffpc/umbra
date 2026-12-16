@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How an endpoint and a build are written for people: the address in
-// dotted decimal, then the port; the version, then the commit. An address
-// is the loopback's when its first byte is 127.
+// How an endpoint and a build are written for people. An endpoint is its
+// address in dotted decimal, then its port. A build is its version, then
+// its commit. An address is the loopback's when its first byte is 127.
 
 #include "umbra/cluster/transport.h"
 

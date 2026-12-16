@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The cluster token: a secret every machine of a cluster holds, with which
-// a coordinator and a render node prove to each other, as their connection
-// opens, that both belong to the cluster
+// The cluster token: the secret that every machine of a cluster holds. With
+// it, a coordinator and a render node prove to each other that both belong
+// to the cluster, as their connection opens
 // (docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md).
-// This file owns the challenge-response of the token; the greetings before
-// it are in include/umbra/cluster/transport.h.
+// This file owns the token's challenge and response. The greetings before
+// them are in include/umbra/cluster/transport.h.
 //
-// Why a challenge. The token itself never crosses the network: a peer that
-// sent it would hand it to whoever reads the network. Each end proves it
-// holds the token instead, by the HMAC-SHA-256 tag
-// (include/umbra/ext/sodium/sodium.h) of a message the other end chose, a
-// nonce: random bytes drawn for this one connection. Without the token, no
-// one can compute the tag of a nonce, and a tag seen on an earlier
-// connection proves nothing on this one, whose nonce is new: replaying an
-// old answer fails. A nonce of 256 bits, drawn from the system's secure
-// random generator, is never drawn twice.
+// Why a challenge. The cluster token itself never crosses the network. A
+// peer that sent it would hand it to whoever reads the network. Instead,
+// each end proves that it holds the token. The proof is an HMAC-SHA-256
+// tag (include/umbra/ext/sodium/sodium.h), keyed by the token. It covers a
+// message that the other end chose: a nonce, random bytes drawn for this
+// one connection.
 //
-// The exchange, after the welcome (kChallenge, kAnswer, kVerdict in
+// Without the token, no one can compute the tag of a nonce. A tag seen on
+// an earlier connection proves nothing on this one, whose nonce is new. So
+// replaying an old answer fails. A nonce of 256 bits from the system's
+// secure random generator is never drawn twice.
+//
+// The exchange, after the welcome (kChallenge, kAnswer and kVerdict in
 // include/umbra/cluster/message.h):
 //
 //   render node                              coordinator
@@ -31,27 +33,32 @@
 //   time                                            proof" ‖ Nr ‖ Nc);
 //                                              or refused, and why
 //
-// The render node's proof covers its hello, the identity it sent, so that
-// it vouches for the build it claimed. The coordinator proves itself too,
-// over the render node's own nonce, so that a render node never renders
-// for a coordinator that lacks the token. The two proofs begin with
-// different labels, so that neither is ever the other: a peer cannot
-// reflect a coordinator's proof back at it as a render node's.
+// Nc is the coordinator's nonce, and Nr the render node's. The render
+// node's proof covers its hello, the identity it sent. So the render node
+// vouches for the build it claimed. The coordinator proves itself too, over
+// the render node's nonce. So a render node never renders for a coordinator
+// that lacks the token. The two proofs begin with different labels, so
+// neither proof is ever the other. A peer cannot reflect a coordinator's
+// proof back at it as a render node's.
 //
-// Both ends say whether they hold a token. Two ends without one connect as
-// a cluster always did, open to any machine that reaches it; an end with a
-// token refuses one without, and the other way round, each naming why. A
-// render node that finds its coordinator's token missing, or present when
-// its own is not, still sends its answer, so that the coordinator's warning
-// names why too, then fails.
+// Both ends say whether they hold a token:
 //
-// What it does not do. The token authenticates the two ends when the
-// connection opens; it neither encrypts nor authenticates the messages
-// after, the films being hundreds of megabytes a frame. A peer that can
-// change the traffic in flight can still relay a handshake and then alter
-// what follows it. A cluster on a network it does not trust runs inside a
-// private network or a VPN, which gives the confidentiality the token does
-// not.
+// - Two ends without a token connect, and the cluster is open to any
+//   machine that reaches it.
+// - An end with a token refuses an end without one, and the other way
+//   round. Each end names why.
+//
+// A render node may find its coordinator's token missing, or present when
+// its own is not. The render node still sends its answer, so that the
+// coordinator's warning names why too. Then the render node fails.
+//
+// What the token does not do. The token authenticates the two ends when
+// the connection opens. It neither encrypts nor authenticates the messages
+// after that, since the films are hundreds of megabytes a frame. A peer
+// that can change the traffic in flight can relay a handshake, then alter
+// what follows it. A cluster on a network that it does not trust runs
+// inside a private network or a VPN. That network gives the
+// confidentiality that the token does not.
 //
 // Sources:
 // - A. J. Menezes, P. C. van Oorschot and S. A. Vanstone, "Handbook of
@@ -79,24 +86,26 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
 
-// The fewest characters of a token: 128 bits of a token written as
-// hexadecimal digits are 32, and in base64 22; 16 is the floor below
-// which a token is too short to be trusted unguessable.
+// The fewest characters of a token. A token shorter than 16 characters is
+// too short to trust as unguessable. For scale, 128 random bits take 32
+// hexadecimal digits, or 22 characters of base64.
 inline constexpr std::size_t kMinTokenBytes = 16;
 
-// The most characters of a token, far above any made by a generator.
+// The most characters of a token, far above any token a generator makes.
 inline constexpr std::size_t kMaxTokenBytes = 1024;
 
 // A cluster token: printable ASCII without whitespace, from kMinTokenBytes
-// to kMaxTokenBytes characters, the key of both ends' proofs. Its bytes are
-// overwritten with zeros when it is destroyed or assigned over.
+// to kMaxTokenBytes characters. It keys the HMAC of both ends' proofs. The
+// class overwrites the token's bytes with zeros when the token is destroyed
+// or assigned over.
 class ClusterToken {
  public:
-  // The token `text` is, as an environment variable or a file holds it: a
-  // file's one line break at its end is not part of it. Fails with
-  // kInvalidArgument when it is too short or too long, or holds whitespace
-  // or a character that is not printable ASCII, saying which, and never
-  // what the token is.
+  // The token that `text` holds, as an environment variable or a file
+  // holds it. One line break at the end of the text, "\n" or "\r\n", is
+  // not part of the token. Fails with kInvalidArgument when the token is
+  // too short or too long. It fails too when the token holds whitespace or
+  // a character that is not printable ASCII. The error says which, and
+  // never says what the token is.
   [[nodiscard]] static std::expected<ClusterToken, core::Error> FromText(
       std::string_view text);
 
@@ -109,7 +118,7 @@ class ClusterToken {
   // Wipes its bytes.
   ~ClusterToken();
 
-  // The token's bytes, the key of the proofs.
+  // The token's bytes, which key the proofs.
   [[nodiscard]] std::span<const std::byte> bytes() const { return bytes_; }
 
  private:

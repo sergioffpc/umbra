@@ -2,28 +2,29 @@
 // Copyright The Umbra Authors
 //
 // How a Connection frames messages over the stream its subclass moves, and
-// counts them; see include/umbra/cluster/connection.h.
+// counts them. See include/umbra/cluster/connection.h.
 //
 // Send:
 // 1. Check the kind and the payload's length against MaxPayload.
-// 2. Under the send lock, write the header and each part, flushing only
-//    after the last, so a small message leaves in one segment.
-// 3. Write each part one WriteSome after another, counting its bytes as
-//    each call writes them, so that a send blocked on a peer that reads
-//    nothing shows as a count that stands still.
-// 4. Count the time from the first write to the end of the last, and, once
-//    the message is sent whole, the message. A failed write
-//    leaves part of a message on the stream, which no reader could follow,
-//    so it closes the connection.
+// 2. Under the send lock, write the header and then each part. Flush only
+//    after the last part, so a small message leaves in one TCP segment.
+// 3. Write each part with one WriteSome call after another. Count the bytes
+//    as each call writes them. A send blocked on a peer that reads nothing
+//    then shows as a count that stands still.
+// 4. Count the time from the first write to the end of the last. Count the
+//    message once it is sent whole.
+// 5. On a failed write, close the connection. The stream then holds part of
+//    a message, which no reader can follow.
 //
 // Receive:
 // 1. Under the receive lock, forget the message the last Receive returned.
-// 2. Read what arrives into the FrameReader's space until the message is
-//    whole, the stream ends or the deadline passes. A message keeps what
-//    arrived of it across Receives that time out.
-// 3. Count the time from the first byte of the message read in this call,
-//    or from the call's start when the message had begun before it, to the
-//    call's end.
+// 2. Read what arrives into the FrameReader's space. Stop when the message
+//    is whole, the stream ends or the deadline passes. A message keeps what
+//    arrived of it across calls that time out.
+// 3. Count the time from the first bytes of the message that this call
+//    reads, to the call's end. When the message began in an earlier call,
+//    count from this call's start.
+// 4. On an error, close the connection.
 
 #include "umbra/cluster/connection.h"
 
@@ -50,8 +51,8 @@ using core::Error;
 using core::ErrorCode;
 using Clock = std::chrono::steady_clock;
 
-// Adds `value` to the figure `counter`; relaxed, since a figure orders
-// nothing.
+// Adds `value` to the figure `counter`. The add is relaxed, since a figure
+// orders no other memory.
 template <typename T>
 void Count(std::atomic<T>& counter, T value) {
   counter.fetch_add(value, std::memory_order_relaxed);
@@ -64,11 +65,11 @@ std::int64_t NanosecondsSince(Clock::time_point start) {
       .count();
 }
 
-// Adds to a time figure the time a message has been arriving within one
-// Receive, whatever the Receive's outcome, when it is destroyed.
+// Adds to a time figure how long a message arrives within one Receive. The
+// clock adds this time when it is destroyed, whatever the Receive's outcome.
 class TransferClock {
  public:
-  // A clock for `figure`; it runs once Start is called.
+  // A clock for `figure`. The clock runs once Start is called.
   explicit TransferClock(
       std::atomic<std::int64_t>& figure UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : figure_(figure) {}
@@ -76,15 +77,15 @@ class TransferClock {
   TransferClock& operator=(const TransferClock&) = delete;
   TransferClock(TransferClock&&) = delete;
   TransferClock& operator=(TransferClock&&) = delete;
-  // Adds the time since Start, if it was called, to the figure.
+  // Adds the time since Start to the figure, when Start has run.
   ~TransferClock() {
     if (start_.has_value()) {
       Count(figure_, NanosecondsSince(*start_));
     }
   }
 
-  // Starts the clock, unless it runs already: the first byte of the message
-  // has arrived.
+  // Starts the clock when the first bytes of the message arrive. Does
+  // nothing when the clock runs already.
   void Start() {
     if (!start_.has_value()) {
       start_ = Clock::now();
@@ -92,13 +93,13 @@ class TransferClock {
   }
 
  private:
-  // The figure the time goes to, the connection's, which outlives the clock.
+  // The connection's figure that takes the time. It outlives the clock.
   std::atomic<std::int64_t>& figure_;
-  // When the clock started; none until it does.
+  // When the clock starts. It is none until Start is called.
   std::optional<Clock::time_point> start_;
 };
 
-// A Receive's outcome of `status` with no message.
+// The outcome of a Receive that returns `status` and no message.
 Received Without(ReceiveStatus status) {
   return {.status = status, .kind = MessageKind::kNone, .payload = {}};
 }

@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the cluster token (include/umbra/cluster/token.h): how its text
-// is checked, and its challenge-response over the transport in memory
-// (tests/cluster/in_memory_transport.h). A cluster with a token
-// must let in exactly the machines that hold it: the right token joins;
-// a wrong one, a token on one end alone, and an answer replayed from an
-// earlier connection are refused, each end naming why, so that a person
-// knows which machine to fix; and a render node never renders for a
-// coordinator that cannot prove it holds the token.
+// Tests the cluster token (include/umbra/cluster/token.h). The tests check
+// how the token's text is read. They also check the challenge and response
+// over the transport in memory (tests/cluster/in_memory_transport.h).
 //
-// The steps of the exchange (src/cluster/authentication.h) are also run by
-// hand over a pair of connections in memory, for what no umbra end would
-// send: an answer replayed from another connection, and a coordinator
-// whose proof is wrong.
+// A cluster with a token lets in exactly the machines that hold the token:
+//
+// - A render node with the right token joins.
+// - Both ends refuse a wrong token, a token on one end alone, and an answer
+//   replayed from an earlier connection. Each end says why, so a person knows
+//   which machine to fix.
+// - A render node never renders for a coordinator that cannot prove it holds
+//   the token.
+//
+// Some tests run the steps of the exchange by hand
+// (src/cluster/authentication.h), over a pair of connections in memory. They
+// send what no end of umbra sends: an answer replayed from another
+// connection, and a coordinator's wrong proof.
 
 #include "umbra/cluster/token.h"
 
@@ -39,10 +43,10 @@ namespace {
 
 using core::ErrorCode;
 
-// The coordinator's endpoint, as a render node would know it.
+// The coordinator's endpoint, as a render node knows it.
 constexpr Endpoint kCoordinator{.address = {10, 0, 0, 1}, .port = 7300};
 
-// A Receive's timeout; the transport in memory never waits.
+// The timeout of a Receive. The transport in memory never waits.
 constexpr std::chrono::milliseconds kNow{0};
 
 // The text of the cluster's token.
@@ -51,14 +55,14 @@ constexpr std::string_view kTokenText = "3f6c1a9e0b7d4e2f8a5c6b1d9e0f7a3c";
 // The text of a token of another cluster.
 constexpr std::string_view kOtherTokenText = "d41d8cd98f00b204e9800998ecf8427e";
 
-// The token of `text`, which must be one.
+// Gives the token of `text`. The text must be a valid token.
 ClusterToken TokenOf(std::string_view text) {
   auto token = ClusterToken::FromText(text);
   EXPECT_TRUE(token.has_value()) << token.error().message();
   return std::move(*token);
 }
 
-// The hello of a render node of this umbra.
+// Gives the hello of a render node of this umbra's build.
 Greeting ThisHello() {
   return {
       .role = kControlRole,
@@ -73,8 +77,9 @@ bool HasNoLink(InMemoryNetwork& network) {
   return accepted.has_value() && !accepted->has_value();
 }
 
-// A token is read as written: a file's one line break at its end is not
-// part of it, so a token written with `echo` is the one in the variable.
+// A token is read without the one line break at the end of its file. So a
+// file that `echo` writes holds the same token as the variable. The token
+// alone, with "\n", and with "\r\n" give the same bytes.
 TEST(ClusterTokenTest, ReadsATokenWithoutItsLineBreak) {
   const ClusterToken bare = TokenOf(kTokenText);
   const ClusterToken line = TokenOf(std::string(kTokenText) + "\n");
@@ -84,9 +89,10 @@ TEST(ClusterTokenTest, ReadsATokenWithoutItsLineBreak) {
   EXPECT_TRUE(std::ranges::equal(bare.bytes(), crlf.bytes()));
 }
 
-// A token too short to resist guessing, too long, or holding whitespace or
-// a byte that is not printable ASCII is a usage error, which never echoes
-// the token.
+// A text that is not a valid token is a usage error, and the error never
+// echoes the token. The cases are a token too short to resist guessing, one
+// too long, one with whitespace, one with a byte outside printable ASCII,
+// and an empty one.
 TEST(ClusterTokenTest, RefusesATokenThatIsNotOne) {
   const std::string too_long(kMaxTokenBytes + 1, 'a');
   const std::string with_space = std::string(kTokenText) + " x";
@@ -105,7 +111,8 @@ TEST(ClusterTokenTest, RefusesATokenThatIsNotOne) {
 }
 
 // A render node that holds the coordinator's token joins, as every render
-// node of an open cluster does.
+// node of an open cluster does. The coordinator's Link has the render node's
+// session id.
 TEST(ClusterTokenTest, JoinsWithTheRightToken) {
   InMemoryNetwork network(TokenOf(kTokenText));
   const auto render_node =
@@ -117,7 +124,8 @@ TEST(ClusterTokenTest, JoinsWithTheRightToken) {
   EXPECT_EQ((*accepted)->session, render_node->session);
 }
 
-// Two ends without a token connect as an open cluster always did.
+// Two ends without a token connect, as in any open cluster. The coordinator
+// then holds a Link for the render node.
 TEST(ClusterTokenTest, JoinsWithoutATokenOnEitherEnd) {
   InMemoryNetwork network;
   const auto render_node = network.ConnectHolding(kCoordinator, std::nullopt);
@@ -125,9 +133,10 @@ TEST(ClusterTokenTest, JoinsWithoutATokenOnEitherEnd) {
   EXPECT_FALSE(HasNoLink(network));
 }
 
-// A render node of another token is refused on both ends with
-// kFailedPrecondition, which no retry changes: its Connect says the two
-// tokens differ, and the coordinator warns that the proof is wrong.
+// Both ends refuse a render node of another token, with kFailedPrecondition,
+// since no retry changes it. The render node's Connect says that the two
+// tokens differ. The coordinator warns that the proof is wrong, and the
+// warning never shows the token.
 TEST(ClusterTokenTest, RefusesAWrongToken) {
   InMemoryNetwork network(TokenOf(kTokenText));
   const core::testing::LogCapture logged;
@@ -145,8 +154,9 @@ TEST(ClusterTokenTest, RefusesAWrongToken) {
   EXPECT_TRUE(HasNoLink(network));
 }
 
-// A render node without a token is refused by a coordinator that has one;
-// the render node says how to set it.
+// A coordinator with a token refuses a render node without one. The render
+// node's error says how to set the token. The coordinator warns that the
+// render node has no token.
 TEST(ClusterTokenTest, RefusesARenderNodeWithoutAToken) {
   InMemoryNetwork network(TokenOf(kTokenText));
   const core::testing::LogCapture logged;
@@ -165,9 +175,9 @@ TEST(ClusterTokenTest, RefusesARenderNodeWithoutAToken) {
   EXPECT_TRUE(HasNoLink(network));
 }
 
-// A render node with a token refuses a coordinator without one: it never
-// renders for a coordinator that cannot prove it belongs to the cluster.
-// The coordinator refuses it too, and says why.
+// A render node with a token refuses a coordinator without one. The render
+// node never renders for a coordinator that cannot prove it belongs to the
+// cluster. The coordinator refuses the render node too, and says why.
 TEST(ClusterTokenTest, RefusesACoordinatorWithoutAToken) {
   InMemoryNetwork network;
   const core::testing::LogCapture logged;
@@ -185,15 +195,16 @@ TEST(ClusterTokenTest, RefusesACoordinatorWithoutAToken) {
   EXPECT_TRUE(HasNoLink(network));
 }
 
-// The coordinator draws a new nonce for each connection, so that an answer
-// seen on one connection proves nothing on the next: replayed, it is
-// refused as a wrong proof, though it was right where it was sent.
+// An answer seen on one connection proves nothing on the next, since the
+// coordinator draws a new nonce for each connection. A peer records a right
+// answer on one connection and replays it on another. The coordinator
+// refuses the replayed answer as a wrong proof.
 TEST(ClusterTokenTest, RefusesAnAnswerReplayedFromAnotherConnection) {
   const std::optional<ClusterToken> token = TokenOf(kTokenText);
   const Greeting hello = ThisHello();
 
-  // The first connection: the coordinator challenges, the render node
-  // answers, and a peer watching the network records the answer.
+  // On the first connection, the coordinator challenges and the render node
+  // answers. A peer that watches the network records the answer.
   ConnectionPair first = MakeConnectionPair();
   const auto first_challenge = SendTokenChallenge(*first.coordinator, token);
   ASSERT_TRUE(first_challenge.has_value());
@@ -202,7 +213,7 @@ TEST(ClusterTokenTest, RefusesAnAnswerReplayedFromAnotherConnection) {
   const auto recorded = AwaitAnswer(*first.coordinator, kNow);
   ASSERT_TRUE(recorded.has_value()) << recorded.error().message();
 
-  // The second connection: the peer, without the token, sends the recorded
+  // On the second connection, the peer has no token. It sends the recorded
   // answer to the coordinator's new challenge.
   ConnectionPair second = MakeConnectionPair();
   const auto second_challenge = SendTokenChallenge(*second.coordinator, token);
@@ -221,9 +232,9 @@ TEST(ClusterTokenTest, RefusesAnAnswerReplayedFromAnotherConnection) {
   EXPECT_EQ(verdict->verdict, Verdict::kWrongProof);
 }
 
-// A render node checks the coordinator's proof, and refuses a coordinator
-// that accepts it without proving it holds the token: one that claims to
-// hold a token and does not.
+// A render node checks the coordinator's proof. The coordinator here claims
+// to hold a token, and accepts the render node with an empty proof. The
+// render node refuses the coordinator, since the proof is wrong.
 TEST(ClusterTokenTest, RefusesACoordinatorWhoseProofIsWrong) {
   const std::optional<ClusterToken> token = TokenOf(kTokenText);
   ConnectionPair pair = MakeConnectionPair();
@@ -245,8 +256,9 @@ TEST(ClusterTokenTest, RefusesACoordinatorWhoseProofIsWrong) {
       << verdict.error().message();
 }
 
-// The render node's proof covers its hello, the identity it claimed: the
-// coordinator refuses a proof made for another hello, as of another build.
+// The render node's proof covers its hello, the identity that it claims. The
+// render node makes a proof for a hello of another commit. The coordinator
+// judges it against this build's hello and refuses it.
 TEST(ClusterTokenTest, RefusesAProofOfAnotherHello) {
   const std::optional<ClusterToken> token = TokenOf(kTokenText);
   Greeting other = ThisHello();

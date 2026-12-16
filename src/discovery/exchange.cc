@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The waits and receives the drivers of discovery share, declared in
+// The waits and receives that the drivers of discovery share, declared in
 // src/discovery/exchange.h.
 
 #include "exchange.h"
@@ -24,8 +24,8 @@ namespace {
 // The port of every mDNS responder (RFC 6762, section 6).
 constexpr std::uint16_t kMdnsPort = 5353;
 
-// Hands `datagram` to `sink` as a message, if it is a responder's and
-// decodes; drops it otherwise.
+// Hands `datagram` to `sink` as a message, if the datagram is a
+// responder's and decodes. Drops it otherwise.
 void Take(const ext::mdns::Datagram& datagram, const MessageSink& sink) {
   if (datagram.source_port != kMdnsPort) {
     return;
@@ -40,8 +40,8 @@ void Take(const ext::mdns::Datagram& datagram, const MessageSink& sink) {
   sink(*message, datagram.source);
 }
 
-// Hands every message that has arrived on `socket` to `sink`, as Take
-// does. Fails when the socket fails to receive.
+// Hands every message that arrived on `socket` to `sink`, as Take does.
+// Fails when the socket fails to receive.
 std::expected<void, core::Error> Drain(const ext::mdns::Socket& socket,
                                        const MessageSink& sink) {
   while (true) {
@@ -61,7 +61,7 @@ std::expected<void, core::Error> Drain(const ext::mdns::Socket& socket,
 std::expected<void, core::Error> WaitUntil(
     std::span<const ext::mdns::Socket> sockets, Clock::time_point deadline) {
   const Clock::time_point now = Clock::now();
-  // A deadline already past polls without waiting; Clock::time_point::max()
+  // A deadline already past polls without waiting. Clock::time_point::max()
   // waits the longest.
   const Clock::duration left =
       deadline > now ? deadline - now : Clock::duration::zero();

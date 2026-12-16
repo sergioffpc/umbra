@@ -1,25 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the greetings are written, read and checked.
+// How the handshake's messages are written, read and checked.
 //
 // 1. A greeting's payload is the magic "UMBR", then the role and the
-//    session, each a little-endian 32-bit number, then the build: its
-//    version and its commit, each a little-endian 32-bit length and that
-//    many bytes of printable ASCII.
-// 2. Reading one, the magic is checked first, so that a peer that is not
-//    umbra is refused before its bytes are read as a greeting. Each length
-//    is checked against kMaxBuildFieldBytes before the bytes it counts are
-//    read, each byte is printable, so that a peer's build reaches the log
-//    as text, and nothing may follow the commit.
-// 3. Then the build is compared with this end's, so that two builds
-//    refuse each other naming both; then the role and the session, which
-//    only the same build sends.
-// 4. The challenge, the answer and the verdict of the cluster token are of
-//    a fixed size each: a little-endian 32-bit field, then a nonce, a
-//    proof, or both. A payload of another size, or a field out of its
-//    range, is refused; the proofs are checked in
-//    src/cluster/authentication.cc.
+//    session, then the build. The role and the session are each a
+//    little-endian 32-bit number. The build is its version and its commit.
+//    Each is a little-endian 32-bit length, then that many bytes of
+//    printable ASCII.
+// 2. The reader checks a greeting in this order:
+//    a. The magic comes first. A peer that is not umbra is refused before
+//       its bytes are read as a greeting.
+//    b. Each length must be at most kMaxBuildFieldBytes. The reader checks
+//       it before it reads the bytes the length counts.
+//    c. Each byte of the build must be printable. A peer's build then
+//       reaches the log as text.
+//    d. No byte may follow the commit.
+// 3. The end then compares the peer's build with its own. Two builds refuse
+//    each other, and the error names both. The role and the session come
+//    after, since only the same build sends them.
+// 4. The challenge, the answer and the verdict of the cluster token each
+//    have a fixed size. Each is a little-endian 32-bit field, then a nonce,
+//    a proof, or both. The reader refuses a payload of another size, or a
+//    field out of its range. src/cluster/authentication.cc checks the
+//    proofs.
 
 #include "handshake.h"
 
@@ -60,12 +64,11 @@ constexpr std::array<std::byte, 4> kMagic = {
     std::byte{'R'},
 };
 
-// Where each fixed field of a greeting's payload starts, in bytes, after
-// the magic.
+// Where the role starts in a greeting's payload, in bytes, after the magic.
 constexpr std::size_t kRoleOffset = 4;
-// See kRoleOffset.
+// Where the session starts in a greeting's payload, in bytes.
 constexpr std::size_t kSessionOffset = 8;
-// Where the build starts, after the fixed fields.
+// Where the build starts in a greeting's payload, after the fixed fields.
 constexpr std::size_t kBuildOffset = 12;
 
 static_assert(kSessionOffset + sizeof(std::uint32_t) == kBuildOffset);
@@ -76,9 +79,9 @@ static_assert(kBuildOffset +
 // The kUnavailable error of a handshake that failed for `reason`.
 Error Failed(std::string_view reason) { return HandshakeFailed(reason); }
 
-// The refusal of a peer, `peer_name` ("the coordinator"), whose greeting
-// `peer` is of another build than this umbra's, `build`; none when it is of
-// the same.
+// The refusal of a peer whose greeting `peer` is of another build than
+// this end's `build`. The error names the peer as `peer_name`, such as "the
+// coordinator". Returns none when the builds match.
 std::optional<Error> Mismatch(std::string_view peer_name, const Greeting& peer,
                               const Build& build) {
   if (peer.build != build) {
@@ -91,8 +94,8 @@ std::optional<Error> Mismatch(std::string_view peer_name, const Greeting& peer,
   return std::nullopt;
 }
 
-// Takes a little-endian 32-bit number off the front of `rest`; none when it
-// holds fewer bytes.
+// Takes a little-endian 32-bit number off the front of `rest`. Returns none
+// when `rest` holds fewer than 4 bytes.
 std::optional<std::uint32_t> TakeNumber(std::span<const std::byte>& rest) {
   if (rest.size() < sizeof(std::uint32_t)) {
     return std::nullopt;
@@ -108,16 +111,16 @@ bool IsPrintable(char character) {
   return character >= ' ' && character <= '~';
 }
 
-// Whether `field` may be a string of a greeting's build: printable ASCII,
+// Whether `field` may be a string of a greeting's build: printable ASCII of
 // at most kMaxBuildFieldBytes.
 bool IsGreetingField(std::string_view field) {
   return field.size() <= kMaxBuildFieldBytes &&
          std::ranges::all_of(field, IsPrintable);
 }
 
-// Takes a string of the build off the front of `rest`, its length then its
-// bytes; none when it is longer than kMaxBuildFieldBytes, longer than
-// `rest`, or holds a byte that is not printable ASCII.
+// Takes a string of the build off the front of `rest`: its length, then its
+// bytes. Returns none when the length exceeds kMaxBuildFieldBytes or the
+// size of `rest`. Returns none too when a byte is not printable ASCII.
 std::optional<std::string> TakeBuildField(std::span<const std::byte>& rest) {
   const auto length = TakeNumber(rest);
   if (!length.has_value() || *length > kMaxBuildFieldBytes ||
@@ -136,8 +139,8 @@ std::optional<std::string> TakeBuildField(std::span<const std::byte>& rest) {
   return field;
 }
 
-// Writes `field`, a string of the build, at the front of `out`, its length
-// then its bytes, and returns what of `out` follows it. `out` has room.
+// Writes `field`, a string of the build, at the front of `out`: its length,
+// then its bytes. Returns the part of `out` after it. `out` must have room.
 std::span<std::byte> PutBuildField(std::string_view field,
                                    std::span<std::byte> out) {
   PutBytes(static_cast<std::uint32_t>(field.size()),
@@ -149,13 +152,17 @@ std::span<std::byte> PutBuildField(std::string_view field,
   return out.subspan(field.size());
 }
 
-// Whether `role`, as a peer's greeting gives it, is the one role there is,
-// rather than another number off the wire.
+// Whether `role`, from a peer's greeting, is kControlRole, the only role.
+// Any other number off the wire is not a role.
 bool IsControlRole(std::uint32_t role) { return role == kControlRole; }
 
-// The greeting whose payload is `payload`; none when it is not a
-// greeting's: too short, without the magic, with a string of the build
-// that TakeBuildField refuses, or with bytes after the commit.
+// The greeting whose payload is `payload`. Returns none when the payload is
+// not a greeting's, in four cases:
+//
+// - it is too short;
+// - it lacks the magic;
+// - TakeBuildField refuses a string of its build;
+// - bytes follow the commit.
 std::optional<Greeting> DecodeGreeting(std::span<const std::byte> payload) {
   if (payload.size() < kBuildOffset ||
       !std::ranges::equal(payload.first<kMagic.size()>(), kMagic)) {
@@ -183,9 +190,9 @@ std::optional<Greeting> DecodeGreeting(std::span<const std::byte> payload) {
   };
 }
 
-// Waits at most `timeout` for a message of `kind` and decodes its payload
-// with `decode`, which gives none for a payload that is not of the kind;
-// having checked its kind.
+// Waits at most `timeout` for a message of `kind`, checks its kind, and
+// decodes its payload with `decode`. The function `decode` returns none for
+// a payload that is not of the kind.
 template <typename Decode>
 auto AwaitMessage(Connection& connection, MessageKind kind,
                   std::chrono::milliseconds timeout, Decode decode)
@@ -194,8 +201,8 @@ auto AwaitMessage(Connection& connection, MessageKind kind,
                      Error> {
   const auto received = connection.Receive(timeout);
   if (!received.has_value()) {
-    // A frame that is none (kOutOfRange) is a handshake that failed as any
-    // other; only a peer that is gone is told apart.
+    // A frame that is not a message (kOutOfRange) fails the handshake like
+    // any other error. Only a peer that is gone keeps its own code.
     const Error& error = received.error();
     return std::unexpected(
         HandshakeFailed(error.message(), error.code() == ErrorCode::kPeerGone
@@ -221,20 +228,21 @@ auto AwaitMessage(Connection& connection, MessageKind kind,
   return std::move(*decoded);
 }
 
-// Waits at most `timeout` for a greeting of `kind` and decodes it, having
-// checked its kind.
+// Waits at most `timeout` for a greeting of `kind`, checks its kind, and
+// decodes it.
 std::expected<Greeting, Error> AwaitGreeting(
     Connection& connection, MessageKind kind,
     std::chrono::milliseconds timeout) {
   return AwaitMessage(connection, kind, timeout, DecodeGreeting);
 }
 
-// Where the nonce or the proof of a message of the token starts, after its
-// 32-bit field.
+// Where the first nonce or proof starts in a message of the token, after
+// the 32-bit field.
 constexpr std::size_t kAfterField = sizeof(std::uint32_t);
 
-// The field at the front of `payload`, which holds at least 4 bytes:
-// whether the end holds a token; none when it is neither 0 nor 1.
+// Whether the end holds a token, read from the field at the front of
+// `payload`. The payload holds at least 4 bytes. Returns none when the
+// field is neither 0 nor 1.
 std::optional<TokenHeld> TakeTokenHeld(std::span<const std::byte> payload) {
   const auto held = static_cast<TokenHeld>(
       GetBytes<std::uint32_t>(payload.first<sizeof(std::uint32_t)>()));
@@ -244,7 +252,7 @@ std::optional<TokenHeld> TakeTokenHeld(std::span<const std::byte> payload) {
   return held;
 }
 
-// The `N` bytes of `payload` from `offset`, which it holds.
+// The `N` bytes of `payload` from `offset`. The payload must hold them.
 template <std::size_t N>
 std::array<std::byte, N> TakeArray(std::span<const std::byte> payload,
                                    std::size_t offset) {
@@ -253,7 +261,8 @@ std::array<std::byte, N> TakeArray(std::span<const std::byte> payload,
   return out;
 }
 
-// The challenge whose payload is `payload`; none when it is not one.
+// The challenge whose payload is `payload`. Returns none when the payload
+// has the wrong size or an invalid field.
 std::optional<Challenge> DecodeChallenge(std::span<const std::byte> payload) {
   if (payload.size() != kChallengeBytes) {
     return std::nullopt;
@@ -268,7 +277,8 @@ std::optional<Challenge> DecodeChallenge(std::span<const std::byte> payload) {
   };
 }
 
-// The answer whose payload is `payload`; none when it is not one.
+// The answer whose payload is `payload`. Returns none when the payload has
+// the wrong size or an invalid field.
 std::optional<Answer> DecodeAnswer(std::span<const std::byte> payload) {
   if (payload.size() != kAnswerBytes) {
     return std::nullopt;
@@ -296,7 +306,8 @@ bool IsVerdict(Verdict verdict) {
   return false;
 }
 
-// The verdict whose payload is `payload`; none when it is not one.
+// The verdict whose payload is `payload`. Returns none when the payload has
+// the wrong size or an invalid field.
 std::optional<TokenVerdict> DecodeVerdict(std::span<const std::byte> payload) {
   if (payload.size() != kVerdictBytes) {
     return std::nullopt;
@@ -312,8 +323,8 @@ std::optional<TokenVerdict> DecodeVerdict(std::span<const std::byte> payload) {
   };
 }
 
-// The payload of a message of the token, of `Size` bytes: `field`, then
-// each of `blocks` in turn, which fill the rest.
+// The payload of a message of the token, of `Size` bytes. It holds
+// `field`, then each of `blocks` in turn, which fill the rest.
 template <std::size_t Size>
 std::array<std::byte, Size> TokenPayload(
     std::uint32_t field,
@@ -436,8 +447,9 @@ std::expected<Greeting, Error> AwaitHello(Connection& connection,
     return std::unexpected(hello.error());
   }
   if (auto mismatch = Mismatch("the render node", *hello, build)) {
-    // The welcome tells the render node this end's build, so that its own
-    // error names both; the refusal stands whether or not it arrives.
+    // The welcome tells the render node this end's build. The render
+    // node's own error then names both builds. The refusal stands whether
+    // or not the welcome arrives.
     const Greeting refusal{
         .role = hello->role,
         .session = 0,
