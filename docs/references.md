@@ -1,17 +1,17 @@
 # References
 
-Public sources for ray tracing and physically based rendering research, covering BVHs,
-OptiX/CUDA, many-light sampling, path tracing, and film/denoising. Each link was opened against
-the primary source (the venue, studio, lab or repository). Entries marked *(unverified)* could
-not be confirmed on the verification date below.
+This bibliography lists public sources for ray tracing and physically based rendering
+research. They cover BVHs, OptiX/CUDA, many-light sampling, path tracing, and film/denoising.
+Each link is checked against the primary source: the venue, studio, lab or repository. Entries
+marked *(unverified)* could not be confirmed on the verification date below.
 
-**ACM Digital Library access.** ACM's own pages say ACM became a fully open-access publisher on
-1 January 2026. Every ACM journal, conference and magazine article, back archive included, can
-now be read free on the *Basic* edition of the DL. *Premium* is the paid tier with extra tools,
-and ACM Books are excluded. Sources: [acm.org/publications/openaccess](https://www.acm.org/publications/openaccess),
+**ACM Digital Library access.** ACM is a fully open-access publisher from 1 January 2026, as
+ACM's own pages say. Every ACM journal, conference and magazine article, back archive included,
+is free to read on the *Basic* edition of the DL. *Premium* is the paid tier with extra tools.
+ACM Books are excluded. Sources: [acm.org/publications/openaccess](https://www.acm.org/publications/openaccess),
 [ACM bulletin, Jan 2026](https://www.acm.org/articles/bulletins/2026/january/acm-open-access).
-The acm.org and dl.acm.org pages refuse automated clients (HTTP 403), so this was confirmed from
-ACM's pages as indexed by search, and the DOIs below were confirmed through Crossref.
+The acm.org and dl.acm.org pages refuse automated clients (HTTP 403). The open access is
+confirmed from ACM's pages as indexed by search. The DOIs below are confirmed through Crossref.
 
 ## 1. Conferences and journals
 
@@ -47,7 +47,7 @@ ACM's pages as indexed by search, and the DOIs below were confirmed through Cros
 
 | Name | URL | What's there |
 |---|---|---|
-| Pixar research library | https://research.pixar.com/ | Pixar papers, talks, courses and technical memos (the page needs JavaScript). The old `graphics.pixar.com/library/` now redirects to the Pixar technology-libraries index |
+| Pixar research library | https://research.pixar.com/ | Pixar papers, talks, courses and technical memos (the page needs JavaScript). The old `graphics.pixar.com/library/` redirects to the Pixar technology-libraries index |
 | Walt Disney Animation Studios | https://disneyanimation.com/publications/ | Hyperion-era papers and talks |
 | Disney Research Studios | https://studios.disneyresearch.com/publications/ | Publications: rendering, denoising, and more |
 | DreamWorks Animation research | https://www.dreamworks.com/research | `research.dreamworks.com` redirects here. The page needs JavaScript; paper PDFs are still served from `research.dreamworks.com/wp-content/…` *(listing content unverified)* |

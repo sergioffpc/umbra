@@ -26,12 +26,12 @@ Report them privately through GitHub Private Vulnerability Reporting:
 
 Direct link: <https://github.com/sergioffpc/umbra/security/advisories/new>
 
-You should receive an acknowledgement within 7 days. The maintainer will
-work with you on a fix and a coordinated disclosure, and credit you in the
-advisory unless you prefer to remain anonymous.
+The maintainer acknowledges a report within 7 days. The maintainer works
+with you on a fix and a coordinated disclosure. The advisory credits you,
+unless you prefer to remain anonymous.
 
 ## Code of conduct reports
 
-The same private channel is used to report violations of the
-[Code of Conduct](CODE_OF_CONDUCT.md). Reports are reviewed only by the
-maintainer and kept confidential.
+Report a violation of the [Code of Conduct](CODE_OF_CONDUCT.md) through
+the same private channel. Only the maintainer reads these reports, and
+keeps them confidential.

@@ -1,15 +1,15 @@
 # Domain Docs
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+This file says how the engineering skills read this repository's domain documents when they explore the codebase.
 
 ## Before exploring, read these
 
 - **`GLOSSARY.md`** at the repo root, or
 - **`GLOSSARY-MAP.md`** at the repo root if it exists: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
-- **`docs/architecture.md`**: how umbra works and is built (arc42, sections 1 to 8): its modules, the flow of a render, its deployment and crosscutting concepts. Read the sections that touch the area you're about to work in.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+- **`docs/architecture.md`**: how umbra works and is built, in arc42 sections 1 to 8. It holds the modules, the flow of a render, the deployment and the crosscutting concepts. Read the sections that touch the area you work in.
+- **`docs/adr/`**: read the ADRs that touch the area you work in. In a multi-context repository, also check `src/<context>/docs/adr/` for the decisions of one context.
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
+If any of these files does not exist, **proceed silently**. Do not flag its absence, and do not suggest creating it upfront. The `/domain-modeling` skill creates these files when a term or a decision is resolved. `/grill-with-docs` and `/improve-codebase-architecture` reach that skill.
 
 ## File structure
 
@@ -41,12 +41,12 @@ Multi-context repo (presence of `GLOSSARY-MAP.md` at the root):
 
 ## Use the glossary's vocabulary
 
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't drift to synonyms the glossary explicitly avoids.
+When your output names a domain concept, use the term that `GLOSSARY.md` defines. Output means an issue title, a refactor proposal, a hypothesis or a test name. Do not drift to the synonyms that the glossary lists under _Avoid:_.
 
-If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
+A concept missing from the glossary is a signal. Either you invent language the project does not use, so reconsider it. Or the glossary has a real gap, so note it for `/domain-modeling`.
 
 ## Flag ADR conflicts
 
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
+When your output contradicts an ADR, say so explicitly. Do not override the ADR silently:
 
 > _Contradicts ADR-0007 (event-sourced orders), but worth reopening because…_

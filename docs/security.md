@@ -1,11 +1,14 @@
 # Security
 
-What a user can and cannot expect of umbra in terms of security (its
-security requirements), and the assurance case that argues why umbra meets
-them. How to report a vulnerability, and which versions are supported, is
-in [SECURITY.md](../SECURITY.md). The rules the code follows are in
-*Safety rules* of [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules), and
-how umbra is built in [docs/architecture.md](architecture.md).
+This document says what a user can and cannot expect of umbra in terms of
+security: its security requirements. It then gives the assurance case,
+which argues why umbra meets them. Other documents cover the rest:
+
+- [SECURITY.md](../SECURITY.md) says how to report a vulnerability, and
+  which versions are supported.
+- *Safety rules* of [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules)
+  holds the rules the code follows.
+- [docs/architecture.md](architecture.md) says how umbra is built.
 
 ## Security requirements
 
@@ -16,71 +19,79 @@ how umbra is built in [docs/architecture.md](architecture.md).
   (UID 65532), with no shell and no package manager
   ([ADR 0005](adr/0005-releases-are-a-chiseled-image.md)).
 - **It writes only where it is told to.** A render writes into its own run
-  directory, `<root>/<scene>/<settings>/<frames>/`, resumes the run whose
-  checkpoint is there, and refuses one that holds other files; it deletes
-  none of them
+  directory, `<root>/<scene>/<settings>/<frames>/`. It resumes the run whose
+  checkpoint is there. It refuses a run directory that holds other files,
+  and deletes none of them
   ([ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md),
   [ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)).
   `umbra encode` writes its movies beside the frames.
 - **It opens the network only when asked.** Without `--cluster`,
   `umbra join` or `--display` (`tev`, or `tev://<host>[:<port>]`),
   umbra neither listens nor connects.
-- **It rejects malformed input instead of misbehaving.** The command line,
-  cluster names, the messages of a cluster and the mDNS records it receives
-  are checked before they are used, and refused with an error that names
-  what is wrong. A checkpoint is read back only when it matches the run
-  that resumes it.
-- **It authenticates the machines of a cluster that has a token.** With a
-  cluster token, of `UMBRA_CLUSTER_TOKEN` or of a file only its owner may
-  access (`--cluster-token-file`), a coordinator admits only the render
-  nodes that prove they hold it, and a render node renders only for a
-  coordinator that proves it too, by challenge and response with
-  HMAC-SHA-256 over nonces drawn for each connection; the token never
-  crosses the network, and a recorded answer is worthless on a later
-  connection
+- **It rejects malformed input instead of misbehaving.** umbra checks
+  input before it uses it: the command line, cluster names, the messages of
+  a cluster and the mDNS records. It refuses bad input with an
+  error that names what is wrong. umbra reads a checkpoint back only when
+  it matches the run that resumes it.
+- **It authenticates the machines of a cluster that has a token.** The
+  cluster token comes from `UMBRA_CLUSTER_TOKEN`, or from a file only its
+  owner may access (`--cluster-token-file`). With a token:
+  - a coordinator admits only the render nodes that prove they hold it;
+  - a render node renders only for a coordinator that proves it holds it
+    too.
+
+  Each end proves the token by challenge and response, with HMAC-SHA-256
+  over nonces drawn for each connection. The token never crosses the
+  network. A recorded answer is worthless on a later connection
   ([ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)).
-  The cryptography is libsodium's; umbra writes none. The token is the one
-  secret umbra handles: it is read once at startup, never logged, and its
-  bytes are wiped when it is freed.
+  The cryptography is libsodium's, and umbra writes none. The token is the
+  one secret umbra handles. umbra reads it once at startup, never logs it,
+  and wipes its bytes when it frees it.
 - **Its releases can be verified.** Each release image is signed with
-  cosign, keyless through Sigstore, and carries SLSA build provenance and
-  an SPDX SBOM; the README explains how to verify them
+  cosign, keyless through Sigstore. It carries SLSA build provenance and an
+  SPDX SBOM. The README explains how to verify them
   ([Verify the image](../README.md#verify-the-image)).
 
 ### What umbra does not provide
 
 - **A cluster without a token is not authenticated, and no cluster is
-  encrypted.** Without a token, any machine on the network can join a
-  coordinator as a render node and learn the path of its scene and its
-  settings, or answer as a coordinator and have a render node open and
-  render a scene of its naming; both commands warn of it at startup. With
-  one, the token authenticates the two ends when their connection opens,
-  but the messages after it are neither encrypted nor authenticated one by
-  one: anyone who reads the network sees the scene's path and the images,
-  and a peer that can change the traffic in flight can relay a handshake
-  and alter what follows it. The films a render node returns are trusted.
-  mDNS is never authenticated: any machine can see a coordinator, or
-  announce a cluster's name first. Run a cluster on a private network or
-  inside a VPN on any network its machines do not trust
+  encrypted.**
+  - Without a token, any machine on the network can join a coordinator as
+    a render node. It then learns the path of the coordinator's scene and
+    its settings.
+  - Without a token, any machine can also answer as a coordinator. A render
+    node then opens and renders a scene of that machine's naming. Both
+    commands warn of this at startup.
+  - With a token, the token authenticates the two ends when their
+    connection opens. The messages after the handshake are neither
+    encrypted nor authenticated one by one. Anyone who reads the network
+    sees the scene's path and the images. A peer that can change the
+    traffic in flight can relay a handshake and alter what follows it.
+  - The coordinator trusts the films a render node returns.
+  - mDNS is never authenticated. Any machine can see a coordinator, or
+    announce a cluster's name first.
+
+  Run a cluster on a private network, or inside a VPN on any network its
+  machines do not trust
   ([ADR 0022](adr/0022-remote-devices-are-reached-over-tcp.md),
   [ADR 0024](adr/0024-workers-find-their-coordinator-by-mdns.md),
   [ADR 0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md),
   [ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)).
-  A coordinator also refuses a peer of another build of umbra, a check of
-  compatibility, not of identity
+  A coordinator also refuses a peer of another build of umbra. That check
+  is of compatibility, not of identity
   ([ADR 0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)).
 - **The images streamed to tev are not encrypted**, over tev's TCP
   protocol.
-- **A scene is not a security boundary.** A USD stage is read by
-  third-party libraries (OpenUSD, OpenImageIO, OpenEXR, OpenSubdiv,
-  MaterialX, Open Shading Language), whose safety umbra inherits. A stage
-  may reference any file the user can read, and may ask for any amount of
-  memory and time. Render a scene from an untrusted source in the release
-  image, with only its directory mounted, and with limits on the
-  container's memory and CPU.
+- **A scene is not a security boundary.** Third-party libraries read a USD
+  stage: OpenUSD, OpenImageIO, OpenEXR, OpenSubdiv, MaterialX and Open
+  Shading Language. umbra inherits their safety. A stage may reference any
+  file the user can read, and may ask for any amount of memory and time.
+  Render a scene from an untrusted source in the release image, with only
+  its directory mounted, and with limits on the container's memory and
+  CPU.
 - **Denial of service by a peer of a cluster is not prevented.** Message
-  sizes are bounded and a silent peer is dropped after its heartbeats stop,
-  but a hostile peer on the network can still disturb a render.
+  sizes are bounded. umbra drops a silent peer after its heartbeats stop.
+  A hostile peer on the network can still disturb a render.
 
 ## Assurance case
 
@@ -118,15 +129,15 @@ how umbra is built in [docs/architecture.md](architecture.md).
            │ the devices, through the NVIDIA driver: trusted
 ```
 
-1. **The user**: the command line and the environment are trusted; they
-   are still validated, so that a mistake fails clearly.
+1. **The user**: the command line and the environment are trusted. umbra
+   still validates them, so that a mistake fails clearly.
 2. **Files**: the stage and its assets cross into umbra through Hydra and
-   the third-party readers; the checkpoint through `resume`, which refuses
-   one that does not match its run.
-3. **The network**: every byte from a peer crosses through the framing,
-   the handshake and the decoders of `cluster`, `remote` and `discovery`,
-   which check it before use. With a cluster token, a peer joins only once
-   it has proven it holds it; once joined, the peer is trusted (see
+   the third-party readers. The checkpoint crosses through `resume`, which
+   refuses one that does not match its run.
+3. **The network**: every byte from a peer crosses through the framing, the
+   handshake and the decoders of `cluster`, `remote` and `discovery`. They
+   check each byte before use. With a cluster token, a peer joins only once
+   it has proven it holds the token. Once joined, the peer is trusted (see
    [What umbra does not provide](#what-umbra-does-not-provide)).
 4. **The supply chain**: dependencies, actions and images enter through
    pinned versions that CI checks (see
@@ -134,38 +145,43 @@ how umbra is built in [docs/architecture.md](architecture.md).
 
 ### Secure design principles
 
-The principles of Saltzer and Schroeder, as umbra applies them:
+umbra applies the principles of Saltzer and Schroeder as follows:
 
-- **Least privilege.** No privileges needed; the release image is chiseled
-  and runs as non-root; every workflow starts from no permissions or from
-  `contents: read`, and grants a job only the permissions it needs.
-- **Fail-safe defaults.** No network unless asked; a render node joins no
-  cluster unless named; a run directory that holds files and no checkpoint
-  is refused; a checkpoint of another run is refused; a peer of another
-  build, or without the cluster's token, is refused at the handshake; a
-  token file others can read is refused; a message whose kind is unknown or
-  whose length is beyond its kind's limit is refused before its payload is
-  read.
+- **Least privilege.**
+  - umbra needs no privileges.
+  - The release image is chiseled and runs as non-root.
+  - Every workflow starts from no permissions or from `contents: read`. It
+    grants a job only the permissions the job needs.
+- **Fail-safe defaults.** The defaults are the safe ones:
+  - no network unless asked;
+  - a render node joins no cluster unless named;
+  - a run directory that holds files and no checkpoint is refused;
+  - a checkpoint of another run is refused;
+  - a peer of another build, or without the cluster's token, is refused at
+    the handshake;
+  - a token file others can read is refused;
+  - a message whose kind is unknown, or whose length is beyond its kind's
+    limit, is refused before its payload is read.
 - **Economy of mechanism.** One protocol, with fixed little-endian framing
-  and a size limit per message kind; no cryptography of its own: three
-  functions of libsodium prove the cluster token.
-- **Complete mediation.** Every frame header and every message is checked
+  and a size limit per message kind. The protocol has no cryptography of
+  its own: three functions of libsodium prove the cluster token.
+- **Complete mediation.** umbra checks every frame header and every message
   on every connection, not only at the handshake.
-- **Open design.** Everything, the protocol included, is public; nothing
+- **Open design.** Everything, the protocol included, is public. Nothing
   relies on being secret but the cluster token itself.
 - **Separation of privilege.** A change reaches `develop` and `main` only
-  through a pull request that passes the required CI jobs, which the
-  branch rulesets enforce, and that the maintainer merges (see
+  through a pull request. The pull request passes the required CI jobs,
+  which the branch rulesets enforce. The maintainer merges it (see
   [GOVERNANCE.md](../GOVERNANCE.md)).
 - **Psychological acceptability.** Errors name what is wrong and what to
-  do; [apps/umbra/README.md](../apps/umbra/README.md#clusters) states the
+  do. [apps/umbra/README.md](../apps/umbra/README.md#clusters) states the
   limits above where a user meets them.
 
 ### Common weaknesses countered
 
 umbra is C++, so the weaknesses that matter most are those of memory and
-concurrency. Each is countered by the compiler, the analyzers, the
-sanitizers or the fuzzers, and CI fails on any finding:
+concurrency. The compiler, the analyzers, the sanitizers or the fuzzers
+counter each one. CI fails on any finding:
 
 | Weakness (CWE) | How umbra counters it |
 | --- | --- |
