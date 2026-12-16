@@ -42,6 +42,7 @@ umbra_add_test(
   umbra_delegate_session_tests
   SOURCES
   frames_in_progress_test.cc
+  ies_photometry_test.cc
   render_settings_reader_test.cc
   session_test.cc
   stage_render.cc

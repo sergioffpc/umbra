@@ -28,5 +28,5 @@ Dockerfile text
 *.usdc binary
 *.abc  binary
 
-# Seed corpora of the fuzz targets: messages as their encoders write them.
+# Seed corpora of the fuzz targets: messages and files, byte for byte.
 fuzz/corpus/** binary

@@ -360,6 +360,75 @@ TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
       << stored.error().message();
 }
 
+// Writes, at `path`, a checkpoint of one part, of the product `product`,
+// whose textures are `files`, as its header gives them.
+void WriteOnePart(const std::string& path, std::int32_t product,
+                  std::string_view files) {
+  const std::array<std::string_view, 1> channels = {"R"};
+  const std::vector<float> pixels(1, 0.5F);
+  const std::array<ext::oiio::ExrLayer, 1> layers = {{{
+      .name = "depth",
+      .channels = channels,
+      .format = ext::oiio::ChannelFormat::kFloat,
+      .pixels = pixels,
+  }}};
+  const std::vector<ext::oiio::ExrAttribute> attributes = {
+      {.name = "umbra:product", .value = product},
+      {.name = "umbra:var", .value = "depth"},
+      {.name = "umbra:resolution", .value = "1 1"},
+      {.name = "umbra:samplesPerPixel", .value = 4},
+      {.name = "umbra:passRanges", .value = "[0,2)"},
+      {.name = "umbra:version", .value = "1.4.0"},
+      {.name = "umbra:scene", .value = "/shots/shot010.usda"},
+      {.name = "umbra:settings", .value = "/Render/final"},
+      {.name = "umbra:files", .value = files},
+  };
+  const std::array<ext::oiio::ExrPart, 1> parts = {{{
+      .name = "depth",
+      .resolution = {1, 1},
+      .data_origin = {0, 0},
+      .data_size = {1, 1},
+      .layers = layers,
+      .attributes = attributes,
+  }}};
+  ASSERT_TRUE(ext::oiio::WriteMultipartExr(path, parts).has_value());
+}
+
+// A file holds no more products than parts, so a product's index beyond
+// them is refused rather than made room for: the memory of two billion
+// products is more than any machine has.
+TEST(CheckpointFileTest, RefusesAProductBeyondItsParts) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  WriteOnePart(path, 0, "");
+  EXPECT_TRUE(ReadCheckpoint(path).has_value());
+
+  for (const std::int32_t product : {1, 2'000'000'000}) {
+    WriteOnePart(path, product, "");
+
+    const auto stored = ReadCheckpoint(path);
+
+    ASSERT_FALSE(stored.has_value()) << product;
+    EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
+    EXPECT_TRUE(stored.error().message().contains("'depth'"))
+        << stored.error().message();
+  }
+}
+
+TEST(CheckpointFileTest, RefusesATextureWithoutItsSizeAndTime) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  for (const std::string_view files :
+       {"/textures/wood.exr", "1048576 /textures/wood.exr"}) {
+    WriteOnePart(path, 0, files);
+
+    const auto stored = ReadCheckpoint(path);
+
+    ASSERT_FALSE(stored.has_value()) << files;
+    EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
+  }
+}
+
 TEST(CheckpointFileTest, RemovesTheCheckpointAndItsTemporaryFile) {
   const ScratchDirectory scratch;
   const std::filesystem::path path = scratch.path() / "checkpoint";

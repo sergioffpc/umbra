@@ -150,7 +150,7 @@ of the repository:
 | `apps/penumbra/` | penumbra, umbra's render farm manager: a Python project (`pyproject.toml`), its package `penumbra/`, its dependencies pinned by hash (`requirements.txt`) and its tests (`tests/`, unittest modules `*_test.py`). CMake does not configure it, and the C++ checks leave it out |
 | `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`, and the test doubles and helpers they share, which never live in `src/`, `include/` or `apps/` (see [Testing policy](#testing-policy)). Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/`. `tests/references/` holds the reference scenes, their reference images and the tests that compare them |
 | `examples/` | Example USD scenes to render |
-| `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
+| `fuzz/` | libFuzzer targets of umbra's own parsers, with their seed corpora |
 | `benchmarks/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree; `benchmarks/fixtures/` holds their synthetic scenes, and `benchmarks/README.md` says how they are run and compared |
 | `cmake/` | CMake modules (compiler, warnings, safety, sanitizers, hardening, build info) |
 | `checks/` | Validators shared by the git hooks and CI, and clang-query rules |
@@ -427,7 +427,7 @@ python3 -m forge check --filter PixelFilter   # the tests whose name matches
 python3 -m forge check --since develop        # the tests a change needs
 python3 -m forge build --preset release
 python3 -m forge check --preset asan  # the tests under ASan + UBSan
-python3 -m forge fuzz                 # fuzz the network parsers, 60 s each
+python3 -m forge fuzz                 # fuzz umbra's own parsers, 60 s each
 python3 -m forge bench                # run the benchmarks, file the results
 python3 -m forge bench --compare HEAD~1 HEAD   # compare two commits' results
 python3 -m forge format               # format the C++ and Python sources
@@ -1146,17 +1146,32 @@ out, run, compared and kept as a baseline is in
 
 #### Fuzz targets
 
-The three parsers of bytes from the network, which any machine on the link
-can reach, have libFuzzer targets in `fuzz/`: the mDNS records
-decoder (`mdns_records_fuzzer`), the framing and handshake of a cluster
-connection (`cluster_connection_fuzzer`), and the decoders of the messages
-of a run that cross that connection, the `Read*` functions of
-`include/umbra/remote/protocol.h` (`remote_protocol_fuzzer`). They are the
-one exception to the rules above, granted for these parsers only: they are
-added unrequested, and they call each parser through its decoding entry
-point even where that is a private header of its module
-(`src/cluster/handshake.h`). No other fuzz
-target is added, and no other parser gets unit tests. `fuzz/fuzz.h` explains
+umbra's own parsers of bytes that come from outside its build have libFuzzer
+targets in `fuzz/`. Three parse bytes from the network, which any machine on
+the link can reach:
+
+- `mdns_records_fuzzer`: the mDNS records decoder;
+- `cluster_connection_fuzzer`: the framing and handshake of a cluster
+  connection;
+- `remote_protocol_fuzzer`: the decoders of the messages of a run that cross
+  that connection, the `Read*` functions of `include/umbra/remote/protocol.h`.
+
+Three parse files, which come with a scene's assets or outlive the build that
+wrote them:
+
+- `ies_profile_fuzzer`: the photometry of an IES profile
+  (`src/delegate/ies_photometry.h`), through OpenUSD's pxrIES;
+- `ies_tilt_fuzzer`: its TILT line and TILT files (`src/delegate/ies_tilt.h`);
+- `checkpoint_fuzzer`: what `resume::ReadCheckpoint` makes of the parts of a
+  checkpoint. The parts come from a file in memory behind the OpenImageIO
+  bridge's functions (`fuzz/memory_exr.h`), so the decoding of OpenEXR, which
+  is OpenImageIO's and OpenEXR's, is not fuzzed here.
+
+They are the one exception to the rules above, granted for these parsers
+only: they are added unrequested, and they call each parser through the entry
+point umbra calls it through, even where that is a private header of its
+module (`src/cluster/handshake.h`, `src/delegate/ies_photometry.h`). No other
+fuzz target is added, and no other parser gets unit tests. `fuzz/fuzz.h` explains
 what a target checks. A `FUZZ_TEST` of the tests is not a fuzz target: it is
 a property test, run in FuzzTest's unit-test mode from a fixed seed (see
 [Testing policy](#testing-policy)), never fuzzed, and these rules do not
@@ -1171,9 +1186,9 @@ limit it.
   `build/fuzz/corpus/<target>/`. A crash stops the command and leaves its
   input in `build/fuzz/`, named after the target; run the target on that file
   (`build/fuzz/fuzz/<target> <file>`) to reproduce it.
-- The seed corpora are written by the encoders the parsers answer: when an
-  encoder changes, rewrite them with
-  `cmake --build --preset fuzz-seeds` and commit them.
+- The seed corpora are written by `fuzz/seeds.cc`: the messages and the
+  checkpoints by the encoders the parsers answer, the IES files written out,
+  since umbra writes none. When an encoder changes, rewrite the corpora with `cmake --build --preset fuzz-seeds` and commit them.
 - ClusterFuzzLite runs them in CI (`.github/workflows/fuzz.yml`): two
   minutes in all under ASan and two under UBSan on a pull request that
   changes a parser, its targets or their build, an hour every day on
@@ -1186,8 +1201,8 @@ limit it.
 - ClusterFuzzLite's build runs `.clusterfuzzlite/build.sh`, which runs
   `python3 -m forge fuzz --oss-fuzz` in that image: it builds Imath, mdns
   and the header-only OpenQMC, which the run's messages reach through the
-  films' sampler, from their submodules' sources, then the targets with the
-  compiler,
+  films' sampler, from their submodules' sources, then the targets, with the
+  IES parser of OpenUSD's submodule, with the compiler,
   flags and fuzzing engine that ClusterFuzzLite sets, and puts each target
   in `OUT` with its seed corpus, zipped as `<target>_seed_corpus.zip`. It
   needs the variables ClusterFuzzLite sets (`CXX`, `CXXFLAGS`,

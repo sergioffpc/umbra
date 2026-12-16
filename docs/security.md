@@ -107,7 +107,9 @@ how umbra is built in [docs/architecture.md](architecture.md).
   ┌──────────────────┐
   │ the user:        │    files ──►  USD stage and assets, $OCIO config,
   │ command line,    │              checkpoint            (read by umbra and
-  │ UMBRA_LOG        │                                     its dependencies)
+  │ UMBRA_LOG        │                                     its dependencies;
+  │                  │                                     IES profiles and
+  │                  │                                     checkpoints fuzzed)
   │                  │
   │      umbra       │  network ─►  mDNS records, cluster frames and
   │                  │  ◄────────   messages              (decoded by umbra,
@@ -167,7 +169,7 @@ sanitizers or the fuzzers, and CI fails on any finding:
 
 | Weakness (CWE) | How umbra counters it |
 | --- | --- |
-| Out-of-bounds read and write (CWE-125, CWE-787) | `-Wunsafe-buffer-usage` is an error outside regions justified by a `// SAFETY:` comment; libc++ hardening checks preconditions in debug builds; ASan runs the tests; ClusterFuzzLite fuzzes the network parsers under ASan. |
+| Out-of-bounds read and write (CWE-125, CWE-787) | `-Wunsafe-buffer-usage` is an error outside regions justified by a `// SAFETY:` comment; libc++ hardening checks preconditions in debug builds; ASan runs the tests; ClusterFuzzLite fuzzes umbra's own parsers of the network's messages, of IES profiles and their TILT data, and of a checkpoint's parts, under ASan and, on pull requests, UBSan. |
 | Use after free (CWE-416) | Lifetime annotations and clang's lifetime analysis as errors; ASan. |
 | Integer overflow and wraparound (CWE-190) | Implicit conversions are errors; test builds abort on signed and unsigned overflow under UBSan; intentional wrapping uses named helpers. |
 | NULL pointer dereference (CWE-476) | Every pointer is non-null unless marked; nullability warnings are errors; the nullability sanitizer runs in test builds. |

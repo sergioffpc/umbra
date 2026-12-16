@@ -77,7 +77,7 @@
     },
     {
       "name": "fuzz",
-      "displayName": "Fuzz targets of the network parsers (libFuzzer, ASan + UBSan)",
+      "displayName": "Fuzz targets of umbra's own parsers (libFuzzer, ASan + UBSan)",
       "inherits": "base",
       "cacheVariables": {
         "UMBRA_BENCHMARKS": "OFF",

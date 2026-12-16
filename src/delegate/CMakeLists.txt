@@ -44,6 +44,7 @@ umbra_add_module(
   frames_in_progress.cc
   host_copy.cc
   hydra.cc
+  ies_photometry.cc
   ies_profile.cc
   ies_tilt.cc
   instancer.cc

@@ -2,8 +2,9 @@
 # Copyright The Umbra Authors
 name: fuzz
 
-# ClusterFuzzLite fuzzes the parsers of bytes from the network with their
-# libFuzzer targets (fuzz/), built in the image of .clusterfuzzlite/:
+# ClusterFuzzLite fuzzes umbra's own parsers, of bytes from the network and of
+# files, with their libFuzzer targets (fuzz/), built in the image of
+# .clusterfuzzlite/:
 #
 # - a pull request that changes a parser, its targets or their build fuzzes
 #   each target for a short while, under ASan and under UBSan, starting from
@@ -43,26 +44,39 @@ on:
       - include/umbra/core/io_wait.h
       - include/umbra/core/log.h
       - include/umbra/core/progress.h
+      - include/umbra/core/quantity.h
       - include/umbra/core/safety.h
+      - include/umbra/core/single_source.h
       - include/umbra/core/system_figures.h
       - include/umbra/device/**
       - include/umbra/ext/mdns/records.h
+      - include/umbra/ext/oiio/oiio.h
+      - include/umbra/math/**
       - include/umbra/remote/protocol.h
       - include/umbra/remote/render_node_figures.h
+      - include/umbra/render/checkpoint.h
       - include/umbra/render/frame_statistics.h
       - include/umbra/render/stage_identity.h
+      - include/umbra/resume/checkpoint_file.h
+      - include/umbra/resume/resume.h
       - src/cluster/**
       - src/core/error.cc
       - src/core/log.cc
       - src/core/stderr_output.*
+      - src/delegate/host_copy.h
+      - src/delegate/ies_photometry.*
+      - src/delegate/ies_tilt.*
       - src/device/pass_ranges.cc
       - src/ext/mdns/records.cc
       - src/remote/figures_wire.*
       - src/remote/protocol.cc
       - src/remote/wire.h
+      - src/resume/checkpoint_file.cc
+      - src/resume/resume.cc
       - fuzz/**
       - sanitizers/ubsan_ignorelist.txt
       - third_party/Imath
+      - third_party/OpenUSD
       - third_party/mdns
   schedule:
     # The batch run, every day.
