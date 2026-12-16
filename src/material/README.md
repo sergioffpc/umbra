@@ -12,7 +12,8 @@ each commit, and looks it up by material id as it renders. The GPU module
 builds `base_color.cc` in. The BSDF is header-only and single-source.
 
 The module depends on `device` for the material networks that the render data
-describe, and on `spectrum`, `math` and `core`. See
+describe, on `sampling` for the densities of the directions a BSDF draws, and
+on `spectrum`, `math` and `core`. See
 `docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`.
 
 Public headers (`include/umbra/material/`):
@@ -21,5 +22,9 @@ Public headers (`include/umbra/material/`):
   its surface's color input times its weight, and
   `kFallbackBaseColor`, the fallback material's 18% gray, for a network
   with no single value.
+- `bsdf_sample.h`: `BsdfSample`, a direction that a BSDF draws for a path to
+  go on in, with its value and its density at each wavelength. This file owns
+  what sampling a BSDF means.
 - `lambert.h`: `Lambert`, the BSDF of a matte surface, at the four wavelengths
-  of a path.
+  of a path. `Sample` draws a direction in proportion to its cosine, and
+  `Density` gives the density it draws one with.
