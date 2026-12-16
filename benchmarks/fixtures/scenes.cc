@@ -47,6 +47,10 @@ constexpr core::Meters<double> kCameraDistance(3.0);
 constexpr core::Meters<double> kFocalLength(0.035);
 constexpr core::Meters<double> kFilmWidth(0.036);
 constexpr core::Meters<double> kFilmHeight(0.024);
+// The light's distance from the origin along +Z, behind the camera.
+constexpr core::Meters<double> kLightDistance(4.0);
+// The side of the light, a square.
+constexpr core::Meters<double> kLightSide(1.0);
 // The half side of the plane: past the 1.54 m the camera sees on
 // each side at 3 m, so that it fills the view.
 constexpr core::Meters<float> kPlaneHalfSide(2.0F);
@@ -136,6 +140,21 @@ Scene::Scene(
   prototype.sidedness = sidedness;
   prototype.instances = instances_;
 
+  light_to_world_.at(0) =
+      math::Transformd<math::Light, math::World>::Translation(
+          0.0, 0.0, kLightDistance.Value());
+  light_instances_.at(0).to_world = light_to_world_;
+  device::Light& light = lights_.at(0);
+  light.id = device::LightId{0};
+  light.path = "/Bench/Light";
+  light.shape = device::Light::Rect{
+      .width = kLightSide,
+      .height = kLightSide,
+      .texture = {},
+  };
+  light.instances = light_instances_;
+  light.tilt_factors = light_tilt_factors_;
+
   camera_to_world_.at(0) =
       math::Transformd<math::Camera, math::World>::Translation(
           0.0, 0.0, kCameraDistance.Value());
@@ -154,8 +173,9 @@ Scene::Scene(
       .exposure_scale = 1.0F,
   };
 
-  changes_.ids = {.prototypes = 1, .cameras = 1};
+  changes_.ids = {.prototypes = 1, .lights = 1, .cameras = 1};
   changes_.prototypes.added = prototypes_;
+  changes_.lights.added = lights_;
   changes_.cameras.added = cameras_;
 }
 

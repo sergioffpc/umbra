@@ -35,9 +35,9 @@
 //   L_d(x, ωₒ) = ∫ f(ωᵢ, ωₒ) V(x, y) L_e(y, −ωᵢ) |cos θᵢ| dωᵢ
 //
 // Here y is the point of a light that lies along ωᵢ. The visibility V is 1 when
-// nothing stands between x and y, and 0 when something does. Light that comes
-// by way of another surface is left out, so a corner that no light sees is
-// black.
+// nothing stands between x and y, and 0 when something does. The shape of
+// another light stands in the way as a surface does. Light that comes by way of
+// another surface is left out, so a corner that no light sees is black.
 //
 // The estimate. Each path draws one point y on one light, which gives one
 // direction ωᵢ of density p (include/umbra/light/light_sampling.h). It computes

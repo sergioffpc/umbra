@@ -75,7 +75,7 @@ executables and files every case of the run in
   once, without warm-up, to catch a case that crashes. The suite reaches the
   cases as the environment variable `UMBRA_BENCH_SUITE`.
 - `--label gpu` runs only the cases that need a GPU
-  (`umbra_gpu_benchmarks`, and the macro renders on the GPUs), which are
+  (`umbra_gpu_benchmarks`), which are
   otherwise left out; `--tier micro` only the Google Benchmark cases;
   `--tier macro` only the macro cases, below; `--filter REGEX` only the
   cases whose name matches.
@@ -106,10 +106,9 @@ they add no timer.
   separated by `:`, each a USD file or a directory of them, rendered with
   their own settings and frames. They are never fetched or committed.
 - Each scene renders once, whose figures are dropped, then 3 times (quick)
-  or 7 (full); smoke renders it once. It renders on the CPU devices, or on
-  the GPUs with `--label gpu`, in a run directory under `build/bench/tmp/`
-  deleted after it.
-- A scene's cases are `macro/<scene>/<cpu|gpu>/<phase>`
+  or 7 (full); smoke renders it once. It renders on the CPU devices, in a
+  run directory under `build/bench/tmp/` deleted after it.
+- A scene's cases are `macro/<scene>/cpu/<phase>`
   (`macro/external/<scene>/...` for a production scene): `load`, `sync`,
   `commit`, `render`, `denoise` (when a product denoises),
   `write` and `frame`, each phase's seconds summed over the frames of a
@@ -119,8 +118,8 @@ they add no timer.
   the peak RSS.
 - The denoise's cases render frames 1 to 5 of `/Render/denoise` of the
   Cornell box and the forest, 1920 x 1080 (1536 x 1536 for the box) at 1
-  sample per pixel, denoised on the CPU, or on the GPU with `--label gpu`:
-  `macro/<scene>/<cpu|gpu>/denoise/cold` is the first frame's denoise,
+  sample per pixel, denoised on the CPU:
+  `macro/<scene>/cpu/denoise/cold` is the first frame's denoise,
   which sets the denoiser up, and `.../denoise/warm` the mean of the later
   frames', with the millions of pixels denoised a second.
 - A scene of several frames also has a `steady` case: the seconds a frame

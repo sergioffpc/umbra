@@ -139,7 +139,8 @@ def write_header(
 
 def write_camera(out: TextIO, position: Vector, tilt: float) -> None:
     """Writes /World/camera at `position`, looking down -Z, pitched by
-    `tilt` degrees: a 35 mm lens on a 16:9 gate of 36 mm."""
+    `tilt` degrees: a 35 mm lens on a 16:9 gate of 36 mm. Writes the light of
+    the scene beside it."""
     out.write('    def Camera "camera"\n    {\n')
     out.write("        float focalLength = 35\n")
     out.write("        float horizontalAperture = 36\n")
@@ -152,10 +153,13 @@ def write_camera(out: TextIO, position: Vector, tilt: float) -> None:
         ' "xformOp:rotateX"]\n'
     )
     out.write("    }\n\n")
-    out.write('    def DistantLight "sun"\n    {\n')
-    out.write("        float inputs:intensity = 3\n")
-    out.write("        float xformOp:rotateX = -50\n")
-    out.write('        uniform token[] xformOpOrder = ["xformOp:rotateX"]\n')
+    # A distant light would light nothing: CPU devices sample only the lights
+    # that have an area. This sphere, 100 m away, stands for the sun.
+    out.write('    def SphereLight "sun"\n    {\n')
+    out.write("        float inputs:radius = 10\n")
+    out.write("        float inputs:intensity = 100\n")
+    out.write("        double3 xformOp:translate = (0, 77, 64)\n")
+    out.write('        uniform token[] xformOpOrder = ["xformOp:translate"]\n')
     out.write("    }\n\n")
 
 
