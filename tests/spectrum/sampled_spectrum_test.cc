@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of a path's sampled spectrum (see
+// include/umbra/spectrum/sampled_spectrum.h): its arithmetic is each
+// wavelength's own, and nothing but another of its kind multiplies it.
+
+#include "umbra/spectrum/sampled_spectrum.h"
+
+#include <gtest/gtest.h>
+
+#include <type_traits>
+
+#include "umbra/device/color.h"
+
+namespace umbra::spectrum {
+namespace {
+
+// A number does not become a spectrum unseen, nor does a color, whose
+// channels are no wavelengths.
+static_assert(!std::is_convertible_v<float, SampledSpectrum>);
+static_assert(!std::is_constructible_v<SampledSpectrum, device::Color>);
+
+TEST(SampledSpectrumTest, IsBlackByDefault) {
+  EXPECT_EQ(SampledSpectrum(), SampledSpectrum(0.0F));
+}
+
+TEST(SampledSpectrumTest, ComputesEachWavelengthApart) {
+  const SampledSpectrum light({1.0F, 2.0F, 3.0F, 4.0F});
+  const SampledSpectrum throughput({0.5F, 0.25F, 0.0F, 1.0F});
+  EXPECT_EQ(light * throughput, SampledSpectrum({0.5F, 0.5F, 0.0F, 4.0F}));
+  EXPECT_EQ(light + throughput, SampledSpectrum({1.5F, 2.25F, 3.0F, 5.0F}));
+  EXPECT_EQ(2.0F * light, SampledSpectrum({2.0F, 4.0F, 6.0F, 8.0F}));
+}
+
+}  // namespace
+}  // namespace umbra::spectrum

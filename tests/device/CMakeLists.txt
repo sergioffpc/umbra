@@ -11,6 +11,7 @@ umbra_add_test(
   batch_size_test.cc
   change_set_check_test.cc
   change_set_test.cc
+  colorimetry_test.cc
   cpu_copies_test.cc
   cpu_device_test.cc
   device_test.cc

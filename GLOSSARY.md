@@ -639,7 +639,24 @@ texel once the renderer reads it
 **Spectral uplift**:
 The conversion of an ACEScg color into a spectrum the renderer samples per
 wavelength, scaled by its spectral kind: reflectance, unbounded or
-illuminant (docs/adr/0007-spectral-rendering-from-acescg.md).
+illuminant (docs/adr/0007-spectral-rendering-from-acescg.md,
+include/umbra/spectrum/uplift.h).
+
+**Hero wavelength**:
+The wavelength a path draws, which leads the three others it carries, each a
+quarter of the visible range after the one before
+(docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md,
+include/umbra/spectrum/wavelengths.h).
+
+**Observer**:
+The CIE 1931 2° standard observer: the response of an eye to each
+wavelength, through which the light of a path is reduced to CIE XYZ
+(include/umbra/spectrum/observer.h).
+
+**White**:
+The spectrum whose color is ACEScg's (1, 1, 1), that of daylight near
+6000 K: what a reflectance is seen under when its color is authored, and
+what an illuminant's uplift is scaled by (include/umbra/spectrum/observer.h).
 
 ## Acronyms
 

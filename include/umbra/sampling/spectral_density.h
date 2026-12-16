@@ -81,8 +81,12 @@ class SpectralDensity {
   // The four densities of a sampler that does not depend on wavelength:
   // `density`, repeated.
   UMBRA_HOST_DEVICE constexpr explicit SpectralDensity(D density)
-      : SpectralDensity(std::array<D, kPathWavelengths>{density, density,
-                                                        density, density}) {}
+      : SpectralDensity(std::array<D, kPathWavelengths>{
+            density,
+            density,
+            density,
+            density,
+        }) {}
 
   // The density of each wavelength, in order.
   UMBRA_HOST_DEVICE constexpr explicit SpectralDensity(
@@ -121,8 +125,12 @@ class SpectralWeight {
   // `weight` for every wavelength: 1, for a sample only its own strategy
   // can draw, such as a delta's (include/umbra/sampling/sampled_density.h).
   UMBRA_HOST_DEVICE constexpr explicit SpectralWeight(float weight)
-      : SpectralWeight(std::array<float, kPathWavelengths>{weight, weight,
-                                                           weight, weight}) {}
+      : SpectralWeight(std::array<float, kPathWavelengths>{
+            weight,
+            weight,
+            weight,
+            weight,
+        }) {}
 
   // The weight of each wavelength, in order.
   UMBRA_HOST_DEVICE constexpr explicit SpectralWeight(

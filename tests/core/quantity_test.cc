@@ -61,6 +61,9 @@ static_assert(!Addable<Length, Temperature>);
 static_assert(!Subtractable<Length, Temperature>);
 static_assert(!Orderable<Length, Temperature>);
 static_assert(!Addable<Length, Meters<double>>);
+// A wavelength is no length of a scene.
+static_assert(!Addable<Nanometers<float>, Meters<float>>);
+
 // Degrees and radians, both angles, do not mix: one converts to the other.
 static_assert(!Addable<Radians<float>, Degrees<float>>);
 static_assert(!std::is_convertible_v<Degrees<float>, Radians<float>>);

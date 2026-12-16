@@ -208,6 +208,19 @@ struct Meter {
 template <typename Rep>
 using Meters = Quantity<Meter, Rep>;
 
+// Nanometers, the unit of every wavelength of light
+// (include/umbra/spectrum/wavelengths.h): 10⁻⁹ of a meter, a unit of its own
+// beside Meter, since a wavelength is no distance in a scene and never mixes
+// with one.
+struct Nanometer {
+  static constexpr UnitScaling kScaling = UnitScaling::kFixed;
+  static constexpr std::string_view kSymbol = "nm";
+};
+
+// A wavelength in nanometers.
+template <typename Rep>
+using Nanometers = Quantity<Nanometer, Rep>;
+
 // Radians, the unit of every angle in render data and the only one the
 // trigonometric functions take (include/umbra/math/trigonometry.h): the
 // length of the arc an angle cuts from a circle of radius 1, so that a half
