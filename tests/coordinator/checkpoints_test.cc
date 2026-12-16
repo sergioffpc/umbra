@@ -32,6 +32,7 @@
 #include "umbra/core/error.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/render/checkpoint.h"
+#include "umbra/render/film_color.h"
 #include "umbra/resume/resume.h"
 
 namespace umbra::coordinator {
@@ -323,6 +324,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
                             .samples = std::vector<float>(4, 1.0F),
                             .vars = {{.name = "color",
                                       .channels = 4,
+                                      .value = render::FilmValue::kXyz,
                                       .means = std::vector<float>(16, 0.5F)}}}},
               .files = {},
           })
@@ -339,6 +341,47 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
       << figures.error().message();
   // umbra never deletes a checkpoint it cannot use.
   EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
+}
+
+// A checkpoint of this run and this build in everything but its color, which
+// holds RGB, cannot be resumed: its means would fold into a film of XYZ. A
+// build of an unknown commit tells its checkpoints from another's by this
+// alone.
+TEST_F(CheckpointsTest, RefusesToResumeFilmsOfRgb) {
+  auto opened = StageRender::Open(scripted::StageOf(8));
+  ASSERT_TRUE(opened.has_value());
+  const std::shared_ptr<StageRender> stage = *std::move(opened);
+  const std::filesystem::path directory = stage->directory();
+  const std::string checkpoint = (directory / "checkpoint").string();
+  {
+    CoordinatorRun run(stage, 1, Cluster::kNo,
+                       WithCheckpoints(directory, std::chrono::hours(1)));
+    FakeRenderNode node(run, 1);
+    ASSERT_TRUE(node.Join().has_value());
+    EXPECT_EQ(node.AwaitFrame(), 0U);
+    EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+    node.SendFilm(0, 0, 1);
+    EXPECT_EQ(node.Ask(0), (Passes{1, 2}));
+    node.Vanish();
+    ASSERT_FALSE(run.Result().has_value());
+  }
+  auto stored = resume::ReadCheckpoint(checkpoint);
+  ASSERT_TRUE(stored.has_value()) << stored.error().message();
+  render::CheckpointVar& color = stored->frame.products.front().vars.front();
+  EXPECT_EQ(color.value, render::FilmValue::kXyz);
+  color.value = render::FilmValue::kAsShown;
+  ASSERT_TRUE(
+      resume::WriteCheckpoint(checkpoint, stored->identity, stored->frame)
+          .has_value());
+
+  CoordinatorRun resumed(
+      stage, 1, Cluster::kNo,
+      WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
+  const auto figures = resumed.Result();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), core::ErrorCode::kFailedPrecondition)
+      << figures.error().message();
+  EXPECT_TRUE(std::filesystem::exists(checkpoint));
 }
 
 // A checkpoint that cannot be read, cut short or overwritten, cannot be

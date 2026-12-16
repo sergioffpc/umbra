@@ -53,6 +53,7 @@
 #include "umbra/device/pass_ranges.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/render/checkpoint.h"
+#include "umbra/render/film_color.h"
 #include "umbra/render/stage_identity.h"
 #include "umbra/resume/checkpoint_file.h"
 
@@ -207,8 +208,9 @@ render::CheckpointProduct& ProductAt(render::CheckpointFrame& frame,
 }
 
 // Adds the values of `part`, the counts of `product` when `var` is
-// kSamplesVar, or else its var of that name, to `product`. Gives why it
-// cannot, when the part's channels are not those of counts.
+// kSamplesVar, or else its var of that name, as XYZ when the part says its
+// values are kXyzValue, to `product`. Gives why it cannot, when the part's
+// channels are not those of counts.
 std::expected<void, std::string> AddValues(std::string var,
                                            ext::oiio::ExrReadPart part,
                                            render::CheckpointProduct& product) {
@@ -220,9 +222,12 @@ std::expected<void, std::string> AddValues(std::string var,
     product.samples = std::move(part.pixels);
     return {};
   }
+  const bool xyz =
+      AttributeOf<std::string>(part, "umbra:value") == std::string(kXyzValue);
   product.vars.push_back({
       .name = std::move(var),
       .channels = static_cast<std::uint32_t>(part.channels.size()),
+      .value = xyz ? render::FilmValue::kXyz : render::FilmValue::kAsShown,
       .means = std::move(part.pixels),
   });
   return {};

@@ -392,8 +392,10 @@ void WriteIesTiltSeeds(const std::filesystem::path& dir) {
 // A var of `channels` values per pixel over `pixels` pixels, which differ.
 render::CheckpointVar CheckpointVarOf(std::string name, std::uint32_t channels,
                                       std::size_t pixels) {
-  render::CheckpointVar var{
-      .name = std::move(name), .channels = channels, .means = {}};
+  render::CheckpointVar var{.name = std::move(name),
+                            .channels = channels,
+                            .value = render::FilmValue::kAsShown,
+                            .means = {}};
   for (std::size_t index = 0; index < pixels * channels; ++index) {
     var.means.push_back(0.25F * static_cast<float>(index));
   }

@@ -88,6 +88,7 @@
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/channels.h"
 #include "umbra/render/checkpoint.h"
+#include "umbra/render/film_color.h"
 #include "umbra/render/frame_statistics.h"
 #include "umbra/render/render_product.h"
 #include "umbra/render/stage_identity.h"
@@ -450,7 +451,7 @@ std::vector<float> VarOf(const ext::oiio::ExrReadPart& part,
 
 // The floats of the attribute `name` of `part`'s header, a matrix row
 // after row; none when it has no such attribute.
-std::vector<float> MatrixOf(const ext::oiio::ExrReadPart& part,
+std::vector<float> FloatsOf(const ext::oiio::ExrReadPart& part,
                             std::string_view name) {
   for (const ext::oiio::ExrReadAttribute& attribute : part.attributes) {
     if (attribute.name == name &&
@@ -459,6 +460,14 @@ std::vector<float> MatrixOf(const ext::oiio::ExrReadPart& part,
     }
   }
   return {};
+}
+
+// The pixels of the color `film`, four floats each, as a file shows them:
+// light of a film, XYZ and an alpha, in ACEScg.
+std::vector<float> ShownOf(std::span<const float> film) {
+  std::vector<float> shown(film.size());
+  render::ShowPlane(render::FilmValue::kXyz, film, shown);
+  return shown;
 }
 
 // The floats of `projection`'s matrix, row after row, as a file records it.
@@ -526,11 +535,11 @@ TEST_F(CoordinatorTest, OneRenderNodeRendersTheImagesOfALocalRender) {
   ASSERT_TRUE(beauty.has_value()) << beauty.error().message();
   ExpectSameImage(
       VarOf(beauty->at(0), "color", render::RenderVarSource::kColor, 4),
-      (*local)->Pixels("color", 0), "color");
+      ShownOf((*local)->Pixels("color", 0)), "color");
   const render::RenderProduct& seen = (*local)->settings().products.at(0);
-  EXPECT_EQ(MatrixOf(beauty->at(0), "worldToCamera"),
+  EXPECT_EQ(FloatsOf(beauty->at(0), "worldToCamera"),
             FloatsOf(seen.world_to_camera));
-  EXPECT_EQ(MatrixOf(beauty->at(0), "worldToNDC"), FloatsOf(seen.world_to_ndc));
+  EXPECT_EQ(FloatsOf(beauty->at(0), "worldToNDC"), FloatsOf(seen.world_to_ndc));
   const auto aux = ext::oiio::ReadMultipartExr((out / "aux.exr").string());
   ASSERT_TRUE(aux.has_value()) << aux.error().message();
   ExpectSameImage(
@@ -646,7 +655,8 @@ void ExpectFrameOf(const std::filesystem::path& out, int frame,
   ASSERT_TRUE(beauty.has_value()) << beauty.error().message();
   ExpectSameImage(
       VarOf(beauty->at(0), "color", render::RenderVarSource::kColor, 4),
-      local.Pixels("color", 0), std::format("color of frame {}", frame));
+      ShownOf(local.Pixels("color", 0)),
+      std::format("color of frame {}", frame));
   const auto aux = ext::oiio::ReadMultipartExr(
       (out / std::format("aux.{}.exr", number)).string());
   ASSERT_TRUE(aux.has_value()) << aux.error().message();
@@ -1836,7 +1846,7 @@ TEST_F(CoordinatorTest, ARenderNodeWhoseDeviceFailsLeavesAndTheRenderGoesOn) {
   ASSERT_TRUE(beauty.has_value()) << beauty.error().message();
   ExpectSameImage(
       VarOf(beauty->at(0), "color", render::RenderVarSource::kColor, 4),
-      (*local)->Pixels("color", 0), "color");
+      ShownOf((*local)->Pixels("color", 0)), "color");
 }
 
 // A coordinator of `local`'s stage, writing in `out`, of one frame, on a

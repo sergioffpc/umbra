@@ -14,7 +14,8 @@ umbra_add_module(
   film
   light
   math
-  sampling)
+  sampling
+  spectrum)
 
 # The single-source code, compiled by nvcc too, though nothing runs it yet:
 # a kernel that calls it, built and never linked. std::array's members are

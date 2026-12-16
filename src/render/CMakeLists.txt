@@ -10,6 +10,7 @@ umbra_add_module(
   channels.cc
   denoiser.cc
   display.cc
+  film_color.cc
   frame_rate.cc
   hints.cc
   outputs.cc

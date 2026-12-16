@@ -36,6 +36,7 @@
 #include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
+#include "umbra/device/colorimetry.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/image.h"
 #include "umbra/math/scalar.h"
@@ -47,10 +48,14 @@ namespace umbra::film {
 // The values of a pixel the placeholder integrator renders over a batch,
 // each the mean of the batch's samples.
 struct PixelValue {
-  // The mean of the base colors of the samples' first hits, 0 for a sample
-  // whose ray meets nothing, linear RGB in ACEScg, then an alpha of 1.
-  std::array<float, 4> color{};
-  // The same mean, as the albedo the denoiser reads: RGB alone.
+  // The mean of what the observer sees of the samples' light, 0 for a sample
+  // whose ray meets nothing.
+  device::Xyz color;
+  // The coverage of that light.
+  float alpha = 0.0F;
+  // The mean of the base colors of the samples' first hits, the albedo the
+  // denoiser reads: linear RGB in ACEScg, 0 for a sample whose ray meets
+  // nothing.
   std::array<float, 3> albedo{};
   // The mean distance to the first hit, along the ray; infinite when any
   // sample's ray meets nothing.
@@ -88,7 +93,16 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
   };
   switch (source) {
     case device::VarSource::kColor:
-      return {.values = value.color, .count = 4};
+      return {
+          .values =
+              {
+                  std::get<0>(value.color.xyz),
+                  std::get<1>(value.color.xyz),
+                  std::get<2>(value.color.xyz),
+                  value.alpha,
+              },
+          .count = 4,
+      };
     case device::VarSource::kDepth:
       return {.values = {value.depth.Value()}, .count = 1};
     case device::VarSource::kNormal:
@@ -141,18 +155,19 @@ UMBRA_HOST_DEVICE inline void UpdatePixel(
 // Takes `value`, the mean of a batch of the pixel of index `pixel` in the
 // data window (see PixelIndex), into each plane of `layout` in `film`, as
 // UpdateMean does: the first channels of its source, as many as the plane
-// takes, and 0 in those it has beyond them, so that RGB drops the alpha of
-// a color and a 2-channel depth holds 0 in its second. `counts` gives the
-// passes the whole film holds before the batch and the batch's, m: the
-// pixel's own n is its count's, or 0 when the film holds no pass, and its
-// count becomes n + m, at most kMostSamplesCounted. `value` is finite, but
-// for a depth of +∞, the pixel lies in the film, and `film` holds at least
-// the floats of `layout`.
+// takes, and 0 in those it has beyond them, so that three channels
+// drop the alpha of a color and a 2-channel depth holds 0 in its second.
+// `counts` gives the passes the whole film holds before the batch and the
+// batch's, m: the pixel's own n is its count's, or 0 when the film holds no
+// pass, and its count becomes n + m, at most kMostSamplesCounted. `value` is
+// finite, but for a depth of +∞, the pixel lies in the film, and `film` holds
+// at least the floats of `layout`.
 UMBRA_HOST_DEVICE inline void AccumulatePixel(
     const PixelValue& value, const device::PassCounts& counts,
     std::uint64_t pixel, const device::FilmLayout& layout,
     std::span<float> film) UMBRA_NONBLOCKING {
-  UMBRA_EXPECTS(accumulation_internal::IsFinite(value.color) &&
+  UMBRA_EXPECTS(accumulation_internal::IsFinite(value.color.xyz) &&
+                    math::IsFinite(value.alpha) &&
                     accumulation_internal::IsFinite(value.albedo) &&
                     accumulation_internal::IsFinite(value.normal) &&
                     accumulation_internal::IsDepth(value.depth),

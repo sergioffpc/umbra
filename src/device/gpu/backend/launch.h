@@ -52,6 +52,9 @@ struct LaunchParams {
   // from: kSamplerCacheSize bytes, written once per device
   // (include/umbra/sampling/sampler.h).
   CUdeviceptr sampler_cache = 0;
+  // The spectral tables, a spectrum::SpectralTables, written once per device
+  // (include/umbra/spectrum/spectral_tables.h).
+  CUdeviceptr spectral_tables = 0;
   // The shape of each light, by light id: a light::LightShape each, zeros
   // for a light without one. The intersection program indexes it with the
   // instance id, which is the light's id.
