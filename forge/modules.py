@@ -77,6 +77,7 @@ RENDERING = (
     "umbra_light",
     "umbra_material",
     "umbra_sampling",
+    "umbra_spectrum",
 )
 
 # The targets each module must not reach, directly or through others, by

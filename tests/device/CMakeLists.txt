@@ -10,6 +10,7 @@ umbra_add_test(
   accel_update_test.cc
   change_set_check_test.cc
   change_set_test.cc
+  colorimetry_test.cc
   cpu_copies_test.cc
   cpu_device_test.cc
   device_test.cc

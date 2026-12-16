@@ -3,7 +3,8 @@
 //
 // Kernels that call the single-source code of the rendering modules, for
 // nvcc to compile it: the sampler, the densities and the MIS weight
-// (sampling), camera rays (camera), the pixel filter and the film's
+// (sampling), the wavelengths, the observer and the uplift (spectrum),
+// camera rays (camera), the pixel filter and the film's
 // accumulation (film), the light shapes (light), the placeholder integrator
 // (integrator), the film's layout (device), the directions of umbra::math
 // that no other entry point calls, and the quantities, indices, counts and
@@ -24,6 +25,7 @@
 #include "umbra/core/fraction.h"
 #include "umbra/core/index.h"
 #include "umbra/core/quantity.h"
+#include "umbra/device/color.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/image.h"
 #include "umbra/film/accumulation.h"
@@ -42,6 +44,11 @@
 #include "umbra/sampling/sampled_density.h"
 #include "umbra/sampling/sampler.h"
 #include "umbra/sampling/spectral_density.h"
+#include "umbra/spectrum/observer.h"
+#include "umbra/spectrum/sampled_spectrum.h"
+#include "umbra/spectrum/spectral_tables.h"
+#include "umbra/spectrum/uplift.h"
+#include "umbra/spectrum/wavelengths.h"
 
 namespace umbra::integrator {
 
@@ -161,6 +168,23 @@ __global__ void CallDensities(
         return std::get<0>(weight.Lanes()) * (1.0F / drawn.Mean());
       },
       [&](sampling::Delta) { return 1.0F / per_nanometer; });
+}
+
+// Calls the uplift, the white and the observer once per thread, writing at
+// `out` the luminance of a color of each kind.
+__global__ void CallSpectrum(const spectrum::SpectralTables* tables,
+                             const device::Color* color, float* out) {
+  const spectrum::PathWavelengths wavelengths =
+      spectrum::SampleWavelengths(0.5F);
+  const spectrum::SampledSpectrum reflected =
+      spectrum::Uplift(*color, spectrum::SpectralKind::kReflectance,
+                       wavelengths, *tables) *
+      spectrum::WhiteAt(wavelengths, *tables);
+  const spectrum::SampledSpectrum emitted =
+      0.5F * spectrum::Uplift(*color, spectrum::SpectralKind::kIlluminant,
+                              wavelengths, *tables);
+  out[threadIdx.x] = std::get<1>(
+      spectrum::ToXyz(reflected + emitted, wavelengths, *tables).xyz);
 }
 
 }  // namespace umbra::integrator

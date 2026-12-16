@@ -75,6 +75,7 @@ GEOMETRY_MODULES = (
     "light",
     "math",
     "sampling",
+    "spectrum",
 )
 # The directories of those modules' sources and public headers.
 GEOMETRY_PATHS = tuple(
