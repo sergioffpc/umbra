@@ -258,8 +258,8 @@ class FrameFeeds final : public device::ProductPasses {
   // partial film was taken.
   enum class Urgent : std::uint8_t { kNo, kYes };
 
-  // A product frame's partial films.
-  struct ProductFilms {
+  // The feed of one product frame's partial films to the coordinator.
+  struct PartialFilmFeed {
     // What its devices hand their films over to; null before Rendering and
     // after Finished.
     device::PartialFilms* UMBRA_NULLABLE films = nullptr;
@@ -378,7 +378,7 @@ class FrameFeeds final : public device::ProductPasses {
   // products' order.
   std::uint32_t next_frame_ UMBRA_GUARDED_BY(mutex_) = 0;
   std::vector<std::unique_ptr<NodeFeed>> next_ UMBRA_GUARDED_BY(mutex_);
-  std::vector<ProductFilms> next_films_ UMBRA_GUARDED_BY(mutex_);
+  std::vector<PartialFilmFeed> next_film_feeds_ UMBRA_GUARDED_BY(mutex_);
   // The devices that fit the frame: the passes at hand below which it
   // asks.
   std::uint32_t fit_ UMBRA_GUARDED_BY(mutex_) = 0;
@@ -390,7 +390,7 @@ class FrameFeeds final : public device::ProductPasses {
   enum class Commit : std::uint8_t { kPending, kDone };
   Commit commit_ UMBRA_GUARDED_BY(mutex_) = Commit::kPending;
   // One per product of the frame, in their order.
-  std::vector<ProductFilms> films_ UMBRA_GUARDED_BY(mutex_);
+  std::vector<PartialFilmFeed> film_feeds_ UMBRA_GUARDED_BY(mutex_);
   // Whether the feeds have stopped, after which no film is sent.
   enum class Stopped : std::uint8_t { kNo, kYes };
   Stopped stopped_ UMBRA_GUARDED_BY(mutex_) = Stopped::kNo;
@@ -404,7 +404,7 @@ class FrameFeeds final : public device::ProductPasses {
       UMBRA_GUARDED_BY(mutex_);
   // See film_wait().
   std::chrono::steady_clock::duration film_wait_ UMBRA_GUARDED_BY(mutex_){};
-  // Signalled when films_ or stopped_ changes; waits on mutex_ itself.
+  // Signalled when film_feeds_ or stopped_ changes; waits on mutex_ itself.
   std::condition_variable_any films_changed_;
   // The films' thread; last, so that it starts once the rest is made.
   std::jthread sender_;

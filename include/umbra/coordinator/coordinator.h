@@ -108,7 +108,7 @@
 // pass rendered, up to the rounding of the merge.
 //
 // Each product holds one product film for the whole run. The product film
-// holds two films, reserved at the start for the product's largest frame.
+// holds two buffers, reserved at the start for the product's largest frame.
 // The partial films fold into it chunk by chunk. A render node sends a film
 // only once the coordinator grants it, one film at a time per product
 // (include/umbra/coordinator/product_film.h). A product frame is done once
@@ -126,10 +126,10 @@
 //    N+1 (kFrame), with its products' paths.
 // 2. A thread of its own denoises and writes frame N from its films, while
 //    frame N+1 renders.
-// 3. Until that write ends, the current film of each product film holds the
+// 3. Until that write ends, the current buffer of each product film holds the
 //    final film of frame N. The coordinator grants no film of N+1 of that
 //    product (kFilmSend), so the folds of N+1 wait.
-// 4. When the write ends, both films of the product film belong to N+1.
+// 4. When the write ends, both buffers of the product film belong to N+1.
 //
 // The wait is rare. A render node sends its first film of N+1 only once it
 // has rendered some of N+1.
@@ -196,7 +196,7 @@
 //
 // Checkpoints, suspend, cancel and resume. The coordinator writes its run's
 // checkpoint (include/umbra/render/checkpoint.h) from what it holds. That is
-// each product film's current film, with the passes folded into it, read
+// each product film's current buffer, with the passes folded into it, read
 // between two folds. The coordinator asks no render node for a copy, and
 // sends none a message for it. Frames render one after another, so the
 // checkpoint holds one frame, the current one. A periodic checkpoint that

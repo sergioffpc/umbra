@@ -10,7 +10,7 @@
 // - when the coordinator takes one: include/umbra/coordinator/coordinator.h.
 //
 // The coordinator's thread takes the checkpoint between two folds. It copies
-// each product film's current film, with the passes it holds, into the
+// each product film's current buffer, with the passes it holds, into the
 // checkpoint's frame. That copy of floats is short next to the fold of a
 // film.
 //

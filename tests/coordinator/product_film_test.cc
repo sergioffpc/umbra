@@ -182,7 +182,7 @@ TEST(ProductFilmTest, FoldsInAnyOrderToTheMeanWeightedByCounts) {
 // Each pixel folds by its own count, not by the partial film's passes. The
 // two partial films hold different counts in each pixel.
 TEST(ProductFilmTest, WeighsEachPixelByItsOwnCount) {
-  // The first film's second pixel holds 1 sample. The second film's first
+  // The first film's second pixel holds 1 sample. The second buffer's first
   // pixel holds 7. Each pixel's mean is the mean of its own samples, and its
   // count is their sum, whatever the films' passes.
   const std::vector<TestFilm> films = {

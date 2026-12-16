@@ -13,7 +13,7 @@
 // writes a product frame once it is folded whole.
 //
 // A checkpoint takes its frame from the product frames. Each product frame
-// gives its current film and the passes folded into it, read between two
+// gives its current buffer and the passes folded into it, read between two
 // folds. A run that resumes from a checkpoint starts each product frame of
 // the checkpoint's frame in progress from that film and those passes. It
 // does so only once it finds that the product is still the scene's. What a
@@ -66,7 +66,7 @@ struct ProductFrameState {
   std::unique_ptr<PassLedger> ledger;
   // The product film, reserved for the run. Null until the write of the
   // frame before frees it and this frame starts on it.
-  ProductFilm* UMBRA_NULLABLE fold = nullptr;
+  ProductFilm* UMBRA_NULLABLE product_film = nullptr;
   // The product of the checkpoint that this product frame resumes from,
   // which holds some of its passes. Null for a product frame rendered from
   // nothing.
@@ -99,21 +99,22 @@ struct ProductFrameState {
 
   // Whether every pass of the product is folded.
   [[nodiscard]] bool IsDone() const {
-    return fold != nullptr &&
-           fold->folded().passes() >= product.samples_per_pixel;
+    return product_film != nullptr &&
+           product_film->folded().passes() >= product.samples_per_pixel;
   }
 };
 
 // The product frames of `products` in frame `frame`, in their order. Fails
-// as FilmOf does.
+// as ProductFrameOf does.
 std::expected<std::vector<std::unique_ptr<ProductFrameState>>, core::Error>
-FilmsOf(std::vector<render::RenderProduct> products, std::uint32_t frame);
+ProductFramesOf(std::vector<render::RenderProduct> products,
+                std::uint32_t frame);
 
-// The checkpoint's frame at `time_code`, whose product frames are `films`.
-// CheckpointProductOf takes each product.
+// The checkpoint's frame at `time_code`, whose product frames are
+// `product_frames`. CheckpointProductOf takes each product.
 render::CheckpointFrame CheckpointOf(
     std::optional<double> time_code,
-    const std::vector<std::unique_ptr<ProductFrameState>>& films);
+    const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
 // A refusal to resume, for `why`. Its code is kFailedPrecondition, which
 // Coordinate gives for nothing else. Its message is "the checkpoint cannot
@@ -130,18 +131,18 @@ core::Error NotResumable(std::string_view why);
 // settings.
 std::string HeldPasses(const render::CheckpointFrame& frame);
 
-// Has `film` resume from `resumed`, a product of the checkpoint. The ledger
-// then hands out only the passes the checkpoint lacks. The product film
+// Has `product_frame` resume from `resumed`, a product of the checkpoint. The
+// ledger then hands out only the passes the checkpoint lacks. The product film
 // starts from the checkpoint's film (ResumedFilmOf). A product with no pass
 // in the checkpoint renders from nothing. Fails as NotResumable, naming the
 // product, when `resumed` is not this product. Then `resumed` has another
 // file, samples per pixel, data window or vars, or no count per pixel.
 std::expected<void, core::Error> Resume(
-    ProductFrameState& film, const render::CheckpointProduct& resumed);
+    ProductFrameState& product_frame, const render::CheckpointProduct& resumed);
 
-// The film that `film`, resumed, starts from: the checkpoint's counts in
-// the count plane, and the means of each var in its own plane.
-std::vector<float> ResumedFilmOf(const ProductFrameState& film);
+// The film that `product_frame`, resumed, starts from: the checkpoint's counts
+// in the count plane, and the means of each var in its own plane.
+std::vector<float> ResumedFilmOf(const ProductFrameState& product_frame);
 
 }  // namespace umbra::coordinator
 

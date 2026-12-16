@@ -112,39 +112,39 @@ std::expected<std::vector<render::RenderProduct>, Error> FrameProductsOf(
 // largest frame over every frame of the run. `products` holds the products
 // of each frame, as StageRead holds them, by their index. A product that
 // some frames lack is included. Logs the memory reserved at info. Fails as
-// FilmsOf does, and with kOutOfRange when the memory cannot be had.
+// ProductFramesOf does, and with kOutOfRange when the memory cannot be had.
 std::expected<std::vector<ProductFilm>, Error> ReserveFilms(
     const std::vector<std::vector<render::RenderProduct>>& products) {
   std::vector<std::uint64_t> largest;
   for (std::size_t frame = 0; frame < products.size(); ++frame) {
-    const auto films =
-        FilmsOf(products.at(frame), static_cast<std::uint32_t>(frame));
-    if (!films.has_value()) {
-      return std::unexpected(films.error());
+    const auto product_frames =
+        ProductFramesOf(products.at(frame), static_cast<std::uint32_t>(frame));
+    if (!product_frames.has_value()) {
+      return std::unexpected(product_frames.error());
     }
-    largest.resize(std::max(largest.size(), films->size()), 0);
-    for (std::size_t index = 0; index < films->size(); ++index) {
+    largest.resize(std::max(largest.size(), product_frames->size()), 0);
+    for (std::size_t index = 0; index < product_frames->size(); ++index) {
       largest.at(index) =
-          std::max(largest.at(index), films->at(index)->layout.floats);
+          std::max(largest.at(index), product_frames->at(index)->layout.floats);
     }
   }
-  std::vector<ProductFilm> folds;
+  std::vector<ProductFilm> product_films;
   std::uint64_t bytes = 0;
   for (const std::uint64_t floats : largest) {
-    auto fold = ProductFilm::Reserve(floats);
-    if (!fold.has_value()) {
+    auto product_film = ProductFilm::Reserve(floats);
+    if (!product_film.has_value()) {
       return std::unexpected(
-          Error(fold.error().code(),
+          Error(product_film.error().code(),
                 std::format("cannot reserve the films of the render: {}",
-                            fold.error().message())));
+                            product_film.error().message())));
     }
-    bytes += fold->reserved_bytes();
-    folds.push_back(*std::move(fold));
+    bytes += product_film->reserved_bytes();
+    product_films.push_back(*std::move(product_film));
   }
   UMBRA_LOG_INFO(kCluster, "Reserved {} for the films of {} {}",
-                 core::FormatBytes(bytes), folds.size(),
-                 folds.size() == 1 ? "product" : "products");
-  return folds;
+                 core::FormatBytes(bytes), product_films.size(),
+                 product_films.size() == 1 ? "product" : "products");
+  return product_films;
 }
 
 // The identity of `stage`, which a render node's stage identity must match
@@ -278,9 +278,9 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
   if (!read.has_value()) {
     return std::unexpected(read.error());
   }
-  auto folds = ReserveFilms(read->products);
-  if (!folds.has_value()) {
-    return std::unexpected(folds.error());
+  auto product_films = ReserveFilms(read->products);
+  if (!product_films.has_value()) {
+    return std::unexpected(product_films.error());
   }
   auto started = CheckpointsOf(request, read->settings, read->identity, clock);
   if (!started.has_value()) {
@@ -295,7 +295,7 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
           .current_frame = start.frame,
       },
       read->identity);
-  return Run(request, *read, members, *std::move(folds), clock,
+  return Run(request, *read, members, *std::move(product_films), clock,
              std::move(start), std::move(checkpoints))
       .Render();
 }

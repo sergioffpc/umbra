@@ -134,8 +134,8 @@ constexpr std::uint32_t kCheckpointNode = 0;
 
 std::expected<RunFigures, Error> Run::Render() {
   RunFigures figures;
-  for (const ProductFilm& fold : folds_) {
-    figures.film_bytes.push_back(fold.reserved_bytes());
+  for (const ProductFilm& product_film : product_films_) {
+    figures.film_bytes.push_back(product_film.reserved_bytes());
   }
   auto rendered = RenderAll(figures);
   if (rendered.has_value()) {
@@ -181,13 +181,13 @@ std::expected<render::RunStop, Error> Run::RenderAll(RunFigures& figures) {
   for (std::size_t index = from_.frame; index < request_->time_codes.size();
        ++index) {
     const auto frame = static_cast<std::uint32_t>(index);
-    auto films = FilmsOfFrame(frame);
-    if (!films.has_value()) {
+    auto product_frames = ProductFramesOfFrame(frame);
+    if (!product_frames.has_value()) {
       // The frame's error comes first.
       [[maybe_unused]] const auto joined = Joined(figures);
-      return std::unexpected(films.error());
+      return std::unexpected(product_frames.error());
     }
-    auto ran = RunFrame(frame, *films,
+    auto ran = RunFrame(frame, *product_frames,
                         writing_ != nullptr ? writing_->release() : none);
     // Every film of the frame before is free once this frame has rendered
     // or stopped. The write of the frame before has ended, or ends now. The
@@ -199,10 +199,10 @@ std::expected<render::RunStop, Error> Run::RenderAll(RunFigures& figures) {
       return std::unexpected(ran.error());
     }
     if (ran->end != FrameEnd::kRendered) {
-      return Stopped(*ran, frame, *films);
+      return Stopped(*ran, frame, *product_frames);
     }
     pending_ = std::move(ran->pending);
-    writing_ = WriteOf(frame, *std::move(films));
+    writing_ = WriteOf(frame, *std::move(product_frames));
   }
   if (auto joined = Joined(figures); !joined.has_value()) {
     return std::unexpected(joined.error());
@@ -211,27 +211,30 @@ std::expected<render::RunStop, Error> Run::RenderAll(RunFigures& figures) {
 }
 
 std::expected<std::vector<std::unique_ptr<ProductFrameState>>, Error>
-Run::FilmsOfFrame(std::uint32_t frame) {
-  auto films = FilmsOf(read_->products.at(frame), frame);
-  if (!films.has_value()) {
-    return films;
+Run::ProductFramesOfFrame(std::uint32_t frame) {
+  auto product_frames = ProductFramesOf(read_->products.at(frame), frame);
+  if (!product_frames.has_value()) {
+    return product_frames;
   }
-  if (auto resumed = ResumeFrame(frame, *films); !resumed.has_value()) {
+  if (auto resumed = ResumeFrame(frame, *product_frames);
+      !resumed.has_value()) {
     return std::unexpected(resumed.error());
   }
-  return films;
+  return product_frames;
 }
 
 std::expected<void, Error> Run::ResumeFrame(
     std::uint32_t frame,
-    std::vector<std::unique_ptr<ProductFrameState>>& films) {
+    std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
   if (!from_.resumed.has_value() || frame != from_.frame) {
     return {};
   }
   const render::CheckpointFrame& resumed = *from_.resumed;
-  const std::size_t products = std::min(films.size(), resumed.products.size());
+  const std::size_t products =
+      std::min(product_frames.size(), resumed.products.size());
   for (std::size_t index = 0; index < products; ++index) {
-    if (auto taken = Resume(*films.at(index), resumed.products.at(index));
+    if (auto taken =
+            Resume(*product_frames.at(index), resumed.products.at(index));
         !taken.has_value()) {
       return taken;
     }
@@ -241,7 +244,7 @@ std::expected<void, Error> Run::ResumeFrame(
 
 std::expected<render::RunStop, Error> Run::Suspend(
     std::uint32_t frame,
-    const std::vector<std::unique_ptr<ProductFrameState>>& films) {
+    const std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
   if (checkpoints_ == nullptr) {
     UMBRA_LOG_INFO(kCluster,
                    "Suspended, with no checkpoint: the frame in progress "
@@ -249,7 +252,7 @@ std::expected<render::RunStop, Error> Run::Suspend(
     return render::RunStop::kSuspend;
   }
   if (auto written = checkpoints_->WriteNow(
-          CheckpointOf(request_->time_codes.at(frame), films));
+          CheckpointOf(request_->time_codes.at(frame), product_frames));
       !written.has_value()) {
     return std::unexpected(written.error());
   }
@@ -260,14 +263,15 @@ std::expected<render::RunStop, Error> Run::Suspend(
   return render::RunStop::kSuspend;
 }
 
-Error Run::Abandon(std::uint32_t frame,
-                   const std::vector<std::unique_ptr<ProductFrameState>>& films,
-                   const Error& why) {
+Error Run::Abandon(
+    std::uint32_t frame,
+    const std::vector<std::unique_ptr<ProductFrameState>>& product_frames,
+    const Error& why) {
   if (checkpoints_ == nullptr) {
     return why;
   }
   if (auto written = checkpoints_->WriteNow(
-          CheckpointOf(request_->time_codes.at(frame), films));
+          CheckpointOf(request_->time_codes.at(frame), product_frames));
       !written.has_value()) {
     return {why.code(),
             std::format("{}; and its checkpoint could not be written: {}",
@@ -279,10 +283,10 @@ Error Run::Abandon(std::uint32_t frame,
 
 std::expected<render::RunStop, Error> Run::Stopped(
     const FrameRan& ran, std::uint32_t frame,
-    const std::vector<std::unique_ptr<ProductFrameState>>& films) {
+    const std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
   switch (ran.end) {
     case FrameEnd::kSuspended:
-      return Suspend(frame, films);
+      return Suspend(frame, product_frames);
     case FrameEnd::kCancelled:
       UMBRA_LOG_INFO(kCluster,
                      "Cancelled: the frame in progress is not written, "
@@ -293,7 +297,7 @@ std::expected<render::RunStop, Error> Run::Stopped(
       break;
   }
   return std::unexpected(
-      Abandon(frame, films,
+      Abandon(frame, product_frames,
               ran.why.value_or(Error(ErrorCode::kInternal,
                                      "the run stopped for no reason"))));
 }
@@ -434,7 +438,8 @@ bool Run::IsLogged(const std::vector<render::Hint>& logged,
 
 PendingReport Run::PendingOf(
     std::uint32_t frame,
-    const std::vector<std::unique_ptr<ProductFrameState>>& films) const {
+    const std::vector<std::unique_ptr<ProductFrameState>>& product_frames)
+    const {
   PendingReport pending{
       .report = {},
       .meter = {},
@@ -443,24 +448,27 @@ PendingReport Run::PendingOf(
   pending.report.frame = frame;
   pending.report.time_code = request_->time_codes.at(frame);
   pending.report.run_frames = request_->time_codes.size();
-  for (const std::unique_ptr<ProductFrameState>& film : films) {
+  for (const std::unique_ptr<ProductFrameState>& product_frame :
+       product_frames) {
     pending.report.product_file_systems.emplace_back(
-        core::NetworkFileSystemOf(film->product.file));
+        core::NetworkFileSystemOf(product_frame->product.file));
   }
   return pending;
 }
 
 std::expected<Run::FrameRan, Error> Run::RunFrame(
-    std::uint32_t frame, std::vector<std::unique_ptr<ProductFrameState>>& films,
+    std::uint32_t frame,
+    std::vector<std::unique_ptr<ProductFrameState>>& product_frames,
     const FilmRelease& previous) {
-  PendingReport pending = PendingOf(frame, films);
-  BeginProgress(films);
-  const remote::FrameAnnouncement announced = AnnouncementOf(frame, films);
+  PendingReport pending = PendingOf(frame, product_frames);
+  BeginProgress(product_frames);
+  const remote::FrameAnnouncement announced =
+      AnnouncementOf(frame, product_frames);
   members_->SetCurrentFrame(frame);
   Announce(announced);
-  FrameRun run(announced, *members_, films,
+  FrameRun run(announced, *members_, product_frames,
                {
-                   .folds = &folds_,
+                   .product_films = &product_films_,
                    .previous = &previous,
                    .pace = &pace_,
                    .cluster = request_->cluster,
@@ -487,7 +495,7 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
 
 std::unique_ptr<FrameWrite> Run::WriteOf(
     std::uint32_t frame,
-    std::vector<std::unique_ptr<ProductFrameState>> films) {
+    std::vector<std::unique_ptr<ProductFrameState>> product_frames) {
   written_ = frame;
   return std::make_unique<FrameWrite>(
       WrittenFrame{
@@ -495,7 +503,7 @@ std::unique_ptr<FrameWrite> Run::WriteOf(
           .time_code = request_->time_codes.at(frame),
           .time_codes_per_second = read_->time_codes_per_second,
       },
-      std::move(films), denoiser_, request_->writing);
+      std::move(product_frames), denoiser_, request_->writing);
 }
 
 std::expected<void, Error> Run::Joined(RunFigures& figures) {
@@ -513,29 +521,33 @@ std::expected<void, Error> Run::Joined(RunFigures& figures) {
 }
 
 void Run::BeginProgress(
-    std::vector<std::unique_ptr<ProductFrameState>>& films) {
-  for (const std::unique_ptr<ProductFrameState>& film : films) {
-    film->phase = std::make_unique<core::ProgressPhase>(
-        std::format("Rendering {}", film->product.file), "spp",
-        film->product.samples_per_pixel, core::ProgressRate::kShown,
+    std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
+  for (const std::unique_ptr<ProductFrameState>& product_frame :
+       product_frames) {
+    product_frame->phase = std::make_unique<core::ProgressPhase>(
+        std::format("Rendering {}", product_frame->product.file), "spp",
+        product_frame->product.samples_per_pixel, core::ProgressRate::kShown,
         core::ProgressLine::kLater);
-    film->progress = ProductProgress(film->phase.get());
-    if (film->resumed != nullptr) {
-      film->progress.Folded(kCheckpointNode, film->resumed->ranges.passes());
+    product_frame->progress = ProductProgress(product_frame->phase.get());
+    if (product_frame->resumed != nullptr) {
+      product_frame->progress.Folded(kCheckpointNode,
+                                     product_frame->resumed->ranges.passes());
     }
   }
 }
 
 remote::FrameAnnouncement Run::AnnouncementOf(
     std::uint32_t frame,
-    const std::vector<std::unique_ptr<ProductFrameState>>& films) const {
+    const std::vector<std::unique_ptr<ProductFrameState>>& product_frames)
+    const {
   remote::FrameAnnouncement announced{
       .frame = frame,
       .time_code = request_->time_codes.at(frame),
       .products = {},
   };
-  for (const std::unique_ptr<ProductFrameState>& film : films) {
-    announced.products.push_back(film->product.path);
+  for (const std::unique_ptr<ProductFrameState>& product_frame :
+       product_frames) {
+    announced.products.push_back(product_frame->product.path);
   }
   return announced;
 }

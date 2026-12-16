@@ -120,8 +120,8 @@ class FrameMeasures {
   // says.
   static void CountInterval(Taking& taking, const FilmInterval& interval);
 
-  // Measures `member`'s rate on `film`'s product from the film that has
-  // just folded whole, which holds the passes of `film.arriving`. The rate
+  // Measures `member`'s rate on `product_frame`'s product from the film that
+  // has just folded whole, which holds the passes of `film.arriving`. The rate
   // is those passes over the time since the render node's last film, or
   // its first block:
   //
@@ -129,14 +129,14 @@ class FrameMeasures {
   //
   // A film of 32 passes, 4 s after the last one, gives r = 8 passes/s. A
   // film that took no time measures nothing.
-  void Measure(const Member& member, ProductFrameState& film);
+  void Measure(const Member& member, ProductFrameState& product_frame);
 
-  // Measures what `member`'s film of `film`'s product, just folded whole,
-  // cost the coordinator. The cost is the time from the film's grant until
-  // now. Of that time, the film's folds took `film.folding`. Adds the cost
-  // to the render node's film costs and to the frame's measures of it.
+  // Measures what `member`'s film of `product_frame`'s product, just folded
+  // whole, cost the coordinator. The cost is the time from the film's grant
+  // until now. Of that time, the film's folds took `film.folding`. Adds the
+  // cost to the render node's film costs and to the frame's measures of it.
   // Then chooses T again.
-  void Cost(Member& member, const ProductFrameState& film);
+  void Cost(Member& member, const ProductFrameState& product_frame);
 
   // Chooses T again for each render node in the run whose films have a
   // cost (include/umbra/coordinator/film_interval.h). The choice counts the

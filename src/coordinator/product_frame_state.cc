@@ -9,7 +9,7 @@
 //    device renders (render::LayoutOf), in slot order. The buffers of the
 //    denoise have no plane. The host makes them once the frame is whole.
 // 2. Checkpoint. A checkpoint copies the count plane and each var's plane
-//    of the current film. It names each plane as the render delegate's
+//    of the current buffer. It names each plane as the render delegate's
 //    checkpoint does. The name is the render var's, or the name Hydra
 //    gives an input of the denoise. A product frame whose product film has
 //    not started keeps the checkpoint it resumes from.
@@ -56,13 +56,13 @@ using ::umbra::core::ErrorCode;
 // kInvalidArgument when the product has no film layout (device::PlanFilm).
 // Then the product has more vars than a film holds, or more samples per
 // pixel than a film counts.
-std::expected<std::unique_ptr<ProductFrameState>, Error> FilmOf(
+std::expected<std::unique_ptr<ProductFrameState>, Error> ProductFrameOf(
     render::RenderProduct product, std::uint32_t frame, std::size_t index) {
-  auto film = std::make_unique<ProductFrameState>();
-  film->product = std::move(product);
-  film->slots = render::LayoutOf(film->product).slots;
+  auto product_frame = std::make_unique<ProductFrameState>();
+  product_frame->product = std::move(product);
+  product_frame->slots = render::LayoutOf(product_frame->product).slots;
   std::vector<device::FilmVar> planes;
-  for (const render::BufferSlot& slot : film->slots) {
+  for (const render::BufferSlot& slot : product_frame->slots) {
     if (const auto rendered = render::RenderVarOf(slot.source).rendered) {
       planes.push_back({
           .source = *rendered,
@@ -73,8 +73,8 @@ std::expected<std::unique_ptr<ProductFrameState>, Error> FilmOf(
     }
   }
   device::FrameParameters parameters;
-  parameters.image = render::ImageOf(film->product);
-  parameters.samples_per_pixel = film->product.samples_per_pixel;
+  parameters.image = render::ImageOf(product_frame->product);
+  parameters.samples_per_pixel = product_frame->product.samples_per_pixel;
   parameters.vars = planes;
   const auto planned = device::PlanFilm(parameters);
   if (!planned.has_value()) {
@@ -82,14 +82,15 @@ std::expected<std::unique_ptr<ProductFrameState>, Error> FilmOf(
         ErrorCode::kInvalidArgument,
         std::format("{}: more vars than a film holds, or more samples per "
                     "pixel than it counts ({})",
-                    film->product.file, device::kMostSamplesCounted)));
+                    product_frame->product.file, device::kMostSamplesCounted)));
   }
-  film->layout = *planned;
-  film->ledger = std::make_unique<PassLedger>(film->product.samples_per_pixel);
-  film->figures.file = film->product.file;
-  film->figures.frame = frame;
-  film->figures.product = static_cast<std::uint32_t>(index);
-  return film;
+  product_frame->layout = *planned;
+  product_frame->ledger =
+      std::make_unique<PassLedger>(product_frame->product.samples_per_pixel);
+  product_frame->figures.file = product_frame->product.file;
+  product_frame->figures.frame = frame;
+  product_frame->figures.product = static_cast<std::uint32_t>(index);
+  return product_frame;
 }
 
 // The number of pixels in `product`'s data window.
@@ -105,14 +106,16 @@ struct SlotPlane {
   device::FilmPlane plane;
 };
 
-// The planes of `film`'s film, one per slot a device renders, in slot
+// The planes of `product_frame`'s film, one per slot a device renders, in slot
 // order.
-std::vector<SlotPlane> PlanesOf(const ProductFrameState& film) {
+std::vector<SlotPlane> PlanesOf(const ProductFrameState& product_frame) {
   std::vector<SlotPlane> planes;
   std::size_t plane = 0;
-  for (std::size_t slot = 0; slot < film.slots.size(); ++slot) {
-    if (render::RenderVarOf(film.slots.at(slot).source).rendered.has_value()) {
-      planes.push_back({.slot = slot, .plane = film.layout.storage.at(plane)});
+  for (std::size_t slot = 0; slot < product_frame.slots.size(); ++slot) {
+    if (render::RenderVarOf(product_frame.slots.at(slot).source)
+            .rendered.has_value()) {
+      planes.push_back(
+          {.slot = slot, .plane = product_frame.layout.storage.at(plane)});
       ++plane;
     }
   }
@@ -120,38 +123,41 @@ std::vector<SlotPlane> PlanesOf(const ProductFrameState& film) {
 }
 
 // The name a checkpoint gives the var of the `slot`th render buffer of
-// `film`'s product. The render delegate's checkpoint gives the same name.
-// It is the render var's name, or the name Hydra gives an input of the
+// `product_frame`'s product. The render delegate's checkpoint gives the same
+// name. It is the render var's name, or the name Hydra gives an input of the
 // denoise that no render var holds.
-std::string CheckpointVarName(const ProductFrameState& film, std::size_t slot) {
-  return slot < film.product.vars.size()
-             ? film.product.vars.at(slot).name
+std::string CheckpointVarName(const ProductFrameState& product_frame,
+                              std::size_t slot) {
+  return slot < product_frame.product.vars.size()
+             ? product_frame.product.vars.at(slot).name
              : std::string(
-                   render::RenderVarOf(film.slots.at(slot).source).name);
+                   render::RenderVarOf(product_frame.slots.at(slot).source)
+                       .name);
 }
 
-// What the plane of the `slot`th render buffer of `film`'s product holds:
-// the var's own channels, or light as CIE XYZ (render::FilmValue).
-render::FilmValue FilmValueOf(const ProductFrameState& film, std::size_t slot) {
-  return render::RenderVarOf(film.slots.at(slot).source).film;
+// What the plane of the `slot`th render buffer of `product_frame`'s product
+// holds: the var's own channels, or light as CIE XYZ (render::FilmValue).
+render::FilmValue FilmValueOf(const ProductFrameState& product_frame,
+                              std::size_t slot) {
+  return render::RenderVarOf(product_frame.slots.at(slot).source).film;
 }
 
-// Copies into `out` the count plane and the var planes of `film`'s product
-// frame from `folded`, its current film. Writes zeros when `folded` is
-// empty, a film of no pass.
-void KeepPlanes(const ProductFrameState& film, std::span<const float> folded,
-                render::CheckpointProduct& out) {
-  const std::size_t pixels = PixelsOf(film.product);
+// Copies into `out` the count plane and the var planes of `product_frame`'s
+// product frame from `folded`, its current buffer. Writes zeros when `folded`
+// is empty, a film of no pass.
+void KeepPlanes(const ProductFrameState& product_frame,
+                std::span<const float> folded, render::CheckpointProduct& out) {
+  const std::size_t pixels = PixelsOf(product_frame.product);
   out.samples = std::vector<float>(pixels, 0.0F);
   if (!folded.empty()) {
     std::ranges::copy(folded.first(pixels), out.samples.begin());
   }
-  for (const SlotPlane& plane : PlanesOf(film)) {
+  for (const SlotPlane& plane : PlanesOf(product_frame)) {
     const std::size_t floats = pixels * plane.plane.channels;
     render::CheckpointVar& var = out.vars.emplace_back(render::CheckpointVar{
-        .name = CheckpointVarName(film, plane.slot),
+        .name = CheckpointVarName(product_frame, plane.slot),
         .channels = plane.plane.channels,
-        .value = FilmValueOf(film, plane.slot),
+        .value = FilmValueOf(product_frame, plane.slot),
         .means = std::vector<float>(floats, 0.0F),
     });
     if (!folded.empty()) {
@@ -162,13 +168,14 @@ void KeepPlanes(const ProductFrameState& film, std::span<const float> folded,
   }
 }
 
-// `film`'s product frame as a checkpoint holds it:
-// - its current film, with the passes folded into it, read between two
+// `product_frame`'s product frame as a checkpoint holds it:
+// - its current buffer, with the passes folded into it, read between two
 //   folds;
 // - the checkpoint it resumes from, when its product film has not started;
 // - no pass otherwise.
-render::CheckpointProduct CheckpointProductOf(const ProductFrameState& film) {
-  const render::RenderProduct& product = film.product;
+render::CheckpointProduct CheckpointProductOf(
+    const ProductFrameState& product_frame) {
+  const render::RenderProduct& product = product_frame.product;
   render::CheckpointProduct out{
       .file = product.file,
       .resolution = product.resolution,
@@ -179,47 +186,51 @@ render::CheckpointProduct CheckpointProductOf(const ProductFrameState& film) {
       .samples = {},
       .vars = {},
   };
-  if (film.fold == nullptr && film.resumed != nullptr) {
-    out.ranges = film.resumed->ranges;
-    out.samples = film.resumed->samples;
-    out.vars = film.resumed->vars;
+  if (product_frame.product_film == nullptr &&
+      product_frame.resumed != nullptr) {
+    out.ranges = product_frame.resumed->ranges;
+    out.samples = product_frame.resumed->samples;
+    out.vars = product_frame.resumed->vars;
     return out;
   }
   std::span<const float> folded;
-  if (film.fold != nullptr) {
-    out.ranges = film.fold->folded();
-    folded = film.fold->film();
+  if (product_frame.product_film != nullptr) {
+    out.ranges = product_frame.product_film->folded();
+    folded = product_frame.product_film->film();
   }
-  KeepPlanes(film, out.ranges.passes() > 0 ? folded : std::span<const float>(),
-             out);
+  KeepPlanes(product_frame,
+             out.ranges.passes() > 0 ? folded : std::span<const float>(), out);
   return out;
 }
 
 }  // namespace
 
-std::expected<std::vector<std::unique_ptr<ProductFrameState>>, Error> FilmsOf(
-    std::vector<render::RenderProduct> products, std::uint32_t frame) {
-  std::vector<std::unique_ptr<ProductFrameState>> films;
+std::expected<std::vector<std::unique_ptr<ProductFrameState>>, Error>
+ProductFramesOf(std::vector<render::RenderProduct> products,
+                std::uint32_t frame) {
+  std::vector<std::unique_ptr<ProductFrameState>> product_frames;
   for (std::size_t index = 0; index < products.size(); ++index) {
-    auto film = FilmOf(std::move(products.at(index)), frame, index);
-    if (!film.has_value()) {
-      return std::unexpected(film.error());
+    auto product_frame =
+        ProductFrameOf(std::move(products.at(index)), frame, index);
+    if (!product_frame.has_value()) {
+      return std::unexpected(product_frame.error());
     }
-    films.push_back(*std::move(film));
+    product_frames.push_back(*std::move(product_frame));
   }
-  return films;
+  return product_frames;
 }
 
 render::CheckpointFrame CheckpointOf(
     std::optional<double> time_code,
-    const std::vector<std::unique_ptr<ProductFrameState>>& films) {
+    const std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
   render::CheckpointFrame frame{
       .time_code = time_code,
       .products = {},
       .files = {},
   };
-  for (const std::unique_ptr<ProductFrameState>& film : films) {
-    frame.products.push_back(CheckpointProductOf(*film));
+  for (const std::unique_ptr<ProductFrameState>& product_frame :
+       product_frames) {
+    frame.products.push_back(CheckpointProductOf(*product_frame));
   }
   return frame;
 }
@@ -241,13 +252,13 @@ std::string HeldPasses(const render::CheckpointFrame& frame) {
   return held;
 }
 
-std::expected<void, Error> Resume(ProductFrameState& film,
+std::expected<void, Error> Resume(ProductFrameState& product_frame,
                                   const render::CheckpointProduct& resumed) {
   if (resumed.ranges.passes() == 0) {
     return {};
   }
-  const render::RenderProduct& product = film.product;
-  const std::vector<SlotPlane> planes = PlanesOf(film);
+  const render::RenderProduct& product = product_frame.product;
+  const std::vector<SlotPlane> planes = PlanesOf(product_frame);
   const std::size_t pixels = PixelsOf(product);
   const std::array<std::int32_t, 2> size{
       product.window.width(),
@@ -264,7 +275,7 @@ std::expected<void, Error> Resume(ProductFrameState& film,
     const render::CheckpointVar& var = resumed.vars.at(index);
     const device::FilmPlane& plane = planes.at(index).plane;
     matches = var.channels == plane.channels &&
-              var.value == FilmValueOf(film, planes.at(index).slot) &&
+              var.value == FilmValueOf(product_frame, planes.at(index).slot) &&
               var.means.size() == pixels * plane.channels;
   }
   if (!matches) {
@@ -273,18 +284,20 @@ std::expected<void, Error> Resume(ProductFrameState& film,
                     "data window or vars changed, or what its films hold",
                     product.file)));
   }
-  film.resumed = &resumed;
-  film.ledger =
+  product_frame.resumed = &resumed;
+  product_frame.ledger =
       std::make_unique<PassLedger>(product.samples_per_pixel, resumed.ranges);
   return {};
 }
 
-std::vector<float> ResumedFilmOf(const ProductFrameState& film) {
-  std::vector<float> floats(static_cast<std::size_t>(film.layout.floats), 0.0F);
-  std::ranges::copy(film.resumed->samples, floats.begin());
-  const std::vector<SlotPlane> planes = PlanesOf(film);
+std::vector<float> ResumedFilmOf(const ProductFrameState& product_frame) {
+  std::vector<float> floats(
+      static_cast<std::size_t>(product_frame.layout.floats), 0.0F);
+  std::ranges::copy(product_frame.resumed->samples, floats.begin());
+  const std::vector<SlotPlane> planes = PlanesOf(product_frame);
   for (std::size_t index = 0; index < planes.size(); ++index) {
-    const std::vector<float>& means = film.resumed->vars.at(index).means;
+    const std::vector<float>& means =
+        product_frame.resumed->vars.at(index).means;
     std::ranges::copy(
         means, floats.begin() +
                    static_cast<std::ptrdiff_t>(planes.at(index).plane.offset));

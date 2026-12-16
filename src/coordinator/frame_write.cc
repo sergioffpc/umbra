@@ -60,11 +60,12 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// Whether `film`'s product has a denoised var.
-bool HasDenoisedVar(const ProductFrameState& film) {
-  return std::ranges::any_of(film.slots, [](const render::BufferSlot& slot) {
-    return slot.source == render::RenderVarSource::kDenoisedColor;
-  });
+// Whether `product_frame`'s product has a denoised var.
+bool HasDenoisedVar(const ProductFrameState& product_frame) {
+  return std::ranges::any_of(
+      product_frame.slots, [](const render::BufferSlot& slot) {
+        return slot.source == render::RenderVarSource::kDenoisedColor;
+      });
 }
 
 // The pixels of each render buffer of a product frame, for its denoise and
@@ -81,23 +82,24 @@ struct FrameBuffers {
   std::vector<std::vector<float>> converted;
 };
 
-// The buffers of `film`, folded whole, over `planes`, its folded film.
-FrameBuffers BuffersOf(const ProductFrameState& film,
+// The buffers of `product_frame`, folded whole, over `planes`, its folded film.
+FrameBuffers BuffersOf(const ProductFrameState& product_frame,
                        std::span<const float> planes) {
-  const auto pixels = static_cast<std::size_t>(film.product.window.width()) *
-                      static_cast<std::size_t>(film.product.window.height());
+  const auto pixels =
+      static_cast<std::size_t>(product_frame.product.window.width()) *
+      static_cast<std::size_t>(product_frame.product.window.height());
   FrameBuffers buffers;
-  buffers.denoised.reserve(film.slots.size());
-  buffers.converted.reserve(film.slots.size());
+  buffers.denoised.reserve(product_frame.slots.size());
+  buffers.converted.reserve(product_frame.slots.size());
   std::size_t plane = 0;
-  for (const render::BufferSlot& slot : film.slots) {
+  for (const render::BufferSlot& slot : product_frame.slots) {
     const std::size_t floats = pixels * slot.channels;
     const render::RenderVarTraits& var = render::RenderVarOf(slot.source);
     if (!var.rendered.has_value()) {
       buffers.pixels.emplace_back(buffers.denoised.emplace_back(floats, 0.0F));
       continue;
     }
-    const device::FilmPlane& placed = film.layout.storage.at(plane);
+    const device::FilmPlane& placed = product_frame.layout.storage.at(plane);
     ++plane;
     std::span<const float> shown =
         planes.subspan(static_cast<std::size_t>(placed.offset), floats);
@@ -111,13 +113,13 @@ FrameBuffers BuffersOf(const ProductFrameState& film,
   return buffers;
 }
 
-// The first buffer of `film` in `buffers` whose source is `source`. Empty
-// when there is none.
-std::span<const float> BufferOf(const ProductFrameState& film,
+// The first buffer of `product_frame` in `buffers` whose source is `source`.
+// Empty when there is none.
+std::span<const float> BufferOf(const ProductFrameState& product_frame,
                                 const FrameBuffers& buffers,
                                 render::RenderVarSource source) {
-  for (std::size_t index = 0; index < film.slots.size(); ++index) {
-    if (film.slots.at(index).source == source) {
+  for (std::size_t index = 0; index < product_frame.slots.size(); ++index) {
+    if (product_frame.slots.at(index).source == source) {
       return buffers.pixels.at(index);
     }
   }
@@ -133,25 +135,25 @@ void CopyDenoised(FrameBuffers& buffers) {
   }
 }
 
-// Denoises `film`'s color into its denoised buffers with `denoiser`. The
-// product must have denoised buffers. The denoise is a phase of its own,
+// Denoises `product_frame`'s color into its denoised buffers with `denoiser`.
+// The product must have denoised buffers. The denoise is a phase of its own,
 // "Denoising <file>". It denoises one image once, and every denoised var
 // holds that image. Gives the denoise's figures.
 std::expected<render::DenoiseStatistics, Error> DenoiseFilm(
-    const ProductFrameState& film, FrameBuffers& buffers,
+    const ProductFrameState& product_frame, FrameBuffers& buffers,
     render::Denoiser& denoiser) {
   using enum render::RenderVarSource;
-  const std::span<const float> color = BufferOf(film, buffers, kColor);
-  const std::span<const float> albedo = BufferOf(film, buffers, kAlbedo);
-  const std::span<const float> normal = BufferOf(film, buffers, kNormal);
+  const render::RenderProduct& product = product_frame.product;
+  const auto color = BufferOf(product_frame, buffers, kColor);
+  const auto albedo = BufferOf(product_frame, buffers, kAlbedo);
+  const auto normal = BufferOf(product_frame, buffers, kNormal);
   if (color.empty() || albedo.empty() || normal.empty() ||
       buffers.denoised.empty()) {
     return std::unexpected(
         Error(ErrorCode::kInternal,
-              std::format("{}: no buffer to denoise", film.product.file)));
+              std::format("{}: no buffer to denoise", product.file)));
   }
   const std::span<float> output = buffers.denoised.front();
-  const render::RenderProduct& product = film.product;
   const std::uint64_t pixels =
       static_cast<std::uint64_t>(product.window.width()) *
       static_cast<std::uint64_t>(product.window.height());
@@ -180,18 +182,22 @@ std::expected<render::DenoiseStatistics, Error> DenoiseFilm(
   };
 }
 
-// Writes `film`'s product from `buffers`, as a product of the frame at
+// Writes `product_frame`'s product from `buffers`, as a product of the frame at
 // `time_code`. The stage counts `time_codes_per_second`. Gives the write's
 // figures, with the time and IO measured over it.
 std::expected<render::WriteStatistics, Error> Write(
-    const ProductFrameState& film, const FrameBuffers& buffers,
+    const ProductFrameState& product_frame, const FrameBuffers& buffers,
     std::optional<double> time_code, double time_codes_per_second) {
   const core::IoMeter meter;
   const auto start = std::chrono::steady_clock::now();
-  render::RenderedProduct rendered{.product = &film.product, .vars = {}};
-  for (std::size_t index = 0; index < film.product.vars.size(); ++index) {
+  render::RenderedProduct rendered{
+      .product = &product_frame.product,
+      .vars = {},
+  };
+  for (std::size_t index = 0; index < product_frame.product.vars.size();
+       ++index) {
     rendered.vars.push_back({
-        .var = &film.product.vars.at(index),
+        .var = &product_frame.product.vars.at(index),
         .pixels = buffers.pixels.at(index),
     });
   }
@@ -204,48 +210,52 @@ std::expected<render::WriteStatistics, Error> Write(
       .time = std::chrono::steady_clock::now() - start,
       .files = 1,
       .bytes = written->bytes,
-      .vars = film.product.vars.size(),
+      .vars = product_frame.product.vars.size(),
       .channels = written->channels,
       .compression = std::string(ext::oiio::kExrCompression),
       .io = meter.Read(),
   };
-  UMBRA_LOG_INFO(kCluster, "Wrote {}", film.product.file);
+  UMBRA_LOG_INFO(kCluster, "Wrote {}", product_frame.product.file);
   return statistics;
 }
 
-// Finishes `film`'s product, folded whole. Denoises it with `denoiser` if
-// the product asks for it. Then writes it as a product of the frame at
+// Finishes `product_frame`'s product, folded whole. Denoises it with `denoiser`
+// if the product asks for it. Then writes it as a product of the frame at
 // `time_code`, of a stage that counts `time_codes_per_second`. Gives the
 // product's report.
-std::expected<ProductReport, Error> Finish(ProductFrameState& film,
+std::expected<ProductReport, Error> Finish(ProductFrameState& product_frame,
                                            std::optional<double> time_code,
                                            double time_codes_per_second,
                                            RunDenoiser& denoiser) {
-  FrameBuffers buffers = BuffersOf(film, film.fold->film());
+  FrameBuffers buffers =
+      BuffersOf(product_frame, product_frame.product_film->film());
   ProductReport report{
-      .file = film.product.file,
-      .pixels = static_cast<std::uint64_t>(film.product.window.width()) *
-                static_cast<std::uint64_t>(film.product.window.height()),
-      .samples_per_pixel = film.product.samples_per_pixel,
-      .films = film.fold->films(),
+      .file = product_frame.product.file,
+      .pixels =
+          static_cast<std::uint64_t>(product_frame.product.window.width()) *
+          static_cast<std::uint64_t>(product_frame.product.window.height()),
+      .samples_per_pixel = product_frame.product.samples_per_pixel,
+      .films = product_frame.product_film->films(),
       .denoise = std::nullopt,
       .write = {},
   };
-  if (HasDenoisedVar(film)) {
+  if (HasDenoisedVar(product_frame)) {
     const auto made = denoiser.Get();
     if (!made.has_value()) {
       return std::unexpected(made.error());
     }
-    auto denoised = DenoiseFilm(film, buffers, **made);
+    auto denoised = DenoiseFilm(product_frame, buffers, **made);
     if (!denoised.has_value()) {
       return std::unexpected(denoised.error());
     }
     report.denoise = *std::move(denoised);
   }
-  film.figures.folded = film.fold->folded();
-  film.figures.passes_folded = film.fold->folded().passes();
-  film.figures.films = film.fold->films();
-  auto written = Write(film, buffers, time_code, time_codes_per_second);
+  product_frame.figures.folded = product_frame.product_film->folded();
+  product_frame.figures.passes_folded =
+      product_frame.product_film->folded().passes();
+  product_frame.figures.films = product_frame.product_film->films();
+  auto written =
+      Write(product_frame, buffers, time_code, time_codes_per_second);
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }
@@ -255,10 +265,12 @@ std::expected<ProductReport, Error> Finish(ProductFrameState& film,
 
 }  // namespace
 
-FrameWrite::FrameWrite(const WrittenFrame& frame,
-                       std::vector<std::unique_ptr<ProductFrameState>> films,
-                       RunDenoiser& denoiser, const FrameWriting& writing)
-    : films_(std::move(films)), release_(films_.size()) {
+FrameWrite::FrameWrite(
+    const WrittenFrame& frame,
+    std::vector<std::unique_ptr<ProductFrameState>> product_frames,
+    RunDenoiser& denoiser, const FrameWriting& writing)
+    : product_frames_(std::move(product_frames)),
+      release_(product_frames_.size()) {
   thread_ = std::jthread([this, frame, &denoiser, writing] {
     core::ConfigureThread("write");
     if (writing) {
@@ -273,10 +285,10 @@ FrameWrite::FrameWrite(const WrittenFrame& frame,
 render::CheckpointFrame FrameWrite::CheckpointOfFailed(
     std::optional<double> time_code) {
   for (std::size_t index = 0; index < reports_.size(); ++index) {
-    films_.at(index)->fold = nullptr;
-    films_.at(index)->resumed = nullptr;
+    product_frames_.at(index)->product_film = nullptr;
+    product_frames_.at(index)->resumed = nullptr;
   }
-  return CheckpointOf(time_code, films_);
+  return CheckpointOf(time_code, product_frames_);
 }
 
 std::expected<std::vector<ProductFrameFigures>, Error> FrameWrite::Join() {
@@ -290,16 +302,16 @@ std::expected<std::vector<ProductFrameFigures>, Error> FrameWrite::Join() {
 }
 
 void FrameWrite::WriteAll(const WrittenFrame& frame, RunDenoiser& denoiser) {
-  for (std::size_t index = 0; index < films_.size(); ++index) {
-    ProductFrameState& film = *films_.at(index);
-    auto finished =
-        Finish(film, frame.time_code, frame.time_codes_per_second, denoiser);
+  for (std::size_t index = 0; index < product_frames_.size(); ++index) {
+    ProductFrameState& product_frame = *product_frames_.at(index);
+    auto finished = Finish(product_frame, frame.time_code,
+                           frame.time_codes_per_second, denoiser);
     if (!finished.has_value()) {
       result_ = std::unexpected(finished.error());
       return;
     }
     reports_.push_back(*std::move(finished));
-    figures_.push_back(film.figures);
+    figures_.push_back(product_frame.figures);
     release_.Free(index);
   }
 }

@@ -461,7 +461,7 @@ million paths.
         │                 or kEnd: N's figures       (RenderNodeFigures)
         ▼
  a render node lost or gone: what it held returns (PassLedger), first out
- fold each chunk into the product film's second film (ProductFilm), swap at end;
+ fold chunks into the product film's second buffer (ProductFilm), swap at end;
  measure a rate per render node and product; blocks of rate × T passes
  progress: folded + finished not yet folded (ProductProgress)
  display: the product film, copied between two folds (FilmDisplay)
@@ -476,7 +476,7 @@ million paths.
   `include/umbra/coordinator/products.h`). So its product film lays its
   planes out as a render node's does. The coordinator holds a ledger of
   passes per product frame (`include/umbra/coordinator/pass_ledger.h`). It
-  also holds a product film of two films per product
+  also holds a product film of two buffers per product
   (`include/umbra/coordinator/product_film.h`). It reserves each product
   film at the start, for the product's largest frame over every frame of
   the run. The size is the data window's pixels × the channels of the vars
@@ -652,7 +652,7 @@ million paths.
   When a render node is lost, the coordinator:
   - closes its connection;
   - returns every pass it held, to be handed out before any new one;
-  - discards its film arriving, if any, with the second film
+  - discards its film arriving, if any, with the second buffer
     (`ProductFilm::Drop`), and grants the next film waiting;
   - takes its finished, unsent passes off the progress
     (`ProductProgress::Lost`).
@@ -702,26 +702,26 @@ million paths.
   never on the thread that posts it. A device that asks for passes between
   two batches only queues the request. So no device waits on a send.
 - **The fold, double-buffered.** Each chunk folds from the product film's
-  current film into its second film, pixel by pixel. Each plane folds as
+  current buffer into its second buffer, pixel by pixel. Each plane folds as
   its fold kind says (`device::FoldPixels`):
-  - A count is the sum of both films' counts.
+  - A count is the sum of both buffers' counts.
   - A mean takes the film's m samples of the pixel into the n folded
-    (`device::UpdateMean`). The pixel's m is the second film's count less
-    the current film's.
+    (`device::UpdateMean`). The pixel's m is the second buffer's count less
+    the current buffer's.
 
   The result is the mean of the films, weighted by their counts of each
   pixel, in any order. No buffer holds a whole film as it arrives. The
   coordinator refuses a chunk that ends within a pixel
   ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)).
 
-  Once the film's last chunk has folded, the two films swap. The
+  Once the film's last chunk has folded, the two buffers swap. The
   coordinator then grants the next film waiting. Films fold in arrival
   order, one product at a time, on the coordinator's thread. A film whose
-  connection drops halfway is discarded with the second film. The current
-  film is intact. The interrupted film's passes return, to be rendered
+  connection drops halfway is discarded with the second buffer. The current
+  buffer is intact. The interrupted film's passes return, to be rendered
   again. So no pass is counted twice or lost. Once the product frame holds
   every pass, the coordinator denoises and writes it from its current
-  film. The next frame then starts that film over.
+  buffer. The next frame then starts that buffer over.
 - **Frames one after another, one synced ahead**
   ([0036](adr/0036-frames-render-one-after-another.md)). The coordinator
   announces frame N+1 (`kFrame`, with its products' prim paths) once every
@@ -761,7 +761,7 @@ million paths.
   - `End` once the product film holds every pass.
 
   The film the coordinator folds into swaps at every fold. So between two
-  folds, the coordinator copies the current film into the display's own
+  folds, the coordinator copies the current buffer into the display's own
   buffers (`src/coordinator/film_display.h`). The display asks no render
   node for anything. A denoised var shows nothing there. The coordinator
   denoises a frame once it is whole, after its products have left the
@@ -1108,7 +1108,7 @@ and asks no render node for one. What the user sends and sees is in
    the frame before could not be written ─► write `checkpoint`, of that
      frame ─► the run fails, resumable
    interval past, the frame before written whole ─► copy each product's
-     current film and its folded ranges ─► checkpoints' thread
+     current buffer and its folded ranges ─► checkpoints' thread
      (src/coordinator/checkpoints.h) writes `checkpoint` while the
      coordinator answers its render nodes
 ```
@@ -1146,7 +1146,7 @@ even for a block that the fold ending a product would answer. Render nodes
 stop on what they hold, and each device finishes the batch it renders.
 They leave once their films have gone (`kStop`, then `kLeave`).
 
-A checkpoint holds each product film's current film (`ProductFilm`): the
+A checkpoint holds each product film's current buffer (`ProductFilm`): the
 passes folded into it, with their ranges. The film's count plane is a part
 of its own, beside its vars' parts (`umbra:samples`). The coordinator
 copies the films between two folds, on its own thread, which alone folds.
@@ -1227,7 +1227,7 @@ What the user sees of it is in
  each product frame of the checkpoint's frame:
    check its file, samples, data window and vars ─► PassLedger(spp, held)
    its films start ─► ProductFilm::Resume: the checkpoint's counts, means
-   and ranges are the current film ─► the render nodes' films fold into it
+   and ranges are the current buffer ─► the render nodes' films fold into it
 ```
 
 `resume` (`include/umbra/resume/resume.h`) reads the checkpoint back

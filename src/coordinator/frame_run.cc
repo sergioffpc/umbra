@@ -84,8 +84,9 @@ std::expected<std::optional<FrameEnd>, Error> FrameRun::Round() {
   if (auto begun = BeginRound(); !begun.has_value()) {
     return std::unexpected(begun.error());
   }
-  if (std::ranges::all_of(*films_,
-                          [](const auto& film) { return film->IsDone(); })) {
+  if (std::ranges::all_of(*product_frames_, [](const auto& product_frame) {
+        return product_frame->IsDone();
+      })) {
     return FrameEnd::kRendered;
   }
   if (const std::optional<FrameEnd> stopped = Stop(); stopped.has_value()) {
@@ -194,7 +195,8 @@ void FrameRun::CheckpointIfDue() {
       !checkpoints_->IsDue()) {
     return;
   }
-  checkpoints_->WriteLater(CheckpointOf(announced_->time_code, *films_));
+  checkpoints_->WriteLater(
+      CheckpointOf(announced_->time_code, *product_frames_));
 }
 
 void FrameRun::Handle(const MemberEvent& event) {
@@ -288,11 +290,11 @@ std::expected<void, Fault> FrameRun::Committed(
 }
 
 void FrameRun::View(const std::vector<remote::ProductView>& views) {
-  if (viewed_ == Viewed::kYes || views.size() != films_->size()) {
+  if (viewed_ == Viewed::kYes || views.size() != product_frames_->size()) {
     return;
   }
   for (std::size_t index = 0; index < views.size(); ++index) {
-    render::RenderProduct& product = films_->at(index)->product;
+    render::RenderProduct& product = product_frames_->at(index)->product;
     const remote::ProductView& view = views.at(index);
     product.world_to_camera = view.world_to_camera;
     product.world_to_ndc = view.world_to_ndc;

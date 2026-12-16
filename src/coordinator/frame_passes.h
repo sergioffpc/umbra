@@ -58,9 +58,10 @@ using Fault = std::string;
 // folds them.
 class FramePasses {
  public:
-  // The passes of frame `frame`, whose product frames are `films`:
+  // The passes of frame `frame`, whose product frames are `product_frames`:
   // - the render nodes of `members` render them;
-  // - each product film comes from `folds` once `previous`, the write of
+  // - each product film comes from `product_films` once `previous`, the write
+  // of
   //   the frame before, frees it;
   // - `pace` sizes the blocks;
   // - `control`, if any, stops the hand-out when the run is asked to stop;
@@ -70,9 +71,9 @@ class FramePasses {
   // NOLINTNEXTLINE(readability-function-size): the frame's inputs.
   FramePasses(
       std::uint32_t frame, Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      std::vector<std::unique_ptr<ProductFrameState>>& films
+      std::vector<std::unique_ptr<ProductFrameState>>& product_frames
           UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      std::vector<ProductFilm>& folds UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      std::vector<ProductFilm>& product_films UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const FilmRelease& previous UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Pace& pace UMBRA_LIFETIME_CAPTURE_BY_THIS,
       render::RunControl* UMBRA_NULLABLE control UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -80,8 +81,8 @@ class FramePasses {
       FrameMeasures& measures UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : frame_(frame),
         members_(&members),
-        films_(&films),
-        folds_(&folds),
+        product_frames_(&product_frames),
+        product_films_(&product_films),
         previous_(&previous),
         pace_(&pace),
         control_(control),
@@ -160,13 +161,13 @@ class FramePasses {
   void DropWaitingRequests() { waiting_requests_.clear(); }
 
  private:
-  // Loads the checkpoint's film into `film`, whose product film has just
-  // started, when `film` resumes from a checkpoint. The display shows that
-  // film when `film` is the product frame shown. Ends the product frame
-  // when the checkpoint holds every pass of it. Fails with kInternal when
-  // the checkpoint's film does not fit.
+  // Loads the checkpoint's film into `product_frame`, whose product film has
+  // just started, when `product_frame` resumes from a checkpoint. The display
+  // shows that film when `product_frame` is the product frame shown. Ends the
+  // product frame when the checkpoint holds every pass of it. Fails with
+  // kInternal when the checkpoint's film does not fit.
   [[nodiscard]] std::expected<void, core::Error> Resumed(
-      ProductFrameState& film);
+      ProductFrameState& product_frame);
 
   // Answers the films ready that waited for their product films to start.
   // A film whose product film has still not started waits on.
@@ -195,13 +196,13 @@ class FramePasses {
   // Gives that product frame's state, or null when no product has passes.
   ProductFrameState* UMBRA_NULLABLE HandBlock(Member& member);
 
-  // Tells `member` that `film`'s product frame has no pass left. The
+  // Tells `member` that `product_frame`'s product frame has no pass left. The
   // message is an empty block of the product. It ends the render node's
   // feed of that product.
-  void SendEnd(Member& member, const ProductFrameState& film);
+  void SendEnd(Member& member, const ProductFrameState& product_frame);
 
   // The number of passes `member` renders in one film interval T at its
-  // rate on `film`'s product:
+  // rate on `product_frame`'s product:
   //
   //   passes = max(1, ⌊r · T⌋)
   //
@@ -210,26 +211,27 @@ class FramePasses {
   // block holds one pass per device that fits the frame, as the render
   // node's kCommitted says. Before kCommitted, it holds one pass per device.
   // The ledger cuts the block to the passes left.
-  [[nodiscard]] std::uint32_t BlockSize(const Member& member,
-                                        const ProductFrameState& film) const;
+  [[nodiscard]] std::uint32_t BlockSize(
+      const Member& member, const ProductFrameState& product_frame) const;
 
-  // Sends `member` the block `passes` of `film`'s product frame, with the
-  // render node's T. The frame's measures of `member` count that T. The
+  // Sends `member` the block `passes` of `product_frame`'s product frame, with
+  // the render node's T. The frame's measures of `member` count that T. The
   // first block of the product frame starts the measure of the render
   // node's rate.
-  void Hand(Member& member, ProductFrameState& film, device::PassBatch passes);
+  void Hand(Member& member, ProductFrameState& product_frame,
+            device::PassBatch passes);
 
-  // Ends `film`'s product frame, every pass of which is folded, so no pass
-  // can come back. The coordinator sends every render node an empty block of
-  // the product, which ends that product alone. Then it serves the requests
+  // Ends `product_frame`'s product frame, every pass of which is folded, so no
+  // pass can come back. The coordinator sends every render node an empty block
+  // of the product, which ends that product alone. Then it serves the requests
   // that waited. A render node that has not committed the frame yet may
   // drop that block, since its feeds have not begun. Serve tells it again
   // when it asks.
-  void End(ProductFrameState& film);
+  void End(ProductFrameState& product_frame);
 
   // The state of the product frame `product`. Fails when `product` is not
   // of this frame.
-  [[nodiscard]] std::expected<ProductFrameState*, Fault> FilmOf(
+  [[nodiscard]] std::expected<ProductFrameState*, Fault> ProductFrameOf(
       remote::ProductFrame product) const;
 
   // Handles `member`'s film of `product`, which is ready, and whose product
@@ -241,9 +243,9 @@ class FramePasses {
   // is timed from now.
   void Grant(Member& member, remote::ProductFrame product);
 
-  // Grants the next film of `film`'s product, if one waits and none is
+  // Grants the next film of `product_frame`'s product, if one waits and none is
   // granted.
-  void GrantNext(const ProductFrameState& film);
+  void GrantNext(const ProductFrameState& product_frame);
 
   // Handles a film of `product` from `member`, which has folded whole into
   // `into`. The product film held `before` passes before this film. In
@@ -256,9 +258,9 @@ class FramePasses {
   void Folded(Member& member, ProductFrameState& into,
               remote::ProductFrame product, std::uint32_t before);
 
-  // Shows `film`'s progress line, and its film on the display, if any, with
-  // the passes folded so far.
-  void StartShowing(const ProductFrameState& film);
+  // Shows `product_frame`'s progress line, and its film on the display, if any,
+  // with the passes folded so far.
+  void StartShowing(const ProductFrameState& product_frame);
 
   // A film ready whose product film the write of the frame before still
   // held: the render node that sent it, by number, and its product frame.
@@ -269,8 +271,8 @@ class FramePasses {
 
   std::uint32_t frame_;
   Members* members_;
-  std::vector<std::unique_ptr<ProductFrameState>>* films_;
-  std::vector<ProductFilm>* folds_;
+  std::vector<std::unique_ptr<ProductFrameState>>* product_frames_;
+  std::vector<ProductFilm>* product_films_;
   const FilmRelease* previous_;
   Pace* pace_;
   // What asks the run to stop. Null when nothing does.

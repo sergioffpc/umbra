@@ -71,12 +71,12 @@ fold of films, the choice of T and the cluster map. A run through
   passes and of the render node's, the rates and the time spent waiting for
   work.
 - `product_film.h`: `ProductFilm`, the product film.
-  - It holds two films of a product, reserved at the start of the run for
+  - It holds two buffers of a product, reserved at the start of the run for
     the product's largest frame.
-  - Each partial film folds into it chunk by chunk, from the current film
+  - Each partial film folds into it chunk by chunk, from the current buffer
     into the second. The two swap at the fold's end. A resumed product film
     starts from its checkpoint's film.
-  - A film cut short is discarded with the second film, and gives back its
+  - A film cut short is discarded with the second buffer, and gives back its
     passes.
   - It grants one render node at a time the right to send a film of the
     product. The others wait in the order they asked.
@@ -131,7 +131,7 @@ Private headers (`src/coordinator/`):
   written at once.
 - `film_display.h`: `FilmDisplay`, a product frame on the display. Between
   two folds, it copies the product film into buffers of the display's own,
-  since the films swap at every fold. It converts the light to ACEScg.
+  since the buffers swap at every fold. It converts the light to ACEScg.
 - `product_frame_state.h`: `ProductFrameState`, a product frame on the
   coordinator: its ledger of passes and its product film. It makes the
   frame of the run's checkpoint from them, and resumes a product frame from

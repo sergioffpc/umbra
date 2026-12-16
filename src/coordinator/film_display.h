@@ -5,10 +5,10 @@
 // (include/umbra/render/display.h). It shows its own product film, never a
 // render node's film.
 //
-// The product film is one of two films that swap at the end of each fold
+// The product film holds two buffers that swap at the end of each fold
 // (include/umbra/coordinator/product_film.h). So the display cannot view it
 // directly. Instead, between two folds, the coordinator copies the current
-// film into pixels the display owns:
+// buffer into pixels the display owns:
 //
 // - one buffer per render var of the product;
 // - light converted to ACEScg on the way (include/umbra/render/film_color.h).
