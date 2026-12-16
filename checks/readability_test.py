@@ -49,6 +49,11 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(readability.words("p_ω = p_A d² / |cos θ| — so"), 6)
 
 
+def texts(paragraphs):
+    """Returns the text of each paragraph."""
+    return [paragraph.text for paragraph in paragraphs]
+
+
 class ParagraphsTest(unittest.TestCase):
     """Lines join into paragraphs. Formulas and list markers are dropped."""
 
@@ -63,7 +68,7 @@ class ParagraphsTest(unittest.TestCase):
             Line(6, "2. Another."),
         ]
         self.assertEqual(
-            readability.paragraphs("src/a.cc", lines),
+            texts(readability.paragraphs("src/a.cc", lines)),
             ["One line.", "A step that goes on.", "Another."],
         )
 
@@ -77,7 +82,7 @@ class ParagraphsTest(unittest.TestCase):
             Line(5, "with d the distance."),
         ]
         self.assertEqual(
-            readability.paragraphs("src/a.cc", lines),
+            texts(readability.paragraphs("src/a.cc", lines)),
             ["The angle", "with d the distance."],
         )
 
@@ -90,14 +95,14 @@ class ParagraphsTest(unittest.TestCase):
             Line(4, "| a | b |"),
         ]
         self.assertEqual(
-            readability.paragraphs("README.md", lines), ["One", "three."]
+            texts(readability.paragraphs("README.md", lines)), ["One", "three."]
         )
 
     def test_a_gap_in_line_numbers_starts_a_paragraph(self):
         """A gap in the line numbers starts a paragraph."""
         lines = [Line(1, "One."), Line(5, "Two.")]
         self.assertEqual(
-            readability.paragraphs("src/a.cc", lines), ["One.", "Two."]
+            texts(readability.paragraphs("src/a.cc", lines)), ["One.", "Two."]
         )
 
 

@@ -299,7 +299,7 @@ TEST(ProductFilmTest, RefusesAResumedFilmOfAnotherSize) {
 // The product film grants one partial film at a time, in the order the
 // render nodes ask. Render nodes 1, 3 and 2 ask in that order. Render node
 // 1 sends first, and a render node that drops is skipped.
-TEST(ProductFilmTest, AuthorizesOneFilmAtATimeInTheOrderAsked) {
+TEST(ProductFilmTest, GrantsOneFilmAtATimeInTheOrderAsked) {
   ProductFilm fold = Started();
   ASSERT_EQ(fold.Ready(1), ProductFilm::Answer::kSend);
   EXPECT_EQ(fold.Ready(3), ProductFilm::Answer::kWait);

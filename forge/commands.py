@@ -42,6 +42,7 @@ import subprocess
 import sys
 
 from checks import git
+from checks import readability as sentence_lengths
 from checks import report as failures
 from forge import bench as bench_module
 from forge import github
@@ -175,6 +176,8 @@ class Options:
             test.
         only: The one check of lint that runs: descriptions, modules, tense,
             readability or comment-only; None for every check.
+        long: Whether lint --only readability also lists every sentence over
+            the limit, with its file and line.
         json: The file that lint also writes its failures to as JSON
             records, ``-`` for standard output; None for none.
         junit: The file that check has ctest write its JUnit report to;
@@ -277,6 +280,7 @@ class Options:
     verbose: bool = False
     since: str | None = None
     only: str | None = None
+    long: bool = False
     json: str | None = None
     junit: str | None = None
     summary: str = ""
@@ -846,8 +850,7 @@ def tense(options: Options) -> list[Step]:
 
 def readability(options: Options) -> list[Step]:
     """Returns the step that reports the length of the prose's sentences."""
-    del options  # Unused: the report takes no options.
-    return [Call("checks.readability")]
+    return [Call("checks.readability", ["--long"] if options.long else [])]
 
 
 def comment_only(options: Options) -> list[Step]:
@@ -1638,6 +1641,14 @@ LINT_SINCE = value(
     "BASE",
 )
 
+# The flag of lint --only readability that lists the long sentences.
+LONG = switch(
+    "--long",
+    "long",
+    "with --only readability, also list every sentence over"
+    f" {sentence_lengths.LIMIT} words, with its file and line",
+)
+
 JSON = Arg(
     ("--json",),
     "json",
@@ -1952,7 +1963,7 @@ LINT = Command(
                 "run only that check",
                 choices=tuple(ONLY),
             ),
-            args=(LINT_SINCE, JSON),
+            args=(LINT_SINCE, LONG, JSON),
             details=(
                 "The description block continues the SPDX header's comment"
                 " after a bare '//' line, in src/, include/, apps/umbra/,"
@@ -1962,7 +1973,9 @@ LINT = Command(
                 " between static libraries. tense fails on issue numbers in"
                 " code and on phrases about the past or the future. The ADRs,"
                 " CHANGELOG.md and ROADMAP.md are exempt, and the default lint"
-                " runs it too. readability never fails. comment-only reads"
+                " runs it too. readability never fails; with --long it also"
+                f" lists each sentence over {sentence_lengths.LIMIT} words, by"
+                " file and line. comment-only reads"
                 " --since, origin/develop by default, and compares HEAD with"
                 " its merge base. It fails when a C++ file's tokens change, or"
                 " a Python file's syntax tree without its docstrings. A change"

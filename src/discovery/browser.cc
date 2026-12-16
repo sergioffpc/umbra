@@ -60,7 +60,7 @@ constexpr int kFirstRefreshPercent = 80;
 constexpr int kRefreshStepPercent = 5;
 constexpr int kPercent = 100;
 // The wait after the first failed try to connect, which doubles up to the
-// longest (ADR 0024).
+// longest (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 constexpr seconds kFirstBackoff{1};
 constexpr seconds kMaxBackoff{30};
 

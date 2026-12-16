@@ -1074,16 +1074,40 @@ description block. How to write the prose is in [Writing](#writing).
   render, whether it is cheap), or else points at the field
   (`See code_.`).
 - **Sources are cited.** When the code implements a published method, the
-  owner file cites it at the end of the explanation: authors, title, year,
-  venue, DOI or stable URL, and the section or equation used
-  (`eq. 14 of Walter et al. 2007`). Where the code departs from the source,
-  it says how and why. Textbook theory (Snell's law) needs no citation.
+  owner file cites it at the end of the explanation, with the section or
+  equation used (`eq. 14 of Walter et al. 2007`). Where the code departs
+  from the source, it says how and why. Textbook theory (Snell's law) needs
+  no citation.
+  The citations form a Sources block, the last block of the description:
+  - it follows a bare `//` line, and opens with `Sources:`, or `Source:`
+    for one citation;
+  - each citation is a `// - ` item, its continuation lines indented two
+    spaces;
+  - a citation gives the authors, the title in quotes, the venue, the year,
+    and a DOI or stable URL. Then, after `;`, it says what the file uses: a
+    section, an equation or an idea;
+  - citations come in the order the text uses them.
+
+  ```cpp
+  //
+  // Sources:
+  // - Peter Shirley and Kenneth Chiu, "A Low Distortion Map Between Disk
+  //   and Square", Journal of Graphics Tools 2(3), 1997,
+  //   doi:10.1080/10867651.1997.10487479; the concentric map.
+  // - Robert L. Cook, Thomas Porter and Loren Carpenter, "Distributed Ray
+  //   Tracing", Computer Graphics 18(3) (Proceedings of SIGGRAPH 84), 1984,
+  //   doi:10.1145/964965.808590; the depth-of-field section.
+  ```
 - **Terms.** umbra's terms follow `GLOSSARY.md` exactly, its `_Avoid:_`
   lists included, and are not redefined in code. Computer graphics terms
   (radiance, BSDF, PDF, Monte Carlo estimator, tangent space) are defined in
   full in their owner file, and in one sentence with a pointer to the owner
   where another file first uses them. `GLOSSARY.md` holds umbra's domain,
   and what the acronyms of umbra's documents and code stand for.
+- **Names.** Code names follow `GLOSSARY.md` too, and so do test names.
+  A name never uses a term of an `_Avoid:_` list. A pull request that only
+  rewrites prose renames nothing. When it finds a name against the
+  glossary, its author opens an issue to rename it.
 - **File description.** One block that continues the SPDX header's comment
   after a bare `//` line, in prose, without mandatory headings, always in
   this order:
@@ -1096,6 +1120,20 @@ description block. How to write the prose is in [Writing](#writing).
 
   A file with no theory (`apps/`, the utilities of `core`) keeps only 1 and,
   in a `.cc`, 3.
+
+  A paragraph of the block may open with a run-in heading, on the same
+  line as its first sentence:
+  - the heading is a noun phrase of 1 to 4 words, capitalized, ending in a
+    period;
+  - it is never a Markdown heading, and never a line of its own;
+  - it is not a sentence. The sentence after it gives the answer (rule 3 of
+    [Writing](#writing));
+  - it suits a block of three paragraphs or more. It is never mandatory.
+
+  ```cpp
+  // Why heartbeats. A machine can vanish with its connections open. TCP
+  // says nothing of it until it next sends.
+  ```
 
 A file description that teaches, in a header that owns its concept:
 
@@ -1160,7 +1198,8 @@ modern C++ and nothing of graphics or of umbra's design.
 6. **Define a term where it is first used.** The owner file defines it in
    full. Other files define it in one sentence and point at the owner.
 7. **Shape for sequences and comparisons.** Use numbered steps, tables, and
-   ASCII diagrams for state machines.
+   diagrams in plain text for state machines. A diagram may use
+   box-drawing characters.
 8. **Concise is not compressed.** Cut filler and repetition. Keep the
    articles, verbs and subjects that make a sentence parse.
 
@@ -1182,6 +1221,24 @@ say what the code used to do.
 - **Lists in comments.** Start a list item or a numbered step at the `//`:
   `// 1.` or `// -`. An indented block after a blank `//` line is a
   formula, and the readability report skips it.
+- **Lists in a member's comment.** The list sits at the comment's
+  indentation:
+  - the sentence that introduces it ends with `:`. The list follows with no
+    blank `//` line;
+  - items are `// - `, and steps are `// 1.`. Continuation lines are
+    indented two spaces past the marker;
+  - fragments end in `;`, and the last one in `.`;
+  - a list of one item is written as a sentence.
+
+  ```cpp
+    // The figures of the frame that FinishFrame finished last, as the
+    // stage measured them:
+    // - the frame's sync;
+    // - its commit, and each device's commit with its fit;
+    // - each product's render, with the passes, the time and the waits of
+    //   each device.
+    virtual render::FrameStatistics FrameFigures() const;
+  ```
 - **Sub-steps.** Letter the sub-steps of a numbered step: a, b, c. Other
   comments can then cite "step 2b". When a step's number changes, every
   comment that cites the step changes with it.
@@ -1195,6 +1252,28 @@ say what the code used to do.
   ends with `\`, which splices the next line into the comment.
 - **Tests.** Every test has its own comment. It says first the property
   the test checks, then the case that shows it.
+- **Groups of constants.** A group of constants may share one comment
+  when they are of one quantity and differ only in value:
+  - the comment sits right above the group, and the group has no blank
+    line inside;
+  - the comment says what the group is, and what tells each constant
+    apart. It names the constants when their names do not;
+  - a constant with a role of its own keeps its own comment.
+
+  ```cpp
+  // The edge of the square images the benchmark renders, in pixels: a
+  // small, a medium and a large one.
+  inline constexpr int kSmallEdge = 256;
+  inline constexpr int kMediumEdge = 512;
+  inline constexpr int kLargeEdge = 1024;
+  ```
+- **ADRs.** A comment, in C++ or Python, cites an ADR by its full path,
+  `docs/adr/NNNN-<slug>.md`. Markdown cites it with a link whose text is
+  "ADR NNNN": `[ADR 0002](docs/adr/0002-cli-diagnostics-on-stderr.md)`.
+- **Columns.** A line has at most 80 columns, counted as they show, not by
+  bytes. A box-drawing character, a Greek letter or a math symbol is one
+  column: `─`, `θ` and `≤` each take one. Comments hold no double-width
+  characters, such as emoji or CJK.
 
 **Exemptions.**
 
@@ -1215,7 +1294,7 @@ say what the code used to do.
 | Command | What it does | Fails |
 |---|---|---|
 | `python3 -m forge lint --only tense` | Finds issue numbers in code, phrases about the past or the future, and `TODO` markers ([Style and lint](#style-and-lint)). The pre-commit hook and CI run it too. | Yes |
-| `python3 -m forge lint --only readability` | Reports the length of the sentences, by group and by file. `python3 -m checks.readability --files all <path>...` reports given files, each one listed. | Never: review applies the 30-word limit |
+| `python3 -m forge lint --only readability` | Reports the length of the sentences, by group and by file. With `--long`, it also lists every sentence over 30 words, one a line, as `path:line: N words: <its first 12 words>…`. `python3 -m checks.readability --files all --long <path>...` reports given files, each one listed. | Never: review applies the 30-word limit |
 | `python3 -m forge lint --only comment-only --since origin/develop` | Compares the branch with its merge base. Any change to code fails it: a C++ file's tokens, or a Python file's syntax tree without its docstrings. So does a change to any file but Markdown. | Yes |
 
 A pull request that only rewrites prose runs the comment-only guard. Its

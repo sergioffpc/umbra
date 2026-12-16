@@ -12,7 +12,8 @@
 // A render node's life is a loop around Next: it finds a coordinator, connects
 // to it and joins it, or fails and backs off, or is refused, as of another
 // build, and ignores it; when it leaves, it searches again, for the next
-// coordinator of its cluster (ADR 0024).
+// coordinator of its cluster
+// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 #pragma once
 
