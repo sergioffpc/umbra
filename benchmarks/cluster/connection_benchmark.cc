@@ -1,34 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Benchmarks of a cluster connection (see include/umbra/cluster/connection.h):
-// how fast its messages cross, and how long one takes there and back, for
-// payloads from 64 B, a block request's size, to 1 MiB, the largest a
-// message carries, in memory and over TCP on the loopback.
+// Benchmarks of a cluster connection (include/umbra/cluster/connection.h).
+// They measure how fast its messages cross, and how long one message takes
+// there and back. The payloads run from 64 B, a block request's size, to
+// 1 MiB, the largest that a message carries. The connection runs in memory,
+// and over TCP on the loopback.
 //
-// A distributed render moves two kinds of traffic. Its partial films, chunk
-// after chunk, are large and one-way: what bounds them is throughput,
-// the bytes per second a stream of messages sustains (BM_Throughput, its
-// bytes_per_second). Its small messages, a block request and its block, wait
-// for their answer: what bounds them is the round trip, the time from a send
-// to the peer's reply (BM_RoundTrip, its p50_us and p99_us, the median and the
-// 99th percentile of its iterations, in microseconds). A large round trip
-// times both: two transfers back to back.
+// A distributed render moves two kinds of traffic:
+// - Partial films cross chunk after chunk. They are large and one-way.
+//   Throughput bounds them: the bytes per second that a stream of messages
+//   sustains. BM_Throughput measures it as bytes_per_second.
+// - Small messages, such as a block request and its block, wait for their
+//   answer. The round trip bounds them: the time from a send to the peer's
+//   reply. BM_RoundTrip measures it as p50_us and p99_us. These are the
+//   median and the 99th percentile of its iterations, in microseconds.
 //
-// The connection in memory (tests/cluster/in_memory_transport.h)
-// costs the framing, the copies into and out of its queue and the locks, with
-// no kernel: what every message costs whatever the link. Over TCP each message
-// also crosses the kernel's socket buffers. On the loopback ("loopback" in the
-// cases' names and labels) no packet leaves the machine, so its numbers are
-// those of the kernel's TCP path alone, an upper bound of a real link's
-// throughput and a lower bound of its round trip; benchmarks/README.md
-// tells how to measure two machines.
+// A large round trip times both: two transfers back to back.
+//
+// The connection in memory (tests/cluster/in_memory_transport.h) costs the
+// framing, the copies into and out of its queue, and the locks. It involves
+// no kernel. It measures what every message costs, whatever the link. Over
+// TCP, each message also crosses the kernel's socket buffers. On the
+// loopback, no packet leaves the machine. The cases' names and labels say
+// "loopback". Their numbers are those of the kernel's TCP path alone. They
+// bound a real link's throughput from above, and its round trip from
+// below. benchmarks/README.md tells how to measure two machines.
 //
 // Each throughput iteration sends a batch of messages of at least
-// kBatchBytes, or one message when one is larger, and ends once the peer has
-// received the whole batch, so that it times what arrived, not what waits in
-// a buffer. A thread of the case's own drains the peer, or echoes each
-// message back for a round trip, so the cases run on wall-clock time.
+// kBatchBytes. The batch is one message when that message is larger. The
+// iteration ends once the peer has received the whole batch. It thus times
+// what arrived, not what waits in a buffer. A thread of the case's own
+// drains the peer, or echoes each message back for a round trip. The cases
+// thus run on wall-clock time.
 
 #include <benchmark/benchmark.h>
 
@@ -73,31 +77,33 @@ enum class Medium : std::uint8_t {
 constexpr std::array<std::uint8_t, 4> kLoopbackAddress = {127, 0, 0, 1};
 // How long the case waits for the loopback's handshake.
 constexpr std::chrono::seconds kHandshakeWait{10};
-// How long one Receive waits before it looks again; a transport in memory
+// How long one Receive waits before it looks again. A transport in memory
 // never waits.
 constexpr std::chrono::milliseconds kPoll{100};
-// The least bytes one throughput iteration sends: enough messages of 64 B
-// that the per-iteration wait for the last of them weighs little.
+// The least bytes that one throughput iteration sends. Messages of 64 B
+// are then many enough that the wait for the last of them weighs little.
 constexpr std::uint64_t kBatchBytes = std::uint64_t{4} << 20U;
-// The round trips a case keeps for its percentiles, allocated before its
-// loop; later ones are timed but not kept.
+// The most round trips that a case keeps for its percentiles. The case
+// allocates them before its loop. It times later round trips but does not
+// keep them.
 constexpr std::size_t kMaxTrips = std::size_t{1} << 20U;
 
 // The two ends of one connection, and what keeps them open.
 struct Ends {
-  // The end a case sends from, a render node's connection.
+  // The end that a case sends from: a render node's connection.
   std::unique_ptr<Connection> own;
-  // The end that drains or echoes, the coordinator's.
+  // The end that drains or echoes: the coordinator's.
   std::unique_ptr<Connection> peer;
-  // Over TCP, the listener and both Links, emptied of the connection the
-  // case uses.
+  // Over TCP, the listener and both Links. The Links no longer hold the
+  // connection that the case uses.
   std::unique_ptr<TcpListener> listener;
   std::optional<Link> render_node;
   std::optional<Link> coordinator;
 };
 
-// Opens a connection over `medium`: in memory, a bare pair; over the
-// loopback, the connection of a render node's Link, with its handshake.
+// Opens a connection over `medium`. In memory, the connection is a bare
+// pair. Over the loopback, it is the connection of a render node's Link,
+// with its handshake.
 std::expected<Ends, Error> Open(Medium medium) {
   Ends ends;
   if (medium == Medium::kMemory) {
@@ -135,7 +141,8 @@ std::expected<Ends, Error> Open(Medium medium) {
   return ends;
 }
 
-// The next message of `connection`, or its end: waits as long as it takes.
+// Waits as long as it takes for the next message of `connection`, or for
+// its end.
 std::expected<Received, Error> Await(Connection& connection) {
   for (;;) {
     auto received = connection.Receive(kPoll);
@@ -146,12 +153,14 @@ std::expected<Received, Error> Await(Connection& connection) {
   }
 }
 
-// Labels a case run over `medium`, so that loopback numbers say what they are.
+// Labels a case run over `medium`, so loopback numbers say what they are.
 void Label(benchmark::State& state, Medium medium) {
   state.SetLabel(medium == Medium::kMemory ? "in memory" : "loopback");
 }
 
-// The bytes per second of a stream of messages; see the file.
+// Measures the bytes per second of a stream of messages, in one direction.
+// Each iteration sends a batch and waits until the peer has received it.
+// The file's description tells why.
 void BM_Throughput(benchmark::State& state, Medium medium) {
   const auto size = static_cast<std::uint64_t>(state.range(0));
   auto ends = Open(medium);
@@ -161,16 +170,16 @@ void BM_Throughput(benchmark::State& state, Medium medium) {
   }
   const std::vector<std::byte> payload(static_cast<std::size_t>(size));
   const std::uint64_t batch = std::max<std::uint64_t>(1, kBatchBytes / size);
-  // Counted by the drain, read by the sender: release and acquire order the
+  // The drain counts, and the sender reads. Release and acquire order the
   // count after the message it counts.
   std::atomic<std::uint64_t> received{0};
   std::atomic<bool> failed{false};
   std::jthread drain([&peer = *ends->peer, &received, &failed] {
     for (;;) {
       const auto message = Await(peer);
-      // An error or a close: either way no more messages come, so the
-      // sender must stop waiting for them. The sender's own Close after the
-      // loop ends here too, when nobody waits any more.
+      // After an error or a close, no more messages come. The sender must
+      // stop waiting for them. The sender's own Close after the loop ends
+      // here too, when nobody waits any more.
       if (!message.has_value() || message->status != ReceiveStatus::kMessage) {
         failed.store(true, std::memory_order_release);
         return;
@@ -178,8 +187,8 @@ void BM_Throughput(benchmark::State& state, Medium medium) {
       received.fetch_add(1, std::memory_order_release);
     }
   });
-  // The messages that left: a failed send ends the case, so the drain is
-  // never waited on for a message that was not sent.
+  // The messages that left. A failed send ends the case, so the sender
+  // never waits on the drain for a message that was not sent.
   std::uint64_t sent = 0;
   bool sending = true;
   for (auto _ : state) {
@@ -211,7 +220,8 @@ void BM_Throughput(benchmark::State& state, Medium medium) {
   Label(state, medium);
 }
 
-// The time of a message there and back; see the file.
+// Measures the time of a message there and back: its median and 99th
+// percentile, in microseconds. The file's description tells why.
 void BM_RoundTrip(benchmark::State& state, Medium medium) {
   const auto size = static_cast<std::uint64_t>(state.range(0));
   auto ends = Open(medium);
@@ -220,8 +230,8 @@ void BM_RoundTrip(benchmark::State& state, Medium medium) {
     return;
   }
   const std::vector<std::byte> payload(static_cast<std::size_t>(size));
-  // Sends each message back as it came, viewed in place: its payload is
-  // valid until the next Receive, after the Send.
+  // The echo sends each message back as it came, viewed in place. The
+  // payload is valid until the next Receive, after the Send.
   std::jthread echo([&peer = *ends->peer] {
     for (;;) {
       const auto message = Await(peer);
@@ -260,9 +270,9 @@ void BM_RoundTrip(benchmark::State& state, Medium medium) {
   Label(state, medium);
 }
 
-// Payloads from 64 B, each 16 times the one before, to 1 MiB, the largest
-// a message carries (kSmallPayloadBytes): a partial film crosses in chunks
-// of a quarter of that.
+// Applies the payload sizes: from 64 B to 1 MiB, each 16 times the one
+// before. 1 MiB is the largest that a message carries (kSmallPayloadBytes).
+// A partial film crosses in chunks of a quarter of that.
 void Sizes(benchmark::Benchmark* benchmark) {
   benchmark->RangeMultiplier(16)
       ->Range(64, static_cast<std::int64_t>(kSmallPayloadBytes))
