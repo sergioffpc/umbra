@@ -1,71 +1,84 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Densities: how likely a strategy is to draw a sample, typed by what they
-// are per unit of and by their coordinate space, so that two densities that
-// mean different things do not mix unseen
-// (docs/adr/0068-densities-are-typed-by-their-measure.md). Single-source,
-// and never allocating (docs/adr/0003-no-allocations-on-the-hot-path.md).
-// This file owns what the measure of a density is, how one becomes
-// another's, and how a density changes from one space to another.
+// Densities: how likely a strategy is to draw a sample. Each density is typed
+// by its measure, what it is per unit of, and by its coordinate space. So two
+// densities that mean different things cannot mix unseen
+// (docs/adr/0068-densities-are-typed-by-their-measure.md). The code is
+// single-source, and never allocates
+// (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns what a
+// density's measure is, how a density of one measure becomes one of another,
+// and how a density changes from one space to another.
 //
-// Measures. A Monte Carlo estimator divides the contribution of a sample X
-// by the density p(X) it was drawn with (see
-// include/umbra/sampling/sampler.h). A density is not a probability: the
-// probability of drawing X within a small set around x is p(x) times the size
-// of that set, so p is per unit of that size, and may exceed 1. How a set's
-// size is measured is the density's measure:
+// Measures. A density is per unit of some size, and that size is its measure. A
+// Monte Carlo estimator divides the contribution of a sample X by the density
+// p(X) its strategy drew it with (see include/umbra/sampling/sampler.h). A
+// density is not a probability. The probability of drawing X within a small set
+// around x is p(x) times the size of that set. So p is per unit of that size,
+// and may exceed 1. For example, a strategy that draws points uniformly on a
+// light of 0.5 m² has the density 2 per square meter everywhere on it. The
+// measure says how the size of a set is measured:
 //
-//   - Solid angle, in steradians (sr), for directions: the size of a set of
-//     directions is the area it covers on the sphere of radius 1, of which
-//     the whole has 4π. A BSDF draws directions so.
-//   - Area, in square meters, for points of a surface. A light with a shape
-//     is sampled so, by a point on it.
-//   - Wavelength, in nanometers, for the wavelengths of a path.
+// - Solid angle, in steradians (sr), for directions. The size of a set of
+//   directions is the area it covers on the sphere of radius 1. The whole
+//   sphere is 4π sr. A BSDF draws directions this way.
+// - Area, in square meters, for points of a surface. A strategy samples a light
+//   with a shape this way, by a point on it.
+// - Wavelength, in nanometers, for the wavelengths of a path.
 //
-// Two numbers of two measures do not compare: 2 per steradian is neither
-// more nor less than 3 per square meter. Added, or weighed against each
-// other by multiple importance sampling (see
-// include/umbra/sampling/mis_weight.h), they compile as floats and render an
-// image that is wrong without looking so. So each measure is a type, and
-// only ToSolidAngle takes one to another.
+// Two numbers of two measures do not compare: 2 per steradian is neither more
+// nor less than 3 per square meter. As plain floats, two such numbers would
+// still add, or weigh against each other in multiple importance sampling (see
+// include/umbra/sampling/mis_weight.h). The image would then be wrong without
+// looking so. So each measure is a type, and only ToSolidAngle takes a density
+// of one measure to another.
 //
-// From area to solid angle. Seen from a shaded point x, a small piece dA of
+// From area to solid angle. A piece of a light covers less solid angle when it
+// turns away, or moves farther. Seen from a shaded point x, a small piece dA of
 // a light's surface at y, of unit normal n, subtends the solid angle
 //
 //   dω = |cos θ| dA / d²
 //
-// with d = ‖x − y‖, in meters, and θ the angle between n and the line from y
-// to x: turned away from x, the piece shows only |cos θ| of its area, and
-// what it shows shrinks with the square of the distance. A strategy draws
-// the point within dA exactly when it draws the direction within dω, with
-// one probability, p_A dA = p_ω dω, so
+// Here d = ‖x − y‖, in meters, and θ is the angle between n and the line from y
+// to x. Turned away from x, the piece shows only |cos θ| of its area. What it
+// shows shrinks with the square of the distance. A strategy draws the point
+// within dA exactly when it draws the direction within dω. Both events have one
+// probability, p_A dA = p_ω dω, so
 //
 //   p_ω = p_A d² / |cos θ|
 //
-// Where the light is seen edge on, cos θ = 0: a whole piece of it lies in
-// one direction, and the density there is infinite. The light gives
-// nothing through a piece that shows no area, and the estimator agrees,
-// since a contribution divided by an infinite density is 0.
+// For example, take a point 2 m away, on a light whose normal makes 60° with
+// the line to x, drawn with p_A = 3 per m². Its density is p_ω = 3 × 2² / (1/2)
+// = 24 per steradian.
 //
-// Spaces. A density is per square meter or per steradian of a coordinate
-// space (include/umbra/math/spaces.h), and a transform that scales changes
-// both. The argument is the same: the set around a sample and its image hold
-// the sample with one probability, so the density is divided by the factor
-// the set grows by, the Jacobian of the transform at that sample, which for
-// an area depends on its normal and for a solid angle on its direction
-// (include/umbra/math/transform.h owns both). ToSpace divides by it. A light
-// sampled uniformly in its own space and scaled by s has a density s²
-// times smaller in the world; without the s², an enlarged light renders too
-// dark, and a shrunk one too bright.
+// Where the light is seen edge on, cos θ = 0. A whole piece of the light then
+// lies in one direction, and the density there is infinite. The light gives
+// nothing through a piece that shows no area. The estimator agrees, since a
+// contribution divided by an infinite density is 0.
 //
-// Discrete choices. Which light to sample, or which lobe of a BSDF, is drawn
-// from a finite set, by a probability: a number within [0, 1], per unit of
-// nothing. Choosing light i with probability Pᵢ and then a point on it with
-// density p gives the point the density Pᵢ p, and a sample that several
-// choices could have drawn has the sum of theirs, the density of the
-// mixture, Σᵢ Pᵢ pᵢ, which only means something when all the pᵢ are of one
-// measure and space. A strategy gives its density so combined.
+// Spaces. A density is per square meter or per steradian of a coordinate space
+// (include/umbra/math/spaces.h). A transform that scales changes both. The
+// argument is the same as for solid angle. The set around a sample, and its
+// image through the transform, hold the sample with one probability. So the
+// density is divided by the factor the set grows by. That factor is the
+// Jacobian of the transform at the sample. For an area it depends on the area's
+// normal, and for a solid angle on its direction
+// (include/umbra/math/transform.h owns both). ToSpace divides by it.
+//
+// For example, take a light sampled uniformly in its own space, and scaled by
+// s. Its density in the world is s² times smaller. Without the s², an enlarged
+// light renders too dark, and a shrunk one too bright.
+//
+// Discrete choices. A strategy chooses which light to sample, or which lobe of
+// a BSDF, from a finite set. Each choice has a probability: a number within
+// [0, 1], per unit of nothing. Choose light i with probability Pᵢ, then a point
+// on it with density p. The point's density is then Pᵢ p. Several choices may
+// lead to one sample. The sample's density is then the sum of theirs, the
+// density of the mixture, Σᵢ Pᵢ pᵢ. That sum means something only when all the
+// pᵢ are of one measure and space. A strategy gives its density combined this
+// way. For example, take two lobes chosen with the probabilities 0.25 and 0.75,
+// of densities 2 and 4 per steradian at a direction. The direction's density is
+// 0.25 × 2 + 0.75 × 4 = 3.5 per steradian.
 //
 // Some strategies draw a single sample, which has no density at all: see
 // include/umbra/sampling/sampled_density.h.
@@ -100,18 +113,18 @@ struct Area {};
 // space: a transform does not change a color.
 struct Wavelength {};
 
-// A density per unit of `Measure`, SolidAngle, Area or Wavelength: never
-// negative, and infinite only for a light seen edge on (see ToSolidAngle).
-// Densities of one measure and space add, as the lobes of a mixture, and
-// compare; nothing else mixes, and no two multiply. A default density is 0:
-// a sample the strategy never draws.
+// A density per unit of `Measure`: SolidAngle, Area or Wavelength. A density is
+// never negative, and is infinite only for a light seen edge on
+// (see ToSolidAngle). Densities of one measure and space add, as the lobes of a
+// mixture do, and compare. Nothing else mixes, and no two densities multiply. A
+// default density is 0: the density of a sample the strategy never draws.
 template <typename Measure>
 class Density {
  public:
   constexpr Density() = default;
 
-  // The density of `value` per unit of `Measure`: what a sampling routine
-  // computes becomes a density here, and nowhere implicitly. A negative
+  // The density `value`, per unit of `Measure`. A number that a sampling
+  // routine computes becomes a density here, and nowhere implicitly. A negative
   // number or a NaN aborts a debug build.
   UMBRA_HOST_DEVICE constexpr explicit Density(float value) : value_(value) {
     // Laid out as its float, so that a GPU reads it as the host wrote it.
@@ -125,17 +138,17 @@ class Density {
     return value_;
   }
 
-  // The density of a sample that either of two choices may draw, each
-  // already times its probability.
+  // The density of a sample that either of two choices may draw. Each density
+  // is already times its choice's probability.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr Density operator+(
       Density lhs, Density rhs) {
     return Density(lhs.value_ + rhs.value_);
   }
 
-  // `contribution`, one wavelength of what the sample drawn with `density`
-  // carries, finite and not negative, divided by it: the one step of the
-  // estimator a density is for. A strategy draws no sample where its density
-  // is 0, so it is not.
+  // `contribution` divided by `density`: the one step of the estimator that a
+  // density is for. `contribution` is one wavelength of what the sample drawn
+  // with `density` carries. It is finite and not negative. A strategy draws no
+  // sample where its density is 0, so `density` is not 0.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr float operator/(
       float contribution, Density density) {
     UMBRA_EXPECTS(contribution >= 0.0F &&
@@ -176,7 +189,7 @@ class Probability {
  public:
   constexpr Probability() = default;
 
-  // The probability `value`, within [0, 1]; a debug build aborts otherwise.
+  // The probability `value`, within [0, 1]. A debug build aborts otherwise.
   UMBRA_HOST_DEVICE constexpr explicit Probability(float value)
       : value_(value) {
     // Laid out as its float, so that a GPU reads it as the host wrote it.
@@ -203,10 +216,10 @@ class Probability {
   float value_{};
 };
 
-// The density of a sample drawn with `density` once a choice made with
+// The density of a sample drawn with `density`, once a choice made with
 // `probability` has led to it. A choice never made draws nothing, so its
-// density is 0 even where `density` is infinite, whose product with 0 would
-// be a NaN.
+// density is 0, even where `density` is infinite. The product of 0 and an
+// infinity would be a NaN.
 template <typename Measure>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Density<Measure> operator*(
     Probability probability, Density<Measure> density) UMBRA_NONBLOCKING {
@@ -216,11 +229,11 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Density<Measure> operator*(
 }
 
 // The density per unit solid angle, at `shaded`, of the direction to
-// `on_light`, a point of a light drawn with `density` per unit area where the
-// light's normal is `light_normal`: p_A d² / |cos θ|. Infinite where the
-// light is seen edge on, and where the two points are one. `density` and the
-// points are finite: an infinite point, or a NaN, would pass for a light
-// seen edge on.
+// `on_light`: p_A d² / |cos θ|. `on_light` is a point of a light, drawn with
+// `density` per unit area. The light's normal there is `light_normal`. The
+// result is infinite where the light is seen edge on, and where the two points
+// are one. `density` and the points are finite. An infinite point, or a NaN,
+// would pass for a light seen edge on.
 template <typename Space>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr SolidAngleDensity<Space> ToSolidAngle(
     AreaDensity<Space> density, const math::Pointf<Space>& shaded,
@@ -241,9 +254,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr SolidAngleDensity<Space> ToSolidAngle(
                                       : std::numeric_limits<float>::infinity());
 }
 
-// `density`, per unit area at a point where the surface's normal is
-// `normal`, in the space `transform` gives: divided by the factor an area
-// of that normal grows by. `transform` has an inverse.
+// `density` in the space `transform` gives: divided by the factor that an area
+// of normal `normal` grows by. `density` is per unit area, at a point where the
+// surface's normal is `normal`. `transform` has an inverse.
 template <typename From, typename To>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr AreaDensity<To> ToSpace(
     AreaDensity<From> density, const math::Normalf<From>& normal,
@@ -254,9 +267,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr AreaDensity<To> ToSpace(
   return AreaDensity<To>(density.Value() / scale);
 }
 
-// `density`, per unit solid angle at `direction`, in the space `transform`
-// gives: divided by the factor a solid angle about that direction grows by.
-// `transform` has an inverse.
+// `density` in the space `transform` gives: divided by the factor that a solid
+// angle about `direction` grows by. `density` is per unit solid angle, at
+// `direction`. `transform` has an inverse.
 template <typename From, typename To>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr SolidAngleDensity<To> ToSpace(
     SolidAngleDensity<From> density, const math::Directionf<From>& direction,

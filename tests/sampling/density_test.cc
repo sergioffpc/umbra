@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks at compile time that the densities of
-// include/umbra/sampling/density.h mix only within one measure and one
-// space: each check asks whether an expression compiles, so that a
-// forbidden operation that started to compile fails the build. It then
-// checks the operations that do compile on values worked by hand.
+// Checks the densities of include/umbra/sampling/density.h. At compile time,
+// the test checks that densities mix only within one measure and one space.
+// Each of those checks asks whether an expression compiles, so the build fails
+// if a forbidden operation compiles. The tests then check the operations that
+// do compile, on values worked out by hand.
 //
-// The conversion to solid angle is checked against one that needs no
-// density: light arrives from every direction of the sphere, so the six
-// faces of a cube, seen from its center, share its 4π steradians equally.
-// A density of 1 per square meter of a face is one of 1/f per steradian,
-// with dω = f dA, so summing f over the face must give 4π/6. A conversion
-// without its squared distance or its cosine gives another number. The
-// conversions between spaces are checked to agree with it: a density carried
-// to another space and then converted is the same as one converted and then
-// carried.
+// The tests check the conversion to solid angle against a case that needs no
+// density. Light arrives at the center of a cube from every direction, and the
+// cube's six faces share the sphere's 4π steradians equally. A density of 1 per
+// square meter of a face is one of 1/f per steradian, with dω = f dA. So
+// summing f over a face must give 4π/6. A conversion without its squared
+// distance or its cosine gives another number.
+//
+// The conversions between spaces must agree with the conversion to solid angle.
+// A density carried to another space and then converted equals one converted
+// and then carried.
 
 #include "umbra/sampling/density.h"
 
@@ -103,8 +104,9 @@ static_assert(kApart<AreaDensity<World>, WavelengthDensity>);
 static_assert(kApart<SolidAngleDensity<World>, SolidAngleDensity<Light>>);
 static_assert(kApart<AreaDensity<World>, AreaDensity<Light>>);
 
-// A raw number is no density nor a probability, and a probability no
-// density: it takes part only in a product with one, which keeps its type.
+// A raw number is neither a density nor a probability, and a probability is no
+// density. A probability takes part only in a product with a density, which
+// keeps the density's type.
 static_assert(kApart<AreaDensity<World>, Probability>);
 static_assert(!Addable<AreaDensity<World>, float>);
 static_assert(!std::is_convertible_v<float, AreaDensity<World>>);
@@ -210,8 +212,8 @@ TEST(ToSpaceTest, DividesAnAreaDensityByTheSquareOfAUniformScale) {
       8.0F);
 }
 
-// Through a transform that scales each axis apart, turns and moves, the
-// density per unit solid angle in the world is the same whichever of the two
+// The transform here scales each axis apart, turns and moves. Through it, the
+// density per unit solid angle in the world is the same, whichever of the two
 // conversions comes first.
 TEST(ToSpaceTest, AgreesWithTheConversionToSolidAngle) {
   const LightToWorld transform =
@@ -234,8 +236,8 @@ TEST(ToSpaceTest, AgreesWithTheConversionToSolidAngle) {
 
 #ifndef NDEBUG
 
-// No density is negative or NaN, a probability lies within [0, 1], and a
-// sample is never drawn where its density is 0: a debug build aborts.
+// A debug build aborts on what is no density: a negative density or a NaN, a
+// probability outside [0, 1], and a sample drawn where its density is 0.
 TEST(DensityDeathTest, AbortsOnWhatIsNoDensity) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_DEATH(static_cast<void>(AreaDensity<World>(-1.0F)),
@@ -249,8 +251,8 @@ TEST(DensityDeathTest, AbortsOnWhatIsNoDensity) {
                "fatal: invariant broken: .*where its density");
 }
 
-// A point that is not finite would give the density of a light seen edge on,
-// and weigh 0 unseen: a debug build aborts.
+// A debug build aborts on a point that is not finite. Such a point would give
+// the density of a light seen edge on, and weigh 0 unseen.
 TEST(ToSolidAngleDeathTest, AbortsOnAPointThatIsNotFinite) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   const WorldPoint nowhere(std::numeric_limits<float>::quiet_NaN(), 0.0F, 0.0F);

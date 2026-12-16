@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks include/umbra/sampling/spectral_density.h: the four densities of
-// one sample are of one measure and space, keep the order of the path's
-// wavelengths, and give the density of the sample whichever wavelength led,
-// their mean; and the four are laid out as four floats, as a GPU and a SIMD
-// register read them.
+// Checks include/umbra/sampling/spectral_density.h. The four densities of one
+// sample are of one measure and space, and keep the order of the path's
+// wavelengths. Their mean is the density of the sample, whichever wavelength
+// led. The four are laid out as four floats, as a GPU and a SIMD register read
+// them.
 
 #include "umbra/sampling/spectral_density.h"
 

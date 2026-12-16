@@ -3,17 +3,19 @@
 //
 // Checks the weight of include/umbra/sampling/mis_weight.h. Two strategies
 // combined estimate an integral without bias only if their weights of one
-// sample add up to 1 wherever either draws it, in every wavelength, whatever
-// the densities, zeros among them. It then checks the weight in the
-// estimator it is for: an integral per wavelength, over [0, 1], from two
-// strategies whose densities differ from one wavelength to another, one of
-// which cannot draw part of the domain. The expected value of the
-// estimator, over every choice of the wavelength that leads and every
-// sample, is the integral, known in closed form. A division by the leading
-// wavelength's density alone loses what that wavelength never draws, and
-// gives less. That the weight is the balance heuristic over the eight
-// densities, and not another that adds up to 1, shows on a case worked by
-// hand.
+// sample add up to 1 wherever either draws it. That must hold in every
+// wavelength, and for any densities, zeros among them.
+//
+// The tests then check the weight in the estimator it is for. The estimator
+// integrates a function over [0, 1], per wavelength, with two strategies. Their
+// densities differ from one wavelength to another, and one strategy cannot draw
+// part of the domain. The expected value of the estimator is the integral,
+// known in closed form. It is taken over every choice of the leading wavelength
+// and every sample. A division by the leading wavelength's density alone loses
+// what that wavelength never draws, and gives less.
+//
+// A case worked by hand shows that the weight is the balance heuristic over the
+// eight densities, and not another weight that adds up to 1.
 
 #include "umbra/sampling/mis_weight.h"
 
@@ -111,9 +113,9 @@ SpectralDensity<Directional> Ramps(float x) {
   return Densities({2.0F * x, 2.0F * (1.0F - x), 1.0F, 2.0F * x});
 }
 
-// The densities of the second, uniform over the half of [0, 1] that
-// wavelengths 0 and 1 see, and over a quarter for 2 and 3: none draws beyond
-// 1/2.
+// The densities of the second strategy at `x`. They are uniform over the half
+// of [0, 1] that wavelengths 0 and 1 see, and over a quarter for wavelengths 2
+// and 3. None draws beyond 1/2.
 SpectralDensity<Directional> Halves(float x) {
   const float half = x < 0.5F ? 2.0F : 0.0F;
   const float quarter = x < 0.25F ? 4.0F : 0.0F;
@@ -121,9 +123,10 @@ SpectralDensity<Directional> Halves(float x) {
 }
 
 // The expected value of the two strategies combined, for the integrand
-// (lane + 1) x² of wavelength `lane`, whose integral is (lane + 1)/3: the
-// sum over the strategies, over the four wavelengths that may lead, each a
-// quarter of the time, and over the samples that one draws.
+// (lane + 1) x² of wavelength `lane`. Its integral is (lane + 1)/3. The
+// expected value sums over the strategies, and over the four wavelengths that
+// may lead, each a quarter of the time. It also sums over the samples that each
+// strategy draws.
 TEST(MisWeightTest, KeepsTheEstimateOfEveryWavelengthUnbiased) {
   constexpr int kSteps = 1000;
   std::array<double, 4> estimates{};

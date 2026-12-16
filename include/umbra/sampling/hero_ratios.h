@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The ratios a path carries, one per wavelength, between the density it would
-// have had with that wavelength as its hero and the density it has with its
-// own. Single-source, and never allocating
+// The ratios a path carries, one per wavelength. Each compares two densities:
+// the one the path would have with that wavelength as its hero, and the one it
+// has. The code is single-source, and never allocates
 // (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns the
 // spectral multiple importance sampling of a whole path.
 //
-// Why a path needs them. A path carries four wavelengths λ₀ … λ₃, and λ₀, the
-// hero, draws every direction of the path
+// Why a path needs them. A path carries four wavelengths λ₀ … λ₃. The hero, λ₀,
+// draws every direction of the path
 // (include/umbra/sampling/spectral_density.h). Any of the four could have been
 // the hero, each as likely as another. So the density of a whole path, of
 // vertices X₁ … Xₙ, is the mean over the four:
@@ -25,32 +25,35 @@
 //   rₖ = Πᵥ p(Xᵥ | λₖ) / p(Xᵥ | λ₀)
 //
 // Then p(X₁ … Xₙ) = Πᵥ p(Xᵥ | λ₀) · (1/4) Σₖ rₖ. So a path divides its
-// throughput by the hero's density at each vertex, once, and its light by the
-// mean of the ratios. The ratios have no unit, so they multiply along a path
-// where densities never do (docs/adr/0068-densities-are-typed-by-their-
+// throughput by the hero's density, once at each vertex. It divides its light
+// by the mean of the ratios. The ratios have no unit, so they multiply along a
+// path. Densities never do (docs/adr/0068-densities-are-typed-by-their-
 // measure.md). The hero's own ratio is always 1, so the mean is at least 1/4.
 //
-// At a vertex, a sample that two strategies could have drawn weighs their
-// densities with the ratios of the path before it (Mix):
+// Two strategies may draw the same sample at a vertex. Mix weighs each
+// strategy's densities by the ratios of the path before the sample:
 //
 //   D̃(x) = (1/4) Σₖ rₖ p(x | λₖ)
 //
 // D̃ is the density of the whole path, per unit of the hero's density of the
 // path before x. The balance heuristic compares the D̃ of the two strategies
-// (include/umbra/sampling/mis_weight.h), and the light of the sample divides
-// by the D̃ of the strategy that drew it.
+// (include/umbra/sampling/mis_weight.h). The light of the sample divides by
+// the D̃ of the strategy that drew it.
 //
-// An example. A BSDF draws X₁ and then X₂, each with densities (2, 1, 2, 1)
-// for λ₀ … λ₃. The density of the path is (1/4)(4 + 1 + 4 + 1) = 2.5. The
-// product of the means is 1.5 · 1.5 = 2.25, which would make the path 11% too
-// bright. With the ratios, r = (1, ½, 1, ½) after X₁ and (1, ¼, 1, ¼) after X₂.
-// Their mean is 0.625, and the hero's densities give 2 · 2 · 0.625 = 2.5.
+// For example, a BSDF draws X₁ and then X₂, each with the densities
+// (2, 1, 2, 1) for λ₀ … λ₃:
+//
+// - The density of the path is (1/4)(4 + 1 + 4 + 1) = 2.5.
+// - The product of the means is 1.5 · 1.5 = 2.25. It makes the path 11% too
+//   bright.
+// - The ratios are r = (1, ½, 1, ½) after X₁, and (1, ¼, 1, ¼) after X₂. Their
+//   mean is 0.625. With the hero's densities, 2 · 2 · 0.625 = 2.5.
 //
 // Sources:
 // - Alexander Wilkie, Sehera Nawaz, Marc Droske, Andrea Weidlich and
 //   Johannes Hanika, "Hero Wavelength Spectral Sampling", Computer Graphics
 //   Forum 33(4) (Eurographics Symposium on Rendering), 2014,
-//   doi:10.1111/cgf.12419; the density of a path is the mean of the four.
+//   doi:10.1111/cgf.12419. The density of a path is the mean of the four.
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering",
 //   4th edition, MIT Press, 2023, section 14.2.3: rescaled path probabilities,
 //   carried per wavelength.
@@ -71,8 +74,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::sampling {
 
-// rₖ for the four wavelengths of a path, in the path's order: finite, not
-// negative, and 1 for the hero, the first.
+// rₖ for the four wavelengths of a path, in the path's order. Each ratio is
+// finite and not negative. The first ratio is the hero's, and is 1.
 class HeroRatios {
  public:
   // The ratios of a path that has drawn nothing yet: 1 for every wavelength.
@@ -83,9 +86,9 @@ class HeroRatios {
   }
 
   // The ratios once the hero has drawn a sample with the densities `drawn`.
-  // Each is multiplied by its wavelength's density over the hero's. The hero
-  // drew the sample, so its density is above 0. A ratio too large for a float
-  // stays the largest float: its path then gives almost no light.
+  // Each ratio is multiplied by its wavelength's density over the hero's. The
+  // hero drew the sample, so its density is above 0. A ratio too large for a
+  // float stays the largest float. Its path then gives almost no light.
   template <typename D>
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr HeroRatios After(
       const SpectralDensity<D>& drawn) const UMBRA_NONBLOCKING {
@@ -112,9 +115,9 @@ class HeroRatios {
            static_cast<float>(kPathWavelengths);
   }
 
-  // D̃ of the file's description: (1/4) Σₖ rₖ pₖ for the four densities
-  // `density` of a sample. A wavelength whose ratio is 0 adds nothing, even
-  // where its density is infinite.
+  // D̃ of the file's description: (1/4) Σₖ rₖ pₖ, for the four densities
+  // `density` of a sample. A wavelength whose ratio is 0 adds nothing. It adds
+  // nothing even where its density is infinite.
   template <typename D>
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr D Mix(
       const SpectralDensity<D>& density) const UMBRA_NONBLOCKING {
