@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the rules that turn a RenderSettings prim into render products,
-// include/umbra/render/settings_products.h, on descriptions written by hand:
-// the implicit product of settings that name none, the precedence of
-// umbra:samplesPerPixel and its default, the vars left out, and each
-// settings a render cannot use. The render delegate and the coordinator
-// both convert through it, so these rules hold for both.
+// Tests of the rules that turn a RenderSettings prim into render products
+// (include/umbra/render/settings_products.h). The tests run on descriptions
+// written by hand. They cover:
+//
+// - the implicit product of settings that name none;
+// - the precedence of umbra:samplesPerPixel, and its default;
+// - the vars left out;
+// - each kind of settings that a render cannot use.
+//
+// The render delegate and the coordinator both convert through these rules.
+// So the rules hold for both.
 
 #include "umbra/render/settings_products.h"
 
@@ -22,7 +27,7 @@
 namespace umbra::render {
 namespace {
 
-// A product of one color var seen through /camera, named beauty.$F4.exr,
+// A product of one color var, seen through /camera, named beauty.$F4.exr,
 // of an 8 × 4 image.
 ProductDescription Beauty() {
   ProductDescription product;
@@ -53,11 +58,14 @@ SettingsDescription OneProduct() {
 constexpr ProductNaming kFrame12{.scene = "shots/shot010.usda",
                                  .time_code = 12.0};
 
-// An int authored on a prim.
+// umbra:samplesPerPixel authored on a prim as the int `value`.
 AuthoredSamples Samples(std::int32_t value) {
   return {.authored = SamplesAuthored::kInt, .value = value};
 }
 
+// A product's file has its frame expanded, and its window holds the pixels
+// of its dataWindowNDC. Here the left half of an 8 × 4 image at frame 12
+// gives beauty.0012.exr and a 4 × 4 window.
 TEST(SettingsProductsTest, ExpandsTheFileAndFindsTheWindow) {
   SettingsDescription settings = OneProduct();
   settings.products.at(0).framing.data_window_ndc = {0.0F, 0.0F, 0.5F, 1.0F};
@@ -67,7 +75,7 @@ TEST(SettingsProductsTest, ExpandsTheFileAndFindsTheWindow) {
   const RenderProduct& product = converted->products.at(0);
   EXPECT_EQ(product.path, "/Render/beauty");
   EXPECT_EQ(product.file, "beauty.0012.exr");
-  // The left half of 8 pixels' width: the 4 whose centers lie in it.
+  // The left half of 8 pixels' width holds the 4 whose centers lie in it.
   EXPECT_EQ(product.window.width(), 4);
   EXPECT_EQ(product.window.height(), 4);
   ASSERT_EQ(product.vars.size(), 1U);
@@ -76,12 +84,17 @@ TEST(SettingsProductsTest, ExpandsTheFileAndFindsTheWindow) {
   EXPECT_EQ(product.vars.at(0).channels, 4U);
 }
 
+// A product's samples per pixel default to 64 when neither the product nor
+// the settings author umbra:samplesPerPixel.
 TEST(SettingsProductsTest, SamplesPerPixelDefaultTo64) {
   const auto converted = ProductsOf(OneProduct(), kFrame12);
   ASSERT_TRUE(converted.has_value()) << converted.error().message();
   EXPECT_EQ(converted->products.at(0).samples_per_pixel, 64U);
 }
 
+// A product's own umbra:samplesPerPixel takes precedence over the settings'.
+// With 8 on the settings, a product of none takes 8 and a product of 2
+// takes 2.
 TEST(SettingsProductsTest, TheProductsSamplesTakePrecedenceOverTheSettings) {
   SettingsDescription settings = OneProduct();
   settings.samples_per_pixel = Samples(8);
@@ -93,6 +106,9 @@ TEST(SettingsProductsTest, TheProductsSamplesTakePrecedenceOverTheSettings) {
   EXPECT_EQ(converted->products.at(1).samples_per_pixel, 2U);
 }
 
+// umbra:samplesPerPixel must be an int above 0, and the error names the
+// prim. Here a product authors 0, and settings author a value of another
+// type.
 TEST(SettingsProductsTest, RefusesSamplesThatAreNotAnIntAboveZero) {
   SettingsDescription zero = OneProduct();
   zero.products.at(0).samples_per_pixel = Samples(0);
@@ -110,6 +126,8 @@ TEST(SettingsProductsTest, RefusesSamplesThatAreNotAnIntAboveZero) {
             "/Render/settings: umbra:samplesPerPixel must be an int above 0");
 }
 
+// Settings that name no product imply one product of a half color var. It
+// is named after the scene and takes the settings' framing and samples.
 TEST(SettingsProductsTest, SettingsWithNoProductsImplyOneColorProduct) {
   SettingsDescription settings;
   settings.path = "/Render/settings";
@@ -134,6 +152,9 @@ TEST(SettingsProductsTest, SettingsWithNoProductsImplyOneColorProduct) {
   EXPECT_EQ(product.vars.at(0).type, ChannelType::kHalf);
 }
 
+// A var that umbra does not render is left out and listed, and the product
+// keeps the others. Here umbra renders no primId, and refuses the primvar
+// xform as a matrix4d. The var depth renders as float.
 TEST(SettingsProductsTest, LeavesOutTheVarsUmbraDoesNotRender) {
   SettingsDescription settings = OneProduct();
   settings.products.at(0).vars.push_back({
@@ -169,13 +190,18 @@ TEST(SettingsProductsTest, LeavesOutTheVarsUmbraDoesNotRender) {
   EXPECT_EQ(converted->left_out.at(1).what, "xform as matrix4d");
 }
 
-// The message ProductsOf fails `settings` with, or "" when it converts them.
+// The message with which ProductsOf fails `settings`, or "" when it
+// converts them.
 std::string Refusal(const SettingsDescription& settings) {
   const auto converted = ProductsOf(settings, kFrame12);
   return converted.has_value() ? std::string()
                                : std::string(converted.error().message());
 }
 
+// Settings that a render cannot use fail with a message that names the
+// prim and what is wrong. The cases are a product of no orderedVars, of no
+// camera, of no var umbra renders and of an empty data window. The last is
+// settings of no product and no camera.
 TEST(SettingsProductsTest, RefusesWhatARenderCannotUse) {
   SettingsDescription no_vars = OneProduct();
   no_vars.products.at(0).vars.clear();
@@ -200,6 +226,8 @@ TEST(SettingsProductsTest, RefusesWhatARenderCannotUse) {
             "render settings /Render/settings have no camera");
 }
 
+// Each conformPolicy token gives its policy, and an empty token gives
+// expandAperture, UsdRender's fallback.
 TEST(ConformPolicyOfTest, ReadsEachTokenAndFallsBackToExpand) {
   using enum device::AspectRatioConformPolicy;
   EXPECT_EQ(ConformPolicyOf("cropAperture"), kCropAperture);

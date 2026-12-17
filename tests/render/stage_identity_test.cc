@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of a stage's identity, include/umbra/render/stage_identity.h: the
-// digest of its layers, read from their files or their text, and what a
-// coordinator says differs when a render node's identity is not its own.
-// The identities compared are built by hand, so that each difference is the
-// only one.
+// Tests of the stage identity (include/umbra/render/stage_identity.h). They
+// cover the digest of the layers, read from their files or their text. They
+// cover what a coordinator says differs when a render node's identity is not
+// its own. The tests build the compared identities by hand, so each
+// difference is the only one.
 
 #include "umbra/render/stage_identity.h"
 
@@ -25,9 +25,12 @@
 namespace umbra::render {
 namespace {
 
-// A directory of the test's own, removed with everything in it.
+// A directory of the test's own. Its destructor removes it with everything
+// in it.
 class ScratchDirectory {
  public:
+  // Creates the directory under the system's temporary directory. Its name
+  // holds this object's address, so no two live directories share it.
   ScratchDirectory()
       : path_(std::filesystem::temp_directory_path() /
               ("umbra-stage-identity-" +
@@ -43,12 +46,17 @@ class ScratchDirectory {
     std::filesystem::remove_all(path_, ignored);
   }
 
+  // See path_.
   [[nodiscard]] const std::filesystem::path& path() const { return path_; }
 
  private:
+  // The directory's absolute path.
   std::filesystem::path path_;
 };
 
+// A layer's digest is the SHA-1 of its bytes, whether a file holds them or
+// the layer holds them as text. A file and a text of the same bytes give
+// the same 40 hex digits.
 TEST(StageIdentityTest, DigestsALayerByItsFileOrItsText) {
   const ScratchDirectory scratch;
   const std::filesystem::path file = scratch.path() / "shot.usda";
@@ -69,6 +77,8 @@ TEST(StageIdentityTest, DigestsALayerByItsFileOrItsText) {
   EXPECT_EQ(digests->at(0).sha1.size(), 40U);
 }
 
+// Digesting fails when a layer's file cannot be read. Here the file is
+// missing.
 TEST(StageIdentityTest, DigestingALayerThatCannotBeReadFails) {
   const ScratchDirectory scratch;
   const std::string missing = (scratch.path() / "gone.usda").string();
@@ -79,6 +89,8 @@ TEST(StageIdentityTest, DigestingALayerThatCannotBeReadFails) {
   EXPECT_FALSE(DigestLayers(layers).has_value());
 }
 
+// The process always has a color configuration: a source to name it, and
+// a SHA-1 of 40 hex digits.
 TEST(StageIdentityTest, ThisProcessHasAColorConfiguration) {
   const auto config = ThisColorConfig();
 
@@ -96,10 +108,13 @@ StageIdentity Shot() {
   };
 }
 
+// An identity differs in nothing from itself.
 TEST(StageIdentityTest, TheSameIdentityDiffersInNothing) {
   EXPECT_EQ(IdentityDifference(Shot(), Shot()), std::nullopt);
 }
 
+// The order of the layers counts for nothing. The shot with its two layers
+// swapped is the same shot.
 TEST(StageIdentityTest, TheOrderOfTheLayersDiffersInNothing) {
   StageIdentity reordered = Shot();
   std::swap(reordered.layers.at(0), reordered.layers.at(1));
@@ -107,6 +122,8 @@ TEST(StageIdentityTest, TheOrderOfTheLayersDiffersInNothing) {
   EXPECT_EQ(IdentityDifference(Shot(), reordered), std::nullopt);
 }
 
+// A layer of another digest is named as the difference. Here the render
+// node's ball differs.
 TEST(StageIdentityTest, NamesALayerOfAnotherDigest) {
   StageIdentity other = Shot();
   other.layers.at(1).sha1 = "dddd";
@@ -115,6 +132,8 @@ TEST(StageIdentityTest, NamesALayerOfAnotherDigest) {
             "another layers' digest: /assets/ball.usda differs");
 }
 
+// A layer that only one side used is named, whichever side used it. Here
+// the render node lacks the ball, or has a cup the coordinator lacks.
 TEST(StageIdentityTest, NamesALayerOnlyOneSideUsed) {
   StageIdentity fewer = Shot();
   fewer.layers.pop_back();
@@ -128,6 +147,8 @@ TEST(StageIdentityTest, NamesALayerOnlyOneSideUsed) {
             "coordinator's");
 }
 
+// Color configurations of different texts are a difference that names
+// both sources.
 TEST(StageIdentityTest, NamesBothColorConfigurations) {
   StageIdentity other = Shot();
   other.color_config = {.source = "/studio/ocio/config.ocio", .sha1 = "ffff"};
@@ -137,6 +158,8 @@ TEST(StageIdentityTest, NamesBothColorConfigurations) {
             "the render node's /studio/ocio/config.ocio");
 }
 
+// A color configuration is compared by its text, not its source. The same
+// text read from another path differs in nothing.
 TEST(StageIdentityTest, AConfigurationOfTheSameTextFromAnotherPathIsTheSame) {
   StageIdentity other = Shot();
   other.color_config.source = "/mnt/ocio/config.ocio";

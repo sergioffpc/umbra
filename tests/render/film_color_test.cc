@@ -19,10 +19,12 @@
 namespace umbra::render {
 namespace {
 
-// A pixel of a film's light shows the ACEScg color whose XYZ it holds,
-// negative channels included, and its alpha as it is.
+// A pixel of light shows the ACEScg color whose XYZ it holds, and keeps its
+// alpha. Three pixels show it: ACEScg's white, an ordinary color, and a
+// color outside the ACEScg triangle, whose red channel is negative.
 TEST(FilmColorTest, ShowsTheAcescgOfItsXyzAndKeepsTheAlpha) {
-  // One of ACEScg's white, one ordinary and one outside its triangle.
+  // ACEScg's white, an ordinary color, and a color outside the ACEScg
+  // triangle.
   constexpr std::array<std::array<float, 4>, 3> kPixels = {
       {
           {1.0F, 1.0F, 1.0F, 1.0F},
@@ -47,7 +49,8 @@ TEST(FilmColorTest, ShowsTheAcescgOfItsXyzAndKeepsTheAlpha) {
   }
 }
 
-// A plane that holds what its var shows is shown as it is.
+// A plane that holds no light is shown as it is. A plane of five floats,
+// one negative, comes out unchanged.
 TEST(FilmColorTest, CopiesAPlaneThatHoldsNoLight) {
   const std::vector<float> plane = {0.0F, -1.0F, 7.5F, 0.25F, 3.0F};
   std::vector<float> shown(plane.size());

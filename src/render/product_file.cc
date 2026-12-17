@@ -3,18 +3,19 @@
 //
 // How a render writes a render product.
 //
-// 1. Make one OpenEXR layer per render var, in the product's order, viewing
-//    the var's pixels in place: no copy is made.
-// 2. Convert the camera's transform and projection to the row-major float
-//    arrays the file's worldToCamera and worldToNDC attributes hold.
-// 3. Tell what its colors mean, ACEScg's chromaticities, so that a viewer or
-//    a compositor needs no one to say it.
-// 4. Give the file the stage's time codes per second as its frame rate,
-//    an exact fraction, whenever it has a time code and FrameRateOf finds
-//    one, so that a sequence of files tells how fast it plays.
-// 5. Hand the image to OpenImageIO through umbra::ext::oiio::WriteExr,
-//    which writes a .tmp file beside it and then replaces the file, so a
-//    failed write leaves the previous file as it was.
+// 1. WriteProduct makes one OpenEXR layer per render var, in the product's
+//    order. Each layer views the var's pixels in place, with no copy.
+// 2. It converts the camera's transform and projection to the row-major
+//    float arrays of the file's worldToCamera and worldToNDC attributes.
+// 3. It records what the colors mean: ACEScg's chromaticities. So a viewer
+//    or a compositor needs no one to say it.
+// 4. It gives the file the stage's time codes per second as its frame rate,
+//    an exact fraction. It does so whenever the file has a time code and
+//    FrameRateOf finds a rate. So a sequence of files tells how fast it
+//    plays.
+// 5. It hands the image to OpenImageIO through umbra::ext::oiio::WriteExr.
+//    WriteExr writes a .tmp file beside the file, then replaces the file. So
+//    a failed write leaves the previous file as it was.
 
 #include "umbra/render/product_file.h"
 
@@ -37,7 +38,7 @@
 namespace umbra::render {
 namespace {
 
-// The stage's `time_codes_per_second` as the file's framesPerSecond, or none
+// The stage's `time_codes_per_second` as the file's framesPerSecond. None
 // when it is no rate (see FrameRateOf).
 std::optional<ext::oiio::ExrRational> RationalOf(double time_codes_per_second) {
   return FrameRateOf(time_codes_per_second).transform([](FrameRate rate) {
@@ -67,8 +68,8 @@ std::expected<ext::oiio::ExrWritten, core::Error> WriteProduct(
     });
   }
   const std::string software = std::format("umbra {}", core::Version());
-  // The data window is the product's pixel window, its origin in pixels of
-  // the display window, which is the resolution.
+  // The data window is the product's pixel window. Its origin is in pixels
+  // of the display window, which is the resolution.
   return ext::oiio::WriteExr({
       .file = product.file,
       .resolution = product.resolution,

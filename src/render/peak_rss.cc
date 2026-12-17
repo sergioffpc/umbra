@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Reads the peak RSS from getrusage(RUSAGE_SELF), whose ru_maxrss Linux
-// gives in KiB. What it is: see include/umbra/render/peak_rss.h.
+// Reads the peak RSS from getrusage(RUSAGE_SELF). Linux gives its
+// ru_maxrss in KiB. What the peak RSS is: see
+// include/umbra/render/peak_rss.h.
 
 #include "umbra/render/peak_rss.h"
 

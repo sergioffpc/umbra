@@ -1,28 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The rules that turn a RenderSettings prim into the render products a
-// render writes, in one place: the render delegate reads the prim through
-// Hydra and the coordinator of a distributed render through UsdRender
-// without Hydra (include/umbra/ext/usd/render_settings.h), and each only
-// describes what it read as a SettingsDescription, so that a render node's
-// film of a product and the coordinator's agree plane for plane
-// (docs/adr/0035-only-the-render-node-renders.md).
+// The rules that turn a RenderSettings prim into the render products that a
+// render writes, in one place. Two readers describe the prim:
 //
-// A RenderSettings prim names its camera and its products, each with its
-// file, camera, framing and render vars, the framing inherited from the
-// settings where a product does not author it; see
+// - the render delegate reads it through Hydra;
+// - the coordinator of a distributed render reads it through UsdRender,
+//   without Hydra (include/umbra/ext/usd/render_settings.h).
+//
+// Each reader only describes what it read as a SettingsDescription. So a
+// render node's partial film of a product and the coordinator's product film
+// agree plane for plane (docs/adr/0035-only-the-render-node-renders.md).
+//
+// A RenderSettings prim names its camera and its products. Each product has
+// its file, camera, framing and render vars. A product inherits the framing
+// from the settings where it does not author it; see
 // include/umbra/ext/usd/render_settings.h. Both readers resolve that
-// inheritance; what is left here is what umbra makes of it: the implicit
-// product of settings that name none, the vars umbra renders
-// (include/umbra/render/render_vars.h), the samples per pixel, the N of a
-// pixel's Monte Carlo estimate (include/umbra/sampling/sampler.h), and the
-// pixels of each product's data window (include/umbra/device/image.h).
+// inheritance. This file holds what umbra makes of the result:
 //
-// What only the camera model gives, a product's camera id, worldToCamera,
-// worldToNDC and its file's pixel aspect ratio under its conform policy, is
-// left to the render delegate, which evaluates the cameras; where a
-// product's file is written, to the coordinator, which writes it.
+// - the implicit product of settings that name none;
+// - the vars umbra renders (include/umbra/render/render_vars.h);
+// - the samples per pixel, the N of a pixel's Monte Carlo estimate
+//   (include/umbra/sampling/sampler.h);
+// - the pixels of each product's data window (include/umbra/device/image.h).
+//
+// Some values only the camera model gives: a product's camera id,
+// worldToCamera, worldToNDC, and its file's pixel aspect ratio under its
+// conform policy. The render delegate evaluates the cameras and sets them.
+// The coordinator writes a product's file, and decides where it goes.
 
 #pragma once
 
@@ -43,7 +48,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render {
 
-// The default of umbra:samplesPerPixel: the Monte Carlo estimate of each
+// The default of umbra:samplesPerPixel. The Monte Carlo estimate of each
 // pixel averages this many camera rays (include/umbra/sampling/sampler.h).
 inline constexpr std::uint32_t kDefaultSamplesPerPixel = 64;
 
@@ -51,31 +56,32 @@ inline constexpr std::uint32_t kDefaultSamplesPerPixel = 64;
 enum class SamplesAuthored : std::uint8_t {
   // No value: the attribute is absent, or declared without one.
   kNo,
-  // An int, of any sign: ProductsOf checks that it is above 0.
+  // An int, of any sign. ProductsOf checks that it is above 0.
   kInt,
   // A value of another type, which ProductsOf refuses.
   kOtherType,
 };
 
 // umbra:samplesPerPixel as a RenderSettings or RenderProduct prim authors it
-// at the time code read, unchecked.
+// at the time code read. Nothing checks it here.
 struct AuthoredSamples {
-  // Whether it is authored, and as an int.
+  // Whether the value is authored, and whether as an int.
   SamplesAuthored authored = SamplesAuthored::kNo;
   // The int when authored is kInt; 0 otherwise.
   std::int32_t value = 0;
 };
 
-// The attributes a RenderProduct shares with its RenderSettings,
-// UsdRenderSettingsBase's, resolved for one prim: its own where it authors
-// them, else the settings', else UsdRender's fallbacks below.
+// The attributes that a RenderProduct shares with its RenderSettings, those
+// of UsdRenderSettingsBase, resolved for one prim. Each is the prim's own
+// where it authors it, else the settings', else UsdRender's fallback below.
 struct SettingsFraming {
   // In pixels, width then height.
   std::array<std::int32_t, 2> resolution{2048, 1080};
   // A pixel's width over its height.
   float pixel_aspect_ratio = 1.0F;
-  // The conformPolicy token ("expandAperture", "cropAperture", ...); one
-  // umbra does not know, or none, is expandAperture (ConformPolicyOf).
+  // The conformPolicy token ("expandAperture", "cropAperture", ...). A token
+  // that umbra does not know, or none, means expandAperture
+  // (ConformPolicyOf).
   std::string aspect_ratio_conform_policy = "expandAperture";
   // xmin, ymin, xmax, ymax in NDC of the aperture.
   std::array<float, 4> data_window_ndc{0.0F, 0.0F, 1.0F, 1.0F};
@@ -87,23 +93,25 @@ struct SettingsFraming {
 
 // Whether a RenderVar prim authors its dataType.
 enum class DataTypeAuthored : std::uint8_t {
-  // It takes the schema's fallback, color3f, which gives half channels.
+  // The prim takes the schema's fallback, color3f, which gives half
+  // channels.
   kNo,
-  // It authors one, which gives the channel type ChannelTypeOf reads of it
+  // The prim authors one. ChannelTypeOf reads the channel type from it
   // (include/umbra/render/render_vars.h).
   kYes,
 };
 
 // A RenderVar prim a product orders.
 struct VarDescription {
-  // The prim's name ("color"), its layer's name in the product's file.
+  // The prim's name ("color"), which names its layer in the product's
+  // file.
   std::string name;
-  // Its sourceType: "raw", "primvar", "lpe" or "intrinsic".
+  // The prim's sourceType: "raw", "primvar", "lpe" or "intrinsic".
   std::string source_type;
-  // Its sourceName; empty when unauthored, and the var is then the quantity
-  // it is named after.
+  // The prim's sourceName. It is empty when unauthored, and the var is then
+  // the quantity it is named after.
   std::string source_name;
-  // Its dataType, or the schema's fallback, color3f.
+  // The prim's dataType, or the schema's fallback, color3f.
   std::string data_type;
   // Whether the prim authors its dataType.
   DataTypeAuthored data_type_authored = DataTypeAuthored::kNo;
@@ -113,79 +121,89 @@ struct VarDescription {
 struct ProductDescription {
   // The prim's path ("/Render/beauty").
   std::string path;
-  // Its productName, its frame tokens unexpanded; empty when unauthored.
+  // The prim's productName, its frame tokens unexpanded. It is empty when
+  // unauthored.
   std::string name;
-  // The path of the camera it sees through, its own or the settings';
-  // empty for none.
+  // The path of the camera the product sees through, its own or the
+  // settings'. It is empty for none.
   std::string camera;
-  // Its framing, inheritance resolved.
+  // The product's framing, its inheritance resolved.
   SettingsFraming framing;
-  // Its own umbra:samplesPerPixel, which takes precedence over the
-  // settings'.
+  // The product's own umbra:samplesPerPixel, which takes precedence over
+  // the settings'.
   AuthoredSamples samples_per_pixel;
-  // Its orderedVars, in their order.
+  // The product's orderedVars, in their order.
   std::vector<VarDescription> vars;
 };
 
 // A RenderSettings prim at one time code, as a reader of the stage
-// describes it with no OpenUSD type.
+// describes it, with no OpenUSD type.
 struct SettingsDescription {
   // The prim's path ("/Render/final").
   std::string path;
-  // The path of the camera it names; empty for none.
+  // The path of the camera the settings name; empty for none.
   std::string camera;
-  // Its own framing, which the implicit product takes.
+  // The settings' own framing, which the implicit product takes.
   SettingsFraming framing;
-  // Its umbra:samplesPerPixel.
+  // The settings' umbra:samplesPerPixel.
   AuthoredSamples samples_per_pixel;
-  // Its products, in their order; empty when it names none.
+  // The settings' products, in their order; empty when they name none.
   std::vector<ProductDescription> products;
 };
 
 // What names the files of a frame's products.
 struct ProductNaming {
-  // The scene's file, whose stem names the implicit product's file.
+  // The scene's file. Its stem names the implicit product's file.
   std::string_view scene;
-  // The frame's time code, which expands the files' frame tokens; none for
+  // The frame's time code, which expands the files' frame tokens. None for
   // the default time.
   std::optional<double> time_code;
 };
 
-// A var a product orders that umbra does not render, and so leaves out.
+// A var that a product orders and umbra does not render. umbra leaves it
+// out.
 struct LeftOutVar {
   // The path of the product that orders it.
   std::string product;
-  // Its source's name ("primId"), and for a primvar refused for its
-  // dataType, that dataType too ("xform as matrix4d").
+  // The name of the var's source ("primId"). For a var refused for its
+  // dataType, the dataType follows ("xform as matrix4d").
   std::string what;
 };
 
 // The products of a frame, and the vars left out of them.
 struct SettingsProducts {
-  // One per described product, in their order, or the implicit one alone
-  // when the settings describe none.
+  // One product per described product, in their order. The implicit one
+  // alone, when the settings describe none.
   std::vector<RenderProduct> products;
-  // In the order the products order them.
+  // The vars left out, in the order in which the products order them.
   std::vector<LeftOutVar> left_out;
 };
 
-// The policy a conformPolicy token names: expandAperture, UsdRender's
-// fallback, for one umbra does not know or none.
+// The policy that a conformPolicy token names. A token that umbra does not
+// know, or none, gives expandAperture, UsdRender's fallback.
 [[nodiscard]] device::AspectRatioConformPolicy ConformPolicyOf(
     std::string_view token);
 
-// The products `settings` describe at the frame `naming` gives, or their
-// implicit one when they name none: named after the scene's file, of one
-// half color var, framed as the settings are. Each product's file is its
-// productName with the frame expanded, not yet resolved against a directory
-// nor prepared; its window is the pixels of its data window, its vars those
-// umbra renders, and its samples per pixel its own umbra:samplesPerPixel,
-// else the settings', else kDefaultSamplesPerPixel. Its camera id and its
-// camera's transforms are left at their defaults. Fails with
-// kInvalidArgument when a product has no camera, no orderedVars or no var
-// umbra renders, settings that name no product have no camera, a data
-// window holds no pixel, or an umbra:samplesPerPixel, a product's or the
-// settings', is not an int above 0.
+// The products that `settings` describe, at the frame that `naming` gives.
+// Settings that name no product give their implicit product instead. The
+// implicit product is named after the scene's file, holds one half color
+// var, and is framed as the settings are. Each product gets:
+//
+// - its file: its productName with the frame expanded, neither resolved
+//   against a directory nor prepared;
+// - its window: the pixels of its data window;
+// - its vars: those that umbra renders;
+// - its samples per pixel: its own umbra:samplesPerPixel, else the
+//   settings', else kDefaultSamplesPerPixel.
+//
+// Its camera id and its camera's transforms stay at their defaults. Fails
+// with kInvalidArgument when:
+//
+// - a product has no orderedVars, no camera or no var that umbra renders;
+// - settings that name no product have no camera;
+// - an umbra:samplesPerPixel, a product's or the settings', is not an int
+//   above 0;
+// - a data window holds no pixel.
 [[nodiscard]] std::expected<SettingsProducts, core::Error> ProductsOf(
     const SettingsDescription& settings, const ProductNaming& naming);
 
