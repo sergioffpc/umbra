@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How `umbra stats` reads the fields of a stats file and formats the parts
+// of a line. See apps/umbra/stats_fields.h.
+
+#include "stats_fields.h"
+
+#include <chrono>
+#include <cstdint>
+#include <format>
+#include <initializer_list>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <variant>
+
+#include "umbra/core/number_format.h"
+#include "umbra/core/plural.h"
+#include "umbra/core/safety.h"
+#include "umbra/ext/json/json.h"
+
+namespace umbra::stats {
+
+using ::umbra::ext::json::Array;
+using ::umbra::ext::json::Find;
+using ::umbra::ext::json::Object;
+using ::umbra::ext::json::Value;
+
+namespace {
+
+// `value` as a number, whichever kind of number it holds.
+std::optional<double> AsNumber(const Value& value) {
+  const Value::Data& data = value.data();
+  if (const auto* const whole = std::get_if<std::uint64_t>(&data)) {
+    return static_cast<double>(*whole);
+  }
+  if (const auto* const signed_whole = std::get_if<std::int64_t>(&data)) {
+    return static_cast<double>(*signed_whole);
+  }
+  if (const auto* const number = std::get_if<double>(&data)) {
+    return *number;
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+std::optional<double> Number(const Value& object, std::string_view name) {
+  const Value* const member = Find(object, name);
+  return member == nullptr ? std::nullopt : AsNumber(*member);
+}
+
+std::optional<std::uint64_t> Count(const Value& object, std::string_view name) {
+  const Value* const member = Find(object, name);
+  if (member == nullptr) {
+    return std::nullopt;
+  }
+  if (const auto* const whole = std::get_if<std::uint64_t>(&member->data())) {
+    return *whole;
+  }
+  return std::nullopt;
+}
+
+std::string_view Text(const Value& object, std::string_view name) {
+  const Value* const member = Find(object, name);
+  const auto* const text =
+      member == nullptr ? nullptr : std::get_if<std::string>(&member->data());
+  return text == nullptr ? std::string_view() : std::string_view(*text);
+}
+
+std::span<const Value> Elements(const Value& object, std::string_view name) {
+  const Value* const member = Find(object, name);
+  const auto* const elements =
+      member == nullptr ? nullptr : std::get_if<Array>(&member->data());
+  return elements == nullptr ? std::span<const Value>()
+                             : std::span<const Value>(*elements);
+}
+
+const Value* UMBRA_NULLABLE Child(const Value& object, std::string_view name) {
+  const Value* const member = Find(object, name);
+  return member != nullptr && std::holds_alternative<Object>(member->data())
+             ? member
+             : nullptr;
+}
+
+std::string Duration(double seconds) {
+  return core::FormatDuration(std::chrono::duration<double>(seconds));
+}
+
+std::string Percent(double part, double whole) {
+  return std::format("{:.0f}%", whole > 0.0 ? 100.0 * part / whole : 0.0);
+}
+
+std::string Counted(std::uint64_t count, std::string_view singular,
+                    std::string_view plural) {
+  return std::format("{} {}", core::FormatCount(count),
+                     core::Plural(count, singular, plural));
+}
+
+std::string Joined(std::initializer_list<std::string> parts) {
+  std::string line;
+  for (const std::string& part : parts) {
+    if (!part.empty()) {
+      line += line.empty() ? part : ", " + part;
+    }
+  }
+  return line;
+}
+
+std::string CountPart(std::optional<std::uint64_t> count,
+                      std::string_view singular, std::string_view plural) {
+  return count.has_value() ? Counted(*count, singular, plural) : std::string();
+}
+
+std::string NumberPart(std::optional<std::uint64_t> count) {
+  return count.has_value() ? core::FormatCount(*count) : std::string();
+}
+
+std::string DurationPart(std::optional<double> seconds,
+                         std::string_view label) {
+  if (!seconds.has_value()) {
+    return {};
+  }
+  return label.empty() ? Duration(*seconds)
+                       : std::format("{} {}", label, Duration(*seconds));
+}
+
+std::string BytesPart(std::optional<std::uint64_t> bytes,
+                      std::string_view label) {
+  if (!bytes.has_value()) {
+    return {};
+  }
+  return label.empty() ? core::FormatBytes(*bytes)
+                       : std::format("{} {}", core::FormatBytes(*bytes), label);
+}
+
+ProductTimes ProductTimesOf(const Value& report) {
+  ProductTimes times;
+  for (const Value& product : Elements(report, "products")) {
+    if (const Value* const denoise = Child(product, "denoise")) {
+      times.denoise += Number(*denoise, "seconds").value_or(0.0);
+      ++times.denoised;
+    }
+    if (const Value* const write = Child(product, "write")) {
+      times.write += Number(*write, "seconds").value_or(0.0);
+    }
+  }
+  return times;
+}
+
+std::string SceneOf(const Value& report) {
+  const Value* const run = Child(report, "run");
+  return run == nullptr ? std::string("unknown")
+                        : std::format("{}, {}", Text(*run, "scene"),
+                                      Text(*run, "settings"));
+}
+
+std::string BuildOf(const Value& report) {
+  const Value* const run = Child(report, "run");
+  if (run == nullptr) {
+    return "umbra unknown";
+  }
+  const std::string_view commit = Text(*run, "commit");
+  return commit.empty()
+             ? std::format("umbra {}", Text(*run, "umbra"))
+             : std::format("umbra {} ({})", Text(*run, "umbra"), commit);
+}
+
+}  // namespace umbra::stats

@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Checks how `umbra stats --against` compares a run with a base run
+// (apps/umbra/stats_compare.h). The tests check that:
+// - one frame shows each phase's new time, then the base's and the change;
+// - a phase of a second or more that changed by over 5% is marked;
+// - a figure that shows the same in both runs shows no change;
+// - devices are matched by their name, summed over the render nodes, and a
+//   device of one run alone is named;
+// - several frames show the totals of the frames in both runs, a line per
+//   frame, and the frames only one run holds;
+// - a total is marked by its time a frame, not by its sum;
+// - consecutive frames that one run alone holds are named as a range;
+// - runs that share no frame are refused, naming each run's frames;
+// - a base of another scene is named beside its build, with a warning;
+// - the JSON holds each run's identity and totals, each frame's pair of
+//   figures, and the frames one run alone holds.
+//
+// The reports are written here as the coordinator writes them, with only
+// the fields the comparison reads.
+
+#include "stats_compare.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <format>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "stats_files.h"
+#include "umbra/core/error.h"
+#include "umbra/core/safety.h"
+#include "umbra/ext/json/json.h"
+
+namespace umbra::umbra {
+namespace {
+
+using ::umbra::core::ErrorCode;
+using ::umbra::stats::ComparedReport;
+using ::umbra::stats::CompareText;
+using ::umbra::stats::FrameFile;
+
+// The figures of one frame of a run, as its report holds them.
+struct Figures {
+  // The run's build.
+  std::string_view umbra = "0.5.0";
+  // See umbra.
+  std::string_view commit = "a1b2c3d4e5f6";
+  // The scene the run rendered.
+  std::string_view scene = "examples/cornell_box.usda";
+  // The frame's time code, as JSON: a number, or null.
+  std::string_view frame = "1001";
+  // The frame's time, and its phases' times, in seconds.
+  double seconds = 31.2;
+  // See seconds.
+  double render = 30.1;
+  // See seconds.
+  double denoise = 0.845;
+  // See seconds.
+  double write = 0.096;
+  // See seconds.
+  double sync = 2.31;
+  // See seconds.
+  double commit_seconds = 3.12;
+  // The coordinator's peak memory.
+  std::uint64_t peak_rss_bytes = 1073741824;
+  // The passes of cpu0, the time it rendered them, and its time waiting.
+  std::uint64_t passes = 384;
+  // See passes.
+  double device_seconds = 30.72;
+  // See passes.
+  double waiting = 0.7;
+};
+
+// The report of the frame that `figures` describe, rendered by render node
+// 1 on cpu0.
+FrameFile Frame(const Figures& figures) {
+  const std::string text = std::format(
+      R"({{"schema":3,"run":{{"umbra":"{}","commit":"{}",)"
+      R"("scene":"{}","settings":"/Render/final"}},)"
+      R"("frame":{},"seconds":{},"render_seconds":{},"peak_rss_bytes":{},)"
+      R"("products":[{{"file":"beauty.exr","denoise":{{"seconds":{}}},)"
+      R"("write":{{"seconds":{}}}}}],)"
+      R"("render_nodes":[{{"number":1,"host":"render-01",)"
+      R"("sync":{{"seconds":{}}},"commit_seconds":{},)"
+      R"("devices":[{{"name":"cpu0","kind":"cpu","passes":{},)"
+      R"("products":[{{"passes":{},"seconds":{}}}],)"
+      R"("waiting_seconds":{}}}]}}]}})",
+      figures.umbra, figures.commit, figures.scene, figures.frame,
+      figures.seconds, figures.render, figures.peak_rss_bytes, figures.denoise,
+      figures.write, figures.sync, figures.commit_seconds, figures.passes,
+      figures.passes, figures.device_seconds, figures.waiting);
+  auto report = ext::json::Parse(text);
+  EXPECT_TRUE(report.has_value()) << report.error().message();
+  return {
+      .path = {},
+      .report = report.has_value() ? std::move(*report) : ext::json::Value()};
+}
+
+// The frame of the base run, and the same frame of a run that renders it
+// faster with a later build.
+const Figures kBase{};
+const Figures kFaster{
+    .umbra = "0.6.0",
+    .commit = "0fcdbdb02ceb",
+    .seconds = 27.8,
+    .render = 26.7,
+    .denoise = 0.851,
+    .write = 0.094,
+    .sync = 2.28,
+    .commit_seconds = 1.40,
+    .peak_rss_bytes = 1181116006,
+    .device_seconds = 26.6667,
+    .waiting = 0.3,
+};
+
+TEST(StatsCompareTest, AFrameShowsEachPhaseNewFirstThenTheBaseAndTheChange) {
+  const std::vector<FrameFile> base = {Frame(kBase)};
+  const std::vector<FrameFile> current = {Frame(kFaster)};
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_EQ(*text,
+            "Run: examples/cornell_box.usda, /Render/final\n"
+            "  base: umbra 0.5.0 (a1b2c3d4e5f6)\n"
+            "  new: umbra 0.6.0 (0fcdbdb02ceb)\n"
+            "Frame 1001: 27.80 s (was 31.20 s, −11%)\n"
+            "  render: 26.70 s (was 30.10 s, −11%) *\n"
+            "  denoise: 851 ms (was 845 ms, +1%)\n"
+            "  write: 94 ms (was 96 ms, −2%)\n"
+            "  sync: 2.28 s (was 2.31 s, −1%)\n"
+            "  commit: 1.40 s (was 3.12 s, −55%) *\n"
+            "  peak RSS: 1.1 GiB (was 1.0 GiB, +10%), coordinator\n"
+            "Device cpu0\n"
+            "  rate: 14.4 passes/s (was 12.5 passes/s, +15%)\n"
+            "  waiting: 300 ms (was 700 ms, −57%)\n");
+}
+
+// A frame of `seconds`, of which `render` rendered, at time code `frame`.
+// Its other figures are kBase's.
+FrameFile FrameAt(std::string_view frame, double seconds, double render) {
+  Figures figures = kBase;
+  figures.frame = frame;
+  figures.seconds = seconds;
+  figures.render = render;
+  figures.denoise = 0.5;
+  figures.write = 0.1;
+  return Frame(figures);
+}
+
+TEST(StatsCompareTest, FramesShowTheTotalsOfThoseInBothAndALineEach) {
+  const std::vector<FrameFile> base = {
+      FrameAt("1", 10.0, 8.0),
+      FrameAt("2", 12.0, 9.0),
+      FrameAt("3", 11.0, 8.0),
+  };
+  const std::vector<FrameFile> current = {
+      FrameAt("1", 9.0, 7.0),
+      FrameAt("2", 10.0, 8.0),
+      FrameAt("4", 9.0, 7.0),
+  };
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_EQ(*text,
+            "Run: examples/cornell_box.usda, /Render/final\n"
+            "  base: umbra 0.5.0 (a1b2c3d4e5f6)\n"
+            "  new: umbra 0.5.0 (a1b2c3d4e5f6)\n"
+            "Frames 1 to 2: 2 frames in both\n"
+            "  render: 15.00 s (was 17.00 s, −12%), 7.50 s a frame "
+            "(was 8.50 s) *\n"
+            "  denoise: 1.00 s (was 1.00 s), 500 ms a frame (was 500 ms)\n"
+            "  write: 200 ms (was 200 ms), 100 ms a frame (was 100 ms)\n"
+            "  sync: 4.62 s (was 4.62 s), 2.31 s a frame (was 2.31 s)\n"
+            "  commit: 6.24 s (was 6.24 s), 3.12 s a frame (was 3.12 s)\n"
+            "  slowest frame: 2, 10.00 s (was 12.00 s, −17%)\n"
+            "  peak RSS: 1.0 GiB (was 1.0 GiB), coordinator\n"
+            "Frame 1: 9.00 s (was 10.00 s, −10%)\n"
+            "Frame 2: 10.00 s (was 12.00 s, −17%)\n"
+            "Only in the base: frame 3\n"
+            "Only in the new run: frame 4\n");
+}
+
+TEST(StatsCompareTest, ATotalIsMarkedByItsTimeAFrame) {
+  // Each frame renders in 600 ms, then 300 ms: half the time, but under a
+  // second a frame. Their sum, 1.80 s, is not marked.
+  const std::vector<FrameFile> base = {
+      FrameAt("1", 1.0, 0.6),
+      FrameAt("2", 1.0, 0.6),
+      FrameAt("3", 1.0, 0.6),
+  };
+  const std::vector<FrameFile> current = {
+      FrameAt("1", 0.7, 0.3),
+      FrameAt("2", 0.7, 0.3),
+      FrameAt("3", 0.7, 0.3),
+  };
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(text->contains(
+      "\n  render: 900 ms (was 1.80 s, −50%), 300 ms a frame (was 600 ms)\n"))
+      << *text;
+}
+
+TEST(StatsCompareTest, ConsecutiveFramesOfOneRunAreNamedAsARange) {
+  std::vector<FrameFile> base = {FrameAt("1", 1.0, 0.6)};
+  for (const std::string_view frame : {"5", "25", "26", "27", "28"}) {
+    base.push_back(FrameAt(frame, 1.0, 0.6));
+  }
+  const std::vector<FrameFile> current = {FrameAt("1", 1.0, 0.6)};
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(text->ends_with("\nOnly in the base: frames 5, 25 to 28\n"))
+      << *text;
+}
+
+// A frame rendered by two render nodes, each with a cpu0 of `passes`
+// passes in 10 s and 100 ms waiting. The first also holds `device`, if any.
+FrameFile TwoRenderNodes(std::uint64_t passes, std::string_view device) {
+  const std::string cpu =
+      std::format(R"({{"name":"cpu0","kind":"cpu","passes":{0},)"
+                  R"("products":[{{"passes":{0},"seconds":10.0}}],)"
+                  R"("waiting_seconds":0.1}})",
+                  passes);
+  const std::string other =
+      device.empty()
+          ? std::string()
+          : std::format(R"(,{{"name":"{}","kind":"gpu","passes":10,)"
+                        R"("products":[{{"passes":10,"seconds":10.0}}],)"
+                        R"("waiting_seconds":0.0}})",
+                        device);
+  const std::string text = std::format(
+      R"({{"schema":3,"run":{{"umbra":"0.5.0","commit":"a1b2c3d4e5f6",)"
+      R"("scene":"examples/cornell_box.usda","settings":"/Render/final"}},)"
+      R"("frame":null,"seconds":12.0,"render_seconds":10.0,)"
+      R"("render_nodes":[{{"number":1,"devices":[{0}{1}]}},)"
+      R"({{"number":2,"devices":[{0}]}}]}})",
+      cpu, other);
+  auto report = ext::json::Parse(text);
+  EXPECT_TRUE(report.has_value()) << report.error().message();
+  return {
+      .path = {},
+      .report = report.has_value() ? std::move(*report) : ext::json::Value()};
+}
+
+TEST(StatsCompareTest, DevicesAreSummedOverTheRenderNodesByTheirName) {
+  const std::vector<FrameFile> base = {TwoRenderNodes(100, "gpu0")};
+  const std::vector<FrameFile> current = {TwoRenderNodes(150, "")};
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(
+      text->ends_with("Device cpu0\n"
+                      "  rate: 30.0 passes/s (was 20.0 passes/s, +50%)\n"
+                      "  waiting: 200 ms (was 200 ms)\n"
+                      "Device gpu0: only in the base\n"))
+      << *text;
+}
+
+TEST(StatsCompareTest, RunsThatShareNoFrameAreRefused) {
+  const std::vector<FrameFile> base = {FrameAt("1", 10.0, 8.0),
+                                       FrameAt("2", 10.0, 8.0)};
+  const std::vector<FrameFile> current = {FrameAt("3", 9.0, 7.0)};
+  const auto text = CompareText(base, current);
+  ASSERT_FALSE(text.has_value());
+  EXPECT_EQ(text.error().code(), ErrorCode::kInvalidArgument);
+  EXPECT_EQ(text.error().message(),
+            "stats: the runs share no frame; the base has frames 1, 2, and "
+            "this run has frame 3");
+}
+
+TEST(StatsCompareTest, ABaseOfAnotherSceneIsNamedWithAWarning) {
+  Figures other = kBase;
+  other.scene = "examples/other.usda";
+  const std::vector<FrameFile> base = {Frame(other)};
+  const std::vector<FrameFile> current = {Frame(kFaster)};
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(text->starts_with(
+      "Run: examples/cornell_box.usda, /Render/final\n"
+      "  base: umbra 0.5.0 (a1b2c3d4e5f6), examples/other.usda, "
+      "/Render/final\n"
+      "  new: umbra 0.6.0 (0fcdbdb02ceb)\n"
+      "  warning: the base rendered another scene or other settings\n"
+      "Frame 1001: "))
+      << *text;
+}
+
+// `value` as one line of compact JSON, or empty when it is null.
+std::string JsonOf(const ext::json::Value* UMBRA_NULLABLE value) {
+  if (value == nullptr) {
+    return {};
+  }
+  const auto text = ext::json::Serialize(*value);
+  return text.has_value() ? *text : std::string();
+}
+
+TEST(StatsCompareTest, TheJsonHoldsTotalsPairsAndTheFramesOfOneRun) {
+  const std::vector<FrameFile> base = {
+      FrameAt("1", 10.0, 8.0),
+      FrameAt("2", 12.0, 9.0),
+      FrameAt("3", 11.0, 8.0),
+  };
+  const std::vector<FrameFile> current = {
+      FrameAt("1", 9.0, 7.0),
+      FrameAt("2", 10.0, 8.0),
+      FrameAt("4", 9.0, 7.0),
+  };
+  const auto report = ComparedReport(base, current);
+  ASSERT_TRUE(report.has_value()) << report.error().message();
+  EXPECT_EQ(
+      JsonOf(ext::json::Find(*report, "base")),
+      R"({"run":{"umbra":"0.5.0","commit":"a1b2c3d4e5f6",)"
+      R"("scene":"examples/cornell_box.usda","settings":"/Render/final"},)"
+      R"("frames":2,"seconds":22.0,"render_seconds":17.0,)"
+      R"("denoise_seconds":1.0,"write_seconds":0.2,"sync_seconds":4.62,)"
+      R"("commit_seconds":6.24,"peak_rss_bytes":1073741824})");
+  EXPECT_EQ(
+      JsonOf(ext::json::Find(*report, "new")),
+      R"({"run":{"umbra":"0.5.0","commit":"a1b2c3d4e5f6",)"
+      R"("scene":"examples/cornell_box.usda","settings":"/Render/final"},)"
+      R"("frames":2,"seconds":19.0,"render_seconds":15.0,)"
+      R"("denoise_seconds":1.0,"write_seconds":0.2,"sync_seconds":4.62,)"
+      R"("commit_seconds":6.24,"peak_rss_bytes":1073741824})");
+  EXPECT_EQ(JsonOf(ext::json::Find(*report, "only_in_base")), "[3]");
+  EXPECT_EQ(JsonOf(ext::json::Find(*report, "only_in_new")), "[4]");
+  const ext::json::Value* const frames = ext::json::Find(*report, "frames");
+  ASSERT_NE(frames, nullptr);
+  const auto& pairs = std::get<ext::json::Array>(frames->data());
+  ASSERT_EQ(pairs.size(), 2U);
+  EXPECT_EQ(JsonOf(&pairs.back()),
+            R"({"frame":2,)"
+            R"("base":{"seconds":12.0,"render_seconds":9.0,)"
+            R"("denoise_seconds":0.5,"write_seconds":0.1,"sync_seconds":2.31,)"
+            R"("commit_seconds":3.12,"peak_rss_bytes":1073741824},)"
+            R"("new":{"seconds":10.0,"render_seconds":8.0,)"
+            R"("denoise_seconds":0.5,"write_seconds":0.1,"sync_seconds":2.31,)"
+            R"("commit_seconds":3.12,"peak_rss_bytes":1073741824}})");
+}
+
+}  // namespace
+}  // namespace umbra::umbra

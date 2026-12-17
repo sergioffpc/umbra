@@ -5,11 +5,13 @@
 // apps/umbra/commands/stats.h.
 //
 // 1. Check the options: one run, a --node that is a number, and no --node
-//    with --json.
+//    with --json or --against.
 // 2. Read the run's stats files.
 // 3. Choose the frames: the one of --frame, or all of them.
-// 4. Print them: as JSON with --json, as one frame's detail when there is
-//    one frame, or as the run's totals. --node needs one frame.
+// 4. With --against, read the base run too, and choose its frames alike.
+// 5. Print them: as JSON with --json, as one frame's detail when there is
+//    one frame, or as the run's totals. --node needs one frame. With
+//    --against, print the comparison instead (apps/umbra/stats_compare.h).
 
 #include "commands/stats.h"
 
@@ -24,9 +26,11 @@
 #include <span>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include "command_line.h"
 #include "commands/command.h"
+#include "stats_compare.h"
 #include "stats_files.h"
 #include "stats_view.h"
 #include "umbra/core/error.h"
@@ -57,6 +61,8 @@ struct StatsRequest {
   std::optional<std::uint64_t> node;
   // How the figures are written.
   StatsOutput output = StatsOutput::kText;
+  // The base run of --against, or empty for none. It views argv.
+  std::string_view against;
 };
 
 // A usage error of `umbra stats`, saying `message`.
@@ -93,7 +99,12 @@ std::expected<StatsRequest, Error> ParseStats(const cli::ParsedCommand& stats) {
       .node = std::nullopt,
       .output =
           stats.Count("json") > 0 ? StatsOutput::kJson : StatsOutput::kText,
+      .against = stats.Value("against"),
   };
+  if (stats.Count("against") > 0 && request.against.empty()) {
+    return std::unexpected(
+        StatsUsage("--against takes the base run's directory"));
+  }
   if (stats.Count("node") > 0) {
     const auto node = ParseNode(stats.Value("node"));
     if (!node.has_value()) {
@@ -104,6 +115,11 @@ std::expected<StatsRequest, Error> ParseStats(const cli::ParsedCommand& stats) {
   if (request.node.has_value() && request.output == StatsOutput::kJson) {
     return std::unexpected(
         StatsUsage("--json writes every render node; leave out --node"));
+  }
+  if (request.node.has_value() && !request.against.empty()) {
+    return std::unexpected(StatsUsage(
+        "--against compares devices by name over the render nodes; leave "
+        "out --node"));
   }
   return request;
 }
@@ -141,6 +157,77 @@ std::expected<void, Error> PrintStats(const StatsRequest& request,
   return {};
 }
 
+// Prints the comparison of `current` with `base`, as `request` asks.
+// Fails with kInvalidArgument when the runs share no frame.
+std::expected<void, Error> PrintComparison(const StatsRequest& request,
+                                           std::span<const FrameFile> base,
+                                           std::span<const FrameFile> current) {
+  if (request.output == StatsOutput::kJson) {
+    const auto report = stats::ComparedReport(base, current);
+    if (!report.has_value()) {
+      return std::unexpected(report.error());
+    }
+    const auto text = ext::json::Serialize(*report);
+    if (!text.has_value()) {
+      return std::unexpected(text.error());
+    }
+    std::print("{}\n", *text);
+    return {};
+  }
+  const auto text = stats::CompareText(base, current);
+  if (!text.has_value()) {
+    return std::unexpected(text.error());
+  }
+  std::print("{}", *text);
+  return {};
+}
+
+// The frames of `frames` that `frame` chooses: the one of that name, or
+// all of them when `frame` is empty. Fails with kInvalidArgument, naming
+// the frames there are, when none has the name.
+std::expected<std::span<const FrameFile>, Error> Choose(
+    std::span<const FrameFile> frames, std::string_view frame) {
+  if (frame.empty()) {
+    return frames;
+  }
+  const auto found = stats::FindFrame(frames, frame);
+  if (!found.has_value()) {
+    return std::unexpected(found.error());
+  }
+  return frames.subspan(*found, 1);
+}
+
+// Reads the run at `path`, then keeps the frames that `frame` chooses.
+// Fails as ReadStats and Choose do.
+std::expected<std::vector<FrameFile>, Error> ReadChosen(
+    std::string_view path, std::string_view frame) {
+  auto frames = stats::ReadStats(std::filesystem::path(path));
+  if (!frames.has_value()) {
+    return std::unexpected(frames.error());
+  }
+  const auto chosen = Choose(*frames, frame);
+  if (!chosen.has_value()) {
+    return std::unexpected(chosen.error());
+  }
+  return std::vector<FrameFile>(chosen->begin(), chosen->end());
+}
+
+// Prints what `request` asks, of its run, or of its run against its base.
+std::expected<void, Error> Show(const StatsRequest& request) {
+  const auto current = ReadChosen(request.run, request.frame);
+  if (!current.has_value()) {
+    return std::unexpected(current.error());
+  }
+  if (request.against.empty()) {
+    return PrintStats(request, *current);
+  }
+  const auto base = ReadChosen(request.against, request.frame);
+  if (!base.has_value()) {
+    return std::unexpected(base.error());
+  }
+  return PrintComparison(request, *base, *current);
+}
+
 }  // namespace
 
 int Stats(const cli::ParsedCommand& stats) {
@@ -148,20 +235,8 @@ int Stats(const cli::ParsedCommand& stats) {
   if (!request.has_value()) {
     return UsageError(request.error());
   }
-  const auto frames = stats::ReadStats(std::filesystem::path(request->run));
-  if (!frames.has_value()) {
-    return Refused(frames.error());
-  }
-  std::span<const FrameFile> chosen = *frames;
-  if (!request->frame.empty()) {
-    const auto frame = stats::FindFrame(*frames, request->frame);
-    if (!frame.has_value()) {
-      return UsageError(frame.error());
-    }
-    chosen = chosen.subspan(*frame, 1);
-  }
-  if (auto printed = PrintStats(*request, chosen); !printed.has_value()) {
-    return Refused(printed.error());
+  if (auto shown = Show(*request); !shown.has_value()) {
+    return Refused(shown.error());
   }
   return kExitSuccess;
 }

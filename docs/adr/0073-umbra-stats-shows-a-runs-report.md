@@ -45,6 +45,15 @@ writes, and refuses any other schema by name. It needs no scene, no device
 and no library but the JSON bridge. So it runs anywhere umbra runs,
 on any machine that holds the run directory.
 
+`--against=<base run directory>` compares the run with a base run, to
+tell whether a change made the render faster or slower. Frames are matched
+by their time code, and devices by their name, summed over the render
+nodes. Each figure shows the run's value, then the base's and the change in
+percent. A `*` marks a phase of a second or more that changed by more than
+5%, beyond the noise of one render. A base of another scene or other render
+settings gets a warning, and the comparison goes on. `--json` writes both
+runs' identities and totals, and each frame's pair of figures.
+
 A render that wrote any stats file ends with one line that names the
 command for its run directory:
 
@@ -73,11 +82,18 @@ fails with nlohmann's message, which names the line and column at fault.
   its writer, costs more than the presentation it would feed. The command
   reads the fields it shows, and skips those that are absent or null.
 
+- **Compare the runs with `diff` over the text of each.** Every line
+  differs a little between two renders, so `diff` shows them all. It gives
+  no change in percent, and matches no frame or device by name.
+
 ## Consequences
 
 - A person reads a run's figures without `jq` and without the schema at
   hand, on the coordinator's machine or anywhere the run directory is
   copied.
+- A change to umbra is measured on a scene by rendering it before and after,
+  then comparing the two run directories. Only runs of the same schema
+  compare.
 - The command is a reader of the report. A change to the schema changes the
   command in the same pull request, and its tests catch a field it no
   longer finds.

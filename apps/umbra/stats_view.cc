@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -22,13 +21,12 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
+#include "stats_fields.h"
 #include "stats_files.h"
 #include "umbra/core/error.h"
 #include "umbra/core/number_format.h"
-#include "umbra/core/plural.h"
 #include "umbra/core/safety.h"
 #include "umbra/ext/json/json.h"
 #include "umbra/render/hints.h"
@@ -44,194 +42,11 @@ using ::umbra::ext::json::Member;
 using ::umbra::ext::json::Object;
 using ::umbra::ext::json::Value;
 
-// The JSON fields, read. Each takes the object and the member's name, and
-// gives nothing when the member is absent, null, or of another kind.
-
-// `value` as a number, whichever kind of number it holds.
-std::optional<double> AsNumber(const Value& value) {
-  const Value::Data& data = value.data();
-  if (const auto* const whole = std::get_if<std::uint64_t>(&data)) {
-    return static_cast<double>(*whole);
-  }
-  if (const auto* const signed_whole = std::get_if<std::int64_t>(&data)) {
-    return static_cast<double>(*signed_whole);
-  }
-  if (const auto* const number = std::get_if<double>(&data)) {
-    return *number;
-  }
-  return std::nullopt;
-}
-
-// The number of the member `name` of `object`.
-std::optional<double> Number(const Value& object, std::string_view name) {
-  const Value* const member = Find(object, name);
-  return member == nullptr ? std::nullopt : AsNumber(*member);
-}
-
-// The count of the member `name` of `object`: a whole number that is not
-// negative.
-std::optional<std::uint64_t> Count(const Value& object, std::string_view name) {
-  const Value* const member = Find(object, name);
-  if (member == nullptr) {
-    return std::nullopt;
-  }
-  if (const auto* const whole = std::get_if<std::uint64_t>(&member->data())) {
-    return *whole;
-  }
-  return std::nullopt;
-}
-
-// The string of the member `name` of `object`, or empty.
-std::string_view Text(const Value& object, std::string_view name) {
-  const Value* const member = Find(object, name);
-  const auto* const text =
-      member == nullptr ? nullptr : std::get_if<std::string>(&member->data());
-  return text == nullptr ? std::string_view() : std::string_view(*text);
-}
-
-// The elements of the array `name` of `object`, or none.
-std::span<const Value> Elements(const Value& object, std::string_view name) {
-  const Value* const member = Find(object, name);
-  const auto* const elements =
-      member == nullptr ? nullptr : std::get_if<Array>(&member->data());
-  return elements == nullptr ? std::span<const Value>()
-                             : std::span<const Value>(*elements);
-}
-
-// The object `name` of `object`, or null when it is absent or not an
-// object.
-const Value* UMBRA_NULLABLE Child(const Value& object, std::string_view name) {
-  const Value* const member = Find(object, name);
-  return member != nullptr && std::holds_alternative<Object>(member->data())
-             ? member
-             : nullptr;
-}
-
-// The numbers, as the log writes them.
-
-// A time in seconds.
-std::string Duration(double seconds) {
-  return core::FormatDuration(std::chrono::duration<double>(seconds));
-}
-
-// `part` as a whole percentage of `whole`, or 0% of nothing.
-std::string Percent(double part, double whole) {
-  return std::format("{:.0f}%", whole > 0.0 ? 100.0 * part / whole : 0.0);
-}
-
-// A count of `singular` or `plural` things: "1 layer", "35 prims".
-std::string Counted(std::uint64_t count, std::string_view singular,
-                    std::string_view plural) {
-  return std::format("{} {}", core::FormatCount(count),
-                     core::Plural(count, singular, plural));
-}
-
-// The parts of a line, joined by commas. Empty parts are left out.
-std::string Joined(std::initializer_list<std::string> parts) {
-  std::string line;
-  for (const std::string& part : parts) {
-    if (!part.empty()) {
-      line += line.empty() ? part : ", " + part;
-    }
-  }
-  return line;
-}
-
-// The part of a line that `count` makes, or empty without it.
-std::string CountPart(std::optional<std::uint64_t> count,
-                      std::string_view singular, std::string_view plural) {
-  return count.has_value() ? Counted(*count, singular, plural) : std::string();
-}
-
-// The part of a line that a bare count makes, or empty without it.
-std::string NumberPart(std::optional<std::uint64_t> count) {
-  return count.has_value() ? core::FormatCount(*count) : std::string();
-}
-
-// The part of a line that a time makes, after `label` when there is one.
-std::string DurationPart(std::optional<double> seconds,
-                         std::string_view label = {}) {
-  if (!seconds.has_value()) {
-    return {};
-  }
-  return label.empty() ? Duration(*seconds)
-                       : std::format("{} {}", label, Duration(*seconds));
-}
-
-// The part of a line that a size makes, before `label` when there is one.
-std::string BytesPart(std::optional<std::uint64_t> bytes,
-                      std::string_view label = {}) {
-  if (!bytes.has_value()) {
-    return {};
-  }
-  return label.empty() ? core::FormatBytes(*bytes)
-                       : std::format("{} {}", core::FormatBytes(*bytes), label);
-}
-
-// The text being laid out, one line at a time.
-class Lines {
- public:
-  // Adds `line` at `depth`, two spaces a level. An empty line is left out.
-  void Add(int depth, std::string_view line) {
-    if (line.empty()) {
-      return;
-    }
-    text_.append(2 * static_cast<std::size_t>(depth), ' ');
-    text_ += line;
-    text_ += '\n';
-  }
-
-  // Adds "<label>: <value>" at `depth`, unless `value` is empty.
-  void Add(int depth, std::string_view label, std::string_view value) {
-    if (!value.empty()) {
-      Add(depth, std::format("{}: {}", label, value));
-    }
-  }
-
-  // The text laid out so far.
-  [[nodiscard]] std::string Take() { return std::move(text_); }
-
- private:
-  // See Take.
-  std::string text_;
-};
-
 // The run that `report` measured: its scene, its settings and its build.
 std::string RunLine(const Value& report) {
-  const Value* const run = Child(report, "run");
-  if (run == nullptr) {
-    return "Run: unknown";
-  }
-  const std::string_view commit = Text(*run, "commit");
-  return std::format(
-      "Run: {}, {}, umbra {}{}", Text(*run, "scene"), Text(*run, "settings"),
-      Text(*run, "umbra"),
-      commit.empty() ? std::string() : std::format(" ({})", commit));
-}
-
-// The denoise and the write of a frame's products, summed.
-struct ProductTimes {
-  // The time of the products' denoises.
-  double denoise = 0.0;
-  // The products that denoise.
-  std::uint64_t denoised = 0;
-  // The time of the products' writes.
-  double write = 0.0;
-};
-
-// The denoise and the write of `report`'s products, summed.
-ProductTimes ProductTimesOf(const Value& report) {
-  ProductTimes times;
-  for (const Value& product : Elements(report, "products")) {
-    if (const Value* const denoise = Child(product, "denoise")) {
-      times.denoise += Number(*denoise, "seconds").value_or(0.0);
-      ++times.denoised;
-    }
-    if (const Value* const write = Child(product, "write")) {
-      times.write += Number(*write, "seconds").value_or(0.0);
-    }
-  }
-  return times;
+  return Child(report, "run") == nullptr
+             ? std::string("Run: unknown")
+             : std::format("Run: {}, {}", SceneOf(report), BuildOf(report));
 }
 
 // Adds the frame's heading, and its time split by phase.

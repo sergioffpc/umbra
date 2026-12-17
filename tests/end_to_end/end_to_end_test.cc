@@ -1065,6 +1065,34 @@ TEST_F(EndToEndTest, StatsShowsTheReportOfTheRunARenderNames) {
   EXPECT_TRUE(nothing.empty()) << nothing;
 }
 
+// `umbra stats --against` compares a run with a base run of the same frames,
+// as text and as JSON. It shows one run's figures only, so it takes no
+// --node.
+TEST_F(EndToEndTest, StatsAgainstComparesARunWithABaseRun) {
+  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
+  const Ended base = Render("base", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(base.status, 0) << base.errors;
+  const Ended current = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(current.status, 0) << current.errors;
+  const std::string against =
+      std::format("--against={}", RunOf("base", "1-3").string());
+  const std::string run = RunOf("run", "1-3").string();
+
+  const auto [ended, text] = Stats({run, against});
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(text.contains("\nFrames 1 to 3: 3 frames in both\n")) << text;
+  EXPECT_TRUE(text.contains("\nFrame 2: ")) << text;
+  EXPECT_TRUE(text.contains(" (was ")) << text;
+
+  const auto [written, json] = Stats({"--json", run, against});
+  ASSERT_EQ(written.status, 0) << written.errors;
+  EXPECT_TRUE(json.contains(R"("only_in_base":[],"only_in_new":[]})")) << json;
+
+  const auto [refused, nothing] = Stats({"--node=1", run, against});
+  EXPECT_EQ(refused.status, 2) << refused.errors;
+  EXPECT_TRUE(nothing.empty()) << nothing;
+}
+
 // `umbra encode` refuses a frame that two runs both hold, and frames with
 // a hole. The error names the frames and the run directories, and no movie
 // is written.
