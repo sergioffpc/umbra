@@ -28,7 +28,7 @@ struct BuildInfo {
   // default it is "x86-64-v3" on amd64, and "armv8.2-a+fp16+dotprod+rcpc"
   // on arm64.
   std::string_view arch;
-  // The compiler name and version, e.g. "clang 23.1.6".
+  // The compiler name and version, e.g. "clang 23.1.7".
   std::string_view compiler;
 };
 
