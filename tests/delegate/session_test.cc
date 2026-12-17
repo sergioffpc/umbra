@@ -557,6 +557,36 @@ TEST(SessionTest, AnExposureFStopOfZeroWarnsAndRendersUnexposed) {
   ExpectScaled((*render)->Pixels("color"), plain->Pixels("color"), 1.0F);
 }
 
+// A sample that is not finite is dropped whole, before the film takes it.
+// The plane's base color is NaN, so every sample that meets it is. Every
+// ray meets the plane, so the device drops every sample, and counts them.
+// No pixel keeps a sample: each holds the zeros of none, and nothing of the
+// NaN.
+TEST(SessionTest, ASampleThatIsNotFiniteIsDroppedAndCounted) {
+  constexpr int kSamples = 4;
+  std::string stage = StageText(Projection::kOrthographic, -1000.0, kSamples);
+  const std::string gray =
+      std::format("color3f inputs:diffuseColor = ({0}, {0}, {0})", kAlbedo);
+  const std::size_t at = stage.find(gray);
+  ASSERT_NE(at, std::string::npos);
+  stage.replace(at, gray.size(),
+                "color3f inputs:diffuseColor = (nan, 0.5, 0.5)");
+  const auto render = Rendered(stage);
+  ASSERT_NE(render, nullptr);
+  for (const std::string_view var : {"color", "albedo", "normal", "depth"}) {
+    for (const float value : render->Pixels(var)) {
+      EXPECT_TRUE(value == 0.0F || value == 1.0F) << var << ": " << value;
+    }
+  }
+  const render::FrameStatistics& statistics = render->session().statistics();
+  ASSERT_EQ(statistics.products.size(), 1U);
+  const std::vector<render::DeviceRenderStatistics>& devices =
+      statistics.products.front().render.devices;
+  ASSERT_EQ(devices.size(), 1U);
+  EXPECT_EQ(devices.front().dropped_samples,
+            kResolution * kResolution * kSamples);
+}
+
 // A stage that names no RenderSettings prim is refused, when the caller
 // gives none either. The error uses the render's wording, which says how to
 // name one.

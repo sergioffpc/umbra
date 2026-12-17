@@ -217,11 +217,13 @@ class ModuleBackedDevice final : public device::Device {
     auto result = passes.ForEachBatch(
         device::BatchSize(), batches,
         [&](const device::PassBatch& batch) -> std::expected<void, Error> {
-          if (auto launched = ResultOf(
-                  api_->render_passes(held_, batch, hand_off.passes()));
+          std::uint64_t dropped = 0;
+          if (auto launched = ResultOf(api_->render_passes(
+                  held_, batch, hand_off.passes(), &dropped));
               !launched.has_value()) {
             return launched;
           }
+          batches.Dropped(dropped);
           return hand_off.AfterBatch(batch, copy);
         },
         [&] { return hand_off.BeforeWait(copy); });

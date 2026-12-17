@@ -96,7 +96,7 @@ TEST(PlaceholderPixelTest, HasNoNormalWhereEveryRayMeetsNothing) {
       .passes = {.first = 0, .end = 4},
   };
   const auto trace = [](const camera::CameraRay&) { return FirstHit{}; };
-  EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).normal,
+  EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).Mean().normal,
             (std::array{0.0F, 0.0F, 0.0F}));
 }
 
@@ -131,7 +131,7 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
                             : device::Color{.rgb = {0.0F, 0.0F, 1.0F}},
     };
   };
-  const film::PixelValue value = PlaceholderPixel(sampling, 1, 2, trace);
+  const film::PixelValue value = PlaceholderPixel(sampling, 1, 2, trace).Mean();
   EXPECT_EQ(traced, 4);
   EXPECT_LT(towards, 0.0F);
   EXPECT_FLOAT_EQ(value.depth.Value(), 2.0F);
@@ -165,9 +165,10 @@ TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
                                   .base_color = {.rgb = {1.0F, 1.0F, 1.0F}}}
                        : FirstHit{};
   };
-  const film::PixelValue value = PlaceholderPixel(sampling, 0, 0, trace);
+  const film::PixelValue value = PlaceholderPixel(sampling, 0, 0, trace).Mean();
   traced = 0;
-  const film::PixelValue alone = PlaceholderPixel(first_alone, 0, 0, trace);
+  const film::PixelValue alone =
+      PlaceholderPixel(first_alone, 0, 0, trace).Mean();
   for (std::size_t channel = 0; channel < 3; ++channel) {
     EXPECT_FLOAT_EQ(value.color.xyz.at(channel),
                     0.25F * alone.color.xyz.at(channel));
@@ -200,7 +201,8 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
                              .base_color = {.rgb = {0.0F, 0.0F, 0.0F}},
                          };
   };
-  EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).depth, kNoHitDistance);
+  EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).Mean().depth,
+            kNoHitDistance);
 }
 
 // A pixel whose every ray meets one color converges to that color. The
@@ -243,7 +245,8 @@ TEST(PlaceholderPixelTest, ConvergesToTheBaseColor) {
           .kind = test.kind,
       };
     };
-    const film::PixelValue value = PlaceholderPixel(sampling, 1, 1, trace);
+    const film::PixelValue value =
+        PlaceholderPixel(sampling, 1, 1, trace).Mean();
     const testing::SpectralNoise noise =
         testing::NoiseOf(test.color, test.kind);
     const auto largest = static_cast<double>(std::ranges::max(test.color.rgb));
@@ -280,7 +283,7 @@ std::array<float, 3> ColorOver(const device::PassBatch& passes,
                                (0.5F * ray.direction.z()) + 0.5F}},
     };
   };
-  const film::PixelValue value = PlaceholderPixel(sampling, 2, 1, trace);
+  const film::PixelValue value = PlaceholderPixel(sampling, 2, 1, trace).Mean();
   return value.color.xyz;
 }
 
@@ -332,7 +335,7 @@ TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
         .base_color = {.rgb = {0.0F, 0.0F, 0.0F}},
     };
   };
-  EXPECT_EQ(PlaceholderPixel(sampling, 3, 3, trace).depth,
+  EXPECT_EQ(PlaceholderPixel(sampling, 3, 3, trace).Mean().depth,
             core::Meters<float>());
   EXPECT_EQ(traced, 0);
 }

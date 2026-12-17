@@ -328,6 +328,10 @@ struct DeviceRenderStatistics {
   // a render node, it waits for a block from the coordinator, or for the
   // product's end (include/umbra/remote/render_node.h).
   PhaseTime waiting{};
+  // The samples the device dropped as not finite: one pass of one pixel
+  // each (include/umbra/integrator/pixel_sums.h). A sample dropped is a
+  // fault in a shader or the scene, so any is worth a warning.
+  std::uint64_t dropped_samples = 0;
 };
 
 // The render of a product: its sample passes, taken by every device from

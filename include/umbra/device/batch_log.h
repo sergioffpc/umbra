@@ -9,8 +9,10 @@
 //
 // Traced or not, the log also counts the batches, their passes and their
 // time. It counts the time the device waited for passes its feed did not
-// have yet, too. A render node reports these counts to its coordinator for
-// each device (include/umbra/remote/render_node_figures.h). See
+// have yet, too, and the samples it dropped as not finite
+// (include/umbra/integrator/pixel_sums.h). A render node reports these counts
+// to its coordinator for each device
+// (include/umbra/remote/render_node_figures.h). See
 // include/umbra/device/pass_counter.h for sample passes and the batches
 // devices take them in.
 
@@ -100,6 +102,11 @@ class BatchLog {
   // empty (PassFeed::TakeOrIdle).
   void Waited(std::chrono::steady_clock::duration wait) { waited_ += wait; }
 
+  // Adds `samples` to the samples the device dropped as not finite.
+  void Dropped(std::uint64_t samples) [[clang::nonblocking]] {
+    dropped_ += samples;
+  }
+
   // The batches the device rendered of the product, kept or not.
   [[nodiscard]] std::uint32_t batches() const { return batches_; }
 
@@ -111,6 +118,10 @@ class BatchLog {
 
   // The passes the device rendered of the product, every batch counted.
   [[nodiscard]] std::uint32_t passes() const { return passes_; }
+
+  // The samples the device dropped of the product, as not finite. Each was
+  // one pass of one pixel.
+  [[nodiscard]] std::uint64_t dropped() const { return dropped_; }
 
   // The time the device waited for passes of the product. On a render node,
   // the device waits for blocks from the coordinator, or for the product's
@@ -135,6 +146,8 @@ class BatchLog {
   std::uint32_t passes_ = 0;
   // See waited().
   std::chrono::steady_clock::duration waited_{};
+  // See dropped().
+  std::uint64_t dropped_ = 0;
 };
 
 }  // namespace umbra::device

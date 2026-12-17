@@ -98,17 +98,18 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline device::Xyz SeenOf(
 
 }  // namespace placeholder_internal
 
-// The placeholder integrator's value of the pixel at `column` and `row`, over
-// the passes of `sampling`. The value is the mean of the batch's samples,
-// summed in registers. `trace` finds the first hit of each camera ray. It is
-// callable as FirstHit(const CameraRay&).
+// The placeholder integrator's sums of the pixel at `column` and `row`, over
+// the passes of `sampling`. The sums take each of the batch's samples, in
+// registers, and drop those that are not finite. Their mean is the pixel's
+// value. `trace` finds the first hit of each camera ray. It is callable as
+// FirstHit(const CameraRay&).
 //
 // Pass s of frame f draws from the sampler of (column, row, frame f, index
 // s). So a pixel gets the same samples on every device, whichever device
-// renders the pass. Another frame gives other samples. An empty batch gives
-// zeros, with an alpha of 1, and UpdateMean ignores it.
+// renders the pass. Another frame gives other samples. An empty batch keeps
+// no sample, and UpdateMean ignores it.
 template <typename Trace>
-UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
+UMBRA_HOST_DEVICE [[nodiscard]] inline PixelSums PlaceholderPixel(
     const PixelSampling& sampling, std::int32_t column, std::int32_t row,
     const Trace& trace) UMBRA_NONBLOCKING {
   PixelSums sums;
@@ -119,14 +120,21 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
         *sampling.camera, column, row, DrawCameraSamples(sampler));
     const FirstHit hit = trace(ray);
     if (hit.distance != kNoHitDistance) {
-      sums.AddHit(hit.distance, hit.normal, hit.base_color);
-      sums.AddLight(placeholder_internal::SeenOf(hit, sampler,
-                                                 *sampling.spectral_tables));
+      sums.Add({
+          .seen = placeholder_internal::SeenOf(hit, sampler,
+                                               *sampling.spectral_tables),
+          .first =
+              {
+                  .distance = hit.distance,
+                  .normal = hit.normal.AsVector(),
+                  .base_color = hit.base_color.rgb,
+              },
+      });
     } else {
-      sums.AddMiss();
+      sums.Add({.seen = {}, .first = {}});
     }
   }
-  return sums.MeanOver(sampling.passes.size());
+  return sums;
 }
 
 }  // namespace umbra::integrator

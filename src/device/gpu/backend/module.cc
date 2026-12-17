@@ -235,8 +235,14 @@ ModuleStatus PrepareRender(ModuleDevice* const gpu,
 
 // See ModuleDevice::RenderPasses.
 ModuleStatus RenderPasses(ModuleDevice* const gpu, device::PassBatch batch,
-                          std::uint32_t rendered) {
-  return StatusOf(gpu->RenderPasses(batch, rendered));
+                          std::uint32_t rendered,
+                          std::uint64_t* const dropped) {
+  auto rendered_passes = gpu->RenderPasses(batch, rendered);
+  if (!rendered_passes.has_value()) {
+    return FailedStatus(rendered_passes.error());
+  }
+  *dropped = *rendered_passes;
+  return {};
 }
 
 // See ModuleDevice::CopyFilm.

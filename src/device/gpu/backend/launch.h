@@ -90,6 +90,10 @@ struct LaunchParams {
   // pixel's count is 0, whatever the count plane holds (see AccumulatePixel
   // in include/umbra/film/accumulation.h).
   std::uint32_t rendered = 0;
+  // The samples the launch drops as not finite, an unsigned long long that
+  // the threads add to atomically. The host zeroes it before each launch,
+  // and reads it after (include/umbra/integrator/pixel_sums.h).
+  CUdeviceptr dropped = 0;
 };
 
 }  // namespace umbra::device::gpu::backend

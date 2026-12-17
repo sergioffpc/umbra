@@ -76,12 +76,13 @@ class Renderer {
 
   // Renders the passes of `batch` into the device film, and waits for the
   // launch. The launch runs one thread per pixel of the data window. Each
-  // thread takes the mean of its pixel's samples over the batch. It folds
-  // that mean into the running mean of the `rendered` passes the device film
-  // holds. Fails when no product is prepared.
-  [[nodiscard]] Result<void> RenderPasses(const device::PassBatch& batch,
-                                          std::uint32_t rendered,
-                                          cudaStream_t stream);
+  // thread takes the mean of the samples its pixel kept over the batch. It
+  // folds that mean into the running mean of the `rendered` passes the
+  // device film holds. Gives the samples the launch dropped as not finite.
+  // Fails when no product is prepared.
+  [[nodiscard]] Result<std::uint64_t> RenderPasses(
+      const device::PassBatch& batch, std::uint32_t rendered,
+      cudaStream_t stream);
 
   // Copies the device film into `film`, in host memory, plane after plane,
   // and waits for the copies. Fails when no product is prepared, or when
@@ -105,6 +106,9 @@ class Renderer {
   ext::cuda::DeviceBuffer spectral_tables_;
   // The device film of the product prepared. launch_ holds its layout.
   ext::cuda::DeviceBuffer film_;
+  // The count of the samples a launch drops, an unsigned long long,
+  // allocated at the first render.
+  ext::cuda::DeviceBuffer dropped_;
   // The LaunchParams of the product prepared, and the GPU's copy of them.
   // The host writes launch_ before each launch, with the batch's passes.
   // The launch reads params_.

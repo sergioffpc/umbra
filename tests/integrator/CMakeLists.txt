@@ -28,6 +28,7 @@ umbra_add_test(
   direct_light_test.cc
   indirect_light_test.cc
   path_throughput_test.cc
+  pixel_sums_test.cc
   placeholder_test.cc
   reciprocity_test.cc
   white_furnace_test.cc
