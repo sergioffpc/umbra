@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The rules a prototype's content keeps, added whole or updated in the
-// members its change flags name.
+// The rules that a prototype's content keeps. A prototype is added whole, or
+// updated in the members that its change flags name.
 
 #pragma once
 
@@ -24,20 +24,21 @@ namespace umbra::device::internal {
 // "prototype 3 (/World/Car/Body)".
 std::string PrototypeName(const Prototype& prototype);
 
-// Checks the placements of `owner`, a prototype or a light: at least one,
-// each valid.
+// Checks the placements of `owner`, a prototype or a light. There is at
+// least one placement, and each is valid.
 template <typename Space>
 Checked CheckInstances(std::span<const Placement<Space>> instances,
                        std::string_view owner);
 
-// Checks a prototype added, whole, against the materials held once the
-// change set's ids are applied: its points first, which the rest is counted
-// against, then its triangles, normals, primvars, materials and instances.
+// Checks a prototype added whole, against the materials held once the
+// change set's ids are applied. It checks the points first, since the rest
+// is counted against them. Then it checks the triangles, normals, primvars,
+// materials and instances.
 Checked CheckPrototype(const Prototype& prototype, const Materials& materials);
 
-// Checks a prototype updated, against what the check holds of it: the
-// same path, valid flags, only the members they name, then its shape and
-// the values it gives.
+// Checks an updated prototype against what the check holds of it. It checks
+// the same path, valid flags, and only the members that the flags name. Then
+// it checks the prototype's shape and the values it gives.
 Checked CheckUpdate(const UpdatedPrototype& updated,
                     const PrototypeRecord& held, const Materials& materials);
 

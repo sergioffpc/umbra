@@ -1,35 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of device names, of what each device answers the render that drives it,
-// of the pass counter devices share and of the merge of their films (see
+// Tests of the shared parts of the devices: device names, the batch log, the
+// pass counter, the merge of films and the hand-off of each device film. See
 // include/umbra/device/device.h, include/umbra/device/pass_counter.h and
-// include/umbra/device/host_film.h). A device's answers are right when the
-// render counts only work it did and waits only for copies it makes: a device
-// renders unless it only checks the commits, its figures are its own unless it
-// stands for remote render nodes, and it answers a copy request when it hands
-// its film off between batches. The counter balances devices only if every pass
-// is taken exactly once, in batches, whatever the batch size, and a product
-// renders exactly its samples per pixel only if the last batch is cut there;
-// the render stops at the first failure. The merge is right when each value is
-// the mean of the films' means weighted by their counts of its pixel, which is
-// the mean of every sample of the pixel, and each count the sum of theirs, when
-// a device that rendered nothing is left out, and when the films are taken in a
-// fixed order, so the same counts give the same bits. Taken while the devices
-// render, from the copies of their films, the ranges of passes a take gives are
-// right when they are exactly the passes its means average. A product a resumed
-// run takes up from its checkpoint
-// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md) is right when every
-// pass reaches the merge exactly once, those its checkpoint's film holds and
-// those its devices render after, so that the merged image is the mean of every
-// sample, as a run that never stopped gives it, up to the rounding of the
-// merge. A device's hand-off of its film is right when its memory follows the
-// ranges of passes its film gains, never the samples per pixel asked for, which
-// may be more than a machine holds, and when it answers each copy request once.
-// On a render node, the devices swap and zero: the partial films taken while
-// they render are right when each holds the mean of exactly the passes of its
-// ranges, and folding them all, in the order they come, gives the
-// count-weighted mean of every pass, each pass in one film only.
+// include/umbra/device/host_film.h. Each part is right when it has these
+// properties:
+//
+// - The batch log counts every batch, pass and wait of its device, even when
+//   it keeps no batch. A render node reports these figures for every device.
+// - The pass counter balances the devices only if it hands out every pass
+//   exactly once, in batches, whatever the batch size.
+// - A product renders exactly its samples per pixel only if the counter cuts
+//   the last batch there. The render stops at the first batch that fails.
+// - The merge gives each value the mean of the films' means, weighted by
+//   their counts of its pixel. That is the mean of every sample of the pixel.
+//   Each count is the sum of the films' counts.
+// - The merge leaves out a device that rendered nothing. It takes the films
+//   in a fixed order, so the same counts give the same bits.
+// - A take while the devices render reads the copies of their device films.
+//   The pass ranges a take gives are exactly the passes its means average.
+// - A hand-off's memory follows the pass ranges its device film gains. It
+//   never follows the samples per pixel asked for, which may be more than a
+//   machine holds. The hand-off answers each copy request once.
+// - On a render node, the devices swap and zero. Each partial film taken
+//   while they render holds the mean of exactly the passes of its ranges.
+//   Folding them all, in the order they come, gives the count-weighted mean
+//   of every pass. Each pass is in one partial film only.
+// - A resumed run takes a product up from its checkpoint
+//   (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). Every pass then
+//   reaches the merge exactly once: the passes the checkpoint's film holds,
+//   and those the devices render after. So the merged image is the mean of
+//   every sample, as in a run that never stopped, up to the merge's
+//   rounding.
 
 #include "umbra/device/device.h"
 
@@ -61,8 +64,8 @@
 namespace umbra::device {
 namespace {
 
-// The batches a loop took, each as its first pass and the pass after its
-// last.
+// The batches a loop took. Each batch is its first pass and the pass after
+// its last.
 using Batches = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
 
 // The batches of `size` a loop over `passes` takes.
@@ -78,7 +81,8 @@ Batches TakeAll(PassCounter& passes, std::uint32_t size) {
   return batches;
 }
 
-// A log of room for 2 batches handed 3 keeps the first 2, and counts all 3.
+// A full log keeps its first batches and still counts every batch. A log
+// with room for 2 batches, handed 3, keeps the first 2 and counts all 3.
 TEST(BatchLogTest, KeepsTheFirstBatchesOnceFull) {
   BatchLog log(2);
   log.Allocate();
@@ -92,9 +96,9 @@ TEST(BatchLogTest, KeepsTheFirstBatchesOnceFull) {
   EXPECT_EQ(log.time(), std::chrono::seconds(3));
 }
 
-// A feed that hands out `passes` passes one batch at a time, and before
-// every batch but the first waits `wait` for it, calling the device's idle
-// first, as a render node's feed waits for a block.
+// A feed that hands out `passes` passes one batch at a time. Before every
+// batch but the first, it calls the device's idle, then waits `wait`. A
+// render node's feed waits for a block the same way.
 class WaitingFeed final : public PassFeed {
  public:
   WaitingFeed(std::uint32_t passes, std::chrono::milliseconds wait)
@@ -120,9 +124,10 @@ class WaitingFeed final : public PassFeed {
   std::uint32_t next_ = 0;
 };
 
-// A log that keeps no batch still counts them, the passes its device
-// rendered and the time it waited for its feed: a render node reports them
-// for every device, traced or not.
+// A log that keeps no batch still counts the batches, the passes its device
+// rendered and the time it waited for its feed. A render node reports these
+// for every device, traced or not. The case is 6 passes in batches of 2, with
+// a wait before the second and third batch.
 TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
   constexpr std::chrono::milliseconds kWait{20};
   WaitingFeed feed(6, kWait);
@@ -144,7 +149,8 @@ TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
   EXPECT_TRUE(unrecorded.records().empty());
 }
 
-// A counter of its own makes no device wait.
+// A counter of its own makes no device wait. A log over 5 passes counts no
+// time waited.
 TEST(BatchLogTest, CountsNoWaitWithoutAFeed) {
   PassCounter passes(5);
   BatchLog unrecorded;
@@ -156,16 +162,18 @@ TEST(BatchLogTest, CountsNoWaitWithoutAFeed) {
   EXPECT_EQ(unrecorded.waited(), std::chrono::steady_clock::duration{});
 }
 
+// A CPU device is named by its NUMA node: node 1 is "cpu1".
 TEST(DeviceNameTest, NamesACpuDeviceByItsNumaNode) {
   EXPECT_EQ(DeviceName(DeviceKind::kCpu, 1), "cpu1");
 }
 
+// A GPU device is named by its ordinal: ordinal 0 is "gpu0".
 TEST(DeviceNameTest, NamesAGpuDeviceByItsOrdinal) {
   EXPECT_EQ(DeviceName(DeviceKind::kGpu, 0), "gpu0");
 }
 
-// Batches of 4 over 10 passes are [0, 4), [4, 8) then [8, 10): each pass
-// once, the last batch cut at the samples per pixel, and every pass taken.
+// The counter cuts the last batch at the samples per pixel, and takes each
+// pass once. Batches of 4 over 10 passes are [0, 4), [4, 8) then [8, 10).
 TEST(PassCounterTest, CutsTheLastBatchAtTheSamplesPerPixel) {
   PassCounter passes(10);
 
@@ -173,6 +181,8 @@ TEST(PassCounterTest, CutsTheLastBatchAtTheSamplesPerPixel) {
   EXPECT_EQ(passes.taken(), 10U);
 }
 
+// Batches that divide the samples per pixel stay whole. Batches of 4 over 8
+// passes are [0, 4) then [4, 8).
 TEST(PassCounterTest, TakesWholeBatchesWhenTheyDivideTheSamples) {
   PassCounter passes(8);
 
@@ -180,15 +190,16 @@ TEST(PassCounterTest, TakesWholeBatchesWhenTheyDivideTheSamples) {
   EXPECT_EQ(passes.taken(), 8U);
 }
 
-// A batch larger than the product is cut to it: one batch of every pass.
+// A batch larger than the product is cut to the product. A batch of 16 over
+// 3 passes is one batch of every pass.
 TEST(PassCounterTest, CutsABatchLargerThanTheProduct) {
   PassCounter passes(3);
 
   EXPECT_EQ(TakeAll(passes, 16), (Batches{{0, 3}}));
 }
 
-// A product renders one sample at least, as a pixel needs one to have a
-// value.
+// A product renders at least one sample, as a pixel needs one to have a
+// value. A product of 0 passes renders 1.
 TEST(PassCounterTest, CountsOnePassAtLeast) {
   PassCounter passes(0);
 
@@ -196,7 +207,8 @@ TEST(PassCounterTest, CountsOnePassAtLeast) {
   EXPECT_EQ(TakeAll(passes, 4), (Batches{{0, 1}}));
 }
 
-// Once exhausted, the counter hands out nothing, however often it is asked.
+// An exhausted counter hands out nothing, however often it is asked. After
+// both passes of 2 are taken, two more takes are empty.
 TEST(PassCounterTest, TakesNothingOnceExhausted) {
   PassCounter passes(2);
   static_cast<void>(passes.Take(2));
@@ -206,8 +218,9 @@ TEST(PassCounterTest, TakesNothingOnceExhausted) {
   EXPECT_EQ(passes.taken(), 2U);
 }
 
-// Devices of different batch sizes, each on a thread of its own, render
-// every pass exactly once between them.
+// Devices that share a counter render every pass exactly once between them.
+// Two devices, with batches of 3 and 16, each on its own thread, render
+// 1000 passes.
 TEST(PassCounterTest, GivesEachPassToOneDevice) {
   constexpr std::uint32_t kSamples = 1000;
   PassCounter passes(kSamples);
@@ -230,7 +243,8 @@ TEST(PassCounterTest, GivesEachPassToOneDevice) {
   EXPECT_EQ(std::vector<int>(kSamples, 1), taken);
 }
 
-// The batch after the failing one is never taken.
+// The render stops at the first batch that fails. Pass 1 fails, so the
+// counter never hands out pass 2.
 TEST(PassCounterTest, StopsAtTheFirstBatchItFailsToRender) {
   PassCounter passes(3);
   Batches batches;
@@ -249,12 +263,12 @@ TEST(PassCounterTest, StopsAtTheFirstBatchItFailsToRender) {
   EXPECT_EQ(batches, (Batches{{0, 1}, {1, 2}}));
 }
 
-// The pixels of TwoPixels, and the floats of its one var's plane.
+// The pixels of TwoPixels, and the floats of its one render var's plane.
 constexpr std::size_t kPixels = 2;
 constexpr std::size_t kMeans = 4;
 
-// The layout of a film over a window of 2 × 1 pixels: its count plane, 2
-// floats, then one 2-channel plane, 4 floats.
+// The layout of a film over a window of 2 × 1 pixels. It holds the count
+// plane, 2 floats, then one 2-channel plane, 4 floats.
 FilmLayout TwoPixels() {
   FilmLayout layout;
   layout.storage.at(0) = {
@@ -268,13 +282,14 @@ FilmLayout TwoPixels() {
   return layout;
 }
 
-// A 2-channel color var whose render buffer is `buffer`.
+// A 2-channel color render var whose render buffer is `buffer`.
 FilmVar ColorOf(std::span<float> buffer) {
   return {.source = VarSource::kColor, .pixels = buffer, .channels = 2};
 }
 
 // The render buffers of a film of TwoPixels: each pixel's count, and the
-// color's means, all `value`. They never move, since `vars` views `color`.
+// color's means. Every float starts as `value`. The buffers never move,
+// since `vars` views `color`.
 struct Buffers {
   explicit Buffers(float value)
       : counts(kPixels, value), color(kMeans, value), vars{ColorOf(color)} {}
@@ -321,9 +336,8 @@ void WriteFilm(HostFilm& film, const std::vector<float>& means,
   WriteFilm(film, {count, count}, means, passes);
 }
 
-// A film of 1 pass whose values are 4 and one of 3 passes whose values are
-// 0 hold 4 samples whose mean is 1: the merge weighs each film by its
-// passes.
+// The merge weighs each film by its passes. A film of 1 pass of value 4 and
+// a film of 3 passes of value 0 hold 4 samples, whose mean is 1.
 TEST(TakeFilmsTest, WeighsEachFilmByItsPasses) {
   std::array<HostFilm, 2> films;
   WriteFilm(films.at(0), {4.0F, 4.0F, 8.0F, -4.0F}, 1);
@@ -336,9 +350,11 @@ TEST(TakeFilmsTest, WeighsEachFilmByItsPasses) {
   EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
 }
 
-// Films whose pixels hold different counts merge each pixel weighted by its
-// own: the first pixel 1 sample of 4 and 3 of 0, a mean of 1; the second 3
-// samples of 4 and 1 of 0, a mean of 3. Every pixel's count is the sum.
+// The merge weighs each pixel by its own counts, and sums the counts. In the
+// case, each pixel's count is 4:
+//
+//   first pixel   1 sample of 4, 3 samples of 0   mean 1
+//   second pixel  3 samples of 4, 1 sample of 0   mean 3
 TEST(TakeFilmsTest, WeighsEachPixelByItsCount) {
   std::array<HostFilm, 2> films;
   WriteFilm(films.at(0), {1.0F, 3.0F}, {4.0F, 8.0F, 4.0F, 8.0F}, 3);
@@ -351,8 +367,8 @@ TEST(TakeFilmsTest, WeighsEachPixelByItsCount) {
   EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
 }
 
-// A device that took no pass holds nothing worth merging, whatever its film
-// holds: the merge is the other film, bit for bit.
+// The merge leaves out a device that took no pass, whatever its device film
+// holds. The merge is then the other film, bit for bit.
 TEST(TakeFilmsTest, LeavesOutAFilmOfNoPass) {
   std::array<HostFilm, 3> films;
   WriteFilm(films.at(0), {9.0F, 9.0F, 9.0F, 9.0F}, 0);
@@ -365,7 +381,8 @@ TEST(TakeFilmsTest, LeavesOutAFilmOfNoPass) {
   EXPECT_EQ(buffers.counts, (std::vector<float>{5.0F, 5.0F}));
 }
 
-// No pass at all leaves the render buffers as they were.
+// A merge of no pass leaves the render buffers as they were. Two empty
+// films leave every float at -1.
 TEST(TakeFilmsTest, LeavesTheBuffersWithoutAnyPass) {
   std::array<HostFilm, 2> films;
   Buffers buffers(-1.0F);
@@ -376,8 +393,8 @@ TEST(TakeFilmsTest, LeavesTheBuffersWithoutAnyPass) {
   EXPECT_EQ(buffers.counts, std::vector<float>(kPixels, -1.0F));
 }
 
-// A take empties the films: a second take finds no pass, and leaves the
-// render buffers as the first left them.
+// A take empties the films. A second take finds no pass, and leaves the
+// render buffers as the first take left them.
 TEST(TakeFilmsTest, TakesEachFilmOnce) {
   std::array<HostFilm, 2> films;
   WriteFilm(films.at(0), {4.0F, 4.0F, 8.0F, -4.0F}, 1);
@@ -391,8 +408,8 @@ TEST(TakeFilmsTest, TakesEachFilmOnce) {
   EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
 }
 
-// The films are merged in their order: the same films in the same order
-// give the same bits, the first film's values the running mean's start.
+// The merge takes the films in their order. The same films in the same
+// order give the same bits. The first film's values start the running mean.
 TEST(TakeFilmsTest, MergesTheFilmsInTheirOrder) {
   const std::vector<float> first = {0.1F, 0.7F, 1.3F, 2.9F};
   const std::vector<float> second = {0.3F, 0.11F, 5.0F, 0.01F};
@@ -420,7 +437,8 @@ TEST(TakeFilmsTest, MergesTheFilmsInTheirOrder) {
   }
 }
 
-// A copy that fails leaves the film with no pass, so the merge skips it.
+// A copy that fails leaves the film with no pass, so the merge skips it. A
+// film of 4 passes holds 0 after a failed copy.
 TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
   HostFilm film;
   WriteFilm(film, {1.0F, 2.0F, 3.0F, 4.0F}, 4);
@@ -437,7 +455,8 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
   EXPECT_EQ(passes, 0U);
 }
 
-// Every request is numbered, from 1.
+// Every copy request is numbered, from 1. Two requests are numbered 1 and
+// 2.
 TEST(CopyRequestTest, NumbersEveryRequest) {
   CopyRequest copies;
   EXPECT_EQ(copies.generation(), 0U);
@@ -447,8 +466,8 @@ TEST(CopyRequestTest, NumbersEveryRequest) {
   EXPECT_EQ(copies.generation(), 2U);
 }
 
-// Touching ranges merge into one, whatever the order they come in, and
-// their passes are counted once each.
+// Pass ranges that touch merge into one, whatever the order they come in.
+// Their passes count once each.
 TEST(PassRangesTest, MergesTouchingRangesInAnyOrder) {
   PassRanges ranges;
   ranges.Add({.first = 8, .end = 12});
@@ -465,12 +484,13 @@ TEST(PassRangesTest, MergesTouchingRangesInAnyOrder) {
             (PassRanges{{.first = 0, .end = 12}, {.first = 20, .end = 22}}));
 }
 
-// A product may ask for any samples per pixel the protocol carries, far
-// more than a machine could hold a range for each: the hand-off's memory
-// follows the ranges its film gains, batch after batch, not the passes
-// asked for (docs/adr/0003-no-allocations-on-the-hot-path.md): one that made
-// room for every pass asked for would run out of memory here, and the
-// host's film gets the ranges the device rendered.
+// A hand-off's memory follows the pass ranges its device film gains, batch
+// after batch, not the passes asked for
+// (docs/adr/0003-no-allocations-on-the-hot-path.md). A product may ask for
+// any samples per pixel the protocol carries. That is far more ranges than a
+// machine could hold. Here the product asks for 2³² − 1 passes. A hand-off
+// that made room for each would run out of memory. The host's film gets the
+// ranges the device rendered.
 TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
   FrameParameters frame;
   frame.samples_per_pixel = 0xFFFFFFFFU;
@@ -502,8 +522,9 @@ TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
                                 {.first = 24, .end = 28}}));
 }
 
-// A stopped counter hands out no more passes: a device's loop ends after
-// the batch it renders, and no pass is handed out after, whatever is left.
+// A stopped counter hands out no more passes. A device's loop ends after the
+// batch it renders, whatever passes are left. The case stops after 8 of 64
+// passes.
 TEST(PassCounterTest, HandsOutNothingOnceStopped) {
   PassCounter passes(64);
   BatchLog unrecorded;
@@ -523,15 +544,15 @@ TEST(PassCounterTest, HandsOutNothingOnceStopped) {
   EXPECT_TRUE(passes.Take(1).IsEmpty());
 }
 
-// The sample of `pass` at `value`, one of a film's means: distinct for
-// every pass, so a mean tells which passes it averages.
+// The sample of `pass` at `value`, one of a film's means. Samples differ
+// from pass to pass, so a mean tells which passes it averages.
 float SampleOf(std::uint32_t pass, std::size_t value) {
   return static_cast<float>((pass * 7U) % 13U) + static_cast<float>(value);
 }
 
 // Renders `batch` into `film`, a film of TwoPixels that holds `held` passes,
-// as a device does: each mean the running mean of SampleOf over its passes,
-// and each pixel's count the passes it then holds.
+// as a device does. Each mean becomes the running mean of SampleOf over its
+// passes. Each pixel's count becomes the passes the film then holds.
 void RenderBatch(std::vector<float>& film, std::uint32_t held,
                  PassBatch batch) {
   const std::span<float> means = std::span(film).subspan(kPixels);
@@ -545,11 +566,10 @@ void RenderBatch(std::vector<float>& film, std::uint32_t held,
                     static_cast<float>(held + batch.size()));
 }
 
-// Films taken while two devices render: the host raises copy requests as
-// the devices take batches, and takes whatever copies their films hold.
-// The ranges each take gives are exactly the passes its means average,
-// every copy of every film: as many passes, and the mean of SampleOf over
-// them; and the takes together hold every pass.
+// The pass ranges of a take are exactly the passes its means average. Two
+// devices render while the host raises copy requests and takes whatever
+// copies the films hold. Each take holds as many passes as its ranges, and
+// the mean of SampleOf over them. Together the takes hold every pass.
 TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
   constexpr std::uint32_t kPasses = 4096;
   PassCounter passes(kPasses);
@@ -616,10 +636,9 @@ TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
   EXPECT_EQ(all, (PassRanges{{.first = 0, .end = kPasses}}));
 }
 
-// What tells the devices of a test when a partial film is due: every
-// `every`th batch of any device, as `asks` says, and a device that has
-// handed its film over has the partial film taken at once, through
-// `taken`.
+// Tells the devices of a test when a partial film is due. It calls `ask`
+// after every `every`th batch of any device. After a device hands its
+// device film over, it calls `take` to take the partial film at once.
 class EveryFewBatches final : public FilmSchedule {
  public:
   EveryFewBatches(std::uint32_t every, std::function<void()> ask,
@@ -653,12 +672,16 @@ double MeanOf(const PassRanges& ranges, std::size_t value) {
   return sum / static_cast<double>(ranges.passes());
 }
 
-// Two devices of a render node render a product, swap and zero, a partial
-// film asked for every few batches, as a render node does every T, and
-// taken once a device has handed its film over: each partial film holds
-// the mean of SampleOf over exactly its passes, and the coordinator's fold
-// of them all, in the order they come, holds every pass once, and the mean
-// of SampleOf over every pass, up to the rounding of the merges.
+// Partial films fold to the mean of every pass, weighted by their counts. Two
+// devices of a render node render a product, and swap and zero. A partial
+// film is asked for every 7 batches, as a render node asks every T. It is
+// taken once a device hands its device film over. The case checks that:
+//
+// - each partial film holds the mean of SampleOf over exactly its passes;
+// - the coordinator's fold of them all, in the order they come, holds every
+//   pass once;
+// - the fold holds the mean of SampleOf over every pass, up to the rounding
+//   of the merges.
 TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   constexpr std::uint32_t kPasses = 4096;
   PassCounter passes(kPasses);
@@ -738,9 +761,9 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   }
 }
 
-// A device that hands its film over twice before the host takes it: the
-// host holds one film of both hand-overs, each pixel weighted by its counts,
-// and the take leaves it with none.
+// The host adds each hand-over to the film it holds, weighting each pixel by
+// its counts. A device hands its device film over twice before the host
+// takes it. The host holds one film of both, and the take leaves it empty.
 TEST(HostFilmTest, AddsAHandOverToWhatItHolds) {
   HostFilm film;
   // A film of `passes` passes in each pixel, every mean `value`.
@@ -771,8 +794,8 @@ TEST(HostFilmTest, AddsAHandOverToWhatItHolds) {
   EXPECT_EQ(left, 0U);
 }
 
-// A device copies its film after the batch that follows a request, once
-// per request: a batch with no new request copies nothing.
+// A device copies its device film once per copy request, after the batch
+// that follows the request. A batch with no new request copies nothing.
 TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
   CopyRequest copies;
   FrameParameters frame;
@@ -799,8 +822,9 @@ TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
   EXPECT_EQ(copied, 1);
 }
 
-// A product of 10 passes whose checkpoint holds the first 6 takes the 4
-// others, from pass 6, as any counter would.
+// A resumed counter takes the passes after those its checkpoint holds. A
+// product of 10 passes whose checkpoint holds the first 6 takes the other 4,
+// from pass 6.
 TEST(ResumedPassCounterTest, TakesThePassesAfterAHeldStart) {
   PassCounter passes(10, PassRanges{{.first = 0, .end = 6}}, nullptr);
 
@@ -808,9 +832,9 @@ TEST(ResumedPassCounterTest, TakesThePassesAfterAHeldStart) {
   EXPECT_EQ(passes.taken(), 10U);
 }
 
-// The passes missing between held ranges, as a crash's checkpoint leaves
-// them, are taken in batches that never span a held pass, and every pass
-// reads as taken once they are.
+// A resumed counter takes the gaps between held ranges in batches that never
+// span a held pass. A crash's checkpoint leaves such gaps. Once the gaps are
+// taken, every pass reads as taken.
 TEST(ResumedPassCounterTest, TakesTheGapsWithoutSpanningAHeldPass) {
   PassCounter passes(
       16, PassRanges{{.first = 0, .end = 4}, {.first = 8, .end = 12}}, nullptr);
@@ -819,7 +843,8 @@ TEST(ResumedPassCounterTest, TakesTheGapsWithoutSpanningAHeldPass) {
   EXPECT_EQ(passes.taken(), 16U);
 }
 
-// A product its checkpoint holds whole renders no pass.
+// A product that its checkpoint holds whole renders no pass. The counter
+// takes nothing.
 TEST(ResumedPassCounterTest, TakesNothingWhenEveryPassIsHeld) {
   PassCounter passes(8, PassRanges{{.first = 0, .end = 8}}, nullptr);
 
@@ -827,15 +852,16 @@ TEST(ResumedPassCounterTest, TakesNothingWhenEveryPassIsHeld) {
   EXPECT_EQ(passes.taken(), 8U);
 }
 
-// The passes of the resume tests' product: many batches of each device.
+// The passes of the resume tests' product, enough for many batches of each
+// device.
 constexpr std::uint32_t kResumedPasses = 2048;
 
 // How often each pass of the resume tests' product reached a film.
 using Tally = std::array<std::atomic<int>, kResumedPasses>;
 
 // The mean of SampleOf over every pass of the resume tests' product, at
-// `value`: what a run that never stopped merges, computed apart from any
-// film.
+// `value`. It is what a run that never stopped merges, computed apart from
+// any film.
 double EveryPassMean(std::size_t value) {
   double sum = 0.0;
   for (std::uint32_t pass = 0; pass < kResumedPasses; ++pass) {
@@ -844,19 +870,20 @@ double EveryPassMean(std::size_t value) {
   return sum / kResumedPasses;
 }
 
-// When the devices of a run stop its counter, as a run that suspends does:
-// after `batches` batches rendered by all of them together, so that the
-// stop does not hang on which device's thread starts first.
+// When the devices of a run stop its counter, as a run that suspends does.
+// They stop it after `batches` batches, rendered by all of them together. So
+// the stop does not depend on which device's thread starts first.
 struct StopAfter {
-  // The batches after which the counter stops; never, by default.
+  // The batches after which the counter stops. By default it never stops.
   int batches = std::numeric_limits<int>::max();
   // The batches the devices have rendered so far.
   std::atomic<int> rendered{0};
 };
 
-// Renders, as a device, batches of `size` from `passes` into `film`, as the
-// running mean of SampleOf with the ranges of its passes, counting each
-// pass into `tally`, and stops the counter as `stop` says.
+// Renders batches of `size` from `passes` into `film`, as a device does. The
+// film holds the mean of SampleOf over the passes rendered, with their pass
+// ranges. Counts each pass into `tally`, and stops the counter as `stop`
+// says.
 void RenderResumed(PassCounter& passes, HostFilm& film, Tally& tally,
                    std::uint32_t size, StopAfter& stop) {
   const FilmLayout layout = TwoPixels();
@@ -894,8 +921,8 @@ void RenderResumed(PassCounter& passes, HostFilm& film, Tally& tally,
                   .has_value());
 }
 
-// A checkpoint's film, as a resumed product holds it: the means
-// of `means`, which average the passes of `held`.
+// Writes a checkpoint's film, as a resumed product holds it. Its means are
+// `means`, which average the passes of `held`.
 void WriteHeld(HostFilm& film, const std::vector<float>& means,
                const PassRanges& held) {
   const auto count = static_cast<float>(held.passes());
@@ -908,11 +935,15 @@ void WriteHeld(HostFilm& film, const std::vector<float>& means,
                   .has_value());
 }
 
-// Resumes the product whose checkpoint's film holds `means`, the mean of
-// the passes of `held`: two devices render the passes it does not hold,
-// each pass counted into `tally`, and the merge takes their films with the
-// checkpoint's, as the render pass does. Gives the merged means, and adds
-// the passes merged to `merged`.
+// Resumes the product whose checkpoint's film holds `means`, the mean of the
+// passes of `held`. The steps:
+//
+// 1. Two devices render the passes the checkpoint does not hold, and count
+//    each pass into `tally`.
+// 2. The merge takes their films with the checkpoint's, as the render pass
+//    does.
+//
+// Returns the merged means, and adds the passes merged to `merged`.
 std::vector<float> Resume(const std::vector<float>& means,
                           const PassRanges& held, Tally& tally,
                           PassRanges& merged) {
@@ -931,9 +962,12 @@ std::vector<float> Resume(const std::vector<float>& means,
   return buffers.color;
 }
 
-// Checks that every pass reached the merge exactly once, between `held`,
-// the checkpoint's, and those `tally` counted after it, that `merged` is
-// every pass, and that `means` are those of a run that never stopped.
+// Checks a resumed product's merge:
+//
+// - every pass reached it exactly once, either in `held`, the checkpoint's,
+//   or among those `tally` counted after;
+// - `merged` is every pass;
+// - `means` are those of a run that never stopped.
 void ExpectEveryPassOnce(const Tally& tally, const PassRanges& held,
                          const PassRanges& merged,
                          const std::vector<float>& means) {
@@ -952,10 +986,10 @@ void ExpectEveryPassOnce(const Tally& tally, const PassRanges& held,
   }
 }
 
-// A run suspended in the middle of a product, its counter stopped as two
-// devices render, keeps their merged films as its checkpoint; resumed, it
-// renders every other pass once, and merges into the image of a run that
-// never stopped.
+// A suspended product resumes to the image of a run that never stopped. Two
+// devices render until the counter stops after 40 batches. Their merged
+// films become the checkpoint. The resumed run renders every other pass
+// once, and merges into the image of a run that never stopped.
 TEST(ResumeTest, ASuspendedProductResumesToTheImageOfOneThatNeverStopped) {
   PassCounter first(kResumedPasses);
   std::array<HostFilm, 2> suspended;
@@ -982,9 +1016,10 @@ TEST(ResumeTest, ASuspendedProductResumesToTheImageOfOneThatNeverStopped) {
   ExpectEveryPassOnce(after, held, merged, means);
 }
 
-// A crash's periodic checkpoint misses the batches its devices were
-// rendering, so the passes it holds have gaps; resumed, the product renders
-// each missing pass once, between and after the held ranges.
+// A crashed product resumes to the image of a run that never stopped. A
+// crash's periodic checkpoint misses the batches its devices were rendering,
+// so its passes have gaps. The resumed product renders each missing pass
+// once, between and after the held ranges.
 TEST(ResumeTest, ACrashedProductResumesToTheImageOfOneThatNeverStopped) {
   const PassRanges held{
       {.first = 0, .end = 300},

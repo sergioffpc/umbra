@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of CIE XYZ and ACEScg (see include/umbra/device/colorimetry.h): the
-// matrices are right when they take the white and each primary to the
-// chromaticities ACEScg is defined by, and back.
+// Tests of CIE XYZ and ACEScg (see include/umbra/device/colorimetry.h).
+// The matrices are right when they take the white and each primary to the
+// chromaticities that define ACEScg, and back.
 
 #include "umbra/device/colorimetry.h"
 
@@ -26,6 +26,9 @@ std::array<float, 2> ChromaticityOf(const Xyz& light) {
   return {light.xyz.at(0) / sum, light.xyz.at(1) / sum};
 }
 
+// ToXyz takes each primary and the white to the chromaticity that ACEScg
+// defines for it: (1, 0, 0) to red's, and so on, and (1, 1, 1) to the
+// white's.
 TEST(ColorimetryTest, TakesEachPrimaryAndTheWhiteToItsChromaticity) {
   const std::array<Color, 4> colors = {{
       {.rgb = {1.0F, 0.0F, 0.0F}},
@@ -45,6 +48,8 @@ TEST(ColorimetryTest, TakesEachPrimaryAndTheWhiteToItsChromaticity) {
   }
 }
 
+// ToXyz takes ACEScg's white, (1, 1, 1), to kAcescgWhite, whose luminance
+// Y is 1.
 TEST(ColorimetryTest, GivesWhiteALuminanceOfOne) {
   const Xyz white = ToXyz({.rgb = {1.0F, 1.0F, 1.0F}});
   for (std::size_t channel = 0; channel < white.xyz.size(); ++channel) {
@@ -52,7 +57,8 @@ TEST(ColorimetryTest, GivesWhiteALuminanceOfOne) {
   }
 }
 
-// Back to the color it was, one of them outside AP1's triangle.
+// ToAcescg inverts ToXyz: a color comes back as it was. One of the colors,
+// with a negative green, lies outside AP1's triangle.
 TEST(ColorimetryTest, ComesBackToAcescg) {
   for (const Color& color : {
            Color{.rgb = {0.2F, 0.5F, 0.9F}},

@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The out-of-line members of include/umbra/device/device.h and
-// include/umbra/device/primvar.h: the defaults of a Device's optional
-// members, and the count of a primvar's values.
+// include/umbra/device/primvar.h. They are the defaults of a Device's
+// optional members, and the count of a primvar's values.
 
 #include "umbra/device/device.h"
 
@@ -15,7 +15,7 @@
 namespace umbra::device {
 
 std::size_t Primvar::Count() const {
-  // A primvar holds either floats or integers, `components` per value; a
+  // A primvar holds either floats or integers, `components` per value. A
   // primvar with no components holds no value.
   const std::size_t numbers = floats.size() + integers.size();
   return components == 0 ? 0 : numbers / components;

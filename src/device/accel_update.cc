@@ -2,21 +2,22 @@
 // Copyright The Umbra Authors
 //
 // The decision every device makes, at an update of a prototype, to keep,
-// refit or rebuild its acceleration structure. A refit recomputes the
-// boxes of a BVH over the tree it has, a rebuild makes a new tree; see
+// refit or rebuild its acceleration structure. A refit recomputes the boxes
+// of a BVH over the tree it has. A rebuild makes a new tree. See
 // include/umbra/device/accel_update.h.
 //
-// PlanAccelUpdate checks, in order, and returns at the first that holds:
+// PlanAccelUpdate checks these cases in order, and returns at the first
+// that holds:
 //
-// 1. The topology changed: the triangles are new, so no leaf of the old
+// 1. The topology changed. The triangles are new, so no leaf of the old
 //    tree is valid. Rebuild.
-// 2. The points did not change either: no box moves. Keep.
+// 2. The points did not change either. No box moves. Keep.
 // 3. The structure was built for tracing alone, and cannot be refitted.
-//    Rebuild it to be refitted, since its points now change.
-// 4. The number of motion samples or of points changed: the tree's leaves
+//    Its points now change, so rebuild it to be refitted.
+// 4. The number of motion samples or of points changed. The tree's leaves
 //    index points the prototype no longer has. Rebuild.
-// 5. It was refitted kMaxRefits times in a row: its boxes have loosened
-//    enough. Rebuild.
+// 5. The structure was refitted kMaxRefits times in a row. Its boxes have
+//    loosened enough. Rebuild.
 // 6. Otherwise, refit.
 
 #include "umbra/device/accel_update.h"
@@ -37,8 +38,8 @@ AccelPoints AccelPointsOf(const Prototype& prototype) {
 
 AccelUpdate PlanAccelUpdate(const HeldAccel& held, ChangeFlags changes,
                             const AccelPoints& points) {
-  // Before the points: new triangles come with new points too, and no
-  // refit can follow them.
+  // The topology comes before the points. New triangles come with new
+  // points too, and no refit can follow them.
   if (HasAny(changes, ChangeFlags::kTopology)) {
     return AccelUpdate::kRebuildTopology;
   }
@@ -49,11 +50,12 @@ AccelUpdate PlanAccelUpdate(const HeldAccel& held, ChangeFlags changes,
     return AccelUpdate::kRebuildToRefit;
   }
   // A refit maps each leaf's point indices to new positions, at each
-  // motion sample: it needs the same samples, and the same points in each.
+  // motion sample. So it needs the same samples, and the same points in
+  // each.
   if (held.points != points) {
     return AccelUpdate::kRebuildPoints;
   }
-  // Each refit loosened the boxes further; a rebuild makes them tight.
+  // Each refit loosened the boxes further. A rebuild makes them tight.
   if (held.refits >= kMaxRefits) {
     return AccelUpdate::kRebuildAfterRefits;
   }

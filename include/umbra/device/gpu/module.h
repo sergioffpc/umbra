@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Loads the GPU module, libumbra-gpu.so, at run time. umbra never links CUDA:
-// the GPU backend lives in that module, which is loaded only when it is
-// installed, and which describes the GPUs the CUDA runtime sees.
+// Loads the GPU module, libumbra-gpu.so, at run time. umbra never links CUDA.
+// The GPU backend lives in that module, which umbra loads only when it is
+// installed. The module describes the GPUs the CUDA runtime sees.
 //
-// A GPU is a device of its own, gpu<ordinal>, which commits into the GPU's
-// memory and renders the sample passes it takes from the counter every
-// device shares; see include/umbra/device/device.h for devices and frames,
-// include/umbra/device/pass_counter.h for sample passes, and
-// src/device/gpu/backend/pipeline.h for how a GPU traces rays with
-// OptiX. Each GPU is attached to a NUMA node, which the loader reads from
-// sysfs; see include/umbra/core/cpu_topology.h.
+// Each GPU is a device of its own, gpu<ordinal>. The device commits into the
+// GPU's memory. It renders the sample passes it takes from the counter that
+// every device shares. Pointers:
+// - include/umbra/device/device.h: devices and frames;
+// - include/umbra/device/pass_counter.h: sample passes;
+// - src/device/gpu/backend/pipeline.h: how a GPU traces rays with OptiX.
+//
+// Each GPU is attached to a NUMA node, which the loader reads from sysfs.
+// See include/umbra/core/cpu_topology.h.
 
 #pragma once
 
@@ -37,8 +39,9 @@ namespace umbra::device::gpu {
 inline constexpr std::string_view kModuleFileName = "libumbra-gpu.so";
 
 // Where umbra looks for the GPU module: lib/libumbra-gpu.so next to the bin/
-// directory of the running executable, in the build tree as when installed.
-// Fails with kUnavailable when /proc/self/exe cannot be read.
+// directory of the running executable. The path is the same in the build
+// tree and when installed. Fails with kUnavailable when /proc/self/exe cannot
+// be read.
 [[nodiscard]] std::expected<std::filesystem::path, core::Error>
 DefaultModulePath();
 
@@ -75,8 +78,8 @@ struct GpuDevices {
   std::string optix_error;
 };
 
-// A loaded GPU module. Unloads it when destroyed, so every device it created
-// must be destroyed first. Moving it moves the loaded module.
+// A loaded GPU module. It unloads the module when destroyed, so every device
+// it created must be destroyed first. Moving it moves the loaded module.
 class UMBRA_OWNER Module {
  public:
   // Loads the module at `path`. Fails with kNotFound when there is no file,
@@ -90,36 +93,36 @@ class UMBRA_OWNER Module {
   Module& operator=(Module&& other) noexcept;
   ~Module();
 
-  // Every GPU, usable or not, with the driver's version, read from sysfs,
-  // and each GPU's NUMA node, from its PCI address in sysfs. Fails with
+  // Every GPU, usable or not, with the driver's version, read from sysfs.
+  // Each GPU's NUMA node comes from its PCI address in sysfs. Fails with
   // kUnavailable when the CUDA runtime cannot be initialized.
   [[nodiscard]] std::expected<GpuDevices, core::Error> DescribeDevices() const;
 
-  // A device on the usable GPU of CUDA ordinal `ordinal`, named
-  // gpu<ordinal>, which commits into the GPU's memory and renders through
-  // the module: the module must stay loaded while it lives. It renders a
-  // product in batches of about device::kBatchTarget, one launch each
-  // over the whole data window, and copies its film into host memory once
-  // the counter is exhausted, and after a batch when a copy request asks
-  // (device::CopyRequest). Fails with kUnavailable, and the cause, when the
-  // GPU cannot be used.
+  // A device on the usable GPU of CUDA ordinal `ordinal`, named gpu<ordinal>.
+  // The device commits into the GPU's memory and renders through the module.
+  // The module must stay loaded while the device lives. The device renders a
+  // product in batches of about device::kBatchTarget passes. Each batch is
+  // one launch over the whole data window. The device copies its film into
+  // host memory once the counter is exhausted. It also copies after a batch
+  // when a copy request asks (device::CopyRequest). Fails with kUnavailable,
+  // and the cause, when the GPU cannot be used.
   [[nodiscard]] std::expected<std::unique_ptr<device::Device>, core::Error>
   CreateDevice(int ordinal) const UMBRA_LIFETIMEBOUND;
 
  private:
-  // A module dlopen gave as `handle`, whose entry point returned `api`, of
-  // this build's ABI version.
+  // A module that dlopen gave as `handle`. Its entry point returned `api`,
+  // of this build's ABI version.
   Module(void* handle, const ModuleApi& api);
 
-  // dlopen's handle; null once moved from.
+  // dlopen's handle. Null once moved from.
   void* UMBRA_NULLABLE handle_;
-  // The module's table, in the module's memory, valid while it is loaded;
-  // null once moved from.
+  // The module's table, in the module's memory, valid while the module is
+  // loaded. Null once moved from.
   const ModuleApi* UMBRA_NULLABLE api_;
 };
 
-// The GPUs of the module at `path`, which it loads for the call and
-// unloads: what `umbra devices` lists. Fails, with the reason, when the
+// The GPUs of the module at `path`: what `umbra devices` lists. It loads the
+// module for the call and unloads it after. Fails, with the reason, when the
 // module is missing or the CUDA runtime cannot be initialized.
 [[nodiscard]] std::expected<GpuDevices, core::Error> DescribeGpus(
     const std::filesystem::path& path);

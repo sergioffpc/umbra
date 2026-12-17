@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Change sets whose ids do not apply to a device that holds nothing, one per
-// rule of include/umbra/device/id_table.h they break, each with the error
-// message the CPU and GPU devices fail their commit with. The tests of the CPU
-// device (tests/device/id_fault_test.cc) and of the GPU device
-// (tests/device/gpu/id_fault_test.cc) commit each to a fresh device: the
-// messages are written out here, apart from the code that words them, so
-// that a device that words a fault otherwise, or applies no ids of a kind,
-// fails both.
+// Change sets whose ids do not apply to a device that holds nothing. Each
+// breaks one rule of include/umbra/device/id_table.h. Each comes with the
+// error message that the CPU and GPU devices fail their commit with.
+//
+// The tests of the CPU device (tests/device/id_fault_test.cc) and of the GPU
+// device (tests/device/gpu/id_fault_test.cc) commit each to a fresh device.
+// The messages are written out here, apart from the code that words them. A
+// device that words a fault otherwise, or applies no ids of a kind, thus
+// fails both tests.
 
 #pragma once
 
@@ -25,9 +26,9 @@ namespace umbra::device::testing {
 
 // A change set that a device holding nothing fails to commit, and why.
 struct FaultyChangeSet {
-  // What is wrong with it, as the test's trace names the case.
+  // What is wrong with the change set, as the test's trace names the case.
   std::string_view name;
-  // The change set; its views point into the arrays below.
+  // The change set. Its views point into the arrays below.
   ChangeSet changes;
   // The message of the error the CPU and GPU devices fail the commit with.
   std::string_view message;
@@ -56,7 +57,7 @@ inline const std::array<MaterialNetwork, 1> kMaterial = [] {
 // Texture 0, which no device holds.
 inline const std::array kTexture = {TextureId{0}};
 
-// Every case, in the order of the kinds a device applies the ids of.
+// Every case, in the order in which a device applies the ids of the kinds.
 inline const std::array<FaultyChangeSet, 4> kFaultyChangeSets = [] {
   std::array<FaultyChangeSet, 4> cases;
   cases.at(0).name = "a prototype added twice";

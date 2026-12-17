@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a launch of the placeholder integrator's programs reads, as the host
-// writes it and the programs (placeholder.cu) read it: plain data, with the
-// GPU's addresses as integers, so that the same bytes mean the same thing
-// to clang's host code and to nvcc's device code. The host writes it into
-// the GPU's memory before each launch, which renders one batch of sample
-// passes; OptiX copies it into the programs' constant memory. See
-// pipeline.h for how a launch runs the programs.
+// The parameters that a launch of the placeholder integrator's programs
+// reads. The host writes them, and the programs (placeholder.cu) read them.
+// They are plain data, with the GPU's addresses as integers. The same bytes
+// thus mean the same thing to clang's host code and to nvcc's device code.
+//
+// Each launch renders one batch of sample passes. Before it, the host writes
+// the parameters into the GPU's memory. OptiX copies them into the programs'
+// constant memory. See pipeline.h for how a launch runs the programs.
 
 #pragma once
 
@@ -24,69 +25,70 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
-// Where the materials of a prototype lie in the GPU's memory, which the
-// closest-hit program of triangles reads by the prototype's id to find the
-// material of the triangle a ray meets (device::Prototype gives what each
-// array holds).
+// Where the materials of a prototype lie in the GPU's memory. The
+// closest-hit program of triangles reads them by the prototype's id. It finds
+// there the material of the triangle a ray meets. device::Prototype gives
+// what each array holds.
 struct PrototypeMaterials {
   // Its materials, a device::MaterialId each.
   CUdeviceptr materials = 0;
   std::uint32_t material_count = 0;
   // The index into `materials` of each triangle's material, a std::uint32_t
-  // each; none when every triangle has the first.
+  // each. None when every triangle has the first material.
   CUdeviceptr triangle_materials = 0;
   std::uint32_t triangle_count = 0;
 };
 
 // The parameters of a launch, which renders a batch of sample passes over
-// the whole data window: one thread per pixel, the launch index (x, y) the
-// pixel (x, y) from the window's top-left corner, which draws one sample
-// per pass of the batch and takes their mean into its running mean.
+// the whole data window. The launch runs one thread per pixel. The launch
+// index (x, y) is the pixel (x, y) from the window's top-left corner. Each
+// thread draws one sample per pass of the batch. It folds their mean into
+// the pixel's running mean.
 struct LaunchParams {
-  // The camera model of the product's camera, which makes each sample's ray
+  // The camera model of the product's camera. It makes each sample's ray
   // (include/umbra/camera/camera_rays.h).
   camera::CameraModel camera;
-  // The IAS; 0 when it is empty.
+  // The IAS, the BVH over the instances. 0 when it is empty.
   OptixTraversableHandle top = 0;
   // The sampler's cache, which the ray generation program draws its samples
-  // from: kSamplerCacheSize bytes, written once per device
+  // from. It holds kSamplerCacheSize bytes, written once per device
   // (include/umbra/sampling/sampler.h).
   CUdeviceptr sampler_cache = 0;
   // The spectral tables, a spectrum::SpectralTables, written once per device
   // (include/umbra/spectrum/spectral_tables.h).
   CUdeviceptr spectral_tables = 0;
-  // The shape of each light, by light id: a light::LightShape each, zeros
-  // for a light without one. The intersection program indexes it with the
-  // instance id, which is the light's id.
+  // The shape of each light, by light id, a light::LightShape each. A light
+  // without a shape has zeros. The intersection program indexes the array
+  // with the instance id, which is the light's id.
   CUdeviceptr light_shapes = 0;
-  // The color of each light, by light id, a device::Color each, which the
-  // closest-hit program of lights' shapes indexes with the instance id.
+  // The color of each light, by light id, a device::Color each. The
+  // closest-hit program of lights' shapes indexes it with the instance id.
   CUdeviceptr light_colors = 0;
   // The materials of each prototype, by prototype id, a PrototypeMaterials
-  // each, which the closest-hit program of triangles indexes with the
-  // instance id, the prototype's id.
+  // each. The closest-hit program of triangles indexes it with the instance
+  // id, which is the prototype's id.
   CUdeviceptr prototype_materials = 0;
   std::uint32_t prototype_count = 0;
   // The base color of each material, by material id, a device::Color each
   // (include/umbra/material/base_color.h).
   CUdeviceptr base_colors = 0;
   std::uint32_t base_color_count = 0;
-  // The film: `layout.floats` floats, each plane laid out as its render
-  // buffer.
+  // The device film: `layout.floats` floats. Each plane is laid out as its
+  // render buffer.
   CUdeviceptr film = 0;
-  // Where each render var's plane lies in the film, and its channels
+  // Where each render var's plane lies in the device film, and its channels
   // (include/umbra/device/film_layout.h).
   device::FilmLayout layout;
-  // The data window, which the film covers and the launch spans.
+  // The data window, which the device film covers and the launch spans.
   device::PixelWindow window;
-  // The frame's number in the run, which its samples are drawn by
+  // The frame's number in the run. The samples are drawn by it
   // (device::FrameParameters).
   std::uint32_t frame = 0;
-  // The passes of the batch: each pixel draws one sample per pass.
+  // The passes of the batch. Each pixel draws one sample per pass.
   device::PassBatch passes{};
-  // The passes the film holds before the batch: 0 when it holds none, and
-  // its pixels' counts are then 0 whatever the count plane holds (see
-  // AccumulatePixel in include/umbra/film/accumulation.h).
+  // The passes the device film holds before the batch. When it is 0, every
+  // pixel's count is 0, whatever the count plane holds (see AccumulatePixel
+  // in include/umbra/film/accumulation.h).
   std::uint32_t rendered = 0;
 };
 

@@ -4,7 +4,7 @@
 // A texture: a file that materials and lights read, with the color space
 // of its texels.
 //
-// Read in the units and conventions of render data: see
+// Read it in the units and conventions of render data. See
 // include/umbra/device/render_data.h.
 
 #pragma once
@@ -19,15 +19,15 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// A texture, read by materials and lights, which the renderer converts to
-// ACEScg as it reads its texels.
+// A texture that materials and lights read. The renderer converts its
+// texels to ACEScg as it reads them.
 struct Texture {
-  // Its id among the textures.
+  // The texture's id among the textures.
   TextureId id{};
-  // The absolute path of its file; a UDIM set keeps its "<UDIM>" token
-  // ("/show/tex/body.<UDIM>.exr").
+  // The absolute path of the texture's file. A UDIM set keeps its "<UDIM>"
+  // token ("/show/tex/body.<UDIM>.exr").
   std::string_view file;
-  // The color space of its texels, by its name in the OpenColorIO config
+  // The color space of the texels, by its name in the OpenColorIO config
   // ("sRGB Encoded Rec.709 (sRGB)", "Raw").
   std::string_view color_space;
 };

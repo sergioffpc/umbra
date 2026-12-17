@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The change set check: a check of each change set the render delegate
-// builds, against what the change sets before it gave. The committer runs it
-// on each change set, before any device commits it (src/delegate/commit.cc),
-// when the device component logs at debug level as the ledger is made
-// (src/delegate/ledger.h), so that a change set the render delegate gets
-// wrong fails the commit with a message that names the first inconsistency,
-// instead of a device rendering the wrong prim. Change sets and how their
-// ids apply are explained in include/umbra/device/change_set.h and
-// include/umbra/device/id_table.h.
+// The change set check checks each change set that the render delegate
+// builds, against what the change sets before it gave. A change set that the
+// render delegate gets wrong then fails the commit, with a message that names
+// the first inconsistency. Without the check, a device would render the
+// wrong prim instead. Change sets, and how their ids apply, are explained in
+// include/umbra/device/change_set.h and include/umbra/device/id_table.h.
 //
-// Its digest of what it holds identifies the prims by their paths and
-// texture files, never by their ids, which the render delegate assigns and
-// reuses in an order of its own: two renders of one stage, or one stage
-// committed whole and the same stage reached by updates, hold the same
-// prims with the same values exactly when their digests are equal (up to
-// the collisions of a 64-bit hash).
+// The ledger keeps a check when the device component logs at debug level as
+// the ledger is made (src/delegate/ledger.h). The committer then runs the
+// check on each change set, before any device commits it
+// (src/delegate/commit.cc).
+//
+// The check's digest of what it holds names the prims by their paths and
+// texture files, never by their ids. The render delegate assigns and reuses
+// ids in an order of its own. Two checks hold the same prims with the same
+// values exactly when their digests are equal, up to the collisions of a
+// 64-bit hash. This holds for two renders of one stage. It holds too for one
+// stage committed whole and the same stage reached by updates.
 
 #pragma once
 
@@ -32,20 +34,29 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// A record of the prims every device holds once it has committed the change
-// sets checked: of each prim, its path, the sizes its updates are checked
-// against, its references to other prims, and a digest of each of its parts.
-// Each change set checked is applied to that record and checked: every id
-// below its kind's count, added only when held by none, updated or removed
-// only when held; every reference to a prim of another kind resolving to one
-// held once the change set's additions are applied and its removals are
-// not; the sizes of every array (motion samples as long as each other,
-// indices in range, primvars as many as their rate asks), those of an
-// updated prototype against the parts it keeps; an updated prototype giving
-// only the members its flags name; and every numeric array aligned to
-// kBufferAlignment. It logs what it checks at debug level, as the device
-// component, each prim updated or removed with it, and then what it holds,
-// with HeldDigest.
+// A record of the prims that every device holds once it has committed the
+// checked change sets. Of each prim, the record keeps:
+//
+// - its path;
+// - the sizes that its updates are checked against;
+// - its references to other prims;
+// - a digest of each of its parts.
+//
+// The check applies each change set to that record, and checks these rules:
+//
+// 1. Every id is below its kind's count. An id is added only when no prim
+//    holds it, and updated or removed only when a prim holds it.
+// 2. Every reference to a prim of another kind names a held prim. The
+//    change set's additions count as held, and its removals do not.
+// 3. Every array has the right size. Motion samples are as long as each
+//    other, indices are in range, and primvars are as many as their rate
+//    asks. An updated prototype's arrays agree with the parts it keeps.
+// 4. An updated prototype gives only the members that its flags name.
+// 5. Every numeric array is aligned to kBufferAlignment.
+//
+// The check logs what it checks at debug level, as the device component. It
+// logs each prim updated or removed, and then what it holds, with
+// HeldDigest.
 class ChangeSetCheck final {
  public:
   // A check that holds no prim, before the first change set.
@@ -56,28 +67,30 @@ class ChangeSetCheck final {
   ChangeSetCheck& operator=(ChangeSetCheck&&) = delete;
   ~ChangeSetCheck();
 
-  // Checks `changes` against what the change sets before it gave, and
-  // holds what it applies. Fails with kInternal, naming the first
-  // inconsistency, and then holds what it held before.
+  // Checks `changes` against what the change sets before it gave, and holds
+  // what it applies. Fails with kInternal, naming the first inconsistency.
+  // After a failure, the check holds what it held before.
   [[nodiscard]] std::expected<void, core::Error> Check(
       const ChangeSet& changes);
 
-  // A 64-bit digest of the prims it holds, which does not depend on their
-  // ids: two checks hold the same prims, with the same values, when their
-  // digests are equal. Walks every prim held, so not cheap.
+  // A 64-bit digest of the prims the check holds. The digest does not
+  // depend on their ids. Two checks hold the same prims, with the same
+  // values, when their digests are equal. It walks every prim held, so it
+  // is not cheap.
   [[nodiscard]] std::uint64_t HeldDigest() const;
 
-  // What it keeps of the prims it holds: a table per kind, by id, of their
-  // paths, sizes, references and digests, never their values. Public, and
-  // defined in the source, so that its helpers there can name it.
+  // What the check keeps of the prims it holds. It is a table per kind, by
+  // id, of their paths, sizes, references and digests, never their values.
+  // It is public, and defined in the source, so that the helpers there can
+  // name it.
   struct State;
 
  private:
-  // What it held after the last change set that was consistent; a check
+  // What the check held after the last consistent change set. A check
   // replaces it only once the whole change set has passed.
   std::unique_ptr<State> state_;
-  // The change sets it checked, consistent or not; its log numbers each
-  // change set by it, from 1.
+  // The number of change sets checked, consistent or not. The log numbers
+  // each change set by it, from 1.
   std::uint64_t checked_ = 0;
 };
 

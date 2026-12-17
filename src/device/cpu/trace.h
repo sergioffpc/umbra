@@ -1,78 +1,103 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device traces a ray: it converts it to Embree's, intersects it
-// with its TLAS, and turns Embree's hit into a Hit, on the hot path
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns the
-// theory of ray tracing on the CPU with Embree; every other file of the CPU
-// device points here.
+// How a CPU device traces a ray. The device converts the ray to Embree's,
+// intersects it with its TLAS, and turns Embree's hit into a Hit. All of it
+// runs on the hot path (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// This file owns the theory of ray tracing on the CPU with Embree. Every
+// other file of the CPU device points here.
 //
-// A ray is the half-line r(t) = o + t·d for t in [t_min, t_max], with o its
-// origin, in meters in world space, d its direction, and t its parameter,
-// which counts lengths of d: d need not be of unit length (see
-// include/umbra/math/ray.h). Tracing it means finding the
-// smallest t in that interval at which r(t) lies on a surface, and which
-// surface that is. Testing every triangle is O(n) per ray; an acceleration
-// structure, a bounding volume hierarchy (BVH) of nested boxes, makes it
-// about O(log n): a ray that misses a box skips everything inside it. See
-// include/umbra/device/accel_update.h for BVHs and how umbra builds, refits
-// and rebuilds them.
+// A ray is a half-line from an origin o along a direction d. Its points are
+// these, for the ray parameter t in [t_min, t_max]:
 //
-// Embree, Intel's CPU ray tracing library, holds geometry in scenes. A
-// scene is a set of geometries (triangle meshes, user geometries whose
-// primitives umbra intersects itself, and instances of other scenes);
-// committing it builds its BVH. A CPU device builds two levels of them:
+//   r(t) = o + t·d
 //
-// - The BLASes, in object space: one scene per prototype, of its
-//   triangles, and one per light with a shape (sphere, rect, disk or
-//   cylinder), of a single user primitive whose bounds and intersection
-//   are the analytic ones of include/umbra/light/light_shapes.h, so a
-//   light is its exact surface, not a tessellation of it.
-// - The TLAS, in world space: one scene whose geometries are
-//   instances, each a BLAS placed by an object-to-world
-//   transform M, one per instance of every prototype and every shaped
-//   light. Its BVH bounds each instance's world-space box. A prototype is
-//   held once however many instances place it (see
-//   src/delegate/instancer.h for instancing).
+// The origin is in meters, in world space. The parameter t counts lengths
+// of d, and d need not be of unit length (include/umbra/math/ray.h).
+// Tracing the ray means finding the smallest t in that interval at which
+// r(t) lies on a surface, and which surface that is.
 //
-// A ray descends the TLAS; at an instance it reaches, Embree
-// carries it into the instance's object space, o' = M⁻¹(o) and d' = M⁻¹(d)
-// with d' transformed as a vector, without translation and not normalized,
-// and descends that BLAS. An affine map sends r(t) to
-// r'(t) = o' + t·d' for the same t, so the t found in object space is the t
-// in world space: no conversion back, and the reason a ray's direction need
-// not be of unit length. The nearest hit so far
-// becomes the ray's t_max, so a box that lies beyond it is skipped.
+// Testing every triangle costs O(n) per ray. An acceleration structure
+// brings the cost to about O(log n). umbra's is a bounding volume hierarchy
+// (BVH) of nested boxes. A ray that misses a box skips everything inside
+// it. include/umbra/device/accel_update.h explains BVHs, and how umbra
+// builds, refits and rebuilds them.
 //
-// Motion blur. A frame integrates over its shutter, and each ray carries a
-// time τ in [0, 1], 0 at the shutter's open and 1 at its close (see
-// src/delegate/motion.h for the shutter and motion samples). A prototype
-// whose points move has N > 1 time steps, the points of each motion sample,
-// equally spaced over [0, 1]; at τ, Embree takes the two steps around
-// s = τ·(N − 1), i = ⌊s⌋ and i + 1, and interpolates each point linearly,
-// p(τ) = (1 − f)·pᵢ + f·pᵢ₊₁ with f = s − i. An instance that moves has one
-// transform per time step, and Embree interpolates its matrices linearly
-// in the same way. The BVHs of moving geometry bound it over each time
-// segment, so a ray at any τ finds it.
+// Embree is Intel's CPU ray tracing library. It holds geometry in scenes.
+// A scene is a set of geometries of three kinds:
 //
-// What a hit records. Embree reports the nearest hit's t (tfar), the
-// id of the instance in the TLAS (instID[0]), the id of the geometry
-// within the instanced scene (geomID, always 0 here: one geometry per
-// BLAS), the primitive within it (primID, the triangle's
-// index; always 0 for a light's one primitive), and the geometric normal Ng
-// in the space of the instanced scene, an object's or a light's, not
-// normalized. The CPU device maps the instance id through a table of
-// Placement, filled as the TLAS is built, to the prototype or light
-// and which of its instances it is, and carries the normal into world
-// space with M's inverse transpose.
+// - triangle meshes;
+// - user geometries, whose primitives umbra intersects itself;
+// - instances of other scenes.
+//
+// Committing a scene builds its BVH. A CPU device builds scenes on two
+// levels:
+//
+// - The BLASes, in object space. Each prototype has one BLAS of its
+//   triangles. Each light with a shape (sphere, rect, disk or cylinder) has
+//   one BLAS of a single user primitive. That primitive's bounds and
+//   intersection are the analytic ones of
+//   include/umbra/light/light_shapes.h. So a light is its exact surface,
+//   not a tessellation of it.
+// - The TLAS, in world space. It is one scene whose geometries are
+//   instances. Each instance is a BLAS placed by an object-to-world
+//   transform M. The TLAS holds one instance per instance of every
+//   prototype and every shaped light. Its BVH bounds each instance's
+//   world-space box. A prototype is held once, however many instances
+//   place it (src/delegate/instancer.h explains instancing).
+//
+// A ray descends the TLAS. At each instance it reaches, Embree carries the
+// ray into the instance's object space, and descends that BLAS:
+//
+//   o' = M⁻¹(o)    d' = M⁻¹(d)
+//
+// Embree transforms d' as a vector, without translation, and does not
+// normalize it. An affine map sends r(t) to r'(t) = o' + t·d' for the same
+// t. So the t found in object space is the t in world space, with no
+// conversion back. That is why a ray's direction need not be of unit
+// length. The nearest hit so far becomes the ray's t_max, so the ray skips
+// a box that lies beyond it.
+//
+// Motion blur. A frame integrates over its shutter. Each ray carries a time
+// τ in [0, 1], 0 when the shutter opens and 1 when it closes
+// (src/delegate/motion.h explains the shutter and motion samples).
+//
+// - A prototype whose points move has N > 1 time steps, equally spaced
+//   over [0, 1]. Each time step holds the points of one motion sample.
+// - At τ, Embree takes the two time steps i and i + 1 around s, and
+//   interpolates each point linearly between them:
+//
+//   s = τ·(N − 1)    i = ⌊s⌋    f = s − i
+//   p(τ) = (1 − f)·pᵢ + f·pᵢ₊₁
+//
+// - An instance that moves has one transform per time step. Embree
+//   interpolates the transforms linearly in the same way.
+// - The BVHs of moving geometry bound it over each time segment. So a ray
+//   at any τ finds it.
+//
+// What a hit records. Embree reports these of the nearest hit:
+//
+// - t (tfar);
+// - the id of the instance in the TLAS (instID[0]);
+// - the id of the geometry within the instanced scene (geomID), always 0
+//   here, since each BLAS holds one geometry;
+// - the primitive within that geometry (primID): the triangle's index, or
+//   0 for a light's one primitive;
+// - the geometric normal Ng, not normalized, in the space of the instanced
+//   scene: an object's or a light's.
+//
+// The CPU device maps the instance id to a Placement, through a table
+// filled as the TLAS is built. The Placement names the prototype or light,
+// and which of its instances the hit met. The device carries the normal
+// into world space by M's inverse transpose.
 //
 // Sources:
 // - Ingo Wald, Sven Woop, Carsten Benthin, Gregory S. Johnson and Manfred
 //   Ernst, "Embree: A Kernel Framework for Efficient CPU Ray Tracing", ACM
 //   Transactions on Graphics 33(4) (SIGGRAPH 2014), 2014,
-//   doi:10.1145/2601097.2601199; the kernels and their API.
-// - Intel, "Embree API Reference", https://www.embree.org/api.html;
-//   instances, time steps and user geometries.
+//   doi:10.1145/2601097.2601199. The kernels and their API.
+// - Intel, "Embree API Reference", https://www.embree.org/api.html.
+//   Instances, time steps and user geometries.
 
 #pragma once
 
@@ -92,36 +117,44 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
 
-// What `ray` meets first in `top`, whose instances place `placements`, by
-// instance id; none when it meets nothing, or when there is no TLAS
-// (before the first commit, or after one failed). `placements` must hold an
-// entry for every instance id of `top`, as Tlas::Build returns them. The
-// hit's normal faces the ray, and its side says which side of a light that is.
-// Never allocates or locks; threads may call it at once on the same TLAS.
+// What `ray` meets first in the TLAS `top`. `placements` holds what each
+// instance of `top` places, by instance id, as Tlas::Build returns them. It
+// must hold an entry for every instance id of `top`.
+//
+// Returns none when the ray meets nothing. Returns none too when there is no
+// TLAS: before the first commit, or after a commit failed. The hit's normal
+// faces the ray. The hit's side says which side of a light the ray met.
+//
+// Never allocates or locks. Threads may call it at once on the same TLAS.
 [[nodiscard]] std::optional<Hit> Intersect(
     RTCScene UMBRA_NULLABLE top, std::span<const Placement> placements,
     const Ray& ray) [[clang::nonblocking]];
 
-// Whether `ray` meets anything in `top` between its two ends, at `time`, from 0
-// when the shutter opens to 1 when it closes. Any hit will do, so this costs
-// less than finding the nearest. False when there is no TLAS. Never allocates
-// or locks.
+// Whether `ray` meets anything in the TLAS `top` between its two ends.
+// `time` runs from 0 when the shutter opens to 1 when it closes. Any hit
+// will do, so this costs less than finding the nearest. Returns false when
+// there is no TLAS. Never allocates or locks.
 [[nodiscard]] bool IsOccluded(RTCScene UMBRA_NULLABLE top,
                               const integrator::ShadowRay& ray, float time)
     [[clang::nonblocking]];
 
-// The instance that `hit` met, of `held`'s TLAS since its last commit. Never
-// allocates or locks.
+// The instance that `hit` met, in `held`'s TLAS since its last commit.
+// Never allocates or locks.
 [[nodiscard]] const Placement& PlacementOf(const Held& held UMBRA_LIFETIMEBOUND,
                                            const Hit& hit)
     [[clang::nonblocking]];
 
-// The base color of what `hit` met, which Intersect found in the TLAS
-// of `held` since its last commit, linear RGB in ACEScg: its material's,
-// resolved at the commit; the fallback material's for a prototype with no
-// material or an unknown one; a light's own color, and black for an
-// unknown light (see include/umbra/material/base_color.h). Never allocates or
-// locks.
+// The base color of what `hit` met, in linear RGB in ACEScg. Intersect
+// found `hit` in `held`'s TLAS since its last commit. The color is one of
+// these (include/umbra/material/base_color.h):
+//
+// - a prototype's material's, resolved at the commit;
+// - the fallback material's, for a prototype with no material or an
+//   unknown one;
+// - a light's own color;
+// - black, for an unknown light.
+//
+// Never allocates or locks.
 [[nodiscard]] device::Color BaseColorOf(const Held& held, const Hit& hit)
     [[clang::nonblocking]];
 

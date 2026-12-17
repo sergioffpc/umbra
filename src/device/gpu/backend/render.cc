@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU renders a product's sample passes. See render.h for what it
-// keeps.
+// How a GPU renders a product's sample passes. See render.h for what the
+// renderer keeps.
 //
-// 1. At the first render, make the pipeline and upload the sampler's
-//    cache, computed on the host, and the spectral tables.
-// 2. Prepare: lay out the film for the product's vars, grow the film and
-//    the parameters' buffer when they are too small, and fill the launch's
-//    parameters for the product.
-// 3. Render a batch: write the parameters with the batch's passes and the
-//    passes the film holds, launch one thread per pixel of the data
-//    window, and wait for it.
-// 4. Copy the film: each plane's rows into host memory, at the same
-//    offsets, then wait for the copies.
+// 1. At the first render, make the pipeline. Upload the sampler's cache,
+//    computed on the host, and the spectral tables.
+// 2. Prepare a product:
+//    a. Lay out the device film for the product's vars.
+//    b. Grow the device film and the parameters' buffer when they are too
+//       small.
+//    c. Fill the launch's parameters for the product.
+// 3. Render a batch:
+//    a. Write the parameters, with the batch's passes and the passes the
+//       device film holds.
+//    b. Launch one thread per pixel of the data window, and wait for the
+//       launch.
+// 4. Copy the device film. Copy each plane's rows into host memory, at the
+//    same offsets, then wait for the copies.
 
 #include "render.h"
 
@@ -49,9 +53,9 @@ using ext::cuda::DeviceBuffer;
 
 namespace {
 
-// Makes `buffer` hold at least `bytes` bytes, reallocating it when it holds
-// fewer: buffers only grow, so rendering a smaller product allocates
-// nothing. What it held is lost when it grows.
+// Makes `buffer` hold at least `bytes` bytes, and reallocates it when it
+// holds fewer. Buffers only grow, so a smaller product allocates nothing.
+// The buffer's contents are lost when it grows.
 Result<void> Reserve(DeviceBuffer& buffer, std::size_t bytes) {
   if (buffer.size() >= bytes) {
     return {};
@@ -60,8 +64,8 @@ Result<void> Reserve(DeviceBuffer& buffer, std::size_t bytes) {
       [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
 }
 
-// Uploads `bytes` and waits for them, so that the host's copy can be freed;
-// `what` names them in the failure of the wait.
+// Uploads `bytes` and waits for the upload, so that the host's copy can be
+// freed. `what` names the bytes in the failure of the wait.
 Result<DeviceBuffer> UploadWhole(std::span<const std::byte> bytes,
                                  std::string_view what, cudaStream_t stream) {
   return DeviceBuffer::Upload(bytes, stream)
@@ -86,9 +90,10 @@ Result<DeviceBuffer> UploadSpectralTables(cudaStream_t stream) {
                      stream);
 }
 
-// Copies `plane` of the film `launch` renders into `film`, in host memory,
-// at the same offset, on `stream`: the data window's rows, each its width
-// times the plane's channels floats, contiguous in both.
+// Copies `plane` of the device film that `launch` renders into `film`, in
+// host memory, at the same offset, on `stream`. It copies the data window's
+// rows. Each row holds the window's width times the plane's channels
+// floats. The rows are contiguous on both sides.
 Result<void> CopyPlane(const device::FilmPlane& plane,
                        const LaunchParams& launch, std::span<float> film,
                        cudaStream_t stream) {

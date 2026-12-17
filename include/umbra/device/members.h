@@ -1,44 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Member lists: how the plain structs of the change set name their members
-// once, for the code that walks every member of a prim. This file owns the
-// concept; the lists themselves lie beside the structs, in the headers of
-// each kind of prim that include/umbra/device/render_data.h includes, and in
-// include/umbra/device/change_set.h.
+// Member lists: each plain struct of the change set names its members once.
+// Code that walks every member of a prim reads that list. This file owns the
+// concept. The lists themselves lie beside the structs:
 //
-// Code that walks a prim member by member does the same thing with each,
-// whatever the member is: the change set check hashes each prim member by
-// member into a digest (include/umbra/device/change_set_check.h). C++23 cannot
-// enumerate the members of a struct, so each struct T lists them by hand, in
-// the order they are declared, as a function found by argument-dependent
-// lookup:
+// - in the header of each kind of prim that
+//   include/umbra/device/render_data.h includes;
+// - in include/umbra/device/change_set.h.
+//
+// A walk does the same thing with each member of a prim, whatever the member
+// is. For example, the change set check hashes each prim, member by member,
+// into a digest (include/umbra/device/change_set_check.h).
+//
+// C++23 cannot enumerate the members of a struct. So each struct T lists
+// them by hand, in declaration order. The list is a function that
+// argument-dependent lookup finds:
 //
 //   Members(const T& value)  the members of `value`, as a std::tuple of
 //                            references to them, in declaration order.
 //
 // A walk applies itself to each element of that tuple. So every walk visits
-// the same members, and a walk names no member itself: a member added to a
-// struct reaches every walk through its list.
+// the same members, and no walk names a member itself. A member added to a
+// struct reaches every walk through the struct's list.
 //
-// The list cannot forget a member, which two checks see to as umbra
-// compiles:
+// Two checks, at compile time, make sure the list leaves no member out:
 //
 // - Each list binds its struct with a structured binding that names every
-//   member, `const auto& [id, path, ...] = value`, and a structured
-//   binding must name exactly as many members as the struct has: a member
-//   added to the struct and not to the binding fails to compile, the
-//   compiler naming both counts.
-// - A walk static_asserts ListsEveryMember: that the struct cannot be
-//   built from the members its list hands on and one value more, which it
-//   could if a member were left out of the tuple the binding hands on.
+//   member: `const auto& [id, path, ...] = value`. A structured binding must
+//   name exactly as many members as the struct has. So a member added to the
+//   struct but not to the binding fails to compile. The compiler names both
+//   counts.
+// - A walk static_asserts ListsEveryMember. That concept holds when the
+//   struct cannot be built from the listed members plus one more value. If
+//   the tuple left a member out, that extra value would fill it.
 //
-// The names are the binding's own, given in declaration order; what the
-// list hands on is each member, by position, whatever its name.
+// The names in a list are the binding's own, in declaration order. The list
+// hands on each member by position, whatever its name.
 //
-// The walks of a device's own copies of the prims (src/device/cpu/copies.h,
-// src/device/gpu/backend/held.h) are not written over the lists: each does
-// work of its own per member, which no visitor shares.
+// The walks of a device's own copies of the prims do not use the lists
+// (src/device/cpu/copies.h, src/device/gpu/backend/held.h). Each of them
+// does its own work per member, which no shared visitor could do.
 
 #pragma once
 
@@ -86,8 +88,8 @@ struct AnyValue {
   // NOLINTEND(cppcoreguidelines-explicit-constructor)
 };
 
-// Whether a T can be built from the members its list hands on, at
-// `kIndex`, then one value more: whether its list leaves a member out.
+// Whether a T can be built from its listed members, at `kIndex`, plus one
+// more value. True means the list leaves a member out.
 template <typename T, std::size_t... kIndex>
 constexpr bool CanTakeOneMore(std::index_sequence<kIndex...> /*indices*/) {
   return requires { T{std::declval<MemberType<T, kIndex>>()..., AnyValue()}; };
@@ -95,8 +97,8 @@ constexpr bool CanTakeOneMore(std::index_sequence<kIndex...> /*indices*/) {
 
 }  // namespace members_internal
 
-// A struct whose list hands on every one of its members: built from them,
-// in order, it takes no value more.
+// A struct whose list hands on every one of its members. Built from them, in
+// order, the struct takes no further value.
 template <typename T>
 concept ListsEveryMember =
     HasMembers<T> && !members_internal::CanTakeOneMore<T>(

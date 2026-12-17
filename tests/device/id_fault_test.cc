@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the error a CPU device fails a commit with when an id of the change
-// set does not apply (include/umbra/device/id_table.h). It is right when each
-// change set of tests/device/faulty_change_sets.h fails with kInternal and the
-// message written out there, the one a GPU device words the fault with too
-// (include/umbra/device/held_prims.h): the ids of every kind, textures
-// included, are applied, and the fault is named by its kind, its id and the
-// rule it breaks.
+// Tests of the error that a CPU device fails a commit with, when an id of
+// the change set does not apply (include/umbra/device/id_table.h). Each
+// change set of tests/device/faulty_change_sets.h must fail with kInternal
+// and the message written out there. A GPU device words the fault with the
+// same message (include/umbra/device/held_prims.h). The test thus shows two
+// things:
+//
+// - The ids of every kind, textures included, are applied.
+// - The fault is named by its kind, its id and the rule it breaks.
 
 #include <gtest/gtest.h>
 
@@ -19,8 +21,9 @@
 namespace umbra::device::cpu {
 namespace {
 
-// Each faulty change set fails a fresh CPU device's commit with kInternal
-// and the message a GPU device gives it too.
+// A faulty change set fails the commit with the message both devices share.
+// Each case of kFaultyChangeSets fails a fresh CPU device's commit with
+// kInternal and the case's message.
 TEST(CpuIdFaultTest, FailsAFaultyChangeSetWithTheSharedMessage) {
   ASSERT_TRUE(ext::embree::Initialize().has_value());
   for (const testing::FaultyChangeSet& faulty : testing::kFaultyChangeSets) {

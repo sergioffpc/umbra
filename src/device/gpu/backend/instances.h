@@ -3,11 +3,12 @@
 //
 // The records in the IAS of the instances of a prim that has a GAS of its
 // own: a prototype, or a light with a shape. Instancing places one GAS many
-// times, each placement a record of the IAS with its own transform, so the
-// geometry is held once (see src/delegate/instancer.h). An instance that
-// moves within the shutter cannot carry a single matrix: its record points
-// to a motion transform, which holds its keys and points to the GAS. See
-// pipeline.h for the traversable graph these records make.
+// times. Each placement is a record of the IAS, with its own transform. The
+// geometry is thus held once (see src/delegate/instancer.h). An instance
+// that moves within the shutter cannot carry a single matrix. Its record
+// points to a motion transform instead. The motion transform holds the
+// instance's keys, and points to the GAS. See pipeline.h for the
+// traversable graph that these records make.
 
 #pragma once
 
@@ -29,40 +30,41 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
-// What every record of a prim's instances tells the IAS: the id of the
-// prim, its hit group and its visibility mask.
+// What every record of a prim's instances tells the IAS: the prim's id, its
+// hit group and its visibility mask.
 struct RecordKind {
-  // The prim's id, which the programs read back as the instance id: a
-  // light's indexes the lights' shapes.
+  // The prim's id. The programs read it back as the instance id. A light's
+  // id indexes the lights' shapes.
   std::uint32_t prim = 0;
-  // The index of its hit record in the SBT (accel.h).
+  // The index of the prim's hit record in the SBT (accel.h).
   std::uint32_t sbt_offset = kTriangleHitGroup;
-  // The rays that see it (accel.h).
+  // The rays that see the prim (accel.h).
   std::uint32_t mask = kGeometryMask;
 };
 
-// The records of a prim's instances in the IAS, still ones first: an
-// OptixInstance each, which points to the GAS for a still instance, and to
-// its OptixMatrixMotionTransform for a moving one.
+// The records of a prim's instances in the IAS, still ones first. Each
+// record is an OptixInstance. A still instance's record points to the GAS.
+// A moving instance's record points to its OptixMatrixMotionTransform.
 struct InstanceRecords {
   // The records of the still instances, each with its object-to-world
   // transform, pointing to the GAS.
   ext::cuda::DeviceBuffer still;
   std::uint32_t still_count = 0;
-  // The records of the moving instances, each with the identity, pointing
-  // to its motion transform, which places it.
+  // The records of the moving instances. Each has the identity transform,
+  // and points to the motion transform that places the instance.
   ext::cuda::DeviceBuffer moving;
   std::uint32_t moving_count = 0;
-  // The motion transforms of the moving instances, in their order,
-  // `transform_stride` bytes apart: room for the most keys any of them has,
-  // rounded up to OPTIX_TRANSFORM_BYTE_ALIGNMENT.
+  // The motion transforms of the moving instances, in their order, and
+  // `transform_stride` bytes apart. The stride has room for the most keys
+  // any of them has, rounded up to OPTIX_TRANSFORM_BYTE_ALIGNMENT.
   ext::cuda::DeviceBuffer transforms;
   std::size_t transform_stride = 0;
 };
 
-// The instances of a prim, still ones first: the order of their records,
-// and of the per-instance primvars that follow them. The pointers borrow
-// the change set's instances, of a prototype or of a light, for the commit.
+// The instances of a prim, still ones first. This order is the order of
+// their records, and of the per-instance primvars that follow them. The
+// pointers borrow the change set's instances, of a prototype or of a light,
+// for the commit.
 template <typename Space>
 struct OrderedInstances {
   // The instances with one key, in their order.
@@ -71,15 +73,17 @@ struct OrderedInstances {
   std::vector<const device::Placement<Space>*> moving;
 };
 
-// `instances`, still ones first: an instance moves when it has more than
-// one key.
+// Orders `instances`, still ones first. An instance moves when it has more
+// than one key.
 template <typename Space>
 [[nodiscard]] OrderedInstances<Space> Order(
     std::span<const device::Placement<Space>> instances);
 
-// Uploads the records of `ordered`, each of the `kind` given, pointing to
-// `gas`, into `records`: the still ones' records, the moving ones' motion
-// transforms, and their records, which need the transforms' handles.
+// Uploads the records of `ordered` into `records`. Each record is of the
+// `kind` given, and points to `gas`. It uploads, in this order:
+// 1. the still instances' records;
+// 2. the moving instances' motion transforms;
+// 3. the moving instances' records, which need the transforms' handles.
 template <typename Space>
 [[nodiscard]] Result<void> UploadRecords(const OrderedInstances<Space>& ordered,
                                          RecordKind kind,
@@ -89,12 +93,12 @@ template <typename Space>
 
 // Points every record of `records` at `gas`: each still instance, and the
 // motion transform of each moving one. A rebuild moves a GAS to new memory
-// and a new handle; this rewrites only the handles, not the transforms.
+// and a new handle. PointAt rewrites only the handles, not the transforms.
 [[nodiscard]] Result<void> PointAt(const InstanceRecords& records,
                                    OptixTraversableHandle gas,
                                    cudaStream_t stream);
 
-// The number of records of `records`, still and moving.
+// The count of records in `records`, still and moving.
 [[nodiscard]] std::uint32_t CountOf(const InstanceRecords& records);
 
 // Copies `records` into `input`, an array of OptixInstance, from the record

@@ -2,21 +2,27 @@
 // Copyright The Umbra Authors
 //
 // How a GPU's OptiX pipeline is made and launched. The pipeline's programs
-// trace through the IAS, motion transforms and GASes; see pipeline.h for
-// how OptiX traces a ray and picks a record of the SBT.
+// trace through the IAS, motion transforms and GASes. See pipeline.h for how
+// OptiX traces a ray and picks a record of the SBT.
 //
 // 1. Compile the PTX of placeholder.cu into a module, with the pipeline's
-//    compile options: motion blur on, any traversable graph, seven payload
-//    values and three attribute values, triangles and custom primitives.
-// 2. Create a program group per entry point: the ray generation, the miss,
-//    the hit group of triangles (a closest-hit program; the RT cores
-//    intersect triangles) and the hit group of the lights' shapes (an
-//    intersection and a closest-hit program).
-// 3. Link the groups into a pipeline that traces one level deep (only the
-//    ray generation program traces), and size its stacks for that and for
-//    a traversable graph three levels deep.
-// 4. Pack a header-only SBT record per group, upload the records together,
-//    and point the SBT's ray generation, miss and hit-group entries at
+//    compile options:
+//    - motion blur on;
+//    - any traversable graph;
+//    - eight payload values and three attribute values;
+//    - triangles and custom primitives.
+// 2. Create a program group per entry point:
+//    a. the ray generation;
+//    b. the miss;
+//    c. the hit group of triangles, a closest-hit program only, since the
+//       RT cores intersect triangles;
+//    d. the hit group of the lights' shapes, an intersection and a
+//       closest-hit program.
+// 3. Link the groups into a pipeline that traces one level deep. Only the
+//    ray generation program traces. Size the stacks for that, and for a
+//    traversable graph three levels deep.
+// 4. Pack a header-only SBT record per group, and upload the records
+//    together. Point the SBT's ray generation, miss and hit-group entries at
 //    them.
 // 5. A launch hands OptiX the launch parameters, already in the GPU's
 //    memory, the SBT and the grid's size.
@@ -45,37 +51,42 @@ namespace umbra::device::gpu::backend {
 
 using ext::cuda::DeviceBuffer;
 
-// The PTX of placeholder.cu, embedded into the module at build time by
-// umbra_add_optix_programs (cmake/UmbraCuda.cmake): text, not
-// NUL-terminated, which the driver compiles for the GPU it runs on.
+// The PTX of placeholder.cu, as text, not NUL-terminated. The build embeds
+// it into the module through umbra_add_optix_programs (cmake/UmbraCuda.cmake).
+// The driver compiles it for the GPU it runs on.
 std::span<const char> PlaceholderPrograms();
 
 namespace {
 
 // Whether the programs were compiled for source-level debugging
-// (UMBRA_GPU_DEVICE_DEBUG): OptiX then compiles them unoptimized, with full
+// (UMBRA_GPU_DEVICE_DEBUG). OptiX then compiles them unoptimized, with full
 // debug information, so that a debugger can step through them.
 constexpr bool kDeviceDebug = UMBRA_GPU_DEVICE_DEBUG == 1;
 
-// The 32-bit payload registers of a ray: the distance of its hit, the
-// three components of its normal, the three of its base color and that
-// color's kind, as TraceRay of placeholder.cu reads them.
+// The 32-bit payload registers of a ray, as TraceRay of placeholder.cu reads
+// them:
+// - the ray parameter t of the hit;
+// - the three components of the hit's normal;
+// - the three components of its base color;
+// - the kind of that color.
 constexpr int kPayloadValues = 8;
 // The 32-bit attribute registers of a light shape's hit: the three
-// components of its normal in the light's space, from the intersection
-// program to the closest-hit program.
+// components of its normal in the light's space. The intersection program
+// hands them to the closest-hit program.
 constexpr int kAttributeValues = 3;
 // The deepest path through the traversable graph: the IAS, a motion
 // transform and a GAS.
 constexpr unsigned kTraversableGraphDepth = 3;
 
-// The options the module is compiled and the pipeline linked with, which
-// must be the same for both: motion blur, so that rays carry a time; any
-// graph, since a GAS sits under the IAS directly or under a motion
-// transform; triangles and custom primitives; and the launch parameters
-// in the `params` constant of placeholder.cu. Exceptions are off: they
-// would check stack overflows and invalid traversables at a cost on every
-// ray.
+// The options that compile the module and link the pipeline. Both must use
+// the same options:
+// - motion blur, so that rays carry a time;
+// - any graph, since a GAS sits under the IAS directly or under a motion
+//   transform;
+// - triangles and custom primitives;
+// - the launch parameters in the `params` constant of placeholder.cu.
+// Exceptions are off. They would check stack overflows and invalid
+// traversables, at a cost on every ray.
 OptixPipelineCompileOptions PipelineOptions() {
   OptixPipelineCompileOptions options{};
   options.usesMotionBlur = 1;
@@ -91,8 +102,8 @@ OptixPipelineCompileOptions PipelineOptions() {
   return options;
 }
 
-// The module of the placeholder integrator's programs, compiled on the GPU
-// of `context` from their PTX: optimized, or for debugging.
+// The module of the placeholder integrator's programs, compiled from their
+// PTX on the GPU of `context`. It is optimized, or compiled for debugging.
 Result<ext::optix::Module> CreateModule(OptixDeviceContext context) {
   OptixModuleCompileOptions options{};
   options.maxRegisterCount = OPTIX_COMPILE_DEFAULT_MAX_REGISTER_COUNT;
@@ -107,8 +118,8 @@ Result<ext::optix::Module> CreateModule(OptixDeviceContext context) {
 
 // The description of a hit group of `module`'s closest-hit program
 // `closest_hit` and intersection program `intersection`. A null
-// `intersection` leaves the intersection to OptiX: the triangles' hit
-// group. No hit group has an any-hit program; every candidate hit is
+// `intersection` leaves the intersection to OptiX, as the triangles' hit
+// group does. No hit group has an any-hit program, so every candidate hit is
 // accepted.
 OptixProgramGroupDesc HitGroup(OptixModule module,
                                const char* const closest_hit,
@@ -156,8 +167,8 @@ std::array<OptixProgramGroupDesc, kProgramGroups> GroupDescriptions(
 }
 
 // Creates the program groups of `module` on `context` into `owned`, in the
-// order of kProgramGroups; those it created are in `owned` even when it
-// fails, and are destroyed with it.
+// order of kProgramGroups. The groups it created stay in `owned` even when it
+// fails, and are destroyed with `owned`.
 Result<void> CreateGroups(
     OptixDeviceContext context, OptixModule module,
     std::array<ext::optix::ProgramGroup, kProgramGroups>& owned) {
@@ -167,11 +178,11 @@ Result<void> CreateGroups(
                                          "cannot create the program groups");
 }
 
-// Links the program groups `owned` into a pipeline on `context` and sizes
+// Links the program groups `owned` into a pipeline on `context`, and sizes
 // its stacks. maxTraceDepth is 1: the ray generation program calls
-// optixTrace and no hit or miss program does. The stacks are sized from
-// the call depths: one level of tracing, no callable programs, and the
-// depth of the traversable graph.
+// optixTrace, and no hit or miss program does. The stacks are sized from the
+// call depths: one level of tracing, no callable programs, and the depth of
+// the traversable graph.
 Result<ext::optix::Pipeline> CreatePipeline(
     OptixDeviceContext context,
     const std::array<ext::optix::ProgramGroup, kProgramGroups>& owned) {
@@ -200,13 +211,13 @@ Result<ext::optix::Pipeline> CreatePipeline(
 }
 
 // An SBT record with no data: its header only, which names its program
-// group. Records are OPTIX_SBT_RECORD_ALIGNMENT-aligned and their stride is
-// their size, so an array of them is a valid SBT table.
+// group. Records are OPTIX_SBT_RECORD_ALIGNMENT-aligned, and their stride is
+// their size. So an array of them is a valid SBT table.
 struct alignas(OPTIX_SBT_RECORD_ALIGNMENT) Record {
   std::array<char, OPTIX_SBT_RECORD_HEADER_SIZE> header{};
 };
 
-// The records of `groups`, one each, in their order: OptiX writes the
+// The records of `groups`, one each, in their order. OptiX writes the
 // header that identifies each group.
 Result<std::array<Record, kProgramGroups>> PackRecords(
     const std::array<ext::optix::ProgramGroup, kProgramGroups>& groups) {
@@ -221,9 +232,10 @@ Result<std::array<Record, kProgramGroups>> PackRecords(
   return records;
 }
 
-// The SBT of the records at `address`, in the order of kProgramGroups: the
-// ray generation record first, then one miss record, then the two hit
-// records, at the indices a hit selects with its instance's SBT offset.
+// The SBT of the records at `address`, in the order of kProgramGroups. The
+// ray generation record comes first, then one miss record. The two hit
+// records follow, at the indices that a hit selects with its instance's SBT
+// offset.
 OptixShaderBindingTable TableOf(CUdeviceptr address) {
   constexpr CUdeviceptr kStride = sizeof(Record);
   OptixShaderBindingTable sbt{};
@@ -241,9 +253,9 @@ OptixShaderBindingTable TableOf(CUdeviceptr address) {
 
 Result<Pipeline> Pipeline::Create(OptixDeviceContext context,
                                   cudaStream_t stream) {
-  // Steps 1 to 4. The module is made first, as the groups refer to it;
-  // each later step keeps what it made in `made`, so that a failure
-  // destroys everything made before it.
+  // Steps 1 to 4. The module is made first, as the groups refer to it. Each
+  // later step keeps what it made in `made`, so that a failure destroys
+  // everything made before it.
   Pipeline made;
   auto module = CreateModule(context);
   if (!module.has_value()) {

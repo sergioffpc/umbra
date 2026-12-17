@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The paths one thread of a CPU device carries through the stages of a render,
-// and where they lie in memory (docs/adr/
-// 0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+// The paths that one thread of a CPU device carries through the wavefront
+// stages of a render, and where they lie in memory
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 //
-// Why stages. The simple way to render is to follow one path to its end, then
-// the next. Each path then runs every piece of code in turn: the camera, the
-// BVH, the materials, the lights. A core keeps the code and the data it used
-// last in small, fast caches, and each piece pushes the others out. So a thread
-// takes about a thousand paths at once, and runs one piece of code, a stage,
-// over all of them before the next stage.
+// Why wavefront stages. The simple way to render is to follow one path to
+// its end, then the next. Each path then runs every piece of code in turn:
+// the camera, the BVH, the materials, the lights. A core keeps the code and
+// the data it used last in small, fast caches. Each piece of code pushes the
+// others out. So a thread takes about a thousand paths at once. It runs one
+// piece of code, a wavefront stage, over all of them before the next stage.
 //
-// The stages, and what each reads and writes:
+// The wavefront stages, and what each reads and writes:
 //
 //   stage        reads                          writes
 //   1 camera     camera, sampler's cache        sampler, ray, wavelengths;
@@ -26,33 +26,38 @@
 //   4 shadow     shadow rays, BVHs              light of the rays not blocked
 //   5 gather     light, wavelengths             light sums
 //
-// Stages 2 to 4 run once per bounce, until no path goes on. A path that meets
-// nothing, or meets a light, ends. So does one that Russian roulette ends
-// (include/umbra/integrator/path_throughput.h). A path that ends keeps its
-// slot, with its light, until stage 5. The next wave starts every slot anew.
+// Stages 2 to 4 run once per bounce, until no path goes on. A path ends
+// when it meets nothing, or meets a light. A path ends too when Russian
+// roulette ends it (include/umbra/integrator/path_throughput.h). A path that
+// ends keeps its slot, with its light, until stage 5. The next wave starts
+// every slot anew.
 //
-// A path that meets nothing leaves no hit, and a hit that no light reaches
-// leaves no shadow ray. So hits and shadow rays are queues: lists without gaps,
-// each entry naming its path. The paths that go on are a queue too, kept in
-// the hits' list of paths: a path that goes on met something, and each stage
-// writes an entry no later than the one it reads.
+// A path that meets nothing leaves no hit. A hit that no light reaches
+// leaves no shadow ray. So the hits and the shadow rays are path queues:
+// lists without gaps, each entry naming its path. The paths that go on are
+// a path queue too, kept in the hits' list of paths. That works for two
+// reasons:
 //
-// The layout. Each quantity is an array over the paths. A stage reads only the
-// arrays it needs, one after another, which is the order a cache loads memory
-// in best. This is a structure of arrays.
+// - A path that goes on met something, so it has an entry among the hits.
+// - Each wavefront stage writes an entry no later than the one it reads.
 //
-// The size. The buffer must fit in the core's second cache, the L2, beside the
-// BVH nodes the rays visit. An L2 holds 512 KiB on the smallest processors
-// umbra is built for, so the buffer takes at most half of that. It holds
-// kPathsPerWave paths of about 250 bytes each.
+// The layout. Each quantity is an array over the paths. A wavefront stage
+// reads only the arrays it needs, one after another. A cache loads memory
+// best in that order. This layout is a structure of arrays.
+//
+// The size. The buffer must fit in the core's second cache, the L2, beside
+// the BVH nodes that the rays visit. An L2 holds 512 KiB on the smallest
+// processors umbra is built for. So the buffer takes at most half of that.
+// It holds kPathsPerWave paths of about 250 bytes each.
 //
 // A thread renders a block of pixels at a time, at most kPixelsPerBlock of
-// them. A wave is one filling of the buffer: every pixel of the block, over as
-// many passes as fit. A block of 16 × 16 pixels takes 4 passes a wave.
+// them. A wave is one filling of the buffer: every pixel of the block, over
+// as many passes as fit. A block of 16 × 16 pixels takes 4 passes a wave.
 //
-// A device allocates one buffer per thread of its arena as a product starts, so
-// no batch allocates (docs/adr/0003-no-allocations-on-the-hot-path.md). No path
-// crosses from one thread to another.
+// A device allocates one buffer per thread of its arena as a product
+// starts. So no batch allocates
+// (docs/adr/0003-no-allocations-on-the-hot-path.md). No path crosses from
+// one thread to another.
 
 #pragma once
 
@@ -77,8 +82,8 @@ namespace umbra::device::cpu::internal {
 // The paths a buffer holds.
 inline constexpr std::uint32_t kPathsPerWave = 1024;
 
-// The most pixels a thread renders at once: those of a tile of kTileSize. A
-// larger tile is rendered one block after another.
+// The most pixels a thread renders at once: those of a tile of kTileSize.
+// A thread renders a larger tile one block after another.
 inline constexpr std::uint32_t kPixelsPerBlock = 256;
 
 // The most bytes a buffer takes: half of the smallest L2.
@@ -87,7 +92,8 @@ inline constexpr std::size_t kMostPathBytes = std::size_t{256} * 1024;
 // The number of a path in its wave, below kPathsPerWave.
 using PathNumber = std::uint16_t;
 
-// A list, without gaps, of what some paths of a wave hold for the next stage.
+// A list, without gaps, of what some paths of a wave hold for the next
+// wavefront stage.
 template <typename Entry>
 struct PathQueue {
   // The entries in use, from the first.
@@ -98,8 +104,8 @@ struct PathQueue {
   std::array<Entry, kPathsPerWave> entries{};
 };
 
-// The light that reaches the camera through a surface if its shadow ray meets
-// nothing.
+// The light that reaches the camera through a surface, if its shadow ray
+// meets nothing.
 struct PendingLight {
   // The ray from the surface to the light.
   integrator::ShadowRay ray;
@@ -111,7 +117,8 @@ struct PendingLight {
 struct PathBuffer {
   // The sampler of each path.
   std::array<sampling::Sampler, kPathsPerWave> samplers{};
-  // The ray each path follows: from the camera, or from its last vertex.
+  // The ray each path follows: from the camera, or from the path's last
+  // vertex.
   std::array<Ray, kPathsPerWave> rays{};
   // The wavelengths each path carries.
   std::array<spectrum::PathWavelengths, kPathsPerWave> wavelengths{};
@@ -119,11 +126,12 @@ struct PathBuffer {
   std::array<spectrum::SampledSpectrum, kPathsPerWave> light{};
   // What each path carries to the end of its ray, β.
   std::array<spectrum::SampledSpectrum, kPathsPerWave> throughputs{};
-  // How each path's ray was drawn, for the light it may meet. The path's
-  // ratios follow from it (integrator::RatiosAfter).
+  // How each path's ray was drawn, for the light the ray may meet. The
+  // path's ratios follow from it (integrator::RatiosAfter).
   std::array<integrator::Scattering, kPathsPerWave> scatterings{};
-  // What the rays met. From stage 3 to the next bounce's stage 2, its paths
-  // are those that go on, and stage 2 puts what each meets in their place.
+  // What the rays met. From stage 3 to the next bounce's stage 2, the
+  // queue's paths are those that go on. Stage 2 puts what each meets in
+  // their place.
   PathQueue<Hit> hits;
   // The light that waits for a shadow ray.
   PathQueue<PendingLight> pending;
@@ -134,14 +142,15 @@ struct PathBuffer {
 static_assert(sizeof(PathBuffer) <= kMostPathBytes,
               "a thread's paths stay in its core's L2");
 
-// The item of `items` at `index`, which is below their number.
+// The item of `items` at `index`. The index is below the number of items.
 template <typename T, std::size_t kSize>
 [[nodiscard]] inline T& At(std::array<T, kSize>& items UMBRA_LIFETIMEBOUND,
                            std::size_t index) [[clang::nonblocking]] {
   return std::span<T>(items).subspan(index, 1).front();
 }
 
-// The item of `items` at `index`, which is below their number, to read.
+// The item of `items` at `index`, to read. The index is below the number
+// of items.
 template <typename T, std::size_t kSize>
 [[nodiscard]] inline const T& At(
     const std::array<T, kSize>& items UMBRA_LIFETIMEBOUND, std::size_t index)
@@ -149,8 +158,8 @@ template <typename T, std::size_t kSize>
   return std::span<const T>(items).subspan(index, 1).front();
 }
 
-// Adds `entry`, of the path `path`, to the end of `queue`. A queue has room for
-// every path of a wave, and a path adds at most one entry.
+// Adds `entry`, of the path `path`, to the end of `queue`. A path queue has
+// room for every path of a wave, and a path adds at most one entry.
 template <typename Entry>
 inline void Push(PathQueue<Entry>& queue, std::uint32_t path,
                  const Entry& entry) [[clang::nonblocking]] {

@@ -1,24 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The interface between umbra and its GPU module, libumbra-gpu.so, which umbra
-// loads at run time with dlopen (see module.h). The module exports one C
-// symbol, kModuleEntryPoint, a function that returns its ModuleApi. Both sides
-// come from the same build, so the table may use C++ types; abi_version only
-// guards against a module left over from another build, whose types may be
-// laid out otherwise: it is a hash of this header and of every header of
-// umbra's it includes, directly or not, which the build computes
-// (cmake/UmbraModuleAbi.cmake), so a change to any of them changes it.
+// The interface between umbra and its GPU module, libumbra-gpu.so. umbra
+// loads the module at run time with dlopen (see module.h). The module exports
+// one C symbol, kModuleEntryPoint. It is a function that returns the module's
+// ModuleApi, a table of functions.
 //
-// Every call is synchronous and reads what it is given only during the call, so
-// the change set and the frame parameters cross as the views of plain data that
-// include/umbra/device/change_set.h and include/umbra/device/frame_parameters.h
-// describe. What the module hands back, a status or a commit's figures
-// (include/umbra/device/commit_figures.h), is plain data of a fixed size, which
-// the loader's memory holds: nothing is allocated across the boundary. The GPU
-// renders a batch of sample passes in one launch over the whole data window;
-// see include/umbra/device/pass_counter.h for sample passes and
-// src/device/gpu/backend/pipeline.h for how it traces rays with OptiX.
+// The loader and the module come from the same build, so the table may use
+// C++ types. abi_version guards only against a module left over from another
+// build, whose types may have another layout. The version is a hash of this
+// header and of every umbra header it includes, directly or not. The build
+// computes it (cmake/UmbraModuleAbi.cmake), so a change to any of them changes
+// the version.
+//
+// Every call is synchronous. The module reads what it is given only during
+// the call. The change set and the frame parameters cross as views of plain
+// data, which include/umbra/device/change_set.h and
+// include/umbra/device/frame_parameters.h describe. The module hands back
+// plain data of a fixed size: a status, or a commit's figures
+// (include/umbra/device/commit_figures.h). The loader's memory holds that
+// data, so nothing is allocated across the boundary.
+//
+// The GPU renders a batch of sample passes in one launch over the whole data
+// window. include/umbra/device/pass_counter.h defines sample passes.
+// src/device/gpu/backend/pipeline.h says how the GPU traces rays with OptiX.
 
 #pragma once
 
@@ -41,11 +46,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu {
 
-// The version of the ABI: the first 32 bits of a SHA-256 hash of the
-// headers that define it, this one and those it includes, computed by the
-// build. It changes whenever one of them does, a type of the change set,
-// of the frame parameters or of the commit's figures among them, and is
-// the same for the loader and the module of one build.
+// The version of the ABI: the first 32 bits of a SHA-256 hash, which the
+// build computes. The hash covers the headers that define the ABI: this one
+// and those it includes. The version changes whenever one of them changes,
+// such as a type of the change set, of the frame parameters or of the
+// commit's figures. The loader and the module of one build share it.
 inline constexpr std::uint32_t kModuleAbiVersion = UMBRA_MODULE_ABI_VERSION;
 
 // The name of the exported entry point, of type ModuleEntryPoint.
@@ -57,10 +62,10 @@ enum class ModuleOutcome : std::uint8_t {
   kOk,
   // It did not; ModuleStatus::message says why.
   kFailed,
-  // It did not, as the GPU, or the host for OptiX, ran out of memory;
-  // ModuleStatus::message says where. Only commit gives it. The loader turns it
-  // into kResourceExhausted, which has a commit's device sit out the rest of
-  // the run (include/umbra/device/device.h).
+  // It did not, because the GPU ran out of memory, or the host did for
+  // OptiX. ModuleStatus::message says where. Only commit gives it. The loader
+  // turns it into kResourceExhausted. A device whose commit gives that sits
+  // out the rest of the run (include/umbra/device/device.h).
   kOutOfMemory,
 };
 
@@ -69,13 +74,15 @@ enum class ModuleOutcome : std::uint8_t {
 struct ModuleStatus {
   // Whether the call succeeded.
   ModuleOutcome outcome = ModuleOutcome::kOk;
-  // Why it failed, NUL-terminated; empty on success. A fixed array, so a
-  // status crosses the module boundary with no allocation on either side.
+  // Why it failed, NUL-terminated, and empty on success. The array has a
+  // fixed size, so a status crosses the module boundary with no allocation
+  // on either side.
   std::array<char, 256> message{};
 };
 
-// A failed status with `message`, truncated to fit: at most 255 characters,
-// the last byte left for the NUL, and `outcome`, one of the failures.
+// A failed status with `message` and `outcome`, one of the failures. The
+// message is truncated to at most 255 characters. The last byte holds the
+// NUL.
 inline ModuleStatus FailedStatus(
     std::string_view message, ModuleOutcome outcome = ModuleOutcome::kFailed) {
   ModuleStatus status{.outcome = outcome};
@@ -84,9 +91,9 @@ inline ModuleStatus FailedStatus(
   return status;
 }
 
-// umbra's diagnostics, as the loader hands them to the module: the module
-// keeps no logging state of its own and logs through this function, as the
-// gpu component, from the source line `origin` names.
+// umbra's diagnostics, as the loader hands them to the module. The module
+// keeps no logging state of its own. It logs through this function, as the
+// gpu component, from the source line that `origin` names.
 using ModuleLogFunction = void (*)(core::LogLevel level,
                                    std::string_view message,
                                    core::LogOrigin origin);
@@ -121,21 +128,22 @@ struct GpuDescription {
   std::array<char, 32> pci_bus_id{};
 };
 
-// The most GPUs a module describes, so that GpuInventory has a fixed size;
-// a GPU past it is not described.
+// The most GPUs a module describes, so that GpuInventory has a fixed size.
+// A GPU past it is not described.
 inline constexpr std::size_t kMaxGpus = 64;
 
 // Every GPU the CUDA runtime sees, in CUDA order, and what they run on.
 struct GpuInventory {
   // How many of `gpus` are described, from 0 to kMaxGpus.
   std::int32_t count = 0;
-  // The first `count` are the GPUs; DescribedGpus gives them.
+  // The first `count` entries are the GPUs. DescribedGpus gives them.
   std::array<GpuDescription, kMaxGpus> gpus{};
   // cudaDriverGetVersion: 13040 for CUDA 13.4.
   std::int32_t cuda_driver_version = 0;
   // OPTIX_VERSION of the module: 90100 for OptiX 9.1.0.
   std::int32_t optix_version = 0;
-  // Why OptiX cannot be used, for GPUs that are kNoOptix; NUL-terminated.
+  // Why OptiX cannot be used, for the GPUs that are kNoOptix.
+  // NUL-terminated.
   std::array<char, 256> optix_error{};
 };
 
@@ -146,9 +154,9 @@ constexpr std::string_view TextOf(const std::array<char, N>& text) {
   return {text.begin(), std::ranges::find(text, '\0')};
 }
 
-// The GPUs `inventory` describes: its first `count`, with a count below 0
-// read as 0 and one above kMaxGpus as kMaxGpus, so a bad module cannot read
-// past the array.
+// The GPUs that `inventory` describes: its first `count`. A count below 0
+// reads as 0, and one above kMaxGpus as kMaxGpus. A bad module thus cannot
+// make the loader read past the array.
 inline std::span<const GpuDescription> DescribedGpus(
     const GpuInventory& inventory) {
   return std::span(inventory.gpus)
@@ -159,78 +167,84 @@ inline std::span<const GpuDescription> DescribedGpus(
 // A device the module created on a GPU, which only the module reads.
 class ModuleDevice;
 
-// Creates a device on the GPU of a CUDA ordinal: null, with a failed
-// *status, when it cannot.
+// Creates a device on the GPU of a CUDA ordinal. When it cannot, it returns
+// null and sets a failed *status.
 using CreateDeviceFunction = ModuleDevice* UMBRA_NULLABLE (*)(
     std::int32_t ordinal, ModuleStatus* status);
 
 // The functions of the module.
 struct ModuleApi {
-  // kModuleAbiVersion of the build that produced the module, which the
-  // loader checks before it calls anything else.
+  // kModuleAbiVersion of the build that produced the module. The loader
+  // checks it before it calls anything else.
   std::uint32_t abi_version;
 
-  // Hands the module umbra's log function and the gpu component's threshold,
-  // so that it formats only the messages that will be shown. The loader
-  // calls it once, before any other function.
+  // Hands the module umbra's log function and the gpu component's threshold.
+  // With the threshold, the module formats only the messages that are shown.
+  // The loader calls it once, before any other function.
   void (*set_log)(ModuleLogFunction log, core::LogLevel threshold);
 
-  // Describes every GPU the CUDA runtime sees in *inventory, usable or not:
-  // a GPU is usable when it is sm_120 or newer and the module can use the
-  // driver's OptiX runtime.
-  // Fails when the CUDA runtime cannot be initialized.
+  // Describes in *inventory every GPU the CUDA runtime sees, usable or not.
+  // A GPU is usable when it is sm_120 or newer and the module can use the
+  // driver's OptiX runtime. Fails when the CUDA runtime cannot be
+  // initialized.
   ModuleStatus (*describe_devices)(GpuInventory* inventory);
 
-  // Creates a device on the usable GPU of CUDA ordinal `ordinal`, with its
-  // own stream and OptiX context. Fails, setting *status and returning null,
-  // when the GPU cannot be used.
+  // Creates a device on the usable GPU of CUDA ordinal `ordinal`. The device
+  // has its own stream and OptiX context. When the GPU cannot be used, it
+  // sets *status and returns null.
   CreateDeviceFunction create_device;
 
-  // Destroys a device made by create_device, freeing its memory on the GPU,
-  // before the module is unloaded.
+  // Destroys a device that create_device made, and frees its memory on the
+  // GPU. The loader calls it before the module is unloaded.
   void (*destroy_device)(ModuleDevice* device);
 
-  // Commits `changes` to `gpu`: uploads what they give into its memory,
-  // builds or updates its acceleration structures from it, and waits for
-  // both, so that the change set is read only during the call. Fails with
-  // the cause when it cannot; the device must then not render.
+  // Commits `changes` to `gpu`. It uploads what the changes give into the
+  // GPU's memory, and builds or updates the acceleration structures from
+  // them. It waits for both, so it reads the change set only during the
+  // call. Fails with the cause when it cannot. The device must then not
+  // render.
   ModuleStatus (*commit)(ModuleDevice* gpu, const device::ChangeSet* changes);
 
-  // Prepares `gpu` to render the render product `frame` describes, from
-  // what it committed: its camera model, and a film in its memory for the
-  // product's vars, which it keeps across products while it is large
-  // enough. Uploads its sampler's cache at its first render. It reads
-  // `frame` only during the call. Fails with the cause when it cannot.
+  // Prepares `gpu` to render the render product that `frame` describes,
+  // from what it committed. It sets the camera model. It makes a device film
+  // in the GPU's memory for the product's vars. The device keeps the device
+  // film across products while it is large enough. At the first render, it
+  // uploads the sampler's cache. It reads `frame` only during the call. Fails
+  // with the cause when it cannot.
   ModuleStatus (*prepare_render)(ModuleDevice* gpu,
                                  const device::FrameParameters* frame);
 
-  // Renders the passes of `batch` in one launch over every pixel of the
-  // data window into the film of the product prepared, taking each pixel's
-  // mean of them into its running mean of the `rendered` passes the film
-  // holds, and waits for the launch.
+  // Renders the passes of `batch` in one launch over every pixel of the data
+  // window, into the device film of the prepared product. The device film
+  // holds a running mean over the `rendered` passes. Each pixel folds its
+  // mean of the batch into that running mean. The call waits for the
+  // launch.
   ModuleStatus (*render_passes)(ModuleDevice* gpu, device::PassBatch batch,
                                 std::uint32_t rendered);
 
-  // Copies the film of the product prepared into `film`, in host memory,
-  // at least as many floats as the film's layout, plane after plane, and
-  // waits for the copy.
+  // Copies the device film of the prepared product into `film`, in host
+  // memory, plane after plane. `film` holds at least as many floats as the
+  // film layout. The call waits for the copy.
   ModuleStatus (*copy_film)(ModuleDevice* gpu, std::span<float> film);
 
-  // Writes into *figures what the last commit of `gpu` did, as it counted
-  // it while it committed: zeros before its first commit, and as far as it
-  // went after one that failed. It reads only what the device counted.
+  // Writes into *figures what the last commit of `gpu` did, as the device
+  // counted it while it committed. The figures are zeros before the first
+  // commit. After a failed commit, they count as far as it went. It reads
+  // only what the device counted.
   void (*commit_figures)(const ModuleDevice* gpu,
                          device::CommitFigures* figures);
 };
 
-// The type of the module's entry point: its table, which lives as long as
-// the module is loaded, or null when it has none.
+// The type of the module's entry point. It returns the module's table, or
+// null when the module has none. The table lives as long as the module is
+// loaded.
 using ModuleEntryPoint = const ModuleApi* UMBRA_NULLABLE (*)();
 
 }  // namespace umbra::device::gpu
 
-// The entry point, named kModuleEntryPoint, that the module defines and the
-// loader looks up by name, never by this declaration: its table.
+// The entry point, named kModuleEntryPoint, which returns the module's
+// table. The module defines it. The loader looks it up by name, never by
+// this declaration.
 extern "C" const umbra::device::gpu::ModuleApi*
 umbra_gpu_module();  // NOLINT(readability-identifier-naming): C symbol.
 

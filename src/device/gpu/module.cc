@@ -1,30 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The loader of the GPU module, and the device it makes of each GPU, whose
-// every call goes through the module's table. See
+// The loader of the GPU module, and the device it makes of each GPU. Every
+// call of that device goes through the module's table. See
 // include/umbra/device/gpu/module.h for the module, and
 // src/device/gpu/backend/pipeline.h for how a GPU traces rays.
 //
 // How:
 //
-// 1. Load checks that the file exists, dlopens it with every symbol bound
-//    now, finds its one entry point, and checks that the table it returns
-//    has this build's ABI version; any failure closes the module again.
-//    It then hands the module umbra's log function and the gpu
-//    component's threshold.
-// 2. DescribeDevices has the module fill an inventory of every GPU, on the
-//    heap for its size, and adds what sysfs says: the kernel driver's
-//    version, and each GPU's NUMA node from its PCI address.
-// 3. CreateDevice has the module make a device on a GPU, and wraps it in a
-//    device::Device that destroys it with the module. After each commit,
-//    that device has the module hand back the commit's figures, which it
-//    keeps for the render delegate to read.
-// 4. That device renders a product by preparing it once, then taking
-//    batches of about device::kBatchTarget from the counter, rendering
-//    each in one launch over the whole data window, and having the module
-//    copy its film into the host's after a batch when a copy request
-//    asks, and once after the last.
+// 1. Load opens the module:
+//    a. It checks that the file exists.
+//    b. It dlopens the file with every symbol bound now.
+//    c. It finds the one entry point, and checks that the table it returns
+//       has this build's ABI version. Any failure closes the module again.
+//    d. It hands the module umbra's log function and the gpu component's
+//       threshold.
+// 2. DescribeDevices has the module fill an inventory of every GPU. The
+//    inventory lives on the heap for its size. DescribeDevices adds what
+//    sysfs says: the kernel driver's version, and each GPU's NUMA node from
+//    its PCI address.
+// 3. CreateDevice has the module make a device on a GPU. It wraps that
+//    device in a device::Device, which destroys it through the module. After
+//    each commit, the device has the module hand back the commit's figures.
+//    It keeps them for the render delegate to read.
+// 4. The device renders a product:
+//    a. It prepares the product once.
+//    b. It takes batches of about device::kBatchTarget from the counter.
+//    c. It renders each batch in one launch over the whole data window.
+//    d. It has the module copy the device film into the host's copy after a
+//       batch when a copy request asks, and once after the last batch.
 
 #include "umbra/device/gpu/module.h"
 
@@ -74,15 +78,16 @@ std::string DlError() {
   return error == nullptr ? std::string("unknown error") : std::string(error);
 }
 
-// The log function handed to the module: its diagnostics, under the gpu
-// component, from the source line in the module that logged them.
+// The log function handed to the module. It logs the module's diagnostics
+// under the gpu component, from the source line in the module that logged
+// them.
 void LogFromModule(core::LogLevel level, std::string_view message,
                    core::LogOrigin origin) {
   core::LogAt(level, core::LogComponent::kGpu, message, origin);
 }
 
-// The lowest level of the gpu component that is shown, from trace to
-// error, for the module to skip formatting what would not be.
+// The lowest level of the gpu component that is shown, from trace to error.
+// The module skips formatting any message below it.
 core::LogLevel GpuThreshold() {
   constexpr std::array kLevels = {
       core::LogLevel::kTrace,
@@ -96,9 +101,10 @@ core::LogLevel GpuThreshold() {
   return shown == kLevels.end() ? core::LogLevel::kError : *shown;
 }
 
-// A module status as the result of a loader call: ok, or an error with the
-// status's message, up to its terminating NUL: kResourceExhausted when the
-// module ran out of memory, kUnavailable otherwise.
+// A module status as the result of a loader call. It is ok, or an error
+// with the status's message up to its terminating NUL. The error is
+// kResourceExhausted when the module ran out of memory, and kUnavailable
+// otherwise.
 std::expected<void, Error> ResultOf(const ModuleStatus& status) {
   if (status.outcome == ModuleOutcome::kOk) {
     return {};
@@ -119,8 +125,8 @@ std::string FirstLine(const std::filesystem::path& path) {
   return line;
 }
 
-// The NUMA node of the PCI device at `bus_id` ("0000:01:00.0"), from sysfs,
-// which spells it in lowercase with a four-digit domain.
+// The NUMA node of the PCI device at `bus_id` ("0000:01:00.0"), from sysfs.
+// sysfs spells the id in lowercase with a four-digit domain.
 std::optional<int> NumaNodeOf(std::string bus_id) {
   if (bus_id.empty()) {
     return std::nullopt;
@@ -128,7 +134,7 @@ std::optional<int> NumaNodeOf(std::string bus_id) {
   std::ranges::transform(bus_id, bus_id.begin(), [](unsigned char character) {
     return static_cast<char>(std::tolower(character));
   });
-  // "0000:01:00.0" is 12 characters; an id with an eight-digit domain
+  // "0000:01:00.0" is 12 characters. An id with an eight-digit domain
   // ("00000000:01:00.0") keeps its last 12, as sysfs spells it.
   constexpr std::size_t kSysfsLength = 12;
   if (bus_id.size() > kSysfsLength) {
@@ -151,12 +157,12 @@ GpuDevice DeviceOf(const GpuDescription& gpu) {
   };
 }
 
-// A device on a GPU that the module holds: each call goes through the
+// A device on a GPU that the module holds. Each call goes through the
 // module's functions.
 class ModuleBackedDevice final : public device::Device {
  public:
-  // The device `held`, which the module made on the GPU of CUDA ordinal
-  // `ordinal`, through `api`; it takes `held` and destroys it.
+  // The device `held`, which the module made through `api` on the GPU of
+  // CUDA ordinal `ordinal`. It takes `held`, and destroys it.
   ModuleBackedDevice(const ModuleApi& api UMBRA_LIFETIMEBOUND,
                      ModuleDevice& held, int ordinal)
       : api_(&api),
@@ -170,8 +176,9 @@ class ModuleBackedDevice final : public device::Device {
 
   [[nodiscard]] std::string_view name() const override { return name_; }
 
-  // Commits through the module, then has it hand back the commit's
-  // figures, the bytes held among them, whether the commit failed or not.
+  // Commits through the module. Then it has the module hand back the
+  // commit's figures, the bytes held among them, whether the commit failed
+  // or not.
   [[nodiscard]] std::expected<void, Error> Commit(
       const device::ChangeSet& changes) override {
     auto committed = ResultOf(api_->commit(held_, &changes));
@@ -183,12 +190,15 @@ class ModuleBackedDevice final : public device::Device {
     return last_commit_;
   }
 
-  // Takes batches of about kBatchTarget, renders each in one launch and
-  // waits for it before it takes the next, then has the module copy the film
-  // into `film`, as a FilmHandOff decides: after the batch that follows a copy
-  // request, and once after the last when no copy holds it yet. The loop runs
-  // here, on the host thread that drives the GPU, so each batch is recorded
-  // into `batches` on this side of the module, and no record crosses it.
+  // Takes batches of about kBatchTarget. It renders each in one launch, and
+  // waits for the launch before it takes the next batch. It has the module
+  // copy the film into `film` as a FilmHandOff decides:
+  // - after the batch that follows a copy request;
+  // - before the feed waits for passes, on a render node;
+  // - once after the last batch, when no copy holds it yet.
+  // The loop runs here, on the host thread that drives the GPU. Each batch
+  // is thus recorded into `batches` on this side of the module, and no
+  // record crosses the boundary.
   [[nodiscard]] std::expected<void, Error> Render(
       const device::FrameParameters& frame, device::PassCounter& passes,
       device::HostFilm& film, device::BatchLog& batches) override {
@@ -196,7 +206,7 @@ class ModuleBackedDevice final : public device::Device {
         !prepared.has_value()) {
       return prepared;
     }
-    // The module planned the same layout: prepare_render fails without one.
+    // The module planned the same layout. prepare_render fails without one.
     const device::FilmLayout layout =
         device::PlanFilm(frame).value_or(device::FilmLayout());
     device::FilmHandOff hand_off(frame, layout, film);
@@ -247,15 +257,15 @@ std::expected<std::filesystem::path, Error> DefaultModulePath() {
 }
 
 std::expected<Module, Error> Module::Load(const std::filesystem::path& path) {
-  // A missing module is kNotFound, the expected case on a machine without
-  // a GPU build; anything else that fails is kUnavailable.
+  // A missing module is kNotFound, the expected case on a machine without a
+  // GPU build. Any other failure is kUnavailable.
   std::error_code error;
   if (!std::filesystem::is_regular_file(path, error)) {
     return std::unexpected(
         Error(ErrorCode::kNotFound,
               std::format("{} is not installed", path.string())));
   }
-  // Every symbol resolved now, so a module that cannot link fails here; its
+  // Every symbol resolves now, so a module that cannot link fails here. Its
   // symbols stay out of the global namespace.
   void* const handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (handle == nullptr) {
@@ -336,7 +346,7 @@ std::expected<GpuDevices, Error> Module::DescribeDevices() const {
 std::expected<std::unique_ptr<device::Device>, Error> Module::CreateDevice(
     int ordinal) const {
   ModuleStatus status;
-  // A failed status and a null device both mean no device; either is
+  // A failed status and a null device both mean no device. Either is
   // reported.
   ModuleDevice* UMBRA_NULLABLE const held =
       api_->create_device(ordinal, &status);

@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The out-of-line members of PassRanges, the passes a film holds; see
+// The out-of-line members of PassRanges, the passes a film holds. See
 // include/umbra/device/pass_ranges.h.
 //
-// 1. The ranges are kept sorted by their first pass, so a binary search
-//    finds the first range that ends at or after the batch's first pass:
-//    every range before it ends before the batch, and stays as it is.
-// 2. That range and those after it that start at or before the batch's
-//    end touch or overlap the batch: they and the batch become one range,
-//    so that no two ranges touch. When it touches none, the batch is
-//    inserted there.
-// 3. Either way, the range it leaves touches neither neighbor, which is
-//    asserted: two ranges that touched or overlapped would count their
-//    passes twice in passes(), and a film's mean would weigh them wrong.
+// Add takes a batch in three steps:
+//
+// 1. The ranges stay sorted by their first pass. So a binary search finds
+//    the first range that ends at or after the batch's first pass. Every
+//    range before it ends before the batch, and stays as it is.
+// 2. That range, and the ranges after it that start at or before the
+//    batch's end, touch or overlap the batch. They and the batch become one
+//    range, so no two ranges touch. When the batch touches none, Add
+//    inserts the batch there.
+// 3. Either way, the new range touches neither neighbor, and Add asserts
+//    it. Two ranges that touched or overlapped would count their passes
+//    twice in passes(). Then a film's mean would weigh them wrong.
 
 #include "umbra/device/pass_ranges.h"
 
@@ -29,8 +31,8 @@
 namespace umbra::device {
 namespace {
 
-// Whether the range at `index` of `ranges` touches neither the range
-// before it nor the one after it: there is a pass between each two.
+// Whether the range at `index` of `ranges` touches neither the range before
+// it nor the range after it. At least one pass lies between each two.
 bool IsApart(const std::vector<PassBatch>& ranges, std::size_t index) {
   const PassBatch range = ranges.at(index);
   return (index == 0 || ranges.at(index - 1).end < range.first) &&
@@ -49,8 +51,8 @@ void PassRanges::Add(PassBatch batch) {
   if (batch.IsEmpty()) {
     return;
   }
-  // The first range that ends at or after the batch's first pass: the
-  // first the batch may touch.
+  // The first range that ends at or after the batch's first pass. It is
+  // the first range the batch may touch.
   const auto first =
       std::ranges::lower_bound(ranges_, batch.first, {}, &PassBatch::end);
   // Past the last range the batch touches.

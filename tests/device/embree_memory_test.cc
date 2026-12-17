@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a CPU device's Embree account outlives it on the threads that
-// charged it (src/device/cpu/embree_memory.h). oneTBB tells an arena's observer
-// of a thread leaving the arena only while the observer is alive: the pool
-// threads still in a CPU device's arena as the device goes stay charged to its
-// account. Their next Embree allocation, in another arena or none, must charge
-// no account, not write into the gone device's. AddressSanitizer catches the
-// write into freed memory; without it, the write corrupts the heap, which
-// aborts later. Pool threads linger in an arena longest on a loaded machine,
-// where the test catches the write on every run; idle, they often leave in
-// time.
+// Tests of how a CPU device's Embree account outlives the device on the
+// threads that charged it (src/device/cpu/embree_memory.h).
+//
+// oneTBB tells an arena's observer that a thread leaves the arena only while
+// the observer is alive. So the pool threads still in a CPU device's arena
+// as the device goes stay charged to its account. Their next Embree
+// allocation, in another arena or in none, must charge no account. It must
+// not write into the gone device's account.
+//
+// AddressSanitizer catches the write into freed memory. Without it, the
+// write corrupts the heap, and the process aborts later. Pool threads linger
+// in an arena longest on a loaded machine. There the test catches the write
+// on every run. On an idle machine, the threads often leave in time.
 
 #include <embree4/rtcore.h>
 #include <gtest/gtest.h>
@@ -34,8 +37,8 @@
 namespace umbra::device::cpu {
 namespace {
 
-// The side, in quads, of a grid large enough that Embree builds its BVH on
-// many of the arena's threads.
+// The side, in quads, of a grid large enough for Embree to build its BVH
+// on many of the arena's threads.
 constexpr std::uint32_t kSide = 400;
 
 // A grid of kSide × kSide quads, two triangles each, at z = -1.
@@ -69,14 +72,14 @@ struct Grid {
     prototype.instances = instances;
   }
 
-  // What the prototype views: its corners, row by row, its triangles,
-  // each its own face, and its one sample of points.
+  // What the prototype views: the grid's corners, row by row, its
+  // triangles, each its own face, and its one sample of points.
   std::vector<Float3> points;
   std::vector<Triangle> triangles;
   std::vector<std::uint32_t> source_faces;
   std::vector<std::uint32_t> face_vertex_counts;
   std::array<std::span<const Float3>, 1> samples;
-  // Its one instance, where the grid lies.
+  // The grid's one instance, where the grid lies.
   std::array<math::Transformd<math::Object, math::World>, 1> identity{};
   std::array<Instance, 1> instances = {
       Instance{.to_world = identity, .primvars = {}}};
@@ -84,9 +87,9 @@ struct Grid {
   Prototype prototype;
 };
 
-// Devices made and gone, each after a commit its arena's pool threads build,
-// and Embree allocations on the pool threads after each: none is charged to a
-// gone device's account.
+// No Embree allocation is charged to a gone device's account. Each round
+// makes a device, commits a grid that the arena's pool threads build, and
+// destroys the device. Then the pool threads allocate through Embree.
 TEST(EmbreeMemoryTest, AGoneDevicesAccountIsChargedNoMore) {
   ASSERT_TRUE(ext::embree::Initialize().has_value());
   const RTCDevice UMBRA_NULLABLE embree = ext::embree::ProcessDevice();
@@ -101,8 +104,8 @@ TEST(EmbreeMemoryTest, AGoneDevicesAccountIsChargedNoMore) {
       changes.prototypes.added = prototypes;
       ASSERT_TRUE(device.Commit(changes).has_value());
     }
-    // Embree allocations on the pool threads, out of any device's arena: a
-    // scene of one geometry, committed and released.
+    // Embree allocations on the pool threads, out of any device's arena.
+    // Each task commits and releases a scene of one geometry.
     tbb::parallel_for(0, 64, [embree](int /*task*/) {
       const RTCScene scene = rtcNewScene(embree);
       const RTCGeometry geometry =

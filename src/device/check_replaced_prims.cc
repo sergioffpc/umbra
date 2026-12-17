@@ -36,8 +36,8 @@ Checked CheckTextureHeld(TextureId texture, const Textures& textures,
   return {};
 }
 
-// Checks a parameter of a node: a texture it names is held, and an array
-// of numbers is aligned. Other values need no check.
+// Checks a parameter of a node. A texture it names is held, and an array of
+// numbers is aligned. Other values need no check.
 Checked CheckParameter(const Parameter& parameter, const Textures& textures,
                        std::string_view owner) {
   const std::string what = std::format("parameter {}", parameter.name);
@@ -55,7 +55,7 @@ Checked CheckParameter(const Parameter& parameter, const Textures& textures,
       parameter.value);
 }
 
-// Checks a node, named `name`, of a material of `nodes` nodes: its inputs
+// Checks a node, named `name`, of a material of `nodes` nodes. Its inputs
 // come from nodes of the material, and its textures are held.
 Checked CheckNode(const MaterialNode& node, std::size_t nodes,
                   const Textures& textures, std::string_view name) {
@@ -75,7 +75,7 @@ Checked CheckNode(const MaterialNode& node, std::size_t nodes,
   return {};
 }
 
-// The texture of a light's shape, if any: only a rect and a dome have one.
+// The texture of a light's shape, if any. Only a rect and a dome have one.
 std::optional<TextureId> TextureOf(const Light::Shape& shape) {
   if (const auto* const rect = std::get_if<Light::Rect>(&shape)) {
     return rect->texture;
@@ -86,9 +86,9 @@ std::optional<TextureId> TextureOf(const Light::Shape& shape) {
   return std::nullopt;
 }
 
-// Checks the IES profile of a light, if any: its candelas fill its grid of
-// angles, one per vertical angle at each horizontal angle, and its arrays
-// are aligned (see src/delegate/ies_profile.h).
+// Checks the IES profile of a light, if any. Its candelas fill its grid of
+// angles, one per vertical angle at each horizontal angle. Its arrays are
+// aligned (src/delegate/ies_profile.h).
 Checked CheckIesProfile(const std::optional<IesProfile>& profile,
                         std::string_view owner) {
   if (!profile.has_value()) {

@@ -2,14 +2,18 @@
 // Copyright The Umbra Authors
 //
 // Tests of how a CPU device counts its copies of the prims a change set
-// gives (src/device/cpu/copies.h) into the figures of its commit
-// (include/umbra/device/commit_figures.h). The copies live in arenas, one
-// per group of members an update replaces together, which allocate chunks
-// and hand out arrays from them: small arrays share a chunk, and an array
-// larger than a chunk gets one of its own. The counts are right when every
-// array a commit copies is in copied_bytes and in held_bytes, whatever its
-// size, when an update copies only the groups its flags name, and when a
-// removed prototype's copies leave held_bytes.
+// gives (src/device/cpu/copies.h). The counts go into the figures of its
+// commit (include/umbra/device/commit_figures.h).
+//
+// The copies live in arenas, one per group of members that an update
+// replaces together. An arena allocates chunks and hands out arrays from
+// them. Small arrays share a chunk. An array larger than a chunk gets one of
+// its own. The counts are right in three cases:
+//
+// - Every array a commit copies is in copied_bytes and in held_bytes,
+//   whatever its size;
+// - An update copies only the groups its flags name;
+// - A removed prototype's copies leave held_bytes.
 
 #include <gtest/gtest.h>
 
@@ -30,14 +34,14 @@
 namespace umbra::device::cpu {
 namespace {
 
-// The triangles of the mesh: its points, three per triangle, take 384 KiB,
-// six times the largest chunk an arena opens for small arrays, and its
-// triangles 96 KiB.
+// The triangles of the mesh. Its points, three per triangle, take 384 KiB.
+// That is six times the largest chunk an arena opens for small arrays. Its
+// triangles take 96 KiB.
 constexpr std::uint32_t kTriangles = 8192;
 
-// A mesh of kTriangles small triangles side by side along x, each with
-// points of its own, placed once, its arrays the change set's views point
-// into. As a change set's arrays, it is neither copied nor moved.
+// A mesh of kTriangles small triangles side by side along x. Each triangle
+// has points of its own. The mesh is placed once. The change set's views
+// point into its arrays, so it is neither copied nor moved.
 class Mesh {
  public:
   Mesh() : face_vertex_counts_(kTriangles, 3) {
@@ -66,11 +70,11 @@ class Mesh {
   Mesh& operator=(Mesh&&) = delete;
   ~Mesh() = default;
 
-  // The mesh as a prototype; valid while this lives.
+  // The mesh as a prototype. It is valid while the mesh lives.
   [[nodiscard]] const Prototype& prototype() const { return prototype_; }
 
-  // The bytes of its points, and of its topology: its triangles, source
-  // faces and face vertex counts.
+  // The bytes of the mesh's points, and of its topology: its triangles,
+  // source faces and face vertex counts.
   [[nodiscard]] std::uint64_t point_bytes() const {
     return points_.size() * sizeof(Float3);
   }
@@ -81,13 +85,13 @@ class Mesh {
   }
 
  private:
-  // Three points per triangle, shared by none other.
+  // Three points per triangle, shared with no other triangle.
   std::vector<Float3> points_;
   // The one motion sample of the points, a view of points_.
   std::array<std::span<const Float3>, 1> samples_;
   // Indices into points_.
   std::vector<Triangle> triangles_;
-  // Each triangle its own source face: i for triangle i.
+  // Each triangle is its own source face: i for triangle i.
   std::vector<std::uint32_t> source_faces_;
   // 3 for every source face.
   std::vector<std::uint32_t> face_vertex_counts_;
@@ -100,7 +104,8 @@ class Mesh {
   Prototype prototype_;
 };
 
-// The change set that adds `prototype` to a device that holds nothing.
+// Returns the change set that adds `prototype` to a device that holds
+// nothing.
 ChangeSet Added(const Prototype& prototype) {
   ChangeSet changes;
   changes.ids = {.prototypes = 1};
@@ -108,8 +113,9 @@ ChangeSet Added(const Prototype& prototype) {
   return changes;
 }
 
-// A commit copies every array of the prototype, the large ones too, and
-// the device holds them after it.
+// The counts cover every array, whatever its size. A commit copies every
+// array of the prototype, the large ones too, and the device holds them
+// after it.
 TEST(CpuCopiesTest, CountsEveryArrayCopiedAndHeld) {
   ASSERT_TRUE(ext::embree::Initialize().has_value());
   const Mesh mesh;
@@ -122,8 +128,8 @@ TEST(CpuCopiesTest, CountsEveryArrayCopiedAndHeld) {
   EXPECT_GE(figures.held_bytes, figures.copied_bytes);
 }
 
-// An update of the points copies the points alone, not the topology the
-// device keeps.
+// An update copies only the groups its flags name. An update of the
+// points copies the points alone, not the topology the device keeps.
 TEST(CpuCopiesTest, CopiesOnlyThePointsOfAPointsUpdate) {
   ASSERT_TRUE(ext::embree::Initialize().has_value());
   const Mesh mesh;
@@ -145,8 +151,8 @@ TEST(CpuCopiesTest, CopiesOnlyThePointsOfAPointsUpdate) {
   EXPECT_LT(copied, mesh.point_bytes() + mesh.topology_bytes());
 }
 
-// Removing the prototype frees its copies: the device holds at least their
-// bytes less.
+// A removed prototype's copies leave held_bytes. Removing the prototype
+// frees its copies, so the device holds at least their bytes less.
 TEST(CpuCopiesTest, ReleasesTheCopiesOfARemovedPrototype) {
   ASSERT_TRUE(ext::embree::Initialize().has_value());
   const Mesh mesh;

@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a CPU device words Embree's failure to build a BVH (see
-// include/umbra/device/cpu/cpu_device.h): out of memory has the device sit
-// out the rest of the run, anything else stops it. A hit's normal is of
-// unit length before a trace fills it in, as every normal is. A product is
-// the same image whatever the side of the tiles its batches are cut into,
-// when they do not divide its data window and when the window starts outside
-// the image: a pixel no tile held would keep no sample, and one two tiles
-// held could be written by two threads at once. The base
-// color a render gives what a ray meets is tested through a render, by
-// tests/delegate/session_test.cc.
+// Tests of a CPU device (include/umbra/device/cpu/cpu_device.h). They
+// check three properties:
+//
+// - How the device words Embree's failure to build a BVH. Out of memory has
+//   the device sit out the rest of the run. Any other failure stops it.
+// - A hit's normal has unit length before a trace fills it in, as every
+//   normal has.
+// - A product is the same image whatever the side of the tiles its batches
+//   are cut into. This holds when the tiles do not divide the data window,
+//   and when the window starts outside the image. A pixel that no tile held
+//   would keep no sample. A pixel that two tiles held could be written by
+//   two threads at once.
+//
+// tests/delegate/session_test.cc tests, through a render, the base color a
+// render gives what a ray meets.
 
 #include "umbra/device/cpu/cpu_device.h"
 
@@ -44,9 +49,9 @@
 namespace umbra::device::cpu {
 namespace {
 
-// A triangle that leans away from a camera 3 m in front of it and covers
-// part of its view, so that each pixel that meets it has a depth of its own
-// and the others have none; owns what its change set views.
+// A triangle that leans away from a camera 3 m in front of it. It covers
+// part of the camera's view. So each pixel that meets it has a depth of its
+// own, and the others have none. It owns what its change set views.
 class LeaningTriangle {
  public:
   LeaningTriangle() {
@@ -68,7 +73,8 @@ class LeaningTriangle {
   LeaningTriangle& operator=(LeaningTriangle&&) = delete;
   ~LeaningTriangle() = default;
 
-  // What adds it and its camera, camera 0, to a device that holds nothing.
+  // The change set that adds the triangle and its camera, camera 0, to a
+  // device that holds nothing.
   [[nodiscard]] const ChangeSet& changes() const { return changes_; }
 
  private:
@@ -106,15 +112,18 @@ class LeaningTriangle {
 
 // The depth of each pixel of a product, in meters, and its samples.
 struct DepthFilm {
+  // The mean depth of each pixel, in meters. It is +∞ where the triangle
+  // is not.
   std::vector<float> depth;
+  // The samples each pixel took.
   std::vector<float> counts;
 };
 
 // The samples per pixel of the product RenderDepth renders.
 constexpr std::uint32_t kSamples = 10;
 
-// The depth of the triangle, rendered alone by a device with tiles of
-// `tile_size` pixels a side, over a data window of 67 × 45 pixels that
+// Returns the depth of the triangle, rendered alone by a device with tiles
+// of `tile_size` pixels a side. The data window is 67 × 45 pixels, and
 // starts above and left of the image.
 DepthFilm RenderDepth(std::int32_t tile_size) {
   const PixelWindow window{.x_min = -5, .y_min = -3, .x_end = 62, .y_end = 42};
@@ -148,8 +157,9 @@ DepthFilm RenderDepth(std::int32_t tile_size) {
 }
 
 // Tiles of any side render every pixel of the data window, with every
-// sample: one tile that holds the whole window, kTileSize's, which do not
-// divide it, and single pixels give one image, up to rounding.
+// sample. Four sides give one image, up to rounding: one tile that holds the
+// whole window, tiles of 7 and of kTileSize, which do not divide it, and
+// single pixels.
 TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheTileSize) {
   const auto embree = ext::embree::Initialize();
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
@@ -170,9 +180,9 @@ TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheTileSize) {
   }
 }
 
-// Embree out of memory is kResourceExhausted, which has the device sit out
-// the rest of the run; any other failure of a build is kUnavailable, which
-// stops the render.
+// A build failure is worded by its cause. Embree out of memory is
+// kResourceExhausted, which has the device sit out the rest of the run. Any
+// other failure of a build is kUnavailable, which stops the render.
 TEST(EmbreeBuildErrorTest, OutOfMemoryIsResourceExhausted) {
   EXPECT_EQ(ext::embree::BuildError(RTC_ERROR_OUT_OF_MEMORY, "a light").code(),
             core::ErrorCode::kResourceExhausted);
@@ -181,8 +191,8 @@ TEST(EmbreeBuildErrorTest, OutOfMemoryIsResourceExhausted) {
       core::ErrorCode::kUnavailable);
 }
 
-// A hit not filled in yet holds a placeholder normal, which nothing reads,
-// of unit length as every normal is.
+// Every normal has unit length, even a placeholder. A hit not filled in
+// yet holds a placeholder normal, which nothing reads.
 TEST(HitTest, HasANormalOfUnitLengthBeforeATrace) {
   EXPECT_FLOAT_EQ(math::Length(Hit{}.normal.AsVector()), 1.0F);
 }

@@ -20,15 +20,18 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// A placement in the world of what is defined in `Space`: of a prototype,
-// in its object space, of a light, in its own, or, where a device places
-// a camera as it places an instance, of a camera.
+// A placement in the world of what is defined in `Space`. It places one of:
+//
+// - a prototype, defined in its object space;
+// - a light, defined in its own space;
+// - a camera, where a device places a camera as it places an instance.
 template <typename Space>
 struct Placement {
-  // Its transform, one per motion sample: more than one only when it moves.
+  // Its transform, one per motion sample. It has more than one only when it
+  // moves.
   std::span<const math::Transformd<Space, math::World>> to_world;
-  // Its own primvars, constant, one value each: they take the place of the
-  // prototype's of the same name. A light's has none.
+  // Its own primvars, constant, one value each. Each one takes the place of
+  // the prototype's primvar of the same name. A light's placement has none.
   std::span<const Primvar> primvars;
 };
 
