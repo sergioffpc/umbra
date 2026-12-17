@@ -167,13 +167,16 @@ libavformat and libavutil. It links libaom through libavcodec
 
 ## Formats and network
 
-The nlohmann/json bridge, `umbra::ext::json`, writes JSON (`json.h`). It
-converts umbra's JSON value into nlohmann's. umbra's value is a tree of
-plain types whose objects keep their members in order. The bridge
-serializes the tree to one line of compact JSON. It replaces bytes that are
-not UTF-8 with U+FFFD, and never throws on them. It writes JSON and never
-parses it. nlohmann/json is header-only, so the bridge is compiled into
-umbra and links no library. `apps/umbra` writes the stats report with it.
+The nlohmann/json bridge, `umbra::ext::json`, writes and reads JSON
+(`json.h`). umbra's value is a tree of plain types whose objects keep their
+members in order. The bridge converts it into nlohmann's, and serializes
+the tree to one line of compact JSON. It replaces bytes that are not UTF-8
+with U+FFFD, and never throws on them. It parses a JSON text back into the
+same tree, and keeps integers apart from doubles. A text that is not JSON
+fails with nlohmann's message. nlohmann/json is header-only, so the bridge
+is compiled into umbra and links no library. `apps/umbra` writes the stats
+report with it, and `umbra stats` reads it back
+(`docs/adr/0073-umbra-stats-shows-a-runs-report.md`).
 
 The mjansson/mdns bridge, `umbra::ext::mdns`, speaks multicast DNS and
 DNS-SD for one service instance. The caller names the service type, and

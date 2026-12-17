@@ -62,6 +62,7 @@
 #include "commands/run_plan.h"
 #include "device_listing.h"
 #include "devices.h"
+#include "stats_files.h"
 #include "stats_report.h"
 #include "tev.h"
 #include "umbra/cluster/tcp_transport.h"
@@ -421,6 +422,14 @@ coordinator::RunRequest RunRequestOf(const RenderRequest& request,
   };
 }
 
+// Names the command that shows the stats report of the run in `directory`,
+// once the run is over. A run that wrote no frame's file names nothing.
+void LogStatsCommand(const std::filesystem::path& directory) {
+  if (stats::HasStatsFiles(directory)) {
+    UMBRA_LOG_INFO(kCore, "Stats: umbra stats {}", directory.string());
+  }
+}
+
 // Shows umbra's version and build on stderr, and the devices of the render
 // node of the fork, unless `global` has -q. ShowDevices reads the hardware
 // for them, though the render node reads it too. So a --devices that names
@@ -462,9 +471,10 @@ std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
 // Coordinates the render of `request` with the render nodes that connect
 // to `listening`, once the libraries are initialized. It plans the run,
 // announces the cluster, if any, and starts the run. The coordinator
-// renders the run, and writes each frame's file of the report. The run
-// fails when `child`, the render node of the fork, ends before it joins.
-// Returns umbra's exit status.
+// renders the run, and writes each frame's file of the report. Then the
+// command that shows the report is named. The run fails when `child`, the
+// render node of the fork, ends before it joins. Returns umbra's exit
+// status.
 int CoordinateRender(const RenderRequest& request, Listening& listening,
                      ForkedRenderNode& child) {
   const auto plan = PlanRun(request);
@@ -503,7 +513,9 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
     // it ends.
     run.awaited = [&child] { return child.JoinOutlook(); };
   }
-  return ExitOf(*plan, coordinator::Coordinate(*listening.listener, run));
+  const auto figures = coordinator::Coordinate(*listening.listener, run);
+  LogStatsCommand(plan->directory);
+  return ExitOf(*plan, figures);
 }
 
 // Forks the render node of `request`, unless --devices=none, for the

@@ -23,6 +23,7 @@ one command. The sections below show the options each task needs.
 - [Rendering a range of frames](#rendering-a-range-of-frames)
 - [Checking a render without rendering it](#checking-a-render-without-rendering-it)
 - [Making a movie](#making-a-movie)
+- [Reading a run's figures](#reading-a-runs-figures)
 - [Watching a render](#watching-a-render)
 - [Suspending and cancelling a render](#suspending-and-cancelling-a-render)
 - [Resuming a render](#resuming-a-render)
@@ -446,6 +447,101 @@ they keep a render's noise and gradients free of visible artifacts.
 renames the file when the movie is complete, so a failed encode leaves
 nothing behind. The progress of both passes goes to stderr. A summary line
 follows, with the rate, the size, MaxCLL and MaxFALL.
+
+## Reading a run's figures
+
+`umbra stats` shows the figures that a run wrote into its stats files. It
+shows where the time and the memory went, phase by phase, and on which
+render node and device. A render ends with the command for its run
+directory:
+
+```text
+Stats: umbra stats renders/cornell_box/final/default
+```
+
+```sh
+umbra stats renders/shot010/final/1-24                 # the run's totals, and a line per frame
+umbra stats renders/shot010/final/1-24 --frame=12      # frame 12 in detail
+umbra stats renders/shot010/final/1-24 --frame=12 --node=2   # render node 2 of frame 12
+umbra stats renders/shot010/final/1-24/stats.0012.json # one file
+umbra stats renders/shot010/final/1-24 --json | jq '.totals'
+```
+
+A run of one frame shows that frame in detail. Each line holds one
+figure, or one subject with its qualifiers:
+
+```text
+Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0
+Frame default: 9.34 s
+  render: 8.50 s (91%)
+  denoise: 753 ms (8%)
+  write: 88 ms (1%)
+  peak RSS: 542.0 MiB, coordinator
+Product renders/cornell_box/final/default/cornell_box.exr
+  pixels: 262,144
+  samples per pixel: 256
+  films: 9
+  denoise: 753 ms, cpu
+  write: 88 ms, 1.8 MiB, 5 vars, 15 channels, zip
+  write IO: blocked 0 ms, 0 major faults, 0 B read, 1.8 MiB written
+Render node 1 (render-01)
+  passes: 256, 30.2 passes/s
+  films: 9 films, 108.0 MiB received, every 1.00 s, cost 21 ms
+  film wait: 5 ms
+  time: 9.33 s
+  load: 4 ms, 1 layer, 35 prims, 8.8 KiB
+  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written
+  sync: 12 ms, 17 prims, 30 triangles, 6.5 KiB copied
+    meshes: 7 prims, 4 ms
+    materials: 7 prims, 1 ms
+  commit: 2 ms
+  peak RSS: 172.9 MiB
+  system: 12 CPUs, 1 major fault, memory stalled 0 ms, throttled 0 ms
+  Device cpu0 (cpu): fits
+    commit: 2 ms, 35.9 KiB held, 16.2 KiB copied, copy 0 ms
+    structures: 8 rebuilt, 0 refit, 0 kept, 1 ms
+    TLAS: 8 instances, 0 ms
+    passes: 256 passes in 126 batches, each 67 ms
+    waiting: 853 ms (9%)
+```
+
+The frame's time comes first, split by phase. Then come each product, each
+render node and each of its devices, and last the frame's hints. A lost
+render node shows only what the coordinator measured of it. A line whose
+figures the file lacks is left out. [Reporting a render's
+figures](diagnostics.md#reporting-a-renders-figures) says what each figure
+means.
+
+A run of several frames shows its totals by phase, its slowest frame and
+its coordinator's largest peak memory. Then it shows one line per frame, and
+the hints of every frame, each once:
+
+```text
+Run: shot010.usda, /Render/final, umbra 0.5.0
+Frames 1 to 3: 3 frames in 2.72 s
+  render: 1.95 s (72%), 651 ms a frame
+  denoise: 651 ms (24%), 217 ms a frame
+  write: 101 ms (4%), 34 ms a frame
+  slowest frame: 1, 1.10 s
+  peak RSS: 307.0 MiB, coordinator, frame 3
+Frame 1: 1.10 s, render 671 ms
+Frame 2: 922 ms, render 667 ms
+Frame 3: 700 ms, render 614 ms
+```
+
+`--frame` takes a frame's time code, or `default` for a run of the default
+time. `--node` takes a render node's number, and needs one frame. `--json`
+writes one JSON object: the files' reports as they are, under `frames`, and
+their `totals`. The totals give the `frames`, their `seconds`,
+`render_seconds`, `denoise_seconds` and `write_seconds` summed, and the
+largest `peak_rss_bytes`.
+
+`umbra stats` reads the files of a run that is still rendering, too. It
+shows the frames that run has finished. It reads only the files of the
+schema its build writes, and names the schema of any other. It opens no
+scene and touches no device. It fails with a usage error (exit status 2)
+for a path with no stats file, a file that is not JSON, or a frame or
+render node the run lacks.
 
 ## Watching a render
 

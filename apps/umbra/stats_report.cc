@@ -88,10 +88,6 @@ using ::umbra::ext::json::Member;
 using ::umbra::ext::json::Object;
 using ::umbra::ext::json::Value;
 
-// The version of the schema that the files follow.
-// apps/umbra/diagnostics.md documents the schema.
-constexpr int kSchema = 3;
-
 // The error for a report file that cannot be written, with errno `number`.
 // It is kUnavailable, and names the file.
 Error CannotWrite(const std::filesystem::path& path, int number) {
@@ -113,7 +109,7 @@ Value RunOf(const RunIdentity& run) {
 // The whole object of the file for `report`, of the run `run`.
 Value LineOf(const RunIdentity& run, const coordinator::FrameReport& report) {
   Object members{
-      {.name = "schema", .value = kSchema},
+      {.name = "schema", .value = kStatsSchema},
       {.name = "run", .value = RunOf(run)},
   };
   for (Member& member : coordinator::FrameLineOf(report)) {

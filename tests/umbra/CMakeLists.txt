@@ -3,9 +3,13 @@
 #
 # The tests of how umbra presents the diagnostics core reports: the log's
 # lines and the progress lines on stderr (apps/umbra/log_output.h,
-# apps/umbra/progress_output.h). The rest of apps/umbra is tested end to
-# end (tests/end_to_end/).
+# apps/umbra/progress_output.h). They also test how `umbra stats` reads a
+# run's stats files and lays out their figures (apps/umbra/stats_files.h,
+# apps/umbra/stats_view.h). The rest of apps/umbra is tested end to end
+# (tests/end_to_end/).
 
 umbra_add_test(umbra_app_tests SOURCES log_output_test.cc
-               progress_output_test.cc DEPENDS core)
-target_link_libraries(umbra_app_tests PRIVATE umbra_app_diagnostics)
+               progress_output_test.cc stats_files_test.cc
+               stats_view_test.cc DEPENDS core ext::json)
+target_link_libraries(umbra_app_tests PRIVATE umbra_app_diagnostics
+                                              umbra_app_stats)
