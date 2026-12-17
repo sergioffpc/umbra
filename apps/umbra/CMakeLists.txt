@@ -22,7 +22,8 @@ umbra_apply_settings(umbra_app_diagnostics)
 # How `umbra stats` reads a run's stats files and lays out their figures
 # (docs/adr/0073-umbra-stats-shows-a-runs-report.md). A library of its own,
 # so that tests/umbra/ checks the text.
-add_library(umbra_app_stats STATIC stats_files.cc stats_view.cc)
+add_library(umbra_app_stats STATIC stats_compare.cc stats_fields.cc stats_files.cc
+                                   stats_view.cc)
 target_include_directories(umbra_app_stats PUBLIC
                            "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(umbra_app_stats PUBLIC umbra::core umbra::coordinator

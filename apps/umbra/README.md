@@ -543,6 +543,59 @@ scene and touches no device. It fails with a usage error (exit status 2)
 for a path with no stats file, a file that is not JSON, or a frame or
 render node the run lacks.
 
+### Comparing two runs
+
+`--against` compares the run with a base run: the same scene rendered
+before a change, or by another build. It answers whether the change made
+the render faster or slower, and in which phase:
+
+```sh
+umbra stats renders/after/shot010/final/1-24 --against=renders/before/shot010/final/1-24
+umbra stats renders/after/shot010/final/1-24 --against=renders/before/shot010/final/1-24 --frame=12
+```
+
+Each figure shows the run's value first, then the base's and the change:
+
+```text
+Run: shot010.usda, /Render/final
+  base: umbra 0.5.0 (a1b2c3d4e5f6)
+  new: umbra 0.6.0 (0fcdbdb02ceb)
+Frame 1001: 27.80 s (was 31.20 s, −11%)
+  render: 26.70 s (was 30.10 s, −11%) *
+  denoise: 851 ms (was 845 ms, +1%)
+  write: 94 ms (was 96 ms, −2%)
+  sync: 2.28 s (was 2.31 s, −1%)
+  commit: 1.40 s (was 3.12 s, −55%) *
+  peak RSS: 1.1 GiB (was 1.0 GiB, +10%), coordinator
+Device cpu0
+  rate: 14.4 passes/s (was 12.5 passes/s, +15%)
+  waiting: 300 ms (was 700 ms, −57%)
+```
+
+Frames are matched by their time code. A run of one frame shared, or the
+frame of `--frame`, shows that frame in detail. Its sync and commit are
+those of the slowest render node. Devices are matched by their name, and
+summed over the render nodes, since the hosts may differ between the runs.
+A device's rate is then the passes a second of all its namesakes. A device
+that one run alone holds is named, with that run.
+
+Several frames show the totals of the frames both runs hold, with their
+mean a frame: render, denoise, write, sync and commit. Then come the
+slowest frame, the coordinator's largest peak memory, and a line per frame.
+The frames that one run alone holds are named last. Three or more
+consecutive frames make a range, as in `frames 25 to 30`. A base of another
+scene or other render settings is named beside its build, with a warning,
+and the comparison goes on.
+
+A `*` marks a phase that took a second or more in either run, and whose
+time changed by more than 5%. Over several frames, the mean time a frame
+decides. A smaller change is within the noise of one render. `--json`
+writes one JSON object. `base` and `new` hold each run's `run`, as its
+reports name it, and its totals. `frames` holds each frame's figures in
+both runs. `only_in_base` and `only_in_new` give the time codes of the
+frames one run alone holds. `--against` takes no `--node`. Two runs that
+share no frame are a usage error (exit status 2).
+
 ## Watching a render
 
 umbra can show its frames in [tev](https://github.com/Tom94/tev) as they

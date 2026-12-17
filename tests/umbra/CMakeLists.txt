@@ -10,6 +10,7 @@
 
 umbra_add_test(umbra_app_tests SOURCES log_output_test.cc
                progress_output_test.cc stats_files_test.cc
-               stats_view_test.cc DEPENDS core ext::json)
+               stats_view_test.cc stats_compare_test.cc DEPENDS core
+               ext::json)
 target_link_libraries(umbra_app_tests PRIVATE umbra_app_diagnostics
                                               umbra_app_stats)
