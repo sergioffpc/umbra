@@ -454,6 +454,7 @@ python3 -m forge fuzz                 # fuzz umbra's own parsers, 60 s each
 python3 -m forge bench                # run the benchmarks, file the results
 python3 -m forge bench --compare HEAD~1 HEAD   # compare two commits' results
 python3 -m forge format               # format the C++ and Python sources
+python3 -m forge stats                # count the lines of the sources
 python3 -m forge check --penumbra     # penumbra's tests
 python3 -m forge check --references   # rewrite the reference images
 python3 -m forge check --all          # everything to run before a pull request
@@ -1811,7 +1812,7 @@ The allow list names the flavors an agent may run without a prompt, never a
 whole program:
 
 - `python3 -m forge` `build`, `check`, `lint`, `format`, `bench`,
-  `coverage`, `fuzz`, `audit`, `help` and `completion`. Of `deps`, only
+  `coverage`, `fuzz`, `audit`, `stats`, `help` and `completion`. Of `deps`, only
   `--third-party`, `--vulnerability-ignores` and `--check-downloads`. The
   CI flavors of those commands, `bench --baseline` and
   `coverage --summary`, are ask rules;

@@ -225,7 +225,7 @@ A push to `develop` or `main` runs every job over every file.
   - The downloads that the Dockerfiles pin by version and SHA-256 get no
     pull request. They are the NVIDIA stack (CUDA, its components, CCCL,
     the cuRAND and OptiX headers), ISPC, and the prebuilt tools
-    (git-cliff, git-flow-next, actionlint, ShellCheck, ctcache, tev).
+    (git-cliff, git-flow-next, actionlint, ShellCheck, scc, ctcache, tev).
     1. The `submodules` workflow's weekly `downloads` job runs
        `python3 -m forge deps --check-downloads`.
     2. The command reads each pinned version from its Dockerfile `ARG`. It

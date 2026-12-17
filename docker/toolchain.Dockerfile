@@ -6,8 +6,8 @@
 # development stack, plus the C-ABI libraries and build tools that come from
 # Ubuntu, git, git-lfs and ssh-keygen (for SSH commit signing), release tools
 # (git-cliff, git-flow-next), the lint tools (actionlint, shellcheck, the
-# ctcache result cache of clang-tidy and the Python lint and format tools) and
-# Linux perf.
+# ctcache result cache of clang-tidy and the Python lint and format tools),
+# scc, which counts the lines of the sources, and Linux perf.
 #
 # nvcc, ptxas, libnvvm, the CUDA headers and the OptiX headers are not
 # redistributable, so this image, and the deps image built on it, are
@@ -34,18 +34,19 @@
 # republishes the tag, and the release stays a deliberate change of the tag.
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS base
 
-# Release binaries of git-cliff, git-flow-next, actionlint and shellcheck for
-# the target's architecture, verified by SHA256. All four are statically linked
-# and need no GCC runtime (for git-cliff that is the musl build). actionlint
-# runs shellcheck on the workflows' scripts when it is on PATH. With them, the
-# client of ctcache (Python, standard library only in its local mode) from its
-# source release, also verified by SHA256, through which checks.lint runs
-# clang-tidy; it is the same on every architecture.
+# Release binaries of git-cliff, git-flow-next, actionlint, shellcheck and scc
+# for the target's architecture, verified by SHA256. All five are statically
+# linked and need no GCC runtime (for git-cliff that is the musl build).
+# actionlint runs shellcheck on the workflows' scripts when it is on PATH.
+# With them, the client of ctcache (Python, standard library only in its local
+# mode) from its source release, also verified by SHA256, through which
+# checks.lint runs clang-tidy; it is the same on every architecture.
 #
 # Each archive's SHA256 is an ARG <TOOL>_SHA256_<ARCH>, ARCH the TARGETARCH in
 # upper case; sha256 TOOL reads the one of the target. The releases name the
 # architectures in two ways: as Docker does (amd64, arm64), and as the kernel
-# does (x86_64, aarch64), which is MACHINE below.
+# does (x86_64, aarch64), which is MACHINE below. scc mixes the two:
+# x86_64 and arm64, which is SCC_ARCH.
 FROM base AS build
 ARG DEBIAN_FRONTEND=noninteractive
 ARG TARGETARCH
@@ -61,6 +62,9 @@ ARG ACTIONLINT_SHA256_ARM64=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7
 ARG SHELLCHECK_VERSION=0.12.0
 ARG SHELLCHECK_SHA256_AMD64=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
 ARG SHELLCHECK_SHA256_ARM64=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491
+ARG SCC_VERSION=4.1.0
+ARG SCC_SHA256_AMD64=c7328436d3027f4357d3d7853f7dc3ac2bbcb4ca08f1adad91a27c593884079b
+ARG SCC_SHA256_ARM64=6e0d2a1f8d3540ba7df185477dec40bb7340f1b214bfd303147de5cad2bd7b8b
 ARG CTCACHE_VERSION=1.2.0
 ARG CTCACHE_SHA256=8a5423bf81599f4613c771b144dbbad1125af86eac622fc0d500f8dc1105a16b
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
@@ -71,8 +75,8 @@ WORKDIR /tmp/tools
 # fetch FILE URL SHA256 downloads URL to FILE and verifies it.
 RUN readonly GITHUB=https://github.com; \
   case "${TARGETARCH}" in \
-    amd64) readonly MACHINE=x86_64 ;; \
-    arm64) readonly MACHINE=aarch64 ;; \
+    amd64) readonly MACHINE=x86_64 SCC_ARCH=x86_64 ;; \
+    arm64) readonly MACHINE=aarch64 SCC_ARCH=arm64 ;; \
     *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
   esac; \
   sha256() { \
@@ -101,6 +105,10 @@ actionlint_${ACTIONLINT_VERSION}_linux_${TARGETARCH}.tar.gz" \
     "${GITHUB}/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/\
 shellcheck-v${SHELLCHECK_VERSION}.linux.${MACHINE}.tar.xz" \
     "$(sha256 SHELLCHECK)"; \
+  fetch scc.tar.gz \
+    "${GITHUB}/boyter/scc/releases/download/v${SCC_VERSION}/\
+scc_Linux_${SCC_ARCH}.tar.gz" \
+    "$(sha256 SCC)"; \
   fetch ctcache.tar.gz \
     "${GITHUB}/matus-chochlik/ctcache/archive/refs/tags/\
 ${CTCACHE_VERSION}.tar.gz" \
@@ -109,6 +117,8 @@ ${CTCACHE_VERSION}.tar.gz" \
   tar -xzf git-flow-next.tar.gz; \
   tar -xzf actionlint.tar.gz; \
   tar -xJf shellcheck.tar.xz; \
+  install -d scc; \
+  tar -xzf scc.tar.gz -C scc; \
   tar -xzf ctcache.tar.gz; \
   install -D -m 0755 "git-cliff-${GIT_CLIFF_VERSION}/git-cliff" \
     /out/bin/git-cliff; \
@@ -116,6 +126,7 @@ ${CTCACHE_VERSION}.tar.gz" \
   install -D -m 0755 actionlint /out/bin/actionlint; \
   install -D -m 0755 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck" \
     /out/bin/shellcheck; \
+  install -D -m 0755 scc/scc /out/bin/scc; \
   install -D -m 0644 \
     "ctcache-${CTCACHE_VERSION}/src/ctcache/clang_tidy_cache.py" \
     /out/ctcache/clang_tidy_cache.py; \
