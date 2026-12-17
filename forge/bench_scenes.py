@@ -15,7 +15,8 @@ number with six significant digits. The scenes:
   Three prototypes of a trunk and a crown make the trees. The devices hold
   few triangles and many instances, as for a set dressed with props.
 - ``subdiv``: a grid of Catmull-Clark tori, each a quad cage. The sync
-  dices each torus to the pixels that the camera sees it at (ADR 0016).
+  dices each torus to the pixels that the camera sees it at
+  (docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md).
 - ``animated``: spheres orbiting over a rippling grid, frames 1 to 8. Each
   later frame syncs and commits only the transforms and points that
   change, as a shot renders.

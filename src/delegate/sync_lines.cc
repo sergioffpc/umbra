@@ -5,7 +5,8 @@
 // What each line says: see src/delegate/sync_lines.h.
 //
 // 1. Counts go through core::FormatCount, bytes through FormatBytes and
-//    times through FormatDuration, the formats ADR 0023 fixes; the load's
+//    times through FormatDuration, the formats
+//    docs/adr/0023-phases-are-timed-and-reported.md fixes; the load's
 //    IO through core::FormatIoFigures, which uses the same.
 // 2. The counts line names the types of prim in the order of
 //    kPrimTypeNames, those that may be left out at zero only when any

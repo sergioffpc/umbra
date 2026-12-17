@@ -117,7 +117,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
 // A partial film is granted for its product frame. The render node says
 // that the film of frame 4, product 2, is ready. The coordinator's grant
 // names the same product frame.
-TEST(ProtocolTest, AFilmIsAuthorizedForItsProductFrame) {
+TEST(ProtocolTest, AFilmIsGrantedForItsProductFrame) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   const ProductFrame product{.frame = 4, .product = 2};
   ASSERT_TRUE(

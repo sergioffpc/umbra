@@ -14,7 +14,7 @@
 // an update of its points copies only its points. See
 // include/umbra/device/change_set.h for the change flags. The copies are
 // the one place a CPU device allocates through an arena of its own; why,
-// and why nowhere else, ADR 0064 says:
+// and why nowhere else, this ADR says:
 // docs/adr/0064-allocation-is-placed-by-the-thread-and-counted-by-the-device.md
 
 #pragma once

@@ -29,7 +29,7 @@
 namespace umbra::render {
 namespace {
 
-TEST(RenderVarOfTest, NamesTheAovOfEachSource) {
+TEST(RenderVarOfTest, NamesTheRenderVarOfEachSource) {
   EXPECT_EQ(RenderVarOf(RenderVarSource::kColor).name, "color");
   EXPECT_EQ(RenderVarOf(RenderVarSource::kDenoisedColor).name, "denoised");
   EXPECT_EQ(RenderVarOf(RenderVarSource::kDepth).name, "depth");

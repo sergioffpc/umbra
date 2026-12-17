@@ -9,8 +9,9 @@
 // include/umbra/ext/mdns/records.h.
 //
 // A cluster is one coordinator and the render nodes that render for it, named
-// by a string both take with `--cluster` (ADR 0024). The coordinator owns the
-// DNS-SD instance of umbra's service type, kServiceType,
+// by a string both take with `--cluster`
+// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). The coordinator
+// owns the DNS-SD instance of umbra's service type, kServiceType,
 // `<cluster>._umbra._tcp.local.`: its SRV record gives the port of its
 // control connections and the host that serves them, and its TXT record
 // holds its build, `version=<version>` and `commit=<commit>`, for people to

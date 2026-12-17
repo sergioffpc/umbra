@@ -72,7 +72,8 @@ namespace umbra::cluster {
 // network a render runs on, shorter than a person waits to see an error.
 inline constexpr std::chrono::milliseconds kHandshakeTimeout{5000};
 
-// An IPv4 address and a TCP port; IPv4 only (ADR 0024).
+// An IPv4 address and a TCP port; IPv4 only
+// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 struct Endpoint {
   // The address's four bytes in the order they are written, 10.0.0.5 as
   // {10, 0, 0, 5}; 0.0.0.0, for a listener, is every address of the

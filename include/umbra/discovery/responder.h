@@ -17,9 +17,10 @@
 // proposes in its authority section, and waits 250 ms after the last. A
 // response that holds a record of the name, from anyone, means the name is
 // taken: the coordinator then refuses to start, naming the machine that
-// answered, rather than take another name (ADR 0024). A failed coordinator
-// answers no probe, so a new one takes the name at once, whatever caches still
-// hold.
+// answered, rather than take another name
+// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). A failed
+// coordinator answers no probe, so a new one takes the name at once, whatever
+// caches still hold.
 //
 // Two machines that probe for one name at the same time each hear the
 // other's probe, a query and not a response. They break the tie (section

@@ -372,8 +372,9 @@ Result<void> ModuleDevice::UploadAndBuild(const device::ChangeSet& changes) {
           .and_then([&] { return UploadLightShapes(changes.ids.lights); })
           .and_then([&] { return UploadColors(changes.ids); });
   // Outside the chain, which an error ends: a queued copy reads its host
-  // memory only when the stream reaches it (ADR 0013). The first error is
-  // the commit's.
+  // memory only when the stream reaches it
+  // (docs/adr/0013-devices-render-from-their-own-memory.md). The first
+  // error is the commit's.
   Result<void> waited = ext::cuda::Synchronize(
       stream_.get(), "cannot wait for the commit's copies");
   if (!applied.has_value()) {
