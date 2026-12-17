@@ -1,50 +1,73 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of a render end to end (include/umbra/delegate/session.h): a USD stage,
-// written as text, opened in a Session on cpu0, synced through Hydra, committed
-// to the device, its geometry, material and camera among it, and rendered by
-// the render task, its every pass handed out at once and its film kept whole
-// (tests/delegate/stage_render.h). Each test of one frame compares the buffers
-// with a value derived from the scene alone, by geometry or by symmetry, never
-// with an image a render once gave.
+// Tests a render end to end (include/umbra/delegate/session.h). Each test
+// takes a USD stage through these steps (tests/delegate/stage_render.h):
 //
-// The tests of an edit render a frame, edit the stage, and render the next:
-// the session syncs only what the edit changed, and the device applies it,
-// as a change set, to the render data it holds
-// (docs/adr/0013-devices-render-from-their-own-memory.md). They compare that
-// frame with a render of the edited stage from scratch, which builds the
-// render data whole: the two must agree up to rounding, whatever the scene
-// looks like, for each kind of edit (a light moved, a material's parameter
-// changed, a mesh's transform changed, a prim added and one removed).
+// 1. The test writes the stage as text, and opens it in a Session on cpu0.
+// 2. The session syncs the stage through Hydra. It commits the stage's
+//    geometry, materials and camera to the device.
+// 3. The render task renders the stage. It hands out every pass at once,
+//    and keeps the film whole.
 //
-// What a pixel holds today is what the CPU device's integrator gives it
-// (include/umbra/device/film_layout.h): each sample's camera ray is traced to
-// its first hit, and the pixel keeps the mean, over its samples, of the base
-// color of what the ray meets (black where it meets nothing), the distance
-// along the ray to the hit, in meters, and the hit's geometric normal,
-// facing the ray. A pixel's samples are spread over it by the pixel filter,
-// a Blackman-Harris window 1.5 pixels wide, so 0.75 pixels on each side of
-// its center (include/umbra/film/pixel_filter.h).
+// Each test of one frame compares the buffers with a value derived from
+// the scene alone, by geometry or by symmetry. It never compares with an
+// image that an earlier render gave.
 //
-// Other tests check what the sync makes of the stage: a face authored as a
-// hole, and meshes of a broken topology, are left out; a point
-// instancer places each copy at its own distance, and blurs a copy that
-// moves; motion blur averages a moving edge over the shutter, by the part
-// of it each pixel is covered; a light whose IES profile is broken, and a
-// dome whose texture does not resolve, warn and render without them; a var
-// umbra does not render is left out with a warning; and the debug lines of the
-// USD component break down the load, the sync and the commit of a stage that
-// holds every kind of prim, with no warning. One more checks the delegate's
-// edge: an exception thrown inside OpenUSD while the render plan is read
-// comes back as an error, not through the caller, which is built without
-// exceptions.
+// The tests of an edit render a frame, edit the stage, and render the next
+// frame. The session syncs only what the edit changed. The device applies
+// that change, as a change set, to the render data it holds
+// (docs/adr/0013-devices-render-from-their-own-memory.md). The test
+// compares that frame with a render of the edited stage from scratch, which
+// builds the render data whole. The two agree up to rounding, whatever the
+// scene looks like. Each kind of edit has a test:
 //
-// The stages are in centimeters (metersPerUnit = 0.01), so that every
-// distance the buffers hold, in meters, checks the conversion from the
-// stage's units too. Their camera sits at the origin and looks down -Z.
-// The stages of one frame render 9 × 9 pixels: an odd resolution puts the
-// center of the middle column, column 4, on the camera's axis.
+// - a light moved;
+// - a material's parameter changed;
+// - a mesh's transform changed;
+// - a prim added and one removed.
+//
+// A pixel holds the mean over its samples. Each sample is a camera ray
+// traced to its first hit (include/umbra/device/film_layout.h):
+//
+// - The color var holds the direct light the ray carries, in CIE XYZ. It
+//   is black where the ray meets nothing, unless a dome shows there.
+// - The albedo var holds the base color of what the ray meets.
+// - The depth var holds the distance along the ray, in meters.
+// - The normal var holds the geometric normal at the hit, facing the ray.
+//
+// The pixel filter spreads a pixel's samples over the pixel. It is a
+// Blackman-Harris window 1.5 pixels wide, so 0.75 pixels on each side of
+// the pixel's center (include/umbra/film/pixel_filter.h).
+//
+// Other tests check what the sync makes of the stage:
+//
+// - A face authored as a hole is left out.
+// - Meshes of a broken topology are left out.
+// - A point instancer places each copy at its own distance. It blurs a copy
+//   that moves.
+// - Motion blur averages a moving edge over the shutter. Each pixel takes
+//   the part of the shutter for which the edge covers it.
+// - A point light, a parallel distant light, the sun and a dome each light
+//   the plane as their units say. A ray that meets nothing sees the dome.
+// - A light whose IES profile is broken warns, and renders without the
+//   profile.
+// - A dome whose texture does not resolve warns, and renders without the
+//   texture.
+// - A var that umbra does not render is left out with a warning.
+// - The debug lines of the USD component break down the load, the sync and
+//   the commit of a stage that holds every kind of prim. Its only warnings
+//   are about the lights that no device samples as authored.
+//
+// One more test checks the delegate's edge. An exception thrown inside
+// OpenUSD, while the render plan is read, comes back as an error. It does
+// not pass through the caller, which is built without exceptions.
+//
+// The stages are in centimeters (metersPerUnit = 0.01). So every distance
+// that the buffers hold, in meters, checks the conversion from the stage's
+// units too. The camera sits at the origin and looks down -Z. The stages of
+// one frame render 9 × 9 pixels. An odd resolution puts the center of the
+// middle column, column 4, on the camera's axis.
 
 #include <gtest/gtest.h>
 #include <pxr/base/gf/vec3d.h>
@@ -74,6 +97,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -83,10 +107,13 @@
 #include <vector>
 
 #include "diagnostics_capture.h"
+#include "form_factors.h"
+#include "spectral_noise.h"
 #include "stage_render.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/render/render_product.h"
+#include "umbra/spectrum/uplift.h"
 
 namespace umbra::delegate {
 namespace {
@@ -98,7 +125,7 @@ constexpr std::size_t kResolution = 9;
 // The column whose center lies on the camera's axis.
 constexpr std::size_t kMiddle = kResolution / 2;
 // How far the plane lies in front of the camera, in the stage's
-// centimeters, and so in meters.
+// centimeters and in meters.
 constexpr double kDistanceUnits = 250.0;
 constexpr float kDistance = 2.5F;
 // The plane's diffuseColor, a neutral gray: ρ in every channel.
@@ -108,25 +135,26 @@ constexpr std::size_t kColorChannels = 4;
 // The floats a normal var's pixel takes.
 constexpr std::size_t kNormalChannels = 3;
 // The pinhole camera's focal length and square aperture, in tenths of a
-// stage unit as UsdGeomCamera authors them: their ratio alone matters.
+// stage unit, as UsdGeomCamera authors them. Only their ratio matters.
 constexpr double kFocalLength = 50.0;
 constexpr double kAperture = 20.0;
 
 // What the camera projects with.
 enum class Projection : std::uint8_t {
-  // Rays parallel to its axis.
+  // Rays parallel to the camera's axis.
   kOrthographic,
-  // Rays through the center of its lens: a pinhole.
+  // Rays through the center of the camera's lens: a pinhole.
   kPerspective,
 };
 
-// A stage of one camera, of `projection`, and a gray plane across its view
-// at kDistanceUnits, facing it, which spans x from `plane_left` to 1000
-// units and y from -1000 to 1000; with no plane for no `plane_left`.
-// Its settings render the color, albedo, normal and depth vars at
-// `samples` samples per pixel.
+// Returns a stage of one camera, of `projection`, and a gray plane across
+// its view. The plane lies at kDistanceUnits and faces the camera. It spans
+// x from `plane_left` to 1000 units, and y from -1000 to 1000. With no
+// `plane_left`, the stage has no plane. `light`, the text of a light's
+// prim, joins the world. The settings render the color, albedo, normal and
+// depth vars at `samples` samples per pixel.
 std::string StageText(Projection projection, std::optional<double> plane_left,
-                      int samples) {
+                      int samples, std::string_view light = {}) {
   const std::string plane = plane_left.has_value()
                                 ? std::format(R"(
     def Mesh "plane" (prepend apiSchemas = ["MaterialBindingAPI"])
@@ -173,6 +201,7 @@ def Xform "World"
         }}
     }}
 {4}
+{7}
 }}
 
 def Scope "Render"
@@ -211,11 +240,11 @@ def Scope "Render"
 }}
 )",
       projection == Projection::kOrthographic ? "orthographic" : "perspective",
-      kFocalLength, kAperture, kAlbedo, plane, kResolution, samples);
+      kFocalLength, kAperture, kAlbedo, plane, kResolution, samples, light);
 }
 
-// The stage rendered once, at the default time; fails the test, and gives
-// null, when it does not open or render.
+// Returns the stage rendered once, at the default time. Fails the test, and
+// returns null, when the stage does not open or render.
 std::unique_ptr<StageRender> Rendered(std::string_view usda) {
   auto render = StageRender::Open(usda);
   if (!render.has_value()) {
@@ -230,27 +259,32 @@ std::unique_ptr<StageRender> Rendered(std::string_view usda) {
   return std::move(*render);
 }
 
-// A copy of the pixels of the var named `var` of the render's first
+// Returns a copy of the pixels of the var named `var` of the render's first
 // product, to read with bounds checked.
 std::vector<float> PixelsOf(const StageRender& render, std::string_view var) {
   const std::span<const float> pixels = render.Pixels(var);
   return {pixels.begin(), pixels.end()};
 }
 
-// The index of the pixel at `column` and `row` in a buffer of `channels`
-// floats per pixel: the pixels row by row from the top left.
+// Returns the index of the pixel at `column` and `row`, in a buffer of
+// `channels` floats per pixel. The buffer holds the pixels row by row from
+// the top left.
 std::size_t IndexOf(std::size_t column, std::size_t row, std::size_t channels) {
   return ((row * kResolution) + column) * channels;
 }
 
-// A plane that fills an orthographic view: every ray meets it, at the same
-// distance and with the same normal, so every sample of every pixel is the
-// same and every pixel holds the plane's values exactly, up to rounding.
-// Each is the scene's: the color and albedo are the diffuseColor, ρ, a
-// neutral gray, which any conversion into ACEScg leaves as it is, since a
-// change of RGB primaries keeps equal RGB, white, equal (with the adaptation
-// of its white point); the depth is the plane's distance, 250 cm, so 2.5 m;
-// and the normal is the plane's, +Z, which faces rays going down -Z.
+// A plane that fills an orthographic view holds the plane's values in
+// every pixel, up to rounding. Every ray meets the plane at the same
+// distance and with the same normal. So every sample of every pixel is the
+// same, except for the wavelengths it sees the color at. Each value comes
+// from the scene:
+//
+// - The albedo is the diffuseColor, ρ, a neutral gray. Any conversion into
+//   ACEScg leaves it as it is, since a change of RGB primaries keeps white
+//   white.
+// - The depth is the plane's distance, 250 cm, so 2.5 m.
+// - The normal is the plane's, +Z, which faces rays going down -Z.
+// - The color is black, since the stage has no light.
 TEST(SessionTest,
      PlaneFillingAnOrthographicViewShowsItsAlbedoDistanceAndNormal) {
   const auto render =
@@ -268,8 +302,7 @@ TEST(SessionTest,
   constexpr float kRounding = 1e-5F;
   for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
     for (std::size_t channel = 0; channel < 3; ++channel) {
-      EXPECT_NEAR(color.at((pixel * kColorChannels) + channel), kAlbedo,
-                  kRounding);
+      EXPECT_EQ(color.at((pixel * kColorChannels) + channel), 0.0F);
       EXPECT_NEAR(albedo.at((pixel * kNormalChannels) + channel), kAlbedo,
                   kRounding);
     }
@@ -281,8 +314,282 @@ TEST(SessionTest,
   }
 }
 
-// A stage that names no RenderSettings prim, opened with none given, is
-// refused with the render's wording, which says how to name one.
+// A plane under a rect light has the luminance of the light's form factor.
+// This checks what the sync makes of a light: its units, its terms, its
+// place and the side it emits from.
+//
+// The rect light is 1 m by 0.6 m, 1 m in front of the plane, beside the
+// view. Its intensity is 2 nits and its exposure 1 stop. So its luminance
+// is L = 4 nits. It spans 0.3 to 1.3 m along X, and -0.3 to 0.3 m along Y.
+// Its form factor F, from the point the camera looks at, is twice the
+// difference of two rects with a corner on the light's axis
+// (tests/integrator/form_factors.h). The plane has this luminance:
+//
+//   ρ · L · F
+TEST(SessionTest, PlaneUnderARectLightHasTheLightOfItsFormFactor) {
+  constexpr int kSamples = 4096;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples, R"(
+    def RectLight "light"
+    {
+        float inputs:width = 100
+        float inputs:height = 60
+        float inputs:intensity = 2
+        float inputs:exposure = 1
+        double3 xformOp:translate = (80, 0, -150)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    })"));
+  ASSERT_NE(render, nullptr);
+  const std::vector<float> color = PixelsOf(*render, "color");
+  constexpr std::size_t kPixels = kResolution * kResolution;
+  ASSERT_EQ(color.size(), kPixels * kColorChannels);
+  double luminance = 0.0;
+  for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
+    luminance += static_cast<double>(color.at((pixel * kColorChannels) + 1));
+  }
+  luminance /= static_cast<double>(kPixels);
+
+  using integrator::testing::FactorOfRectCorner;
+  const double factor =
+      2.0 * (FactorOfRectCorner(1.3, 0.3) - FactorOfRectCorner(0.3, 0.3));
+  const double noise =
+      integrator::testing::NoiseOf({.rgb = {1.0F, 1.0F, 1.0F}},
+                                   spectrum::SpectralKind::kIlluminant)
+          .deviations.at(1);
+  // One sample is at most A / (π d²), for an area of 0.6 m² at 1 m or more.
+  EXPECT_NEAR(luminance / (4.0 * static_cast<double>(kAlbedo)), factor,
+              integrator::testing::FactorTolerance(
+                  factor, {
+                              .largest = 0.6 / std::numbers::pi,
+                              .spectral_deviation = noise,
+                              .count = static_cast<double>(kSamples * kPixels),
+                          }));
+}
+
+// Returns the mean luminance Y over every pixel of the render's color var.
+double MeanLuminanceOf(const StageRender& render) {
+  const std::vector<float> color = PixelsOf(render, "color");
+  constexpr std::size_t kPixels = kResolution * kResolution;
+  EXPECT_EQ(color.size(), kPixels * kColorChannels);
+  double luminance = 0.0;
+  for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
+    luminance += static_cast<double>(color.at((pixel * kColorChannels) + 1));
+  }
+  return luminance / static_cast<double>(kPixels);
+}
+
+// How far the mean luminance of `samples` samples a pixel may lie from
+// `expected`. `largest` bounds one sample's luminance. The wavelengths add
+// the spread of white light (tests/integrator/form_factors.h).
+double LuminanceTolerance(double expected, double largest, int samples) {
+  const double noise =
+      integrator::testing::NoiseOf({.rgb = {1.0F, 1.0F, 1.0F}},
+                                   spectrum::SpectralKind::kIlluminant)
+          .deviations.at(1);
+  return integrator::testing::FactorTolerance(
+      expected, {
+                    .largest = largest,
+                    .spectral_deviation = noise,
+                    .count = static_cast<double>(samples) *
+                             static_cast<double>(kResolution * kResolution),
+                });
+}
+
+// A sphere light treated as a point lights the plane as a point does. This
+// checks that the sync reads treatAsPoint, and the point's intensity.
+//
+// The sphere's radius is 10 cm and its intensity 2 nits. As a point, its
+// intensity is J = L π r² = 0.02π cd. It lies 1 m in front of the plane, on
+// the camera's axis, and no camera ray meets it. The plane faces it, so the
+// plane receives E = J / d² lux, and has the luminance ρ E / π.
+TEST(SessionTest, PlaneUnderAPointLightHasTheLightOfItsIntensity) {
+  constexpr int kSamples = 256;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples, R"(
+    def SphereLight "bulb"
+    {
+        float inputs:radius = 10
+        float inputs:intensity = 2
+        bool treatAsPoint = 1
+        double3 xformOp:translate = (0, 0, -150)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    })"));
+  ASSERT_NE(render, nullptr);
+  const double expected = static_cast<double>(kAlbedo) * 0.02;
+  EXPECT_NEAR(MeanLuminanceOf(*render), expected,
+              LuminanceTolerance(expected, expected, kSamples));
+}
+
+// A distant light of angle 0 shining down on the plane gives it its
+// intensity in lux, E = 2. The plane has the luminance ρ E / π.
+TEST(SessionTest, PlaneUnderAParallelDistantLightHasItsIlluminance) {
+  constexpr int kSamples = 256;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples, R"(
+    def DistantLight "sun"
+    {
+        float inputs:angle = 0
+        float inputs:intensity = 2
+    })"));
+  ASSERT_NE(render, nullptr);
+  const double expected =
+      static_cast<double>(kAlbedo) * 2.0 * std::numbers::inv_pi;
+  EXPECT_NEAR(MeanLuminanceOf(*render), expected,
+              LuminanceTolerance(expected, expected, kSamples));
+}
+
+// A normalized distant light of the sun's angle, 0.53°, gives a plane that
+// faces it its intensity in lux, whatever its angle. Its directions are
+// drawn over its cone, and weighed against the BSDF's.
+TEST(SessionTest, PlaneUnderTheSunHasItsIlluminance) {
+  constexpr int kSamples = 256;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples, R"(
+    def DistantLight "sun"
+    {
+        float inputs:intensity = 2
+        bool inputs:normalize = 1
+    })"));
+  ASSERT_NE(render, nullptr);
+  const double expected =
+      static_cast<double>(kAlbedo) * 2.0 * std::numbers::inv_pi;
+  EXPECT_NEAR(MeanLuminanceOf(*render), expected,
+              LuminanceTolerance(expected, 1.01 * expected, kSamples));
+}
+
+// A plane under a dome of L nits sees the dome over its whole hemisphere. It
+// receives π L lux, and has the luminance ρ L. Light drawn from the dome and
+// directions drawn by the BSDF share the estimate by multiple importance
+// sampling. One sample is at most 4 ρ L: a direction drawn from the dome,
+// straight up, of density 1/(4π) for half the weight.
+TEST(SessionTest, PlaneUnderADomeHasTheDomesLuminanceTimesItsAlbedo) {
+  constexpr int kSamples = 1024;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples, R"(
+    def DomeLight "sky"
+    {
+        float inputs:intensity = 0.8
+    })"));
+  ASSERT_NE(render, nullptr);
+  const double expected = static_cast<double>(kAlbedo) * 0.8;
+  EXPECT_NEAR(MeanLuminanceOf(*render), expected,
+              LuminanceTolerance(expected, 4.0 * expected, kSamples));
+}
+
+// A camera ray that meets nothing sees the dome. With no plane, every pixel
+// has the dome's luminance.
+TEST(SessionTest, AnEmptyViewShowsTheDome) {
+  constexpr int kSamples = 16;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, std::nullopt, kSamples, R"(
+    def DomeLight "sky"
+    {
+        float inputs:intensity = 0.8
+    })"));
+  ASSERT_NE(render, nullptr);
+  EXPECT_NEAR(MeanLuminanceOf(*render), 0.8,
+              LuminanceTolerance(0.8, 0.8, kSamples));
+}
+
+// The stage of a plane under a dome, seen by a camera whose own
+// `attributes` are added, such as its exposure.
+std::string DomeStageSeenWith(std::string_view attributes) {
+  std::string stage = StageText(Projection::kOrthographic, -1000.0, 16, R"(
+    def DomeLight "sky"
+    {
+        float inputs:intensity = 0.8
+    })");
+  const std::string_view clipping = "float2 clippingRange = (1, 100000)";
+  const std::size_t at = stage.find(clipping);
+  EXPECT_NE(at, std::string::npos);
+  stage.insert(at + clipping.size(), std::format("\n        {}", attributes));
+  return stage;
+}
+
+// Expects each of `exposed` to be `scale` times the same float of `plain`,
+// up to the rounding of the product.
+void ExpectScaled(std::span<const float> exposed, std::span<const float> plain,
+                  float scale) {
+  ASSERT_EQ(exposed.size(), plain.size());
+  for (std::size_t index = 0; index < plain.size(); ++index) {
+    EXPECT_FLOAT_EQ(exposed[index], scale * plain[index]) << index;
+  }
+}
+
+// A camera's physical exposure scales the light that reaches the film. An
+// exposure of 1 stop doubles every pixel's light, sample for sample. The
+// alpha, the albedo, the depth and the normal hold no light, and stay as
+// they are.
+TEST(SessionTest, TheCamerasExposureScalesTheLightAndNothingElse) {
+  const auto plain = Rendered(DomeStageSeenWith(""));
+  const auto exposed = Rendered(DomeStageSeenWith("float exposure = 1"));
+  ASSERT_NE(plain, nullptr);
+  ASSERT_NE(exposed, nullptr);
+  const std::vector<float> color = PixelsOf(*plain, "color");
+  const std::vector<float> exposed_color = PixelsOf(*exposed, "color");
+  ASSERT_EQ(exposed_color.size(), color.size());
+  for (std::size_t index = 0; index < color.size(); ++index) {
+    const float scale = index % kColorChannels == 3 ? 1.0F : 2.0F;
+    EXPECT_FLOAT_EQ(exposed_color.at(index), scale * color.at(index)) << index;
+  }
+  EXPECT_GT(color.at(1), 0.0F);
+  for (const std::string_view var : {"albedo", "normal", "depth"}) {
+    ExpectScaled(exposed->Pixels(var), plain->Pixels(var), 1.0F);
+  }
+}
+
+// An exposure f-stop of 0 makes the exposure scale infinite. The camera
+// renders at a scale of 1, with one warning that names the camera and the
+// attribute.
+TEST(SessionTest, AnExposureFStopOfZeroWarnsAndRendersUnexposed) {
+  const auto plain = Rendered(DomeStageSeenWith(""));
+  ASSERT_NE(plain, nullptr);
+  auto render =
+      StageRender::Open(DomeStageSeenWith("float exposure:fStop = 0"));
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  const core::testing::LogCapture logged;
+  const auto frame = (*render)->RenderFrame();
+  const std::string lines = logged.Text();
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  EXPECT_EQ(logged.CountAt(core::LogLevel::kWarning), 1U) << lines;
+  EXPECT_TRUE(lines.contains("/World/camera")) << lines;
+  EXPECT_TRUE(lines.contains("exposure:fStop")) << lines;
+  ExpectScaled((*render)->Pixels("color"), plain->Pixels("color"), 1.0F);
+}
+
+// A sample that is not finite is dropped whole, before the film takes it.
+// The plane's base color is NaN, so every sample that meets it is. Every
+// ray meets the plane, so the device drops every sample, and counts them.
+// No pixel keeps a sample: each holds the zeros of none, and nothing of the
+// NaN.
+TEST(SessionTest, ASampleThatIsNotFiniteIsDroppedAndCounted) {
+  constexpr int kSamples = 4;
+  std::string stage = StageText(Projection::kOrthographic, -1000.0, kSamples);
+  const std::string gray =
+      std::format("color3f inputs:diffuseColor = ({0}, {0}, {0})", kAlbedo);
+  const std::size_t at = stage.find(gray);
+  ASSERT_NE(at, std::string::npos);
+  stage.replace(at, gray.size(),
+                "color3f inputs:diffuseColor = (nan, 0.5, 0.5)");
+  const auto render = Rendered(stage);
+  ASSERT_NE(render, nullptr);
+  for (const std::string_view var : {"color", "albedo", "normal", "depth"}) {
+    for (const float value : render->Pixels(var)) {
+      EXPECT_TRUE(value == 0.0F || value == 1.0F) << var << ": " << value;
+    }
+  }
+  const render::FrameStatistics& statistics = render->session().statistics();
+  ASSERT_EQ(statistics.products.size(), 1U);
+  const std::vector<render::DeviceRenderStatistics>& devices =
+      statistics.products.front().render.devices;
+  ASSERT_EQ(devices.size(), 1U);
+  EXPECT_EQ(devices.front().dropped_samples,
+            kResolution * kResolution * kSamples);
+}
+
+// A stage that names no RenderSettings prim is refused, when the caller
+// gives none either. The error uses the render's wording, which says how to
+// name one.
 TEST(SessionTest, AStageThatNamesNoSettingsIsRefused) {
   const auto opened = StageRender::Open("#usda 1.0\n");
   ASSERT_FALSE(opened.has_value());
@@ -290,8 +597,8 @@ TEST(SessionTest, AStageThatNamesNoSettingsIsRefused) {
   EXPECT_EQ(opened.error().message(), render::kNoSettingsMessage);
 }
 
-// A view with nothing in it: every ray meets nothing, so every pixel is
-// black, with an alpha of 1, and infinitely far.
+// An empty view is black and infinitely far. Every ray meets nothing. So
+// every pixel is black, with an alpha of 1, and at an infinite depth.
 TEST(SessionTest, EmptyViewIsBlackAndInfinitelyFar) {
   const auto render =
       Rendered(StageText(Projection::kOrthographic, std::nullopt, 4));
@@ -308,37 +615,42 @@ TEST(SessionTest, EmptyViewIsBlackAndInfinitelyFar) {
   }
 }
 
-// A plane whose edge runs down the camera's axis, x = 0, through the
-// centers of the middle column's pixels, under an orthographic camera. The
-// pixel filter is symmetric about a pixel's center, so a sample's offset
-// falls on the plane's side with probability exactly 1/2: the middle
-// column's color is the Monte Carlo estimate of ρ/2.
+// An edge through the pixel centers covers half of each pixel. The test
+// uses an orthographic camera. A plane's edge runs down the camera's axis,
+// x = 0, through the centers of the middle column's pixels. The pixel
+// filter is symmetric about a pixel's center. So a sample falls on the
+// plane's side with probability exactly 1/2. The middle column's albedo is
+// the mean of the base colors its samples meet. It is the Monte Carlo
+// estimate of ρ/2.
 //
-// Each sample is ρ or 0, a Bernoulli variable of p = 1/2 scaled by ρ, of
-// variance ρ²·p(1 − p) = ρ²/4; the mean of N independent samples has the
-// standard deviation σ = ρ / (2√N). The sampler's samples are stratified,
-// which only lowers the variance, so σ bounds it. The tolerance is 4σ, which
-// a correct render exceeds in a pixel with probability below 10⁻⁴; at N =
-// 1024, σ = ρ/64.
+// Each sample is ρ or 0: a Bernoulli variable of p = 1/2, scaled by ρ. Its
+// variance and the standard deviation of a mean of N samples are:
 //
-// Away from the edge every sample agrees: the columns whose filter lies
-// wholly on the plane (from column 5, whose samples reach no closer than
-// 0.25 pixels to the edge) are ρ at 2.5 m, and those wholly off it (up to
-// column 3) are black. The middle column's depth is infinite, as some of
-// its samples miss.
+//   ρ² · p(1 − p) = ρ²/4
+//   σ = ρ / (2√N)
+//
+// The sampler stratifies its samples, which only lowers the variance. So
+// σ bounds it. The tolerance is 4σ. A correct render exceeds it in a pixel
+// with probability below 10⁻⁴. At N = 1024, σ = ρ/64.
+//
+// Away from the edge, every sample agrees. Some columns' filters lie wholly
+// on the plane, from column 5 on. Column 5's samples come no closer than
+// 0.25 pixels to the edge. Those columns are ρ at 2.5 m. The columns wholly
+// off the plane, up to column 3, are black. The middle column's depth is
+// infinite, as some of its samples miss.
 TEST(SessionTest, EdgeThroughPixelCentersCoversHalfOfEachPixel) {
   constexpr int kSamples = 1024;
   const auto render =
       Rendered(StageText(Projection::kOrthographic, 0.0, kSamples));
   ASSERT_NE(render, nullptr);
-  const std::vector<float> color = PixelsOf(*render, "color");
+  const std::vector<float> albedo = PixelsOf(*render, "albedo");
   const std::vector<float> depth = PixelsOf(*render, "depth");
   ASSERT_EQ(depth.size(), kResolution * kResolution);
   const float sigma =
       kAlbedo / (2.0F * std::sqrt(static_cast<float>(kSamples)));
   for (std::size_t row = 0; row < kResolution; ++row) {
     for (std::size_t column = 0; column < kResolution; ++column) {
-      const float red = color.at(IndexOf(column, row, kColorChannels));
+      const float red = albedo.at(IndexOf(column, row, kNormalChannels));
       const float distance = depth.at(IndexOf(column, row, 1));
       if (column < kMiddle) {
         EXPECT_EQ(red, 0.0F) << column << ", " << row;
@@ -354,16 +666,24 @@ TEST(SessionTest, EdgeThroughPixelCentersCoversHalfOfEachPixel) {
   }
 }
 
-// A plane that fills a pinhole camera's view: a ray leaving the lens at an
-// angle θ to the axis meets the plane at distance d away along the axis
-// after d / cos θ = d·√(1 + tan²θ) along the ray, so depth grows toward
-// the image's corners. A sample at screen offset (s_x, s_y) from the axis,
-// on the plane z = -1 (include/umbra/camera/camera_rays.h), has tan²θ =
-// s_x² + s_y². A pixel spans a / (F·R) of the screen, a the aperture, F the
-// focal length and R the resolution, and its samples lie within 0.75
-// pixels of its center along each axis, so its depth, their mean, lies
-// between d·√(1 + tan²θ) at the nearest and the farthest points of that
-// square. For the middle pixel, the nearest is the axis itself, d.
+// A pinhole camera's depth is the distance along the ray. So depth grows
+// toward the image's corners. A plane fills the camera's view, at distance
+// d along the axis. A ray leaves the lens at an angle θ to the axis. It
+// meets the plane after this distance along the ray:
+//
+//   d / cos θ = d · √(1 + tan²θ)
+//
+// A sample at screen offset (s_x, s_y) from the axis, on the plane z = -1
+// (include/umbra/camera/camera_rays.h), has this angle:
+//
+//   tan²θ = s_x² + s_y²
+//
+// A pixel spans a / (F · R) of the screen. Here a is the aperture, F the
+// focal length and R the resolution. A pixel's samples lie within 0.75
+// pixels of its center along each axis. So the pixel's depth, their mean,
+// lies between d · √(1 + tan²θ) at the nearest and the farthest points of
+// that square. For the middle pixel, the nearest point is the axis itself,
+// at d.
 TEST(SessionTest, PinholeDepthIsTheDistanceAlongTheRay) {
   const auto render =
       Rendered(StageText(Projection::kPerspective, -1000.0, 16));
@@ -372,7 +692,8 @@ TEST(SessionTest, PinholeDepthIsTheDistanceAlongTheRay) {
   ASSERT_EQ(depth.size(), kResolution * kResolution);
   const double pixel = kAperture / (kFocalLength * kResolution);
   constexpr double kReach = 0.75;
-  // The depth at a screen offset of `across` and `down` pixels from the axis.
+  // The depth at a screen offset of `across` and `down` pixels from the
+  // axis.
   const auto along = [pixel](double across, double down) {
     return static_cast<double>(kDistance) *
            std::sqrt(1.0 +
@@ -383,20 +704,58 @@ TEST(SessionTest, PinholeDepthIsTheDistanceAlongTheRay) {
       static_cast<double>(depth.at(IndexOf(kMiddle, kMiddle, 1)));
   EXPECT_GE(middle, along(0.0, 0.0) * (1.0 - 1e-5));
   EXPECT_LE(middle, along(kReach, kReach) * (1.0 + 1e-5));
-  // A corner pixel, 4 pixels off the axis along each.
+  // A corner pixel, 4 pixels off the axis along each direction.
   const auto offset = static_cast<double>(kMiddle);
   const auto corner = static_cast<double>(depth.at(IndexOf(0, 0, 1)));
   EXPECT_GE(corner, along(offset - kReach, offset - kReach) * (1.0 - 1e-5));
   EXPECT_LE(corner, along(offset + kReach, offset + kReach) * (1.0 + 1e-5));
 }
 
-// The stage the edits change: an orthographic camera at the origin, looking
-// down -Z over 20 × 20 units, renders the color, albedo, normal and depth
-// vars at 16 × 16 pixels and 16 samples per pixel. Before it, from the
-// nearest: a green rect light 4 units wide, centered at (5, 5, -200); a red
-// square 6 units wide, from (-7, -7) to (-1, -1) at z = -250; and a gray
-// backdrop at z = -500 that fills the view. The light and the square each
-// carry a translation, the square's 0, for an edit to change.
+// The frames of a run over a still scene draw samples of their own. The
+// frame's number in the run chooses the samples. The test renders frames 0
+// and 1 at the same time code, of one sample each:
+//
+// 1. The depth of the pinhole's plane varies with where in its pixel a ray
+//    leaves. So the two frames differ in every pixel off the axis. Only
+//    the number tells them apart.
+// 2. A second session renders frame 1 alone, as a render node that joins
+//    there does, or a resumed run. It draws the same samples as the
+//    session that rendered frame 0 first.
+TEST(SessionTest, FramesOfARunDrawOtherSamplesOfAStillScene) {
+  const std::string stage = StageText(Projection::kPerspective, -1000.0, 1);
+  auto run = StageRender::Open(stage);
+  ASSERT_TRUE(run.has_value()) << run.error().message();
+  ASSERT_TRUE((*run)->RenderFrame(1.0, 0).has_value());
+  const std::vector<float> first = PixelsOf(**run, "depth");
+  ASSERT_TRUE((*run)->RenderFrame(1.0, 1).has_value());
+  const std::vector<float> second = PixelsOf(**run, "depth");
+  auto joined = StageRender::Open(stage);
+  ASSERT_TRUE(joined.has_value()) << joined.error().message();
+  ASSERT_TRUE((*joined)->RenderFrame(1.0, 1).has_value());
+  const std::vector<float> alone = PixelsOf(**joined, "depth");
+
+  ASSERT_EQ(first.size(), kResolution * kResolution);
+  ASSERT_EQ(second.size(), first.size());
+  ASSERT_EQ(alone.size(), first.size());
+  for (std::size_t pixel = 0; pixel < first.size(); ++pixel) {
+    if (pixel != IndexOf(kMiddle, kMiddle, 1)) {
+      EXPECT_NE(first.at(pixel), second.at(pixel)) << "pixel " << pixel;
+    }
+    EXPECT_FLOAT_EQ(alone.at(pixel), second.at(pixel)) << "pixel " << pixel;
+  }
+}
+
+// The stage that the edits change. An orthographic camera at the origin
+// looks down -Z over 20 × 20 units. It renders the color, albedo, normal
+// and depth vars, at 16 × 16 pixels and 16 samples per pixel. In front of
+// the camera, from the nearest:
+//
+// - a green rect light 4 units wide, centered at (5, 5, -200);
+// - a red square 6 units wide, from (-7, -7) to (-1, -1), at z = -250;
+// - a gray backdrop at z = -500 that fills the view.
+//
+// The light and the square each carry a translation for an edit to change.
+// The square's translation is 0.
 constexpr std::string_view kEditedStage = R"(#usda 1.0
 (
     defaultPrim = "World"
@@ -508,15 +867,20 @@ def Scope "Render"
 }
 )";
 
-// The vars of kEditedStage, which an edit's frames are compared on.
-constexpr std::array<std::string_view, 4> kEditedVars = {"color", "albedo",
-                                                         "normal", "depth"};
+// The vars of kEditedStage that the tests compare an edit's frames on.
+constexpr std::array<std::string_view, 4> kEditedVars = {
+    "color",
+    "albedo",
+    "normal",
+    "depth",
+};
 
-// An edit of a stage, made through OpenUSD to its root layer.
+// An edit of a stage, which OpenUSD makes to the stage's root layer.
 using Edit = void (*)(const pxr::UsdStageRefPtr& stage);
 
-// The text of the stage `usda` with `edit` made to it: the edit is made to a
-// copy of its layer, in memory, which is then written out.
+// Returns the text of the stage `usda` with `edit` made to it. The edit
+// goes to a copy of the stage's layer in memory. The function then writes
+// that copy out as text.
 std::string EditedText(std::string_view usda, Edit edit) {
   const pxr::SdfLayerRefPtr layer = pxr::SdfLayer::CreateAnonymous(".usda");
   EXPECT_TRUE(layer->ImportFromString(std::string(usda)));
@@ -526,7 +890,7 @@ std::string EditedText(std::string_view usda, Edit edit) {
   return text;
 }
 
-// The pixels of each var of kEditedVars, in that order.
+// Returns the pixels of each var of kEditedVars, in that order.
 std::vector<std::vector<float>> ImageOf(const StageRender& render) {
   std::vector<std::vector<float>> image;
   for (const std::string_view var : kEditedVars) {
@@ -536,9 +900,9 @@ std::vector<std::vector<float>> ImageOf(const StageRender& render) {
 }
 
 // Whether two pixel values agree up to float rounding, relative to their
-// size: a pixel's running mean takes in its sample passes in the order the
-// device's threads finish them, which varies from render to render. An
-// infinite depth, where every sample misses, agrees with itself alone.
+// size. A pixel's running mean takes in its sample passes in the order the
+// device's threads finish them. That order varies from render to render.
+// An infinite depth, where every sample misses, agrees only with itself.
 bool AgreeUpToRounding(float a, float b) {
   if (std::isinf(a) || std::isinf(b)) {
     return a == b;
@@ -547,26 +911,34 @@ bool AgreeUpToRounding(float a, float b) {
   return std::abs(a - b) <= kRounding * std::max(1.0F, std::abs(a));
 }
 
-// Renders kEditedStage at frame 1, makes `edit` to the session's stage and
-// renders frame 2: the session syncs the edit through Hydra and commits it
-// to the device as a change set, which the device applies to the render
-// data it already holds
-// (docs/adr/0013-devices-render-from-their-own-memory.md). Then renders the
-// edited stage at frame 2 from scratch, in a session of its own, whose device
-// builds its render data whole. Both frames 2 draw the same samples, since a
-// sample depends on its pixel, its index and the frame alone
-// (include/umbra/sampling/sampler.h), so their images agree up to rounding only
-// if the change set left the device holding the edited scene, no more and no
-// less. The edit must show: frame 1, of the stage before it, differs from the
-// fresh render somewhere, or the test would pass with the edit dropped.
+// Expects that an edit between frames renders as the edited stage does
+// from scratch. The function works in these steps:
+//
+// 1. Render kEditedStage at time code 1.
+// 2. Make `edit` to the session's stage, and render time code 2. The
+//    session syncs the edit through Hydra. It commits the edit to the
+//    device as a change set. The device applies the change set to the
+//    render data it already holds
+//    (docs/adr/0013-devices-render-from-their-own-memory.md).
+// 3. Render the edited stage at time code 2 from scratch, in a session of
+//    its own. That session's device builds its render data whole.
+// 4. Compare the two renders of time code 2.
+//
+// Both renders draw the same samples. A sample depends only on its pixel,
+// its index and the frame's number in the run, which is 0 for both
+// (include/umbra/sampling/sampler.h). So the images agree up to rounding
+// only if the device holds the edited scene, no more and no less. The edit
+// must also show. The render at time code 1 differs from the fresh render
+// somewhere. Otherwise the test would pass with the edit dropped.
 void ExpectEditedFrameMatchesFreshRender(Edit edit) {
   auto edited = StageRender::Open(kEditedStage);
   ASSERT_TRUE(edited.has_value()) << edited.error().message();
   const auto first = (*edited)->RenderFrame(1.0);
   ASSERT_TRUE(first.has_value()) << first.error().message();
   const std::vector<std::vector<float>> before = ImageOf(**edited);
-  // OpenUSD's layer registry hands back the layer the session's stage holds,
-  // and a stage opened on it edits that layer, which notifies the session's.
+  // OpenUSD's layer registry hands back the layer that the session's stage
+  // holds. A stage opened on that layer edits it, and the edit notifies the
+  // session's stage.
   const pxr::SdfLayerRefPtr layer =
       pxr::SdfLayer::FindOrOpen((*edited)->scene().string());
   ASSERT_TRUE(layer);
@@ -600,9 +972,9 @@ void ExpectEditedFrameMatchesFreshRender(Edit edit) {
   EXPECT_TRUE(shows) << "the edit does not change the image";
 }
 
-// A material's parameter changed: the square's red turns blue. The edit
-// reaches the device as a change to the material network alone, whose base
-// color the device resolves again.
+// A material's parameter edited between frames shows in the next frame.
+// The square's red turns blue. The edit reaches the device as a change to
+// the material network alone. The device resolves its base color again.
 TEST(SessionTest, MaterialParameterEditedBetweenFramesShowsInTheNextFrame) {
   ExpectEditedFrameMatchesFreshRender([](const pxr::UsdStageRefPtr& stage) {
     stage
@@ -612,10 +984,10 @@ TEST(SessionTest, MaterialParameterEditedBetweenFramesShowsInTheNextFrame) {
   });
 }
 
-// A mesh's transform changed: the square moves 6 units right and 7 up, to
-// span (-1, 0) to (5, 6), part of it behind the light. The edit reaches the
-// device as a new transform of the mesh's instance, with its points as they
-// were.
+// A mesh's transform edited between frames shows in the next frame. The
+// square moves 6 units right and 7 up, to span (-1, 0) to (5, 6). Part of
+// it lies behind the light. The edit reaches the device as a new transform
+// of the mesh's instance. The mesh's points stay as they are.
 TEST(SessionTest, MeshTransformEditedBetweenFramesShowsInTheNextFrame) {
   ExpectEditedFrameMatchesFreshRender([](const pxr::UsdStageRefPtr& stage) {
     stage->GetAttributeAtPath(pxr::SdfPath("/World/square.xformOp:translate"))
@@ -623,11 +995,12 @@ TEST(SessionTest, MeshTransformEditedBetweenFramesShowsInTheNextFrame) {
   });
 }
 
-// A light moved: the rect light goes from the top right of the view to the
-// bottom right, to (4, -5, -200). Camera rays see a light's shape, in its
-// color (include/umbra/light/light_shapes.h), so the edit shows; it reaches
-// the device as a new transform of the light, whose shape the device places
-// again in its acceleration structure.
+// A light moved between frames shows in the next frame. The rect light
+// goes from the top right of the view to the bottom right, at (4, -5, -200).
+// Camera rays see a light's shape, in its color
+// (include/umbra/light/light_shapes.h). So the edit shows. It reaches the
+// device as a new transform of the light. The device places the light's
+// shape again in its acceleration structure.
 TEST(SessionTest, LightMovedBetweenFramesShowsInTheNextFrame) {
   ExpectEditedFrameMatchesFreshRender([](const pxr::UsdStageRefPtr& stage) {
     stage->GetAttributeAtPath(pxr::SdfPath("/World/lamp.xformOp:translate"))
@@ -635,10 +1008,10 @@ TEST(SessionTest, LightMovedBetweenFramesShowsInTheNextFrame) {
   });
 }
 
-// A prim removed and one added: the red square goes, and a triangle with no
-// material, so the fallback material's gray, comes in the bottom right of the
-// view. The edit reaches the device as a prototype removed, its instance with
-// it, and a new prototype and instance.
+// A prim added and one removed between frames show in the next frame. The
+// red square goes. A triangle with no material comes in the bottom right of
+// the view, in the fallback material's gray. The edit reaches the device as
+// a prototype removed, with its instance, and a new prototype and instance.
 TEST(SessionTest, PrimAddedAndRemovedBetweenFramesShowInTheNextFrame) {
   ExpectEditedFrameMatchesFreshRender([](const pxr::UsdStageRefPtr& stage) {
     EXPECT_TRUE(stage->RemovePrim(pxr::SdfPath("/World/square")));
@@ -660,20 +1033,24 @@ TEST(SessionTest, PrimAddedAndRemovedBetweenFramesShowInTheNextFrame) {
     triangle
         .CreateAttribute(pxr::TfToken("points"),
                          pxr::SdfValueTypeNames->Point3fArray)
-        .Set(pxr::VtVec3fArray{pxr::GfVec3f(1.0F, -8.0F, -300.0F),
-                               pxr::GfVec3f(8.0F, -8.0F, -300.0F),
-                               pxr::GfVec3f(8.0F, -1.0F, -300.0F)});
+        .Set(pxr::VtVec3fArray{
+            pxr::GfVec3f(1.0F, -8.0F, -300.0F),
+            pxr::GfVec3f(8.0F, -8.0F, -300.0F),
+            pxr::GfVec3f(8.0F, -1.0F, -300.0F),
+        });
   });
 }
 
-// The stage whose frames are synced in order and jumped to: kEditedStage's
-// camera, settings and backdrop, with what it holds animated over frames 1
-// to 3, so that each frame a session syncs in order changes what the
-// frame before left on the device. The green rect light moves down the
-// right of the view; the red square moves from the bottom left to the top
-// left; a blue triangle is visible at frame 2 alone; and two native
-// instances of one red tile, which OpenUSD shares through a prototype, sit
-// in the bottom right, the second of them hidden from frame 3.
+// The stage whose frames a session syncs in order or jumps to. It has
+// kEditedStage's camera, settings and backdrop. Its prims are animated over
+// frames 1 to 3. So each frame that a session syncs in order changes what
+// the frame before left on the device:
+//
+// - The green rect light moves down the right of the view.
+// - The red square moves from the bottom left to the top left.
+// - A blue triangle is visible at frame 2 alone.
+// - Two native instances of one red tile sit in the bottom right. OpenUSD
+//   shares them through a prototype. The second is hidden from frame 3.
 constexpr std::string_view kAnimatedStage = R"(#usda 1.0
 (
     defaultPrim = "World"
@@ -860,28 +1237,34 @@ def Scope "Render"
 }
 )";
 
-// A frame does not depend on the sync's history: frame 3 of kAnimatedStage,
-// rendered after a session synced and rendered frames 1 and 2 before it, in
-// order, is the frame a fresh session renders when it jumps straight to it.
-// The session in order holds, by frame 3, what the frames before left: ids
-// its ledger gave the triangle that came and went, the hidden instance, a
-// BVH refit around moved prims; the fresh one built all of it once. Nothing
-// a sample computes may depend on that (Determinism in
-// docs/architecture.md): a render node joins a distributed render at any
-// frame, and its passes are merged with those of render nodes that synced
-// every frame before. The images agree up to rounding, as a sample depends
-// on its pixel, its index and the frame alone
-// (include/umbra/sampling/sampler.h) and only the order of the running means
-// varies. Frame 1 must differ from frame 3, or the test would pass on a
-// stage that does not move.
+// A frame does not depend on the sync's history. One session syncs and
+// renders frames 1, 2 and 3 of kAnimatedStage in order. A fresh session
+// jumps straight to frame 3. Both renders of frame 3 agree.
+//
+// By frame 3, the session in order holds what the frames before left:
+//
+// - IDs that its ledger gave the triangle that came and went;
+// - the hidden instance;
+// - a BVH refit around moved prims.
+//
+// The fresh session builds all of it once. Nothing a sample computes may
+// depend on that difference (Determinism in docs/architecture.md). A render
+// node joins a distributed render at any frame. Its passes merge with those
+// of render nodes that synced every frame before.
+//
+// The images agree up to rounding. A sample depends only on its pixel, its
+// index and the frame's number in the run, which is 0 for all of them
+// (include/umbra/sampling/sampler.h). Only the order of the running means
+// varies. Frame 1 must differ from frame 3. Otherwise the test would pass
+// on a stage that does not move.
 TEST(SessionTest, FrameSyncedInOrderMatchesFrameJumpedTo) {
   auto in_order = StageRender::Open(kAnimatedStage);
   ASSERT_TRUE(in_order.has_value()) << in_order.error().message();
   std::vector<std::vector<float>> first;
-  for (const double frame : {1.0, 2.0, 3.0}) {
-    const auto rendered = (*in_order)->RenderFrame(frame);
+  for (const double time_code : {1.0, 2.0, 3.0}) {
+    const auto rendered = (*in_order)->RenderFrame(time_code);
     ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
-    if (frame == 1.0) {
+    if (time_code == 1.0) {
       first = ImageOf(**in_order);
     }
   }
@@ -912,8 +1295,9 @@ TEST(SessionTest, FrameSyncedInOrderMatchesFrameJumpedTo) {
   EXPECT_TRUE(moves) << "frame 1 and frame 3 are the same image";
 }
 
-// The stage of StageText under the orthographic camera, at `samples`
-// samples per pixel, with no plane and `prims` added to /World instead.
+// Returns the stage of StageText under the orthographic camera, at
+// `samples` samples per pixel. The stage has no plane. `prims` join /World
+// instead.
 std::string OrthographicStageWith(std::string_view prims, int samples = 4) {
   std::string stage =
       StageText(Projection::kOrthographic, std::nullopt, samples);
@@ -924,15 +1308,19 @@ std::string OrthographicStageWith(std::string_view prims, int samples = 4) {
   return stage;
 }
 
-// The orthographic view is 20 tenths of a unit wide, 2 cm: the column
-// `column` is centered at x = -1 + (column + 1/2) · 2/9 cm, and so is a row
-// at y, from the bottom.
+// The width of a pixel in the orthographic view, in stage units. The view
+// is 20 tenths of a unit wide, so 2 cm. Column `column` is centered here:
+//
+//   x = -1 + (column + 1/2) · 2/9 cm
+//
+// A row is centered at the same y, counted from the bottom.
 constexpr double kPixelUnits = 2.0 / static_cast<double>(kResolution);
 
-// A plane across the view at kDistanceUnits in two faces, the left one
-// (x < 0) and the right one, with the right one authored as a hole: the
-// columns whose filter lies wholly left of x = 0 (up to column 3) show the
-// plane, and those wholly right of it (from column 5) show nothing.
+// A hole leaves its face out. A plane across the view at kDistanceUnits has
+// two faces, the left one (x < 0) and the right one. The right face is
+// authored as a hole. The columns whose filter lies wholly left of x = 0,
+// up to column 3, show the plane. The columns wholly right of it, from
+// column 5, show nothing.
 TEST(SessionTest, AHoleLeavesItsFaceOut) {
   const auto render =
       Rendered(OrthographicStageWith(std::format(R"(
@@ -965,11 +1353,16 @@ TEST(SessionTest, AHoleLeavesItsFaceOut) {
   }
 }
 
-// A mesh whose topology cannot be triangulated has no surface: a face of
-// two vertices, face vertex counts that add up to more indices than there
-// are, and an index past the points. Each is left out, the sync warning
-// once for them all with the first one's path and reason, and the render
-// goes on with what else the stage holds, here nothing.
+// Meshes of a broken topology are left out. A mesh whose topology cannot
+// be triangulated has no surface. The stage holds three such meshes:
+//
+// - a face of two vertices;
+// - face vertex counts that add up to more indices than there are;
+// - an index past the points.
+//
+// The sync leaves each out. It warns once for them all, with the first
+// mesh's path and reason. The render goes on with the rest of the stage,
+// which here is nothing.
 TEST(SessionTest, MeshesOfABrokenTopologyAreLeftOut) {
   auto render = StageRender::Open(OrthographicStageWith(R"(
     def Mesh "a_two_vertices"
@@ -1008,10 +1401,10 @@ TEST(SessionTest, MeshesOfABrokenTopologyAreLeftOut) {
   }
 }
 
-// A point instancer of two copies of a tile 0.6 cm wide, one 250 cm in
-// front of the camera through column 1 and one 300 cm through column 7,
-// both on the middle row: each copy shows at its own distance, and the
-// middle of the view, between them, shows nothing.
+// A point instancer places each copy at its own distance. It holds two
+// copies of a tile 0.6 cm wide, both on the middle row. One lies 250 cm in
+// front of the camera, through column 1. The other lies 300 cm away,
+// through column 7. The middle of the view, between them, shows nothing.
 TEST(SessionTest, APointInstancerPlacesEachCopy) {
   const double left = -1.0 + (1.5 * kPixelUnits);
   const double right = -1.0 + (7.5 * kPixelUnits);
@@ -1043,8 +1436,8 @@ TEST(SessionTest, APointInstancerPlacesEachCopy) {
             std::numeric_limits<float>::infinity());
 }
 
-// An IES profile of type C: one horizontal angle, its candelas falling from
-// 100 straight down to 50 sideways.
+// An IES profile of type C, with one horizontal angle. Its candelas fall
+// from 100 straight down to 50 sideways.
 constexpr std::string_view kIesProfile = R"(IESNA:LM-63-2002
 [TEST] umbra
 TILT=NONE
@@ -1055,13 +1448,19 @@ TILT=NONE
 100 80 50
 )";
 
-// The prims of every kind a stage may hold that this render does not show
-// but syncs and commits: a light of each shape, one shaped by an IES
-// profile and a dome guided by a portal; a mesh light; a material of
-// MaterialX, and one whose inputs are of every type a parameter takes; a
-// subdivision surface, diced; a mesh of no material, which is shaded by its
-// displayColor; a mesh whose faces are bound to two materials by subsets;
-// and a mesh whose texture coordinates are indexed per corner.
+// The prims of every kind a stage may hold. This render does not show
+// them, but syncs and commits them:
+//
+// - a light of each shape, one shaped by an IES profile, and a dome guided
+//   by a portal;
+// - a mesh light;
+// - a material of MaterialX, and one whose inputs are of every type a
+//   parameter takes;
+// - a subdivision surface, diced;
+// - a mesh of no material, shaded by its displayColor;
+// - a mesh whose faces are bound to two materials by subsets;
+// - a mesh whose texture coordinates are indexed per corner;
+// - a plane across the view.
 constexpr std::string_view kEveryKindOfPrim = R"(
     def SphereLight "bulb" (prepend apiSchemas = ["ShapingAPI"])
     {
@@ -1208,14 +1607,21 @@ constexpr std::string_view kEveryKindOfPrim = R"(
         )
     })";
 
-// With the USD component's debug lines on, a render of a stage that holds every
-// kind of prim breaks down its load, its sync and its commit, in the lines
-// docs/adr/0023-phases-are-timed-and-reported.md fixes: the prims of each type
-// that synced, the dicing, the host copies, and what the commit added, its
-// lights counted by shape, its materials by kind and the mesh of no material on
-// its displayColor. A stage whose every prim is valid, its IES profile, subsets
-// and indexed texture coordinates among them, syncs with no warning. The plane
-// across the view still shows its albedo: the rest lies out of view.
+// The debug lines of the USD component break down the load, the sync and
+// the commit. The test renders a stage that holds every kind of prim, with
+// those debug lines on. The lines are those that
+// docs/adr/0023-phases-are-timed-and-reported.md fixes:
+//
+// - the prims of each type that synced;
+// - the dicing;
+// - the host copies;
+// - what the commit added, its lights counted by shape and its materials
+//   by kind, and the mesh of no material on its displayColor.
+//
+// Every prim of the stage is valid, its IES profile, subsets and indexed
+// texture coordinates among them. So the only warnings are the two about
+// the lights that the devices do not sample as authored. The plane across
+// the view still shows its albedo. The rest lies out of view.
 TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
   auto render = StageRender::Open(OrthographicStageWith(kEveryKindOfPrim));
   ASSERT_TRUE(render.has_value()) << render.error().message();
@@ -1231,27 +1637,50 @@ TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
   const std::size_t warnings = logged->CountAt(core::LogLevel::kWarning);
   logged.reset();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
-  for (const std::string_view expected :
-       {"sync: ", "meshes", "materials", "lights",
-        "dicing: ", "host copies: ", "committed: ", "sphere", "dome", "portal",
-        "MaterialX", "1 mesh on displayColor"}) {
+  // The devices sample no mesh light, and spread an IES profile evenly. The
+  // log warns of this for the mesh light and the lamp.
+  for (const std::string_view expected : {
+           "1 mesh light lights no surface",
+           "1 light spreads the mean of its IES profile",
+       }) {
     EXPECT_TRUE(lines.contains(expected)) << expected << " in:\n" << lines;
   }
-  EXPECT_EQ(warnings, 0U) << lines;
+  EXPECT_EQ(warnings, 2U) << lines;
+  for (const std::string_view expected : {
+           "sync: ",
+           "meshes",
+           "materials",
+           "lights",
+           "dicing: ",
+           "host copies: ",
+           "committed: ",
+           "sphere",
+           "dome",
+           "portal",
+           "MaterialX",
+           "1 mesh on displayColor",
+       }) {
+    EXPECT_TRUE(lines.contains(expected)) << expected << " in:\n" << lines;
+  }
   const std::vector<float> albedo = PixelsOf(**render, "albedo");
   ASSERT_EQ(albedo.size(), kResolution * kResolution * kNormalChannels);
   EXPECT_NEAR(albedo.at(IndexOf(kMiddle, kMiddle, kNormalChannels)), kAlbedo,
               1e-5F);
 }
 
-// A plane whose edge sweeps the whole view during the shutter: at frame 1,
-// with the shutter open from frame 0.5 to 1.5, the edge moves from
-// x = -1 cm, where the plane fills the view, to x = 1 cm, where it leaves
-// it. The plane lies right of its edge, so the pixel centered at x is
-// covered once the edge has passed it, for the part (1 + x) / 2 of the
-// shutter, and its albedo is ρ times that: ρ/2 in the middle column, less
-// to the left and more to the right.
-// At 256 samples per pixel, σ ≤ ρ/32, and the tolerance is 4σ.
+// Motion blur averages an edge over the shutter. A plane's edge sweeps the
+// whole view during the shutter. At frame 1, the shutter is open from
+// frame 0.5 to 1.5. The edge moves from x = -1 cm, where the plane fills
+// the view, to x = 1 cm, where the plane leaves it.
+//
+// The plane lies right of its edge. So the edge covers the pixel centered
+// at x once the edge has passed it. That lasts for this part of the
+// shutter, and the pixel's albedo is ρ times it:
+//
+//   (1 + x) / 2
+//
+// The albedo is ρ/2 in the middle column, less to the left and more to the
+// right. At 256 samples per pixel, σ ≤ ρ/32, and the tolerance is 4σ.
 TEST(SessionTest, MotionBlurAveragesAnEdgeOverTheShutter) {
   std::string stage = OrthographicStageWith(std::format(R"(
     def Mesh "plane" (prepend apiSchemas = ["MaterialBindingAPI"])
@@ -1304,8 +1733,9 @@ TEST(SessionTest, MotionBlurAveragesAnEdgeOverTheShutter) {
   }
 }
 
-// A light shaped by a file that is no IES profile is still a light: the
-// sync warns, naming the file, and the render goes on without the profile.
+// A light shaped by a broken IES profile warns, and still renders. The
+// light's profile file is no IES profile. The sync warns, naming the file.
+// The render goes on without the profile.
 TEST(SessionTest, ALightOfABrokenIesProfileWarnsAndRenders) {
   auto render = StageRender::Open(OrthographicStageWith(R"(
     def SphereLight "bulb" (prepend apiSchemas = ["ShapingAPI"])
@@ -1326,9 +1756,10 @@ TEST(SessionTest, ALightOfABrokenIesProfileWarnsAndRenders) {
       << lines;
 }
 
-// A point instancer whose copy moves across the middle column during the
-// shutter blurs it: the middle pixel is covered for part of the shutter
-// only, so its albedo lies strictly between black and ρ.
+// A moving copy of a point instancer blurs. The copy moves across the
+// middle column during the shutter. So the copy covers the middle pixel for
+// only part of the shutter. The pixel's albedo lies strictly between black
+// and ρ.
 TEST(SessionTest, AMovingCopyOfAnInstancerBlurs) {
   std::string stage = OrthographicStageWith(R"(
     def PointInstancer "copies"
@@ -1369,8 +1800,9 @@ TEST(SessionTest, AMovingCopyOfAnInstancerBlurs) {
   EXPECT_LT(middle, 0.9F * kAlbedo);
 }
 
-// A product var umbra does not render is left out of the product, with a
-// warning that names it, and the vars it renders render as without it.
+// A var that umbra does not render is left out, with a warning. The
+// product lists a motion vector var. The warning names it, and the other
+// vars render as they do without it.
 TEST(SessionTest, AVarNotRenderedIsLeftOutWithAWarning) {
   std::string stage = OrthographicStageWith("");
   const std::string_view vars = "</Render/normal>, </Render/depth>]";
@@ -1398,8 +1830,9 @@ TEST(SessionTest, AVarNotRenderedIsLeftOutWithAWarning) {
   EXPECT_EQ((*render)->Pixels("depth").size(), kResolution * kResolution);
 }
 
-// A dome light whose texture does not resolve still lights the stage: the
-// sync warns that its texture does not resolve, and the render goes on.
+// A dome light whose texture does not resolve warns, and still lights the
+// stage. The sync warns that the texture does not resolve. The render goes
+// on.
 TEST(SessionTest, ADomeOfATextureThatDoesNotResolveWarnsAndRenders) {
   auto render = StageRender::Open(OrthographicStageWith(R"(
     def DomeLight "sky"
@@ -1415,9 +1848,9 @@ TEST(SessionTest, ADomeOfATextureThatDoesNotResolveWarnsAndRenders) {
   EXPECT_TRUE(lines.contains("missing.exr does not resolve")) << lines;
 }
 
-// Throws from inside OpenUSD whenever a stage's contents change, as a
-// stage does when it loads a prim: what a failure deep in OpenUSD looks
-// like to the code that called it.
+// Throws from inside OpenUSD whenever a stage's contents change. A stage's
+// contents change when it loads a prim. The throw is what a failure deep in
+// OpenUSD looks like to the code that called it.
 class ThrowingListener : public pxr::TfWeakBase {
  public:
   // Starts listening to every stage.
@@ -1437,14 +1870,15 @@ class ThrowingListener : public pxr::TfWeakBase {
     throw std::runtime_error("listener failed");
   }
 
-  // The registration Revoke ends.
+  // The registration that Revoke ends.
   pxr::TfNotice::Key key_;
 };
 
-// An exception thrown inside OpenUSD while the plan is read, as it loads
-// the settings' prim, comes back as an error that carries its message:
-// the delegate catches at its edge, so that the program that asked, built
-// without exceptions, reports it instead of terminating.
+// An exception inside OpenUSD, while the render plan is read, comes back
+// as an error. The exception happens as OpenUSD loads the settings' prim.
+// The delegate catches it at its edge. The error carries the exception's
+// message. So the caller, built without exceptions, reports the error
+// instead of terminating.
 TEST(SessionTest, AnExceptionInsideOpenUsdReadingThePlanIsAnError) {
   auto render = StageRender::Open(OrthographicStageWith(""));
   ASSERT_TRUE(render.has_value()) << render.error().message();

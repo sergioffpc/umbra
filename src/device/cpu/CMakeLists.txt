@@ -12,6 +12,7 @@ umbra_add_module(
   cpu_device.cc
   embree_memory.cc
   render.cc
+  stages.cc
   trace.cc
   DEPENDS
   camera
@@ -22,4 +23,6 @@ umbra_add_module(
   integrator
   light
   material
-  sampling)
+  math
+  sampling
+  spectrum)

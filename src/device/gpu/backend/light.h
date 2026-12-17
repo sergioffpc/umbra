@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Lights and cameras as a GPU holds them. A light with a shape (sphere, rect,
-// disk, cylinder) has a GAS of its own, of one custom primitive that bounds the
-// shape in the light's space, which the IAS holds once per instance of the
-// light, as it holds a prototype's. OptiX enters the box and runs the
-// intersection program, which meets the exact shape (see
+// Lights and cameras as a GPU holds them.
+//
+// A light with a shape (sphere, rect, disk, cylinder) has a GAS of its own.
+// The GAS holds one custom primitive, a box that bounds the shape in the
+// light's space. The IAS holds the GAS once per instance of the light, as it
+// does a prototype's GAS. OptiX enters the box and runs the intersection
+// program, which meets the exact shape. See
 // include/umbra/light/light_shapes.h for the shapes and their intersection,
-// and pipeline.h for custom primitives). A light's emission is its luminance
-// L = intensity · 2ᴱ, in nits, E its exposure in stops, times its color (see
-// src/delegate/light.h for the units of light). A GPU holds it; the placeholder
-// integrator does not shade with it, and shows only its color where a ray meets
-// its shape.
+// and pipeline.h for custom primitives.
+//
+// A light's emission is its luminance times its color. The luminance, in
+// nits, is
+//
+//   L = intensity · 2ᴱ
+//
+// with E the light's exposure in stops. See src/delegate/light.h for the
+// units of light. A GPU holds the emission, but the placeholder integrator
+// does not shade with it. The placeholder shows only the light's color where
+// a ray meets its shape. light_record.h owns what a program reads of a
+// light's parameters.
 
 #pragma once
 
@@ -26,7 +35,9 @@
 #include "accel.h"
 #include "held.h"
 #include "instances.h"
+#include "light_record.h"
 #include "support.h"
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/color.h"
 #include "umbra/device/render_data.h"
@@ -39,78 +50,40 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
-// The texture id of a light that has no texture: the largest id, which no
-// texture has.
-inline constexpr std::uint32_t kNoTexture = ~std::uint32_t{0};
-
-// A light's parameters, in a GPU's memory: device::Light without its
-// variant and spans, in plain fields a program can read. See device::Light
-// (include/umbra/device/light.h) for each field's meaning and units.
-struct LightRecord {
-  // The index of its shape in device::Light::Shape.
-  std::uint32_t shape = 0;
-  // The texture of a rect or a dome, or kNoTexture.
-  std::uint32_t texture = kNoTexture;
-  // Whether its emission is divided by its area, or a distant light's by
-  // its solid angle.
-  device::Normalization normalization = device::Normalization::kUnnormalized;
-  // How a dome's texture maps onto directions; unused by other shapes.
-  device::DomeTextureFormat dome_format = device::DomeTextureFormat::kAutomatic;
-  // In meters: the radius of a sphere or a disk, the width and height of a
-  // rect or a portal, the length and radius of a cylinder; in degrees, the
-  // angle a distant light subtends. A size the shape lacks is 0.
-  std::array<float, 2> size{};
-  // Its luminance before its color and exposure, in nits.
-  float intensity = 1.0F;
-  // The power of 2 that scales its intensity, in stops.
-  float exposure = 0.0F;
-  // The color it emits, in ACEScg.
-  std::array<float, 3> color{};
-  // The temperature of the blackbody that multiplies its color, in kelvin;
-  // 0 for none.
-  float color_temperature = 0.0F;
-  // The half-angle of its cone around its -Z axis, in degrees; 180 for no
-  // cone.
-  float cone_angle = 180.0F;
-  // The number of its placements.
-  std::uint32_t instance_count = 0;
-  // A dome's orientation, as RowsOf gives it.
-  std::array<float, 12> orientation{};
-};
-
-// A light in a GPU's memory: its parameters, its placements, the tilt
-// factor of each, and, for a light with a shape, its GAS and the records of
-// its instances in the IAS.
+// A light in a GPU's memory. It holds the light's parameters, its
+// placements and the tilt factor of each. A light with a shape also has its
+// GAS, and the records of its instances in the IAS.
 struct GpuLight {
-  // Its id among the lights: its instance id in the IAS.
+  // The light's id among the lights, and its instance id in the IAS.
   device::LightId id{};
-  // For the messages.
+  // The light's path, for the messages.
   std::string path;
-  // Its LightRecord.
+  // The light's LightRecord (light_record.h).
   ext::cuda::DeviceBuffer record;
-  // Its light-to-world transforms, a key range per instance.
+  // The light's light-to-world transforms, a key range per instance.
   HeldPlacements placements;
-  // A float per instance, in the order of its placements, which scales its
-  // emission.
+  // A float per instance, in the order of the placements. Each scales the
+  // instance's emission.
   ext::cuda::DeviceBuffer tilt_factors;
-  // Its shape, when rays meet it, which its GAS bounds; none for a distant
-  // light, a dome or a portal.
+  // The light's shape, when rays meet it. The GAS bounds it. A distant
+  // light, a dome or a portal has none.
   std::optional<light::LightShape> shape;
-  // Its color, linear RGB in ACEScg, which a ray that meets its shape sees.
+  // The light's color, linear RGB in ACEScg. A ray that meets the shape
+  // sees it.
   device::Color color;
-  // The GAS of its shape's box; none when it has no shape.
+  // The GAS of the shape's box, or none when the light has no shape.
   AccelStructure gas;
-  // The records of its instances in the IAS, pointing to `gas`.
+  // The records of the light's instances in the IAS, pointing to `gas`.
   InstanceRecords instances;
 };
 
-// Uploads `light` and, when it has a shape, builds its GAS and the records
-// of its instances; waits for it all, so `light` may end when it returns.
-// A light is uploaded whole at each update.
+// Uploads `light`. When the light has a shape, also builds its GAS and the
+// records of its instances. Waits for all of it, so `light` may end when
+// UploadLight returns. A light is uploaded whole at each update.
 [[nodiscard]] Result<GpuLight> UploadLight(const device::Light& light,
                                            const Gpu& gpu);
 
-// The records `held` adds to the IAS: none when it has no shape.
+// The count of records `held` adds to the IAS: none when it has no shape.
 [[nodiscard]] std::uint32_t InstanceCount(const GpuLight& held);
 
 // Copies the records of `held` into `input`, an array of OptixInstance, from
@@ -120,48 +93,51 @@ struct GpuLight {
                                          std::uint32_t first,
                                          cudaStream_t stream);
 
-// A camera's parameters, in a GPU's memory, in float, every length in
-// meters. See device::Camera (include/umbra/device/camera.h) for each,
-// and include/umbra/camera/camera_rays.h for the camera model they make.
+// A camera's parameters, in a GPU's memory, in float. See device::Camera
+// (include/umbra/device/camera.h) for each, and
+// include/umbra/camera/camera_rays.h for the camera model they make.
 struct CameraRecord {
   // Perspective or orthographic.
   device::Projection projection = device::Projection::kPerspective;
-  // From the lens to the film for an object at infinity.
-  float focal_length = 0.0F;
+  // The distance from the lens to the film for an object at infinity.
+  core::Meters<float> focal_length{0.0F};
   // The film's size, horizontal then vertical.
-  std::array<float, 2> aperture{};
+  std::array<core::Meters<float>, 2> aperture{};
   // The film's shift from the lens's axis, horizontal then vertical.
-  std::array<float, 2> aperture_offset{};
-  // The near and far clipping distances along the camera's -Z axis.
-  std::array<float, 2> clipping_range{};
-  // The lens's f-number; 0 for a pinhole.
+  std::array<core::Meters<float>, 2> aperture_offset{};
+  // The near and far clipping distances, along the camera's -Z axis.
+  std::array<core::Meters<float>, 2> clipping_range{};
+  // The lens's f-number, or 0 for a pinhole.
   float f_stop = 0.0F;
   // The distance to the plane in focus.
-  float focus_distance = 0.0F;
+  core::Meters<float> focus_distance{0.0F};
 };
+// A program reads the record as the host writes it.
+static_assert(sizeof(CameraRecord) == 40);
 
-// A camera in a GPU's memory: its parameters and its transform's keys,
-// and the host's copy of them, which the camera model of each render
-// product is made from.
+// A camera in a GPU's memory: its parameters and its transform's keys. It
+// keeps the host's copy of them too. The camera model of each render
+// product is made from that copy.
 struct GpuCamera {
-  // Its CameraRecord.
+  // The camera's CameraRecord.
   ext::cuda::DeviceBuffer record;
-  // Its transform's keys, as one instance.
+  // The camera's transform's keys, as one instance.
   HeldPlacements placements;
-  // The camera, without its path, its camera_to_world empty: those are
-  // views into the change set, which ends with the commit.
+  // The camera, without its path, and with camera_to_world empty. Those
+  // two are views into the change set, which ends with the commit.
   device::Camera parameters;
-  // Its transforms, one per motion sample, owned: what parameters'
-  // camera_to_world viewed.
+  // The camera's transforms, one per motion sample, owned here. They are
+  // what the camera_to_world of `parameters` viewed.
   std::vector<math::Transformd<math::Camera, math::World>> camera_to_world;
 };
 
-// The camera `held` holds, as the host made it, its camera_to_world a view
-// of `held`'s keys: cheap, and valid while `held` is.
+// The camera that `held` holds, as the host made it. Its camera_to_world
+// is a view of the keys of `held`. ViewOf is cheap. Its result is valid
+// while `held` is.
 [[nodiscard]] device::Camera ViewOf(const GpuCamera& held UMBRA_LIFETIMEBOUND);
 
-// Uploads `camera`, and keeps a host copy of it. Queued on `stream`; the
-// commit waits for the stream before `camera` ends.
+// Uploads `camera`, and keeps a host copy of it. The upload is queued on
+// `stream`. The commit waits for the stream before `camera` ends.
 [[nodiscard]] Result<GpuCamera> UploadCamera(const device::Camera& camera,
                                              cudaStream_t stream);
 

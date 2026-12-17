@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The objects of the report, built as a tree of umbra::ext::json values: one
-// function per struct of the frame statistics, so that a figure added to a
-// struct is added to the report next to its siblings. What each object
-// holds is in include/umbra/render/report_json.h;
-// apps/umbra/diagnostics.md documents them for the report's readers.
+// The objects of the report, built as a tree of umbra::ext::json values.
+// Each struct of the frame statistics has one function here. So a figure
+// added to a struct is added to the report next to its siblings.
+// include/umbra/render/report_json.h says what each object holds.
+// apps/umbra/diagnostics.md documents the objects for the report's readers.
 
 #include "umbra/render/report_json.h"
 
@@ -28,7 +28,7 @@ namespace {
 using ::umbra::ext::json::Object;
 using ::umbra::ext::json::Value;
 
-// The syncs of one type of prim: their count and their summed work.
+// Returns the syncs of one type of prim: their count and their summed work.
 Value PrimSyncsOf(const PrimSyncStatistics& syncs) {
   return Object{
       {.name = "prims", .value = syncs.prims},
@@ -36,8 +36,8 @@ Value PrimSyncsOf(const PrimSyncStatistics& syncs) {
   };
 }
 
-// The syncs of each type of prim of `sync`, under its key in
-// delegate::kPrimTypeNames.
+// Returns the syncs of each type of prim of `sync`, each under its key in
+// kPrimTypeNames.
 Value PrimTypesOf(const SyncStatistics& sync) {
   Object types;
   types.reserve(kPrimTypes);
@@ -50,8 +50,8 @@ Value PrimTypesOf(const SyncStatistics& sync) {
   return types;
 }
 
-// The dicings: the meshes, their work, wall and CPU time, and their
-// triangles before and after.
+// Returns the dicings: the meshes, their work, wall and CPU time, and
+// their triangles before and after dicing.
 Value DicingOf(const DicingStatistics& dicing) {
   return Object{
       {.name = "meshes", .value = dicing.meshes},
@@ -63,7 +63,7 @@ Value DicingOf(const DicingStatistics& dicing) {
   };
 }
 
-// The bytes of the host copies, by kind.
+// Returns the bytes of the host copies, by kind.
 Value HostCopiesOf(const HostCopyStatistics& bytes) {
   return Object{
       {.name = "points_bytes", .value = bytes.points},
@@ -76,10 +76,11 @@ Value HostCopiesOf(const HostCopyStatistics& bytes) {
   };
 }
 
-// A figure a hint read: an integer when it is one, as its bytes and counts
-// are, else a number, as its seconds and shares are.
+// Returns a figure that a hint read. A whole value becomes an integer, as
+// bytes and counts are. Any other value stays a number, as most seconds
+// and shares are.
 Value HintFigureOf(double value) {
-  // Below 2⁵³ a double holds every integer exactly.
+  // Up to 2⁵³, a double holds every integer exactly.
   constexpr double kLargestExact = 9007199254740992.0;
   if (value >= 0.0 && std::trunc(value) == value && value <= kLargestExact) {
     return static_cast<std::uint64_t>(value);
@@ -99,16 +100,18 @@ Value BlockedOf(const core::IoFigures& figures) {
   return figures.blocked.has_value() ? SecondsOf(*figures.blocked) : Value();
 }
 
-Value TimeCodeOf(std::optional<double> frame) {
-  if (!frame.has_value()) {
+Value TimeCodeOf(std::optional<double> time_code) {
+  if (!time_code.has_value()) {
     return {};
   }
-  // Beyond 2⁵³ a double holds only integers, and those convert exactly.
+  // Up to 2⁵³ in magnitude, a whole double is an exact integer. A larger
+  // value stays a number.
   constexpr double kLargestExact = 9007199254740992.0;
-  if (std::trunc(*frame) == *frame && std::abs(*frame) <= kLargestExact) {
-    return static_cast<std::int64_t>(*frame);
+  if (std::trunc(*time_code) == *time_code &&
+      std::abs(*time_code) <= kLargestExact) {
+    return static_cast<std::int64_t>(*time_code);
   }
-  return *frame;
+  return *time_code;
 }
 
 Value LoadOf(const LoadStatistics& load) {
@@ -152,8 +155,8 @@ Value DeviceCommitOf(const DeviceCommitStatistics& device) {
           .name = "structures_seconds",
           .value = SecondsOf(figures.structures_time),
       },
-      {.name = "top_level_instances", .value = figures.top_level_instances},
-      {.name = "top_level_seconds", .value = SecondsOf(figures.top_level_time)},
+      {.name = "tlas_instances", .value = figures.tlas_instances},
+      {.name = "tlas_seconds", .value = SecondsOf(figures.tlas_time)},
   };
 }
 

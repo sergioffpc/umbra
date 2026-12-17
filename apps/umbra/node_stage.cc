@@ -4,21 +4,24 @@
 // How a render node's stage maps the service's calls onto its session. See
 // node_stage.h.
 //
-// 1. SyncFrame starts the frame in the session, which syncs it on the host
-//    and holds it from the devices, and gives its products' prim paths.
-// 2. Views gives each product's camera transforms and file pixel aspect
+// 1. SyncFrame starts the frame in the session. The session syncs the
+//    frame on the host and holds it back from the devices. SyncFrame
+//    returns the products' prim paths.
+// 2. Views returns each product's camera transforms and file pixel aspect
 //    ratio, as the sync's commit of the products found them.
-// 3. CommitFrame hands the frame to the devices and gives each one's fit
-//    and memory held; FinishFrame waits for its products and ends it, and
-//    FrameFigures gives the figures the session kept of it.
+// 3. CommitFrame hands the frame to the devices. It returns each device's
+//    fit and the memory it holds.
+// 4. FinishFrame waits for the frame's products and ends the frame.
+//    FrameFigures returns the figures that the session kept of the frame.
 //
-// None of them, nor OpenNodeStage, catches exceptions of its own: each
-// reaches OpenUSD only through the session's public functions, which catch
-// at the delegate's edge (src/delegate/edge.h), and adds only copies of
-// what they give.
+// None of these functions catches exceptions, and neither does
+// OpenNodeStage. Each reaches OpenUSD only through the session's public
+// functions, which catch at the delegate's edge (src/delegate/edge.h). Each
+// adds only copies of what those functions return.
 
 #include "node_stage.h"
 
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -41,10 +44,10 @@
 namespace umbra {
 namespace {
 
-// The stage a render node opened, over its session.
+// The stage that a render node opens, over its session.
 class SessionStage final : public remote::NodeStage {
  public:
-  // Takes `session`, opened with the service's passes.
+  // Takes `session`, opened with the service's ProductPasses.
   explicit SessionStage(std::unique_ptr<delegate::Session> session)
       : session_(std::move(session)) {}
 
@@ -57,8 +60,8 @@ class SessionStage final : public remote::NodeStage {
   }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::optional<double> time_code) override {
-    if (auto started = session_->StartFrame(time_code); !started) {
+      std::uint32_t number, std::optional<double> time_code) override {
+    if (auto started = session_->StartFrame(number, time_code); !started) {
       return std::unexpected(started.error());
     }
     std::vector<std::string> paths;
@@ -111,7 +114,7 @@ class SessionStage final : public remote::NodeStage {
   }
 
  private:
-  // Never null.
+  // The session the stage runs on. Never null.
   std::unique_ptr<delegate::Session> session_;
 };
 

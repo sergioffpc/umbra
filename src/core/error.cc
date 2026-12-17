@@ -3,9 +3,9 @@
 //
 // The constructor of Error.
 //
-// 1. Store the code, and move the message in: it is taken by value, so a
-//    caller that builds it in place (std::format, a literal) never pays a
-//    second copy.
+// 1. Store the code, and move the message in. The constructor takes the
+//    message by value. A caller that builds it in place, with std::format
+//    or a literal, never pays a second copy.
 
 #include "umbra/core/error.h"
 

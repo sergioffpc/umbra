@@ -1,29 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The CPU device of a NUMA node: it runs its commits and renders on its
-// arena, bound to the node, so that everything they allocate and touch lies
-// in the node's memory (docs/adr/0013-devices-render-from-their-own-memory.md;
-// see include/umbra/core/cpu_topology.h for NUMA). It traces rays through
-// its two-level Embree BVH; see src/device/cpu/trace.h.
+// The CPU device of a NUMA node runs its commits and renders on its arena,
+// bound to the node. So everything they allocate and touch lies in the
+// node's memory (docs/adr/0013-devices-render-from-their-own-memory.md). See
+// include/umbra/core/cpu_topology.h for NUMA. The device traces rays through
+// its two-level Embree BVH (src/device/cpu/trace.h).
 //
 // How it works:
 //
-// 1. Commit applies the change set on the arena (src/device/cpu/commit.h):
-//    ids, copies, BVHs and the top level, and counts its figures, then adds
-//    to them the bytes it holds: its copies, its film and what Embree holds
-//    for it. On failure it drops the top level, on the arena too, whose
-//    instances may point to BVHs or copies the failed commit replaced; out
-//    of memory (kResourceExhausted, from Embree), it drops all it holds,
-//    since it is given nothing more in the run. Out of memory outside
-//    Embree, in its own copies, is no error it can return: it is built
-//    without exceptions, so a failed allocation ends the process.
-// 2. Render makes the product's camera model from the camera it holds, plans
-//    the film's layout, then, on the arena, readies the film and the
-//    sampler's cache, copies the camera model, the layout and the data
-//    window into its render state, renders the batches of passes it takes,
-//    each over every pixel, and hands its film to the host
-//    (src/device/cpu/render.h).
+// 1. Commit applies the change set on the arena (src/device/cpu/commit.h).
+//    a. It applies the ids, the copies, the BVHs and the TLAS, and counts
+//       the commit's figures.
+//    b. It adds to the figures the bytes the device holds: its copies, its
+//       film and what Embree holds for it.
+//    c. On failure, it drops the TLAS, on the arena too. The TLAS's
+//       instances may point to BVHs or copies that the failed commit
+//       replaced.
+//    d. Out of memory (kResourceExhausted, from Embree), it drops all the
+//       device holds. The device is given nothing more in the run.
+//    Out of memory outside Embree, in the device's own copies, is no error
+//    it can return. The device is built without exceptions, so a failed
+//    allocation ends the process.
+// 2. Render renders a product (src/device/cpu/render.h).
+//    a. It makes the product's camera model from the camera it holds.
+//    b. It plans the film's layout.
+//    c. On the arena, it readies the film and the sampler's cache. It copies
+//       the camera model, the layout and the data window into its render
+//       state.
+//    d. It renders the batches of passes it takes, each over every tile of
+//       the window.
+//    e. It hands its film to the host.
 
 #include "umbra/device/cpu/cpu_device.h"
 
@@ -45,6 +52,7 @@
 #include "copies.h"
 #include "embree_memory.h"
 #include "held.h"
+#include "paths.h"
 #include "render.h"
 #include "umbra/camera/camera_rays.h"
 #include "umbra/camera/frame_camera.h"
@@ -59,6 +67,7 @@
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
+#include "umbra/spectrum/spectral_tables.h"
 
 namespace umbra::device::cpu {
 
@@ -68,44 +77,53 @@ using ::umbra::device::cpu::internal::Status;
 
 namespace {
 
-// The bytes `film` holds.
-std::uint64_t FilmBytes(const internal::Film& film) {
+// Returns the bytes `render` holds besides what its commits gave it: its
+// film, the tables it samples with, and its threads' paths.
+std::uint64_t WorkingBytes(const internal::RenderState& render) {
+  const internal::Film& film = render.film;
   return film.sampler_cache.capacity() +
-         (film.planes.capacity() * sizeof(float));
+         (film.spectral_tables == nullptr ? 0
+                                          : sizeof(spectrum::SpectralTables)) +
+         (film.planes.capacity() * sizeof(float)) +
+         (render.paths.size() * sizeof(internal::PathBuffer));
 }
 
 }  // namespace
 
-// Everything a CPU device holds. Members are made in order: the arena
-// takes the name and the account of Embree's memory, which outlive it, and
-// makes the render state. The rest, made on the thread that makes the
-// device, no batch reads.
+// Everything a CPU device holds. The members are made in order. The arena
+// takes the name and the account of Embree's memory, which outlive it. The
+// arena then makes the render state. The rest is made on the thread that
+// makes the device, and no batch reads it.
 struct CpuDevice::State {
-  explicit State(int node)
+  State(int node, std::int32_t tile_size)
       : name(device::DeviceName(device::DeviceKind::kCpu, node)),
         arena(node, name, embree_memory) {
     internal::MonitorEmbreeMemory(embree);
-    arena.Execute([this] { render = internal::MakeRenderState(name); });
+    arena.Execute([this, tile_size] {
+      render = internal::MakeRenderState(name, tile_size);
+    });
   }
 
-  // "cpu<node>".
+  // The device's name, "cpu<node>".
   std::string name;
-  // The bytes Embree holds for the device, which the threads of its arena
-  // charge to it.
+  // The bytes Embree holds for the device. The threads of its arena charge
+  // them to it.
   internal::EmbreeMemory embree_memory;
-  // Its oneTBB arena, bound to the node, which runs every commit and render.
+  // The device's oneTBB arena, bound to the node. It runs every commit and
+  // render.
   internal::Arena arena;
-  // The process's Embree device, as it was when the device was made; null
-  // when Embree was not initialized, and every commit then fails.
+  // The process's Embree device, as it was when the device was made. It is
+  // null when Embree was not initialized, and every commit then fails.
   RTCDevice UMBRA_NULLABLE embree = ext::embree::ProcessDevice();
-  // Its copies, BVHs, film and the inputs of its batches, made on the
-  // arena. Never null: made by the constructor.
+  // The device's copies, BVHs and film, and the inputs of its batches, made
+  // on the arena. It is never null: the constructor makes it.
   std::unique_ptr<internal::RenderState> render;
   // What its last commit did.
   device::CommitFigures last_commit;
 };
 
-CpuDevice::CpuDevice(int node) : state_(std::make_unique<State>(node)) {}
+CpuDevice::CpuDevice(int node, std::int32_t tile_size)
+    : state_(std::make_unique<State>(node, tile_size)) {}
 
 CpuDevice::~CpuDevice() = default;
 
@@ -130,20 +148,20 @@ std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
     if (status.has_value()) {
       return;
     }
-    // The BVHs may point to copies the failed commit replaced: nothing
-    // traces them until a commit succeeds. Released on the arena, so that
-    // Embree's account counts the free.
+    // The BVHs may point to copies the failed commit replaced. Nothing
+    // traces them until a commit succeeds. The arena releases the TLAS, so
+    // that Embree's account counts the free.
     render.held.top = ext::embree::Scene();
     render.held.placements.clear();
     if (status.error().code() == ErrorCode::kResourceExhausted) {
-      // Out of memory: the device sits out the rest of the run, given
-      // nothing more (include/umbra/device/device.h), so it drops the
-      // rest of what it holds too, the top level gone first.
+      // Out of memory, the device sits out the rest of the run, given
+      // nothing more (include/umbra/device/device.h). So it drops the rest
+      // of what it holds too, after the TLAS.
       render.held = internal::Held();
     }
   });
   state.last_commit.held_bytes = internal::HeldBytes(render.held) +
-                                 FilmBytes(render.film) +
+                                 WorkingBytes(render) +
                                  state.embree_memory.bytes();
   return status;
 }
@@ -173,12 +191,12 @@ std::expected<void, Error> CpuDevice::Render(
                           device::kMaxFilmPlanes, frame.vars.size())));
   }
   Status status;
-  // On the arena: the film and the sampler's cache are first touched, so
-  // allocated, on the node, and the passes render on its threads, from the
-  // device's own copy of the product's camera model, layout and window.
+  // The arena runs the render. So the film and the sampler's cache are first
+  // touched, and allocated, on the node. The passes render on the node's
+  // threads. They read the device's own copy of the product's camera model,
+  // layout, window and frame number.
   state.arena.Execute([&] {
-    internal::StartProduct(render, *camera, *layout, frame.image.window,
-                           state.name);
+    internal::StartProduct(render, *camera, *layout, frame, state.name);
     status = internal::RenderBatches(
         render, frame, {.counter = &passes, .log = &batches}, film);
   });

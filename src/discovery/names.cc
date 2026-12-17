@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The comparisons of DNS names of discovery, declared in
+// The comparisons of DNS names that discovery makes, declared in
 // src/discovery/names.h.
 
 #include "names.h"
@@ -17,8 +17,8 @@
 namespace umbra::discovery::internal {
 namespace {
 
-// `byte` with an ASCII capital folded to lower case; any other byte as it
-// is, so that the bytes of a UTF-8 sequence never change.
+// Folds `byte` to lower case when it is an ASCII capital. Any other byte
+// stays as it is, so the bytes of a UTF-8 sequence never change.
 char FoldAscii(char byte) {
   return byte >= 'A' && byte <= 'Z' ? static_cast<char>(byte - 'A' + 'a')
                                     : byte;

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks that a GPU device, loaded through the GPU module, fails a commit
-// whose ids do not apply with the message a CPU device fails it with
-// (include/umbra/device/held_prims.h). It is right when each change set of
-// tests/device/faulty_change_sets.h fails a fresh device of each kind with
-// the message written out there: both apply the ids of every kind,
-// textures included, by the rules of include/umbra/device/id_table.h, and
-// word the first that does not apply alike. Only the message crosses the
-// module's ABI (include/umbra/device/gpu/module_abi.h), so the codes of
-// the two errors are not compared.
+// Checks that a GPU device fails a commit whose ids do not apply with the
+// message a CPU device gives (include/umbra/device/held_prims.h). The GPU
+// device is loaded through the GPU module. Each change set of
+// tests/device/faulty_change_sets.h must fail a fresh device of each kind
+// with the message written out there. Both kinds apply the ids of every
+// kind of prim, textures included, by the rules of
+// include/umbra/device/id_table.h. Both word the first id that does not
+// apply alike. Only the message crosses the module's ABI
+// (include/umbra/device/gpu/module_abi.h), so the two errors' codes are
+// not compared.
 
 #include <gtest/gtest.h>
 
@@ -26,8 +27,8 @@
 namespace umbra::device::gpu {
 namespace {
 
-// A device on the first GPU the module describes, or none when it is not
-// usable or cannot be made.
+// Makes a device on the first GPU the module describes. Returns none when
+// that GPU is not usable, or the device cannot be made.
 std::unique_ptr<device::Device> UsableGpu(const Module& module) {
   const auto gpus = module.DescribeDevices();
   if (!gpus.has_value() || gpus->gpus.empty() ||
@@ -38,8 +39,9 @@ std::unique_ptr<device::Device> UsableGpu(const Module& module) {
   return created.has_value() ? *std::move(created) : nullptr;
 }
 
-// Each faulty change set fails a fresh GPU device and a fresh CPU device
-// with the same message, the one written out for the case.
+// A GPU device words an id fault as a CPU device does. Each faulty change
+// set fails a fresh GPU device and a fresh CPU device with the same
+// message, the one written out for the case.
 TEST(GpuIdFaultTest, FailsAFaultyChangeSetAsTheCpuDeviceDoes) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();

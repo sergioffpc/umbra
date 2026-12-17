@@ -1,76 +1,83 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the thread stacks are gathered and written; what a report holds, and
-// when umbra writes one, see thread_stacks.h.
+// How umbra gathers and writes the thread stacks. See thread_stacks.h for
+// what a report holds, and when umbra writes one.
 //
-// A thread can walk only its own stack, and only while it runs: the
-// unwinder starts from the registers of the thread that calls it. So the
-// thread that receives SIGUSR1 or SIGQUIT, the reporter, asks every other
-// thread for its stack with a signal sent to that thread alone, and each
-// walks its own in its handler, as the crash report walks the stack of the
-// crashing thread (stack_trace.h). Only the reporter writes, so the
-// threads' stacks never interleave, and no lock is taken: a handler that
-// waited on one could wait on the very code it interrupted.
+// A thread can walk only its own stack, and only while it runs. The unwinder
+// starts from the registers of the thread that calls it. The reporter is the
+// thread that receives SIGUSR1 or SIGQUIT. It asks every other thread for
+// its stack, with a signal sent to that thread alone. Each thread walks its
+// own stack in its handler, as the crash report walks the crashing thread's
+// stack (stack_trace.h). Only the reporter writes, so the threads' stacks
+// never interleave. No handler takes a lock, since it could wait on the
+// very code it interrupted.
 //
-// The handler of SIGUSR1 and SIGQUIT runs with both blocked, so that a
-// thread is never asked again while it answers; SA_RESTART resumes the
-// calls the signal interrupts where the kernel allows it, and the rest
-// return EINTR, which umbra's calls retry (CONTRIBUTING.md). A request is
-// told from a person's signal by its sender: a SIGUSR1 that this process
-// sent with rt_tgsigqueueinfo(2), si_code SI_QUEUE, carrying the request
-// in its value. A person's kill(1) is SI_USER.
-// SIGUSR1 is a standard signal: a thread that has one pending already, a
-// request it has not taken yet because it blocks the signal, gets no second
-// one, and stays "no answer" until it takes the first, which it then
-// ignores as too late.
+// Signals and requests:
+// - The handler of SIGUSR1 and SIGQUIT runs with both blocked. So a thread
+//   is never asked again while it answers.
+// - SA_RESTART resumes the calls the signal interrupts, where the kernel
+//   allows it. The rest return EINTR, which umbra's calls retry
+//   (CONTRIBUTING.md).
+// - The sender tells a request from a person's signal. A request is a
+//   SIGUSR1 that this process sent with rt_tgsigqueueinfo(2). Its si_code
+//   is SI_QUEUE, and its value carries the request. A person's kill(1) is
+//   SI_USER.
+// - SIGUSR1 is a standard signal, so the kernel holds one pending at most.
+//   A thread may already have a request pending, because it blocks the
+//   signal. That thread gets no second request, and stays "no answer". It
+//   ignores the first request as too late once it takes it.
 //
-// Each thread listed gets a slot, a Walk and a word: the generation of the
-// report that asked it, which counts the reports, and the phase of the
-// request, idle, asked, walking or walked. The request names the slot and
-// the generation. On a request, in the asked thread's handler:
+// Each listed thread gets a slot, which holds a Walk and a word. The word
+// holds the generation of the report that asked the thread, and the phase
+// of the request. The generation counts the reports. The phase is idle,
+// asked, walking or walked. The request names the slot and the generation.
 //
+// On a request, the asked thread's handler does this:
 // 1. Move the slot's word from asked to walking, for the request's
-//    generation, with a compare-and-swap: a request that comes too late,
-//    once the reporter has given up on it, finds the word changed and is
-//    ignored, so a late answer never overwrites a slot that a later report
-//    uses.
+//    generation, with a compare-and-swap. A request that comes too late
+//    finds the word changed, since the reporter has given up on it. The
+//    handler then ignores the request. So a late answer never overwrites a
+//    slot that a later report uses.
 // 2. Walk the stack into the slot (WalkStack), and set the word to walked.
 //
-// In the reporter's handler:
-//
-// 1. Claim the report with an atomic flag. A thread that finds it claimed
-//    ignores a SIGUSR1; on a SIGQUIT, it waits for the report to end, ten
-//    seconds at most, and then dies of SIGQUIT.
-// 2. List the threads from /proc/self/task, with getdents64(2): opendir
+// The reporter's handler does this:
+// 1. Claim the report with an atomic flag. A thread that finds the flag
+//    claimed ignores a SIGUSR1. On a SIGQUIT, it waits up to ten seconds
+//    for the report to end, then dies of SIGQUIT.
+// 2. List the threads from /proc/self/task, with getdents64(2). opendir
 //    allocates, which a handler cannot do.
 // 3. Walk its own stack into its slot, and ask every other thread. A thread
-//    that has ended since it was listed is left out.
-// 4. Wait, in 1 ms steps, until every thread asked has walked, or three
-//    seconds have passed; then move each word still asked back to idle.
+//    that has ended since the listing is left out.
+// 4. Wait, in 1 ms steps, until every asked thread has walked, or three
+//    seconds have passed. Then move each word still asked back to idle.
 // 5. Write the header, then each thread: its name from
-//    /proc/self/task/<tid>/comm, then its frames, or "no answer"; and the
-//    objects of all the frames (stack_trace.h).
-// 6. On SIGQUIT, restore its default action and raise it again, to dump
-//    core and end the process as it would have without the report; on
+//    /proc/self/task/<tid>/comm, then its frames or "no answer". Then
+//    write the objects of all the frames (stack_trace.h).
+// 6. On SIGQUIT, restore its default action and raise it again. That dumps
+//    core and ends the process as it would have without the report. On
 //    SIGUSR1, release the flag.
 //
-// The calls are those of signal-safety(7), and three Linux system calls that
-// only enter the kernel (getdents64, gettid and rt_tgsigqueueinfo), but those
-// that stack_trace.h lists, which may wait on a lock: the unwinder's, in every
-// thread, and those of the names, which only the reporter looks up. An asked
-// thread that waits on one is listed with no answer once three seconds pass.
-// The reporter's own waits, on the loader's lock or the unwinder's, last until
-// the thread holding it, a dlopen or an exception being unwound, lets go, which
-// is soon unless the reporter interrupted a thread holding a lock that thread
-// then needs. No watchdog bounds them, unlike the crash report's: SIGUSR1 must
-// not end the process. Ctrl-\ is bounded: a second one, while the first report
-// hangs, ends the process after ten seconds (step 1).
+// The calls are those of signal-safety(7), plus three Linux system calls
+// that only enter the kernel: getdents64, gettid and rt_tgsigqueueinfo. The
+// exceptions are those stack_trace.h lists, which may wait on a lock:
+// - Every thread may wait on the unwinder's lock. An asked thread that
+//   waits is listed with no answer once three seconds pass.
+// - The reporter alone looks up the names, so it may wait on the loader's
+//   lock too. Its waits last until the holder lets go, such as a dlopen or
+//   an exception being unwound. That is soon, unless the reporter
+//   interrupted a thread that holds a lock the holder then needs.
+//
+// No watchdog bounds the reporter's waits, unlike the crash report's.
+// SIGUSR1 must not end the process. Ctrl-\ is bounded, though. A second
+// Ctrl-\, while the first report hangs, ends the process after ten seconds
+// (step 1).
 
 #include "thread_stacks.h"
 
-// getdents64 and gettid are glibc's; open, sigaction, clock_gettime and
-// syscall POSIX's or Linux's, which <csignal> and <ctime> do not declare.
+// getdents64 and gettid are glibc's. open, sigaction, clock_gettime and
+// syscall are POSIX's or Linux's, which <csignal> and <ctime> do not
+// declare.
 #include <dirent.h>
 #include <fcntl.h>
 // NOLINTNEXTLINE(modernize-deprecated-headers): see above.
@@ -104,22 +111,22 @@ namespace {
 // ucontext_t, pid_t, ssize_t and dirent64 through internal headers.
 // NOLINTBEGIN(misc-include-cleaner): see above.
 
-// The threads a report lists, at most; the rest are counted.
+// The most threads a report lists. The report counts the rest.
 constexpr std::size_t kMaxThreads = 256;
 
 // How long the reporter waits for every thread to answer, in all, in
-// nanoseconds: three seconds.
+// nanoseconds. That is three seconds.
 constexpr std::int64_t kAnswerWait = 3'000'000'000;
 
-// How often the reporter looks for answers: every millisecond.
+// How often the reporter looks for answers, every millisecond.
 constexpr timespec kAnswerStep{.tv_sec = 0, .tv_nsec = 1'000'000};
 
-// How long a SIGQUIT waits for the report in progress to end before it
-// ends the process anyway, in steps of 10 ms: ten seconds.
+// How long a SIGQUIT waits for the report in progress to end, in steps of
+// 10 ms. After the 1000 steps, ten seconds, it ends the process anyway.
 constexpr int kQuitWaitSteps = 1000;
 
-// The bits of a request's value that give the slot; the generation is in
-// the bits above.
+// The number of low bits of a request's value that give the slot. The
+// generation is in the bits above.
 constexpr unsigned kSlotBits = 16;
 
 // Where a slot's request stands, in the two low bits of its word.
@@ -134,7 +141,8 @@ enum class Phase : std::uint8_t {
   kWalked = 3,
 };
 
-// A slot's word: the generation of the report that asked it, and `phase`.
+// A slot's word: the generation of the report that asked the slot, shifted
+// above `phase`.
 constexpr std::uint64_t Word(std::uint64_t generation, Phase phase) {
   return (generation << 2U) | static_cast<std::uint64_t>(phase);
 }
@@ -144,10 +152,11 @@ constexpr Phase PhaseOf(std::uint64_t word) {
   return static_cast<Phase>(word & 3U);
 }
 
-// One listed thread: its ID, its request, and its stack once walked.
+// One listed thread: its ID, its request, and its stack once walked. A slot
+// outlives a report, so a late answer can still land in it.
 struct Slot {
-  // The thread listed in the slot, or 0 when it had ended before it was
-  // asked.
+  // The thread listed in the slot, or 0 when the thread had ended before
+  // it was asked.
   pid_t tid = 0;
   // The generation of the last report that listed a thread in the slot.
   std::uint64_t listed_in = 0;
@@ -160,7 +169,7 @@ struct Slot {
 // The threads of the process, as listed: the first `count` of `tids`, and
 // how many there were in all.
 struct Threads {
-  // The IDs listed; only the first `count`.
+  // The IDs listed. Only the first `count` hold a thread.
   std::array<pid_t, kMaxThreads> tids{};
   // How many of `tids` are listed.
   std::size_t count = 0;
@@ -170,8 +179,8 @@ struct Threads {
   std::size_t slotted = 0;
 };
 
-// Reached by every handler, which reaches nothing but globals; the reporter
-// alone writes all but the slots' words.
+// The report's state. It is global, since a handler reaches nothing but
+// globals. The reporter alone writes it, except the slots' words.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): above.
 std::array<Slot, kMaxThreads> slots;
 Threads threads;
@@ -194,8 +203,8 @@ std::int64_t Now() {
   return (static_cast<std::int64_t>(now.tv_sec) * 1'000'000'000) + now.tv_nsec;
 }
 
-// The thread ID that `name`, an entry of /proc/self/task, gives, or nullopt
-// for "." and "..".
+// The thread ID that `name`, an entry of /proc/self/task, gives. Returns
+// nullopt for "." and "..".
 std::optional<pid_t> ParseTid(std::span<const std::byte> name) {
   pid_t tid = 0;
   for (const std::byte byte : name) {
@@ -214,8 +223,8 @@ std::optional<pid_t> ParseTid(std::span<const std::byte> name) {
 // The offset of a directory entry's name in the dirent64 that holds it.
 constexpr std::size_t kNameOffset = offsetof(dirent64, d_name);
 
-// The size of the first directory entry in `entries`, its d_reclen, or 0
-// when `entries` do not hold a whole one.
+// The size of the first directory entry in `entries`, its d_reclen. Returns
+// 0 when `entries` do not hold a whole entry.
 std::size_t EntrySize(std::span<const std::byte> entries) {
   constexpr std::size_t kLengthOffset = offsetof(dirent64, d_reclen);
   std::array<std::byte, sizeof(dirent64::d_reclen)> length{};
@@ -229,7 +238,7 @@ std::size_t EntrySize(std::span<const std::byte> entries) {
   return size > kNameOffset && size <= entries.size() ? size : 0;
 }
 
-// Adds thread `tid` to `threads`, or only counts it once they are full.
+// Adds thread `tid` to `threads`. Once `threads` is full, only counts it.
 void AddThread(pid_t tid) {
   if (threads.count < threads.tids.size()) {
     threads.tids.at(threads.count) = tid;
@@ -239,7 +248,8 @@ void AddThread(pid_t tid) {
 }
 
 // Adds the threads of the directory entries in `entries`, as getdents64
-// returns them: each a dirent64 of d_reclen bytes, its name at d_name.
+// returns them. Each entry is a dirent64 of d_reclen bytes, with its name
+// at d_name.
 void AddThreads(std::span<const std::byte> entries) {
   for (std::size_t size = EntrySize(entries); size != 0;
        size = EntrySize(entries)) {
@@ -251,7 +261,8 @@ void AddThreads(std::span<const std::byte> entries) {
   }
 }
 
-// Lists the threads of the process into `threads`.
+// Lists the threads of the process into `threads`. Leaves it empty when
+// /proc/self/task cannot be opened.
 void ListThreads() {
   threads = Threads{};
   constexpr int kFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
@@ -276,13 +287,14 @@ void ListThreads() {
 
 // Whether a listed thread is there to answer.
 enum class Asked : std::uint8_t {
-  // It walks its stack, or has walked it.
+  // The thread walks its stack, or has walked it.
   kAnswering,
-  // It ended after it was listed.
+  // The thread ended after it was listed.
   kEnded,
 };
 
-// Asks thread `tid` for its stack, into slot `index`.
+// Asks thread `tid` for its stack, into slot `index`. The request carries
+// the slot and the generation in its value.
 Asked Ask(pid_t tid, std::size_t index) {
   siginfo_t info{};
   info.si_signo = SIGUSR1;
@@ -297,9 +309,9 @@ Asked Ask(pid_t tid, std::size_t index) {
              : Asked::kEnded;
 }
 
-// Has the thread of `slot`, at `index`, walk its stack into it: the
-// calling thread, `self`, at once, from `context`, and any other by a
-// request.
+// Has the thread of `slot`, at `index`, walk its stack into the slot. The
+// calling thread, `self`, walks at once, from `context`. Any other thread
+// gets a request.
 Asked AskOrWalk(Slot& slot, std::size_t index, pid_t self,
                 const ucontext_t& context) {
   if (slot.tid == self) {
@@ -316,16 +328,16 @@ Asked AskOrWalk(Slot& slot, std::size_t index, pid_t self,
   return asked;
 }
 
-// Gives each listed thread a slot, skipping those still walked for an
-// earlier report, and has it walk its stack there (AskOrWalk): how many of
-// them answer from now on, the caller included, or may.
+// Gives each listed thread a slot, and has the thread walk its stack there
+// (AskOrWalk). Skips the slots still being walked for an earlier report.
+// Returns how many threads answer or may answer, the caller included.
 std::size_t AskThreads(const ucontext_t& context) {
   const pid_t self = gettid();
   std::size_t living = 0;
   std::size_t index = 0;
   for (const pid_t tid : std::span(threads.tids).first(threads.count)) {
-    // A slot still walked by a thread asked by an earlier report, which
-    // gave up on it, is left to that thread; the next slot is taken.
+    // An earlier report may have given up on a thread that still walks its
+    // slot. That slot stays with that thread, and the next slot is taken.
     while (index < slots.size() &&
            PhaseOf(slots.at(index).word.load(std::memory_order_acquire)) ==
                Phase::kWalking) {
@@ -348,8 +360,8 @@ std::size_t AskThreads(const ucontext_t& context) {
   return living;
 }
 
-// Whether every slot asked by this report has been walked: none is still
-// asked, or being walked by its thread.
+// Whether every slot this report asked has been walked. No slot of this
+// generation is still asked, or being walked.
 bool HasEveryThreadAnswered() {
   return std::ranges::none_of(std::span(slots), [](const Slot& slot) {
     const std::uint64_t word = slot.word.load(std::memory_order_acquire);
@@ -358,8 +370,8 @@ bool HasEveryThreadAnswered() {
   });
 }
 
-// Waits up to kAnswerWait for every thread asked to answer, then withdraws
-// the requests left unanswered.
+// Waits up to kAnswerWait for every asked thread to answer. Then moves the
+// requests left unanswered back to idle.
 void AwaitAnswers() {
   const std::int64_t deadline = Now() + kAnswerWait;
   while (!HasEveryThreadAnswered() && Now() < deadline) {
@@ -372,7 +384,7 @@ void AwaitAnswers() {
   }
 }
 
-// The path of thread `tid`'s name, /proc/self/task/<tid>/comm, with its
+// The path of thread `tid`'s name, /proc/self/task/<tid>/comm, with a
 // terminating null.
 std::array<char, 64> NamePath(pid_t tid) {
   constexpr std::string_view kPrefix = "/proc/self/task/";
@@ -398,7 +410,8 @@ std::array<char, 64> NamePath(pid_t tid) {
   return path;
 }
 
-// The name of thread `tid`, read into `name`, or empty when it has ended.
+// The name of thread `tid`, read into `name`, without its newline. Empty
+// when the thread has ended.
 std::string_view ReadName(pid_t tid, std::array<char, 16>& name) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): open is variadic.
   const int file = open(NamePath(tid).data(), O_RDONLY | O_CLOEXEC);
@@ -412,9 +425,9 @@ std::string_view ReadName(pid_t tid, std::array<char, 16>& name) {
   return text.ends_with('\n') ? text.substr(0, text.size() - 1) : text;
 }
 
-// The first line: the version, the threads, `signal`, the process and the
-// time of day, in UTC: localtime_r reads the time zone, which a handler
-// cannot.
+// Writes the first line: the version, the threads, `signal`, the process
+// and the time of day. The time is in UTC, since localtime_r reads the time
+// zone, which a handler cannot do.
 void WriteHeader(ReportText& text, int signal, std::size_t living) {
   constexpr std::size_t kDay = 24UZ * 60 * 60;
   timespec now{};
@@ -437,8 +450,8 @@ void WriteHeader(ReportText& text, int signal, std::size_t living) {
   text.Append(" UTC\n");
 }
 
-// Writes the thread of `slot`: its ID, its name, and its frames, or that it
-// did not answer.
+// Writes the thread of `slot`: its ID, its name, and its frames or "no
+// answer". Adds the frames' objects to `objects`.
 void WriteThread(ReportText& text, const Slot& slot) {
   std::array<char, 16> buffer{};
   text.Append("thread ");
@@ -456,8 +469,8 @@ void WriteThread(ReportText& text, const Slot& slot) {
   objects.Add(slot.walk);
 }
 
-// Gathers and writes the stacks of every thread, for `signal`, received by
-// the calling thread at `context`.
+// Gathers and writes the stacks of every thread, for `signal`. The calling
+// thread received the signal at `context`.
 void WriteReport(int signal, const ucontext_t& context) {
   ++generation;
   ListThreads();
@@ -487,6 +500,7 @@ bool IsRequest(int signal, const siginfo_t& info) {
 }
 
 // Answers the request in `info`, from a thread stopped at `context`.
+// Ignores a request that names no slot, or that the reporter gave up on.
 void Answer(const siginfo_t& info, const ucontext_t& context) {
   const auto request = std::bit_cast<std::uintptr_t>(info.si_value.sival_ptr);
   const std::size_t index = request & ((1U << kSlotBits) - 1);
@@ -504,7 +518,7 @@ void Answer(const siginfo_t& info, const ucontext_t& context) {
   slot.word.store(Word(asked_by, Phase::kWalked), std::memory_order_release);
 }
 
-// On a SIGQUIT during a report: waits for the report to end, for
+// Handles a SIGQUIT during a report. Waits for the report to end, for
 // kQuitWaitSteps at most, then ends the process with SIGQUIT.
 void QuitAfterReport() {
   const timespec step{.tv_sec = 0, .tv_nsec = 10'000'000};
@@ -516,7 +530,9 @@ void QuitAfterReport() {
   RaiseDefault(SIGQUIT);
 }
 
-// The handler of SIGUSR1 and SIGQUIT, with sigaction's signature.
+// The handler of SIGUSR1 and SIGQUIT, with sa_sigaction's signature.
+// Answers a request, writes a report, or waits on one. Keeps errno as the
+// interrupted code left it.
 // NOLINTNEXTLINE(misc-const-correctness): sa_sigaction's signature.
 void OnSignal(int signal, siginfo_t* info, void* context) {
   const int saved_errno = errno;

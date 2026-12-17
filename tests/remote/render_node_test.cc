@@ -1,22 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of a render node's service (include/umbra/remote/render_node.h)
-// against a coordinator the test plays by hand, over a connection in
-// memory, with a clock the test steps: when the render node asks for
-// passes, and when it sends its partial films.
+// Tests a render node's service (include/umbra/remote/render_node.h): when
+// the render node asks for passes, and when it sends its partial films. The
+// test plays the coordinator by hand, over a connection in memory. The test
+// steps the clock.
 //
-// The render node asks for passes while those at hand, received and not yet
-// taken by a device, are fewer than its devices, with one request outstanding
-// at most: so the test counts its requests as it hands out blocks and as the
-// devices take passes. A partial film is due once T, that of the last block
-// received, has passed since the last and a pass has finished since, and goes
-// once the coordinator, here at once, lets it; the stage's devices here render
-// each pass in a fixed time of the stepped clock, and wait for each film to go,
-// as devices slower than the network would, so the passes of every film are
-// known in advance, and a film holds whole passes only, made by swap and zero,
-// when its means are exactly the mean of its passes' samples, which differ from
-// pass to pass.
+// The render node asks for passes while the passes at hand are fewer than
+// its devices that fit the frame. The passes at hand are those received and
+// not yet taken by a device. The render node keeps one request outstanding
+// at most. So the test counts the requests as it hands out blocks and as the
+// device takes passes.
+//
+// A partial film is due once both hold:
+//
+// - T has passed since the last partial film, where T comes from the last
+//   block received;
+// - a pass has finished since.
+//
+// The partial film goes once the coordinator grants it. Here the
+// coordinator grants it at once. The stage's device renders each pass in a
+// fixed time of the stepped clock. It waits for each partial film to go, as
+// a device slower than the network would. So the test knows the passes of
+// every partial film in advance.
+//
+// A partial film holds whole passes only, made by swap and zero. The
+// samples differ from pass to pass. So a partial film holds whole passes
+// when its means are exactly the mean of its passes' samples.
 
 #include "umbra/remote/render_node.h"
 
@@ -47,6 +57,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
@@ -66,14 +77,15 @@ using ::umbra::cluster::ReceiveStatus;
 
 // How long the test waits for a message it expects.
 constexpr std::chrono::seconds kPatience{20};
-// How long it waits to see that no message comes.
+// How long the test waits to see that no message comes.
 constexpr std::chrono::milliseconds kQuiet{300};
 
-// A clock that moves only when the test, or a device of its stage, moves
-// it.
+// A clock that moves only when the test, or the device of its stage,
+// moves it.
 class ManualClock {
  public:
-  // It, as a Clock; reads it, which outlives the Clock.
+  // Returns a Clock that reads this clock. This clock outlives the
+  // Clock.
   [[nodiscard]] Clock AsClock() {
     return [this] {
       return std::chrono::steady_clock::time_point(
@@ -81,22 +93,23 @@ class ManualClock {
     };
   }
 
-  // Moves it on by `step`.
+  // Moves the clock on by `step`.
   void Advance(std::chrono::milliseconds step) { now_ += step.count(); }
 
  private:
-  // Milliseconds since its epoch.
+  // The milliseconds since the clock's epoch.
   std::atomic<std::int64_t> now_{0};
 };
 
-// What the stage's devices wait on before they take a pass: open at once
-// unless the test closes it.
+// What the stage's device waits on before it takes a pass. The gate is
+// open at once, unless the test closes it.
 class Gate {
  public:
-  // A gate open from the start, or closed until Open, as `open` says.
+  // A gate that is open from the start, or closed until Open, as `open`
+  // says.
   explicit Gate(bool open) : open_(open) {}
 
-  // Lets every device that waits, or will, through.
+  // Lets through every device that waits, or will wait.
   void Open() {
     {
       const std::scoped_lock lock(mutex_);
@@ -117,14 +130,15 @@ class Gate {
   bool open_;
 };
 
-// The sample of `pass` at `value`, one of a film's floats: distinct for
-// every pass, so a mean tells which passes it averages.
+// Returns the sample of `pass` at `value`, one of a film's floats. The
+// sample differs from pass to pass, so a mean tells which passes it
+// averages.
 float SampleOf(std::uint32_t pass, std::size_t value) {
   return static_cast<float>((pass * 7U) % 13U) + static_cast<float>(value);
 }
 
-// The stage's one product's film: 2 pixels, their counts, then the means of
-// a 2-channel color, 4 floats.
+// The sizes of the partial film of the stage's one product. The film holds
+// the counts of 2 pixels, then the means of a 2-channel color, 4 floats.
 constexpr std::size_t kPixels = 2;
 constexpr std::size_t kMeans = 4;
 constexpr std::size_t kFloats = kPixels + kMeans;
@@ -153,10 +167,14 @@ struct Rendering {
   std::chrono::milliseconds pass_time{400};
 };
 
-// What a frame of the stage's one product renders into: its device's host
-// film, the render buffer the partial films merge into, and the requests
-// that ask the device to hand its film over. Made as the frame syncs, as
-// the render delegate prepares a product's render pass.
+// What a frame of the stage's one product renders into:
+//
+// - the device's host film;
+// - the render buffer that the partial films merge into;
+// - the requests that ask the device to hand its film over.
+//
+// The stage makes it as the frame syncs, as the render delegate prepares a
+// product's render pass.
 struct ProductRender {
   ProductRender()
       : vars{device::FilmVar{
@@ -174,37 +192,41 @@ struct ProductRender {
   device::PartialFilms partial;
 };
 
-// How the stage's device behaves beside what it renders, and what it
+// How the stage's device behaves, besides what it renders, and what it
 // counts.
 struct DeviceWatch {
-  // Whether it hands its film over before it waits for passes, as a real
-  // device does, rather than only after a batch.
+  // Whether the device hands its film over before it waits for passes, as
+  // a real device does. Otherwise it hands its film over only after a
+  // batch.
   std::atomic<bool> hands_over_waiting{false};
-  // Whether it waits for each film to go after a batch, as a device slower
-  // than the network does; one that does not renders on meanwhile.
+  // Whether the device waits for each partial film to go after a batch, as
+  // a device slower than the network does. Otherwise it renders on
+  // meanwhile.
   std::atomic<bool> waits_for_films{true};
-  // The times it has been about to hand its film over before it waits,
-  // the first before its first pass.
+  // How many times the device has been about to hand its film over before
+  // a wait. The first time comes before its first pass.
   std::atomic<std::uint32_t> waits{0};
-  // Where the hand-over before its `held_wait`th wait waits, if set: it
-  // has then said it waits for passes, but holds its film.
+  // The gate that the hand-over before the `held_wait`th wait waits on, if
+  // set. The device has then said that it waits for passes, but holds its
+  // film.
   Gate* UMBRA_NULLABLE hand_over = nullptr;
   std::uint32_t held_wait = 0;
-  // The passes it has rendered so far.
+  // The passes that the device has rendered so far.
   std::atomic<std::uint32_t> rendered{0};
   // Whether the stage is done with its product's partial films and render
-  // buffer, which the render delegate then frees.
+  // buffer. The render delegate then frees them.
   std::atomic<bool> finished{false};
 };
 
-// A stage of one product, /Render/product, whose one device renders
-// SampleOf into its film, each pass taking its time of `clock`, swap and
-// zero, as a render node's devices do, and which fits every frame on each
-// of `devices` devices.
+// A stage of one product, /Render/product, that fits every frame on each
+// of `devices` devices. Its one device renders SampleOf into its film. Each
+// pass takes its time of `clock`. The device hands its film over by swap
+// and zero, as a render node's devices do.
 class FakeStage final : public NodeStage {
  public:
-  // Takes its product's passes from `passes`, renders as `rendering` says,
-  // moving `clock` on, once `gate` opens, as `watch` says; all outlive it.
+  // A stage that takes its product's passes from `passes`, once `gate`
+  // opens. It renders as `rendering` says, moves `clock` on, and behaves as
+  // `watch` says. All of them outlive the stage.
   // NOLINTNEXTLINE(readability-function-size): the stage's inputs.
   FakeStage(device::ProductPasses& passes, Rendering rendering,
             ManualClock& clock, Gate& gate, std::uint32_t devices,
@@ -221,7 +243,7 @@ class FakeStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::optional<double> /*time_code*/) override {
+      std::uint32_t /*number*/, std::optional<double> /*time_code*/) override {
     synced_.feed = passes_->FeedOf(0);
     synced_.render = std::make_unique<ProductRender>();
     synced_.schedule = &passes_->Rendering(0, synced_.render->partial);
@@ -229,8 +251,9 @@ class FakeStage final : public NodeStage {
     return std::vector<std::string>{"/Render/product"};
   }
 
-  // Its product's view of the frame synced last: its file's pixel aspect
-  // ratio counts the frames synced, so that each frame's view is its own.
+  // Returns the product's view of the frame synced last. The view's file
+  // pixel aspect ratio counts the frames synced. So each frame's view is
+  // its own.
   std::vector<ProductView> Views() const override {
     return {{.world_to_camera = {},
              .world_to_ndc = {},
@@ -264,7 +287,7 @@ class FakeStage final : public NodeStage {
     };
     device::BatchLog unrecorded;
     auto rendered = counter.ForEachBatch(
-        rendering_.batch, unrecorded,
+        device::BatchSize::Fixed(rendering_.batch), unrecorded,
         [&](device::PassBatch batch) -> std::expected<void, core::Error> {
           for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
             const device::PassCounts counts{
@@ -301,16 +324,16 @@ class FakeStage final : public NodeStage {
       rendered = hand_off.AtTheEnd(copy);
     }
     passes_->Finished(0);
-    // Its partial films and render buffer are done with from here: the
-    // render delegate frees them.
+    // The stage is done with the partial films and render buffer from
+    // here. The render delegate frees them.
     watch_->finished = true;
     return rendered;
   }
 
  private:
   // Waits for the render node to send what the device handed over, if
-  // anything, as a device that renders slower than the network does: so
-  // the passes of each film are those handed over when it was due.
+  // anything, as a device slower than the network does. So the passes of
+  // each partial film are those handed over when it was due.
   static void AwaitSent(const device::PartialFilms& partial) {
     const auto start = std::chrono::steady_clock::now();
     while (partial.HandedOver() > 0 &&
@@ -327,22 +350,23 @@ class FakeStage final : public NodeStage {
   DeviceWatch* watch_;
   // The frames synced so far.
   std::uint32_t syncs_ = 0;
-  // A frame's product: its feed, what it renders into and its films'
-  // schedule; null before its sync.
+  // A frame's product: its feed, what it renders into, and its partial
+  // films' schedule. Each is null before the frame's sync.
   struct Frame {
     device::PassFeed* UMBRA_NULLABLE feed = nullptr;
     std::unique_ptr<ProductRender> render;
     device::FilmSchedule* UMBRA_NULLABLE schedule = nullptr;
   };
-  // The frame synced last and not committed yet, and the frame committed
+  // The frame synced last and not yet committed, and the frame committed
   // last.
   Frame synced_;
   Frame committed_;
 };
 
-// What holds the render node's writes of a held connection: once armed,
-// its next write waits until the test releases it, whatever happens to
-// the connection meanwhile, as a send stalled in the kernel does.
+// Holds the render node's writes on a held connection. Once the test arms
+// the hold, the next write waits until the test releases it. The write
+// waits whatever happens to the connection meanwhile, as a send stalled in
+// the kernel does.
 class WriteHold {
  public:
   // Holds the render node's next write.
@@ -351,7 +375,8 @@ class WriteHold {
     state_ = State::kArmed;
   }
 
-  // Whether a write is held within `timeout`, waiting for one so long.
+  // Waits up to `timeout` for a write to be held, and says whether one
+  // is.
   bool IsHeldWithin(std::chrono::milliseconds timeout) UMBRA_EXCLUDES(mutex_) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     const std::scoped_lock lock(mutex_);
@@ -362,7 +387,7 @@ class WriteHold {
     return state_ == State::kHolding;
   }
 
-  // Lets the write held, and every later one, go.
+  // Releases the write held, and every later write.
   void Release() UMBRA_EXCLUDES(mutex_) {
     {
       const std::scoped_lock lock(mutex_);
@@ -371,7 +396,7 @@ class WriteHold {
     changed_.notify_all();
   }
 
-  // Called by each write: waits while it is the one held.
+  // Each write calls it. It waits while its write is the one held.
   void Pass() UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
     if (state_ != State::kArmed) {
@@ -385,8 +410,8 @@ class WriteHold {
   }
 
  private:
-  // Where the hold is: writes go until it is armed, the next is held, and
-  // all go once it is released.
+  // Where the hold is. Writes go until the hold is armed. The next write
+  // is then held. All writes go once the hold is released.
   enum class State : std::uint8_t { kIdle, kArmed, kHolding, kReleased };
 
   // Guards state_.
@@ -399,22 +424,23 @@ class WriteHold {
 // Whether more bytes may come through a held pipe.
 enum class PipeEnd : std::uint8_t { kOpen, kClosed };
 
-// The bytes one end of a held connection has written, for the other.
+// The bytes that one end of a held connection has written, for the other
+// end.
 struct HeldPipe {
-  // Guards bytes and end, which both ends touch.
+  // Guards bytes and end, which both ends of the connection touch.
   std::mutex mutex;
   // The bytes written and not yet read.
   std::vector<std::byte> bytes UMBRA_GUARDED_BY(mutex);
-  // Whether either end has closed it.
+  // Whether either end has closed the pipe.
   PipeEnd end UMBRA_GUARDED_BY(mutex) = PipeEnd::kOpen;
 };
 
-// One end of a connection in memory, as cluster::MakeConnectionPair's,
-// whose writes `hold`, if any, may hold.
+// One end of a connection in memory, like cluster::MakeConnectionPair's.
+// A WriteHold, if any, may hold its writes.
 class HeldConnection final : public cluster::Connection {
  public:
-  // The end that writes to `outgoing` and reads from `incoming`, its
-  // writes held by `hold`, if any, which outlives it.
+  // The end that writes to `outgoing` and reads from `incoming`. `hold`,
+  // if any, holds its writes, and outlives the connection.
   HeldConnection(std::shared_ptr<HeldPipe> outgoing,
                  std::shared_ptr<HeldPipe> incoming,
                  WriteHold* UMBRA_NULLABLE hold)
@@ -425,7 +451,7 @@ class HeldConnection final : public cluster::Connection {
   HeldConnection& operator=(const HeldConnection&) = delete;
   HeldConnection(HeldConnection&&) = delete;
   HeldConnection& operator=(HeldConnection&&) = delete;
-  ~HeldConnection() override { Shut(); }
+  ~HeldConnection() override { HeldConnection::Shut(); }
 
  private:
   std::expected<std::size_t, core::Error> WriteSome(
@@ -469,14 +495,16 @@ class HeldConnection final : public cluster::Connection {
     incoming_->bytes.clear();
   }
 
-  // The pipe to the peer, and the one from it, shared with it.
+  // The pipe to the peer, and the pipe from it, both shared with the
+  // peer.
   std::shared_ptr<HeldPipe> outgoing_;
   std::shared_ptr<HeldPipe> incoming_;
-  // What holds its writes; null for none.
+  // What holds the writes; null for none.
   WriteHold* UMBRA_NULLABLE hold_;
 };
 
-// A connection in memory whose render node's writes `hold` may hold.
+// Returns a connection in memory whose render node's writes `hold` may
+// hold.
 cluster::ConnectionPair HeldConnectionPair(WriteHold& hold) {
   auto up = std::make_shared<HeldPipe>();
   auto down = std::make_shared<HeldPipe>();
@@ -486,24 +514,25 @@ cluster::ConnectionPair HeldConnectionPair(WriteHold& hold) {
   };
 }
 
-// A partial film as the coordinator receives it: the passes its means
-// average, and the means.
+// A partial film as the coordinator receives it: the passes that its
+// means average, and the means.
 struct Film {
   device::PassRanges ranges;
   std::vector<float> means;
 };
 
-// A message the coordinator received: its kind, kNone for none, and its
-// payload, copied.
+// A message that the coordinator received: its kind, and a copy of its
+// payload. The kind is kNone when no message came.
 struct Message {
   MessageKind kind = MessageKind::kNone;
   std::vector<std::byte> payload;
 };
 
-// The coordinator the test plays, and the render node it serves, of
-// `devices` devices, on a thread of its own, whose stage renders as
-// `rendering` says; T is `film_interval` in every block it is handed,
-// unless the test says otherwise. They talk over `pair`, in memory.
+// The coordinator that the test plays, and the render node that serves
+// it. The render node has `devices` devices and runs on its own thread.
+// Its stage renders as `rendering` says. Every block has T =
+// `film_interval`, unless the test says otherwise. The two talk over
+// `pair`, in memory.
 class RenderNodeRun {
  public:
   RenderNodeRun(std::uint32_t devices, Rendering rendering,
@@ -535,8 +564,8 @@ class RenderNodeRun {
     });
   }
 
-  // Ends the run at once when the test did not: the render node sees its
-  // coordinator lost, and its devices are let through.
+  // Ends the run at once when the test did not. The render node sees its
+  // coordinator lost, and the gate lets its device through.
   ~RenderNodeRun() {
     coordinator_->Close();
     gate_.Open();
@@ -547,7 +576,7 @@ class RenderNodeRun {
   RenderNodeRun(RenderNodeRun&&) = delete;
   RenderNodeRun& operator=(RenderNodeRun&&) = delete;
 
-  // Announces frame `frame`, of one product.
+  // Announces frame `frame`, with one product.
   void Announce(std::uint32_t frame) {
     ASSERT_TRUE(Send(*coordinator_,
                      FrameAnnouncement{
@@ -558,8 +587,8 @@ class RenderNodeRun {
                     .has_value());
   }
 
-  // Sends the run, accepts the render node, announces frame 0, of one
-  // product, and waits for its commit.
+  // Sends the run, accepts the render node, and announces frame 0 with one
+  // product. Then waits for the frame's commit.
   void Start() {
     ASSERT_TRUE(Send(*coordinator_,
                      RunMessage{
@@ -582,7 +611,8 @@ class RenderNodeRun {
     ASSERT_EQ(Next(kPatience).kind, MessageKind::kCommitted);
   }
 
-  // The next message within `timeout`; one of kind kNone when none came.
+  // Returns the next message within `timeout`, of kind kNone when none
+  // comes.
   Message Next(std::chrono::milliseconds timeout) {
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < timeout) {
@@ -601,8 +631,8 @@ class RenderNodeRun {
     return {};
   }
 
-  // Hands passes [first, end) of the product frame to the render node, in
-  // a block of T `film_interval`, the run's T by default.
+  // Hands passes [first, end) of the product frame to the render node. The
+  // block has T = `film_interval`, or the run's T by default.
   void Hand(std::uint32_t first, std::uint32_t end,
             std::optional<std::chrono::milliseconds> film_interval = {}) {
     ASSERT_TRUE(
@@ -615,8 +645,8 @@ class RenderNodeRun {
             .has_value());
   }
 
-  // Receives the partial films until they hold `passes` passes, counting
-  // the block requests that come meanwhile.
+  // Receives the partial films until they hold `passes` passes. Counts the
+  // block requests that come meanwhile.
   std::vector<Film> FilmsOf(std::uint64_t passes) {
     std::vector<Film> films;
     std::uint64_t received = 0;
@@ -626,8 +656,8 @@ class RenderNodeRun {
       if (message.kind == MessageKind::kBlockRequest) {
         ++requests_;
       } else if (message.kind == MessageKind::kFilmReady) {
-        // Lets every film go at once, as a coordinator whose films are
-        // free does.
+        // Grants every partial film at once, as a coordinator does when
+        // partial films cost it nothing.
         const auto ready = ReadFilmReady(message.payload);
         EXPECT_TRUE(ready.has_value());
         EXPECT_TRUE(Send(*coordinator_, FilmGrant{.product = ready->product})
@@ -660,8 +690,8 @@ class RenderNodeRun {
     return films;
   }
 
-  // Ends the run, reads the render node's figures of its last frame,
-  // closes the connection, as a coordinator does, and gives how the render
+  // Ends the run as a coordinator does. It reads the render node's figures
+  // of its last frame, and closes the connection. Returns how the render
   // node saw the run end.
   RunEnd End() {
     EXPECT_TRUE(coordinator_->Send(MessageKind::kEnd, {}).has_value());
@@ -685,7 +715,8 @@ class RenderNodeRun {
     EXPECT_TRUE(coordinator_->Send(MessageKind::kStop, {}).has_value());
   }
 
-  // Waits for the render node's run to end by itself, and gives how.
+  // Waits for the render node's run to end by itself, and returns how it
+  // ended.
   RunEnd Ended() {
     thread_.join();
     return end_;
@@ -702,8 +733,9 @@ class RenderNodeRun {
   }
 
   // Waits until the render node has received every message sent to it so
-  // far. It acts on each message on the thread that receives, before it
-  // receives the next, so by then it has acted on all but the last.
+  // far. The render node acts on each message on the thread that receives,
+  // before it receives the next. So by then it has acted on all messages
+  // but the last.
   void AwaitReceived() {
     const std::uint64_t sent = coordinator_->figures().sent_messages;
     const auto start = std::chrono::steady_clock::now();
@@ -715,7 +747,7 @@ class RenderNodeRun {
   }
 
   // Waits until the stage's device has been about to hand its film over
-  // before a wait `waits` times.
+  // before a wait, `waits` times.
   void AwaitWaits(std::uint32_t waits) {
     const auto start = std::chrono::steady_clock::now();
     while (watch_.waits < waits &&
@@ -725,8 +757,8 @@ class RenderNodeRun {
     EXPECT_GE(watch_.waits, waits);
   }
 
-  // The next message of `kind` within `timeout`, the block requests and
-  // heartbeats meanwhile aside; one of kind kNone when none came.
+  // Returns the next message of `kind` within `timeout`, of kind kNone
+  // when none comes. Block requests and heartbeats meanwhile are skipped.
   Message NextOf(MessageKind kind, std::chrono::milliseconds timeout) {
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < timeout) {
@@ -743,8 +775,8 @@ class RenderNodeRun {
     return {};
   }
 
-  // Lets the film of the product frame go, and receives it whole; gives
-  // its passes.
+  // Grants the partial film of the product frame, and receives it whole.
+  // Returns its passes.
   device::PassRanges GrantAndReceive() {
     EXPECT_TRUE(
         Send(*coordinator_, FilmGrant{.product = {.frame = 0, .product = 0}})
@@ -776,7 +808,7 @@ class RenderNodeRun {
     return coordinator_.get();
   }
 
-  // The clock the render node and its stage read.
+  // The clock that the render node and its stage read.
   [[nodiscard]] ManualClock& clock() { return clock_; }
 
   // Whether the render node closes the connection within kPatience,
@@ -793,9 +825,9 @@ class RenderNodeRun {
     return false;
   }
 
-  // The block requests FilmsOf received.
+  // The block requests that FilmsOf received.
   [[nodiscard]] std::uint32_t requests() const { return requests_; }
-  // What the stage's devices wait on.
+  // What the stage's device waits on.
   [[nodiscard]] Gate& gate() { return gate_; }
 
  private:
@@ -808,11 +840,12 @@ class RenderNodeRun {
   cluster::Link link_;
   RunEnd end_ = RunEnd::kCoordinatorLost;
   std::uint32_t requests_ = 0;
-  // Last, so that it stops before what it uses.
+  // The render node's thread. It is last, so it stops before what it
+  // uses.
   std::jthread thread_;
 };
 
-// The ranges of `films`, in their order.
+// Returns the pass ranges of `films`, in their order.
 std::vector<device::PassRanges> RangesOf(const std::vector<Film>& films) {
   std::vector<device::PassRanges> ranges;
   for (const Film& film : films) {
@@ -822,8 +855,8 @@ std::vector<device::PassRanges> RangesOf(const std::vector<Film>& films) {
 }
 
 // Expects each of `films` to hold the mean of SampleOf over exactly its
-// passes, and each pixel's count to be those passes: whole passes, each in
-// one film.
+// passes. Each pixel's count must equal the number of those passes. So
+// each film holds whole passes, and each pass is in one film.
 void ExpectMeansOfTheirPasses(const std::vector<Film>& films) {
   for (const Film& film : films) {
     for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
@@ -842,11 +875,16 @@ void ExpectMeansOfTheirPasses(const std::vector<Film>& films) {
   }
 }
 
-// A render node of 2 devices asks once its frame is committed, then waits
-// for that request's block before it asks again; a block of 1 pass leaves
-// it below its 2 devices, so it asks again, and one of 2 more does not.
-// Once its devices take, it asks again as the passes at hand fall below 2,
-// once, since nothing answers.
+// A render node asks for passes while it holds fewer than its devices,
+// with one request outstanding. The render node has 2 devices. The
+// requests go this way:
+//
+// 1. The render node asks once its frame is committed. It waits for that
+//    request's block before it asks again.
+// 2. A block of 1 pass leaves it below its 2 devices, so it asks again.
+// 3. A block of 2 more passes leaves it at 3, so it does not ask.
+// 4. Once the device takes passes, the passes at hand fall below 2. The
+//    render node asks again, once, since nothing answers.
 TEST(RenderNodeTest, AsksBelowItsDevicesWithOneRequestOutstanding) {
   RenderNodeRun run(2, {.samples = 4, .batch = 1, .pass_time = {}},
                     std::chrono::milliseconds(1000), /*gated=*/true);
@@ -859,7 +897,7 @@ TEST(RenderNodeTest, AsksBelowItsDevicesWithOneRequestOutstanding) {
   run.Hand(1, 3);
   EXPECT_EQ(run.Next(kQuiet).kind, MessageKind::kNone);
 
-  // The product has 3 passes for this render node: an empty block ends
+  // The product has 3 passes for this render node. An empty block ends
   // its feed once they are taken.
   run.Hand(0, 0);
   run.gate().Open();
@@ -870,10 +908,11 @@ TEST(RenderNodeTest, AsksBelowItsDevicesWithOneRequestOutstanding) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
-// Passes of 0.4 s with T = 1 s: the device that finishes a pass at or
-// after T hands its film over at once, so each film holds the 3 passes
-// rendered since the last, and the last block's last pass goes at once,
-// alone, as the product frame's last film, without waiting for T.
+// A render node sends a partial film of whole passes every T. A pass takes
+// 0.4 s, and T = 1 s. The device that finishes a pass at or after T hands
+// its film over at once. So each partial film holds the 3 passes rendered
+// since the last. The last pass goes alone, at once, without waiting for
+// T. It is the product frame's last partial film.
 TEST(RenderNodeTest, SendsAFilmOfWholePassesEveryT) {
   RenderNodeRun run(
       1,
@@ -895,8 +934,9 @@ TEST(RenderNodeTest, SendsAFilmOfWholePassesEveryT) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
-// Passes of 2.5 s with T = 1 s: each pass finishes after T, so each goes
-// in a film of its own.
+// A render node sends a partial film per pass when a pass takes longer
+// than T. A pass takes 2.5 s, and T = 1 s. Each pass finishes after T, so
+// each goes in a partial film of its own.
 TEST(RenderNodeTest, SendsAFilmPerPassWhenAPassTakesLongerThanT) {
   RenderNodeRun run(
       1,
@@ -917,11 +957,12 @@ TEST(RenderNodeTest, SendsAFilmPerPassWhenAPassTakesLongerThanT) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
-// Passes of 0.4 s, handed in a block of T = 1 s and then one of T = 2 s,
-// before the device starts: the films follow the T of the last block, so
-// each holds the 5 passes of 2 s, where T = 1 s would make films of 3. The
-// device starts only once the render node has taken the block of T = 2 s,
-// which it receives on a thread of its own.
+// A render node sends its partial films every T of the last block. A pass
+// takes 0.4 s. The coordinator hands a block with T = 1 s, then one with
+// T = 2 s, before the device starts. So each partial film holds the 5
+// passes of 2 s, where T = 1 s would give partial films of 3. The render
+// node receives on its own thread. So the device starts only once the
+// render node has taken the block with T = 2 s.
 TEST(RenderNodeTest, SendsItsFilmsEveryTOfTheLastBlock) {
   RenderNodeRun run(
       1,
@@ -944,9 +985,10 @@ TEST(RenderNodeTest, SendsItsFilmsEveryTOfTheLastBlock) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
-// Batches of 2 passes of 0.2 s with T = 1 s: no film before T, and none
-// but of whole batches; the last block's passes go at once as the device
-// leaves the product frame.
+// A render node sends the last block's partial film at once. A batch holds
+// 2 passes of 0.2 s, and T = 1 s. No partial film goes before T, and each
+// holds whole batches. The 4 passes take 0.8 s. They go at once, in one
+// partial film, as the device leaves the product frame.
 TEST(RenderNodeTest, SendsTheLastBlocksFilmAtOnce) {
   RenderNodeRun run(
       1,
@@ -965,11 +1007,15 @@ TEST(RenderNodeTest, SendsTheLastBlocksFilmAtOnce) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
-// A render node whose frame has no pass left for it, its request
-// unanswered, gives the frame up once the next is announced: its device,
-// waiting for passes of the frame before, leaves it, and it commits the
-// frame announced, which the coordinator moved on to without it, with its
-// product's view of that frame, synced while the frame before rendered.
+// A render node gives a frame up once the next frame is announced. Here
+// the frame has no pass left for the render node, and its request goes
+// unanswered. The coordinator moves on to frame 1 without it. The case
+// goes this way:
+//
+// 1. The device waits for passes of frame 0, and leaves frame 0.
+// 2. The render node sends the figures of frame 0.
+// 3. The render node commits frame 1, with the product's view of frame 1.
+//    That view was synced while frame 0 rendered.
 TEST(RenderNodeTest, GivesAFrameUpOnceTheNextIsAnnounced) {
   RenderNodeRun run(1, {.samples = 4, .batch = 1, .pass_time = {}},
                     std::chrono::milliseconds(1000), /*gated=*/false,
@@ -979,7 +1025,7 @@ TEST(RenderNodeTest, GivesAFrameUpOnceTheNextIsAnnounced) {
 
   run.Announce(1);
 
-  // The figures of the frame given up go first.
+  // The figures of the frame that the render node gives up go first.
   Message committed = run.Next(kPatience);
   bool figures = false;
   while (committed.kind == MessageKind::kHeartbeat ||
@@ -997,7 +1043,8 @@ TEST(RenderNodeTest, GivesAFrameUpOnceTheNextIsAnnounced) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
-// The first message `connection` receives within kPatience, copied.
+// Returns a copy of the first message that `connection` receives within
+// kPatience.
 Message FirstOf(cluster::Connection& connection) {
   const auto start = std::chrono::steady_clock::now();
   while (std::chrono::steady_clock::now() - start < kPatience) {
@@ -1015,8 +1062,8 @@ Message FirstOf(cluster::Connection& connection) {
   return {};
 }
 
-// A render node given a run on `link`, whose stage `open` opens, on a
-// thread of its own; joined, and how its run ended given, by End.
+// A render node that serves a run on `link`, on its own thread. `open`
+// opens its stage. End joins the thread and returns how the run ended.
 class OpenedBy {
  public:
   OpenedBy(cluster::Link& link, StageOpener open)
@@ -1029,7 +1076,7 @@ class OpenedBy {
                           open);
         }) {}
 
-  // Waits for the run to end, and gives how it did.
+  // Waits for the run to end, and returns how it ended.
   RunEnd End() {
     thread_.join();
     return end_;
@@ -1040,7 +1087,7 @@ class OpenedBy {
   std::thread thread_;
 };
 
-// A run of one frame, at the default time, of /scene.usda.
+// Returns a run of one frame of /scene.usda, at the default time.
 RunMessage OneFrameRun() {
   return {
       .scene = "/scene.usda",
@@ -1050,7 +1097,7 @@ RunMessage OneFrameRun() {
   };
 }
 
-// A stage that opens and renders nothing, of `identity`.
+// A stage of `identity` that opens and renders nothing.
 class IdentifiedStage final : public NodeStage {
  public:
   explicit IdentifiedStage(render::StageIdentity identity)
@@ -1060,7 +1107,7 @@ class IdentifiedStage final : public NodeStage {
     return identity_;
   }
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::optional<double> /*time_code*/) override {
+      std::uint32_t /*number*/, std::optional<double> /*time_code*/) override {
     return std::vector<std::string>{};
   }
   std::expected<std::vector<DeviceCommit>, core::Error> CommitFrame() override {
@@ -1072,6 +1119,10 @@ class IdentifiedStage final : public NodeStage {
   render::StageIdentity identity_;
 };
 
+// A render node joins with the stage identity of the stage it opened. The
+// stage has one layer and an OpenColorIO config. The join carries that
+// identity. The coordinator then refuses the render node, and its run
+// ends as refused.
 TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
   cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   cluster::Link link{
@@ -1099,6 +1150,9 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
   EXPECT_EQ(node.End(), RunEnd::kRefused);
 }
 
+// A render node that cannot open the stage leaves and says why. The
+// stage's file does not exist. The leave names the scene and the error,
+// and the run fails.
 TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   cluster::Link link{
@@ -1119,9 +1173,10 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   EXPECT_EQ(node.End(), RunEnd::kFailed);
 }
 
-// A device that waits for passes, its feed open, hands its film over
-// first, and the film goes at once, T or not: with T = 10 s, the 2 passes
-// of its block go as soon as it has rendered them.
+// A device that waits for passes hands its film over first, and the
+// partial film goes at once, whatever T says. The device's feed is still
+// open. With T = 10 s, the 2 passes of its block go as soon as the device
+// has rendered them.
 TEST(RenderNodeTest, SendsTheFilmOfADeviceThatWaitsForPassesAtOnce) {
   RenderNodeRun run(
       1,
@@ -1141,42 +1196,52 @@ TEST(RenderNodeTest, SendsTheFilmOfADeviceThatWaitsForPassesAtOnce) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
-// A device that says it waits for passes while a film of its product frame
-// is due, and hands its film over only once that film has gone, still has
-// its film go: the film that went took nothing of it, so the next is due
-// at once. Here the device says it waits, the film before is let go and
-// sent, and only then does the device hand its pass over.
+// A film handed over by a waiting device goes, even after the partial film
+// before it went. The device says that it waits for passes while a partial
+// film of its product frame is due. It hands its film over only once that
+// partial film has gone. The partial film that went took nothing of the
+// device's film, so the next is due at once. The case goes this way:
+//
+// 1. The device says that it waits, and holds its film.
+// 2. The coordinator grants the partial film before, and receives it.
+// 3. Only then does the device hand its pass over.
+// 4. The next partial film is due at once.
 TEST(RenderNodeTest, AFilmHandedOverWaitingAfterTheFilmBeforeWentGoesToo) {
-  // Before the run, which outlives it.
+  // The gate comes before the run, so it outlives the run.
   Gate hand_over(false);
   RenderNodeRun run(
       1,
       {.samples = 2, .batch = 1, .pass_time = std::chrono::milliseconds(400)},
       std::chrono::milliseconds(10000));
-  // Lets the device through before the run ends, the test failed or not.
+  // Lets the device through before the run ends, whether the test failed
+  // or not.
   const struct Opener {
     Gate* gate;
     ~Opener() { gate->Open(); }
   } opener{&hand_over};
   run.watch().hands_over_waiting = true;
   run.watch().waits_for_films = false;
-  // Its waits: before pass 0, after it, and after pass 1, held.
+  // The device waits before pass 0, after pass 0, and after pass 1. The
+  // third wait is held.
   run.watch().held_wait = 3;
   run.watch().hand_over = &hand_over;
   run.Start();
   ASSERT_EQ(run.NextOf(MessageKind::kBlockRequest, kPatience).kind,
             MessageKind::kBlockRequest);
   run.Hand(0, 1);
-  // Pass 0, handed over as the device waits, is due.
+  // The device hands pass 0 over as it waits, and the partial film is
+  // due.
   ASSERT_EQ(run.NextOf(MessageKind::kFilmReady, kPatience).kind,
             MessageKind::kFilmReady);
   run.Hand(1, 2);
-  // The device has rendered pass 1 and says it waits, its film held.
+  // The device has rendered pass 1 and says that it waits. It holds its
+  // film.
   run.AwaitWaits(3);
   EXPECT_EQ(run.GrantAndReceive(),
             device::PassRanges({{.first = 0, .end = 1}}));
   hand_over.Open();
-  // Pass 1, handed over now, is due at once, T or not.
+  // The device hands pass 1 over now. The partial film is due at once,
+  // whatever T says.
   ASSERT_EQ(run.NextOf(MessageKind::kFilmReady, kPatience).kind,
             MessageKind::kFilmReady);
   EXPECT_EQ(run.GrantAndReceive(),
@@ -1185,9 +1250,14 @@ TEST(RenderNodeTest, AFilmHandedOverWaitingAfterTheFilmBeforeWentGoesToo) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
-// Asked to stop, a render node hands out no more passes, sends the film of
-// what its devices rendered, then leaves, saying why, with its figures of
-// the frame, and ends its run.
+// A render node asked to stop leaves once its partial films are sent. The
+// case goes this way:
+//
+// 1. The feeds hand out no more passes.
+// 2. The render node sends the partial film of the 3 passes rendered.
+// 3. The render node leaves. It says why, and gives its figures of the
+//    frame.
+// 4. The run ends as left.
 TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   RenderNodeRun run(
       1,
@@ -1221,12 +1291,13 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   EXPECT_EQ(run.Ended(), RunEnd::kLeft);
 }
 
-// A run that ends while a partial film is being sent waits for the send
-// to end before it frees what the film is sent from: the product's
-// partial films and render buffers, which the films' thread reads in
-// place. Here the coordinator closes the connection while the film's
-// first write is held, as a send stalled in the kernel is, and the stage
-// is not done with its product until that write is let go.
+// A run that ends while a partial film goes waits for the send to end.
+// Only then does it free what the partial film is sent from: the product's
+// partial films and render buffers. The thread that sends partial films
+// reads them in place. Here the coordinator closes the connection while
+// the partial film's first write is held, as in a send stalled in the
+// kernel. The stage is not done with its product until the test releases
+// that write.
 TEST(RenderNodeTest, ARunThatEndsWhileAFilmGoesWaitsForItsSend) {
   WriteHold hold;
   RenderNodeRun run(
@@ -1239,7 +1310,7 @@ TEST(RenderNodeTest, ARunThatEndsWhileAFilmGoesWaitsForItsSend) {
             MessageKind::kBlockRequest);
   run.Hand(0, 2);
   // The device waits for passes once it has rendered both, and hands its
-  // film over: the film is due.
+  // film over. The partial film is due.
   ASSERT_EQ(run.NextOf(MessageKind::kFilmReady, kPatience).kind,
             MessageKind::kFilmReady);
   hold.Arm();
@@ -1251,15 +1322,15 @@ TEST(RenderNodeTest, ARunThatEndsWhileAFilmGoesWaitsForItsSend) {
   run.Close();
   std::this_thread::sleep_for(kQuiet);
   EXPECT_FALSE(run.watch().finished)
-      << "the product's films were freed while one was being sent";
+      << "the product's partial films were freed while one was being sent";
   hold.Release();
   EXPECT_EQ(run.Ended(), RunEnd::kCoordinatorLost);
   EXPECT_TRUE(run.watch().finished);
 }
 
-// A render node that hears nothing from its coordinator for kSilence of
-// its clock, not even a heartbeat, holds it lost: it closes the
-// connection, and its run ends.
+// A render node loses a coordinator silent for kSilence, 5 s of its
+// clock. The render node hears nothing, not even a heartbeat, for 6 s. It
+// closes the connection, and its run ends with the coordinator lost.
 TEST(RenderNodeTest, LosesACoordinatorSilentForFiveSeconds) {
   RenderNodeRun run(1, {.samples = 4, .batch = 1, .pass_time = {}},
                     std::chrono::milliseconds(1000), /*gated=*/true);

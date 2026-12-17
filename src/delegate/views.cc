@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the change set builder turns host copies into views: each member of
-// a host copy becomes a span or string_view of the same storage, and each
-// list of nested host types becomes an array of views the builder keeps.
-// What a host copy is, and why devices get views of it, is in
-// src/delegate/host_copy.h.
+// The change set builder turns host copies into views here. Each member of a
+// host copy becomes a span or string_view of the same storage. Each list of
+// nested host types becomes an array of views that the builder keeps.
+// src/delegate/host_copy.h says what a host copy is, and why devices get
+// views of it.
 //
-// 1. A numeric array or a string becomes a span or string_view of it, which
-//    copies nothing: HostBuffer's storage already has the devices' layout
-//    and alignment.
-// 2. A list of host types (instances, primvars, nodes, parameters,
-//    connections, motion samples of points, lists of strings) becomes a new
-//    std::vector of views, moved into the builder's kept arrays; moving a
-//    vector keeps its storage where it is, so the span taken of it stays
-//    valid as more are kept.
-// 3. A texture becomes the id the held textures give it, an index of the
-//    host copy (size_t) a uint32_t index, and an IES profile its spans.
-// 4. An updated prototype gives only the groups of members its change flags
-//    name (host::kMeshMembers); the others stay empty spans, which the
+// 1. A numeric array or a string becomes a span or string_view of it. That
+//    copies nothing, because HostBuffer's storage already has the devices'
+//    layout and alignment.
+// 2. A list of host types becomes a new std::vector of views. The lists are
+//    instances, primvars, nodes, parameters, connections, motion samples of
+//    points, and lists of strings. The vector moves into the builder's kept
+//    arrays. Moving a vector keeps its storage where it is. So the span taken
+//    of it stays valid as more are kept.
+// 3. A texture becomes the id that the held textures give it. An index of
+//    the host copy (size_t) becomes a uint32_t index. An IES profile becomes
+//    its spans.
+// 4. An updated prototype gives only the groups of members that its change
+//    flags name (host::kMeshMembers). The others stay empty spans, which the
 //    device reads as "keep what you hold".
 // 5. Build gathers the lists into one device::ChangeSet of spans over them.
 
@@ -45,14 +46,15 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// `index`, an index into an array of a host copy, as an index of a view,
-// which the GPU module takes as 32 bits; no network has 2³² nodes.
+// Converts `index`, an index into an array of a host copy, into an index of
+// a view. The GPU module takes such an index as 32 bits. No network has 2³²
+// nodes.
 std::uint32_t IndexOf(std::size_t index) {
   return static_cast<std::uint32_t>(index);
 }
 
-// The view of the IES profile `profile`, if any. Its TILT data stays on
-// the host: the commit has already turned it into each instance's tilt
+// The view of the IES profile `profile`, if any. Its TILT data stays on the
+// host. The commit has already turned that data into each instance's tilt
 // factor (src/delegate/ies_tilt.h).
 std::optional<device::IesProfile> IesProfileOf(
     const std::optional<host::IesProfile>& profile UMBRA_LIFETIMEBOUND) {
@@ -104,7 +106,8 @@ device::Primvar ChangeSetBuilder::PrimvarOf(const host::Primvar& primvar) {
 
 std::span<const device::Primvar> ChangeSetBuilder::PrimvarsOf(
     const std::vector<host::Primvar>& primvars) {
-  // Most instances have no primvars of their own: keep no array for them.
+  // Most instances have no primvars of their own, so no array is kept for
+  // them.
   if (primvars.empty()) {
     return {};
   }
@@ -144,7 +147,7 @@ device::ParameterValue ChangeSetBuilder::ValueOf(
         } else if constexpr (std::is_same_v<T, host::HostBuffer<float>>) {
           return std::span<const float>(held);
         } else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
-          // No array of string_views exists in the host copy to point at.
+          // The host copy has no array of string_views to point at.
           return Keep(std::vector<std::string_view>(held.begin(), held.end()));
         } else {
           return held;
@@ -158,7 +161,10 @@ device::Light::Shape ChangeSetBuilder::ShapeOf(
   return std::visit(
       [&]<typename T>(const T& held) -> device::Light::Shape {
         if constexpr (std::is_same_v<T, host::Light::Sphere>) {
-          return device::Light::Sphere{.radius = held.radius};
+          return device::Light::Sphere{
+              .radius = held.radius,
+              .kind = held.kind,
+          };
         } else if constexpr (std::is_same_v<T, host::Light::Rect>) {
           return device::Light::Rect{
               .width = held.width,
@@ -173,7 +179,9 @@ device::Light::Shape ChangeSetBuilder::ShapeOf(
               .radius = held.radius,
           };
         } else if constexpr (std::is_same_v<T, host::Light::Distant>) {
-          return device::Light::Distant{.angle = held.angle};
+          return device::Light::Distant{
+              .angular_diameter = held.angular_diameter,
+          };
         } else if constexpr (std::is_same_v<T, host::Light::Dome>) {
           return device::Light::Dome{
               .texture = TextureIdOf(held.texture),
@@ -182,7 +190,8 @@ device::Light::Shape ChangeSetBuilder::ShapeOf(
               .portals = held.portals,
           };
         } else {
-          // A portal is already the device's type: it has no texture.
+          // A portal is already the device's type, because it has no
+          // texture.
           static_assert(std::is_same_v<T, host::Light::Portal>);
           return held;
         }
@@ -281,8 +290,8 @@ std::span<const std::span<const device::Float3>> ChangeSetBuilder::PointsOf(
   return Keep(std::move(points));
 }
 
-// Every group of the prototype starts empty, and is filled only when
-// `changes` names it; sidedness, a value rather than a span, goes with
+// Every group of the prototype starts empty. A group is filled only when
+// `changes` names it. Sidedness is a value rather than a span, and goes with
 // topology.
 device::Prototype ChangeSetBuilder::PrototypeOf(
     device::PrototypeId prim_id, const host::Mesh& mesh,

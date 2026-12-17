@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The GPU module, libumbra-gpu.so: the entry point umbra loads (see
-// include/umbra/device/gpu/module_abi.h) over the CUDA runtime and OptiX,
-// through their bridges. It describes the GPUs and which of them are usable,
-// and turns each call of the module's table into a call of a ModuleDevice
-// (device.h), its errors into a ModuleStatus: kOutOfMemory for a commit's
-// messages in which the CUDA or OptiX bridge says it ran out of memory,
-// kFailed for the others.
+// The GPU module, libumbra-gpu.so: the entry point that umbra loads (see
+// include/umbra/device/gpu/module_abi.h). It runs over the CUDA runtime and
+// OptiX, through their bridges. It describes the GPUs, and which of them are
+// usable. It turns each call of the module's table into a call of a
+// ModuleDevice (device.h). It turns the device's errors into a ModuleStatus:
+// - kOutOfMemory for a commit's message in which the CUDA or OptiX bridge
+//   says it ran out of memory;
+// - kFailed for the others.
 //
 // 1. set_log hands the log function to the module and to both bridges.
-// 2. describe_devices reads each GPU's properties from the CUDA runtime,
-//    marks those older than sm_120, then loads OptiX once and marks the
-//    rest unusable if it cannot.
-// 3. The other entries create, commit to, prepare and render with a
-//    device, hand back its last commit's figures, and destroy it.
+// 2. describe_devices reads each GPU's properties from the CUDA runtime. It
+//    marks the GPUs older than sm_120. Then it loads OptiX once. If OptiX
+//    cannot load, it marks the other GPUs unusable.
+// 3. The other entries create a device, commit to it, prepare and render
+//    with it, hand back its last commit's figures, and destroy it.
 
 #include <driver_types.h>
 #include <optix.h>
@@ -46,8 +47,8 @@
 namespace umbra::device::gpu::backend {
 namespace {
 
-// Sets the log of the module and of its CUDA and OptiX bridges: the
-// loader's function, and the gpu component's threshold.
+// Sets the log of the module and of its CUDA and OptiX bridges. The log is
+// the loader's function, with the gpu component's threshold.
 void SetLog(ModuleLogFunction log, core::LogLevel threshold) {
   Logging().Set(log, threshold);
   ext::cuda::SetLog(log, threshold);
@@ -61,7 +62,7 @@ void CopyText(std::string_view text, std::array<char, N>& out) {
   std::ranges::copy(text.substr(0, N - 1), out.begin());
 }
 
-// Logs a GPU: at debug, or at warning when the runtime cannot describe it.
+// Logs a GPU at debug, or at warning when the runtime cannot describe it.
 void LogDevice(const GpuDescription& gpu) {
   const std::string_view name = TextOf(gpu.name);
   switch (gpu.usability) {
@@ -86,8 +87,8 @@ void LogDevice(const GpuDescription& gpu) {
   }
 }
 
-// The GPU at `ordinal`, as the CUDA runtime describes it, or kUnreadable
-// when it cannot.
+// The GPU at `ordinal`, as the CUDA runtime describes it. The GPU is
+// kUnreadable when the runtime cannot describe it.
 GpuDescription Describe(int ordinal) {
   const auto read = ext::cuda::DeviceProperties(ordinal, "cannot describe it");
   if (!read.has_value()) {
@@ -115,9 +116,9 @@ GpuDescription Describe(int ordinal) {
   return gpu;
 }
 
-// Logs the versions of the driver and OptiX the module runs on. The driver
-// gives 1000 × major + 10 × minor; OPTIX_VERSION is 10000 × major +
-// 100 × minor + micro.
+// Logs the versions of the driver and of OptiX that the module runs on. The
+// driver gives 1000 × major + 10 × minor. OPTIX_VERSION is
+// 10000 × major + 100 × minor + micro.
 void LogVersions() {
   const int driver =
       ext::cuda::DriverVersion("cannot read the driver's version").value_or(0);
@@ -155,7 +156,7 @@ void CheckOptix(GpuInventory& inventory) {
   }
 }
 
-// Fills `inventory` with every GPU, up to kMaxGpus, usable or not, with
+// Fills `inventory` with every GPU, up to kMaxGpus, usable or not. It adds
 // the driver's and OptiX's versions. Fails only when the runtime cannot
 // count the GPUs.
 ModuleStatus DescribeDevices(GpuInventory* const inventory) {
@@ -184,8 +185,8 @@ ModuleStatus DescribeDevices(GpuInventory* const inventory) {
   return {};
 }
 
-// A device on the GPU of `ordinal`, owned by the caller until
-// DestroyDevice; null, with the reason in `status`, when it cannot be made.
+// A device on the GPU of `ordinal`, owned by the caller until DestroyDevice.
+// When it cannot be made, it is null, with the reason in `status`.
 ModuleDevice* UMBRA_NULLABLE CreateDevice(std::int32_t ordinal,
                                           ModuleStatus* const status) {
   auto made = ModuleDevice::Create(ordinal);
@@ -197,13 +198,13 @@ ModuleDevice* UMBRA_NULLABLE CreateDevice(std::int32_t ordinal,
   return made->release();
 }
 
-// Destroys a device CreateDevice made.
+// Destroys a device that CreateDevice made.
 void DestroyDevice(ModuleDevice* const destroyed) {
   const std::unique_ptr<ModuleDevice> owned(destroyed);
 }
 
-// A failed status of `message`: kOutOfMemory when CUDA or OptiX ran out of
-// memory, as their bridges word it, kFailed otherwise.
+// A failed status of `message`. It is kOutOfMemory when CUDA or OptiX ran
+// out of memory, as their bridges word it, and kFailed otherwise.
 ModuleStatus FailedStatusOf(std::string_view message) {
   return FailedStatus(message, ext::cuda::IsOutOfMemory(message) ||
                                        ext::optix::IsOutOfMemory(message)
@@ -211,8 +212,8 @@ ModuleStatus FailedStatusOf(std::string_view message) {
                                    : ModuleOutcome::kFailed);
 }
 
-// Commits `changes` to `gpu`; see ModuleDevice::Commit. Only a commit tells
-// out of memory apart: the device then sits out the rest of the run.
+// Commits `changes` to `gpu`. See ModuleDevice::Commit. Only a commit tells
+// out of memory apart. The device then sits out the rest of the run.
 ModuleStatus Commit(ModuleDevice* const gpu,
                     const device::ChangeSet* const changes) {
   if (auto committed = gpu->Commit(*changes); !committed.has_value()) {
@@ -234,8 +235,14 @@ ModuleStatus PrepareRender(ModuleDevice* const gpu,
 
 // See ModuleDevice::RenderPasses.
 ModuleStatus RenderPasses(ModuleDevice* const gpu, device::PassBatch batch,
-                          std::uint64_t rendered) {
-  return StatusOf(gpu->RenderPasses(batch, rendered));
+                          std::uint32_t rendered,
+                          std::uint64_t* const dropped) {
+  const auto dropped_samples = gpu->RenderPasses(batch, rendered);
+  if (!dropped_samples.has_value()) {
+    return FailedStatus(dropped_samples.error());
+  }
+  *dropped = *dropped_samples;
+  return {};
 }
 
 // See ModuleDevice::CopyFilm.
@@ -249,8 +256,8 @@ void LastCommit(const ModuleDevice* const gpu,
   *figures = gpu->last_commit();
 }
 
-// The module's table, which umbra_gpu_module hands the loader: its ABI
-// version, which the loader checks before any call, and its entries.
+// The module's table, which umbra_gpu_module hands the loader. It holds the
+// ABI version, which the loader checks before any call, and the entries.
 constexpr ModuleApi kApi{
     .abi_version = kModuleAbiVersion,
     .set_log = SetLog,
@@ -267,8 +274,8 @@ constexpr ModuleApi kApi{
 }  // namespace
 }  // namespace umbra::device::gpu::backend
 
-// The module's one exported symbol, which the loader looks up after it
-// opens the library.
+// The module's one exported symbol. The loader looks it up after it opens
+// the library.
 extern "C" [[gnu::visibility("default")]] const umbra::device::gpu::ModuleApi*
 umbra_gpu_module() {  // NOLINT(readability-identifier-naming): C symbol.
   return &umbra::device::gpu::backend::kApi;

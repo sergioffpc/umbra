@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How RenderNodeFigures is written and read struct by struct, member by
-// member, in the order its headers declare them: see
-// src/remote/figures_wire.h.
+// How RenderNodeFigures is written and read (src/remote/figures_wire.h).
+// The figures go struct by struct, member by member. The order is that of
+// include/umbra/remote/render_node_figures.h, and of the frame statistics'
+// structs that the figures hold. Three kinds of member take a shape of
+// their own:
 //
-// A render node's figures go struct by struct, member by member, in the
-// order of include/umbra/remote/render_node_figures.h and of the frame
-// statistics' structs they hold: an optional is a byte, 1 when it holds a
-// value, then the value; a time is its seconds as a double.
+// - An optional is a byte, then the value when the byte is 1. The byte is
+//   0 for an optional with no value.
+// - A time is its seconds, as a double.
+// - A count of passes takes 64 bits.
 
 #include "figures_wire.h"
 
@@ -29,14 +31,15 @@
 namespace umbra::remote::internal {
 namespace {
 
-// Of a device's figures: its name's length, its fit, its commit's nine
-// numbers, its products' count and its waiting, at least.
+// The fewest bytes of a device's figures: its name's length, its fit, its
+// commit's nine numbers, its products' count and its waiting.
 constexpr std::uint64_t kDeviceFiguresBytes =
     std::uint64_t{8} + 1 + (std::uint64_t{9} * 8) + 8 + 8;
-// Of a device's render of a product: its passes and two times.
-constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{3} * 8;
+// The bytes of a device's render of a product: its passes, its batches,
+// three times and its samples dropped.
+constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{6} * 8;
 
-// A time of the figures: its seconds.
+// A time of the figures, as its seconds.
 void PutTime(WireWriter& out, std::chrono::duration<double> time) {
   out.Put(time.count());
 }
@@ -45,8 +48,8 @@ std::chrono::duration<double> GetTime(WireReader& wire) {
   return std::chrono::duration<double>(wire.Get<double>());
 }
 
-// An optional value of a number type: a byte, 1 when it holds one, then
-// the value.
+// An optional value of a number type: a byte, 1 when the optional holds a
+// value, then the value.
 template <typename T>
 void PutOptional(WireWriter& out, const std::optional<T>& value) {
   out.Put<std::uint8_t>(value.has_value() ? 1 : 0);
@@ -185,8 +188,8 @@ void PutCommit(WireWriter& out, const device::CommitFigures& commit) {
   out.Put(commit.structures_refit);
   out.Put(commit.structures_rebuilt);
   PutTime(out, commit.structures_time);
-  out.Put(commit.top_level_instances);
-  PutTime(out, commit.top_level_time);
+  out.Put(commit.tlas_instances);
+  PutTime(out, commit.tlas_time);
 }
 
 device::CommitFigures GetCommit(WireReader& wire) {
@@ -198,8 +201,8 @@ device::CommitFigures GetCommit(WireReader& wire) {
   commit.structures_refit = wire.Get<std::uint64_t>();
   commit.structures_rebuilt = wire.Get<std::uint64_t>();
   commit.structures_time = GetTime(wire);
-  commit.top_level_instances = wire.Get<std::uint64_t>();
-  commit.top_level_time = GetTime(wire);
+  commit.tlas_instances = wire.Get<std::uint64_t>();
+  commit.tlas_time = GetTime(wire);
   return commit;
 }
 
@@ -225,6 +228,23 @@ core::SystemFigures GetSystem(WireReader& wire) {
   return system;
 }
 
+// Writes `device` into `out`, as GetDevice reads it.
+void PutDevice(WireWriter& out, const DeviceFigures& device) {
+  out.PutString(device.name);
+  out.Put(device.fit);
+  PutCommit(out, device.commit);
+  out.Put<std::uint64_t>(device.products.size());
+  for (const DeviceProductFigures& product : device.products) {
+    out.PutPasses(product.passes);
+    out.PutPasses(product.batches);
+    PutTime(out, product.batch_time);
+    PutTime(out, product.time);
+    PutTime(out, product.waiting);
+    out.Put(product.dropped_samples);
+  }
+  PutTime(out, device.waiting);
+}
+
 DeviceFigures GetDevice(WireReader& wire) {
   DeviceFigures device;
   device.name = wire.GetString();
@@ -234,9 +254,12 @@ DeviceFigures GetDevice(WireReader& wire) {
   for (std::uint64_t product = 0; product < products && !wire.HasFailed();
        ++product) {
     DeviceProductFigures& rendered = device.products.emplace_back();
-    rendered.passes = wire.Get<std::uint64_t>();
+    rendered.passes = wire.GetPasses();
+    rendered.batches = wire.GetPasses();
+    rendered.batch_time = GetTime(wire);
     rendered.time = GetTime(wire);
     rendered.waiting = GetTime(wire);
+    rendered.dropped_samples = wire.Get<std::uint64_t>();
   }
   device.waiting = GetTime(wire);
   return device;
@@ -254,16 +277,7 @@ void PutFigures(WireWriter& out, const RenderNodeFigures& figures) {
   PutTime(out, figures.commit);
   out.Put<std::uint64_t>(figures.devices.size());
   for (const DeviceFigures& device : figures.devices) {
-    out.PutString(device.name);
-    out.Put(device.fit);
-    PutCommit(out, device.commit);
-    out.Put<std::uint64_t>(device.products.size());
-    for (const DeviceProductFigures& product : device.products) {
-      out.Put(product.passes);
-      PutTime(out, product.time);
-      PutTime(out, product.waiting);
-    }
-    PutTime(out, device.waiting);
+    PutDevice(out, device);
   }
   PutTime(out, figures.film_wait);
   PutOptional(out, figures.send_buffer_ceiling);

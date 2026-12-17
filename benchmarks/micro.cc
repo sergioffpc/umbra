@@ -5,11 +5,15 @@
 //
 // 1. Quantile and Iqr sort a copy of the values, x₍₀₎ ≤ … ≤ x₍ₙ₋₁₎.
 // 2. The quantile p lies at the fractional position h = (n − 1)·p, counted
-//    from 0, and is x₍⌊h⌋₎ + (h − ⌊h⌋)·(x₍⌊h⌋+1₎ − x₍⌊h⌋₎): the definition
-//    7 of Hyndman and Fan, which R, NumPy and spreadsheets use by default,
-//    so that a value forge or a reader computes from the same repetitions
-//    agrees.
-// 3. The IQR is the quantile at 3/4 minus the one at 1/4.
+//    from 0. The quantile interpolates linearly between the two values
+//    around h. This is definition 7 of Hyndman and Fan, the default of R,
+//    NumPy and spreadsheets. A value that forge or a reader computes from
+//    the same repetitions thus agrees.
+// 3. The IQR is the quantile at 3/4 minus the quantile at 1/4.
+//
+// The quantile of step 2:
+//
+//   Q(p) = x₍⌊h⌋₎ + (h − ⌊h⌋)·(x₍⌊h⌋+1₎ − x₍⌊h⌋₎)
 //
 // Hyndman, R. J. and Fan, Y. "Sample Quantiles in Statistical Packages".
 // The American Statistician 50(4), 1996, pp. 361–365.
@@ -29,7 +33,8 @@
 namespace umbra::bench {
 namespace {
 
-// The quantile `p`, within 0 and 1, of `sorted`, ascending and not empty.
+// The quantile `p` of `sorted`, with `p` in [0, 1]. `sorted` is ascending
+// and not empty.
 double SortedQuantile(const std::vector<double>& sorted, double p) {
   const double position = static_cast<double>(sorted.size() - 1) * p;
   const double below = std::floor(position);

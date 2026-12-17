@@ -1,28 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU uploads what it holds of a prim. See held.h for the row-vector
+// How a GPU uploads what it holds of a prim. See rows.h for the row-vector
 // to column-vector conversion of transforms.
 //
-// 1. A primvar's values and indices are each uploaded into a buffer of
-//    their own; an empty span leaves an empty buffer.
-// 2. A transform is written in RowMajor order, then transposed into the
-//    three rows OptiX takes.
-// 3. Placements are flattened on the host: a KeyRange per instance and
-//    every key one after another, then uploaded in two buffers.
+// 1. Upload a primvar's values and its indices, each into a buffer of its
+//    own. An empty span leaves an empty buffer.
+// 2. Flatten the placements on the host: a KeyRange per instance, and
+//    every key one after another. Upload them in two buffers.
 
 #include "held.h"
 
 #include <driver_types.h>
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "rows.h"
 #include "support.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
@@ -48,18 +46,6 @@ Result<HeldPrimvar> UploadPrimvar(const device::Primvar& primvar,
           [&] { return Replace(held.integers, primvar.integers, stream); })
       .and_then([&] { return Replace(held.indices, primvar.indices, stream); })
       .transform([&] { return std::move(held); });
-}
-
-std::array<float, 12> RowsOf(const std::array<float, 16>& numbers) {
-  // Its first three columns, transposed: row `row` of the result is column
-  // `row` of the matrix, whose fourth entry is the translation's component.
-  std::array<float, 12> rows{};
-  for (std::size_t row = 0; row < 3; ++row) {
-    for (std::size_t column = 0; column < 4; ++column) {
-      rows.at((row * 4) + column) = numbers.at((column * 4) + row);
-    }
-  }
-  return rows;
 }
 
 template <typename Space>
@@ -91,7 +77,7 @@ Result<HeldPlacements> UploadPlacements(
       .transform([&] { return std::move(held); });
 }
 
-// The placements uploaded: of lights and of cameras.
+// The kinds of placement uploaded: of lights and of cameras.
 template Result<HeldPlacements> UploadPlacements(
     std::span<const device::LightInstance> instances, cudaStream_t stream);
 // See the placements of lights.

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how the coordinator sums up a frame
-// (include/umbra/coordinator/frame_report.h), from reports built by hand:
-// the hints it reads from the coordinator's own figures, from each render
-// node's and from the frame's passes, each naming what it is about; the
-// summary line; and the line of the report, whose render nodes' entries
-// hold their raw figures device by device.
+// Tests how the coordinator sums up a frame
+// (include/umbra/coordinator/frame_report.h). Each test builds a frame's
+// report by hand. The tests check three things:
+//
+// 1. The hints. The coordinator reads them from its own figures, from each
+//    render node's figures, and from the frame's passes. Each hint names
+//    what it is about.
+// 2. The summary line.
+// 3. The frame's line of the report. Each render node's entry holds its raw
+//    figures, device by device.
 
 #include "umbra/coordinator/frame_report.h"
 
@@ -30,15 +34,15 @@ namespace {
 
 using render::PhaseTime;
 
-// A KiB.
+// One KiB, in bytes.
 constexpr std::uint64_t kKiB = 1024;
 
-// Render node `number`, of host `host` and `devices` CPU devices, every one
-// of which fit the frame and rendered `passes` passes of its one product
-// in 30 s, with the figures it sent: a healthy machine, its sync taking
-// `sync`.
+// Returns a healthy render node's entry, with the figures it sent. The
+// render node is number `number` on host `host`, with `devices` CPU devices.
+// Each device fits the frame, and renders `passes` passes of the one
+// product in 30 s. The render node's sync takes `sync`.
 RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
-                       std::uint32_t devices, std::uint64_t passes,
+                       std::uint32_t devices, std::uint32_t passes,
                        PhaseTime sync) {
   RenderNodeFrame node;
   node.number = number;
@@ -60,8 +64,11 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
         .fit = render::CommitFit::kFits,
         .commit = {},
         .products = {{.passes = passes,
+                      .batches = 4,
+                      .batch_time = PhaseTime(7.25),
                       .time = PhaseTime(30.0),
-                      .waiting = PhaseTime(1.0)}},
+                      .waiting = PhaseTime(1.0),
+                      .dropped_samples = 0}},
         .waiting = PhaseTime(1.5),
     });
   }
@@ -71,14 +78,15 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   node.measures.rate = static_cast<double>(passes * devices) / 30.0;
   node.measures.film_interval_seconds = 12.0;
   node.measures.film_seconds = 0.25;
-  node.measures.film_fold_seconds = 0.05;
+  node.measures.folding_seconds = 0.05;
   node.figures = figures;
   return node;
 }
 
-// A frame of one product of `samples` samples per pixel, rendered in 30 s
-// by `nodes`, on a healthy coordinator.
-FrameReport ReportOf(std::uint64_t samples,
+// Returns the report of a frame of one product, at `samples` samples per
+// pixel. The render nodes `nodes` render the frame in 30 s, on a healthy
+// coordinator.
+FrameReport ReportOf(std::uint32_t samples,
                      std::vector<RenderNodeFrame> nodes) {
   FrameReport report;
   report.frame = 0;
@@ -99,6 +107,8 @@ FrameReport ReportOf(std::uint64_t samples,
   return report;
 }
 
+// A healthy frame fires no hint. It has 64 passes on 4 devices, and no
+// render node waits or reaches a limit.
 TEST(FrameReportTest, AHealthyFrameFiresNoHint) {
   const FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)),
@@ -106,7 +116,8 @@ TEST(FrameReportTest, AHealthyFrameFiresNoHint) {
   EXPECT_TRUE(ReportHints(report).empty());
 }
 
-// One pass per pixel for 4 devices: 3 had nothing to render.
+// Fewer passes than devices fire too-few-passes. The frame has one pass
+// for 4 devices, so 3 devices render nothing.
 TEST(FrameReportTest, FewerPassesThanDevicesThatFitFireTooFewPasses) {
   const FrameReport report =
       ReportOf(1, {NodeOf(1, "render-01", 2, 1, PhaseTime(2.0)),
@@ -120,8 +131,9 @@ TEST(FrameReportTest, FewerPassesThanDevicesThatFitFireTooFewPasses) {
   EXPECT_EQ(hints.front().figures.at(2).value, 3.0);
 }
 
-// A render node whose kCommitted came after the frame's last pass: its
-// devices count from its own figures, and the hint still fires.
+// A render node that is still committing counts its devices that fit. Its
+// kCommitted message arrives after the frame's last pass. Its devices count
+// from its own figures, and the hint still fires.
 TEST(FrameReportTest, ARenderNodeStillCommittingCountsItsDevicesThatFit) {
   RenderNodeFrame late = NodeOf(2, "render-02", 1, 0, PhaseTime(3.0));
   late.fit = std::nullopt;
@@ -134,9 +146,9 @@ TEST(FrameReportTest, ARenderNodeStillCommittingCountsItsDevicesThatFit) {
   EXPECT_EQ(hints.front().figures.at(1).value, 2.0);
 }
 
-// A render node whose devices waited for its films a tenth of their
-// render, on a connection the coordinator's kernel caps: network-buffer,
-// about it.
+// Devices that wait on their partial films over a capped buffer fire
+// network-buffer, about their render node. The devices wait a tenth of
+// their render. The coordinator's kernel caps the connection's buffer.
 TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
   RenderNodeFrame slow = NodeOf(2, "render-02", 2, 16, PhaseTime(3.0));
   slow.figures->film_wait = PhaseTime(9.0);
@@ -149,8 +161,8 @@ TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
   EXPECT_EQ(hints.front().render_node, "render-02");
 }
 
-// A render node's machine at its container's memory limit: memory-limit,
-// about it.
+// A render node whose machine reaches its container's memory limit fires
+// memory-limit, about that render node.
 TEST(FrameReportTest, ARenderNodesMemoryLimitFiresAboutIt) {
   RenderNodeFrame tight = NodeOf(1, "render-01", 1, 64, PhaseTime(2.0));
   tight.figures->system.memory_limit = std::uint64_t{2} << 30U;
@@ -162,6 +174,9 @@ TEST(FrameReportTest, ARenderNodesMemoryLimitFiresAboutIt) {
   EXPECT_EQ(hints.front().render_node, "render-01");
 }
 
+// The summary line names the slowest sync and every render node lost. Of
+// three render nodes, render node 2 syncs slowest, in 3.5 s. Render node 3
+// is lost when its connection closes.
 TEST(FrameReportTest, TheSummaryNamesTheSlowestSyncAndTheRenderNodesLost) {
   RenderNodeFrame lost = NodeOf(3, "render-03", 1, 4, PhaseTime(0.0));
   lost.figures.reset();
@@ -175,15 +190,16 @@ TEST(FrameReportTest, TheSummaryNamesTheSlowestSyncAndTheRenderNodesLost) {
             std::string::npos)
       << line;
   EXPECT_NE(line.find("3 devices"), std::string::npos) << line;
-  EXPECT_NE(line.find("slowest sync 3.50 s, render node 2 (render-02)"),
+  EXPECT_NE(line.find("\n  slowest sync: 3.50 s, render node 2 (render-02)"),
             std::string::npos)
       << line;
-  EXPECT_NE(line.find("lost render node 3 (render-03)"), std::string::npos)
+  EXPECT_NE(line.find("\n  lost: render node 3 (render-03)"), std::string::npos)
       << line;
 }
 
-// The line holds the frame's figures, then one entry per render node,
-// each device's passes and time waiting for work in it.
+// The frame's line holds the frame's figures, then one entry per render
+// node. Each entry holds each device's passes, batches, and time waiting
+// for work.
 TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
   const FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
@@ -196,7 +212,9 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
   EXPECT_NE(line->find(R"({"name":"cpu1","kind":"cpu","fit":"fits",)"),
             std::string::npos)
       << *line;
-  EXPECT_NE(line->find(R"("passes":16,"products":[{"passes":16,"seconds":30)"),
+  EXPECT_NE(line->find(R"("passes":16,"dropped_samples":0,)"
+                       R"("products":[{"passes":16,"batches":4,)"
+                       R"("batch_seconds":7.25,"seconds":30)"),
             std::string::npos)
       << *line;
   EXPECT_NE(line->find(R"("waiting_seconds":1.5})"), std::string::npos)
@@ -207,9 +225,40 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
   EXPECT_EQ(line->find("hints"), std::string::npos) << *line;
 }
 
-// A render node whose T was held at the longest fires film-interval, its
-// remedy a render farm in a run of several frames; one held at none fires
-// none, as the healthy frame above shows.
+// Each device's entry holds the samples it dropped over the frame, summed
+// over the products. A frame that dropped samples warns once: the total,
+// and the device that dropped the most. A frame that dropped none does not.
+TEST(FrameReportTest, ADroppedSampleIsCountedPerDeviceAndWarned) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)),
+                    NodeOf(2, "render-02", 2, 16, PhaseTime(3.0))});
+  EXPECT_FALSE(DroppedSamplesWarning(report).has_value());
+  remote::RenderNodeFigures& second = *report.render_nodes.at(1).figures;
+  second.devices.at(0).products.front().dropped_samples = 5;
+  second.devices.at(1).products.front().dropped_samples = 30;
+  report.render_nodes.at(0)
+      .figures->devices.at(1)
+      .products.front()
+      .dropped_samples = 2;
+  EXPECT_EQ(DroppedSamplesWarning(report),
+            "Frame 1001: 37 samples dropped as NaN or infinite (most on "
+            "render node 2 (render-02) cpu1)");
+  const auto line = ext::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"({"name":"cpu1","kind":"cpu","fit":"fits",)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("passes":16,"dropped_samples":30,"products")"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("passes":16,"dropped_samples":0,"products")"),
+            std::string::npos)
+      << *line;
+}
+
+// A render node whose T is held at the longest fires film-interval. In a
+// run of several frames, the remedy is a render farm. A T held at no bound
+// fires no hint, as the healthy frame shows.
 TEST(FrameReportTest, AFilmIntervalHeldAtTheLongestFires) {
   FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});

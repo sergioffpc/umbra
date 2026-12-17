@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the hints of include/umbra/render/hints.h, at its public
-// seam: HintsOf, from a frame's statistics and the state of the system,
-// both built by hand, to the hints they fire. A rule is right when it fires
-// where both its figures agree, with the finding and the remedy written
-// out here in full, and stays quiet where only one of them does, or where
-// the phase is too short to be worth a change of the system. A healthy
-// frame fires none.
+// Tests of the hints of include/umbra/render/hints.h, through its public
+// functions. The tests build a frame's statistics, the state of the system
+// and a render node's link by hand, and check the hints they fire.
+//
+// A rule is right when it fires where both of its figures agree. The tests
+// then write out its finding and its remedy in full. A rule is also right
+// when it stays quiet where only one figure agrees. It stays quiet too
+// where the phase is too short to be worth a change of the system. A
+// healthy frame fires no hint.
 
 #include "umbra/render/hints.h"
 
@@ -28,7 +30,7 @@ namespace {
 
 using std::chrono::duration;
 
-// A GiB, a MiB and a KiB.
+// The bytes of a GiB, a MiB and a KiB.
 constexpr std::uint64_t kGiB = 1024ULL * 1024 * 1024;
 constexpr std::uint64_t kMiB = 1024ULL * 1024;
 constexpr std::uint64_t kKiB = 1024;
@@ -36,8 +38,8 @@ constexpr std::uint64_t kKiB = 1024;
 // The size umbra wants for a connection's buffers.
 constexpr std::uint64_t kWanted = 6'250'000;
 
-// A frame of 40 s with one product, beauty.exr, written in 100 ms:
-// healthy, as long as its system is.
+// Returns a frame of 40 s with one product, beauty.exr, written in 100 ms.
+// The frame is healthy, as long as its system is.
 FrameStatistics HealthyFrame() {
   FrameStatistics frame;
   frame.time = duration<double>(40.0);
@@ -52,8 +54,9 @@ FrameStatistics HealthyFrame() {
   return frame;
 }
 
-// The connection to render02 over a frame of 40 s of render: healthy, its
-// buffers may grow to what umbra wants, and it sent almost nothing again.
+// Returns the connection to render02 over a frame of 40 s of render. The
+// connection is healthy: its buffers may grow to what umbra wants, and
+// almost no segment was sent again.
 NodeLink HealthyLink() {
   return {
       .render_node = "render02",
@@ -67,7 +70,7 @@ NodeLink HealthyLink() {
   };
 }
 
-// A load of the stage that took `time`, none of it blocked.
+// Returns a load of the stage that took `time`, none of it blocked on IO.
 LoadStatistics LoadOf(duration<double> time) {
   LoadStatistics load;
   load.time = time;
@@ -75,8 +78,8 @@ LoadStatistics LoadOf(duration<double> time) {
   return load;
 }
 
-// A context with no limit, local files, and the load of a frame after the
-// first.
+// Returns a context with no limit and local files. It holds no load, as
+// for a frame after the first.
 HintContext HealthyContext() {
   HintContext context;
   context.system.major_faults = 12;
@@ -85,6 +88,8 @@ HintContext HealthyContext() {
   return context;
 }
 
+// A healthy machine fires no hint. A frame, a load and a link, all
+// healthy, fire none.
 TEST(HintsTest, AHealthyFrameFiresNone) {
   FrameStatistics frame = HealthyFrame();
   frame.commit.time = duration<double>(4.0);
@@ -94,6 +99,8 @@ TEST(HintsTest, AHealthyFrameFiresNone) {
   EXPECT_TRUE(LinkHintsOf(HealthyLink()).empty());
 }
 
+// memory-limit fires when the limit was reached and pages were read back.
+// The case reaches a 16 GiB limit 37 times, with 18,400 major faults.
 TEST(HintsTest, AMemoryLimitReachedWithMajorFaultsFires) {
   FrameStatistics frame = HealthyFrame();
   frame.peak_rss_bytes = 16'965'120'819;  // 15.8 GiB.
@@ -108,15 +115,15 @@ TEST(HintsTest, AMemoryLimitReachedWithMajorFaultsFires) {
             "18,400 major page faults in the frame; the container's memory "
             "limit, 16.0 GiB, was reached 37 times, against a peak RSS of "
             "15.8 GiB.");
-  // Half again above the limit, the larger of the two: 24 GiB.
+  // 1.5 times the limit, the larger of the two, is 24 GiB.
   EXPECT_EQ(hints.at(0).remedy,
             "Raise the container's memory limit half again above the larger "
-            "of the two:\npodman run --memory=24g ...\ndocker run "
-            "--memory=24g ...");
+            "of the two:\npodman run --memory=24g ...");
 }
 
-// Reaching the limit without reading pages back from the disk held the
-// render back in nothing a hint can show.
+// memory-limit stays quiet without major faults. Reaching the limit
+// without reading pages back held the render back in nothing a hint can
+// show. The case has 500 major faults.
 TEST(HintsTest, AMemoryLimitReachedWithFewMajorFaultsIsQuiet) {
   HintContext context = HealthyContext();
   context.system.major_faults = 500;
@@ -125,6 +132,8 @@ TEST(HintsTest, AMemoryLimitReachedWithFewMajorFaultsIsQuiet) {
   EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
 }
 
+// cpu-limit fires when a limit below the CPUs throttled the frame. The
+// case limits 32 CPUs to 4, throttled 12 s of the frame's 40 s.
 TEST(HintsTest, ACpuLimitThatThrottledTheFrameFires) {
   HintContext context = HealthyContext();
   context.system.cpu_limit = 4.0;
@@ -137,11 +146,12 @@ TEST(HintsTest, ACpuLimitThatThrottledTheFrameFires) {
             "the frame's 40.00 s (30%); its threads may run on 32 CPUs.");
   EXPECT_EQ(hints.at(0).remedy,
             "Give the container the CPUs umbra runs on:\npodman run "
-            "--cpus=32 ...\ndocker run --cpus=32 ...");
+            "--cpus=32 ...");
 }
 
-// A limit of every CPU umbra may run on throttles only work no CPU was
-// free for: raising it would change nothing.
+// cpu-limit stays quiet when the limit is every CPU umbra may run on. Such
+// a limit throttles only work that no CPU was free for, so raising it
+// changes nothing. The case limits 32 CPUs to 32.
 TEST(HintsTest, ACpuLimitOfEveryCpuIsQuiet) {
   HintContext context = HealthyContext();
   context.system.cpu_limit = 32.0;
@@ -149,6 +159,8 @@ TEST(HintsTest, ACpuLimitOfEveryCpuIsQuiet) {
   EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
 }
 
+// load-io fires when the load blocked on IO and the scene is on a network
+// mount. The case blocks 2.1 s of a 3 s load, on NFS.
 TEST(HintsTest, ALoadBlockedOnANetworkMountFires) {
   HintContext context = HealthyContext();
   context.load = LoadOf(duration<double>(3.0));
@@ -166,6 +178,8 @@ TEST(HintsTest, ALoadBlockedOnANetworkMountFires) {
             "of=/dev/null bs=1M\nethtool <interface> | grep Speed");
 }
 
+// write-io fires when a write blocked on IO while umbra wrote to the
+// disk. The case blocks 1.5 s of a 2 s write of 33 MiB.
 TEST(HintsTest, AWriteBlockedOnTheDiskItWroteToFires) {
   FrameStatistics frame = HealthyFrame();
   frame.products.at(0).write.time = duration<double>(2.0);
@@ -182,8 +196,8 @@ TEST(HintsTest, AWriteBlockedOnTheDiskItWroteToFires) {
             "limit: write the run to a faster disk.");
 }
 
-// Blocked all of its time, but for less than a second: not worth a change
-// of the system.
+// write-io stays quiet for a phase under a second, which is not worth a
+// change of the system. The case blocks all of a 0.5 s write.
 TEST(HintsTest, AShortPhaseBlockedOnIoIsQuiet) {
   FrameStatistics frame = HealthyFrame();
   frame.products.at(0).write.time = duration<double>(0.5);
@@ -191,8 +205,9 @@ TEST(HintsTest, AShortPhaseBlockedOnIoIsQuiet) {
   EXPECT_TRUE(HintsOf(frame, HealthyContext()).empty());
 }
 
-// Devices that waited for their films a tenth of their render, on a
-// connection whose buffers a kernel caps: the films crawl.
+// network-buffer fires when devices waited for their films on a capped
+// buffer: the films crawl. The case waits 6 s of 40 s, 15%, on buffers
+// capped at 208 KiB.
 TEST(HintsTest, DevicesWaitingForTheirFilmsOnACappedBufferFire) {
   NodeLink link = HealthyLink();
   link.film_wait = duration<double>(6.0);
@@ -212,15 +227,17 @@ TEST(HintsTest, DevicesWaitingForTheirFilmsOnACappedBufferFire) {
             "net.core.wmem_max=6250000");
 }
 
-// The same waits, on a buffer that may grow to what umbra wants: the
-// films are slow for a reason no limit of a kernel explains.
+// network-buffer stays quiet when the buffer is not capped. The case has
+// the same waits, on a buffer that may grow to what umbra wants. The films
+// are slow for a reason no limit of a kernel explains.
 TEST(HintsTest, DevicesWaitingForTheirFilmsOnAnUncappedBufferAreQuiet) {
   NodeLink link = HealthyLink();
   link.film_wait = duration<double>(6.0);
   EXPECT_TRUE(LinkHintsOf(link).empty());
 }
 
-// A capped buffer the devices hardly waited on costs nothing worth a
+// network-buffer stays quiet when the devices hardly waited. The case caps
+// the buffer, with waits of 0.5 s of 40 s. That costs nothing worth a
 // change of the system.
 TEST(HintsTest, ACappedBufferTheDevicesHardlyWaitedOnIsQuiet) {
   NodeLink link = HealthyLink();
@@ -228,6 +245,8 @@ TEST(HintsTest, ACappedBufferTheDevicesHardlyWaitedOnIsQuiet) {
   EXPECT_TRUE(LinkHintsOf(link).empty());
 }
 
+// retransmissions fires when many segments were sent again. The case sends
+// 2,314 of 128,402 segments again, 1.8%.
 TEST(HintsTest, SegmentsSentAgainToARenderNodeFire) {
   NodeLink link = HealthyLink();
   link.segments_retransmitted = 2'314;
@@ -244,8 +263,9 @@ TEST(HintsTest, SegmentsSentAgainToARenderNodeFire) {
             "<interface>\ntracepath render02");
 }
 
-// One pass per pixel on three render nodes of 4, 2 and 1 devices: 6 of
-// the 7 devices had nothing to render, and the render node of 4 suffices.
+// too-few-passes fires when the frame has fewer passes than devices. The
+// case renders one pass on three render nodes of 4, 2 and 1 devices. 6 of
+// the 7 devices have nothing to render, and the render node of 4 suffices.
 TEST(HintsTest, FewerPassesThanDevicesFire) {
   const std::optional<Hint> hint = TooFewPassesHint({
       .passes = 1,
@@ -272,8 +292,9 @@ TEST(HintsTest, FewerPassesThanDevicesFire) {
             "machines, with --frames=A..B on each.");
 }
 
-// Five passes over render nodes of 4, 2 and 1 devices: the render nodes
-// of 4 and 2 suffice.
+// The too-few-passes remedy counts the render nodes that suffice, those of
+// the most devices first. The case spreads 5 passes over render nodes of
+// 4, 2 and 1 devices: the render nodes of 4 and 2 suffice.
 TEST(HintsTest, TheRemedyCountsTheRenderNodesThatSuffice) {
   const std::optional<Hint> hint = TooFewPassesHint({
       .passes = 5,
@@ -288,8 +309,9 @@ TEST(HintsTest, TheRemedyCountsTheRenderNodesThatSuffice) {
             "machines, with --frames=A..B on each.");
 }
 
-// As many passes as devices keeps every device busy; a render under a
-// second is not worth the change.
+// too-few-passes stays quiet when every device is busy, or the render is
+// short. The cases are 7 passes on 7 devices, and a render of 0.5 s. A
+// render under a second is not worth the change.
 TEST(HintsTest, EnoughPassesOrAShortRenderAreQuiet) {
   EXPECT_FALSE(TooFewPassesHint({.passes = 7,
                                  .devices = 7,
@@ -303,9 +325,11 @@ TEST(HintsTest, EnoughPassesOrAShortRenderAreQuiet) {
                    .has_value());
 }
 
-// Films of 2 s, nearly all of it receiving them, among 4 render nodes
-// within 10% of the coordinator's time need T = 80 s, beyond the 60 s it
-// was held at: a run of several frames is told to render as a render farm.
+// film-interval fires when T is held at the longest, and says the films'
+// time went to receiving them. The case has films of 2 s, 95% of it
+// receiving them, among 4 render nodes. A 10% budget needs T = 80 s,
+// beyond the longest, 60 s. A run of 24 frames is told to render as a
+// render farm.
 TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
   const std::optional<Hint> hint = FilmIntervalHint({
       .render_node = "render-02",
@@ -341,9 +365,10 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
             "--frames=A..B.");
 }
 
-// Films whose time went mostly to folding them say so; a run of one frame is
-// told how many render nodes keep the films within the budget: 4 × 60 s / 80 s,
-// 3 of them.
+// film-interval says when the films' time went mostly to folding them. A
+// run of one frame is told how many render nodes keep the films within the
+// budget. The case folds 1.5 s of each 2 s film. 4 × 60 s / 80 s gives 3
+// render nodes.
 TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheFold) {
   const std::optional<Hint> hint = FilmIntervalHint({
       .render_node = "render-02",
@@ -367,8 +392,9 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheFold) {
             "within 10% of the coordinator's time.");
 }
 
-// A film interval within the longest is the budget kept; no film measured
-// is no finding.
+// film-interval stays quiet when the budget is kept, or no film was
+// measured. The cases ask for T = 12 s, within the longest, and measure
+// films of 0 s.
 TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
   EXPECT_FALSE(FilmIntervalHint({.render_node = "render-02",
                                  .film = duration<double>(0.3),
@@ -390,6 +416,8 @@ TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
                    .has_value());
 }
 
+// A hint's info line indents each line of the remedy under the finding.
+// The case has a remedy of two lines.
 TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {
   const Hint hint{
       .rule = "cpu-limit",
@@ -403,7 +431,9 @@ TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {
             "      podman run --cpus=32 ...");
 }
 
-// The run writes a finding once, though each frame measures it anew.
+// Two hints are the same finding when their rule and render node match,
+// whatever their figures. The run writes a finding once, though each frame
+// measures it anew. The case changes the figures, then the render node.
 TEST(HintsTest, AFindingIsTheSameForTheSameRuleAndRenderNode) {
   Hint first;
   first.rule = "network-buffer";

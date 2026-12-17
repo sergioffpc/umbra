@@ -1,31 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a Hydra material network translates into umbra's neutral material
-// network. What a material, a BSDF and a network are is explained in
-// src/delegate/material.h; color spaces in include/umbra/ext/ocio/ocio.h.
+// Translates a Hydra material network into umbra's neutral material
+// network. src/delegate/material.h explains materials, BSDFs and networks.
+// include/umbra/ext/ocio/ocio.h explains color spaces.
 //
 // How a network translates:
-//   1. Walk the network from the node its surface terminal connects to,
-//      breadth first through the inputs' connections, gathering each node
-//      once: nodes no connection reaches from the surface are left out.
-//      Each gathered node gets its index in the walk, by which connections
-//      name it.
-//   2. Give each node its shader: a MaterialX nodedef id as it is, the
-//      nodedef of a UsdPreviewSurface shader, or else the .oso its
-//      OSL:sourceAsset resolves to. A node with none fails the network.
-//   3. Read each authored parameter: an asset is a texture, resolved by
-//      Ar with its color space; a value of the color role is converted
-//      into ACEScg from its color space; anything else is copied as a
-//      scalar, a string, a vector or matrix of floats, or an array. A type
-//      umbra does not take fails the network.
-//   4. Record each input's connections as (input, upstream node index,
-//      upstream output).
-//   5. Record the surface output, and the other terminals connected
-//      (displacement, volume) for the warnings.
-// A texture or a shader inside a package fails the whole translation with
-// an error that stops the render; anything else that fails is the reason
-// the material renders with the fallback material.
+//
+// 1. Walk the network breadth first, from the node that the surface
+//    terminal connects to, through the inputs' connections. The walk
+//    gathers each node once. It leaves out nodes that no connection
+//    reaches from the surface. Each gathered node gets its index in the
+//    walk, and connections name the node by that index.
+// 2. Give each node its shader, the first that applies:
+//    a. a MaterialX nodedef id, as it is;
+//    b. the nodedef of a UsdPreviewSurface shader;
+//    c. the .oso that its OSL:sourceAsset resolves to.
+//    A node with no shader fails the network.
+// 3. Read each authored parameter:
+//    a. an asset is a texture, which Ar resolves with its color space;
+//    b. a value of the color role converts into ACEScg from its color
+//       space;
+//    c. any other value is copied as a scalar, a string, a vector or matrix
+//       of floats, or an array.
+//    A type that umbra does not take fails the network.
+// 4. Record each input's connections as (input, upstream node index,
+//    upstream output).
+// 5. Record the surface output. Record the other connected terminals, such
+//    as displacement and volume, for the warnings.
+//
+// A texture or a shader inside a package fails the whole translation. Its
+// error stops the render. Any other failure is the reason the material
+// renders with the fallback material.
 
 #include "material.h"
 
@@ -80,11 +86,11 @@ namespace {
 
 using ::umbra::core::Error;
 
-// The MaterialX nodedef of a UsdPreviewSurface node, as MaterialX's
-// libraries/bxdf/usd_preview_surface.mtlx names it; none for a shader
-// that is not UsdPreviewSurface's. The primvar readers map by the type
-// they read: float2 to vector2, the float3 roles (normal, point, vector)
-// to vector3.
+// Returns the MaterialX nodedef of a UsdPreviewSurface node, as MaterialX's
+// libraries/bxdf/usd_preview_surface.mtlx names it. Returns none for a
+// shader that is not UsdPreviewSurface's. The primvar readers map by the
+// type they read. float2 maps to vector2, and the float3 roles (normal,
+// point, vector) to vector3.
 std::optional<std::string> PreviewSurfaceNodeDef(std::string_view shader_id) {
   static constexpr auto kNodeDefs =
       std::to_array<std::pair<std::string_view, std::string_view>>({
@@ -111,8 +117,9 @@ std::optional<std::string> PreviewSurfaceNodeDef(std::string_view shader_id) {
   return std::nullopt;
 }
 
-// The MaterialX nodedef of `shader_id`: a nodedef as it is, or
-// UsdPreviewSurface's; none for another.
+// Returns the MaterialX nodedef of `shader_id`. A nodedef id stays as it
+// is, and a UsdPreviewSurface shader maps to its nodedef. Returns none for
+// any other shader.
 std::optional<std::string> NodeDef(std::string_view shader_id) {
   if (shader_id.starts_with("ND_")) {
     return std::string(shader_id);
@@ -120,9 +127,9 @@ std::optional<std::string> NodeDef(std::string_view shader_id) {
   return PreviewSurfaceNodeDef(shader_id);
 }
 
-// Whether `type_name` ("color3f", "color3f[]") is a type of the color role:
-// a value in a color space, which must be converted into ACEScg; a float3
-// of another role (a normal, a vector) is not.
+// Whether `type_name`, such as "color3f" or "color3f[]", is a type of the
+// color role. A value of the color role is in a color space, and must
+// convert into ACEScg. A float3 of another role, such as a normal, is not.
 bool IsColorType(const pxr::TfToken& type_name) {
   if (type_name.IsEmpty()) {
     return false;
@@ -131,8 +138,9 @@ bool IsColorType(const pxr::TfToken& type_name) {
          pxr::SdfValueRoleNames->Color;
 }
 
-// The value of `value`, a Gf vector or matrix of N components of either
-// `Single` or `Double` precision, as floats; none for another type.
+// Returns `value` as N floats, when it is a Gf vector or matrix of N
+// components. `Single` and `Double` are the two precisions it may have.
+// Returns none for another type.
 template <std::size_t N, typename Single, typename Double>
 std::optional<host::ParameterValue> GfValue(const pxr::VtValue& value) {
   if (value.IsHolding<Single>()) {
@@ -144,7 +152,7 @@ std::optional<host::ParameterValue> GfValue(const pxr::VtValue& value) {
   return std::nullopt;
 }
 
-// The elements of a VtArray of T, as a Container of them; tokens become
+// Copies the elements of a VtArray of T into a Container. Tokens become
 // strings.
 template <typename Container, typename T>
 Container Elements(const pxr::VtArray<T>& array) {
@@ -160,8 +168,9 @@ Container Elements(const pxr::VtArray<T>& array) {
   return elements;
 }
 
-// A scalar or a string; none for another type. A double narrows to a
-// float and a token becomes a string: shaders read float and string.
+// Reads `value` as a scalar or a string. Returns none for another type. A
+// double narrows to a float, and a token becomes a string, because shaders
+// read float and string.
 std::optional<host::ParameterValue> ScalarValue(const pxr::VtValue& value) {
   if (value.IsHolding<bool>()) {
     return value.UncheckedGet<bool>();
@@ -184,7 +193,8 @@ std::optional<host::ParameterValue> ScalarValue(const pxr::VtValue& value) {
   return std::nullopt;
 }
 
-// An array of integers, floats or strings; none for another type.
+// Reads `value` as an array of integers, floats or strings. Returns none
+// for another type.
 std::optional<host::ParameterValue> ArrayValue(const pxr::VtValue& value) {
   if (value.IsHolding<pxr::VtIntArray>()) {
     return Elements<host::HostBuffer<std::int32_t>>(
@@ -205,9 +215,9 @@ std::optional<host::ParameterValue> ArrayValue(const pxr::VtValue& value) {
   return std::nullopt;
 }
 
-// The value of a parameter that is neither a color nor an asset; none for a
-// type umbra does not take. Each reader is tried in turn, the first that
-// takes the value giving it.
+// Reads a parameter that is neither a color nor an asset. Returns none for
+// a type umbra does not take. Each reader is tried in turn, and the first
+// that takes the value gives it.
 std::optional<host::ParameterValue> PlainValue(const pxr::VtValue& value) {
   using Reader = std::optional<host::ParameterValue> (*)(const pxr::VtValue&);
   static constexpr std::array<Reader, 7> kReaders = {
@@ -236,19 +246,19 @@ enum class ColorShape : std::uint8_t {
   kArray,
 };
 
-// The numbers of a color parameter, to convert.
+// The numbers of a color parameter, ready to convert.
 struct ColorNumbers {
-  // Its RGB triples, those of a color array one after another.
+  // The RGB triples. A color array's triples follow one another.
   std::vector<float> rgb;
-  // The alpha of a color4, which is a coverage, not a color, and is not
+  // The alpha of a color4. Alpha is a coverage, not a color, so it is not
   // converted.
   std::optional<float> alpha;
-  // Whether it goes back as one color or as an array.
+  // Whether the numbers go back as one color or as an array.
   ColorShape shape = ColorShape::kSingle;
 };
 
-// The numbers of `value`, a color3, a color4 or a color3 array; none for a
-// value of another type.
+// Returns the numbers of `value`, a color3, a color4 or a color3 array.
+// Returns none for a value of another type.
 std::optional<ColorNumbers> ColorComponents(const pxr::VtValue& value) {
   if (auto rgb = GfValue<3, pxr::GfVec3f, pxr::GfVec3d>(value)) {
     const auto& triple = std::get<std::array<float, 3>>(*rgb);
@@ -281,8 +291,9 @@ std::optional<ColorNumbers> ColorComponents(const pxr::VtValue& value) {
   return std::nullopt;
 }
 
-// The parameter value of `numbers`, once its RGB is converted: a
-// host::Color, a host::ColorAlpha, or a flat array of RGB triples.
+// Returns the parameter value of `numbers`, once its RGB is converted. The
+// value is a host::Color, a host::ColorAlpha, or a flat array of RGB
+// triples.
 host::ParameterValue ColorValue(ColorNumbers numbers) {
   if (numbers.shape == ColorShape::kArray) {
     return host::HostBuffer<float>(numbers.rgb.begin(), numbers.rgb.end());
@@ -298,9 +309,9 @@ host::ParameterValue ColorValue(ColorNumbers numbers) {
   return host::Color{.rgb = rgb};
 }
 
-// The parameter value of `color`, converted into ACEScg from `color_space`,
-// kDefaultColorSpace when empty. Fails with why when OCIO cannot convert
-// it.
+// Converts `color` into ACEScg from `color_space`, and returns its
+// parameter value. An empty `color_space` means kDefaultColorSpace. Fails
+// with the reason when OCIO cannot convert the color.
 std::expected<std::optional<host::ParameterValue>, std::string> ConvertedColor(
     ColorNumbers color, const pxr::TfToken& color_space) {
   if (auto converted = ConvertColorToAcescg(color_space, color.rgb);
@@ -310,78 +321,84 @@ std::expected<std::optional<host::ParameterValue>, std::string> ConvertedColor(
   return ColorValue(std::move(color));
 }
 
-// The node type info key of the .oso shader of an OSL node, as UsdShade
-// gives an info:sourceAsset of the OSL source type.
+// The node type info key of the .oso shader of an OSL node. UsdShade gives
+// it for an info:sourceAsset of the OSL source type.
 const pxr::TfToken& OslSourceAsset() {
   static const pxr::TfToken kName("OSL:sourceAsset");
   return kName;
 }
 
-// Translates the nodes of one network, gathering the textures that do not
-// resolve and the error that stops the render.
+// Translates the nodes of one network. It gathers the textures that do not
+// resolve, and the error that stops the render.
 class Translator {
  public:
-  // Translates `network`, which must outlive it.
+  // Translates `network`, which must outlive the translator.
   explicit Translator(
       const pxr::HdMaterialNetworkInterface& network UMBRA_LIFETIMEBOUND)
       : network_(&network) {}
 
-  // Translates the network: see TranslateMaterial. Call it once.
+  // Translates the network, as TranslateMaterial says. Call it once.
   std::expected<TranslatedMaterial, Error> Translate();
 
  private:
-  // The nodes the surface reaches through its connections, itself first,
-  // each once, in breadth-first order; empty when no surface is connected.
+  // Returns the nodes that the surface reaches through its connections, in
+  // breadth-first order. The surface node comes first, and each node comes
+  // once. Empty when no surface is connected.
   [[nodiscard]] pxr::TfTokenVector SurfaceNodes() const;
-  // The nodes the inputs of the node `name` connect to.
+  // Returns the nodes that the inputs of the node `name` connect to.
   [[nodiscard]] pxr::TfTokenVector Upstream(const pxr::TfToken& name) const;
-  // The network of the nodes `names`, in that order, with its surface;
-  // fails with why on the first node that does not translate.
+  // Builds the network of the nodes `names`, in that order, with its
+  // surface. Fails with the reason on the first node that does not
+  // translate.
   std::expected<host::MaterialNetwork, std::string> Network(
       const pxr::TfTokenVector& names);
-  // The output the surface is; fails when there is none.
+  // Returns the output that the surface terminal connects to. Fails when
+  // there is none.
   std::expected<host::NodeOutput, std::string> Surface();
-  // The path of the prim of the node `name`.
+  // Returns the path of the prim of the node `name`.
   [[nodiscard]] pxr::SdfPath NodePath(const pxr::TfToken& name) const;
-  // The node `name`: its shader, its parameters and its connections; fails
-  // with why it does not translate, naming the node's path.
+  // Translates the node `name`: its shader, its parameters and its
+  // connections. Fails with the reason, naming the node's path.
   std::expected<host::MaterialNode, std::string> Node(const pxr::TfToken& name);
-  // The connections of every input of the node `name`.
+  // Returns the connections of every input of the node `name`.
   [[nodiscard]] std::expected<std::vector<host::Connection>, std::string>
   Connections(const pxr::TfToken& name) const;
-  // The connections of the input `input` of the node `name`: an input may
-  // connect to several outputs. Fails when one is to a node outside the
-  // walk.
+  // Returns the connections of the input `input` of the node `name`. An
+  // input may connect to several outputs. Fails when a connection leads to
+  // a node outside the walk.
   [[nodiscard]] std::expected<std::vector<host::Connection>, std::string>
   Connect(const pxr::TfToken& name, const pxr::TfToken& input) const;
   // Gives `node` its kind and its shader.
   std::expected<void, std::string> AssignShader(const pxr::TfToken& name,
                                                 host::MaterialNode& node);
-  // Gives `node` the .oso its OSL:sourceAsset resolves to; fails when it is
-  // not an asset, does not resolve or is OSL source, not compiled.
+  // Gives `node` the .oso that its OSL:sourceAsset resolves to. Fails when
+  // OSL:sourceAsset is not an asset, does not resolve, or is OSL source
+  // that is not compiled.
   std::expected<void, std::string> AssignOslShader(const pxr::TfToken& name,
                                                    host::MaterialNode& node);
-  // The value of the parameter `param` of the node `name`, of `node`; none
-  // when it is dropped (empty, or a texture that does not resolve).
+  // Reads the parameter `param` of the node `name`, whose translation is
+  // `node`. Returns none when the parameter is dropped: empty, or a texture
+  // that does not resolve.
   std::expected<std::optional<host::ParameterValue>, std::string> Value(
       const pxr::TfToken& name, const host::MaterialNode& node,
       const pxr::TfToken& param);
-  // The texture `asset` of the node `name`, of `node`, with the color space
-  // of its texels: `color_space` as authored, else the node's default.
-  // None when it is empty or does not resolve; fails when its color space
-  // is not in the OCIO config.
+  // Reads the texture `asset` of the node `name`, whose translation is
+  // `node`. The texture carries the color space of its texels:
+  // `color_space` as authored, else the node's default. Returns none when
+  // the asset is empty or does not resolve. Fails when the color space is
+  // not in the OCIO config.
   std::expected<std::optional<host::ParameterValue>, std::string> Texture(
       const pxr::TfToken& name, const host::MaterialNode& node,
       const pxr::SdfAssetPath& asset, const pxr::TfToken& color_space);
-  // The absolute file of an asset of the node `name`, or none when it does
-  // not resolve. An asset inside a package records the error that stops
-  // the render.
+  // Returns the absolute file of an asset of the node `name`, or none when
+  // the asset does not resolve. An asset inside a package records the
+  // error that stops the render.
   std::optional<std::string> Resolve(const pxr::TfToken& name,
                                      const pxr::SdfAssetPath& asset);
 
-  // The network translated, not owned.
+  // The network being translated, not owned.
   const pxr::HdMaterialNetworkInterface* network_;
-  // The index in the host network of each node the walk gathered.
+  // The index in the host network of each node that the walk gathered.
   std::map<pxr::TfToken, std::size_t> indices_;
   // See TranslatedMaterial::unresolved.
   std::vector<UnresolvedTexture> unresolved_;
@@ -394,8 +411,8 @@ std::expected<TranslatedMaterial, Error> Translator::Translate() {
   for (std::size_t i = 0; i < names.size(); ++i) {
     indices_.emplace(names.at(i), i);
   }
-  // Network runs before `unresolved_` is moved: the member initializers
-  // run in order.
+  // Network runs before `unresolved_` is moved, because designated
+  // initializers run in order.
   TranslatedMaterial translated{
       .network = Network(names),
       .unresolved = std::move(unresolved_),
@@ -404,7 +421,7 @@ std::expected<TranslatedMaterial, Error> Translator::Translate() {
   if (fatal_.has_value()) {
     return std::unexpected(*fatal_);
   }
-  // Only the surface is translated; the others are noted when connected.
+  // Only the surface translates. Other terminals are noted when connected.
   for (const pxr::TfToken& terminal : network_->GetTerminalNames()) {
     if (terminal != pxr::HdMaterialTerminalTokens->surface &&
         network_->GetTerminalConnection(terminal).first) {
@@ -422,6 +439,8 @@ pxr::TfTokenVector Translator::SurfaceNodes() const {
   }
   pxr::TfTokenVector nodes = {surface.upstreamNodeName};
   // `nodes` grows as the walk finds the nodes upstream of those it holds.
+  // The loop reads `nodes` in order as it appends, so the walk is breadth
+  // first.
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     const pxr::TfTokenVector upstream = Upstream(nodes.at(i));
     for (const pxr::TfToken& node :
@@ -557,7 +576,8 @@ std::expected<std::vector<host::Connection>, std::string> Translator::Connect(
 
 std::expected<void, std::string> Translator::AssignShader(
     const pxr::TfToken& name, host::MaterialNode& node) {
-  // A MaterialX nodedef first, then OSL, as ShaderSourceTypes orders them.
+  // Tries a MaterialX nodedef first, then OSL, as ShaderSourceTypes orders
+  // them.
   const pxr::TfToken shader_id = network_->GetNodeType(name);
   if (std::optional<std::string> nodedef = NodeDef(shader_id.GetString())) {
     node.kind = host::ShaderKind::kMaterialX;
@@ -608,8 +628,8 @@ std::optional<std::string> Translator::Resolve(const pxr::TfToken& name,
     if (!fatal_.has_value()) {
       fatal_ = std::move(file.error());
     }
-    // Returns a value, so that the walk goes on; the fatal error discards
-    // the translation anyway.
+    // Returns a value, so the walk goes on. The fatal error discards the
+    // translation anyway.
     return asset.GetResolvedPath();
   }
   return std::move(*file);
@@ -628,8 +648,8 @@ Translator::Value(const pxr::TfToken& name, const host::MaterialNode& node,
     return Texture(name, node, value.UncheckedGet<pxr::SdfAssetPath>(),
                    data.colorSpace);
   }
-  // A color of a type ColorComponents does not take (a color4 array) is
-  // read as a plain value, unconverted, and fails there.
+  // A color of a type that ColorComponents does not take, such as a color4
+  // array, is read as a plain value, unconverted. It fails there.
   if (IsColorType(data.typeName)) {
     if (std::optional<ColorNumbers> color = ColorComponents(value)) {
       return ConvertedColor(std::move(*color), data.colorSpace);
@@ -658,7 +678,8 @@ Translator::Texture(const pxr::TfToken& name, const host::MaterialNode& node,
     });
     return std::nullopt;
   }
-  // UsdPreviewSurface's texture reader defaults to auto, as it defines.
+  // UsdPreviewSurface's texture reader defaults to auto, as its
+  // specification defines.
   auto resolved_space = TextureColorSpace(
       color_space, *file,
       node.shader == "ND_UsdUVTexture" ? "auto" : kDefaultColorSpace);

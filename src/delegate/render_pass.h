@@ -1,27 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's render pass and render buffers in Hydra: one pass per render
-// product, which prepares the product's sample passes
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md) for
-// the devices, which render a frame's products in order, each moving to
-// the next product as it finds no pass left in its own
-// (src/delegate/frame_render.h). And the render buffers it fills, float32
-// over the product's data window, created by the delegate rather than as
-// bprims.
+// umbra's render pass and render buffers in Hydra. There is one render pass
+// per render product. It prepares the product's sample passes for the
+// devices (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+// The devices render a frame's products in order. Each device moves to the
+// next product as it finds no pass left in its own
+// (src/delegate/frame_render.h). The render pass fills render buffers of
+// float32 over the product's data window. The delegate creates them, rather
+// than Hydra as bprims.
 //
 // A render buffer holds one render var of a product, one quantity per pixel
-// (see include/umbra/render/render_vars.h); Hydra binds it to the pass by its
-// AOV name. On a render node, the coordinator hands out the product's
-// sample passes in blocks, which feed the counter the devices take them
-// from, and the devices render them into their films as running means; a
-// partial film merges the films the devices handed over, each pixel the
-// mean of the devices' means weighted by their counts of it, into the render
-// buffers, from which it goes to the coordinator (see
-// include/umbra/device/product_passes.h and
-// include/umbra/device/film_layout.h). The coordinator folds the partial films,
-// denoises and writes them; the buffers of the denoise's inputs the product has
-// no var of are there for it.
+// (include/umbra/render/render_vars.h). Hydra binds it to the pass by its AOV
+// name. On a render node, a product's passes flow like this:
+//
+// 1. The coordinator hands out the product's sample passes in blocks.
+// 2. The blocks feed the counter that the devices take passes from.
+// 3. The devices render the passes into their device films as running means.
+// 4. A partial film merges the device films into the render buffers. Each
+//    pixel is the mean of the devices' means, weighted by their counts.
+// 5. The partial film goes from the render buffers to the coordinator
+//    (include/umbra/device/product_passes.h,
+//    include/umbra/device/film_layout.h).
+//
+// The coordinator folds the partial films, denoises them and writes them. The
+// buffers of the denoise inputs that the product has no var of are there for
+// the denoise.
 
 #pragma once
 
@@ -61,73 +65,78 @@ namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
 
-// The render buffer of one render var of a product: float32, with 1 to 4
-// channels per pixel, over the product's data window, the pixels row by row
-// from its top left. It lives in host memory, and is always mapped.
+// The render buffer of one render var of a product. It holds float32, with 1
+// to 4 channels per pixel, over the product's data window. The pixels run row
+// by row from the window's top left. It lives in host memory, and is always
+// mapped.
 class RenderBuffer final : public pxr::HdRenderBuffer {
  public:
-  // An empty buffer, named `buffer_id`; Allocate gives it its pixels.
+  // An empty buffer, named `buffer_id`. Allocate gives it its pixels.
   explicit RenderBuffer(const pxr::SdfPath& buffer_id);
 
   // Allocates `dimensions` (width, height, 1) pixels of `format`, a float32
-  // format, and sets them to 0. Fails for another format, a depth other
+  // format, and sets them to 0. It fails for another format, a depth other
   // than 1, or multisampling.
   bool Allocate(const pxr::GfVec3i& dimensions, pxr::HdFormat format,
                 // NOLINTNEXTLINE(umbra-bool-parameter): Hydra's interface.
                 bool multi_sampled) override;
   [[nodiscard]] unsigned int GetWidth() const override;
   [[nodiscard]] unsigned int GetHeight() const override;
-  // Always 1: a render buffer is a 2D image.
+  // Always 1, because a render buffer is a 2D image.
+  // NOLINTNEXTLINE(umbra-unit-geometry): Hydra's interface, in pixels.
   [[nodiscard]] unsigned int GetDepth() const override;
   [[nodiscard]] pxr::HdFormat GetFormat() const override;
-  // Always false: each pixel holds one value per channel, already filtered.
+  // Always false. Each pixel holds one value per channel, already filtered.
   [[nodiscard]] bool IsMultiSampled() const override;
-  // The pixels, in host memory: mapping copies nothing, and Unmap does
+  // The pixels, in host memory. Mapping copies nothing, and Unmap does
   // nothing.
   void* Map() override;
   void Unmap() override;
   [[nodiscard]] bool IsMapped() const override;
-  // Nothing to resolve, as nothing is multisampled.
+  // Does nothing, because nothing is multisampled.
   void Resolve() override;
-  // Always true: what a buffer holds is a partial film's merge, whole as it
+  // Always true. A buffer holds a partial film's merge, which is whole as it
   // is.
   [[nodiscard]] bool IsConverged() const override;
 
-  // Its values: width × height × channels floats, valid until the next
-  // Allocate; the merge of a partial film writes them.
+  // The buffer's values: width × height × channels floats. They are valid
+  // until the next Allocate. The merge of a partial film writes them.
   [[nodiscard]] std::span<float> pixels() UMBRA_LIFETIMEBOUND {
     return pixels_;
   }
   [[nodiscard]] std::span<const float> pixels() const UMBRA_LIFETIMEBOUND {
     return pixels_;
   }
-  // The values per pixel, 1 to 4; 0 before Allocate.
+  // The values per pixel, 1 to 4. It is 0 before Allocate.
   [[nodiscard]] std::uint32_t channels() const { return channels_; }
 
  protected:
   // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the
   // name of the method OpenUSD has render buffers override.
-  // Frees the pixels, leaving the buffer as constructed.
+  // Frees the pixels, and leaves the buffer as constructed.
   void _Deallocate() override;
   // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
  private:
-  // In pixels: the product's data window.
+  // The product's data window, in pixels.
   unsigned int width_ = 0;
   unsigned int height_ = 0;
   // See channels().
   std::uint32_t channels_ = 0;
-  // The float32 format of channels_; invalid before Allocate.
+  // The float32 format of channels_. It is invalid before Allocate.
   pxr::HdFormat format_ = pxr::HdFormatInvalid;
-  // Row by row from the data window's top left, the channels of a pixel
-  // together.
+  // The pixels, row by row from the data window's top left. The channels of
+  // a pixel sit together.
   std::vector<float> pixels_;
 };
 
-// Where a product's passes come from and where its films go: the render
-// node's ProductPasses, the product's index among the frame's there, and
-// the feed of its passes, ProductPasses::FeedOf of that index. All outlive
-// the product's render.
+// Where a product's passes come from and where its films go:
+//
+// - the render node's ProductPasses;
+// - the product's index among the frame's products there;
+// - the feed of its passes, ProductPasses::FeedOf of that index.
+//
+// All of them outlive the product's render.
 struct ProductSource {
   // See ProductSource.
   device::ProductPasses* passes;
@@ -135,41 +144,48 @@ struct ProductSource {
   device::PassFeed* feed;
 };
 
-// The source a device renders for the render var whose AOV is `name`; none
-// for denoised, lpe, primvar and a name umbra does not know, whose
-// buffers no device fills.
+// The source that a device renders for the render var with the AOV name
+// `name`. It is empty for denoised, lpe, primvar and a name that umbra does
+// not know. No device fills their buffers.
 [[nodiscard]] std::optional<device::VarSource> RenderedSourceOf(
     const pxr::TfToken& name);
 
-// The float32 format of `channels` channels, 1 to 4; HdFormatInvalid for
-// any other count.
+// The float32 format of `channels` channels, 1 to 4. It is HdFormatInvalid
+// for any other count.
 [[nodiscard]] pxr::HdFormat FloatFormat(std::uint32_t channels);
 
-// The name of the AOV of a var of `source`, which binds its render buffer:
-// "color", "depth", "normal", "albedo"; "denoised" for those the
-// coordinator denoises, and "lpe" and "primvar" for those that no device
-// renders.
+// The AOV name of a render var of `source`, which binds its render buffer.
+// It is "color", "depth", "normal" or "albedo". It is "denoised" for the
+// vars that the coordinator denoises. It is "lpe" or "primvar" for vars that
+// no device renders.
 [[nodiscard]] pxr::TfToken AovName(RenderVarSource source);
 
 // The render pass of one render product. Each Execute prepares the product
-// SetProduct gave it, for the devices to render into the render buffers
-// bound to the pass state's AOVs, those of AOVs no device renders left at
-// 0: its frame parameters, its pass counter, fed by its source's feed,
-// whatever the number of passes it hands out, and one film per device,
-// which the devices swap and zero, and which the source's ProductPasses
-// takes as partial films while they render and once more as the product
-// ends (device::PartialFilms). The render task then hands every product of
-// the frame to the devices (FramePipeline), and tells each pass as its
-// product starts, becomes the oldest and is finished. Its render is a
-// phase, "Rendering <file>", whose sample passes the devices count, "37/256
-// spp", from the first device that starts it; its line shows once the
-// product is the oldest, after the lines of the products before it, and
-// ends with the pixels. The phase keeps its figures, each device's passes,
-// time and waits for passes, in the product's statistics as it ends.
+// that SetProduct gave it. The devices render it into the render buffers
+// bound to the pass state's AOV names. The buffers of vars that no device
+// renders stay at 0. Execute prepares:
+//
+// - the product's frame parameters;
+// - its pass counter, fed by its source's feed, whatever the number of
+//   passes the feed hands out;
+// - one host film per device. The devices swap and zero them. The source's
+//   ProductPasses takes them as partial films while the devices render, and
+//   once more as the product ends (device::PartialFilms).
+//
+// The render task then hands every product of the frame to the devices
+// (FramePipeline). It tells each pass as its product starts, becomes the
+// oldest, and is finished.
+//
+// The product's render is a phase, "Rendering <file>". The devices count its
+// sample passes, as in "37/256 spp", from the first device that starts it.
+// The phase's line shows once the product is the oldest, after the lines of
+// the products before it. The line ends with the pixels. As the phase ends,
+// it keeps its figures in the product's statistics. The figures are each
+// device's passes, time, and waits for passes.
 class RenderPass final : public pxr::HdRenderPass {
  public:
-  // Renders on `devices`, which outlive it. `collection` is Hydra's and
-  // unused: the devices render whatever the commit gave them.
+  // Renders on `devices`, which outlive the pass. `collection` is Hydra's
+  // and unused. The devices render whatever the commit gave them.
   RenderPass(pxr::HdRenderIndex* index,
              const pxr::HdRprimCollection& collection,
              std::span<device::Device* const> devices UMBRA_LIFETIMEBOUND);
@@ -179,63 +195,69 @@ class RenderPass final : public pxr::HdRenderPass {
   RenderPass& operator=(RenderPass&&) = delete;
   ~RenderPass() override;
 
-  // The product the next Execute prepares, with the frame parameters of the
-  // frame, which give the shutter, the statistics its phase fills, and
-  // where its passes come from and its films go; all outlive its render.
+  // Sets the product that the next Execute prepares. `frame` is the frame's
+  // parameters, which give the shutter. `statistics` is what the product's
+  // phase fills. `source` says where its passes come from and its films go.
+  // All of them outlive the product's render.
   void SetProduct(
       const RenderProduct& product UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const device::FrameParameters& frame UMBRA_LIFETIME_CAPTURE_BY_THIS,
       render::ProductStatistics& statistics UMBRA_LIFETIME_CAPTURE_BY_THIS,
       ProductSource source);
 
-  // The render of the product the last Execute prepared, for the
-  // FramePipeline; null when none is prepared: before Execute, when it
-  // failed, as TakeResult then says, and once the product is finished. It
-  // stays valid until Finish.
+  // The render of the product that the last Execute prepared, for the
+  // FramePipeline. It stays valid until Finish. It is null when none is
+  // prepared:
+  //
+  // - before Execute;
+  // - when Execute failed, as TakeResult then says;
+  // - once the product is finished.
   [[nodiscard]] const ProductRender* UMBRA_NULLABLE render() const;
 
-  // The product starts, on the thread of the first device to reach it:
-  // its phase begins, counting the passes rendered. See
+  // Starts the product, on the thread of the first device to reach it. The
+  // product's phase begins, and counts the passes rendered. See
   // ProductEvents::Started.
   void Start();
-  // The product is the oldest of the frame not finished, on the calling
-  // thread: its phase shows its line.
+  // Shows the product's line, on the calling thread, once the product is the
+  // oldest of the frame not finished.
   void Show();
-  // Every device has returned from the product, which ended as `end`, the
-  // last at `returned`, on the calling thread: unless it was not started or
-  // failed, ends its phase, keeping its figures, and has the source's
-  // ProductPasses take the last of its partial films. A failed product's
+  // Finishes the product on the calling thread, once every device has
+  // returned from it. The product ended as `end`, and the last device
+  // returned at `returned`. Unless the product was not started or failed,
+  // Finish ends its phase and keeps its figures. Then the source's
+  // ProductPasses takes the last of its partial films. A failed product's
   // error is the failing device's, which the FramePipeline gives.
   void Finish(ProductEnd end, std::chrono::steady_clock::time_point returned);
 
-  // What the last Execute and Finish gave: fails with what stopped
+  // What the last Execute and Finish gave. It fails with what stopped
   // Execute.
   [[nodiscard]] std::expected<void, core::Error> TakeResult();
 
  protected:
   // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the
   // name of the method OpenUSD has render passes override.
-  // Prepares the render of the product SetProduct gave into the buffers
-  // `state` binds, keeping a failure for TakeResult; ignores `render_tags`,
-  // which the sync has already applied.
+  // Prepares the render of the product that SetProduct gave, into the
+  // buffers that `state` binds. It keeps a failure for TakeResult. It
+  // ignores `render_tags`, which the sync has already applied.
   void _Execute(const pxr::HdRenderPassStateSharedPtr& state,
                 const pxr::TfTokenVector& render_tags) override;
   // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
  private:
-  // The product's render, as Execute prepares it; defined in the source.
+  // The product's render, as Execute prepares it. It is defined in the
+  // source.
   struct Prepared;
 
-  // Ends the phase of `prepared`'s product, which ended as `end`, the last
-  // device at `returned`, keeping the render's figures in the product's
-  // statistics.
+  // Ends the phase of `prepared`'s product, which ended as `end`. The last
+  // device returned at `returned`. It keeps the render's figures in the
+  // product's statistics.
   void Conclude(Prepared& prepared, ProductEnd end,
                 std::chrono::steady_clock::time_point returned);
 
   // The devices that render, each on a host thread of its own.
   std::span<device::Device* const> devices_;
-  // What SetProduct gave: null until it is called, and must not be at
-  // Execute.
+  // What SetProduct gave. They are null until SetProduct, and must not be
+  // null at Execute.
   const RenderProduct* UMBRA_NULLABLE product_ = nullptr;
   const device::FrameParameters* UMBRA_NULLABLE frame_ = nullptr;
   render::ProductStatistics* UMBRA_NULLABLE statistics_ = nullptr;

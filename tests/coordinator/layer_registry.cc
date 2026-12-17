@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The layer registry's answer, read through SdfLayer::Find, which finds a
+// Reads the layer registry through SdfLayer::Find. SdfLayer::Find finds a
 // layer without opening it.
 
 #include "layer_registry.h"

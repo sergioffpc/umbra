@@ -2,19 +2,21 @@
 // Copyright The Umbra Authors
 //
 // `umbra encode [--settings=<prim>] [--root=<dir>] [--layer=<name>] <scene>`
-// reads the scene's render settings, finds the frames of each product in every
-// completed run directory of frames of the scene and settings
-// (include/umbra/resume/run_directory.h), the `1-24/` and `25-48/` of two
-// render farm tasks alike, and encodes them into one HDR10 AV1 movie per
-// product, `<product>.mp4` in the settings' directory beside the run
+// encodes the frames of a scene's runs into one movie per render product.
+// The command reads the scene's render settings. It finds each product's
+// frames in every completed run directory of that scene and those settings
+// (include/umbra/resume/run_directory.h). The `1-24/` and `25-48/` of two
+// render farm tasks count alike. Each movie is HDR10 AV1, named
+// `<product>.mp4`. It goes in the settings' directory, beside the run
 // directories (apps/umbra/movies.h, include/umbra/movie/encode.h).
 //
-// 1. Check its options, then initialize the libraries.
-// 2. Read the render settings from the scene's layers and check, before
-//    encoding anything, that no run directory holds a checkpoint, that
-//    every product has its frames, none in two run directories and none
-//    missing, and that no movie's file exists.
-// 3. Encode each movie in two passes, each ending with its summary line.
+// 1. Check the options, then initialize the libraries.
+// 2. Read the render settings from the scene's layers. Before it encodes
+//    anything, the command checks that:
+//    a. no run directory holds a checkpoint;
+//    b. every product has each of its frames, in exactly one run directory;
+//    c. no movie's file exists.
+// 3. Encode each movie in two passes. A summary line ends each movie.
 
 #pragma once
 
@@ -28,8 +30,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::commands {
 
-// The options of `umbra encode`; --root is checked by ParseEncode, --layer
-// by movie::ReadSequence.
+// The options of `umbra encode`. ParseEncode checks --root, and
+// movie::ReadSequence checks --layer.
 inline constexpr std::array<cli::OptionSpec, 4> kEncodeOptions = {
     cli::ValueOption('\0', "settings", "prim", {},
                      "the RenderSettings prim the run rendered with "
@@ -54,8 +56,9 @@ inline constexpr cli::CommandSpec kEncodeCommand = {
     .argument_choices = {},
 };
 
-// Runs `encode`, the command `umbra encode`: plans its movies, then encodes
-// each, ending with its summary line. Gives umbra's exit status.
+// Runs `encode`, the command line of `umbra encode`. It plans the movies,
+// then encodes each and ends it with a summary line. Returns umbra's exit
+// status.
 int Encode(const cli::ParsedCommand& encode);
 
 }  // namespace umbra::commands

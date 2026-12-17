@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a cluster token is read from its text and kept: the text is checked
-// character by character, so that an error names what is wrong without
-// echoing the secret, and its bytes are wiped (ext::sodium::Wipe) before
-// the memory that held them is freed or reused. The challenge-response it
-// keys is in include/umbra/cluster/token.h.
+// How a cluster token is read from its text and kept. The reader checks
+// the text character by character. An error then names what is wrong
+// without echoing the token. The token's bytes are wiped
+// (ext::sodium::Wipe) before their memory is freed or reused. The
+// challenge-response that the token keys is in include/umbra/cluster/token.h.
 
 #include "umbra/cluster/token.h"
 
@@ -28,13 +28,13 @@ namespace {
 using core::Error;
 using core::ErrorCode;
 
-// Whether `character` may be in a token: printable ASCII, from '!' to '~',
-// neither a space nor a control character.
+// Whether `character` may be in a token: printable ASCII from '!' to '~'.
+// A space and a control character are refused.
 bool IsTokenCharacter(char character) {
   return character > ' ' && character <= '~';
 }
 
-// The kInvalidArgument error of a token that is `what`.
+// The kInvalidArgument error of a token, whose message ends with `what`.
 Error Invalid(std::string_view what) {
   return {ErrorCode::kInvalidArgument,
           std::format("the cluster token {}", what)};

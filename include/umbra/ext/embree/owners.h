@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Owners of Embree's handles: the process's device, which Initialize
-// creates, and the scenes and geometries built with it.
+// Owners of Embree's scenes and geometries, and access to the process's
+// Embree device, which Initialize creates and embree.cc owns.
 //
-// Embree counts references to its handles, and an owner releases its own
-// reference only. See src/device/cpu/trace.h for the scenes the CPU device
+// Embree counts references to its handles. An owner releases only its own
+// reference. See src/device/cpu/trace.h for the scenes the CPU device
 // builds.
 
 #pragma once
@@ -21,16 +21,16 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::embree {
 
-// The device Initialize created; null before it. It lives until the process
-// exits, and every scene is made with it.
+// The Embree device that Initialize created, or null before Initialize. The
+// Embree device lives until the process exits. Every scene is made with it.
 [[nodiscard]] RTCDevice UMBRA_NULLABLE ProcessDevice();
 
-// An Embree scene, released when it is destroyed: a BVH once committed,
-// bottom level or top level.
+// An Embree scene, released when its owner is destroyed. Once committed, the
+// scene is a BVH: a BLAS or a TLAS.
 using Scene = core::HandleOwner<RTCScene, rtcReleaseScene>;
 
-// An Embree geometry, released when it is destroyed. A scene it is attached
-// to holds a reference of its own.
+// An Embree geometry, released when its owner is destroyed. A scene the
+// geometry is attached to holds a reference of its own.
 using Geometry = core::HandleOwner<RTCGeometry, rtcReleaseGeometry>;
 
 }  // namespace umbra::ext::embree

@@ -3,8 +3,8 @@
 //
 // How `umbra completion` prints the script of its shell. See
 // apps/umbra/commands/completion.h. The parser has already checked that
-// each argument is a shell of kShells; bash being the only one, its script
-// is the one printed.
+// each argument is a shell of kShells. bash is the only one, so the
+// command prints bash's script.
 
 #include "commands/completion.h"
 

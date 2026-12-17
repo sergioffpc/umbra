@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Checks include/umbra/sampling/spectral_density.h. The four densities of one
+// sample are of one measure and space, and keep the order of the path's
+// wavelengths. Their mean is the density of the sample, whichever wavelength
+// led. The four are laid out as four floats, as a GPU and a SIMD register read
+// them.
+
+#include "umbra/sampling/spectral_density.h"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <type_traits>
+
+#include "umbra/math/spaces.h"
+#include "umbra/sampling/density.h"
+
+namespace umbra::sampling {
+namespace {
+
+using Directional = SolidAngleDensity<math::World>;
+using Surface = AreaDensity<math::World>;
+
+// Whether SpectralDensity<`Held`> is a type.
+template <typename Held>
+concept HasSpectralDensity = requires { typename SpectralDensity<Held>; };
+
+// Four densities are densities, of one measure and space, and neither raw
+// numbers nor probabilities.
+static_assert(HasSpectralDensity<Directional>);
+static_assert(HasSpectralDensity<WavelengthDensity>);
+static_assert(!HasSpectralDensity<float>);
+static_assert(!HasSpectralDensity<Probability>);
+static_assert(!std::is_constructible_v<SpectralDensity<Directional>, Surface>);
+static_assert(!std::is_constructible_v<SpectralDensity<Directional>,
+                                       SpectralDensity<Surface>>);
+
+// One density is not four by accident: a sampler that does not depend on
+// wavelength says so.
+static_assert(
+    !std::is_convertible_v<Directional, SpectralDensity<Directional>>);
+static_assert(!std::is_convertible_v<float, SpectralWeight>);
+
+static_assert(sizeof(SpectralDensity<Directional>) == 4 * sizeof(float));
+static_assert(sizeof(SpectralWeight) == 4 * sizeof(float));
+
+TEST(SpectralDensityTest, RepeatsADensityThatDoesNotDependOnWavelength) {
+  const SpectralDensity<Directional> density(Directional(0.5F));
+  for (const Directional lane : density.Lanes()) {
+    EXPECT_EQ(lane, Directional(0.5F));
+  }
+  EXPECT_EQ(density.Mean(), Directional(0.5F));
+}
+
+TEST(SpectralDensityTest, KeepsTheOrderOfTheWavelengths) {
+  const std::array lanes{Directional(1.0F), Directional(0.0F),
+                         Directional(2.0F), Directional(5.0F)};
+  const SpectralDensity<Directional> density(lanes);
+  EXPECT_EQ(density.Lanes(), lanes);
+  EXPECT_EQ(density.Mean(), Directional(2.0F));
+}
+
+TEST(SpectralWeightTest, HoldsAWeightPerWavelength) {
+  const std::array lanes{0.25F, 0.5F, 0.75F, 1.0F};
+  EXPECT_EQ(SpectralWeight(lanes).Lanes(), lanes);
+  EXPECT_EQ(SpectralWeight(1.0F).Lanes(), (std::array{1.0F, 1.0F, 1.0F, 1.0F}));
+}
+
+}  // namespace
+}  // namespace umbra::sampling

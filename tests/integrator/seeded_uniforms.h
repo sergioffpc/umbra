@@ -1,27 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The uniforms the statistical tests of the physical properties draw: a
-// pseudo-random stream from a seed fixed in the source, so that every run
-// draws the same numbers. A statistical test rejects a correct routine now
-// and then by chance, at its significance level; with a fixed seed it
-// either passes on every run or fails on every run, so a failure is never a
-// flake, and a test that passes keeps passing until the code it checks
-// changes. To check other numbers, change kTestSeed: a test that passes on
-// most seeds but fails on one has met the chance its significance level
+// The uniforms that the statistical tests of the physical properties draw.
+// They are a pseudo-random stream from a seed fixed in the source. So every
+// run draws the same numbers.
+//
+// A statistical test rejects a correct routine now and then by chance, at
+// its significance level. With a fixed seed, a test passes on every run or
+// fails on every run. So a failure is never a flake. A test that passes
+// keeps passing until the code it checks changes.
+//
+// To check other numbers, change kTestSeed. A test that passes on most
+// seeds but fails on one has met the chance that its significance level
 // allows.
 //
 // The tests draw independent uniforms, not the sampler's low-discrepancy
-// sequence (include/umbra/sampling/sampler.h): a goodness-of-fit test
-// assumes independent samples, and the sampler's are spread more evenly
-// than chance, which would hide a wrong density behind too good a fit.
+// sequence (include/umbra/sampling/sampler.h). A goodness-of-fit test
+// assumes independent samples. The sampler's samples spread more evenly
+// than chance. They would hide a wrong density behind too good a fit.
 //
 // Source:
 // - Makoto Matsumoto and Takuji Nishimura, "Mersenne Twister: A
 //   623-Dimensionally Equidistributed Uniform Pseudo-Random Number
 //   Generator", ACM Transactions on Modeling and Computer Simulation 8(1),
-//   1998, doi:10.1145/272991.272995; std::mt19937_64, whose output the C++
-//   standard fixes for every implementation.
+//   1998, doi:10.1145/272991.272995. It is std::mt19937_64, whose output
+//   the C++ standard fixes for every implementation.
 
 #pragma once
 
@@ -45,8 +48,8 @@ class SeededUniforms {
   // The stream of kTestSeed.
   SeededUniforms() = default;
 
-  // The next uniform: the engine's top 24 bits, a float's precision, so
-  // that every value is exact in float and none rounds up to 1.
+  // The next uniform. It keeps the engine's top 24 bits, a float's
+  // precision. So every value is exact in float, and none rounds up to 1.
   float Next() {
     constexpr int kDroppedBits = 40;
     constexpr float kStep = 0x1p-24F;
@@ -59,7 +62,7 @@ class SeededUniforms {
   }
 
  private:
-  // The Mersenne Twister, whose sequence the standard fixes for a seed.
+  // The Mersenne Twister. The C++ standard fixes its sequence for a seed.
   std::mt19937_64 engine_{kTestSeed};
 };
 

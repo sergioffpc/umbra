@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the comparison of two devices' films (see device_agreement.h),
-// on films made by hand, since the devices' own comparisons need a GPU:
-// rounding within the tolerance passes, values below 1 are compared
-// absolutely and those above relatively, an infinite depth agrees only
-// with the same infinity, and edge pixels up to the stated number pass
-// while one more fails.
+// Tests of the comparison of two device films (see device_agreement.h).
+// The films are made by hand, since the devices' own comparisons need a GPU.
+// The tests check that:
+//
+// - rounding within the tolerance passes;
+// - values below 1 compare absolutely, and values above 1 relatively;
+// - an infinite depth agrees only with the same infinity;
+// - edge pixels up to the stated number pass, and one more fails.
 
 #include "device_agreement.h"
 
@@ -20,15 +22,16 @@ namespace {
 
 constexpr float kInfinity = std::numeric_limits<float>::infinity();
 
-// Two RGB films of two pixels that differ by rounding agree.
+// Films that differ only by rounding agree. The case is two RGB films of
+// two pixels, apart by at most 0.01 in 20.
 TEST(FilmsAgreeTest, PassesRounding) {
   const std::array cpu = {0.25F, 0.5F, 0.75F, 10.0F, 20.0F, 30.0F};
   const std::array gpu = {0.2501F, 0.4999F, 0.75F, 10.005F, 19.99F, 30.0F};
   EXPECT_TRUE(FilmsAgree(cpu, gpu, 3, {.tolerance = 1e-3F}));
 }
 
-// Below 1 the tolerance is absolute, above it relative: 0.002 from 0.1 is
-// too far, 0.02 from 100 is not.
+// The tolerance is absolute below 1 and relative above 1. With a
+// tolerance of 0.001, 0.002 from 0.1 is too far, and 0.02 from 100 is not.
 TEST(FilmsAgreeTest, ScalesTheToleranceAboveOne) {
   EXPECT_FALSE(FilmsAgree(std::array{0.1F}, std::array{0.102F}, 1,
                           {.tolerance = 1e-3F}));
@@ -36,7 +39,8 @@ TEST(FilmsAgreeTest, ScalesTheToleranceAboveOne) {
                          {.tolerance = 1e-3F}));
 }
 
-// A miss's depth agrees only with a miss's.
+// An infinite depth agrees only with an infinite depth. A ray that misses
+// has an infinite depth, and 1000 does not match it.
 TEST(FilmsAgreeTest, ComparesInfinitiesExactly) {
   EXPECT_TRUE(FilmsAgree(std::array{kInfinity}, std::array{kInfinity}, 1,
                          {.tolerance = 1e-3F}));
@@ -44,7 +48,8 @@ TEST(FilmsAgreeTest, ComparesInfinitiesExactly) {
                           {.tolerance = 1e-3F}));
 }
 
-// Two edge pixels of four differ: they pass when two are allowed, and fail
+// The comparison allows the stated number of mismatched pixels. Two pixels
+// of four differ. The films pass when two mismatches are allowed, and fail
 // when one is.
 TEST(FilmsAgreeTest, AllowsTheStatedMismatches) {
   const std::array cpu = {1.0F, 2.0F, 3.0F, 4.0F};
@@ -55,14 +60,16 @@ TEST(FilmsAgreeTest, AllowsTheStatedMismatches) {
       FilmsAgree(cpu, gpu, 1, {.tolerance = 1e-3F, .most_mismatches = 1}));
 }
 
-// A pixel differs when any one of its channels does.
+// A pixel differs when any one of its channels differs. The case is one RGB
+// pixel whose blue channel is 0.1 apart.
 TEST(FilmsAgreeTest, ComparesEveryChannel) {
   EXPECT_FALSE(FilmsAgree(std::array{0.5F, 0.5F, 0.5F},
                           std::array{0.5F, 0.5F, 0.6F}, 3,
                           {.tolerance = 1e-3F}));
 }
 
-// Films of different sizes are not compared.
+// Films of different sizes do not agree. The comparison fails without
+// comparing a pixel.
 TEST(FilmsAgreeTest, FailsFilmsOfDifferentSizes) {
   EXPECT_FALSE(FilmsAgree(std::array{0.5F, 0.5F}, std::array{0.5F}, 1,
                           {.tolerance = 1e-3F}));

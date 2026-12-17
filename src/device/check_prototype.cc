@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How the change set check checks a prototype's content, added whole or
-// updated in part: see src/device/check_prototype.h.
+// updated in part (src/device/check_prototype.h).
 
 #include "check_prototype.h"
 
@@ -29,18 +29,19 @@ namespace {
 
 // What the primvars of a mesh are counted against.
 struct MeshShape {
-  // The points of each motion sample: the values of a per-vertex primvar.
+  // The points of each motion sample. A per-vertex primvar has this many
+  // values.
   std::size_t points = 0;
-  // The source faces: the values of a per-face primvar.
+  // The source faces. A per-face primvar has this many values.
   std::size_t faces = 0;
-  // The triangles: a per-corner primvar has three indices for each.
+  // The triangles. A per-corner primvar has three indices for each.
   std::size_t triangles = 0;
 };
 
-// The values a primvar at `rate` needs on `shape`: at least that many for a
-// constant one, which may hold an array, exactly that many otherwise. A
-// per-corner primvar reaches its values through indices, so it may hold any
-// number, and needs 0.
+// The values that a primvar at `rate` needs on `shape`. A constant primvar
+// may hold an array, so it needs at least that many. Other primvars need
+// exactly that many. A per-corner primvar reaches its values through
+// indices, so it may hold any number, and needs 0.
 std::size_t Needed(PrimvarRate rate, const MeshShape& shape) {
   switch (rate) {
     case PrimvarRate::kConstant:
@@ -55,8 +56,8 @@ std::size_t Needed(PrimvarRate rate, const MeshShape& shape) {
   return 0;
 }
 
-// Checks the indices of a per-corner primvar of `count` values: three per
-// triangle, each naming one of its values.
+// Checks the indices of a per-corner primvar of `count` values. There are
+// three per triangle, and each names one of its values.
 Checked CheckCorners(const Primvar& primvar, std::size_t count,
                      const MeshShape& shape, std::string_view owner) {
   if (primvar.indices.size() != shape.triangles * 3) {
@@ -73,8 +74,8 @@ Checked CheckCorners(const Primvar& primvar, std::size_t count,
   return {};
 }
 
-// Checks the numbers of a primvar, named `what`: floats or integers, a
-// whole number of values, aligned.
+// Checks the numbers of a primvar, named `what`. They are floats or
+// integers, a whole number of values, and aligned.
 Checked CheckNumbers(const Primvar& primvar, std::string_view owner,
                      std::string_view what) {
   if (primvar.components == 0) {
@@ -125,8 +126,8 @@ Checked CheckCount(const Primvar& primvar, const MeshShape& shape,
   return {};
 }
 
-// Checks a primvar of a mesh of `shape`, or of an instance, which is
-// constant: its numbers, then their count.
+// Checks a primvar of a mesh of `shape`, or the constant primvar of an
+// instance. It checks the numbers, then their count.
 Checked CheckPrimvar(const Primvar& primvar, const MeshShape& shape,
                      std::string_view owner) {
   const std::string what = std::format("primvar {}", primvar.name);
@@ -147,8 +148,8 @@ Checked CheckPrimvars(std::span<const Primvar> primvars, const MeshShape& shape,
   return {};
 }
 
-// Checks an instance, named `name`: a transform per motion sample, aligned,
-// and constant primvars.
+// Checks an instance, named `name`. It has a transform per motion sample,
+// aligned, and constant primvars.
 template <typename Space>
 Checked CheckInstance(const Placement<Space>& instance, std::string_view name) {
   if (instance.to_world.empty()) {
@@ -168,8 +169,8 @@ Checked CheckInstance(const Placement<Space>& instance, std::string_view name) {
   return CheckPrimvars(instance.primvars, {}, name);
 }
 
-// Checks the points of a prototype: one array or more, one per motion
-// sample, as long as each other, aligned.
+// Checks the points of a prototype. They are one array or more, one per
+// motion sample, as long as each other, and aligned.
 Checked CheckPoints(const Prototype& prototype, std::string_view owner) {
   if (prototype.points.empty()) {
     return Inconsistent(std::format("{}: no points", owner));
@@ -188,10 +189,14 @@ Checked CheckPoints(const Prototype& prototype, std::string_view owner) {
   return {};
 }
 
-// Checks the triangles of a prototype and their source faces: every index
-// names a point, every triangle has a source face, every source face names
-// a polygon of face_vertex_counts, and each array is aligned. Its points
-// must have been checked first.
+// Checks the triangles of a prototype and their source faces:
+//
+// - every index names a point;
+// - every triangle has a source face;
+// - every source face names a polygon of face_vertex_counts;
+// - each array is aligned.
+//
+// The prototype's points must be checked first.
 Checked CheckTriangles(const Prototype& prototype, std::string_view owner) {
   const std::size_t points = prototype.points.front().size();
   for (const Triangle& triangle : prototype.triangles) {
@@ -224,9 +229,9 @@ Checked CheckTriangles(const Prototype& prototype, std::string_view owner) {
       });
 }
 
-// Checks the materials of a prototype of `triangles` triangles: one or
-// more, each held, and those of its triangles, none or one per triangle,
-// each an index into its materials.
+// Checks the materials of a prototype of `triangles` triangles. It has one
+// material or more, each held. Its triangle materials are none, or one per
+// triangle. Each triangle material is an index into its materials.
 Checked CheckMaterials(const Prototype& prototype, std::size_t triangles,
                        const Materials& materials, std::string_view owner) {
   if (prototype.materials.empty()) {
@@ -257,8 +262,8 @@ Checked CheckMaterials(const Prototype& prototype, std::size_t triangles,
   });
 }
 
-// Checks the normals of a prototype of `shape`: three floats at a rate but
-// constant.
+// Checks the normals of a prototype of `shape`. They are three floats, at
+// any rate but constant.
 Checked CheckNormals(const Primvar& normals, const MeshShape& shape,
                      std::string_view owner) {
   if (normals.rate == PrimvarRate::kConstant || normals.components != 3 ||
@@ -269,8 +274,8 @@ Checked CheckNormals(const Primvar& normals, const MeshShape& shape,
   return CheckPrimvar(normals, shape, owner);
 }
 
-// The shape of a prototype whose points and triangles are given, from the
-// first motion sample, which every other matches.
+// The shape of a prototype whose points and triangles are given. It is read
+// from the first motion sample, which every other sample matches.
 MeshShape ShapeOf(const Prototype& prototype) {
   return {
       .points = prototype.points.front().size(),
@@ -279,8 +284,8 @@ MeshShape ShapeOf(const Prototype& prototype) {
   };
 }
 
-// Whether `primvar` gives nothing: no number and no index, as the normals
-// of an update that does not name kPrimvars.
+// Whether `primvar` gives nothing: no number and no index. The normals of an
+// update that does not name kPrimvars give nothing.
 bool IsEmpty(const Primvar& primvar) {
   return primvar.floats.empty() && primvar.integers.empty() &&
          primvar.indices.empty();
@@ -290,7 +295,7 @@ bool IsEmpty(const Primvar& primvar) {
 struct Member {
   // Its name in messages.
   std::string_view name;
-  // The flags whose update gives it: any of them.
+  // The flags whose update gives the member: any one of them.
   ChangeFlags flags;
 };
 
@@ -311,8 +316,8 @@ constexpr std::array<Member, 10> kMembers = {
     Member{.name = "emission", .flags = ChangeFlags::kEmission},
 };
 
-// How many elements `prototype` gives of each of kMembers, in its order: 0
-// for a member it does not give, 1 for normals or emission when given.
+// How many elements `prototype` gives of each of kMembers, in its order. A
+// member not given counts 0. Normals or emission count 1 when given.
 std::array<std::size_t, kMembers.size()> MemberSizes(
     const Prototype& prototype) {
   return {
@@ -343,11 +348,12 @@ Checked CheckOnlyNamed(const UpdatedPrototype& updated,
   return {};
 }
 
-// Checks the flags of an updated prototype: some, kTopology with kPrimvars
-// and kMaterials, and not with kPoints. New triangles invalidate every
-// primvar and triangle material, which index them, so they must come
-// along; and kTopology already gives the points, which kPoints would only
-// repeat.
+// Checks the flags of an updated prototype. The flags are not empty.
+// kTopology comes with kPrimvars and kMaterials, and not with kPoints:
+//
+// - New triangles invalidate every primvar and triangle material, which
+//   index them. So the primvars and materials must come along.
+// - kTopology already gives the points. kPoints would only repeat them.
 Checked CheckFlags(ChangeFlags flags, std::string_view owner) {
   if (flags == ChangeFlags::kNone) {
     return Inconsistent(std::format("{}: updated with no change", owner));
@@ -367,9 +373,11 @@ Checked CheckFlags(ChangeFlags flags, std::string_view owner) {
 }
 
 // Checks the points and triangles of an updated prototype against `held`,
-// and gives its shape once updated: the update's own with kTopology, which
-// replaces both; else the held shape, whose number of points new points
-// must keep, since its triangles still index them.
+// and gives its shape once updated:
+//
+// - With kTopology, the shape is the update's own, which replaces both.
+// - Otherwise it is the held shape. New points must keep its number of
+//   points, since its triangles still index them.
 std::expected<MeshShape, Error> CheckShape(const UpdatedPrototype& updated,
                                            const PrototypeRecord& held,
                                            std::string_view owner) {
@@ -403,10 +411,10 @@ std::expected<MeshShape, Error> CheckShape(const UpdatedPrototype& updated,
   return shape;
 }
 
-// Checks the primvars, materials and instances of a prototype updated,
-// `shape` once updated, against what the check holds of it. Only the
-// members its flags name are checked; the others it keeps, and they were
-// checked with an earlier change set.
+// Checks the primvars, materials and instances of an updated prototype
+// against what the check holds of it. `shape` is its shape once updated. Only
+// the members that its flags name are checked. The prototype keeps the
+// others, which an earlier change set checked.
 Checked CheckUpdatedValues(const UpdatedPrototype& updated,
                            const MeshShape& shape, const PrototypeRecord& held,
                            const Materials& materials, std::string_view owner) {
@@ -461,7 +469,7 @@ Checked CheckInstances(std::span<const Placement<Space>> instances,
   return {};
 }
 
-// The placements checked: of prototypes and of lights.
+// The placements checked: those of prototypes, and those of lights.
 template Checked CheckInstances(std::span<const Instance> instances,
                                 std::string_view owner);
 // See the placements of prototypes.

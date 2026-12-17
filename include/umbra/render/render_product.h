@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A render product as a render writes it: its file, its framing, its samples
-// per pixel and its render vars; and a product rendered, its vars' pixels. The
-// render delegate converts them from the stage's UsdRender prims through Hydra,
-// and the coordinator of a distributed render, which holds no scene, from the
-// same prims read without Hydra; both write them as
-// include/umbra/render/product_file.h says.
+// A render product as a render writes it, and a render product once
+// rendered. The product gives its file, its framing, its samples per pixel
+// and its render vars. The rendered product gives its vars' pixels.
 //
-// A render writes render products, image files, each holding render vars,
-// one quantity per pixel of its data window each (the color, the depth, the
-// normal, ...); see include/umbra/render/render_vars.h. A product sees
-// through a camera, whose image plane its resolution, pixel aspect ratio,
-// conform policy and data window describe; see include/umbra/device/image.h.
+// Two places convert products from the stage's UsdRender prims:
+// - The render delegate reads the prims through Hydra.
+// - The coordinator of a distributed render holds no scene. It reads the
+//   same prims without Hydra.
+//
+// Both write the products as include/umbra/render/product_file.h says.
+//
+// A render product is an image file. It holds render vars, each one
+// quantity per pixel of the product's data window: the color, the depth,
+// the normal, and others (see include/umbra/render/render_vars.h). A
+// product sees through a camera. The product's resolution, pixel aspect
+// ratio, conform policy and data window describe the camera's image plane
+// (see include/umbra/device/image.h).
 
 #pragma once
 
@@ -37,11 +42,12 @@ namespace umbra::render {
 
 // The quantity a render var holds per pixel.
 enum class RenderVarSource : std::uint8_t {
-  // The radiance, RGBA: the flux a ray carries per unit projected area and
-  // solid angle, in W/(m²·sr) (see src/delegate/light.h).
+  // The radiance, RGBA, in W/(m²·sr). Radiance is the flux a ray carries
+  // per unit projected area and per unit solid angle (see
+  // src/delegate/light.h).
   kColor,
-  // The radiance denoised through Open Image Denoise from the color, the
-  // albedo and the normal, RGBA, with the color's alpha.
+  // The denoised color, RGBA. Open Image Denoise computes it from the
+  // color, the albedo and the normal. It keeps the color's alpha.
   kDenoisedColor,
   // The distance from the camera to the first hit, in meters.
   kDepth,
@@ -49,133 +55,146 @@ enum class RenderVarSource : std::uint8_t {
   kNormal,
   // The diffuse reflectance of the first hit.
   kAlbedo,
-  // The radiance of the light paths a light path expression matches.
+  // The radiance of the light paths that a light path expression matches.
+  // No device renders it, so its pixels stay 0.
   kLpe,
-  // A primvar of the first hit, interpolated.
+  // A primvar of the first hit, interpolated. No device renders it, so its
+  // pixels stay 0.
   kPrimvar,
 };
 
-// The type of the channels of a render var in its file. The render buffers
-// are float32 either way; this is only how the file stores them.
+// The type of a render var's channels in its file. The render buffers are
+// float32 either way. The type says only how the file stores the channels.
 enum class ChannelType : std::uint8_t {
-  // 16-bit floating point: about 3 decimal digits, values up to 65504,
-  // enough for a color to be displayed and half the size of kFloat.
+  // 16-bit floating point. It keeps about 3 decimal digits and values up to
+  // 65504. That is enough for a color to display, at half the size of
+  // kFloat.
   kHalf,
-  // 32-bit floating point, as rendered: for data a later step computes
-  // with, such as depth or positions.
+  // 32-bit floating point, as rendered. It suits data that a later step
+  // computes with, such as depth or positions.
   kFloat,
 };
 
-// One quantity per pixel a render product holds: a layer of its file, named
-// after the var ("color" gives color.R, color.G, ...).
+// One quantity per pixel that a render product holds. The var is a layer of
+// the product's file, named after the var. "color" gives color.R, color.G,
+// and so on.
 struct RenderVar {
-  // The layer's name in the file: the RenderVar prim's name.
+  // The RenderVar prim's name, which names the layer in the file.
   std::string name;
-  // What the var holds, from its sourceType and sourceName.
+  // What the var holds, from the prim's sourceType and sourceName.
   RenderVarSource source = RenderVarSource::kColor;
-  // The light path expression of a kLpe var ("C<RD>L"), or the name of the
-  // primvar of a kPrimvar var ("st"): its sourceName, or its name when it has
-  // none; empty for the others.
+  // The var's sourceName, or the var's name when it authors none. It holds
+  // the light path expression of a kLpe var ("C<RD>L"), or the primvar's
+  // name of a kPrimvar var ("st"). It is empty for every other source.
   std::string source_name;
-  // From its dataType: kFloat for the float types, kHalf for the half ones
-  // and when it authors none.
+  // The channel type, from the var's dataType. It is kHalf for a half type
+  // or no dataType, and kFloat for every other (see ChannelTypeOf in
+  // include/umbra/render/render_vars.h).
   ChannelType type = ChannelType::kHalf;
-  // The channels of its layer: 4 for color and denoised (RGBA), 1 for
-  // depth, 3 for normal, albedo and lpe vars, and as many as its dataType
-  // has components for a primvar var.
+  // The channels of the var's layer:
+  // - 4 for color and denoised (RGBA);
+  // - 3 for normal, albedo and lpe;
+  // - 1 for depth;
+  // - the components of its dataType, for a primvar var.
   std::uint32_t channels = 1;
 };
 
-// The devices' own types for the product's image and what it integrates,
-// named here as the render settings read them.
+// The devices' own types for the product's image and for what the product
+// integrates. They are named here as the render settings read them.
 using device::AspectRatioConformPolicy;
 using device::DepthOfField;
 using device::MotionBlur;
 
-// The attribute, in umbra's namespace, by which a RenderSettings or
-// RenderProduct prim authors the samples each pixel of a product takes: an
-// int above 0, a product's own taking precedence over its settings'.
+// The attribute that gives the samples each pixel of a product takes. It
+// is in umbra's namespace. A RenderSettings or RenderProduct prim authors
+// it as an int above 0. A product's own value wins over its settings'.
 inline constexpr std::string_view kSamplesPerPixelName =
     "umbra:samplesPerPixel";
 
-// What a render tells the person who started it when neither its command
-// line nor the stage's renderSettingsPrimPath names the RenderSettings prim
-// whose products it writes.
+// The message a render gives when nothing names its RenderSettings prim.
+// Neither the command line nor the stage's renderSettingsPrimPath named
+// one.
 inline constexpr std::string_view kNoSettingsMessage =
     "no render settings: give --settings, or author the stage's "
     "renderSettingsPrimPath";
 
-// An image file the render writes, an EXR whose layers are its vars.
+// An image file that the render writes: an EXR whose layers are the
+// product's vars.
 struct RenderProduct {
-  // The path of its RenderProduct prim ("/Render/beauty"), or of the
-  // RenderSettings prim for the implicit product of settings that name
-  // none: what names it on the wire of a distributed render.
+  // The path of the RenderProduct prim ("/Render/beauty"). Settings that
+  // name no product have an implicit one, whose path is the RenderSettings
+  // prim's. The path names the product on the wire of a distributed render.
   std::string path;
-  // The file, its productName resolved against the render's directory
-  // unless absolute, with its frame expanded
-  // ("renders/shot010/final/beauty.0012.exr").
+  // The file: the productName, with its frame expanded
+  // ("renders/shot010/final/beauty.0012.exr"). A relative productName is
+  // resolved against the render's directory.
   std::string file;
-  // The camera it sees through.
+  // The camera the product sees through.
   device::CameraId camera{};
-  // Its size in pixels, width then height.
+  // The image's size in pixels, width then height.
   std::array<std::int32_t, 2> resolution{};
-  // A pixel's width over its height, above 0: 1 for square pixels.
+  // A pixel's width over its height, above 0. It is 1 for square pixels.
   float pixel_aspect_ratio = 1.0F;
   // How the camera's aperture is fitted to the image when their aspect
   // ratios differ.
   AspectRatioConformPolicy aspect_ratio_conform_policy =
       AspectRatioConformPolicy::kExpandAperture;
-  // The pixels it holds, in NDC of the aperture: xmin, ymin, xmax, ymax, with
-  // (0, 0) at the bottom left and (1, 1) at the top right.
+  // The pixels the product holds, in NDC of the aperture: xmin, ymin,
+  // xmax, ymax. (0, 0) is the bottom left and (1, 1) the top right.
   std::array<float, 4> data_window_ndc{};
-  // Those pixels: those whose centers lie in data_window_ndc. Never empty.
+  // The pixels whose centers lie in data_window_ndc. It is never empty.
   device::PixelWindow window;
-  // Whether it integrates the shutter, from the settings'
+  // Whether the product integrates the shutter, from the settings'
   // disableMotionBlur.
   MotionBlur motion_blur = MotionBlur::kEnabled;
-  // Whether it renders the lens's depth of field, from the settings'
-  // disableDepthOfField; disabled, the camera is a pinhole.
+  // Whether the product renders the lens's depth of field, from the
+  // settings' disableDepthOfField. With depth of field disabled, the camera
+  // is a pinhole.
   DepthOfField depth_of_field = DepthOfField::kEnabled;
-  // The samples each pixel takes, umbra:samplesPerPixel: at least 1.
+  // The samples each pixel takes, from umbra:samplesPerPixel. It is at
+  // least 1.
   std::uint32_t samples_per_pixel = 64;
-  // Its camera's transforms at the frame, in meters, for row vectors, as
-  // OpenEXR's worldToCamera and worldToNDC give them: to the camera's own
-  // space, and to the NDC of its screen window, (0, 0) at the top left and
-  // (1, 1) at the bottom right once divided by w. Written into the file's
-  // header, so that a later step can project world points into the image.
+  // The camera's transforms at the frame, as OpenEXR's worldToCamera and
+  // worldToNDC give them. They are in meters, for row vectors.
+  // - world_to_camera maps world space to camera space.
+  // - world_to_ndc maps world space to the NDC of the screen window. After
+  //   the divide by w, (0, 0) is the top left and (1, 1) the bottom right.
+  //
+  // The file's header holds both. A later step can then project world
+  // points into the image.
   math::Transformd<math::World, math::Camera> world_to_camera;
   math::Projectiond<math::World> world_to_ndc;
-  // The pixel aspect ratio of its file: pixel_aspect_ratio, or that which
-  // the conform policy kAdjustPixelAspectRatio gives.
+  // The pixel aspect ratio of the file. It is pixel_aspect_ratio, or the
+  // ratio that the conform policy kAdjustPixelAspectRatio gives.
   float file_pixel_aspect_ratio = 1.0F;
   // At least one var.
   std::vector<RenderVar> vars;
 };
 
-// A render var of a product rendered, and its pixels: float32, `channels`
-// per pixel of the product's data window, the pixels row by row from its top
-// left.
+// A render var of a rendered product, and its pixels. The pixels are
+// float32, `channels` per pixel of the product's data window. They run row
+// by row from the window's top left.
 struct RenderedVar {
-  // The var, in its product; valid as long as `pixels`.
+  // The var, in its product. It is valid as long as `pixels`.
   const RenderVar* var;
-  // The pixels, in a render buffer its renderer owns.
+  // The pixels, in a render buffer that the renderer owns.
   std::span<const float> pixels;
 };
 
-// A render product rendered: its vars' pixels, in its order.
+// A rendered render product: the pixels of its vars.
 struct RenderedProduct {
   // The product.
   const RenderProduct* product;
-  // One per var of the product, in its order.
+  // One per var of the product, in the product's order.
   std::vector<RenderedVar> vars;
 };
 
 // A render var as authored, before the render converts it.
 struct PlannedVar {
-  // The RenderVar prim's name, its layer's name in the product's file.
+  // The RenderVar prim's name, which names the var's layer in the file.
   std::string name;
-  // What it holds, from its sourceType and sourceName; none for a var
-  // umbra leaves out.
+  // What the var holds, from its sourceType and sourceName. It is none for
+  // a var that umbra leaves out.
   std::optional<RenderVarSource> source;
 };
 
@@ -183,10 +202,10 @@ struct PlannedVar {
 struct PlannedProduct {
   // The RenderProduct prim's path ("/Render/beauty").
   std::string path;
-  // Its productName, its frame tokens unexpanded (see ExpandFrame in
-  // include/umbra/render/outputs.h); empty when unauthored.
+  // The productName, with its frame tokens unexpanded (see ExpandFrame in
+  // include/umbra/render/outputs.h). It is empty when unauthored.
   std::string name;
-  // Its orderedVars, in their order.
+  // The product's orderedVars, in their order.
   std::vector<PlannedVar> vars;
 };
 

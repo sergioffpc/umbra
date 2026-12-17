@@ -2,18 +2,28 @@
 # Copyright The Umbra Authors
 """The release tag that publishes the release image, and the image's tags.
 
-The tag must be named vX.Y.Z, be annotated and signed (only the presence of
-a signature is checked, since no allowed-signers file is committed), point
-to a commit on main, and the CMakeLists.txt of that commit must declare the
-version X.Y.Z. The tag is --tag, or in GitHub Actions the tag of the run.
-Needs the whole history, the tags and origin/main.
+The command checks four rules of the tag:
 
-On success it writes the step outputs ``version`` (X.Y.Z), ``image`` (the
-image's repository, ghcr.io/<owner>/<repository> in lowercase, from
-GITHUB_REPOSITORY) and ``tags``, the image with its tags X.Y.Z, X.Y, X and
-latest, separated by commas; and the same of the penumbra image, released
-with umbra in the same registry, ``penumbra`` (ghcr.io/<owner>/penumbra)
-and ``penumbra_tags``
+- It is named vX.Y.Z.
+- It is annotated and signed. The command checks only that a signature is
+  there, since no allowed-signers file is committed.
+- It points to a commit on main.
+- The CMakeLists.txt of that commit declares the version X.Y.Z.
+
+The tag is --tag, or in GitHub Actions the tag of the run. The command needs
+the whole history, the tags and origin/main.
+
+On success, the command writes these step outputs:
+
+- ``version``, X.Y.Z;
+- ``image``, the image's repository, ghcr.io/<owner>/<repository> in
+  lowercase, from GITHUB_REPOSITORY;
+- ``tags``, the image with its tags X.Y.Z, X.Y, X and latest, separated by
+  commas;
+- ``penumbra``, the penumbra image's repository, ghcr.io/<owner>/penumbra;
+- ``penumbra_tags``, the penumbra image with the same tags.
+
+The penumbra image is released with umbra, in the same registry
 (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
 
 Usage: python3 -m forge release --tag [NAME]

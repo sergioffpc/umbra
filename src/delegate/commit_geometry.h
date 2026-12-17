@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The geometry a commit gives the devices: each mesh placed, as a prototype
-// with its instances and its materials.
+// The geometry a commit gives the devices. Each placed mesh becomes a
+// prototype, with its instances and its materials.
 //
 // A device holds a mesh's triangles once, as a prototype with its own
-// acceleration structure, and every placement of it as an instance in the
-// top level (src/delegate/instancer.h owns instancing); a mesh that is not
-// instanced is a prototype with one instance. A mesh is committed only
-// while it is converted and placed at least once, and an update gives the
-// devices only the members its change flags name, so that a device refits
-// or rebuilds only what changed (include/umbra/device/accel_update.h).
+// acceleration structure. Each placement of the mesh is an instance in the
+// TLAS, the top-level acceleration structure. src/delegate/instancer.h owns
+// instancing. A mesh that is not instanced is a prototype with one
+// instance.
+//
+// A mesh is committed only while it is converted and placed at least once.
+// An update gives the devices only the members that its change flags name.
+// So a device refits or rebuilds only what changed
+// (include/umbra/device/accel_update.h).
 
 #pragma once
 
@@ -34,8 +37,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
 
-// The meshes, as prototypes with their instances and their materials, and
-// the tallies of those that are not, for their warnings.
+// The meshes, as prototypes with their instances and their materials. It
+// also tallies the meshes and rprims that are not prototypes, for their
+// warnings.
 class Geometry {
  public:
   Geometry(Ledger& ledger UMBRA_LIFETIMEBOUND,
@@ -47,18 +51,19 @@ class Geometry {
         materials_(&materials),
         changes_(&changes) {}
 
-  // Adds, updates or removes the prototype of `mesh`, at `path`: added when
-  // it becomes placed, updated with the members its sync changed while it
-  // stays placed, removed when it no longer is. Its warnings are tallied.
+  // Adds, updates or removes the prototype of `mesh`, at `path`. The
+  // prototype is added when the mesh becomes placed. It is updated with the
+  // members the sync changed while the mesh stays placed. It is removed when
+  // the mesh is no longer placed. Commit tallies the mesh's warnings.
   void Commit(const pxr::SdfPath& path, MeshPrim& mesh);
   // Counts `prim`, of a type umbra does not render, when it synced.
   void Add(const UnsupportedPrim& prim);
-  // Removes the prototypes whose mesh is gone: destroyed, so not among the
-  // synced `prims` for Commit to see.
+  // Removes the prototypes whose mesh is gone. A destroyed mesh is not
+  // among the synced `prims`, so Commit never sees it.
   void RemoveGone(const SyncedPrims& prims);
 
-  // "warning: usd: 3 meshes are invalid, dropped (first /World/Car/Body:
-  // ...)", and so on.
+  // Reports the tallied warnings, such as "warning: usd: 3 meshes are
+  // invalid, dropped (first /World/Car/Body: ...)".
   void Report(Warnings& warnings) const;
 
  private:
@@ -66,19 +71,19 @@ class Geometry {
   // GeomSubsets.
   [[nodiscard]] std::vector<std::string> MaterialKeys(
       const MeshPrim& mesh) const;
-  // Gives the host copy of `mesh` its materials' ids, and `held` their
-  // keys, giving up the materials it read before.
+  // Gives the host copy of `mesh` its materials' ids, and gives `held` their
+  // keys. The prototype gives up the materials it read before.
   void AssignMaterials(MeshPrim& mesh, HeldPrototype& held);
   // Removes the prototype `held` from the change set, and gives up reading
   // its materials.
   void Release(const HeldPrototype& held);
-  // Updates the prototype `held` with what changed in `mesh`; nothing when
-  // its sync changed nothing.
+  // Updates the prototype `held` with what changed in `mesh`. It does
+  // nothing when the sync changed nothing.
   void Update(HeldPrototype& held, MeshPrim& mesh);
-  // Counts `mesh` in the tallies it belongs to: invalid, or, when placed,
-  // its mesh light issues and its motion.
+  // Counts `mesh` in the tallies it belongs to. An invalid mesh counts as
+  // invalid. A placed mesh counts its mesh light issues and its motion.
   void Count(const pxr::SdfPath& path, const MeshPrim& mesh);
-  // Whether `mesh` is a prototype: converted, with an instance or more.
+  // Whether `mesh` is a prototype: converted, with one instance or more.
   [[nodiscard]] static bool IsPlaced(const MeshPrim& mesh) {
     return mesh.state() == MeshState::kConverted && mesh.instance_count() > 0;
   }

@@ -1,23 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A RenderSettings prim, as Hydra gives it, synced: the attributes its
-// products inherit, as UsdRender resolves them, its dicing rate, the samples
-// per pixel it and its products author, whether each of their vars authors
-// its dataType, and the images of the products that see through its camera;
-// and the whole prim described to the render module, which converts it into
+// A RenderSettings prim, as Hydra gives it, synced. The prim holds:
+// - the attributes its products inherit, as UsdRender resolves them;
+// - its dicing rate;
+// - the samples per pixel it and its products author;
+// - whether each of their vars authors its dataType;
+// - the images of the products that see through its camera.
+// It also describes the whole prim to `render`, which converts it into
 // render products (include/umbra/render/settings_products.h).
 //
-// UsdRender describes a render on the stage: a RenderSettings prim names
-// its camera and its products, each product its file, camera, framing and
-// render vars, and a product inherits each framing attribute it does not
-// author from the settings. Hydra flattens that inheritance for the
-// products it lists; this prim reads, beside them, what Hydra does not
-// give: the settings' own framing, used by the product implied when they
-// list none, and umbra's namespaced attributes. Render products and render
-// vars are explained in include/umbra/render/render_vars.h; the dicing rate, in
-// src/delegate/dicing.h; the samples per pixel, as the N of a pixel's
-// Monte Carlo estimate, in include/umbra/sampling/sampler.h.
+// UsdRender describes a render on the stage. A RenderSettings prim names its
+// camera and its products. Each product names its file, camera, framing and
+// render vars. A product inherits from the settings each framing attribute
+// it does not author. Hydra flattens that inheritance for the products it
+// lists. Besides them, this prim reads what Hydra does not give:
+// - the settings' own framing, which the implied product uses when the
+//   settings list none;
+// - umbra's namespaced attributes.
+// include/umbra/render/render_vars.h explains render products and render
+// vars. src/delegate/dicing.h explains the dicing rate.
+// include/umbra/sampling/sampler.h explains the samples per pixel, the N of
+// a pixel's Monte Carlo estimate.
 
 #pragma once
 
@@ -45,47 +49,48 @@ namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
 
-// The framing of a flattened product, which inherits the settings': its
-// fields as Hydra's flattening resolved them.
+// The framing of a flattened product, which inherits the settings'. The
+// fields are as Hydra's flattening resolved them.
 [[nodiscard]] render::SettingsFraming FramingOf(
     const pxr::HdRenderSettings::RenderProduct& product);
 
 // The dicing rate of subdivision surfaces, umbra:dicingRate, as a
 // RenderSettings prim authors it.
 struct DicingRate {
-  // In pixels: 1 when it is not authored, or invalid.
+  // The rate in pixels. It is 1 when the rate is not authored, or invalid.
   double pixels = 1.0;
-  // Why it is invalid: it is not a float or double above 0. Empty when it
-  // is valid.
+  // Why the rate is invalid: it is not a float or double above 0. Empty when
+  // the rate is valid.
   std::string invalid;
 };
 
-// What a RenderSettings prim reads of one of its products: its vars as
-// Hydra flattened them, with what Hydra does not give, and its namespaced
-// samples per pixel.
+// What a RenderSettings prim reads of one of its products. It holds the
+// product's vars as Hydra flattened them, with what Hydra does not give, and
+// the product's namespaced samples per pixel.
 struct ProductAttributes {
   // The product's own umbra:samplesPerPixel, which takes precedence over
   // the settings'.
   render::AuthoredSamples samples_per_pixel;
-  // Its vars, in order, each with whether its prim authors its dataType,
-  // which Hydra does not tell: an unauthored color3f, the schema's
-  // fallback, gives half channels.
+  // The product's vars, in order. Each says whether its prim authors its
+  // dataType, which Hydra does not tell. An unauthored color3f, the
+  // schema's fallback, gives half channels.
   std::vector<render::VarDescription> vars;
 };
 
-// A RenderSettings prim, synced: Hydra's flattened products, the attributes
-// they inherit, the dicing rate, and what it and its products author of
-// umbra's.
+// A RenderSettings prim, synced. It holds Hydra's flattened products, the
+// attributes they inherit and the dicing rate. It also holds umbra's
+// attributes that the prim and its products author.
 class RenderSettingsPrim final : public pxr::HdRenderSettings {
  public:
-  // Counts its sync into `counter`, unless it is a fallback prim. `stage`,
-  // the stage Hydra syncs, tells which render vars author their dataType,
-  // which Hydra does not: with none, no var does, and every var is half.
+  // Counts its sync into `counter`, unless it is a fallback prim. `stage` is
+  // the stage Hydra syncs. It tells which render vars author their
+  // dataType, which Hydra does not. With no stage, no var does, and every
+  // var is half.
   RenderSettingsPrim(const pxr::SdfPath& prim_id,
                      SyncCounter* UMBRA_NULLABLE counter,
                      const pxr::UsdStage* UMBRA_NULLABLE stage);
 
-  // See framing_; the fallbacks before the first sync.
+  // See framing_. It holds the fallbacks before the first sync.
   [[nodiscard]] const render::SettingsFraming& framing() const
       UMBRA_LIFETIMEBOUND {
     return framing_;
@@ -99,49 +104,50 @@ class RenderSettingsPrim final : public pxr::HdRenderSettings {
       UMBRA_LIFETIMEBOUND {
     return samples_per_pixel_;
   }
-  // What it read of each of its products, those of GetRenderProducts(), in
-  // order.
+  // What the prim read of each of its products, those of
+  // GetRenderProducts(), in order.
   [[nodiscard]] const std::vector<ProductAttributes>& product_attributes() const
       UMBRA_LIFETIMEBOUND {
     return product_attributes_;
   }
-  // The camera it names, an empty path for none.
+  // The camera the prim names, or an empty path for none.
   [[nodiscard]] pxr::SdfPath CameraPath() const;
 
  protected:
   // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the
   // name of the method OpenUSD lets render settings override.
-  // Reads, after HdRenderSettings has synced the products, everything this
-  // prim keeps, whatever the dirty bits, and counts its sync.
+  // Reads everything this prim keeps, after HdRenderSettings has synced the
+  // products, whatever the dirty bits. Counts the sync.
   void _Sync(pxr::HdSceneDelegate* scene_delegate,
              pxr::HdRenderParam* UMBRA_NULLABLE render_param,
              const pxr::HdDirtyBits* dirty_bits) override;
   // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
  private:
-  // What it counts its sync into; null for a fallback prim, not counted.
+  // What the prim counts its sync into. Null for a fallback prim, which is
+  // not counted.
   SyncCounter* UMBRA_NULLABLE counter_;
-  // The stage, read for the vars' authored dataType; null for a fallback
+  // The stage, read for the vars' authored dataType. Null for a fallback
   // prim, whose vars are all half.
   const pxr::UsdStage* UMBRA_NULLABLE stage_;
-  // Its own framing, which its products inherit.
+  // The prim's own framing, which its products inherit.
   render::SettingsFraming framing_;
-  // Its umbra:dicingRate.
+  // The prim's umbra:dicingRate.
   DicingRate dicing_rate_;
-  // Its umbra:samplesPerPixel, which a product's own overrides.
+  // The prim's umbra:samplesPerPixel. A product's own overrides it.
   render::AuthoredSamples samples_per_pixel_;
   // One per product of GetRenderProducts(), in order.
   std::vector<ProductAttributes> product_attributes_;
 };
 
-// `settings`, synced, as the render module converts them into render
+// `settings`, synced, described for `render` to convert into render
 // products (include/umbra/render/settings_products.h).
 [[nodiscard]] render::SettingsDescription DescriptionOf(
     const RenderSettingsPrim& settings);
 
-// The images of the products of `settings` that see through its camera,
-// or the settings' own when none does: those the limit surfaces are diced
-// for (see src/delegate/dicing.h). Their data windows are left empty.
+// The images of the products of `settings` that see through its camera, or
+// the settings' own when none does. The limit surfaces are diced for these
+// images (see src/delegate/dicing.h). Their data windows are left empty.
 [[nodiscard]] std::vector<device::Image> ImagesOf(
     const RenderSettingsPrim& settings);
 

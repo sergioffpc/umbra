@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra host [disable|enable <host>]``: the hosts, or takes one out of
-the farm and back.
+"""``penumbra host [disable|enable <host>]`` shows or manages the hosts.
 
-The hosts: their state, the task they run, their CPUs, GPUs and memory, and
-why one takes no work. ``disable`` takes a host out: it takes no more
-tasks, and the one it runs finishes. ``enable`` puts it back, out of
-quarantine too.
+Without a verb, the command lists the hosts. Each row gives a host's state,
+the task it runs, its CPUs, GPUs and memory, and why it takes no work.
+
+- ``disable`` takes a host out of the farm. The host takes no more tasks,
+  and the task it runs goes on to its end.
+- ``enable`` puts a host back in the farm, out of quarantine too.
 """
 
 import argparse

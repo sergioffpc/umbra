@@ -3,11 +3,12 @@
 //
 // How the CUDA bridge words the runtime's errors and holds its log.
 //
-// 1. Check formats a message only when the runtime failed, from `what`,
-//    the runtime's description of the error and its name.
-// 2. IsOutOfMemory looks in a message for the name Check gives
+// 1. Check formats a message only when the runtime fails. The message
+//    holds `what`, the runtime's description of the error, and the error's
+//    name.
+// 2. IsOutOfMemory looks in a message for the name that Check gives
 //    cudaErrorMemoryAllocation.
-// 3. The log hook is a function-local static, set by SetLog.
+// 3. The log hook is a function-local static, which SetLog sets.
 
 #include "umbra/ext/cuda/errors.h"
 

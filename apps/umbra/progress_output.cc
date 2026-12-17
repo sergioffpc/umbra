@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's progress output: a timer thread per phase shown reads the
-// phase's two relaxed counters and draws or writes its line; the threads
-// doing the work only add to a counter. What the lines look like: see
-// apps/umbra/progress_output.h.
+// umbra's progress output. Each phase shown has a timer thread, which reads
+// the phase's two relaxed counters and draws or writes its line. The threads
+// that do the work only add to a counter. See apps/umbra/progress_output.h
+// for what the lines look like.
 //
-// 1. ConfigureProgress reads whether stderr is a terminal and installs the
-//    sink; when progress is hidden, the sink shows nothing but notices.
+// 1. ConfigureProgress reads whether stderr is a terminal, and installs the
+//    sink. When progress is hidden, the sink shows only notices.
 // 2. When core begins a phase, the sink starts the phase's timer thread.
-//    Every 100 ms it shows the line: on a terminal it redraws it in place,
-//    otherwise it writes a line when the work reaches a further tenth of
-//    the total, below 100%.
-// 3. When core ends the phase, finished or failed, the sink stops the
-//    timer thread, which wakes at once through its stop token, and writes
-//    the phase's last line. A phase core ends without having begun it, one
-//    whose line was to show later, has no timer thread, and writes its last
-//    line only.
-// 4. A notice ends the line drawn in place, through the writer's suffix;
-//    off a terminal or with progress hidden, a notice set where none was is
-//    logged once, at info.
+//    Every 100 ms the thread shows the line:
+//    a. On a terminal, it redraws the line in place.
+//    b. Elsewhere, it writes a line when the work reaches a further tenth of
+//       the total, below 100%.
+// 3. When core ends the phase, finished or failed, the sink stops the timer
+//    thread. The thread wakes at once through its stop token. Then the sink
+//    writes the phase's last line. Core may end a phase that it never began,
+//    one whose line was to show later. That phase has no timer thread, and
+//    writes only its last line.
+// 4. On a terminal, a notice ends the line drawn in place, through the
+//    writer's suffix. Off a terminal or with progress hidden, a notice set
+//    where none was set is logged once, at info.
 
 #include "progress_output.h"
 
@@ -55,18 +56,18 @@ using ::umbra::core::PhaseSize;
 using ::umbra::core::ProgressPhase;
 using ::umbra::core::ProgressRate;
 
-// How often the line is drawn on a terminal, and how often the work is
-// checked for the next 10% otherwise.
+// How often the line is drawn on a terminal. Elsewhere, how often the work
+// is checked for the next 10%.
 constexpr std::chrono::milliseconds kInterval{100};
-// The percentage of all the work.
+// The percentage that stands for all the work.
 constexpr std::uint64_t kPercent = 100;
-// The lines a phase writes off a terminal: one at every 10%.
+// The lines that a phase writes off a terminal: one at every 10%.
 constexpr std::uint64_t kStepsPerPhase = 10;
 
 // Where phases are shown.
 enum class Output : std::uint8_t {
-  // Nowhere, as with -q: no line and no timer thread; a notice is still its
-  // info line, which the log's filter decides on.
+  // Nowhere, as with -q. There is no line and no timer thread. A notice is
+  // still an info line, and the log's filter decides whether it shows.
   kHidden,
   // On a terminal: one line, redrawn in place.
   kTerminal,
@@ -74,8 +75,8 @@ enum class Output : std::uint8_t {
   kLines,
 };
 
-// The percent of `total` that `done` is, rounded down, so that 100% means
-// all of it.
+// The percent of `total` that `done` is, rounded down. So 100% means all of
+// the work is done.
 std::uint64_t Percent(std::uint64_t done, std::uint64_t total) {
   if (done >= total) {
     return kPercent;
@@ -87,7 +88,8 @@ std::uint64_t Percent(std::uint64_t done, std::uint64_t total) {
   return std::min(percent, kPercent - 1);
 }
 
-// "<Phase>:  75% (9/12 <unit>)", or "<Phase>: 9 <unit>" without a total.
+// The status of a phase: "<Phase>:  75% (9/12 <unit>)", or
+// "<Phase>: 9 <unit>" without a total.
 std::string Status(const ProgressPhase& phase, std::uint64_t done,
                    std::uint64_t total) {
   if (total == ProgressPhase::kUnknownTotal) {
@@ -100,8 +102,8 @@ std::string Status(const ProgressPhase& phase, std::uint64_t done,
                      core::FormatCount(total), phase.unit());
 }
 
-// The line of a running phase, with the throughput and the time left when
-// `rate` shows them.
+// The line of a running phase. It adds the throughput and the time left
+// when `rate` shows them.
 std::string RunningLine(const ProgressPhase& phase, ProgressRate rate) {
   const std::uint64_t done = phase.Done();
   const std::uint64_t total = phase.Total();
@@ -122,9 +124,9 @@ std::string RunningLine(const ProgressPhase& phase, ProgressRate rate) {
   return line;
 }
 
-// The "done." line of a finished phase: it did all its work, so it shows
-// total/total, or the count when it never knew a total, then its time and
-// its sizes.
+// The "done." line of a finished phase. The phase did all its work, so the
+// line shows total/total, or the count when it never knew a total. Then the
+// line shows the phase's time and its sizes.
 std::string FinishedLine(const ProgressPhase& phase,
                          std::chrono::duration<double> time,
                          std::span<const PhaseSize> sizes) {
@@ -142,12 +144,12 @@ std::string FinishedLine(const ProgressPhase& phase,
   return line + ", done.";
 }
 
-// The line of one phase while it is shown: its timer thread, from the
-// construction to Stop.
+// The line of one phase while it is shown. A ShownPhase owns the timer
+// thread, which runs from the construction to Stop.
 class ShownPhase {
  public:
-  // Starts showing `phase`'s line on `output`, which the phase outlives
-  // until Stop.
+  // Starts showing `phase`'s line on `output`. The phase must outlive this
+  // object until Stop.
   ShownPhase(const ProgressPhase& phase UMBRA_LIFETIMEBOUND, Output output)
       : phase_(phase), output_(output) {
     timer_ = std::jthread([this](const std::stop_token& stop) { Run(stop); });
@@ -158,19 +160,20 @@ class ShownPhase {
   ShownPhase& operator=(ShownPhase&&) = delete;
   ~ShownPhase() = default;
 
-  // Stops the timer thread and waits for it: the phase is no longer read.
+  // Stops the timer thread and waits for it. After Stop, nothing reads the
+  // phase.
   void Stop() {
     timer_.request_stop();
     timer_.join();
   }
 
  private:
-  // The timer thread: shows the line until it is stopped.
+  // The timer thread's body. It shows the line until it is stopped.
   void Run(const std::stop_token& stop) {
-    // A thread of umbra's own, so it sets the state every thread runs with.
+    // umbra owns this thread, so it sets the state every thread runs with.
     core::ConfigureThread("progress");
-    // A condition variable that nothing notifies: its wait sleeps
-    // kInterval, and ends early when the stop token is triggered.
+    // Nothing notifies this condition variable. Its wait sleeps kInterval,
+    // and ends early when the stop token is triggered.
     std::mutex mutex;
     std::condition_variable_any wake;
     std::unique_lock lock(mutex);
@@ -180,8 +183,8 @@ class ShownPhase {
     }
   }
 
-  // Shows the line once: draws it on a terminal, or writes it when the
-  // work reaches a further 10% otherwise.
+  // Shows the line once. On a terminal it draws the line. Elsewhere it
+  // writes the line when the work reaches a further 10%.
   void Show() {
     if (output_ == Output::kTerminal) {
       DrawProgressLine(RunningLine(phase_, phase_.rate()));
@@ -199,21 +202,22 @@ class ShownPhase {
     }
   }
 
-  // The phase shown, which core keeps alive until it ends it.
+  // The phase shown. Core keeps it alive until core ends it.
   const ProgressPhase& phase_;
-  // Where its line goes.
+  // Where the phase's line goes.
   Output output_;
-  // The tenths of the total written off a terminal; the timer thread's own.
+  // The tenths of the total written off a terminal. Only the timer thread
+  // touches it.
   std::uint64_t written_tenths_ = 0;
-  // Started last, once the rest is initialized.
+  // The timer thread. It starts last, once the other members are set.
   std::jthread timer_;
 };
 
-// The sink of core's phases: the phases shown, each with its timer thread,
-// and the notice on their line.
+// The sink of core's phases. It holds the phases shown, each with its timer
+// thread, and the notice on their line.
 class StderrProgress final : public core::ProgressSink {
  public:
-  // Shows phases on `output` from now on.
+  // Shows phases on `output` from this call on.
   void SetOutput(Output output) {
     output_.store(output, std::memory_order_relaxed);
   }
@@ -253,15 +257,15 @@ class StderrProgress final : public core::ProgressSink {
       first = notice_.empty() && !notice.empty();
       notice_ = notice;
     }
-    // Under the cluster's component, as the cancel's countdown was before
-    // the app showed it: UMBRA_LOG=cluster=debug shows it even with -q.
+    // The notice logs under the cluster component. So
+    // UMBRA_LOG=cluster=debug shows it even with -q.
     if (first) {
       UMBRA_LOG_INFO(kCluster, "{}", notice);
     }
   }
 
  private:
-  // Stops showing `phase`, if it was shown, and writes its last line.
+  // Stops showing `phase`, if it is shown, and writes its last line.
   void End(const ProgressPhase& phase, std::string_view line) {
     std::unique_ptr<ShownPhase> shown;
     {
@@ -270,7 +274,7 @@ class StderrProgress final : public core::ProgressSink {
         shown = std::move(node.mapped());
       }
     }
-    // Joined outside the lock, so that another phase may begin or end
+    // The join runs outside the lock, so another phase may begin or end
     // meanwhile.
     if (shown != nullptr) {
       shown->Stop();
@@ -289,15 +293,15 @@ class StderrProgress final : public core::ProgressSink {
   std::atomic<Output> output_{Output::kLines};
   // Guards shown_ and notice_.
   std::mutex mutex_;
-  // The phases shown, by address: a phase is never moved, and core ends it
+  // The phases shown, by address. A phase never moves, and core ends it
   // before it is destroyed.
   std::map<const ProgressPhase*, std::unique_ptr<ShownPhase>> shown_
       UMBRA_GUARDED_BY(mutex_);
-  // The notice set last off a terminal; empty when none is.
+  // The notice set last off a terminal. It is empty when no notice is set.
   std::string notice_ UMBRA_GUARDED_BY(mutex_);
 };
 
-// The process's one StderrProgress, made on first use; it outlives every
+// The process's one StderrProgress, made on first use. It outlives every
 // phase, as core requires of its sink.
 StderrProgress& Sink() {
   static StderrProgress sink;

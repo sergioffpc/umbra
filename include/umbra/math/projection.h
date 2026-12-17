@@ -1,23 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Projections into NDC (include/umbra/math/spaces.h): a projective 4×4
-// matrix, for row vectors as every transform is, typed by the space it
-// starts from. It holds Imath's Matrix44 and forwards to Imath's
-// operations (docs/adr/0067-the-rest-of-imath-carries-its-space.md);
-// single-source, and never allocating
+// Projections into NDC (include/umbra/math/spaces.h). A projection is a
+// projective 4×4 matrix, typed by the space it starts from. It is for row
+// vectors, as every transform is. It holds the numbers of Imath's Matrix44,
+// and forwards to Imath's operations
+// (docs/adr/0067-the-rest-of-imath-carries-its-space.md). It is
+// single-source, and never allocates
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// An affine transform keeps its last column (0, 0, 0, 1)ᵀ, so the w of a
+// An affine transform keeps its last column (0, 0, 0, 1)ᵀ. So the w of a
 // point's image [x y z 1]·M is 1 (see include/umbra/math/transform.h). A
-// perspective projection does not: its last column makes w the point's
-// depth, and the point's image is (x', y', z') / w, the homogeneous divide,
-// which shrinks what is farther away. That divide is no affine transform,
-// and so a projection is not a Transform: it takes points only, since a
-// vector or a normal has no image under it that is a vector or a normal of
-// NDC, and nothing comes after it. A transform before it composes into it:
-// Transform<A, B> then Projection<B> is a Projection<A>, as world-to-camera
-// then camera-to-NDC is world-to-NDC.
+// perspective projection does not. Its last column makes w the point's
+// depth. The point's image is then the homogeneous divide:
+//
+//   (x', y', z') / w
+//
+// The divide shrinks what is farther away. For example, a point at depth 2
+// lands half as far from the center as the same offset at depth 1.
+//
+// The divide is not affine. So a projection is not a Transform:
+//
+// - A projection takes points only. A vector or a normal has no image under
+//   it that is a vector or a normal of NDC.
+// - Nothing comes after a projection.
+// - A transform before a projection composes into it. Transform<A, B> then
+//   Projection<B> is a Projection<A>. For example, world-to-camera then
+//   camera-to-NDC is world-to-NDC.
 
 #pragma once
 
@@ -39,7 +48,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::math {
 
 // A projection from the space `From` into NDC, for row vectors, of scalar
-// T: exactly the numbers of its matrix.
+// T. It holds exactly the numbers of its matrix.
 template <typename From, typename T>
 class Projection {
  public:
@@ -55,8 +64,8 @@ class Projection {
     return projection;
   }
 
-  // The image of `point`: [x y z 1]·M, divided by its w, by Imath's
-  // multVecMatrix.
+  // The image of `point`: [x y z 1]·M, divided by its w. Imath's
+  // multVecMatrix computes it.
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr Point<Ndc, T> operator()(
       const Point<From, T>& point) const UMBRA_NONBLOCKING {
     Imath::Vec3<T> image(T{0});
@@ -64,7 +73,7 @@ class Projection {
     return imath_internal::FromImath<Point<Ndc, T>>(image);
   }
 
-  // Its 16 numbers, row by row: see FromRows.
+  // Its 16 numbers, row by row (see FromRows).
   UMBRA_HOST_DEVICE [[nodiscard]] constexpr const std::array<T, 16>& Rows()
       const {
     return numbers_;
@@ -77,7 +86,7 @@ class Projection {
  private:
   friend struct imath_internal::Access;
 
-  // The projection `matrix` is, for row vectors.
+  // The projection that `matrix` is, for row vectors.
   UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Projection FromImath(
       const Imath::Matrix44<T>& matrix) {
     const std::array<T, 16> numbers{
@@ -94,16 +103,16 @@ class Projection {
                                         std::make_index_sequence<16>());
   }
 
-  // Its 16 numbers row by row, as Imath's Matrix44 lays them out: see
-  // Transform's. The identity's by default.
+  // Its 16 numbers row by row, laid out as Transform's are (see
+  // Transform::numbers_). They are the identity's by default.
   std::array<T, 16> numbers_{
       T{1}, T{0}, T{0}, T{0}, T{0}, T{1}, T{0}, T{0},
       T{0}, T{0}, T{1}, T{0}, T{0}, T{0}, T{0}, T{1},
   };
 };
 
-// The projections in single precision, and in double precision, which
-// the host computes in.
+// The projections in single precision, and in double precision, which the
+// host computes in.
 template <typename From>
 using Projectionf = Projection<From, float>;
 // See Projectionf.
@@ -111,7 +120,7 @@ template <typename From>
 using Projectiond = Projection<From, double>;
 
 // `transform`, then `projection`: from the space `transform` starts from
-// into NDC, left to right as row vectors compose.
+// into NDC. Row vectors compose left to right.
 template <typename A, typename B, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr Projection<A, T> operator*(
     const Transform<A, B, T>& transform,
@@ -120,8 +129,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr Projection<A, T> operator*(
       imath_internal::ToImath(transform) * imath_internal::ToImath(projection));
 }
 
-// The 16 numbers of `projection`, row by row, as U: see
-// imath_internal::RowMajor. Host code.
+// The 16 numbers of `projection`, row by row, as U (see
+// imath_internal::RowMajor). It is host code.
 template <typename U, typename From, typename T>
 [[nodiscard]] inline std::array<U, 16> RowMajor(
     const Projection<From, T>& projection) {

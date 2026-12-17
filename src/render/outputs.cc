@@ -3,16 +3,18 @@
 //
 // How the files of the render products are named and checked.
 //
-// 1. ExpandFrame scans the name once, left to right, matching the longest
-//    token first ($FF, then $F4, then $F) so that $FF is never read as $F
+// 1. ExpandFrame scans the name once, left to right. It matches the longest
+//    token first: $FF, then $F4, then $F. So $FF is never read as $F
 //    followed by an F.
-// 2. FrameNumber, for ImplicitProductFile, pads the frame's whole part to 4
-//    digits and keeps its fraction as the shortest decimal text of the
-//    frame gives it.
-// 3. PrepareOutput checks the extension, creates the missing directories,
-//    refuses a directory, then asks access(2) whether the process may
-//    write the file if it exists, or create a file in its directory if it
-//    does not; nothing is written, so a failed render leaves no empty file.
+// 2. FrameNumber, for ImplicitProductFile, pads the time code's whole part
+//    to 4 digits. It keeps the fraction as the shortest decimal text of the
+//    time code gives it.
+// 3. PrepareOutput checks the extension and creates the missing
+//    directories. It refuses a file that is a directory.
+// 4. PrepareOutput asks access(2) whether the process may write the file, if
+//    the file exists. Otherwise it asks whether the process may create a
+//    file in its directory. Nothing is written, so a failed render leaves no
+//    empty file.
 
 #include "umbra/render/outputs.h"
 
@@ -40,16 +42,16 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The whole part of the frame, toward zero: 12 for 12.5.
-std::int64_t WholeFrame(double frame) {
-  return static_cast<std::int64_t>(std::trunc(frame));
+// The whole part of `time_code`, toward zero: 12 for 12.5.
+std::int64_t WholeFrame(double time_code) {
+  return static_cast<std::int64_t>(std::trunc(time_code));
 }
 
-// The frame as given, in its shortest form: "12", "12.5".
-std::string FrameText(double frame) { return std::format("{}", frame); }
+// `time_code` as given, in its shortest form: "12", "12.5".
+std::string FrameText(double time_code) { return std::format("{}", time_code); }
 
-// The error of a file that cannot be written: kUnavailable, "cannot write
-// '<file>': <reason>".
+// The error for a file that cannot be written: kUnavailable, with the
+// message "cannot write '<file>': <reason>".
 Error CannotWrite(std::string_view file, std::string_view reason) {
   return {ErrorCode::kUnavailable,
           std::format("cannot write '{}': {}", file, reason)};
@@ -66,7 +68,7 @@ bool HasExrExtension(const std::filesystem::path& file) {
 }
 
 // Whether the process may access `path` with `mode`, W_OK or W_OK | X_OK
-// (access(2)), or the reason it may not, from errno.
+// (access(2)). When it may not, gives the reason, from errno.
 std::expected<void, std::string> Accessible(const std::filesystem::path& path,
                                             int mode) {
   if (access(path.c_str(), mode) != 0) {
@@ -78,8 +80,8 @@ std::expected<void, std::string> Accessible(const std::filesystem::path& path,
 }  // namespace
 
 std::string ExpandFrame(std::string_view product_name,
-                        std::optional<double> frame) {
-  const double value = frame.value_or(0.0);
+                        std::optional<double> time_code) {
+  const double value = time_code.value_or(0.0);
   std::string expanded;
   for (std::size_t index = 0; index < product_name.size(); ++index) {
     const std::string_view rest = product_name.substr(index);
@@ -99,21 +101,21 @@ std::string ExpandFrame(std::string_view product_name,
   return expanded;
 }
 
-std::string FrameNumber(double frame) {
-  const std::string text = FrameText(frame);
+std::string FrameNumber(double time_code) {
+  const std::string text = FrameText(time_code);
   const std::size_t point = text.find('.');
   const std::string fraction =
       point == std::string::npos ? std::string() : text.substr(point);
-  return std::format("{:04}{}", WholeFrame(frame), fraction);
+  return std::format("{:04}{}", WholeFrame(time_code), fraction);
 }
 
 std::string ImplicitProductFile(std::string_view scene_path,
-                                std::optional<double> frame) {
+                                std::optional<double> time_code) {
   const std::string stem = std::filesystem::path(scene_path).stem().string();
-  if (!frame.has_value()) {
+  if (!time_code.has_value()) {
     return stem + ".exr";
   }
-  return std::format("{}.{}.exr", stem, FrameNumber(*frame));
+  return std::format("{}.{}.exr", stem, FrameNumber(*time_code));
 }
 
 std::string InDirectory(std::string_view directory, std::string_view file) {

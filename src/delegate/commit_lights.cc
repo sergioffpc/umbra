@@ -1,23 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The commit of the lights to the devices, as the change set, and the
-// warnings about them. A light's emission and shaping are explained in
-// src/delegate/light.h; here a light is only added, updated or removed.
+// How a commit gives the lights to the devices, in the change set, and
+// warns about them. src/delegate/light.h explains a light's emission and
+// shaping. Here a light is only added, updated or removed.
 //
-// How the lights commit:
-//   1. Commit every light that targets no portals, then the domes that do:
-//      a dome needs the ids its portals hold once committed.
-//   2. For each light, count it: an unsupported type, a portal no dome
-//      guides, its motion outcome, and, if it synced since the last
-//      commit, its notes and its fatal error.
-//   3. A light that is not committed (hidden, without an instance, or a
-//      portal no dome guides) is removed from the ledger, its textures
-//      released and its removal recorded.
-//   4. A light that synced is held: a dome gets its portals' ids, the
-//      textures it reads replace those it read, and it is added or
-//      updated whole. A light that did not sync is left as the devices
-//      hold it.
+// 1. Commit every light that targets no portals. Then commit the dome
+//    lights that do. A dome light needs the ids that its portals hold once
+//    committed.
+// 2. Count each light:
+//    a. an unsupported type;
+//    b. a portal that no dome light guides;
+//    c. its motion outcome;
+//    d. if it synced since the last commit: its notes, what the devices
+//       leave out of its light, and its fatal error.
+// 3. Remove from the ledger a light that is not committed: hidden, without
+//    an instance, or a portal that no dome light guides. Release its
+//    textures and record its removal.
+// 4. Hold a light that synced:
+//    a. A dome light gets its portals' ids.
+//    b. The textures the light reads replace those it read before.
+//    c. The light is added or updated whole.
+//    A light that did not sync stays as the devices hold it.
 
 #include "commit_lights.h"
 
@@ -25,6 +29,8 @@
 
 #include <format>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -40,8 +46,8 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// The texture of `light`'s shape, if any: a rect light's or a dome's, the
-// only shapes that take one.
+// The texture of `light`'s shape, if any. Only a rect light and a dome
+// light take a texture.
 std::vector<host::Texture> TexturesOf(const host::Light& light) {
   std::optional<host::Texture> texture;
   if (const auto* const rect = std::get_if<host::Light::Rect>(&light.shape)) {
@@ -56,7 +62,78 @@ std::vector<host::Texture> TexturesOf(const host::Light& light) {
   return {std::move(*texture)};
 }
 
+// Why the devices do not sample the light of a shape, by its size. The
+// reason is empty when the devices sample it.
+struct NotSampled {
+  // The reason, or empty when the devices sample the light.
+  using Reason = std::string_view;
+  // The reason for a shape whose size is `area`. A shape with a positive
+  // size has no reason.
+  static Reason OfArea(double area) { return area > 0.0 ? "" : "no area"; }
+
+  // A sphere of radius 0 is a point. Its intensity is the sphere's, which is
+  // 0 unless the light normalizes it (include/umbra/light/emitter.h).
+  Reason operator()(const host::Light::Sphere& sphere) const {
+    if (sphere.kind == host::SphereKind::kPoint ||
+        normalization == host::Normalization::kNormalized) {
+      return "";
+    }
+    return sphere.radius.Value() > 0.0 ? ""
+                                       : "a sphere of radius 0 that does not "
+                                         "normalize";
+  }
+  Reason operator()(const host::Light::Rect& rect) const {
+    return OfArea(rect.width.Value() * rect.height.Value());
+  }
+  Reason operator()(const host::Light::Disk& disk) const {
+    return OfArea(disk.radius.Value());
+  }
+  Reason operator()(const host::Light::Cylinder& cylinder) const {
+    return OfArea(cylinder.length.Value() * cylinder.radius.Value());
+  }
+  Reason operator()(const host::Light::Distant& /*distant*/) const {
+    return "";
+  }
+  Reason operator()(const host::Light::Dome& /*dome*/) const { return ""; }
+  Reason operator()(const host::Light::Portal& /*portal*/) const { return ""; }
+
+  // Whether the light divides its emission by its size.
+  host::Normalization normalization = host::Normalization::kUnnormalized;
+};
+
+// The texture of `light`'s shape that the emitter leaves out: a rect's or a
+// dome's.
+bool HasTextureLeftOut(const host::Light& light) {
+  if (const auto* const rect = std::get_if<host::Light::Rect>(&light.shape)) {
+    return rect->texture.has_value();
+  }
+  if (const auto* const dome = std::get_if<host::Light::Dome>(&light.shape)) {
+    return dome->texture.has_value();
+  }
+  return false;
+}
+
 }  // namespace
+
+std::vector<LightNote> NotesOfSampling(const host::Light& light) {
+  std::vector<LightNote> notes;
+  const std::string_view not_sampled =
+      std::visit(NotSampled{.normalization = light.normalization}, light.shape);
+  if (!not_sampled.empty()) {
+    notes.push_back({
+        .issue = LightIssue::kNotSampled,
+        .detail = std::string(not_sampled),
+    });
+    return notes;
+  }
+  if (HasTextureLeftOut(light)) {
+    notes.push_back({.issue = LightIssue::kTextureNotSampled, .detail = {}});
+  }
+  if (light.ies_profile.has_value()) {
+    notes.push_back({.issue = LightIssue::kIesSpread, .detail = {}});
+  }
+  return notes;
+}
 
 void Lights::Release(const HeldLight& held) {
   textures_->Unread(held.textures);
@@ -74,7 +151,7 @@ void Lights::Count(const pxr::SdfPath& path, const LightPrim& light) {
     return;
   }
   motion_->Add(path, light.motion_outcome());
-  // A light that did not sync was counted when it last did: its notes
+  // A light that did not sync was counted when it last synced. Its notes
   // were reported then.
   if (!light.IsChanged()) {
     return;
@@ -83,6 +160,9 @@ void Lights::Count(const pxr::SdfPath& path, const LightPrim& light) {
     fatal_ = light.fatal();
   }
   for (const LightNote& note : light.notes()) {
+    issues_[note.issue].Add(path, note.detail);
+  }
+  for (const LightNote& note : NotesOfSampling(light.light())) {
     issues_[note.issue].Add(path, note.detail);
   }
 }
@@ -96,7 +176,8 @@ void Lights::AssignPortals(const pxr::SdfPath& path, LightPrim& light) {
       ignored = ignored.value_or(target);
       continue;
     }
-    // Only a portal committed has an id: CommitAll committed it first.
+    // Only a committed portal has an id. CommitAll committed the portals
+    // first.
     const HeldLight* const held = ledger_->lights.Find(target);
     if (prims_->guided_portals.contains(target) && held != nullptr) {
       ids.push_back(held->id);

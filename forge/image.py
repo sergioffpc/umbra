@@ -3,11 +3,11 @@
 """The deps image pinned in the devcontainer configuration.
 
 The ``"image"`` line of .devcontainer/devcontainer.json pins the deps image by
-content hash. This command resolves it for the jobs that run in it, and fails
-when it is not published yet. It writes the image to the step output ``ref``,
-and the digest of its manifest in the registry to ``sha256``, by which the
-release image's Dockerfile pins it. It needs docker, logged in to the
-registry.
+content hash. This command resolves the image for the jobs that run in it. It
+fails when the image is not published. It writes the image to the step output
+``ref``. It writes the digest of the image's manifest in the registry to
+``sha256``, by which the release image's Dockerfile pins it. The command needs
+docker, logged in to the registry.
 
 Usage: python3 -m forge image --resolve
 """
@@ -37,7 +37,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Resolves the pinned image and writes the step outputs.
 
     Args:
-        argv: The arguments without the program name; there are none.
+        argv: The arguments without the program name. There are none.
 
     Returns:
         The process exit status: 0 when the image is published, 1 otherwise.

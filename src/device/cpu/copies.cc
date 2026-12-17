@@ -7,25 +7,28 @@
 // How:
 //
 // 1. Each array a view points to is copied into a Storage, a monotonic
-//    arena: it bumps a pointer through the chunk it has open, and opens a
-//    new chunk, twice the size of the last up to kLargestChunk, when the
-//    array does not fit. An array larger than that new chunk would be gets
-//    a chunk of its own, sized to it, so that a large mesh's arrays waste
-//    nothing. An array never moves once copied, so the span into it stays
-//    valid until the storage is cleared, which frees every chunk at once.
-//    A chunk is allocated and first written by the thread that copies into
-//    it, a thread of the device's arena, so its pages land on the device's
-//    node.
-// 2. Views that hold views (instances and their primvars, motion samples
-//    of points, material nodes and their parameters) are copied from the
-//    inside out, each level's array kept after its elements are copied.
-// 3. A prototype's groups of members each have a storage of their own: an
+//    arena.
+//    a. The storage bumps a pointer through the chunk it has open.
+//    b. When the array does not fit, it opens a new chunk. The new chunk is
+//       twice the size of the last, up to kLargestChunk.
+//    c. An array larger than that new chunk would be gets a chunk of its
+//       own, sized to it. So a large mesh's arrays waste nothing.
+//    d. An array never moves once copied. So the span into it stays valid
+//       until the storage is cleared, which frees every chunk at once.
+//    e. The thread that copies into a chunk allocates it and writes it
+//       first. That thread is one of the device's arena, so the chunk's
+//       pages land on the device's node.
+// 2. Some views hold views: instances and their primvars, motion samples of
+//    points, material nodes and their parameters. The storage allocates the
+//    outer array first. Then it makes each element from copies of the
+//    arrays that the element points to.
+// 3. Each group of a prototype's members has a storage of its own. An
 //    update clears and copies again only the groups its flags name. Points
 //    are copied with the topology too, since a new topology comes with its
 //    points.
-// 4. Each storage counts the bytes of the chunks it allocates, the room
-//    left in the open one included, so a copy can say what it copied, and
-//    the device what it holds.
+// 4. Each storage counts the bytes of the chunks it allocates. The room
+//    left in the open chunk counts too. So a copy can say what it copied,
+//    and the device what it holds.
 
 #include "copies.h"
 
@@ -48,7 +51,7 @@ namespace {
 using ::umbra::device::ChangeFlags;
 using ::umbra::device::HasAny;
 
-// A copy of `primvar`, its name and values in `storage`.
+// Returns a copy of `primvar`, with its name and values in `storage`.
 device::Primvar CopyPrimvar(const device::Primvar& primvar, Storage& storage) {
   return {
       .name = storage.Keep(primvar.name),
@@ -60,7 +63,7 @@ device::Primvar CopyPrimvar(const device::Primvar& primvar, Storage& storage) {
   };
 }
 
-// Copies of `primvars`, and the array of them, in `storage`.
+// Returns copies of `primvars`, and the array of them, in `storage`.
 std::span<const device::Primvar> CopyPrimvars(
     std::span<const device::Primvar> primvars, Storage& storage) {
   return storage.KeepEach(primvars, [&storage](const device::Primvar& primvar) {
@@ -68,8 +71,9 @@ std::span<const device::Primvar> CopyPrimvars(
   });
 }
 
-// Copies of `instances`, of a prototype or of a light, each with its
-// transforms, one per motion sample, and its primvars, in `storage`.
+// Returns copies of `instances`, of a prototype or of a light, in
+// `storage`. Each copy has its transforms, one per motion sample, and its
+// primvars.
 template <typename Space>
 std::span<const device::Placement<Space>> CopyInstances(
     std::span<const device::Placement<Space>> instances, Storage& storage) {
@@ -82,8 +86,8 @@ std::span<const device::Placement<Space>> CopyInstances(
       });
 }
 
-// Copies of the points of each motion sample, and the array of their
-// spans, in `storage`.
+// Returns copies of the points of each motion sample, and the array of
+// their spans, in `storage`.
 std::span<const std::span<const device::Float3>> CopyPoints(
     std::span<const std::span<const device::Float3>> samples,
     Storage& storage) {
@@ -130,7 +134,7 @@ void CopyMaterials(const device::Prototype& prototype, PrototypeCopy& copy) {
       copy.materials.Keep(prototype.triangle_materials);
 }
 
-// Copies of `texts`, and the array of them, in `storage`.
+// Returns copies of `texts`, and the array of them, in `storage`.
 std::span<const std::string_view> CopyTexts(
     std::span<const std::string_view> texts, Storage& storage) {
   return storage.KeepEach(texts, [&storage](const std::string_view text) {
@@ -138,15 +142,15 @@ std::span<const std::string_view> CopyTexts(
   });
 }
 
-// Whether T is a span of constant elements: the parameter values that point
-// to an array, which a copy must keep.
+// Whether T is a span of constant elements. Such parameter values point to
+// an array, which a copy must keep.
 template <typename T>
 inline constexpr bool kIsSpan = false;
 template <typename T>
 inline constexpr bool kIsSpan<std::span<const T>> = true;
 
-// A copy of a material parameter's value: an array or a string kept in
-// `storage`, a scalar or a vector as it is.
+// Returns a copy of a material parameter's value. An array or a string is
+// kept in `storage`. A scalar or a vector is copied as it is.
 device::ParameterValue CopyValue(const device::ParameterValue& value,
                                  Storage& storage) {
   return std::visit(
@@ -164,7 +168,7 @@ device::ParameterValue CopyValue(const device::ParameterValue& value,
       value);
 }
 
-// Copies of a node's `parameters`, names and values, in `storage`.
+// Returns copies of a node's `parameters`, names and values, in `storage`.
 std::span<const device::Parameter> CopyParameters(
     std::span<const device::Parameter> parameters, Storage& storage) {
   return storage.KeepEach(parameters,
@@ -176,8 +180,8 @@ std::span<const device::Parameter> CopyParameters(
                           });
 }
 
-// Copies of a node's `connections`, in `storage`; the node they come from
-// is an index, copied as it is.
+// Returns copies of a node's `connections`, in `storage`. The node they
+// come from is an index, copied as it is.
 std::span<const device::Connection> CopyConnections(
     std::span<const device::Connection> connections, Storage& storage) {
   return storage.KeepEach(connections,
@@ -190,8 +194,8 @@ std::span<const device::Connection> CopyConnections(
                           });
 }
 
-// Copies of a material network's `nodes`, each with its shader, parameters
-// and connections, in `storage`.
+// Returns copies of a material network's `nodes`, in `storage`. Each copy
+// has its shader, parameters and connections.
 std::span<const device::MaterialNode> CopyNodes(
     std::span<const device::MaterialNode> nodes, Storage& storage) {
   return storage.KeepEach(nodes, [&storage](const device::MaterialNode& node) {
@@ -232,8 +236,8 @@ std::span<std::byte> Storage::Bytes(std::size_t size) {
     const std::size_t grown =
         open_size_ == 0 ? kFirstChunk : std::min(2 * open_size_, kLargestChunk);
     if (aligned > grown) {
-      // An array larger than the open chunk would be gets a chunk of its
-      // own, and the open chunk stays open for the small arrays after it.
+      // An array larger than the new open chunk would be gets a chunk of
+      // its own. The open chunk stays open for the small arrays after it.
       return NewChunk(aligned);
     }
     open_ = NewChunk(grown);
@@ -273,14 +277,14 @@ std::uint64_t CopyPrototype(const device::Prototype& prototype,
 std::uint64_t UpdatePrototype(const device::UpdatedPrototype& updated,
                               PrototypeCopy& copy) {
   const device::Prototype& prototype = updated.prototype;
-  // Each group copied starts from a cleared storage, so its bytes after
-  // the copy are those copied.
+  // Each group copied starts from a cleared storage. So its bytes after the
+  // copy are those copied.
   std::uint64_t copied = 0;
   if (HasAny(updated.changes, ChangeFlags::kTopology)) {
     CopyTopology(prototype, copy);
     copied += copy.topology.bytes();
   }
-  // A new topology indexes new points: both are copied.
+  // A new topology indexes new points, so both are copied.
   if (HasAny(updated.changes, ChangeFlags::kTopology | ChangeFlags::kPoints)) {
     CopyPointsOf(prototype, copy);
     copied += copy.points.bytes();

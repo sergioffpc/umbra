@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the render settings read without Hydra,
-// include/umbra/ext/usd/render_settings.h. A stage built in memory names
-// products that author some of their framing and inherit the rest from the
-// settings, an attribute animated over time codes, targets that are not
-// products or vars, and umbra:samplesPerPixel of every kind: what the
-// reader gives is checked against the values the stage's text authors. The
-// samples' name is the test's, as it is the caller's in a render.
+// Tests of the render settings read without Hydra
+// (include/umbra/ext/usd/render_settings.h). The tests check what the
+// reader returns against the values that the stage's text authors. A stage
+// built in memory holds:
+//
+// - render products that author some of their framing and inherit the rest
+//   from the render settings;
+// - an attribute animated over time codes;
+// - targets that are not render products or render vars;
+// - umbra:samplesPerPixel of every kind.
+//
+// The test names the samples' attribute, as the caller does in a render.
 
 #include "umbra/ext/usd/render_settings.h"
 
@@ -25,9 +30,9 @@
 #include "umbra/ext/usd/settings_prim.h"
 
 // Defined when ThreadSanitizer instruments the build. OpenUSD registers its
-// plugins on oneTBB through synchronization TSan cannot see in the
-// uninstrumented OpenUSD libraries, so under it OpenUSD's work runs on one
-// thread, as in tests/delegate/stage_render.cc.
+// plugins on oneTBB, through synchronization that TSan cannot see in the
+// uninstrumented OpenUSD libraries. So under TSan, OpenUSD's work runs on
+// one thread, as in tests/delegate/stage_render.cc.
 #ifdef __has_feature
 #if __has_feature(thread_sanitizer)
 #include <pxr/base/work/threadLimits.h>
@@ -42,13 +47,14 @@ namespace pxr = PXR_NS;
 
 using ::umbra::core::ErrorCode;
 
-// The name of the samples per pixel the reader is given, as render names
-// it.
+// The name of the samples-per-pixel attribute that the reader is given. A
+// render gives the same name.
 constexpr std::string_view kSamples = "umbra:samplesPerPixel";
 
-// Settings of two products and a target that is no product. beauty
-// authors its resolution, animated from time code 1 to 3, its camera and
-// its samples; aux authors only its data window, and inherits the rest.
+// Render settings of two render products and a target that is no product.
+// beauty authors its camera, its samples and its resolution, animated from
+// time code 1 to 3. aux authors only its data window and inherits the rest.
+// aux authors its samples as a float.
 constexpr std::string_view kStage = R"usda(#usda 1.0
 (
     startTimeCode = 1
@@ -112,7 +118,8 @@ def Scope "Render"
 // The stage of the layer `usda`, in memory.
 pxr::UsdStageRefPtr StageOf(std::string_view usda) {
 #ifdef UMBRA_RENDER_SETTINGS_TEST_UNDER_TSAN
-  // Before OpenUSD's first parallel work, which loads its plugins.
+  // The limit is set before OpenUSD's first parallel work, which loads
+  // its plugins.
   static const bool kOneThread = [] {
     pxr::WorkSetConcurrencyLimit(1);
     return true;
@@ -124,8 +131,8 @@ pxr::UsdStageRefPtr StageOf(std::string_view usda) {
   return pxr::UsdStage::Open(layer);
 }
 
-// The settings of kStage at `time_code`; fails the test when they cannot
-// be read.
+// The render settings of kStage at `time_code`. Fails the test when they
+// cannot be read.
 SettingsPrim SettingsAt(std::optional<double> time_code) {
   const pxr::UsdStageRefPtr stage = StageOf(kStage);
   auto settings =
@@ -134,6 +141,10 @@ SettingsPrim SettingsAt(std::optional<double> time_code) {
   return settings.value_or(SettingsPrim{});
 }
 
+// The reader returns the attributes that the render settings author, and
+// the fallback for the rest. The prim /Render/final gives its camera,
+// resolution, pixel aspect ratio, motion blur and samples. Its conform policy
+// and depth of field are the fallbacks.
 TEST(RenderSettingsTest, ReadsTheSettingsOwnAttributes) {
   const SettingsPrim settings = SettingsAt(1.0);
   EXPECT_EQ(settings.path, "/Render/final");
@@ -148,6 +159,9 @@ TEST(RenderSettingsTest, ReadsTheSettingsOwnAttributes) {
   EXPECT_EQ(settings.samples_per_pixel.value, 16);
 }
 
+// The reader leaves out a target that is not a prim of its type, and keeps
+// the order of the rest. The target /NotAProduct is dropped from the products
+// and from beauty's vars.
 TEST(RenderSettingsTest, LeavesOutTargetsThatAreNotProductsOrVars) {
   const SettingsPrim settings = SettingsAt(1.0);
   ASSERT_EQ(settings.products.size(), 2U);
@@ -158,6 +172,8 @@ TEST(RenderSettingsTest, LeavesOutTargetsThatAreNotProductsOrVars) {
   EXPECT_EQ(settings.products.at(0).vars.at(1).path, "/Render/Vars/depth");
 }
 
+// A render product's own values win over the render settings'. beauty
+// keeps its name, camera, resolution, policy and samples.
 TEST(RenderSettingsTest, ProductKeepsWhatItAuthors) {
   const SettingsProduct beauty = SettingsAt(1.0).products.at(0);
   EXPECT_EQ(beauty.name, "beauty.####.exr");
@@ -168,6 +184,9 @@ TEST(RenderSettingsTest, ProductKeepsWhatItAuthors) {
   EXPECT_EQ(beauty.samples_per_pixel.value, 4);
 }
 
+// A render product inherits what it does not author from the render
+// settings. aux keeps its data window and takes the settings' camera,
+// resolution, pixel aspect ratio and motion blur.
 TEST(RenderSettingsTest, ProductInheritsWhatItDoesNotAuthor) {
   const SettingsProduct aux = SettingsAt(1.0).products.at(1);
   EXPECT_EQ(aux.name, "");
@@ -180,11 +199,15 @@ TEST(RenderSettingsTest, ProductInheritsWhatItDoesNotAuthor) {
   EXPECT_EQ(aux.framing.motion_blur, MotionBlur::kDisabled);
 }
 
+// Samples of a type other than int are reported as kOtherType, not read.
+// aux authors its samples as a float.
 TEST(RenderSettingsTest, SamplesOfAnotherTypeAreAuthoredAsSuch) {
   const SettingsProduct aux = SettingsAt(1.0).products.at(1);
   EXPECT_EQ(aux.samples_per_pixel.authored, Authored::kOtherType);
 }
 
+// A render var gives its source and data type, with the schema's fallbacks.
+// color takes the fallbacks raw and color3f. depth authors float.
 TEST(RenderSettingsTest, VarsGiveTheirSourceAndDataType) {
   const SettingsProduct beauty = SettingsAt(1.0).products.at(0);
   const SettingsVar& color = beauty.vars.at(0);
@@ -198,22 +221,30 @@ TEST(RenderSettingsTest, VarsGiveTheirSourceAndDataType) {
   EXPECT_EQ(depth.data_type_authored, Authored::kValue);
 }
 
+// The reader evaluates the attributes at the given time code. beauty's
+// resolution reads 320 × 240 at time code 2 and 160 × 120 at time code 3.
 TEST(RenderSettingsTest, AttributesAreEvaluatedAtTheTimeCode) {
-  // Integers are held from one sample to the next, not interpolated.
+  // OpenUSD holds an integer from one sample to the next, and does not
+  // interpolate it.
   EXPECT_EQ(SettingsAt(2.0).products.at(0).framing.resolution,
             (std::array<std::int32_t, 2>{320, 240}));
   EXPECT_EQ(SettingsAt(3.0).products.at(0).framing.resolution,
             (std::array<std::int32_t, 2>{160, 120}));
 }
 
+// No time code means the default time. beauty's resolution, which has only
+// time samples, reads the fallback 2048 × 1080 there.
 TEST(RenderSettingsTest, NoTimeCodeIsTheDefaultTime) {
-  // The default time reads no time sample: an attribute authored with
-  // samples only is still authored, so not inherited, and gives the
+  // The default time reads no time sample. An attribute with only time
+  // samples still counts as authored, so it is not inherited. It gives the
   // schema's fallback.
   EXPECT_EQ(SettingsAt(std::nullopt).products.at(0).framing.resolution,
             (std::array<std::int32_t, 2>{2048, 1080}));
 }
 
+// Render settings that name no product have none, and take the fallbacks.
+// An empty RenderSettings prim gives no products, 2048 × 1080 and no
+// samples.
 TEST(RenderSettingsTest, SettingsWithoutProductsHaveNone) {
   const pxr::UsdStageRefPtr stage = StageOf(R"usda(#usda 1.0
 def RenderSettings "settings" {}
@@ -227,6 +258,9 @@ def RenderSettings "settings" {}
   EXPECT_EQ(settings->samples_per_pixel.authored, Authored::kNo);
 }
 
+// A path without a RenderSettings prim fails with kNotFound, and a path
+// that is not absolute with kInvalidArgument. A product's path and a
+// missing prim's path are not found. "Render" is invalid.
 TEST(RenderSettingsTest, NoRenderSettingsPrimIsNotFound) {
   const pxr::UsdStageRefPtr stage = StageOf(kStage);
   EXPECT_EQ(ReadRenderSettings(*stage, "/Render/beauty", 1.0, kSamples)
@@ -240,6 +274,8 @@ TEST(RenderSettingsTest, NoRenderSettingsPrimIsNotFound) {
             ErrorCode::kInvalidArgument);
 }
 
+// The reader reads the samples from the attribute the caller names, and no
+// other. With studio:samples named, the settings give 7, not 16.
 TEST(RenderSettingsTest, SamplesAreReadByTheNameGiven) {
   const pxr::UsdStageRefPtr stage = StageOf(R"usda(#usda 1.0
 def RenderSettings "settings"
@@ -255,6 +291,8 @@ def RenderSettings "settings"
   EXPECT_EQ(settings->samples_per_pixel.value, 7);
 }
 
+// The time codes are the stage's startTimeCode and endTimeCode. kStage
+// authors 1 and 3.
 TEST(RenderSettingsTest, TimeCodesAreTheStagesStartAndEnd) {
   const auto time_codes = TimeCodesOf(*StageOf(kStage));
   ASSERT_TRUE(time_codes.has_value());
@@ -262,6 +300,8 @@ TEST(RenderSettingsTest, TimeCodesAreTheStagesStartAndEnd) {
   EXPECT_EQ(time_codes->end, 3.0);
 }
 
+// A stage that authors one time code uses it as both ends, and a stage
+// that authors none has no time codes. endTimeCode = 5 alone gives 5 to 5.
 TEST(RenderSettingsTest, OneAuthoredTimeCodeIsBoth) {
   const auto time_codes =
       TimeCodesOf(*StageOf("#usda 1.0\n(endTimeCode = 5)\n"));
@@ -271,6 +311,9 @@ TEST(RenderSettingsTest, OneAuthoredTimeCodeIsBoth) {
   EXPECT_FALSE(TimeCodesOf(*StageOf("#usda 1.0\n")).has_value());
 }
 
+// The settings path is the given one, else the stage's
+// renderSettingsPrimPath, else none. A relative path fails with
+// kInvalidArgument.
 TEST(RenderSettingsTest, SettingsPathIsTheGivenOneOrTheStages) {
   const pxr::UsdStageRefPtr stage = StageOf(kStage);
   EXPECT_EQ(SettingsPathOf(*stage, "/Render/other"), "/Render/other");

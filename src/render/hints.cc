@@ -1,44 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How each rule reads its figures and words its hint. What the rules are,
-// and why each needs two figures that agree: see
-// include/umbra/render/hints.h.
+// How each rule reads its figures and words its hint. The rules, and why
+// each needs two figures that agree, are in include/umbra/render/hints.h.
 //
-// 1. memory-limit: the cgroup reached its memory limit (memory.events) and
-//    umbra's threads read pages back from the disk (major faults). At the
-//    limit the kernel reclaims the cgroup's pages, its page cache counted,
-//    so the limit was below what the frame needed, the peak RSS and the
-//    files it read together. The remedy raises it half again above the
-//    larger of the limit and the peak RSS, in whole GiB.
-// 2. cpu-limit: the cgroup's quota (cpu.max) is below the CPUs umbra may
-//    run on, and its throttled time (cpu.stat) is a share of the frame's.
-//    The remedy is a quota of every CPU umbra runs on.
-// 3. load-io and write-io: the cgroup was stalled on IO (io.pressure) for
-//    a share of the phase, while umbra itself read or wrote (getrusage), or
-//    its file is on a network mount (statfs).
-// 4. network-buffer: a render node's devices waited for passes while a
-//    film of theirs was still being sent, a share of their render time,
-//    and a kernel caps the connection's buffer below the size umbra wants.
-//    A film goes one at a time per product frame, and a product ends only
-//    once every pass of it is folded, so a film that crawls holds the
-//    devices up. A sender may have at most a receive window of bytes
-//    unacknowledged, so a buffer below the link's bandwidth-delay product
-//    caps the rate at buffer / round trip
-//    (include/umbra/cluster/tcp_transport.h).
-// 5. retransmissions: the share of the TCP segments sent to a render node
+// 1. memory-limit. The cgroup reached its memory limit (memory.events),
+//    and umbra's threads read pages back from the disk (major faults). At
+//    the limit the kernel reclaims the cgroup's pages, page cache included.
+//    So the limit was below what the frame needed: the peak RSS and the
+//    files it read, together. The remedy raises the limit to 1.5 times the
+//    larger of the limit and the peak RSS, rounded up to whole GiB.
+// 2. cpu-limit. The cgroup's quota (cpu.max) is below the CPUs umbra may
+//    run on. The cgroup's throttled time (cpu.stat) is a share of the
+//    frame's time. The remedy is a quota of every CPU umbra runs on.
+// 3. load-io and write-io. The cgroup was stalled on IO (io.pressure) for
+//    a share of the phase. Meanwhile umbra itself read, wrote or faulted
+//    pages in (getrusage), or the phase's file is on a network mount
+//    (statfs).
+// 4. network-buffer. A render node's devices waited for passes, while a
+//    film of theirs was still being sent, for a share of their render time.
+//    A kernel caps the connection's buffer below the size umbra wants.
+//    a. The coordinator receives one film at a time per product frame. A
+//       product ends only once every pass of it is folded. So a film that
+//       crawls holds the devices up.
+//    b. A sender may have at most a receive window of bytes
+//       unacknowledged. So a buffer below the link's bandwidth-delay
+//       product caps the rate at buffer / round trip
+//       (include/umbra/cluster/tcp_transport.h).
+// 5. retransmissions. The share of the TCP segments sent to a render node
 //    over the frame that were sent again.
-// 6. too-few-passes: with P passes and D devices that fit, D − P devices
-//    get none, and each pass waits on one device alone: fewer devices,
-//    those of fewer render nodes, render the frame as fast. The remedy
-//    counts the render nodes that suffice, those of the most devices first.
-// 7. film-interval: N render nodes of cost C each per film interval take
-//    N·C/T of the coordinator's time, kept within f by T = N·C/f, which
-//    was beyond the longest, L. Most of a film's time went to receiving it
-//    or to folding it, whichever is more than half. Several frames render
-//    sooner as a render farm, each machine or smaller cluster its own
-//    frames; one frame, with fewer render nodes: at most ⌊N·L/T⌋, at least
-//    1, keep N·C/L within f.
+// 6. too-few-passes. With P passes and D devices that fit, D − P devices
+//    get no pass. Each pass waits on one device alone. So fewer devices, on
+//    fewer render nodes, render the frame as fast. The remedy counts the
+//    render nodes that suffice, those of the most devices first.
+// 7. film-interval. N render nodes, each costing the coordinator C per
+//    film interval T, take N·C/T of the coordinator's time. Keeping that
+//    within the budget f needs T = N·C/f, which was beyond the longest, L.
+//    The finding says where most of a film's time went: to receiving it,
+//    or to folding it, whichever is more than half. The remedy depends on
+//    the run:
+//    a. Several frames render sooner as a render farm. Each machine, or
+//       smaller cluster, renders frames of its own.
+//    b. One frame renders sooner on fewer render nodes. At most ⌊N·L/T⌋
+//       of them, and at least 1, keep N·C/L within f.
 
 #include "umbra/render/hints.h"
 
@@ -63,59 +67,61 @@
 namespace umbra::render {
 namespace {
 
-// The shortest phase a hint is given for: one shorter is not worth a
-// change of the system.
+// The shortest phase that a hint is given for. A shorter phase is not worth
+// a change of the system.
 constexpr PhaseTime kShortestPhase{1.0};
 
-// The major page faults of a frame from which a memory limit reached is a
-// hint: a cold page cache faults a few hundred.
+// The major page faults in a frame from which a reached memory limit is a
+// hint. A cold page cache faults a few hundred.
 constexpr std::uint64_t kMajorFaults = 1000;
 
 // The share of the frame from which a CPU limit's throttling is a hint.
 constexpr double kThrottledShare = 0.1;
 
-// The share of a phase blocked on IO from which it is a hint.
+// The share of a phase blocked on IO from which the phase is a hint.
 constexpr double kBlockedShare = 0.5;
 
 // The share of segments sent again from which a link is a hint, and the
-// least count of them: a few in a short phase are noise.
+// least count of them. A few segments sent again in a short frame are
+// noise.
 constexpr double kRetransmittedShare = 0.01;
 constexpr std::uint64_t kRetransmitted = 100;
 
-// How far above what a frame needed a memory limit is raised.
+// The factor by which the remedy raises a memory limit above what the
+// frame needed.
 constexpr double kMemoryHeadroom = 1.5;
 
 // The bytes of a GiB, the unit of `--memory=<n>g`.
 constexpr double kGibibyte = 1024.0 * 1024.0 * 1024.0;
 
-// `part` over `whole`, 0 for no whole.
+// Returns `part` over `whole`, or 0 when `whole` is not above 0.
 double ShareOf(double part, double whole) {
   return whole > 0.0 ? part / whole : 0.0;
 }
 
-// `share` as a whole percentage ("54").
+// Returns `share` as a whole percentage ("54").
 std::int64_t PercentOf(double share) { return std::llround(share * 100.0); }
 
-// `count` as a figure.
+// Returns `count` as a figure named `name`.
 HintFigure CountFigure(std::string name, std::uint64_t count) {
   return {.name = std::move(name), .value = static_cast<double>(count)};
 }
 
-// `time` as a figure, in seconds.
+// Returns `time` as a figure named `name`, in seconds.
 HintFigure SecondsFigure(std::string name, PhaseTime time) {
   return {.name = std::move(name), .value = time.count()};
 }
 
-// A remedy that sets `option` of a container to `value`, for each of the
-// two engines that run one.
+// Returns a remedy that says `why`, then the Podman command that sets the
+// container's `option` to `value`.
 std::string ContainerRemedy(std::string_view why, std::string_view option,
                             std::string_view value) {
-  return std::format("{}\npodman run {}={} ...\ndocker run {}={} ...", why,
-                     option, value, option, value);
+  return std::format("{}\npodman run {}={} ...", why, option, value);
 }
 
-// What the memory-limit hint found, for a frame whose peak RSS is
-// `peak_rss_bytes`, over which the system was `system`, with a limit.
+// Returns the finding of the memory-limit hint. `peak_rss_bytes` is the
+// frame's peak RSS. `system` is the system over the frame, which has a
+// memory limit.
 std::string MemoryFinding(std::uint64_t peak_rss_bytes,
                           const core::SystemFigures& system) {
   const std::string stalled =
@@ -133,8 +139,9 @@ std::string MemoryFinding(std::uint64_t peak_rss_bytes,
       core::FormatBytes(peak_rss_bytes));
 }
 
-// The memory-limit hint of a frame whose peak RSS is `peak_rss_bytes`,
-// over which the system was `system`; none when it does not fire.
+// Returns the memory-limit hint of a frame whose peak RSS is
+// `peak_rss_bytes`, over which the system was `system`. None when the rule
+// does not fire.
 std::optional<Hint> MemoryLimitHint(std::uint64_t peak_rss_bytes,
                                     const core::SystemFigures& system) {
   if (!system.memory_limit.has_value() || system.memory_limit_reached == 0 ||
@@ -168,8 +175,8 @@ std::optional<Hint> MemoryLimitHint(std::uint64_t peak_rss_bytes,
   return hint;
 }
 
-// The cpu-limit hint of a frame of `time`, over which the system was
-// `system`; none when it does not fire.
+// Returns the cpu-limit hint of a frame that took `time`, over which the
+// system was `system`. None when the rule does not fire.
 std::optional<Hint> CpuLimitHint(PhaseTime time,
                                  const core::SystemFigures& system) {
   if (!system.cpu_limit.has_value() || system.cpus == 0 ||
@@ -202,35 +209,39 @@ std::optional<Hint> CpuLimitHint(PhaseTime time,
 
 // Whether a phase reads its file or writes it.
 enum class IoDirection : std::uint8_t {
-  // It reads: the load.
+  // The phase reads: the load of the stage.
   kRead,
-  // It writes: a product's write.
+  // The phase writes: a product's write.
   kWrite,
 };
 
 // A phase that reads or writes a file, as the IO rules read it.
 struct IoPhase {
-  // Its rule: "load-io" or "write-io".
+  // The phase's rule: "load-io" or "write-io".
   std::string_view rule;
-  // Its name in a sentence ("loading the stage").
+  // The phase's name in a sentence ("loading the stage").
   std::string name;
-  // Whether it reads or writes.
+  // Whether the phase reads or writes its file.
   IoDirection direction = IoDirection::kRead;
-  // Its time.
+  // The phase's time.
   PhaseTime time{};
-  // Its IO over that time.
+  // The IO over the phase's time.
   core::IoFigures io;
-  // The network file system its file is on; empty on a local one.
+  // The network file system that the phase's file is on. Empty on a local
+  // file system.
   std::string_view file_system;
 };
 
-// The bytes `phase` itself moved: those it read, or wrote.
+// Returns the bytes that `phase` itself moved: those it read, or those it
+// wrote.
 std::uint64_t OwnBytesOf(const IoPhase& phase) {
   return phase.direction == IoDirection::kRead ? phase.io.read_bytes
                                                : phase.io.written_bytes;
 }
 
-// The remedy of an IO hint of `phase`.
+// Returns the remedy of an IO hint of `phase`. On a network mount, the
+// remedy is a local disk, or commands that measure the mount. On a local
+// disk, the remedy is a command that measures the disk.
 std::string IoRemedy(const IoPhase& phase) {
   const bool reads = phase.direction == IoDirection::kRead;
   if (!phase.file_system.empty()) {
@@ -252,7 +263,7 @@ std::string IoRemedy(const IoPhase& phase) {
       reads ? "put the scene on" : "write the run to");
 }
 
-// The IO hint of `phase`; none when it does not fire.
+// Returns the IO hint of `phase`. None when the rule does not fire.
 std::optional<Hint> IoHint(const IoPhase& phase) {
   if (phase.time < kShortestPhase || !phase.io.blocked.has_value() ||
       phase.io.blocked->count() < kBlockedShare * phase.time.count() ||
@@ -288,11 +299,12 @@ std::optional<Hint> IoHint(const IoPhase& phase) {
   };
 }
 
-// The share of the render time, from which a render node's devices waiting
-// for their films on a capped buffer is a hint.
+// The share of the render time from which a render node's devices,
+// waiting for their films on a capped buffer, are a hint.
 constexpr double kFilmWaitShare = 0.1;
 
-// The network-buffer hint of `link`; none when it does not fire.
+// Returns the network-buffer hint of `link`. None when the rule does not
+// fire.
 std::optional<Hint> NetworkBufferHint(const NodeLink& link) {
   if (link.rendering < kShortestPhase ||
       link.film_wait.count() < kFilmWaitShare * link.rendering.count() ||
@@ -330,7 +342,8 @@ std::optional<Hint> NetworkBufferHint(const NodeLink& link) {
   };
 }
 
-// The retransmissions hint of `link`; none when it does not fire.
+// Returns the retransmissions hint of `link`. None when the rule does not
+// fire.
 std::optional<Hint> RetransmissionsHint(const NodeLink& link) {
   const double share = ShareOf(static_cast<double>(link.segments_retransmitted),
                                static_cast<double>(link.segments_sent));
@@ -361,9 +374,9 @@ std::optional<Hint> RetransmissionsHint(const NodeLink& link) {
   };
 }
 
-// The fewest render nodes of `spread` whose devices, as they announced
-// them, are as many as its passes: those of the most devices first; at
-// least one.
+// Returns the fewest render nodes of `spread` whose announced devices are
+// at least as many as its passes. The count takes the render nodes of the
+// most devices first, and is at least one.
 std::uint64_t RenderNodesThatSuffice(const PassSpread& spread) {
   std::vector<std::uint64_t> devices = spread.announced;
   std::ranges::sort(devices, std::greater<>());
@@ -379,7 +392,7 @@ std::uint64_t RenderNodesThatSuffice(const PassSpread& spread) {
   return std::max<std::uint64_t>(nodes, 1);
 }
 
-// The remedy of the too-few-passes hint of `spread`.
+// Returns the remedy of the too-few-passes hint of `spread`.
 std::string TooFewPassesRemedy(const PassSpread& spread) {
   const std::uint64_t nodes = RenderNodesThatSuffice(spread);
   return std::format(
@@ -392,9 +405,9 @@ std::string TooFewPassesRemedy(const PassSpread& spread) {
       core::Plural(spread.passes, "pass", "passes"));
 }
 
-// The remedy of the film-interval hint of `budget`, among `nodes` render
-// nodes: a render farm for a run of several frames, fewer render nodes
-// for one.
+// Returns the remedy of the film-interval hint of `budget`, among `nodes`
+// render nodes. A run of several frames is told to render as a render
+// farm. A run of one frame is told to join fewer render nodes.
 std::string FilmIntervalRemedy(const FilmBudget& budget, std::uint64_t nodes) {
   if (budget.frames > 1) {
     return "Render the frames as a render farm: split them across machines, "
@@ -420,8 +433,9 @@ void Add(std::vector<Hint>& hints, std::optional<Hint> hint) {
   }
 }
 
-// Appends the IO hints of `frame`: its load's, given in `context` for the
-// first frame, then each product's write's.
+// Appends the IO hints of `frame` to `hints`. The load's hint comes first,
+// from the load that `context` holds for the first frame only. Then comes
+// each product's write's hint.
 void AddIoHints(const FrameStatistics& frame, const HintContext& context,
                 std::vector<Hint>& hints) {
   if (context.load.has_value()) {

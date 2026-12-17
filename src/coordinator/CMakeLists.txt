@@ -13,7 +13,6 @@ umbra_add_module(
   cluster_map.cc
   coordinator.cc
   film_display.cc
-  film_fold.cc
   film_interval.cc
   frame_measures.cc
   frame_passes.cc
@@ -23,6 +22,7 @@ umbra_add_module(
   members.cc
   pass_ledger.cc
   product_film.cc
+  product_frame_state.cc
   product_progress.cc
   products.cc
   run.cc

@@ -1,40 +1,44 @@
 # Phases are timed and reported, in the log and in a report
 
-This decision is revised by
-docs/adr/0030-a-run-writes-into-its-own-directory.md, under which `--stats`
-takes no file and writes one `stats.<frame>.json` per frame in the run's
-directory, beside the frame's images: each file holds the one JSON object
-that was a line of the JSON Lines report below, and is written whole, then
-renamed into place.
+Later decisions revise this one:
 
-This decision is revised by
-docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md, under
-which every run writes its report and `--stats` is gone.
-
-This decision is revised by
-docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md, under
-which `ProgressPhase` still measures each phase's time once, in `core`, and
-reports it to a sink: the sink of `apps/umbra` writes the phase's line.
+- docs/adr/0030-a-run-writes-into-its-own-directory.md. `--stats` takes no
+  file. It writes one `stats.<frame>.json` per frame in the run's
+  directory, beside the frame's images. Each file holds the one JSON object
+  that was a line of the JSON Lines report below. Each file is written
+  whole, then renamed into place.
+- docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md. Every
+  run writes its report, and `--stats` is gone.
+- docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md.
+  `ProgressPhase` still measures each phase's time once, in `core`. It
+  reports the time to a sink. The sink of `apps/umbra` writes the phase's
+  line.
 
 This decision settles how umbra measures the phases of a render and reports
-them: on stderr, at the levels of
-docs/adr/0002-cli-diagnostics-on-stderr.md, and in a JSON Lines report
-written to a file. It revises ADR 0002's rules for durations and counts on
-stderr, and keeps its rules for rates and sizes. It covers the devices of
-one machine (docs/adr/0013-devices-render-from-their-own-memory.md), whose
-sample passes, films and merge are those of
-docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md, and those
-of other machines (docs/adr/0022-remote-devices-are-reached-over-tcp.md).
+them. It reports them in two places:
 
-The phases of a render (GLOSSARY.md) are loading the stage, the sync, the
-commit, and for each render product its render, merge, denoise and write.
-Until this decision, `ProgressPhase` (core) wrote one line with its time for
-loading the stage, the sync, the render and the denoise. The commit, the
-merge and the write had no line; nothing summed a frame, broke a phase down
-by device, or wrote figures a program could read. To judge where a render
-spends its time, its memory and its network, a user needs each phase's time
-and how much work it was, and a script comparing runs needs the same figures
-in a form it can parse.
+- on stderr, at the levels of docs/adr/0002-cli-diagnostics-on-stderr.md;
+- in a JSON Lines report written to a file.
+
+It revises ADR 0002's rules for durations and counts on stderr. It keeps
+ADR 0002's rules for rates and sizes. It covers the devices of one machine
+(docs/adr/0013-devices-render-from-their-own-memory.md). Their sample
+passes, films and merge are those of
+docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md. It also
+covers the devices of other machines
+(docs/adr/0022-remote-devices-are-reached-over-tcp.md).
+
+The phases of a render (GLOSSARY.md) are loading the stage, the sync and
+the commit. Each render product then has its render, merge, denoise and
+write. Until this decision, `ProgressPhase` (core) wrote one line with its
+time for loading the stage, the sync, the render and the denoise. The
+commit, the merge and the write had no line. Nothing summed a frame, broke
+a phase down by device, or wrote figures a program could read.
+
+A user wants to judge where a render spends its time, its memory and its
+network. For that, the user needs each phase's time and how much work it
+was. A script comparing runs needs the same figures in a form it can
+parse.
 
 ## Contents
 
@@ -52,45 +56,61 @@ in a form it can parse.
 
 ## The frame statistics
 
-The figures of a frame are held in one type, the frame statistics, owned by
-the render delegate. The log and the report both read it, so they can never
-disagree. It holds, for the frame and for each of its render products, each
-phase's time and the sizes that say how much work it was, per device, and
-the host's peak RSS.
+One type holds the figures of a frame: the frame statistics, owned by the
+render delegate. The log and the report both read it, so they can never
+disagree. The frame statistics hold, for the frame and for each of its
+render products:
 
-For each worker of a distributed render, it holds the bytes sent and
-received and the time on the data connection, apart from the worker's own
-work: the copy into its devices' memory, their acceleration structures and
-their render. It holds them for the commit and at the end of each render
-product, where the worker sends its film. The time on the network and the
-time of the work are kept apart because they call for different remedies: a
-faster link, or faster or more devices.
+- each phase's time;
+- the sizes that say how much work the phase was, per device;
+- the host's peak RSS.
+
+For each worker of a distributed render, the frame statistics hold the
+bytes sent and received and the time on the data connection. They hold
+these apart from the worker's own work: the copy into its devices' memory,
+their acceleration structures and their render. They hold them for the
+commit and at the end of each render product, where the worker sends its
+film. The time on the network and the time of the work call for different
+remedies: a faster link, or faster or more devices. So they are kept
+apart.
 
 ## info: one line per phase a user notices
 
 A phase has an info line when its time is noticeable to whoever renders.
 Loading the stage, the sync, the commit, the render, the denoise and the
-write have one. A phase's line is its progress line (ADR 0002), which ends
-as `done.` with the phase's time and sizes: like info, it is shown by
-default and hidden by `-q`, and it keeps no level of its own. The line
-carries at most two or three sizes that say how much work the phase was, in
-triangles, bytes or pixels: the commit, for instance, says how many devices
-it reached and the bytes they hold after it, and for remote workers the
-bytes it sent over the network. More figures would turn a line a user reads
-at a glance into a table.
+write have one. A phase's line is its progress line (ADR 0002). It ends as
+`done.` with the phase's time and sizes. Like info, it is shown by default
+and hidden by `-q`. It keeps no level of its own.
+
+The line carries at most two or three sizes that say how much work the
+phase was, in triangles, bytes or pixels. The commit, for instance, says
+how many devices it reached and the bytes they hold after it. For remote
+workers it also says the bytes it sent over the network. More figures would
+turn a line a user reads at a glance into a table.
 
 The merge of the films takes milliseconds, a fixed cost per pixel and per
-device; it has no info line, and its time appears only at debug and in the
-report. It is not named in the summaries below either, though their totals
+device. It has no info line. Its time appears only at debug and in the
+report. The summaries below do not name it either, though their totals
 include it.
 
-Each frame ends with one info line, its summary: the frame's total time, the
-time of each phase that has an info line, summed over the frame's render
-products, and the host's peak RSS. A render of more than one frame ends with
-one more info line: its total time, from the start of loading the stage to
-the end of the last write, the time of loading the stage, each other phase's
-mean time per frame, and the peak RSS. That line is not in the report, since
-it can be computed from the frames' lines.
+Each frame ends with one info line, its summary. The summary holds:
+
+- the frame's total time;
+- the time of each phase that has an info line, summed over the frame's
+  render products;
+- the host's peak RSS.
+
+A render of more than one frame ends with one more info line. That line
+holds:
+
+- the render's total time, from the start of loading the stage to the end
+  of the last write;
+- the time of loading the stage;
+- each other phase's mean time per frame;
+- the peak RSS.
+
+That line is not in the report, since a script can compute it from the
+frames' lines.
 
 `-q` hides the phases' lines and the summaries, as it hides the progress
 (ADR 0002).
@@ -113,24 +133,27 @@ Rendered 2 frames in 2 min 33 s (load 412 ms; per frame: sync 1.25 s, commit 1.5
 
 ## debug and trace
 
-debug shows each phase broken down per device and per render product: the
-bytes each device counts in its render data, the acceleration structures it
-kept, refit and rebuilt and the time each took, the sample passes each
-device rendered, and the network figures of remote workers.
+debug shows each phase broken down per device and per render product:
+
+- the bytes each device counts in its render data;
+- the acceleration structures each device kept, refit and rebuilt, and the
+  time each took;
+- the sample passes each device rendered;
+- the network figures of remote workers.
 
 trace shows only the detail of each object or iteration: each diced prim,
 each batch of passes.
 
-No figure needed to judge a render's performance lives only at trace: trace
-exists only in debug builds (ADR 0002), and performance is judged on release
-builds.
+No figure needed to judge a render's performance lives only at trace.
+Trace exists only in debug builds (ADR 0002). Performance is judged on
+release builds.
 
 Illustrative output, at debug (`UMBRA_LOG=debug`), of the commit and the
 render of a product on a CPU device, a GPU and a remote worker:
 
 ```
-debug: device: commit cpu0: 1.2 GiB held; 412 structures kept, 3 refit, 1 rebuilt in 210 ms; top level 4 ms
-debug: device: commit gpu0: 2.3 GiB held; 412 structures kept, 3 refit, 1 rebuilt in 31 ms; top level 1 ms
+debug: device: commit cpu0: 1.2 GiB held; 412 structures kept, 3 refit, 1 rebuilt in 210 ms; TLAS 4 ms
+debug: device: commit gpu0: 2.3 GiB held; 412 structures kept, 3 refit, 1 rebuilt in 31 ms; TLAS 1 ms
 debug: device: commit render02: sent 3.4 GiB in 1.70 s; worker 1.40 s (copy 310 ms, structures 1.09 s)
 debug: device: render beauty.exr cpu0: 96 passes in 1 min 11 s
 debug: device: render beauty.exr gpu0: 416 passes in 1 min 11 s
@@ -141,33 +164,34 @@ debug: device: merge beauty.exr: 3 films, 38 ms
 ## ProgressPhase writes the lines and measures the time
 
 `ProgressPhase` keeps writing each phase's info line. It receives the
-phase's sizes when the phase finishes, and hands the time it measured to the
-frame statistics. The merge, which has no info line, is timed by a
-`ProgressPhase` that writes none. A phase's time is measured in one place
-only, so the line, the summary and the report show the same time for it.
+phase's sizes when the phase finishes. It hands the time it measured to the
+frame statistics. The merge has no info line, so a `ProgressPhase` that
+writes no line times it. A phase's time is measured in one place only. So
+the line, the summary and the report show the same time for it.
 
 ## The report
 
-`umbra render --stats=<file.jsonl>` writes a report in JSON Lines: one JSON
-object per line, one line per frame, written and flushed when the frame
-ends. The frames already done survive a render that is interrupted, and a
-script can read the file while the render goes on.
+`umbra render --stats=<file.jsonl>` writes a report in JSON Lines. The
+report has one JSON object per line and one line per frame. Each line is
+written and flushed when its frame ends. So the frames already done survive
+a render that is interrupted. A script can read the file while the render
+goes on.
 
-- Each line carries `"schema": 1`. Adding fields keeps the version; renaming
-  or removing a field bumps it. The README documents the schema.
+- Each line carries `"schema": 1`. Adding fields keeps the version.
+  Renaming or removing a field bumps it. The README documents the schema.
 - Each line also carries the time and sizes of loading the stage, which
-  happens once per render, so that a line alone gives the whole time a
-  render took to reach its frame.
-- Each line carries the run's identity: umbra's version with its commit, the
-  scene, the render settings prim, and the devices with their name and
-  model, those of each worker under its name. Every line stands alone: a
-  line cut from the file, or the lines of several runs concatenated, still
-  say what they measured.
+  happens once per render. So a line alone gives the whole time a render
+  took to reach its frame.
+- Each line carries the run's identity: umbra's version with its commit,
+  the scene, the render settings prim, and the devices with their name and
+  model. Each worker's devices sit under the worker's name. Every line
+  stands alone. A line cut from the file, or the lines of several runs
+  concatenated, still say what they measured.
 - Values are integer bytes and counts, and seconds as numbers. A field's
   name gives its unit (`…_bytes`, `…_seconds`).
-- The file is truncated when the render starts. A render that resumes an
-  earlier one, once umbra can resume, appends to it.
-- The report goes to a file, never to stdout: stdout carries only results
+- The file is truncated when the render starts. Once umbra can resume, a
+  render that resumes an earlier one appends to it.
+- The report goes to a file, never to stdout. Stdout carries only results
   (ADR 0002).
 
 One illustrative line, wrapped here for reading (in the file it is one
@@ -214,104 +238,107 @@ line):
 
 ## Memory
 
-The host's peak RSS, read once at the end of each frame, goes in the frame
-summary and the report. Each device reports the bytes its own allocations
-hold after the commit, at debug and in the report. Both are properties of
-umbra's work alone, so two runs of the same scene give comparable figures.
+umbra reads the host's peak RSS once at the end of each frame. It goes in
+the frame summary and the report. Each device reports the bytes its own
+allocations hold after the commit, at debug and in the report. Both are
+properties of umbra's work alone. So two runs of the same scene give
+comparable figures.
 
-System-wide figures, such as the free memory of the host or of a GPU
-(`cudaMemGetInfo`), are not reported: they depend on the other processes of
+umbra does not report system-wide figures, such as the free memory of the
+host or of a GPU (`cudaMemGetInfo`). They depend on the other processes of
 the machine, and would not compare between runs.
 
 ## Numbers in the log
 
-The numbers of the log follow these rules, owned by core next to
-`FormatDuration`:
+The numbers of the log follow these rules. Core owns them, next to
+`FormatDuration`.
 
-- **Times** in `ms` below 1 s (`845 ms`), in `s` with two decimals up to a
-  minute (`2.31 s`), then in minutes and seconds (`1 min 12 s`), and from an
-  hour in hours and minutes (`2 h 5 min`). Phases from milliseconds to hours
-  are told apart at a glance, and the two decimals show the changes a user
-  measures between runs, which one decimal hides.
+- **Times.** Below 1 s they are in `ms` (`845 ms`). Up to a minute they are
+  in `s` with two decimals (`2.31 s`). Then they are in minutes and seconds
+  (`1 min 12 s`). From an hour they are in hours and minutes (`2 h 5 min`).
+  A user tells phases from milliseconds to hours apart at a glance. The two
+  decimals show the changes a user measures between runs, which one decimal
+  hides.
 - **Sizes** in binary units, `KiB`, `MiB`, `GiB`, with one decimal (`3.5
   GiB`), as ADR 0002 has them.
-- **Counts** in full with a comma between thousands (`2,073,600`), and with
-  `M` or `G` and one decimal from 10 million on (`18.4M`). A count of pixels
-  or prims stays exact up to the sizes a user checks it against.
+- **Counts** in full with a comma between thousands (`2,073,600`). From 10
+  million on, they use `M` or `G` and one decimal (`18.4M`). A count of
+  pixels or prims stays exact up to the sizes a user checks it against.
 
 Rates keep ADR 0002's rule. The report holds the raw values, unformatted.
 
 ## Load and write measure the time blocked in IO
 
 A slow load may be OpenUSD parsing and composing, or the disk delivering
-the layers; a slow write may be OpenImageIO compressing, or the disk taking
-the file. The remedies differ (a simpler scene, or a faster or less
-throttled disk), so loading the stage and each product's write also report
-how much of their time was spent blocked in IO, and how much IO umbra caused
-meanwhile. No other phase does: the sync, the commit, the render, the merge
-and the denoise read no file.
+the layers. A slow write may be OpenImageIO compressing, or the disk taking
+the file. The remedies differ: a simpler scene, or a faster or less
+throttled disk. So loading the stage and each product's write report two
+more things. They report how much of their time was spent blocked in IO.
+They report how much IO umbra caused meanwhile. No other phase does. The
+sync, the commit, the render, the merge and the denoise read no file.
 
-Neither phase does its own IO, so umbra cannot time it where it happens.
-OpenUSD memory-maps a `.usdc` layer, and its reads are page faults inside
-the parser; OpenImageIO writes the OpenEXR file through its own calls. So
-the figures come from the kernel, read once as the phase starts and once as
-it ends, where the phase is timed and never on a device's thread, and each
-is the growth of a counter between the two reads:
+Neither phase does its own IO, so umbra cannot time the IO where it
+happens. OpenUSD memory-maps a `.usdc` layer, and its reads are page faults
+inside the parser. OpenImageIO writes the OpenEXR file through its own
+calls. So the figures come from the kernel. umbra reads them once as the
+phase starts and once as it ends. It reads them where it times the phase,
+and never on a device's thread. Each figure is the growth of a counter
+between the two reads:
 
-- `blocked_seconds`: the growth of the `total`, in µs, of the `some` line in
-  the `io.pressure` file of umbra's cgroup v2, the pressure stall
-  information (PSI) of the cgroup that `/proc/self/cgroup` names, under
-  `/sys/fs/cgroup`. It is the wall time during which at least one task of
-  the cgroup was stalled waiting for IO: a page fault waiting on the disk
-  counts, a thread idle on a condition variable or waiting on a lock does
-  not. Without cgroup v2, with PSI disabled, or with the file unreadable, it
-  is absent: `null` in the report and `unknown` in the log. It is never
-  estimated from the other figures.
-- `major_faults`, `read_bytes` and `written_bytes`: the growth of
+- `blocked_seconds` is the growth of the `total`, in µs, of the `some` line
+  in the `io.pressure` file of umbra's cgroup v2. That file is the pressure
+  stall information (PSI) of the cgroup that `/proc/self/cgroup` names,
+  under `/sys/fs/cgroup`. The figure is the wall time during which at least
+  one task of the cgroup was stalled waiting for IO. A page fault waiting
+  on the disk counts. A thread idle on a condition variable or waiting on a
+  lock does not. The figure is absent without cgroup v2, with PSI disabled,
+  or with the file unreadable. It is then `null` in the report and
+  `unknown` in the log. It is never estimated from the other figures.
+- `major_faults`, `read_bytes` and `written_bytes` are the growth of
   `getrusage(RUSAGE_SELF)`'s `ru_majflt`, and of its `ru_inblock` and
-  `ru_oublock` times 512, over all of umbra's threads. They are umbra's own
-  whatever the cgroup holds, and say whether umbra read from the disk at
-  all: a load from a warm page cache reads nothing and faults little.
+  `ru_oublock` times 512, over all of umbra's threads. They are umbra's own,
+  whatever the cgroup holds. They say whether umbra read from the disk at
+  all. A load from a warm page cache reads nothing and faults little.
 
-The four figures go on the debug lines of the load and of each write, and
-in the report under `load` and under each product's `write`. The info lines
-keep their two or three sizes.
+The four figures go on the debug lines of the load and of each write. In
+the report they go under `load` and under each product's `write`. The info
+lines keep their two or three sizes.
 
 Options considered:
 
 - **Per-thread off-CPU time, from each thread's `schedstat`.** It counts
-  every wait, so the threads of a pool that sit idle, and those that wait
+  every wait. So the threads of a pool that sit idle, and those that wait
   on a lock, would count as blocked as much as those that wait on the disk.
 - **The kernel's delay accounting** (`taskstats`, `/proc/<pid>/task/*/stat`
-  field 42), which gives each thread's time blocked on block IO exactly. It
-  is off by default since Linux 5.14, and turning it on (`delayacct` at
-  boot, or `kernel.task_delayacct`) needs root.
+  field 42). It gives each thread's time blocked on block IO exactly. It is
+  off by default since Linux 5.14. Turning it on (`delayacct` at boot, or
+  `kernel.task_delayacct`) needs root.
 - **Wrapping the IO itself**, through an Ar asset of OpenUSD's and an
-  IOProxy of OpenImageIO's, timing each read and write. A memory-mapped
-  `.usdc` is read by page faults, not by the asset's reads, so the load's
-  IO would be missed where it matters most.
+  IOProxy of OpenImageIO's, timing each read and write. OpenUSD reads a
+  memory-mapped `.usdc` by page faults, not by the asset's reads. So the
+  wrapper would miss the load's IO where it matters most.
 
 Consequences:
 
 - Outside a container, umbra's cgroup is the user's session (a
-  `user.slice` scope), so the IO of other processes of the session, stalled
+  `user.slice` scope). So the IO of other processes of the session, stalled
   in the same span, counts in `blocked_seconds` too. In a container the
   cgroup is the container's, and the figure is umbra's own. The README says
   so, beside the figures.
-- Without PSI the blocked time is missing, not zero: a script must tell
+- Without PSI the blocked time is missing, not zero. A script must tell
   `null` from `0`. The other three figures are always present.
 - `written_bytes` counts a file's pages as they are dirtied in the page
-  cache, before the kernel writes them back, so a write can show its whole
-  file written and almost no time blocked: the disk was waited on later, or
+  cache, before the kernel writes them back. So a write can show its whole
+  file written and almost no time blocked. The disk was waited on later, or
   never by umbra.
 
 ## The cost
 
-A phase costs two reads of the clock, at its start and its end; the load
+A phase costs two reads of the clock, at its start and its end. The load
 and each write also read their cgroup's `io.pressure` and `getrusage`
-twice. The counts of each batch, such as its passes, are summed by the
-device in its own memory and read after the render. Nothing is added to the hot path
-(docs/adr/0003-no-allocations-on-the-hot-path.md), and no device reads
+twice. The device sums the counts of each batch, such as its passes, in its
+own memory. umbra reads them after the render. Nothing is added to the hot
+path (docs/adr/0003-no-allocations-on-the-hot-path.md). No device reads
 another's memory to count (ADR 0013).
 
 ## Considered options
@@ -321,38 +348,38 @@ another's memory to count (ADR 0013).
 - **Only the report.** A user would need a file and a tool to see where a
   render spent its time.
 - **Performance figures at trace.** Trace is compiled only in debug builds,
-  which run far slower than release builds, so the figures would not be
+  which run far slower than release builds. So the figures would not be
   those of a real render.
-- **One JSON document written at the end.** A render interrupted after hours
-  would leave nothing, and a script could not follow a render as it goes.
-- **A header line with the run's identity, and frames' lines without it.** A
-  line cut from the file, or the files of several runs concatenated, would
+- **One JSON document written at the end.** A render interrupted after
+  hours would leave nothing. A script could not follow a render as it goes.
+- **A header line with the run's identity, and frames' lines without it.**
+  A line cut from the file, or the files of several runs concatenated, would
   no longer say what they measured.
 - **Appending to an existing file.** A file run twice would mix two renders
-  of the same scene without any mark between them; truncating keeps one file
-  per render, and only a resumed render, which continues the same one,
-  appends.
-- **System-wide memory figures.** They measure the machine, not the render,
-  and change with whatever else runs on it.
+  of the same scene without any mark between them. Truncating keeps one
+  file per render. Only a resumed render appends, since it continues the
+  same render.
+- **System-wide memory figures.** They measure the machine, not the render.
+  They change with whatever else runs on it.
 - **A second mechanism writing lines beside `ProgressPhase`.** Two writers
   would time the same phase twice, and could show two times for it.
 
 ## Consequences
 
-- Every phase's time is measured once, by `ProgressPhase`, and the info
-  line, the frame summary and the report all show that time.
-- ADR 0002's rules for durations and counts are replaced by those above:
-  `0.4 s` becomes `412 ms`, `1:05` becomes `1 min 5 s`, and a count of
+- `ProgressPhase` measures every phase's time once. The info line, the
+  frame summary and the report all show that time.
+- The rules above replace ADR 0002's rules for durations and counts.
+  `0.4 s` becomes `412 ms`, and `1:05` becomes `1 min 5 s`. A count of
   12,345 shown as `12.3k` is shown as `12,345`.
 - The commit and the write get a progress line of their own. The sync's
-  line, which ends once the devices have committed, ends before the commit
-  starts.
-- The report's schema is a contract: renaming or removing a field bumps
-  `schema`, and the README documents every version a script may meet.
-- Each line of the report repeats the run's identity, so the file grows by a
-  few hundred bytes per frame.
-- The peak RSS is the peak since umbra started, so a frame's figure never
+  line no longer ends once the devices have committed. It ends before the
+  commit starts.
+- The report's schema is a contract. Renaming or removing a field bumps
+  `schema`. The README documents every version a script may meet.
+- Each line of the report repeats the run's identity. So the file grows by
+  a few hundred bytes per frame.
+- The peak RSS is the peak since umbra started. So a frame's figure never
   falls below an earlier frame's.
-- Each device counts the bytes of its own allocations, so a device that
-  allocates through a library (Embree, OptiX) must ask it for them or count
-  them where it allocates.
+- Each device counts the bytes of its own allocations. So a device that
+  allocates through a library (Embree, OptiX) must ask the library for them
+  or count them where it allocates.

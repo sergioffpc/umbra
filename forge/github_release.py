@@ -2,16 +2,23 @@
 # Copyright The Umbra Authors
 """The GitHub Release of a release tag.
 
-Creates the release of the tag vX.Y.Z, titled umbra X.Y.Z, from the
-directory that release --assets wrote: its notes are notes.md, and its assets
-the build provenance and the signature bundle of the image index, and the
-build provenance, the signature bundle and the SBOM of each platform image,
-each named umbra-X.Y.Z, then -<arch> for a platform image, with its suffix,
-then those three of the penumbra image, named penumbra-X.Y.Z, and
-penumbra's wheel (see release_assets). Every asset must be there, and the
-tag must have no release yet: a release is created whole, once. The tag is
-that of the GitHub Actions run. Needs gh, with a token that may write the
-repository's contents in ``GH_TOKEN``.
+The command creates the release of the tag vX.Y.Z, titled umbra X.Y.Z. It
+reads the directory that release --assets wrote. The release's notes are
+notes.md. Its assets, in order, are these (see release_assets):
+
+- the build provenance and the signature bundle of the image index;
+- the build provenance, the signature bundle and the SBOM of each platform
+  image;
+- those three of the penumbra image;
+- penumbra's wheel.
+
+An umbra asset is named umbra-X.Y.Z, then -<arch> for a platform image, then
+its suffix. A penumbra asset is named penumbra-X.Y.Z, then its suffix.
+
+Every asset must be there, and the tag must have no release. A release is
+created whole, once. The tag is that of the GitHub Actions run. The command
+needs gh, with a token in ``GH_TOKEN`` that may write the repository's
+contents.
 
 Usage: python3 -m forge release --github DIR
 """

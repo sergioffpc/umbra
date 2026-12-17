@@ -1,31 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stderr writer the log and progress outputs share, which keeps the
-// progress line on the terminal's last line. Its contract: see
-// apps/umbra/stderr_output.h.
+// The stderr writer that the log and progress outputs share. It keeps the
+// progress line on the terminal's last line. See apps/umbra/stderr_output.h
+// for its contract.
 //
-// 1. One mutex orders every write to stderr that the progress line may
-//    affect, and the line shown is kept under it.
-// 2. A diagnostic returns to the start of the line, clears it, writes its
-//    own lines and then the progress line again, as one write(2).
-// 3. Drawing the progress line returns to the start of the line, writes it
-//    cut to the terminal's width and clears what an older, longer line left.
-//    The cut counts one column per UTF-8 code point and falls between code
-//    points, so that it never writes half of a multi-byte character.
-// 4. Ending it writes the last line and a newline and forgets the line, so
-//    that later output starts below it.
-// 5. A suffix, while one is set, ends every line drawn, after " | ": the
-//    line is cut first, so that the suffix shows whole on a terminal wide
-//    enough for it. Setting one draws the line shown again at once.
-// 6. On a terminal, a diagnostic of a process that shows no progress line
-//    still returns to the start of the line and clears it: another process
-//    on the same terminal, such as the `umbra render` whose render node
-//    this process is, may show its progress line there, which ends in no
-//    newline. The diagnostic then takes that line whole, and the other
-//    process draws its progress line again below it at its next draw.
-//    Without one shown, the cursor is at the start of an empty line, and
-//    the clear changes nothing.
+// 1. Locking. One mutex orders every write to stderr that the progress line
+//    may affect. The line shown is kept under that mutex.
+// 2. A diagnostic. The writer returns to the start of the line and clears
+//    it. Then it writes the diagnostic's lines and the progress line again.
+//    All of that is one write(2).
+// 3. Drawing. The writer returns to the start of the line and writes the
+//    progress line, cut to the terminal's width. Then it clears what an
+//    older, longer line left. The cut counts one column per UTF-8 code
+//    point. It falls between code points, so it never writes half of a
+//    multi-byte character.
+// 4. Ending. The writer writes the last line and a newline, and forgets the
+//    line. Later output starts below it.
+// 5. A suffix. While a suffix is set, it ends every line drawn, after " | ".
+//    The line is cut first, so the suffix shows whole on a terminal wide
+//    enough for it. Setting a suffix draws the line shown again at once.
+// 6. Another process's line. On a terminal, a diagnostic still returns to
+//    the start of the line and clears it, even when this process shows no
+//    progress line:
+//    a. Another process on the same terminal may show its progress line
+//       there, with no newline at its end. An example is the
+//       `umbra render` whose render node this process is.
+//    b. The diagnostic then takes that line whole. The other process draws
+//       its progress line again below it, at its next draw.
+//    c. When no line is shown, the cursor is at the start of an empty line.
+//       The clear then changes nothing.
 
 #include "stderr_output.h"
 
@@ -49,21 +53,22 @@ namespace {
 
 // Moves the cursor to the start of the line.
 constexpr std::string_view kReturn = "\r";
-// Clears from the cursor to the end of the line: the ANSI escape sequence
-// Erase in Line, ESC [ K.
+// Clears from the cursor to the end of the line. It is the ANSI escape
+// sequence Erase in Line, ESC [ K.
 constexpr std::string_view kClearToEnd = "\x1b[K";
 
-// Whether `byte` continues a UTF-8 sequence (0b10xxxxxx) rather than
-// starting a code point: an ASCII byte or the lead byte of a multi-byte one.
+// Whether `byte` continues a UTF-8 sequence, as 0b10xxxxxx. The other
+// bytes start a code point: an ASCII byte, or the lead byte of a multi-byte
+// sequence.
 constexpr bool IsContinuationByte(char byte) {
   return (static_cast<unsigned char>(byte) & 0b1100'0000U) == 0b1000'0000U;
 }
 
 // The leading part of UTF-8 `text` that holds at most `count` code points
-// (RFC 3629, section 3), cut before the lead byte of the first code point
-// past them, so that no multi-byte sequence is split. Text that is not valid
-// UTF-8 is never split further: a stray continuation byte counts as no code
-// point and is kept.
+// (RFC 3629, section 3). The cut falls before the lead byte of the first
+// code point past them, so no multi-byte sequence is split. Text that is not
+// valid UTF-8 is not split further. A stray continuation byte counts as no
+// code point, and is kept.
 std::string_view FirstCodePoints(std::string_view text UMBRA_LIFETIMEBOUND,
                                  std::size_t count) {
   std::size_t code_points = 0;
@@ -81,10 +86,10 @@ std::string_view FirstCodePoints(std::string_view text UMBRA_LIFETIMEBOUND,
   return text;
 }
 
-// The columns of the terminal stderr is, less one, so that the terminal
-// never wraps a line that fits them and a carriage return goes back to its
-// start; none when the width is unknown: stderr is not a terminal, or one
-// of width 0.
+// The columns of stderr's terminal, less one. The terminal then never wraps
+// a line that fits them, and a carriage return goes back to its start. It
+// is absent when the width is unknown: stderr is not a terminal, or its
+// width is 0.
 std::optional<std::size_t> UsableColumns() {
   winsize size{};
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): ioctl is variadic.
@@ -94,25 +99,26 @@ std::optional<std::size_t> UsableColumns() {
   return size.ws_col - std::size_t{1};
 }
 
-// Whether stderr is a terminal, asked once: where a carriage return and the
-// clear of a line mean something.
+// Whether stderr is a terminal, asked once. Only a terminal gives a meaning
+// to a carriage return and the clear of a line.
 bool IsTerminal() {
   static const bool kTerminal = isatty(STDERR_FILENO) == 1;
   return kTerminal;
 }
 
-// The code points of UTF-8 `text`: its bytes that are no continuation byte.
+// The count of code points in UTF-8 `text`: its bytes that are not
+// continuation bytes.
 std::size_t CodePoints(std::string_view text) {
   return static_cast<std::size_t>(std::ranges::count_if(
       text, [](char byte) { return !IsContinuationByte(byte); }));
 }
 
-// The progress line `line`, ended by " | " and `suffix` unless it is empty,
-// cut to the terminal's width. The line is cut before the suffix, so that
-// the suffix shows whole whenever the terminal is wider than it. Each code
-// point counts as one column: a wide character (CJK, most emoji) takes two
-// on a terminal and a combining mark none, which this count does not know
-// without a wcwidth table, so such a line can still wrap.
+// The progress line `line`, cut to the terminal's width. It ends with " | "
+// and `suffix`, unless the suffix is empty. The line is cut before the
+// suffix, so the suffix shows whole whenever the terminal is wider than it.
+// Each code point counts as one column. On a terminal, a wide character
+// (CJK, most emoji) takes two columns, and a combining mark none. This count
+// has no wcwidth table to know that, so such a line can still wrap.
 std::string FitTerminal(std::string_view line, std::string_view suffix) {
   const std::string tail =
       suffix.empty() ? std::string() : std::format(" | {}", suffix);
@@ -130,8 +136,8 @@ std::string FitTerminal(std::string_view line, std::string_view suffix) {
   return whole;
 }
 
-// The progress line shown on the terminal, empty when none is, and the
-// writes that keep it on the last line.
+// The progress line shown on the terminal, and the writes that keep it on
+// the last line. The line is empty when none is shown.
 class ProgressLine {
  public:
   // See WriteAboveProgressLine.
@@ -182,15 +188,16 @@ class ProgressLine {
     WriteAll(STDERR_FILENO, output);
   }
 
-  // Held for every write, so that writes from different threads never
+  // Held for every write, so writes from different threads never
   // interleave.
   std::mutex mutex_;
-  // The line of the phase drawn, as it gave it; empty when none is.
+  // The line of the phase drawn, as the phase gave it. It is empty when no
+  // line is drawn.
   std::string base_ UMBRA_GUARDED_BY(mutex_);
-  // What ends every line drawn, after " | "; empty for nothing.
+  // What ends every line drawn, after " | ". It is empty for no suffix.
   std::string suffix_ UMBRA_GUARDED_BY(mutex_);
   // The progress line shown, with its suffix, already cut to the
-  // terminal's width; empty when none is.
+  // terminal's width. It is empty when no line is shown.
   std::string line_ UMBRA_GUARDED_BY(mutex_);
 };
 
@@ -205,8 +212,8 @@ ProgressLine& Shown() {
 void WriteAll(int output, std::string_view text) {
   while (!text.empty()) {
     const auto written = write(output, text.data(), text.size());
-    // A write interrupted by a signal before it wrote anything is retried;
-    // a short write goes on with the rest.
+    // A write that a signal interrupts before it writes anything is retried.
+    // After a short write, the loop writes the rest.
     if (written < 0 && errno == EINTR) {
       continue;
     }

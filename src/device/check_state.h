@@ -2,17 +2,21 @@
 // Copyright The Umbra Authors
 //
 // What the change set check holds from the change sets before: a record of
-// each prim, by id in a table per kind.
+// each prim, by id, in a table per kind.
 //
-// The check keeps no value of a prim, only a record of it: its path, the
-// sizes a later partial update is checked against, the ids it refers to
-// that its checks need, and a 64-bit FNV-1a digest of it, one per member
-// for a prototype, whose updates replace some of its members.
+// The check keeps no value of a prim, only a record of it:
 //
-// The digest of the state hashes each prim under its path (a texture under
-// its file and color space), with the ids it kept resolved to the paths of
-// the prims they name, and sorts the prims by path first: the ids, which
-// the render delegate assigns and reuses as it sees fit, never reach it.
+// - its path;
+// - the sizes that a later partial update is checked against;
+// - the ids it refers to that its checks need;
+// - a 64-bit FNV-1a digest of it. A prototype has one digest per member,
+//   since its updates replace some of its members.
+//
+// The digest of the state hashes each prim under its key. The key is the
+// prim's path, or a texture's file and color space. The ids that a record
+// kept are resolved to the keys of the prims they name. Each kind's prims
+// are sorted by key first. The render delegate assigns and reuses ids as it
+// sees fit, so the ids never reach the digest.
 
 #pragma once
 
@@ -35,13 +39,13 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::internal {
 
-// What the check keeps of a prototype: its path, the sizes its updates are
-// checked against, its materials, and a digest of each of its members.
+// What the check keeps of a prototype: its path, the sizes that its updates
+// are checked against, its materials, and a digest of each of its members.
 struct PrototypeRecord {
   // Its prim's path, which an update must repeat.
   std::string path;
-  // The points of each motion sample, which an update of its points alone
-  // must keep, and its per-vertex primvars must count.
+  // The points of each motion sample. An update of its points alone must
+  // keep this count, and its per-vertex primvars must count it.
   std::size_t points = 0;
   // Its source faces, which its per-face primvars must count.
   std::size_t faces = 0;
@@ -51,7 +55,7 @@ struct PrototypeRecord {
   // The ids of its materials, its own first, which must stay held.
   std::vector<MaterialId> materials;
   // The digest of each of its members, in the order of Prototype's member
-  // list: an update replaces those its flags name
+  // list. An update replaces the digests that its flags name
   // (kPrototypeMemberChanges).
   std::array<Digested, kMemberCount<Prototype>> members{};
 };
@@ -64,7 +68,7 @@ struct LightRecord {
   // The index of its shape's alternative in Light::Shape, which tells a
   // portal from the other shapes.
   std::size_t shape = 0;
-  // The portals of a dome light, by id; empty for every other light.
+  // The portals of a dome light, by id. It is empty for every other light.
   std::vector<LightId> portals;
   // The digest of the light.
   Digested digest;
@@ -90,8 +94,8 @@ struct CameraRecord {
   Digested digest;
 };
 
-// What the check keeps of a texture: what names it whatever its id, and
-// its digest.
+// What the check keeps of a texture: what names it whatever its id, and its
+// digest.
 struct TextureRecord {
   // The absolute path of its file.
   std::string file;
@@ -112,9 +116,10 @@ using Textures = IdTable<TextureRecord, TextureId>;
 
 namespace umbra::device {
 
-// What the check holds of every kind: one table per kind, each named as
-// the member of ChangeSet that holds the kind's changes, of the records of
-// the prims held, by id. Copyable, so that a change set applies to a copy.
+// What the check holds of every kind. Each table holds the records of the
+// prims of one kind, by id. Each is named as the member of ChangeSet that
+// holds the kind's changes. The state is copyable, so that a change set
+// applies to a copy.
 struct ChangeSetCheck::State {
   internal::Prototypes prototypes;
   internal::Lights lights;
@@ -131,9 +136,9 @@ namespace umbra::device::internal {
 using State = ChangeSetCheck::State;
 
 // Applies to `record` the members of `prototype` that `changes` names
-// (kPrototypeMemberChanges): their digests, and the sizes and materials its
-// checks read; the rest of the record is kept, as a device keeps the rest
-// of its copy.
+// (kPrototypeMemberChanges). It applies their digests, and the sizes and
+// materials that the checks read. The rest of the record is kept, as a
+// device keeps the rest of its copy.
 void Record(const Prototype& prototype, ChangeFlags changes,
             PrototypeRecord& record);
 
@@ -151,9 +156,9 @@ CameraRecord RecordOf(const Camera& camera);
 TextureRecord RecordOf(const Texture& texture);
 
 // A digest of the prims `state` holds, by their paths and texture files,
-// whatever their ids: the entries of each kind in turn, each kind sorted by
-// key, and each count hashed first so that kinds cannot run into each
-// other.
+// whatever their ids. It hashes the entries of each kind in turn, each kind
+// sorted by key. Each kind's count is hashed first, so that kinds cannot
+// run into each other.
 Digest StateDigest(const State& state);
 
 }  // namespace umbra::device::internal

@@ -2,32 +2,37 @@
 # Copyright The Umbra Authors
 """The branch name, title, commits and reference images of a pull request.
 
-The pull request is that of the event, or on another event (a dispatched
-run) the open pull request whose head is the branch of the run; without one,
-the checks are skipped with a notice. The checks stop at the first that
-fails:
+On a pull request event, the pull request is that of the event. On another
+event, such as a dispatched run, it is the open pull request whose head is
+the branch of the run. When there is none, the command skips the checks with
+a notice. The checks run in order, and stop at the first that fails:
 
-- the branch name follows git flow; Dependabot's branches
-  (dependabot/<ecosystem>/<dependency>) are exempt;
-- the title is a Conventional Commit: features and bugfixes are
-  squash-merged, and the title becomes the commit header on develop;
-- every commit has a signature that GitHub verified, and is a Conventional
-  Commit carrying its author's Developer Certificate of Origin sign-off; bots
-  (Dependabot, the submodules workflow) are exempt from the sign-off. Merge
-  commits are allowed only in release and hotfix pull requests, into main or
-  develop (the merge commit of main that the branch carries into develop),
-  and are not checked. A release or hotfix pull request into main checks
-  only its commits that are not on develop: those on develop passed these
-  checks in their own pull requests. GitHub lists at most MAX_COMMITS
-  commits of a pull request, so one with more fails;
-- every reference image it changes, adds or removes
-  (tests/references/*.exr) is named, by its path, in its description,
-  which says why it changed and shows the old image, the new one and their
-  difference (CONTRIBUTING.md, Pull requests). The ``edited`` event runs
-  the checks again when the description changes.
+1. The branch name follows git flow. Dependabot's branches
+   (dependabot/<ecosystem>/<dependency>) are exempt.
+2. The title is a Conventional Commit. Features and bugfixes are
+   squash-merged, and the title becomes the commit header on develop.
+3. Every commit has a signature that GitHub verified. Every commit is a
+   Conventional Commit that carries its author's Developer Certificate of
+   Origin sign-off. Bots, such as Dependabot and the submodules workflow,
+   are exempt from the sign-off.
+   a. Merge commits are allowed only in release and hotfix pull requests,
+      into main or develop. Such a merge commit is the merge of main that
+      the branch carries into develop. The check verifies its signature,
+      and not its message.
+   b. A release or hotfix pull request into main checks only its commits
+      that are not on develop. Those on develop passed these checks in
+      their own pull requests.
+   c. GitHub lists at most MAX_COMMITS commits of a pull request. So a pull
+      request with that many commits or more fails.
+4. The description names, by its path, every reference image
+   (tests/references/*.exr) that the pull request changes, adds or removes.
+   The description says why each changed, and shows the old image, the new
+   one and their difference (CONTRIBUTING.md, Pull requests). The ``edited``
+   event runs the checks again when the description changes.
 
-Needs the GitHub Actions variables GITHUB_EVENT_NAME, GITHUB_EVENT_PATH,
-GITHUB_REF_NAME and GITHUB_REPOSITORY, and gh (authenticated by GH_TOKEN).
+The command needs the GitHub Actions variables GITHUB_EVENT_NAME,
+GITHUB_EVENT_PATH, GITHUB_REF_NAME and GITHUB_REPOSITORY. It needs gh,
+authenticated by GH_TOKEN.
 
 Usage: python3 -m forge ci --pull-request
 """
@@ -197,9 +202,11 @@ def check_commits(pull: PullRequest) -> int:
 
 
 def unnamed_references(files: Sequence[str], body: str) -> list[str]:
-    """Returns the reference images among the files that the description
-    does not name by their path, a path that a longer one merely contains
-    not counted."""
+    """Returns the reference images that the description does not name.
+
+    The description names an image by its path. A path that a longer path
+    merely contains does not count.
+    """
     return [
         path
         for path in files
@@ -209,8 +216,7 @@ def unnamed_references(files: Sequence[str], body: str) -> list[str]:
 
 
 def check_reference_names(pull: PullRequest) -> int:
-    """Validates that the description names every reference image the pull
-    request changes."""
+    """Validates that the description names every changed reference image."""
     repository = github.variable("GITHUB_REPOSITORY")
     files = github.gh(
         "api",
@@ -235,7 +241,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Checks the pull request of the run, if any.
 
     Args:
-        argv: The arguments without the program name; there are none.
+        argv: The arguments without the program name. There are none.
 
     Returns:
         The process exit status: 0 when every check passes or there is no

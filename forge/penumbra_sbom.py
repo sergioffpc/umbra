@@ -2,19 +2,24 @@
 # Copyright The Umbra Authors
 """The SPDX 2.3 SBOM of the penumbra image.
 
-The SBOM describes the image, which contains penumbra, the Python packages
-it runs on, and the Ubuntu packages of its base. penumbra's version is the
-CMake project version, its commit HEAD, and the repository the image's
-org.opencontainers.image.source label, as for umbra's image (forge.sbom).
-Each Python package is one that apps/penumbra/requirements.txt pins, by
-version and hash, which the image installed with nothing else; each Ubuntu
-package is one that the image's dpkg status names as installed, with the
-license that the Ubuntu table of third_party/versions.md declares, if any.
+The SBOM describes the image. The image contains penumbra, the Python
+packages that penumbra runs on, and the Ubuntu packages of its base.
+
+- penumbra's version is the CMake project version, and its commit is HEAD.
+  Its repository is the image's org.opencontainers.image.source label, as
+  for umbra's image (forge.sbom).
+- Each Python package is one that apps/penumbra/requirements.txt pins, by
+  version and hash. The image installs those packages and nothing else.
+- Each Ubuntu package is one that the image's dpkg status names as
+  installed. It has the license that the Ubuntu table of
+  third_party/versions.md declares, if any.
 
 The output is deterministic, as umbra's SBOM is. The image's two platform
-images hold the same packages, of their own architectures: the SBOM reads
-the one of the machine's architecture. Needs docker, and pulls the image
-when docker does not have it, and git.
+images hold the same packages, each of its own architecture. The SBOM reads
+the platform image of the machine's architecture.
+
+The command needs docker and git. It pulls the image when docker does not
+have it.
 
 Usage: python3 -m forge release --penumbra-sbom IMAGE FILE
 """
@@ -41,8 +46,9 @@ PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;\\]+)")
 
 
 def requirements(text: str) -> list[tuple[str, str]]:
-    """Returns the name and version of each package a requirements file
-    pins, in its order."""
+    """Returns the name and version of each package that a requirements file
+    pins, in the file's order.
+    """
     return [
         (match[1].lower(), match[2])
         for match in (PIN.match(line) for line in text.splitlines())

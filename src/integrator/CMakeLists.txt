@@ -3,8 +3,8 @@
 
 find_package(OpenQMC CONFIG REQUIRED)
 
-# Header-only: the placeholder integrator, over every other rendering
-# module.
+# Header-only: direct light and the placeholder integrator. It uses every other
+# rendering module.
 umbra_add_module(
   integrator
   DEPENDS
@@ -13,8 +13,10 @@ umbra_add_module(
   device
   film
   light
+  material
   math
-  sampling)
+  sampling
+  spectrum)
 
 # The single-source code, compiled by nvcc too, though nothing runs it yet:
 # a kernel that calls it, built and never linked. std::array's members are

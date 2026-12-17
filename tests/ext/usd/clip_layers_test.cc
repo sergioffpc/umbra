@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the value-clip layers a stage names, include/umbra/ext/usd/stage.h
-// (UsedLayersOf), and of the identity built on them,
-// include/umbra/render/stage_identity.h. Each test writes a shot to a
-// directory of its own: scene.usda, whose prim /World/D takes its size from
-// value clips, and the clip files beside it.
+// Tests of the value-clip layers that a stage names (UsedLayersOf,
+// include/umbra/ext/usd/stage.h). They also test the stage identity built
+// on those layers (include/umbra/render/stage_identity.h). Each test writes
+// its files to a directory of its own. scene.usda holds the prim /World/D,
+// which takes its size from value clips. The clip files lie beside it.
 //
-// OpenUSD opens a clip's layer only when a clipped value is first resolved,
-// so before that the stage's used layers hold none of them. The tests read
-// the layers right after the stage opens, before any value, as a
-// coordinator and a render node both do, and check that the clips and the
-// manifest are there all the same.
+// OpenUSD opens a clip's layer only when it first resolves a clipped value.
+// Before that, the stage's used layers hold no clip. The tests read the
+// layers right after the stage opens, before any value, as a coordinator
+// and a render node both do. They check that the clips and the manifest are
+// listed all the same.
 
 #include <gtest/gtest.h>
 #include <pxr/usd/sdf/path.h>
@@ -34,8 +34,8 @@
 #include "umbra/ext/usd/stage.h"
 #include "umbra/render/stage_identity.h"
 
-// Defined when ThreadSanitizer instruments the build, as in
-// tests/ext/usd/stage_test.cc.
+// Defined when ThreadSanitizer instruments the build. OpenUSD's work then
+// runs on one thread, as tests/ext/usd/stage_test.cc explains.
 #ifdef __has_feature
 #if __has_feature(thread_sanitizer)
 #include <pxr/base/work/threadLimits.h>
@@ -48,7 +48,8 @@ namespace {
 
 namespace pxr = PXR_NS;
 
-// A clip: the prim /Clip, whose size is sampled at `time`.
+// The text of a clip: the prim /Clip, whose size is `size` at the one time
+// sample `time`.
 std::string ClipText(double time, double size) {
   return std::format(
       "#usda 1.0\n\ndef \"Clip\"\n{{\n    double size.timeSamples = "
@@ -56,12 +57,13 @@ std::string ClipText(double time, double size) {
       time, size);
 }
 
-// The manifest of the clips above: /Clip.size varies.
+// The manifest of the clips that ClipText writes. It says that /Clip.size
+// varies.
 constexpr std::string_view kManifest =
     "#usda 1.0\n\nover \"Clip\"\n{\n    double size\n}\n";
 
 // A clip set of two clips, clip_1.usda and clip_2.usda, active at time
-// codes 1 and 2, with the manifest clip_manifest.usda.
+// codes 1 and 2. Its manifest is clip_manifest.usda.
 constexpr std::string_view kExplicitClips = R"(
         dictionary default = {
             double2[] active = [(1, 0), (2, 1)]
@@ -73,7 +75,7 @@ constexpr std::string_view kExplicitClips = R"(
 )";
 
 // A clip set of template clips, frame.1.usda and frame.2.usda, with no
-// manifest: OpenUSD generates one, in memory.
+// manifest. OpenUSD generates a manifest in memory.
 constexpr std::string_view kTemplateClips = R"(
         dictionary default = {
             string primPath = "/Clip"
@@ -84,11 +86,14 @@ constexpr std::string_view kTemplateClips = R"(
         }
 )";
 
+// Gives each test a temporary directory, and writes the scene and its clips
+// there.
 class ClipLayersTest : public testing::Test {
  protected:
   void SetUp() override {
 #ifdef UMBRA_CLIP_LAYERS_TEST_UNDER_TSAN
-    // Before OpenUSD's first parallel work, which loads its plugins.
+    // The limit is set before OpenUSD's first parallel work, which loads
+    // its plugins.
     static const bool kOneThread = [] {
       pxr::WorkSetConcurrencyLimit(1);
       return true;
@@ -113,7 +118,8 @@ class ClipLayersTest : public testing::Test {
     std::ofstream(directory_ / name) << text;
   }
 
-  // Writes scene.usda, /World/D with the clip set `clips`, and opens it.
+  // Writes scene.usda, with /World/D under the clip set `clips`, and opens
+  // its stage. Fails the test when the stage does not open.
   [[nodiscard]] pxr::UsdStageRefPtr OpenScene(std::string_view clips) const {
     Write("scene.usda",
           std::format("#usda 1.0\n\ndef Xform \"World\"\n{{\n"
@@ -138,6 +144,8 @@ class ClipLayersTest : public testing::Test {
     Write("frame.2.usda", ClipText(2, 20));
   }
 
+  // The test's own directory, under the system's temporary directory. It is
+  // named by the process id and the test's name, and removed at the end.
   std::filesystem::path directory_;
 };
 
@@ -159,8 +167,8 @@ std::vector<std::string> SortedIdentifiersOf(
   return identifiers;
 }
 
-// The identity of `layers` in this process; fails the test when there is
-// none.
+// The stage identity of `layers` in this process. Fails the test when the
+// identity cannot be built.
 render::StageIdentity IdentityOf(const std::vector<UsedLayer>& layers) {
   std::vector<render::LayerSource> sources;
   for (const UsedLayer& layer : layers) {
@@ -174,7 +182,8 @@ render::StageIdentity IdentityOf(const std::vector<UsedLayer>& layers) {
   return identity.value_or(render::StageIdentity{});
 }
 
-// Reads /World/D.size at time codes 1 and 2, which opens the clips.
+// Reads /World/D.size at time codes 1 and 2, which opens the clips. Checks
+// the values the clips hold, 10 and 20.
 void ReadClippedValues(const pxr::UsdStage& stage) {
   const pxr::UsdAttribute size =
       stage.GetAttributeAtPath(pxr::SdfPath("/World/D.size"));
@@ -186,6 +195,9 @@ void ReadClippedValues(const pxr::UsdStage& stage) {
   EXPECT_EQ(value, 20.0);
 }
 
+// UsedLayersOf lists the clips and the manifest, each from its file, before
+// OpenUSD opens them. An explicit clip set, read before any value, lists two
+// clips, the manifest and the scene.
 TEST_F(ClipLayersTest, ListsTheClipsAndTheManifestBeforeAnyValueIsRead) {
   WriteExplicitClips();
   const pxr::UsdStageRefPtr stage = OpenScene(kExplicitClips);
@@ -203,6 +215,8 @@ TEST_F(ClipLayersTest, ListsTheClipsAndTheManifestBeforeAnyValueIsRead) {
   }
 }
 
+// UsedLayersOf expands template clips before OpenUSD opens them. A template
+// for frames 1 to 2 lists both frame files and the scene, and no manifest.
 TEST_F(ClipLayersTest, ListsTemplateClipsBeforeAnyValueIsRead) {
   WriteTemplateClips();
   const pxr::UsdStageRefPtr stage = OpenScene(kTemplateClips);
@@ -214,6 +228,9 @@ TEST_F(ClipLayersTest, ListsTemplateClipsBeforeAnyValueIsRead) {
                                 PathOf("scene.usda")}));
 }
 
+// The list does not depend on which values the process has read. Reading
+// both clipped values leaves the four layers of an explicit clip set as
+// they are.
 TEST_F(ClipLayersTest, ReadingAClippedValueChangesNothing) {
   WriteExplicitClips();
   const pxr::UsdStageRefPtr stage = OpenScene(kExplicitClips);
@@ -227,6 +244,9 @@ TEST_F(ClipLayersTest, ReadingAClippedValueChangesNothing) {
   EXPECT_EQ(after.size(), 4U);
 }
 
+// The list does not depend on which values the process has read, for
+// template clips too. Reading both clipped values leaves the list as it
+// is.
 TEST_F(ClipLayersTest, ReadingATemplateClippedValueChangesNothing) {
   WriteTemplateClips();
   const pxr::UsdStageRefPtr stage = OpenScene(kTemplateClips);
@@ -238,13 +258,16 @@ TEST_F(ClipLayersTest, ReadingATemplateClippedValueChangesNothing) {
   EXPECT_EQ(IdentifiersOf(UsedLayersOf(*stage)), before);
 }
 
+// A clip's content counts in the stage identity. When the second clip
+// changes after the coordinator's identity is taken, the identities differ,
+// and the difference names that clip's path.
 TEST_F(ClipLayersTest, AChangedClipFileGivesAnotherIdentityNamingIt) {
   WriteExplicitClips();
   const pxr::UsdStageRefPtr stage = OpenScene(kExplicitClips);
   ASSERT_TRUE(stage);
   const render::StageIdentity coordinator = IdentityOf(UsedLayersOf(*stage));
 
-  // The render node's copy of the second clip is another day's.
+  // The render node's copy of the second clip holds another value.
   Write("clip_2.usda", ClipText(2, 21));
   const render::StageIdentity render_node = IdentityOf(UsedLayersOf(*stage));
 
@@ -255,6 +278,8 @@ TEST_F(ClipLayersTest, AChangedClipFileGivesAnotherIdentityNamingIt) {
       << *difference;
 }
 
+// A missing clip changes the stage identity. When the second clip's file
+// is removed, the identities differ, and the difference names that clip.
 TEST_F(ClipLayersTest, AMissingClipFileGivesAnotherIdentityNamingIt) {
   WriteExplicitClips();
   const pxr::UsdStageRefPtr stage = OpenScene(kExplicitClips);
@@ -271,6 +296,8 @@ TEST_F(ClipLayersTest, AMissingClipFileGivesAnotherIdentityNamingIt) {
   EXPECT_NE(difference->find("clip_2.usda"), std::string::npos) << *difference;
 }
 
+// A stage without clips lists only the layers it uses. A scene of one
+// layer and no clips lists scene.usda alone.
 TEST_F(ClipLayersTest, AStageWithoutClipsListsTheLayersItUses) {
   Write("scene.usda", "#usda 1.0\n\ndef Xform \"World\"\n{\n}\n");
   auto stage = OpenStage(PathOf("scene.usda"));

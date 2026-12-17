@@ -1,46 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The floating-point state every umbra thread renders with: subnormal
-// numbers flushed to zero, so that no arithmetic on the CPU pays for them
+// The floating-point state that every umbra thread renders with. Subnormal
+// numbers are flushed to zero. Then no arithmetic on the CPU pays for them,
 // and every thread rounds tiny values the same way.
 //
-// An IEEE 754 binary32 float with sign s, 8-bit exponent field e and 23-bit
-// fraction f is normal when 1 ≤ e ≤ 254, with value (−1)ˢ · 1.f · 2⁽ᵉ⁻¹²⁷⁾,
-// the smallest being 2⁻¹²⁶ ≈ 1.18 · 10⁻³⁸. With e = 0 and f ≠ 0 it is
-// subnormal (denormal), with value (−1)ˢ · 0.f · 2⁻¹²⁶, down to
-// 2⁻¹⁴⁹ ≈ 1.4 · 10⁻⁴⁵: the subnormals fill the gap between the smallest
-// normal and zero evenly, which is gradual underflow, and keep x − y = 0
-// exactly when x = y. Below 2⁻¹²⁶ they lose one bit of precision per halving.
+// A subnormal number is a float smaller than the smallest normal float. An
+// IEEE 754 binary32 float has a sign s, an 8-bit exponent field e and a
+// 23-bit fraction f. It is normal when 1 ≤ e ≤ 254, with this value:
 //
-// On many x86 cores an SSE or AVX operation whose input or result is
-// subnormal leaves the fast path for a microcode assist that costs on the
-// order of a hundred cycles, against a few for normal operands. A path tracer
-// meets such values in ordinary scenes. A path's throughput is a product of
-// one factor f · cos θ / p per bounce, often well below one, with f the BSDF
-// in 1/sr (see src/delegate/material.h), θ the angle between the sampled
-// direction and the surface normal, and p that direction's PDF in 1/sr (see
-// include/umbra/sampling/sampler.h). The tails of exponentials sink toward
-// zero too: a microfacet distribution far from its peak, or the
-// transmittance exp(−σt) of a path through a medium, with σ the extinction
-// coefficient in 1/m and t the distance in m. (umbra's integrator is a
-// placeholder; every thread flushes subnormals all the same.) A value
-// below 2⁻¹²⁶ contributes nothing a pixel can show next to radiance (the flux
-// a ray carries per unit projected area and solid angle, in W/(m²·sr); see
-// src/delegate/light.h) of order one, whose float32 spacing is 2⁻²³, yet a few
-// of them in a hot loop can slow a whole batch many times over.
+//   (−1)ˢ · 1.f · 2⁽ᵉ⁻¹²⁷⁾
 //
-// So umbra sets two bits of the thread's MXCSR register, which controls its
-// SSE and AVX arithmetic: flush-to-zero (FTZ) makes a subnormal result zero
-// of the same sign, and denormals-are-zero (DAZ) reads a subnormal input as
-// zero. Neither changes any normal value. A GPU's arithmetic does not read
-// this register: nvcc fixes its subnormal handling when it compiles.
+// The smallest normal float is 2⁻¹²⁶ ≈ 1.18 · 10⁻³⁸. With e = 0 and f ≠ 0
+// the float is subnormal, also called denormal, with this value:
+//
+//   (−1)ˢ · 0.f · 2⁻¹²⁶
+//
+// Subnormals reach down to 2⁻¹⁴⁹ ≈ 1.4 · 10⁻⁴⁵. They fill the gap between
+// the smallest normal and zero evenly. That is gradual underflow. It keeps
+// x − y = 0 exactly when x = y. Below 2⁻¹²⁶ a float loses one bit of
+// precision per halving.
+//
+// Subnormals are slow on many x86 cores. An SSE or AVX operation with a
+// subnormal input or result leaves the fast path. A microcode assist then
+// costs about a hundred cycles, against a few for normal operands.
+//
+// A path tracer meets such values in ordinary scenes:
+//
+// - A path's throughput is a product of one factor per bounce, often well
+//   below one. The factor is f · cos θ / p. f is the BSDF in 1/sr
+//   (src/delegate/material.h). θ is the angle between the sampled direction
+//   and the surface normal. p is that direction's PDF in 1/sr
+//   (include/umbra/sampling/sampler.h).
+// - The tails of exponentials sink toward zero. One is a microfacet
+//   distribution far from its peak. Another is the transmittance exp(−σt)
+//   of a path through a medium. σ is the extinction coefficient in 1/m, and
+//   t is the distance in m.
+//
+// A value below 2⁻¹²⁶ adds nothing a pixel can show. Radiance in a pixel
+// is of order one, and its float32 spacing is 2⁻²³. Radiance is the flux a
+// ray carries per unit projected area and solid angle, in W/(m²·sr)
+// (src/delegate/light.h). Yet a few subnormals in a hot loop can slow a
+// whole batch many times over.
+//
+// So umbra sets two bits of the thread's MXCSR register. MXCSR controls the
+// thread's SSE and AVX arithmetic:
+//
+// - Flush-to-zero (FTZ) makes a subnormal result zero of the same sign.
+// - Denormals-are-zero (DAZ) reads a subnormal input as zero.
+//
+// Neither bit changes any normal value. A GPU's arithmetic does not read
+// this register. nvcc fixes the GPU's subnormal handling when it compiles.
 //
 // On arm64 the thread's FPCR register controls its floating-point and NEON
-// arithmetic, and one bit of it, FZ, does what FTZ and DAZ do together:
-// subnormal inputs and results of single and double precision become zero.
-// Arm cores mostly handle subnormals at full speed, so the bit costs nothing
-// there either; umbra sets it so that both targets round tiny values the
+// arithmetic. One bit of it, FZ, does what FTZ and DAZ do together. FZ
+// makes subnormal inputs and results of single and double precision zero.
+// Arm cores mostly handle subnormals at full speed, so FZ costs nothing
+// there either. umbra sets FZ so that both targets round tiny values the
 // same way.
 //
 // Sources:
@@ -63,15 +79,16 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::core {
 
-// Configures the floating-point state of the calling thread: subnormal
-// results flush to zero (FTZ) and subnormal inputs read as zero (DAZ), FZ on
-// arm64, so subnormal handling is the same on every thread and costs
-// nothing.
+// Configures the floating-point state of the calling thread. Subnormal
+// results flush to zero (FTZ), and subnormal inputs read as zero (DAZ). On
+// arm64 the FZ bit does both. Subnormal handling is then the same on every
+// thread, and costs nothing.
 //
-// ConfigureThread (thread_setup.h) calls it first on every umbra thread:
-// the state is the thread's own register, and a thread started by a library
-// (a oneTBB pool thread, say) is not guaranteed to start with it set. Cheap:
-// two read-modify-writes of MXCSR, one of FPCR; calling it again is harmless.
+// ConfigureThread (thread_setup.h) calls it first on every umbra thread.
+// The state lives in the thread's own register. A thread that a library
+// starts, such as a oneTBB pool thread, may start without it. The call is
+// cheap: two read-modify-writes of MXCSR, or one of FPCR. Calling it again
+// is harmless.
 void ConfigureThreadFloatingPoint();
 
 }  // namespace umbra::core

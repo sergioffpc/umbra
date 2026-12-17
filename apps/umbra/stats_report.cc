@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A frame's file: the schema's version and the run's identity, then the
-// members of the frame's report as the coordinator builds them
-// (include/umbra/coordinator/frame_report.h), serialized by
-// umbra::ext::json into one line of compact JSON and a newline. The file of
-// one frame, wrapped and cut short here for reading:
+// How a frame's file is built and written. See apps/umbra/stats_report.h
+// for the report.
+//
+// The file holds the schema's version and the run's identity first. Then
+// come the members of the frame's report, as the coordinator builds them
+// (include/umbra/coordinator/frame_report.h). umbra::ext::json serializes
+// it into one line of compact JSON, and a newline ends it. Here is the file
+// of one frame, wrapped and cut short for reading:
 //
 //   {"schema": 3,
 //    "run": {"umbra": "0.1.0", "commit": "a027d35c41f2", "scene": "shot.usda",
@@ -27,27 +30,31 @@
 //                                   "fit": "fits", "commit": {...},
 //                                   "passes": 512,
 //                                   "products": [{"passes": 512,
+//                                                 "batches": 705,
+//                                                 "batch_seconds": 0.102,
 //                                                 "seconds": 72.0,
 //                                                 "waiting_seconds": 0.2}],
 //                                   "waiting_seconds": 0.2}],
 //                      "film_wait_seconds": 0.0, "system": {...},
 //                      "scene_file_system": null}]}
 //
-// The schema's version is 3: each frame is a file of its own,
-// `stats.<frame>.json` beside its images, where version 2 was a line of
-// `stats.jsonl`, one file for the run; its object is the same. Version 2
-// made a frame's figures the coordinator's and its render nodes', each
-// render node's under `render_nodes`, where version 1 had the local
-// render's, and its remote ones beside them. A render node lost during the
-// frame carries `lost: true` and only what the coordinator measured of it.
-// The hints the frame fired come last, under `hints`, each with its rule,
-// the render node it is about, if any, the figures it read, its finding and
-// its remedy; a healthy frame writes no `hints` member.
+// The schema's version is 3. A frame's figures are the coordinator's and
+// its render nodes'. Each render node's figures are under `render_nodes`.
+// A render node lost during the frame holds `lost: true`, and only what
+// the coordinator measured of it.
 //
-// The file is written to `<name>.tmp` beside it, closed, then renamed to
-// its name: rename(2) within a directory replaces the name in one step
-// (POSIX), so the name is either the whole of an earlier file or the whole
-// of this one. A temporary file that cannot be written is removed.
+// The hints that the frame fired come last, under `hints`. Each hint holds:
+// - its rule;
+// - the render node it is about, if any;
+// - the figures it read;
+// - its finding and its remedy.
+// A healthy frame writes no `hints` member.
+//
+// 1. The file is written to `<name>.tmp` beside it, and closed.
+// 2. The temporary file is renamed to the file's name. rename(2) within a
+//    directory replaces the name in one step (POSIX). So the name holds
+//    either the whole of an earlier file or the whole of this one.
+// 3. A temporary file that cannot be written or renamed is removed.
 
 #include "stats_report.h"
 
@@ -81,19 +88,19 @@ using ::umbra::ext::json::Member;
 using ::umbra::ext::json::Object;
 using ::umbra::ext::json::Value;
 
-// The version of the schema the lines follow, which
-// apps/umbra/diagnostics.md documents.
+// The version of the schema that the files follow.
+// apps/umbra/diagnostics.md documents the schema.
 constexpr int kSchema = 3;
 
-// The error of a report file that cannot be written, for the errno
-// `number`: kUnavailable, naming the file.
+// The error for a report file that cannot be written, with errno `number`.
+// It is kUnavailable, and names the file.
 Error CannotWrite(const std::filesystem::path& path, int number) {
   return {ErrorCode::kUnavailable,
           std::format("cannot write the stats file '{}': {}", path.string(),
                       std::generic_category().message(number))};
 }
 
-// The run's identity.
+// The run's identity, as the `run` member of the file.
 Value RunOf(const RunIdentity& run) {
   return Object{
       {.name = "umbra", .value = run.umbra},
@@ -103,7 +110,7 @@ Value RunOf(const RunIdentity& run) {
   };
 }
 
-// The object of `report`, of the run `run`.
+// The whole object of the file for `report`, of the run `run`.
 Value LineOf(const RunIdentity& run, const coordinator::FrameReport& report) {
   Object members{
       {.name = "schema", .value = kSchema},
@@ -116,10 +123,10 @@ Value LineOf(const RunIdentity& run, const coordinator::FrameReport& report) {
 }
 
 // Writes all of `bytes` to `file`, the report at `path`. write(2) may write
-// less than asked, to a full disk, or be interrupted by a signal before
-// writing anything; the rest is written again until every byte is in the
-// file. Fails with kUnavailable, naming the file and the cause, when it
-// cannot.
+// less than asked, such as to a full disk. A signal may interrupt it before
+// it writes anything. The loop writes the rest until every byte is in the
+// file. Fails with kUnavailable, naming the file and the cause, when a write
+// fails.
 std::expected<void, Error> WriteAll(int file, std::string_view bytes,
                                     const std::filesystem::path& path) {
   while (!bytes.empty()) {
@@ -134,9 +141,9 @@ std::expected<void, Error> WriteAll(int file, std::string_view bytes,
   return {};
 }
 
-// Writes `bytes` to a new file at `path`, mode 0644, closed on exec,
-// replacing the file there. Fails with kUnavailable, naming the file and
-// the cause, when it cannot be created, written or closed.
+// Writes `bytes` to a new file at `path`, with mode 0644 and closed on
+// exec. It replaces the file there. Fails with kUnavailable, naming the
+// file and the cause, when the file cannot be created, written or closed.
 std::expected<void, Error> WriteFile(const std::filesystem::path& path,
                                      std::string_view bytes) {
   constexpr int kMode = 0644;
@@ -156,11 +163,11 @@ std::expected<void, Error> WriteFile(const std::filesystem::path& path,
 
 }  // namespace
 
-std::string StatsFileName(std::optional<double> frame) {
-  if (!frame.has_value()) {
+std::string StatsFileName(std::optional<double> time_code) {
+  if (!time_code.has_value()) {
     return "stats.json";
   }
-  return std::format("stats.{}.json", render::FrameNumber(*frame));
+  return std::format("stats.{}.json", render::FrameNumber(*time_code));
 }
 
 std::expected<void, Error> StatsReport::Write(

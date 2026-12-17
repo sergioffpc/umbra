@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU renders a product's sample passes. See render.h for what it
-// keeps.
+// How a GPU renders a product's sample passes. See render.h for what the
+// renderer keeps.
 //
-// 1. At the first render, make the pipeline and upload the sampler's
-//    cache, computed on the host.
-// 2. Prepare: lay out the film for the product's vars, grow the film and
-//    the parameters' buffer when they are too small, and fill the launch's
-//    parameters for the product.
-// 3. Render a batch: write the parameters with the batch's passes and the
-//    passes the film holds, launch one thread per pixel of the data
-//    window, and wait for it.
-// 4. Copy the film: each plane's rows into host memory, at the same
-//    offsets, then wait for the copies.
+// 1. At the first render, make the pipeline. Upload the sampler's cache,
+//    computed on the host, and the spectral tables. Allocate the count of
+//    the samples dropped.
+// 2. Prepare a product:
+//    a. Lay out the device film for the product's vars.
+//    b. Grow the device film and the parameters' buffer when they are too
+//       small.
+//    c. Fill the launch's parameters for the product.
+// 3. Render a batch:
+//    a. Write the parameters, with the batch's passes and the passes the
+//       device film holds. Zero the count of the samples dropped.
+//    b. Launch one thread per pixel of the data window.
+//    c. Copy the count back, and wait for the launch and the copy.
+// 4. Copy the device film. Copy each plane's rows into host memory, at the
+//    same offsets, then wait for the copies.
 
 #include "render.h"
 
@@ -28,6 +33,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -40,6 +46,7 @@
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
 #include "umbra/sampling/sampler.h"
+#include "umbra/spectrum/spectral_tables.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -47,9 +54,9 @@ using ext::cuda::DeviceBuffer;
 
 namespace {
 
-// Makes `buffer` hold at least `bytes` bytes, reallocating it when it holds
-// fewer: buffers only grow, so rendering a smaller product allocates
-// nothing. What it held is lost when it grows.
+// Makes `buffer` hold at least `bytes` bytes, and reallocates it when it
+// holds fewer. Buffers only grow, so a smaller product allocates nothing.
+// The buffer's contents are lost when it grows.
 Result<void> Reserve(DeviceBuffer& buffer, std::size_t bytes) {
   if (buffer.size() >= bytes) {
     return {};
@@ -58,22 +65,36 @@ Result<void> Reserve(DeviceBuffer& buffer, std::size_t bytes) {
       [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
 }
 
-// Uploads a sampler's cache, initialized on the host, and waits for it, so
-// the host's copy can be freed.
-Result<DeviceBuffer> UploadSamplerCache(cudaStream_t stream) {
-  std::vector<std::byte> cache(sampling::kSamplerCacheSize);
-  sampling::InitializeSamplerCache(cache);
-  return DeviceBuffer::Upload(cache, stream)
+// Uploads `bytes` and waits for the upload, so that the host's copy can be
+// freed. `what` names the bytes in the failure of the wait.
+Result<DeviceBuffer> UploadWhole(std::span<const std::byte> bytes,
+                                 std::string_view what, cudaStream_t stream) {
+  return DeviceBuffer::Upload(bytes, stream)
       .and_then([&](DeviceBuffer uploaded) -> Result<DeviceBuffer> {
-        return ext::cuda::Synchronize(stream,
-                                      "cannot upload the sampler's cache")
+        return ext::cuda::Synchronize(stream, "cannot upload {}", what)
             .transform([&] { return std::move(uploaded); });
       });
 }
 
-// Copies `plane` of the film `launch` renders into `film`, in host memory,
-// at the same offset, on `stream`: the data window's rows, each its width
-// times the plane's channels floats, contiguous in both.
+// Uploads a sampler's cache, initialized on the host.
+Result<DeviceBuffer> UploadSamplerCache(cudaStream_t stream) {
+  std::vector<std::byte> cache(sampling::kSamplerCacheSize);
+  sampling::InitializeSamplerCache(cache);
+  return UploadWhole(cache, "the sampler's cache", stream);
+}
+
+// Uploads the spectral tables, initialized on the host.
+Result<DeviceBuffer> UploadSpectralTables(cudaStream_t stream) {
+  std::vector<spectrum::SpectralTables> tables(1);
+  spectrum::InitializeSpectralTables(tables.front());
+  return UploadWhole(std::as_bytes(std::span(tables)), "the spectral tables",
+                     stream);
+}
+
+// Copies `plane` of the device film that `launch` renders into `film`, in
+// host memory, at the same offset, on `stream`. It copies the data window's
+// rows. Each row holds the window's width times the plane's channels
+// floats. The rows are contiguous on both sides.
 Result<void> CopyPlane(const device::FilmPlane& plane,
                        const LaunchParams& launch, std::span<float> film,
                        cudaStream_t stream) {
@@ -97,6 +118,23 @@ Result<void> CopyPlane(const device::FilmPlane& plane,
       stream, "cannot copy a film's plane into host memory");
 }
 
+// Copies `count`, a count in the GPU's memory, into `into` on `stream`.
+Result<void> CopyCount(const DeviceBuffer& count,
+                       std::array<std::uint64_t, 1>& into,
+                       cudaStream_t stream) {
+  return ext::cuda::Copy2DAsync(
+      {
+          .to = into.data(),
+          .to_pitch = sizeof(into),
+          .from = ext::cuda::PointerOf(count.address()),
+          .from_pitch = sizeof(into),
+          .row_bytes = sizeof(into),
+          .rows = 1,
+          .kind = cudaMemcpyDeviceToHost,
+      },
+      stream, "cannot copy the count of the samples dropped");
+}
+
 }  // namespace
 
 Result<void> Renderer::Initialize(OptixDeviceContext context,
@@ -114,6 +152,20 @@ Result<void> Renderer::Initialize(OptixDeviceContext context,
       return std::unexpected(uploaded.error());
     }
     sampler_cache_ = *std::move(uploaded);
+  }
+  if (spectral_tables_.size() == 0) {
+    auto uploaded = UploadSpectralTables(stream);
+    if (!uploaded.has_value()) {
+      return std::unexpected(uploaded.error());
+    }
+    spectral_tables_ = *std::move(uploaded);
+  }
+  if (dropped_.size() == 0) {
+    auto allocated = DeviceBuffer::Allocate(sizeof(std::uint64_t));
+    if (!allocated.has_value()) {
+      return std::unexpected(allocated.error());
+    }
+    dropped_ = *std::move(allocated);
   }
   return {};
 }
@@ -138,6 +190,7 @@ Result<void> Renderer::Prepare(const device::FrameParameters& frame,
             .camera = scene.camera,
             .top = scene.top,
             .sampler_cache = sampler_cache_.address(),
+            .spectral_tables = spectral_tables_.address(),
             .light_shapes = scene.light_shapes,
             .light_colors = scene.light_colors,
             .prototype_materials = scene.prototype_materials,
@@ -147,35 +200,45 @@ Result<void> Renderer::Prepare(const device::FrameParameters& frame,
             .film = film_.address(),
             .layout = *layout,
             .window = frame.image.window,
+            .frame = frame.number,
             .passes = {},
             .rendered = 0,
+            .dropped = dropped_.address(),
         };
       });
 }
 
-Result<void> Renderer::RenderPasses(const device::PassBatch& batch,
-                                    std::uint64_t rendered,
-                                    cudaStream_t stream) {
+Result<std::uint64_t> Renderer::RenderPasses(const device::PassBatch& batch,
+                                             std::uint32_t rendered,
+                                             cudaStream_t stream) {
   if (!pipeline_.has_value()) {
     return std::unexpected(
         std::string("cannot render passes: no product is prepared"));
   }
   const device::PixelWindow& window = launch_.window;
   if (batch.IsEmpty() || window.IsEmpty()) {
-    return {};
+    return 0;
   }
   launch_.passes = batch;
   launch_.rendered = rendered;
   const std::array params = {launch_};
+  // The stream runs the writes and the copy in order. Both arrays live until
+  // it has run them.
+  std::array<std::uint64_t, 1> dropped{};
   return params_.Write(std::as_bytes(std::span(params)), 0, stream)
+      .and_then([&] {
+        return dropped_.Write(std::as_bytes(std::span(dropped)), 0, stream);
+      })
       .and_then([&] {
         return pipeline_->Launch(
             params_.address(), static_cast<std::uint32_t>(window.width()),
             static_cast<std::uint32_t>(window.height()), 1, stream);
       })
+      .and_then([&] { return CopyCount(dropped_, dropped, stream); })
       .and_then([&] {
         return ext::cuda::Synchronize(stream, "cannot render the passes");
-      });
+      })
+      .transform([&] { return dropped.front(); });
 }
 
 Result<void> Renderer::CopyFilm(std::span<float> film,

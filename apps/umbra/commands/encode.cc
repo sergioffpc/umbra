@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How `umbra encode` plans and encodes its movies. See
-// apps/umbra/commands/encode.h for its steps.
+// apps/umbra/commands/encode.h for the steps.
 
 #include "commands/encode.h"
 
@@ -33,21 +33,23 @@ namespace {
 using core::Error;
 using core::ErrorCode;
 
-// What `umbra encode` encodes: the run of its scene, and how.
+// What `umbra encode` encodes: the runs of its scene, and how.
 struct EncodeRequest {
-  // The path of the USD file the run rendered, as given; viewing argv.
+  // The path of the USD file the run rendered, as given. It views argv.
   std::string_view scene;
-  // The RenderSettings prim of --settings, or empty for the stage's;
-  // viewing argv.
+  // The RenderSettings prim from --settings. Empty means the stage's. It
+  // views argv.
   std::string_view settings;
-  // The root of the run directories, of --root, or kDefaultRoot; viewing
-  // argv or static.
+  // The root of the run directories, from --root, or kDefaultRoot. It views
+  // argv or static storage.
   std::string_view root = resume::kDefaultRoot;
-  // The layer of --layer, or empty for the default; viewing argv.
+  // The layer from --layer. Empty means the default. It views argv.
   std::string_view layer;
 };
 
-// The scene and options of `umbra encode`: exactly one scene.
+// Reads the scene and options of `umbra encode`. Fails with
+// kInvalidArgument when there is not exactly one scene, or --root or
+// --layer is empty.
 std::expected<EncodeRequest, Error> ParseEncode(
     const cli::ParsedCommand& encode) {
   const auto scene = SceneOf(encode);
@@ -79,7 +81,7 @@ std::string RateText(ext::ffmpeg::Rational rate) {
              : std::format("{}/{}", rate.numerator, rate.denominator);
 }
 
-// The line that ends the encoding of `sequence` into `file`, on stderr.
+// Logs the line that ends the encoding of `sequence` into `file`.
 void LogEncoded(const std::filesystem::path& file,
                 const umbra::movie::Sequence& sequence,
                 const umbra::movie::Encoded& encoded) {
@@ -95,7 +97,7 @@ void LogEncoded(const std::filesystem::path& file,
       core::FormatBytes(encoded.written.bytes));
 }
 
-// `directories`, each quoted, separated by commas: "'a', 'b'".
+// `directories`, each quoted, and separated by commas: "'a', 'b'".
 std::string QuotedList(std::span<const std::filesystem::path> directories) {
   std::string list;
   for (const std::filesystem::path& directory : directories) {
@@ -104,10 +106,10 @@ std::string QuotedList(std::span<const std::filesystem::path> directories) {
   return list;
 }
 
-// The sequences of `movies`, each checked by movie::ReadSequence with
-// `layer`, or, when it is empty, the movie's own default layer. Fails
-// naming the product whose frames are refused, or that has no default
-// layer.
+// The sequences of `movies`, each checked by movie::ReadSequence. Each
+// sequence shows `layer`, or the movie's own default layer when `layer`
+// is empty. Fails with the name of a product whose frames are refused, or
+// that has no default layer.
 std::expected<std::vector<umbra::movie::Sequence>, Error> ReadSequences(
     std::span<const PlannedMovie> movies, std::string_view layer) {
   std::vector<umbra::movie::Sequence> sequences;
@@ -133,8 +135,8 @@ std::expected<std::vector<umbra::movie::Sequence>, Error> ReadSequences(
   return sequences;
 }
 
-// The movies `umbra encode` makes, checked: each product's movie and the
-// sequence of its frames, in the same order.
+// The movies that `umbra encode` makes, all checked: each product's movie,
+// and the sequence of its frames, in the same order.
 struct EncodePlan {
   // The movies, with their products' frames.
   std::vector<PlannedMovie> movies;
@@ -142,11 +144,11 @@ struct EncodePlan {
   std::vector<umbra::movie::Sequence> sequences;
 };
 
-// The plan of `request`: reads the scene's render settings, finds its run
-// directories of frames and each product's frames in them, and checks all of
-// them before anything is encoded. Reports its error and gives its exit code
-// when it fails: a usage error for a run or frames it refuses, a failure when
-// the scene or a file cannot be read.
+// The plan of `request`. PlanEncode reads the scene's render settings. It
+// finds the completed run directories, and each product's frames in them.
+// It checks all of them before anything is encoded. On failure, PlanEncode
+// reports the error and returns the exit status. Refused runs or frames
+// are usage errors. A scene or file that cannot be read is a failure.
 std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   const auto plan = delegate::ReadRenderPlan(request.scene, request.settings);
   if (!plan.has_value()) {

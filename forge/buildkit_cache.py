@@ -2,19 +2,23 @@
 # Copyright The Umbra Authors
 """Moves a BuildKit cache mount in and out of a builder.
 
-A Dockerfile builds in a cache mount (``RUN --mount=type=cache``), which
-BuildKit keeps in its builder only. ``load`` copies a directory (a build tree
-restored from the Actions cache, removed once loaded) or the files of an image
-(the compiler cache of the previous run) into the cache mount;
-``save`` copies the cache mount into a directory, or into an image that it
-pushes. Each runs ``docker buildx build`` on a Dockerfile read from its
+A Dockerfile builds in a cache mount (``RUN --mount=type=cache``). BuildKit
+keeps the cache mount in its builder only. The two actions copy it:
+
+- ``load`` copies into the cache mount a directory or the files of an image.
+  The directory is a build tree restored from the Actions cache, removed
+  once loaded. The image holds the compiler cache of the previous run.
+- ``save`` copies the cache mount into a directory, or into an image that it
+  pushes.
+
+Each action runs ``docker buildx build`` on a Dockerfile read from its
 standard input.
 
-A package names the image ``ghcr.io/<owner>/<package>:latest``, read and
-written by every branch. Loading from a package that is not published yet
-loads nothing: the build starts cold. A pushed image has one manifest, without
-provenance or SBOM manifests, and the source label of the repository. Needs
-docker with buildx, logged in to the registry for a package.
+A package names the image ``ghcr.io/<owner>/<package>:latest``. Every branch
+reads and writes it. Loading from a package that is not published loads
+nothing, and the build starts cold. A pushed image has one manifest, without
+provenance or SBOM manifests. It carries the source label of the repository.
+The module needs docker with buildx, logged in to the registry for a package.
 
 Usage: python3 -m forge image --buildkit-cache {load,save} --builder NAME
        --id ID --target DIR (--from-dir DIR | --from-package NAME |
@@ -34,8 +38,8 @@ from forge import github
 from forge import published
 
 # The Dockerfile whose base stage names the image that copies the files in
-# and out of the cache mount: the Ubuntu image of the toolchain, pinned there
-# by digest.
+# and out of the cache mount. That image is the toolchain's Ubuntu image,
+# pinned there by digest.
 TOOLCHAIN_DOCKERFILE = "docker/toolchain.Dockerfile"
 BASE_STAGE = re.compile(
     r"^FROM[ \t]+(?P<image>\S+)[ \t]+AS[ \t]+base$", re.MULTILINE

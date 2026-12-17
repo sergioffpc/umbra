@@ -1,34 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the render task syncs and renders a frame.
+// The render task syncs and renders a frame here.
 //
-// 1. Sync reads the render tags of the settings' purposes, then has the
-//    delegate choose the shutter, then the dicing view over it, then place
-//    the lights over it.
+// 1. Sync reads the render tags of the settings' purposes. Then it has the
+//    delegate choose the shutter, then the dicing view over the shutter,
+//    then place the lights over the shutter.
 // 2. Prepare keeps the render index.
-// 3. Execute, after the commit, takes what it committed from the delegate:
-//    it returns at once if the commit failed, keeping its error, which the
-//    session reports; otherwise it gives the frame in progress the render
-//    settings, the frame parameters and the change set, and begins the
-//    frame. The render passes read the settings and the parameters the
-//    frame owns.
-// 4. Begin creates a render pass for each of the frame's products, the
-//    frame before possibly still rendering; then, for each product in turn,
-//    Bind makes its buffers, set to 0, and the pass state binding them; the
-//    product's feed is taken from the render node's ProductPasses; and the
-//    product's pass prepares its render into the bound buffers. The first
-//    product that fails to prepare fails the frame before any renders.
-//    The frame is held for the frame pipeline, created with the first
-//    frame, until the session commits it.
+// 3. Execute runs after the commit, and takes what was committed from the
+//    delegate. If the commit failed, it returns at once and keeps the error,
+//    which the session reports. Otherwise it gives the frame in progress the
+//    render settings, the frame parameters and the change set. Then it
+//    begins the frame. The render passes read the settings and the
+//    parameters that the frame owns.
+// 4. Begin creates a render pass for each of the frame's products. The frame
+//    before may still render. Then, for each product in turn:
+//    a. Bind makes the product's buffers, set to 0, and the pass state that
+//       binds them.
+//    b. The product's feed comes from the render node's ProductPasses.
+//    c. The product's pass prepares its render into the bound buffers.
+//    The first product that fails to prepare fails the frame before any
+//    product renders. The frame is held for the frame pipeline until the
+//    session commits it. The pipeline is created with the first frame.
 // 5. The frame pipeline has each device commit the frame's change set as it
-//    moves to the frame, then render its products, telling the frame as
-//    each product starts, becomes the oldest and is finished, which tells
-//    the product's pass, which keeps its figures in the product's
-//    statistics.
-// 6. Finish finishes the frame handed on, on the calling thread: each
-//    product, in order, once every device has returned from it. A device's
-//    error fails the frame; otherwise the first product that failed does.
+//    moves to the frame. Then the device renders the products. The pipeline
+//    tells the frame as each product starts, becomes the oldest, and is
+//    finished. The frame tells the product's pass. The pass keeps its
+//    figures in the product's statistics.
+// 6. Finish finishes the frame handed on, on the calling thread. It finishes
+//    each product in order, once every device has returned from it. A
+//    device's error fails the frame. Otherwise the first product that failed
+//    fails it.
 
 #include "render_task.h"
 
@@ -74,17 +76,17 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// The path of the task, which is not in the render index, and under which
-// it names its render buffers.
+// The path of the task. The path is not in the render index. The task names
+// its render buffers under it.
 const pxr::SdfPath& TaskPath() {
   static const pxr::SdfPath kPath("/__umbraRenderTask");
   return kPath;
 }
 
-// A render buffer of `product`, the `index`th, the `slot`th of its buffers,
-// with `channels` channels over its data window, set to 0, for `what`, the
-// name an error gives it. Its path, under the task's, is unique per product
-// and slot.
+// Creates a render buffer of `product`, the `index`th, set to 0. It is the
+// `slot`th of the product's buffers, with `channels` channels over its data
+// window. An error names it `what`. Its path, under the task's, is unique
+// per product and slot.
 std::expected<std::unique_ptr<RenderBuffer>, core::Error> CreateBuffer(
     const RenderProduct& product, std::size_t index, std::size_t slot,
     std::uint32_t channels, std::string_view what) {
@@ -101,9 +103,10 @@ std::expected<std::unique_ptr<RenderBuffer>, core::Error> CreateBuffer(
   return buffer;
 }
 
-// The render buffers of `product`, the `index`th, those of `layout`, its
-// layout, set to 0: those of its vars, named after them, then those of the
-// inputs of its denoise it has no var of, named after their AOVs.
+// Creates the render buffers of `product`, the `index`th, set to 0.
+// `layout` is the product's layout. The buffers of its render vars come
+// first, named after the vars. Then come the buffers of the denoise inputs
+// that it has no var of, named after their AOV names.
 std::expected<ProductBuffers, core::Error> CreateBuffers(
     const RenderProduct& product, const render::BufferLayout& layout,
     std::size_t index) {
@@ -123,8 +126,8 @@ std::expected<ProductBuffers, core::Error> CreateBuffers(
   return buffers;
 }
 
-// The AOV bindings of `buffers`, those CreateBuffers gives `layout`, by the
-// names AovName gives their sources.
+// The AOV bindings of `buffers`, the buffers that CreateBuffers gives
+// `layout`. Hydra binds each by the name that AovName gives its source.
 pxr::HdRenderPassAovBindingVector BindingsOf(const render::BufferLayout& layout,
                                              const ProductBuffers& buffers) {
   pxr::HdRenderPassAovBindingVector bindings;
@@ -138,8 +141,8 @@ pxr::HdRenderPassAovBindingVector BindingsOf(const render::BufferLayout& layout,
   return bindings;
 }
 
-// The feed of the `index`th product, `product`, among `passes`'. Fails
-// with kInvalidArgument when `passes` has no such product.
+// The feed of `product`, the `index`th product among those of `passes`. It
+// fails with kInvalidArgument when `passes` has no such product.
 std::expected<device::PassFeed*, core::Error> FeedOf(
     device::ProductPasses& passes, std::size_t index,
     const RenderProduct& product) {
@@ -166,8 +169,8 @@ RenderTask::RenderTask(RenderDelegate& delegate, pxr::SdfPath settings,
 void RenderTask::Sync(pxr::HdSceneDelegate* UMBRA_NULLABLE /*delegate*/,
                       pxr::HdTaskContext* /*context*/,
                       pxr::HdDirtyBits* dirty_bits) {
-  // The sprims (the render settings, the cameras, the lights) are synced
-  // before the tasks, and the rprims after.
+  // Hydra syncs the sprims before the tasks, and the rprims after. The
+  // sprims are the render settings, the cameras and the lights.
   render_tags_ = delegate_->RenderTags(settings_);
   delegate_->ChooseShutter(settings_);
   delegate_->ChooseDicing(settings_);
@@ -237,8 +240,8 @@ std::expected<void, core::Error> RenderTask::Finish(FrameInProgress& frame) {
         core::ErrorCode::kInternal, "the frame was not handed to the devices"));
   }
   const auto rendered = pipeline_->Finish();
-  // A device's error comes first; the passes' results are taken either
-  // way, so that none is left behind.
+  // A device's error comes first. The passes' results are taken either way,
+  // so none is left behind.
   auto finished = FirstResultOf(frame.products());
   if (!rendered.has_value()) {
     return std::unexpected(rendered.error());
@@ -255,8 +258,8 @@ void RenderTask::MakeRoom(FrameInProgress& frame,
   for (const auto& [product, figures] : std::views::zip(products, statistics)) {
     figures.file = product.file;
   }
-  // Its collection is Hydra's formality: the devices render what the commit
-  // gave them.
+  // The pass's collection is a formality of Hydra. The devices render what
+  // the commit gave them.
   std::vector<FrameProduct> made(products.size());
   for (FrameProduct& product : made) {
     product.pass =

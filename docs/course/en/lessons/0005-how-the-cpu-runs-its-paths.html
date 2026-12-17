@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 5 · How the CPU runs its paths</title>
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<main>
+<nav class="crumbs"><a href="../index.html">Learning umbra</a> › Lesson 5 · <a href="../../pt/lessons/0005-como-o-cpu-corre-os-paths.html" hreflang="pt-PT">Português</a></nav>
+
+<h1>How the CPU runs its paths</h1>
+<p class="subtitle">Stages, tiles and a buffer that fits in the cache: the path tracer running fast on a CPU.</p>
+
+<div class="goal">
+<strong>By the end of this lesson</strong> you can say why a CPU device thread takes a thousand paths at a time
+through the stages, work out the buffer's size, and predict the size of a device's next batch. It takes about 20 minutes.
+</div>
+
+<h2>Before you start · from lessons 4 and 1</h2>
+<p class="score"></p>
+
+<div class="q" data-correct="3">
+<div class="prompt">A path reaches a vertex with β = 0.1. What does the Russian roulette do to it?</div>
+<div class="opts">
+<button>It keeps it, and β stays 0.1 to the end.</button>
+<button>It always kills it, because β is below 0.5.</button>
+<button>It keeps it with q = 0.95, and β becomes 0.105.</button>
+<button>It keeps it once in ten, and β becomes 1.</button>
+</div>
+<div class="why">From lesson 4: q follows β, up to 0.95. Here q = 0.1, and a survivor divides β by q (<code>path_throughput.h</code>).</div>
+</div>
+
+<div class="q" data-correct="1">
+<div class="prompt">At each vertex, which step of a path is the most expensive?</div>
+<div class="opts">
+<button>Picking the light by its power.</button>
+<button>Casting the shadow ray to the light.</button>
+<button>Computing the MIS weight of both.</button>
+<button>Dividing β by the vertex's density.</button>
+</div>
+<div class="why">From lesson 4: visibility needs a ray through the BVH. So it comes last, and only when the rest is not 0 (<code>direct_light.h</code>).</div>
+</div>
+
+<div class="q" data-correct="0">
+<div class="prompt">Where do the samples of all the render nodes of a product frame meet?</div>
+<div class="opts">
+<button>In the product film, on the coordinator.</button>
+<button>In the device film, on <code>cpu0</code>.</button>
+<button>In the host film, on the render node.</button>
+<button>In the partial film, in the delegate.</button>
+</div>
+<div class="why">From lesson 1: each render node sends partial films, and the coordinator folds them into the product film.</div>
+</div>
+
+<h2>The central idea: one stage at a time, over a thousand paths</h2>
+<p>
+The simple way to render is to follow one path to its end, then the next. Each path then runs all the code, in
+turns: the camera, the BVH, the materials, the lights. A core keeps the code and data it used last in its caches,
+which are small and fast, and each piece pushes the others out.
+</p>
+<p>
+So a CPU device thread takes about <strong>a thousand paths</strong> at once, and runs <strong>one stage</strong>
+over all of them before the next. Each stage finds in the cache the code and data the previous one left there
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/src/device/cpu/paths.h"><code>src/device/cpu/paths.h</code></a>).
+</p>
+
+<h2>The five stages</h2>
+<table>
+<tr><th>Stage</th><th>Reads</th><th>Writes</th></tr>
+<tr><td>1 camera</td><td>camera, sampler</td><td>each path's ray and wavelengths</td></tr>
+<tr><td>2 intersect</td><td>rays, BVHs</td><td>hits; the first surface of each camera ray</td></tr>
+<tr><td>3 shade</td><td>hits, throughput, materials, lights</td><td>light from the lights it meets; shadow rays; the next ray and β</td></tr>
+<tr><td>4 shadow</td><td>shadow rays, BVHs</td><td>the light of the shadow rays nothing blocks</td></tr>
+<tr><td>5 gather</td><td>light, wavelengths, first surfaces</td><td>each pixel's sums; the samples dropped</td></tr>
+</table>
+<p>
+Stages 2 to 4 repeat once per bounce, until no path continues. A path that ends keeps its slot, with its
+light, until stage 5.
+</p>
+<p>
+A path that meets nothing leaves no hit, and a hit that no light reaches leaves no shadow ray. So hits and
+shadow rays are <strong>queues</strong>: lists without holes, in which each entry says which path it belongs to. A stage wastes
+no time on paths that have already ended.
+</p>
+
+<h2>The buffer: it must fit in L2</h2>
+<p>
+Each quantity is an array over the paths: all the βs together, all the origins together. A stage reads only the arrays it
+needs, in order, which is how the cache best loads memory. It is a <em>structure of arrays</em>.
+</p>
+<p>The size, worked out:</p>
+<ol class="flow">
+<li>The L2 cache holds 512 KiB on the smallest processors umbra compiles for.</li>
+<li>The buffer takes a little over half, 9/16 of it: <code>kMostPathBytes</code> = 288 KiB. The rest, 224 KiB, is for the BVH nodes the rays visit.</li>
+<li>A path takes about 280 bytes. 288 KiB / 280 B ≈ 1050, so <code>kPathsPerWave</code> = 1024.</li>
+<li>A thread renders a block of 16 × 16 = 256 pixels at a time. 1024 / 256 = 4 sample passes per <em>wave</em>,
+one filling of the buffer.</li>
+</ol>
+<p>
+Each thread of the device's arena has its own buffer, allocated when a product starts. No batch allocates
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0003-no-allocations-on-the-hot-path.md">ADR 0003</a>),
+and no path moves from one thread to another.
+</p>
+
+<h2>Tiles: how the threads split a batch</h2>
+<p>
+The CPU device cuts each batch's data window into square <strong>tiles</strong> of <code>kTileSize</code> = 16 pixels.
+oneTBB hands the tiles to the threads of the arena, which is pinned to the device's NUMA node. Each thread renders all the
+batch's passes on its tile, and takes another.
+</p>
+<p>
+A larger tile costs fewer hand-offs to oneTBB. A smaller one keeps its pixels, and the BVH nodes its rays touch, closer
+in the caches, and balances the threads better. The 16 comes from measuring: the <code>BM_RenderTiles</code> benchmark sweeps from 8 to 64.
+</p>
+<p>
+The order does not change the image: a path's random numbers depend only on its pixel, its pass and its bounce. Never
+on which thread takes it.
+</p>
+
+<h2>The batch: about 100 ms</h2>
+<p>
+A device asks the pass counter for sample passes in batches. A short batch wastes its fixed costs. A long one leaves the
+other devices waiting at the end of the product, and delays a suspend or a partial film. So a batch lasts about
+<code>kBatchTarget</code> = 100 ms on any device
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/device/batch_size.h"><code>batch_size.h</code></a>,
+<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md">ADR 0071</a>):
+</p>
+<ol class="flow">
+<li><strong>A product's first batch is a single pass.</strong> The device does not yet know what a pass costs.</li>
+<li><strong>Then, 100 ms over the time per pass.</strong> An exponential moving average smooths the time:
+<code>a ← a + α (t − a)</code>, with α = 1/2. So batches at most double each time.</li>
+<li><strong>Near the end, a share.</strong> With D devices sharing the passes, none takes more than 1/(2D) of those
+left. Batches shrink, and the devices finish nearly together.</li>
+</ol>
+<p>Example: a pass takes 5 ms. The next batch has 100 / 5 = 20 passes.</p>
+
+<h2>Where it lives in the code</h2>
+<table>
+<tr><th>Step</th><th>File</th></tr>
+<tr><td>The stages, the queues, the buffer and its size</td><td><code>src/device/cpu/paths.h</code></td></tr>
+<tr><td>A thread rendering a tile</td><td><code>src/device/cpu/stages.h</code></td></tr>
+<tr><td>The tiles handed to the threads</td><td><code>src/device/cpu/render.cc</code></td></tr>
+<tr><td>The arena pinned to the NUMA node</td><td><code>src/device/cpu/arena.h</code></td></tr>
+<tr><td><code>kTileSize</code></td><td><code>include/umbra/device/cpu/cpu_device.h</code></td></tr>
+<tr><td>The size of each batch</td><td><code>include/umbra/device/batch_size.h</code></td></tr>
+</table>
+
+<h2>Exercise</h2>
+<p>Answer without scrolling back up.</p>
+
+<div class="q" data-correct="2">
+<div class="prompt">A new processor has a 1 MiB L2. By the same rule, how many paths would fit in a buffer?</div>
+<div class="opts">
+<button>About 1000 paths</button>
+<button>About 4000 paths</button>
+<button>About 2000 paths</button>
+<button>About 500 paths</button>
+</div>
+<div class="why">9/16 of the L2 is 576 KiB. 576 KiB / 280 B ≈ 2100 paths.</div>
+</div>
+
+<div class="q" data-correct="0">
+<div class="prompt">With 1024 paths per wave, how many sample passes does a wave of an 8 × 8 pixel block take?</div>
+<div class="opts">
+<button>16 passes</button>
+<button>4 passes</button>
+<button>8 passes</button>
+<button>64 passes</button>
+</div>
+<div class="why">8 × 8 = 64 pixels. 1024 / 64 = 16 passes per wave.</div>
+</div>
+
+<div class="q" data-correct="3">
+<div class="prompt">A device measures 2 ms per pass, and it alone renders the product. How many passes does its next batch take?</div>
+<div class="opts">
+<button>1 pass, because it does not know the product yet.</button>
+<button>2 passes, twice the previous batch.</button>
+<button>100 passes, one per millisecond of the target.</button>
+<button>50 passes, to last about 100 ms.</button>
+</div>
+<div class="why">100 ms / 2 ms = 50. Only the first batch has a single pass (<code>batch_size.h</code>).</div>
+</div>
+
+<div class="q" data-correct="1">
+<div class="prompt">Why are the hits a queue, and not an array with one slot per path?</div>
+<div class="opts">
+<button>So that oneTBB can split them among threads.</button>
+<button>So that stages skip the paths that have ended.</button>
+<button>So that Embree writes them in pixel order.</button>
+<button>So that they fit in the L2 half for the BVH.</button>
+</div>
+<div class="why">A path that meets nothing leaves no hit. The queue has no holes, and each entry names its path (<code>paths.h</code>).</div>
+</div>
+
+<div class="q" data-correct="2">
+<div class="prompt">Two threads render the same tiles in a different order. What image comes out?</div>
+<div class="opts">
+<button>A different one, because the sampler follows the thread.</button>
+<button>A different one, because the queues change order.</button>
+<button>The same, because the sampler follows pixel, pass and bounce.</button>
+<button>The same, because oneTBB fixes the order of the tiles.</button>
+</div>
+<div class="why">A path's random numbers depend only on the pixel, the pass and the bounce (ADR 0071).</div>
+</div>
+
+<h2>Recall · explain in your own words</h2>
+<div class="recall">
+<p>In three or four sentences: why does a CPU thread take a thousand paths through the stages, and where does the number come from?</p>
+<textarea placeholder="Write from memory before you look at the answer."></textarea>
+<button class="reveal">Show an answer</button>
+<div class="answer">
+<p>Following one path at a time makes each core run all the code in turns, and each piece pushes the others out of the cache. With
+a thousand paths, each stage runs over all of them with its code and data in the cache. The paths sit in a buffer of arrays,
+which takes a little over half the smallest L2: 288 KiB at about 280 bytes per path gives 1024.</p>
+</div>
+</div>
+
+<div class="source">
+<strong>Primary source to read next:</strong>
+<a href="https://github.com/sergioffpc/umbra/blob/develop/src/device/cpu/paths.h"><code>src/device/cpu/paths.h</code></a>,
+the comment block at the top. It takes 5 minutes. For the GPU form of the same problem, the paper by Laine, Karras and Aila,
+<a href="https://research.nvidia.com/publication/2013-07_megakernels-considered-harmful-wavefront-path-tracing-gpus">“Megakernels Considered Harmful”</a> (HPG 2013).
+</div>
+
+<p>Summary to review: <a href="../reference/map.html#cpu">the umbra map, CPU section</a>.</p>
+
+<p class="ask">
+Anything unclear? Ask me. Next session starts with three questions on this lesson.
+</p>
+<footer class="next"><a href="0004-the-path-tracer.html">← Lesson 4</a> · <a href="0006-four-wavelengths.html">Lesson 6 →</a></footer>
+</main>
+<script src="../../assets/quiz.js"></script>
+</body>
+</html>

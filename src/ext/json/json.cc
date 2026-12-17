@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The nlohmann/json bridge: umbra's JSON value converted into nlohmann's and
-// dumped. Values, compact lines and the replacement of bytes that are not
-// UTF-8 are explained in include/umbra/ext/json/json.h.
+// The nlohmann/json bridge converts umbra's JSON value into nlohmann's and
+// dumps it. include/umbra/ext/json/json.h explains values, compact lines,
+// and the replacement of bytes that are not UTF-8.
 //
-// How a value serializes:
-//   1. Convert the tree, depth first, into nlohmann's ordered_json, whose
-//      objects keep their members in insertion order (its plain json sorts
-//      them by name).
-//   2. Dump it with no indent, which writes no whitespace and no line break,
-//      and with the replace error handler, which writes U+FFFD for every
-//      maximal subpart of ill-formed UTF-8 instead of throwing.
-//   3. Catch what nlohmann may still throw, std::bad_alloc, as a core::Error.
+// A value serializes in three steps:
+// 1. Convert the tree, depth first, into nlohmann's ordered_json. Its
+//    objects keep their members in insertion order. nlohmann's plain json
+//    sorts them by name.
+// 2. Dump the tree with no indent, which writes no whitespace and no line
+//    break. Dump it with the replace error handler too. That handler writes
+//    U+FFFD for every maximal subpart of ill-formed UTF-8 instead of
+//    throwing.
+// 3. Catch what nlohmann may still throw, std::bad_alloc, as a
+//    core::Error.
 
 #include "umbra/ext/json/json.h"
 
@@ -35,18 +37,20 @@ using ::umbra::core::ErrorCode;
 // nlohmann's value, with objects in insertion order.
 using Json = nlohmann::ordered_json;
 
-// The width of an indent: negative writes the compact form, on one line.
+// The width of an indent. A negative width writes the compact form, on one
+// line.
 constexpr int kCompact = -1;
 
 Json ToJson(const Value& value);
 
-// A scalar (null, a boolean, a number or a string) as nlohmann's value.
+// Converts a scalar (null, a boolean, a number or a string) into nlohmann's
+// value.
 template <typename Scalar>
 Json ToJson(const Scalar& scalar) {
   return Json(scalar);
 }
 
-// An array as nlohmann's, element by element.
+// Converts an array into nlohmann's, element by element.
 Json ToJson(const Array& elements) {
   Json array = Json::array();
   for (const Value& element : elements) {
@@ -55,8 +59,8 @@ Json ToJson(const Array& elements) {
   return array;
 }
 
-// An object as nlohmann's, member by member, in order. A name given twice
-// keeps its first value.
+// Converts an object into nlohmann's, member by member, in order. A name
+// given twice keeps its first value.
 Json ToJson(const Object& members) {
   Json object = Json::object();
   for (const Member& member : members) {
@@ -65,7 +69,7 @@ Json ToJson(const Object& members) {
   return object;
 }
 
-// `value` as nlohmann's value, by the kind it holds.
+// Converts `value` into nlohmann's value, by the kind it holds.
 Json ToJson(const Value& value) {
   return std::visit([](const auto& data) { return ToJson(data); },
                     value.data());

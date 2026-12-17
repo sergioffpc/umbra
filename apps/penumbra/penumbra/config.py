@@ -3,7 +3,7 @@
 """The engine's configuration, a TOML file.
 
 Every key has a default, so an empty file configures an engine on one
-machine:
+machine. A file that sets every key reads:
 
     database = "sqlite:////var/lib/penumbra/penumbra.db"
     data = "/var/lib/penumbra"         # the invocations' output
@@ -18,15 +18,21 @@ machine:
     quarantine = 3        # K: host faults in a row that quarantine a host
     retention = 604800    # seconds a finished job is kept: 7 days
 
-An agent cut off from the engine for F seconds stops its invocation, at its
-first step past F, up to a heartbeat period H later, with SIGTERM and then
-SIGKILL after the grace period; only after L seconds without a heartbeat
-does the engine queue the task again, on another host. So L must be longer
-than F, H and the grace period together, or two hosts
-could write into one run directory: the engine refuses such a
-configuration (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
-The database is any SQLAlchemy reaches by URL: SQLite by default, or
-PostgreSQL or MySQL; only the engine connects to it.
+L must be longer than F, H and the grace period together. Otherwise two
+hosts could write into one run directory
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md):
+
+1. An agent cut off from the engine for F seconds stops its invocation. It
+   notices at its first step past F, up to a heartbeat period H later.
+2. The agent sends SIGTERM, then SIGKILL after the grace period.
+3. The engine queues the task again, on another host, only after L
+   seconds without a heartbeat.
+
+The engine refuses a configuration that breaks this rule. It also refuses
+a fencing F not longer than H.
+
+The database is any database SQLAlchemy reaches by URL: SQLite by default,
+or PostgreSQL or MySQL. Only the engine connects to it.
 """
 
 import pathlib
@@ -44,7 +50,7 @@ class ConfigError(Exception):
 
 
 class EngineConfig(pydantic.BaseModel):
-    """The engine's configuration, each key described in the module."""
+    """The engine's configuration. The module describes each key."""
 
     model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
 
@@ -72,9 +78,12 @@ class EngineConfig(pydantic.BaseModel):
 
     @pydantic.model_validator(mode="after")
     def loss_after_fencing(self) -> Self:
-        """Refuses a loss L not longer than the fencing F, a heartbeat
-        period H and the grace period together: an agent sees that it is
-        cut off at its first step past F, up to H later."""
+        """Refuses timings that let two hosts write one run directory.
+
+        A loss L must be longer than the fencing F, the heartbeat period H
+        and the grace period together. An agent sees that it is cut off at
+        its first step past F, up to H later. F must be longer than H.
+        """
         if self.loss <= self.fence + self.heartbeat + self.grace:
             raise ValueError(
                 f"loss ({self.loss:g} s) must be longer than fence"
@@ -90,7 +99,10 @@ class EngineConfig(pydantic.BaseModel):
         return self
 
     def database_url(self) -> str:
-        """Returns the database's URL: database, or SQLite in data."""
+        """Returns the database's URL.
+
+        The URL is the database key, or else a SQLite file in data.
+        """
         return self.database or f"sqlite:///{self.data}/penumbra.db"
 
     def address(self) -> tuple[str, int]:
@@ -112,8 +124,8 @@ def load(path: pathlib.Path) -> EngineConfig:
         path: The TOML file.
 
     Raises:
-        ConfigError: It cannot be read, or a key is unknown or refused,
-            each named.
+        ConfigError: The file cannot be read, or a key is unknown or
+            refused. The message names each such key.
     """
     try:
         with path.open("rb") as file:

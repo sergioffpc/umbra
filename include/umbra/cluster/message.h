@@ -1,28 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The messages a coordinator and its render nodes exchange
-// (docs/adr/0022-remote-devices-are-reached-over-tcp.md): the kind of
-// every message, with the largest payload it may carry.
+// The messages that a coordinator and its render nodes exchange
+// (docs/adr/0022-remote-devices-are-reached-over-tcp.md). This file owns
+// the kind of every message, and the largest payload each kind may carry.
 //
 // The protocol has no version of its own. Every machine of a cluster runs
-// one build of umbra, and the greetings refuse a peer of another build by
-// the build they carry
-// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md), so both ends of a
-// connection that gets past them are the same code. Any change to the
-// kinds, their numbers or their payloads takes nothing but a new build
-// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md); only the
-// frame's header, the numbers of kHello and kWelcome and the greeting's
-// layout stay the same in every build, so that two builds can read each
-// other's greeting and refuse each other.
+// one build of umbra
+// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md). The greetings carry
+// the build, and refuse a peer of another build. So both ends of a
+// connection that gets past the greetings run the same code. A change to
+// the kinds, their numbers or their payloads needs only a new build
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+//
+// A few things stay the same in every build: the frame's header, the
+// numbers of kHello and kWelcome, and the greeting's layout. So two builds
+// can read each other's greeting, and refuse each other.
 //
 // Every message is framed by its length and its kind
 // (include/umbra/cluster/frame.h). A receiver reads the kind and the length
-// before the payload, so it refuses a kind it does not know, or a length
-// beyond the kind's largest, before it allocates anything: a peer that is
-// not umbra, or is broken, cannot make it allocate gigabytes. A new kind is
-// one enumerator here and one row in MaxPayload and MessageKindName; the
-// compiler rejects a switch that misses it.
+// before the payload. So it refuses an unknown kind, or a length beyond the
+// kind's largest, before it allocates anything. A peer that is not umbra,
+// or is broken, cannot make it allocate gigabytes.
+//
+// A new kind is one enumerator here, and one case each in MaxPayload and
+// MessageKindName. The compiler rejects a switch that misses a kind.
 
 #pragma once
 
@@ -36,138 +38,147 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
 
-// The most bytes of each of the two strings of a build in a greeting, its
-// version and its commit: far above a version's "MAJOR.MINOR.PATCH" and a
-// commit's hash of 64 hexadecimal digits, "-dirty" after it, or "unknown".
+// The most bytes of each of the two strings of a build in a greeting: its
+// version and its commit. The limit is far above a version's
+// "MAJOR.MINOR.PATCH". It is far above a commit's hash of 64 hexadecimal
+// digits with "-dirty" after it, or "unknown", too.
 inline constexpr std::uint64_t kMaxBuildFieldBytes = 128;
 
-// The largest payload of a greeting: three 32-bit fields, the magic, then
-// the connection's role and the session id, each little-endian, then the
-// build of umbra that sends it, its version and its commit, each a
-// little-endian 32-bit length and at most kMaxBuildFieldBytes bytes
-// (src/cluster/handshake.h). Every build lays it out alike, the fixed
-// fields first and the build after them, so that two builds can tell each
-// other theirs; it is one of the formats that outlive a build
+// The largest payload of a greeting, in bytes (src/cluster/handshake.h).
+// A greeting holds, in order:
+// 1. three little-endian 32-bit fields: the magic, the connection's role
+//    and the session id;
+// 2. the build of umbra that sends it: its version, then its commit. Each
+//    is a little-endian 32-bit length, then at most kMaxBuildFieldBytes
+//    bytes.
+// Every build lays out a greeting alike, so two builds can tell each other
+// their builds. The greeting is one of the formats that outlive a build
 // (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 inline constexpr std::uint64_t kMaxGreetingBytes =
     12 + (2 * (4 + kMaxBuildFieldBytes));
 
-// The bytes of a nonce of the token's challenge and answer: 256 bits from
-// the system's random generator, far beyond the 128 that make two of a
-// cluster's connections never draw the same one
-// (include/umbra/cluster/token.h).
+// The bytes of a nonce of the token's challenge and of its answer: 256 bits
+// from the system's random generator (include/umbra/cluster/token.h). 128
+// bits already make two of a cluster's connections never draw the same
+// nonce.
 inline constexpr std::uint64_t kNonceBytes = 32;
 
 // The bytes of a proof of the cluster token: an HMAC-SHA-256 tag.
 inline constexpr std::uint64_t kProofBytes = 32;
 
-// The payload of a challenge: whether the coordinator holds a token, a
-// little-endian 32-bit 0 or 1, then its nonce (src/cluster/handshake.h).
+// The bytes of a challenge's payload: whether the coordinator holds a
+// token, as a little-endian 32-bit 0 or 1, then its nonce
+// (src/cluster/handshake.h).
 inline constexpr std::uint64_t kChallengeBytes = 4 + kNonceBytes;
 
-// The payload of an answer: whether the render node holds a token, its
-// nonce, and its proof.
+// The bytes of an answer's payload: whether the render node holds a token,
+// its nonce, and its proof.
 inline constexpr std::uint64_t kAnswerBytes = 4 + kNonceBytes + kProofBytes;
 
-// The payload of a verdict: the coordinator's verdict on the answer, a
-// little-endian 32-bit number, then its own proof.
+// The bytes of a verdict's payload: the coordinator's verdict on the
+// answer, as a little-endian 32-bit number, then its own proof.
 inline constexpr std::uint64_t kVerdictBytes = 4 + kProofBytes;
 
-// The largest payload of every message but the greetings and the token's: a
-// render node's join, a block of passes, a chunk of a partial film, a frame's
-// figures. 1 MiB, far above any of them: a film crosses in chunks.
+// The largest payload of every other message that has one: a render node's
+// join, a block of passes, a chunk of a partial film, a frame's figures. It
+// is 1 MiB, far above any of them, since a film crosses in chunks. kEnd,
+// kAccepted and kStop carry no payload.
 inline constexpr std::uint64_t kSmallPayloadBytes = std::uint64_t{1} << 20U;
 
-// What a message is, the second field of its frame, as a little-endian
-// 32-bit number, the width of the enum. The payloads of the kinds after the
-// greetings are laid out in include/umbra/remote/protocol.h. The numbers of
-// the kinds of the render nodes' run it replaced, 5, 7, 10, 11, 14 and 15, are
-// no kind: a frame of one is refused.
+// What a message is. The kind is the second field of a frame's header, a
+// little-endian 32-bit number as wide as the enum.
+// include/umbra/remote/protocol.h lays out the payloads of the kinds after
+// the greetings. The numbers 5, 7, 10, 11, 14 and 15 name no kind, and a
+// frame of one is refused.
 // NOLINTNEXTLINE(performance-enum-size): its width is the field's on the wire.
 enum class MessageKind : std::uint32_t {
-  // No message: what a Received holds without one. A frame of it is
-  // refused, so that a frame of zeros is.
+  // No message: what a Received holds without one. A frame of kNone is
+  // refused, so a frame of zeros is refused too.
   kNone = 0,
-  // The first message of a connection, from the render node that opened it: who
-  // it is and what the connection is for. A greeting, of at most
-  // kMaxGreetingBytes.
+  // The first message of a connection, from the render node that opened
+  // it. It says who the render node is, and what the connection is for. A
+  // greeting, of at most kMaxGreetingBytes.
   kHello = 1,
   // The coordinator's answer to a hello: its own build, and the render
-  // node's session id. A greeting, of at most kMaxGreetingBytes; when the
-  // builds differ, the session id is 0 and the coordinator closes the
-  // connection after it.
+  // node's session id. A greeting, of at most kMaxGreetingBytes. When the
+  // builds differ, the session id is 0, and the coordinator closes the
+  // connection after the welcome.
   kWelcome = 2,
-  // A render node's first message once it has the run: its machine, its
-  // devices and the identity of the stage it opened.
+  // A render node's first message once it has the run. It names the render
+  // node's machine, its devices, and the identity of the stage it opened.
   kJoin = 3,
-  // A sign of life, sent every second by both ends: with no payload from
-  // the coordinator, and with the passes its devices have finished from a
-  // render node (include/umbra/remote/protocol.h).
+  // A sign of life that both ends send every second. The coordinator's has
+  // no payload. A render node's carries the passes its devices have
+  // finished (include/umbra/remote/protocol.h).
   kHeartbeat = 4,
-  // A render node's devices have committed the frame announced, or sat it
+  // A render node's devices have committed the announced frame, or sat it
   // out.
   kCommitted = 6,
   // A render node's request for a block of passes of the frame.
   kBlockRequest = 8,
   // A block of passes, the answer to a request, with the render node's film
-  // interval; an empty block says the product frame has no pass left to
+  // interval. An empty block says the product frame has no pass left to
   // hand out.
   kBlock = 9,
-  // The coordinator's run is over, before it closes the connection.
+  // The coordinator's run is over. The coordinator sends it before it
+  // closes the connection.
   kEnd = 12,
   // A render node leaves the run, once it has sent the films of the passes
-  // it rendered: why, and its figures.
+  // it rendered. The message says why, and holds the render node's figures.
   kLeave = 13,
-  // The coordinator's run, to a render node it has welcomed: the scene, the
-  // settings, the frames and the frame in progress.
+  // The coordinator's run, sent to a render node it has welcomed: the
+  // scene, the settings, the frames and the frame in progress.
   kRun = 16,
-  // The coordinator accepts a render node that joined: it takes part from
-  // the current frame.
+  // The coordinator accepts a render node that joined. The render node
+  // takes part from the current frame on.
   kAccepted = 17,
-  // The coordinator refuses a render node that joined, with the reason,
-  // before it closes the connection.
+  // The coordinator refuses a render node that joined, and says why. It
+  // closes the connection after this message.
   kRefused = 18,
   // The coordinator announces a frame: its number, its time code and its
   // products.
   kFrame = 19,
-  // The head of a render node's partial film of a product frame: its pass
-  // ranges and its floats, which kFilmChunk messages carry after it.
+  // The header of a render node's partial film of a product frame. It holds
+  // the film's pass ranges and its count of floats. kFilmChunk messages
+  // carry the floats after it.
   kFilmHeader = 20,
   // The next bytes of the planes of the partial film whose header came
   // last for its product frame.
   kFilmChunk = 21,
-  // A render node has a partial film of a product frame to send, and waits
-  // for the coordinator to let it.
+  // A render node has a partial film of a product frame to send. It waits
+  // for the coordinator to grant the film.
   kFilmReady = 22,
-  // The coordinator lets a render node send its partial film of a product
-  // frame: the product's film is free to fold it.
+  // The coordinator grants a render node's partial film of a product
+  // frame. The product film is free to fold it, so the render node sends
+  // it.
   kFilmSend = 23,
-  // The coordinator asks a render node to leave the run cleanly: to send
-  // the films of what it rendered, then leave (kLeave).
+  // The coordinator asks a render node to leave the run cleanly. The
+  // render node sends the films of what it rendered, then leaves (kLeave).
   kStop = 24,
-  // A render node's figures of a frame, once the frame is over: as the
-  // next frame is announced, or the run ends.
+  // A render node's figures of a frame, once the frame is over. The render
+  // node sends them when the next frame is announced, or the run ends.
   kFigures = 25,
-  // The coordinator's challenge, after its welcome: whether it holds a
-  // cluster token, and a nonce for the render node to prove it holds the
-  // same one over. kChallengeBytes exactly.
-  kChallenge = 26,
-  // The render node's answer to the challenge: whether it holds a token, a
-  // nonce of its own, and its proof over the challenge's nonce and its
-  // hello. kAnswerBytes exactly.
-  kAnswer = 27,
-  // The coordinator's verdict on the answer: accepted, with its own proof
-  // over the render node's nonce, or refused, and why. kVerdictBytes
+  // The coordinator's challenge, after its welcome. It says whether the
+  // coordinator holds a cluster token. It carries a nonce, over which the
+  // render node proves that it holds the same token. kChallengeBytes
   // exactly.
+  kChallenge = 26,
+  // The render node's answer to the challenge. It says whether the render
+  // node holds a token. It carries a nonce of its own, and its proof over
+  // the challenge's nonce and its hello. kAnswerBytes exactly.
+  kAnswer = 27,
+  // The coordinator's verdict on the answer. Either it accepts, with its
+  // own proof over the render node's nonce, or it refuses, and says why.
+  // kVerdictBytes exactly.
   kVerdict = 28,
 };
 
-// The largest payload, in bytes, a message of `kind` may carry; none for
-// kNone and for a value that is not a kind. Cheap: a switch.
+// The largest payload, in bytes, that a message of `kind` may carry. None
+// for kNone, and for a value that is not a kind. Cheap: a switch.
 [[nodiscard]] std::optional<std::uint64_t> MaxPayload(MessageKind kind);
 
-// The name of `kind` for diagnostics ("hello"), or "unknown" for a value
-// that is not a kind. The view is of a string literal.
+// The name of `kind` for diagnostics, such as "hello". "unknown" for a
+// value that is not a kind. The view is of a string literal.
 [[nodiscard]] std::string_view MessageKindName(MessageKind kind);
 
 }  // namespace umbra::cluster

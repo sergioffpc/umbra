@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What shows the render products while they render: umbra's interface to a
-// viewer, which the tev display implements (apps/umbra/tev.h). A local
-// render feeds it from its render buffers, merging the devices' films every
-// few hundred milliseconds (src/delegate/render_pass.cc); the coordinator
-// of a distributed render feeds it from the film it folds the render
-// nodes' partial films into, read between two folds
-// (include/umbra/coordinator/coordinator.h). Either way the display shows
-// the whole data window, its noise clearing as the sample passes go.
+// The display, which shows the render products while they render. This
+// file is umbra's interface to a viewer. The tev display implements it
+// (apps/umbra/tev.h).
+//
+// Two kinds of render feed the display:
+// - A local render feeds it from its render buffers. The render merges the
+//   device films into them every few hundred milliseconds
+//   (src/delegate/render_pass.cc).
+// - The coordinator of a distributed render feeds it from the product film.
+//   The coordinator reads the product film between two folds
+//   (include/umbra/coordinator/coordinator.h).
+//
+// Either way, the display shows the whole data window. Its noise clears as
+// the sample passes go.
 
 #pragma once
 
@@ -22,13 +28,16 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render {
 
-// What shows the products while they render, one at a time. The render
-// calls it one call at a time, from a thread of its own: Begin as a
-// product starts showing, Update for the whole window each time its vars'
-// pixels hold the mean of more passes, once more when they hold the
-// product's last pass, again once a denoise has filled its denoised vars,
-// and End once it has rendered, failed or not.
-// It never fails a render: a display that cannot show stops on its own.
+// Shows the products while they render, one product at a time. The render
+// makes one call at a time, from a thread of its own:
+// 1. Begin, as a product starts showing.
+// 2. Update, for the whole window, each time the vars' pixels hold the mean
+//    of more passes. Update comes once more when they hold the product's
+//    last pass. It comes again once a denoise has filled the denoised vars.
+// 3. End, once the product has rendered or failed.
+//
+// A display never fails a render. A display that cannot show stops on its
+// own.
 class Display {
  public:
   Display() = default;
@@ -38,14 +47,15 @@ class Display {
   Display& operator=(Display&&) = delete;
   virtual ~Display();
 
-  // `product` starts showing, its pixels those of `vars`, every one of its
-  // vars in its order, whose pixels stay valid until End.
+  // Starts showing `product`. `vars` holds every var of the product, in its
+  // order. Their pixels stay valid until End.
   virtual void Begin(const RenderProduct& product,
                      std::span<const RenderedVar> vars) = 0;
-  // The pixels of `region`, within the product's data window, have
-  // changed: the mean of more samples, or final.
+  // Says that the pixels of `region` have changed. `region` lies within the
+  // product's data window. Its pixels hold the mean of more samples, or are
+  // final.
   virtual void Update(const device::PixelWindow& region) = 0;
-  // The product has rendered, or failed.
+  // Says that the product has rendered, or failed.
   virtual void End() = 0;
 };
 

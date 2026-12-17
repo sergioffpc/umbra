@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The largest payload and the name of each kind of message: one switch per
-// table, with no default, so that -Wswitch names a kind a table misses. A
-// value that is not a kind falls through both switches.
+// The largest payload and the name of each kind of message. Each table is
+// one switch with no default. Then -Wswitch names any kind a table misses.
+// A value that is not a kind falls through both switches.
 
 #include "umbra/cluster/message.h"
 

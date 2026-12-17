@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the debug lines of loading the stage and of the sync are written.
-// What each line says: see src/delegate/sync_lines.h.
+// The debug lines of loading the stage and of the sync are written here.
+// src/delegate/sync_lines.h says what each line says.
 //
-// 1. Counts go through core::FormatCount, bytes through FormatBytes and
-//    times through FormatDuration, the formats ADR 0023 fixes; the load's
-//    IO through core::FormatIoFigures, which uses the same.
+// 1. Counts go through core::FormatCount, bytes through FormatBytes, and
+//    times through FormatDuration. Those formats are fixed by
+//    docs/adr/0023-phases-are-timed-and-reported.md. The load's IO goes
+//    through core::FormatIoFigures, which uses the same formats.
 // 2. The counts line names the types of prim in the order of
-//    kPrimTypeNames, those that may be left out at zero only when any
-//    synced.
-// 3. The work line orders the types of prim by their work, the most first,
-//    and leaves out those that did not sync.
+//    kPrimTypeNames. A type that may be left out at zero appears only when
+//    any of it synced.
+// 3. The work line orders the types of prim by their work, the most first.
+//    It leaves out the types that did not sync.
 
 #include "sync_lines.h"
 
@@ -31,7 +32,7 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// "1 light", "3 lights".
+// A count with its noun, such as "1 light" or "3 lights".
 std::string Counted(std::uint64_t count, std::string_view singular,
                     std::string_view plural) {
   return std::format("{} {}", core::FormatCount(count),
@@ -40,9 +41,9 @@ std::string Counted(std::uint64_t count, std::string_view singular,
 
 // A type of prim as the work line names it, with its figures.
 struct NamedSyncs {
-  // Its plural, as in "meshes 77.1 s".
+  // The type's plural, as in "meshes 77.1 s".
   std::string_view name;
-  // Its syncs and their work.
+  // The type's syncs and their work.
   render::PrimSyncStatistics syncs;
 };
 

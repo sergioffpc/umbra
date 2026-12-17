@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra engine``: runs the engine until it is stopped.
+"""``penumbra engine`` runs the engine until it is stopped.
 
-It reads its configuration (penumbra.config) from --config, or
-PENUMBRA_CONFIG, or /etc/penumbra/engine.toml when that exists, and the
-defaults otherwise; reads the farm token (penumbra.token); connects to its
-database and migrates its schema; then serves its API with uvicorn on the
-configured address, sweeping the farm for lost tasks and old jobs every
-second, until SIGINT or SIGTERM.
+The engine starts in these steps:
+
+1. It reads its configuration (penumbra.config). The file is --config, or
+   PENUMBRA_CONFIG, or /etc/penumbra/engine.toml when that exists. Without
+   a file, the engine takes the defaults.
+2. It reads the farm token (penumbra.token).
+3. It connects to its database and migrates the schema.
+4. It serves its API with uvicorn on the configured address. Every second,
+   it sweeps the farm for lost tasks and old jobs.
+
+The engine runs until SIGINT or SIGTERM.
 """
 
 import argparse
@@ -26,7 +31,7 @@ from penumbra.engine import output
 
 DEFAULT_CONFIG = pathlib.Path("/etc/penumbra/engine.toml")
 CONFIG_ENVIRONMENT = "PENUMBRA_CONFIG"
-# How often the farm is swept, in seconds.
+# How often the engine sweeps the farm, in seconds.
 SWEEP = 1.0
 
 
@@ -69,7 +74,7 @@ def run(arguments: argparse.Namespace) -> int:
     """Runs the engine until it is stopped.
 
     Returns:
-        0 once stopped; 2 when its configuration or token is refused.
+        0 once stopped. 2 when its configuration or token is refused.
     """
     try:
         engine_config = configuration(arguments.config)

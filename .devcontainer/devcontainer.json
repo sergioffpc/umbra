@@ -17,7 +17,7 @@
   // fails when it differs from the hash of the current deps inputs. The tag
   // is a manifest list of a linux/amd64 and a linux/arm64 image, and podman
   // pulls the one of the host's architecture.
-  "image": "ghcr.io/sergioffpc/umbra-deps:33130b966b1522b3",
+  "image": "ghcr.io/sergioffpc/umbra-deps:cf27baa84abbb1dc",
 
   // No "hostRequirements.gpu": its probe runs `podman info -f
   // {{.Runtimes.nvidia}}`, a Docker-only field, and podman fails the start.
@@ -54,8 +54,11 @@
     "CLAUDE_CONFIG_DIR": "/home/dev/.claude"
   },
   "remoteEnv": {
-    // Claude Code's native installer puts its launcher here.
-    "PATH": "/home/dev/.local/bin:${containerEnv:PATH}"
+    // Claude Code's native installer puts its launcher first. The command
+    // line tools of the deps image's libraries (oiiotool, exrinfo, oslinfo,
+    // usdcat, ...) come last, so they shadow no system tool; CI and the
+    // images leave them off PATH.
+    "PATH": "/home/dev/.local/bin:${containerEnv:PATH}:/opt/umbra/bin"
   },
   // Claude Code and gh logins survive a rebuild. The image creates both
   // directories owned by dev, so new volumes are owned by dev too.

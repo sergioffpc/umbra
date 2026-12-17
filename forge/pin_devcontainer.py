@@ -2,13 +2,16 @@
 # Copyright The Umbra Authors
 """Pins the deps image in the devcontainer configuration of a branch.
 
-The pin commit is created through the GraphQL API instead of pushed, so
-GitHub signs it. It goes on top of the branch's current head and edits the
-file as it is there. Commits made with the workflow's token start no workflow
-runs, except workflow_dispatch, so the ci workflow is then dispatched on the
-branch: its jobs report on the pin commit. When the branch already pins the
-image, CI is dispatched all the same, since the image may have been missing
-when it ran. Needs gh, authenticated with ``GH_TOKEN``.
+The command creates the pin commit through the GraphQL API instead of
+pushing it, so GitHub signs it. The commit goes on top of the branch's
+current head, and edits the file as it is there.
+
+Commits made with the workflow's token start no workflow runs, except
+workflow_dispatch. So the command then dispatches the ci workflow on the
+branch, and its jobs report on the pin commit. When the branch already pins
+the image, the command dispatches CI all the same. The image may have been
+missing when CI last ran on the branch. The command needs gh, authenticated
+with ``GH_TOKEN``.
 
 Usage: python3 -m forge deps --pin-devcontainer IMAGE --tag TAG --branch NAME
 """
@@ -21,7 +24,8 @@ import re
 from forge import github
 from forge import image
 
-# The "image" line, one line at a time: its start, the image and its end.
+# The "image" line, matched one line at a time: its start, the image and its
+# end.
 IMAGE_LINE = re.compile(
     r'^(?P<start>[^\S\n]*"image":[^\S\n]*")(?P<ref>[^"\n]*)(?P<end>".*)$',
     re.MULTILINE,

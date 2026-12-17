@@ -1,25 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator of a distributed render writes its run's checkpoint:
-// from the films it holds, never from a render node. What a checkpoint
-// holds is include/umbra/render/checkpoint.h's, the file
-// include/umbra/resume/checkpoint_file.h's, and when the coordinator takes
-// one include/umbra/coordinator/coordinator.h's.
+// How the coordinator writes its run's checkpoint. It writes from the
+// product films it holds, never from a render node. Three other files own
+// the rest:
 //
-// The coordinator's thread takes the checkpoint between two folds: it
-// copies each product's current film, with the passes it holds, into the
-// checkpoint's frame, a copy of floats, short against the fold of a film.
-// Writing the file, compressed, may take seconds, so a periodic checkpoint
-// is written on a thread of its own, while the coordinator goes on
-// answering its render nodes; one at a time, so that two never write over
-// each other. The checkpoint of a run that stops, suspended or without a
-// render node left, is written at once, on the coordinator's thread, once
-// the periodic one being written, if any, is.
+// - what a checkpoint holds: include/umbra/render/checkpoint.h;
+// - the file: include/umbra/resume/checkpoint_file.h;
+// - when the coordinator takes one: include/umbra/coordinator/coordinator.h.
 //
-// Each write is a phase (docs/adr/0023-phases-are-timed-and-reported.md),
-// with no line for a periodic one, which is warned about when it takes
-// more than 5% of the interval.
+// The coordinator's thread takes the checkpoint between two folds. It copies
+// each product film's current buffer, with the passes it holds, into the
+// checkpoint's frame. That copy of floats is short next to the fold of a
+// film.
+//
+// Writing the compressed file may take seconds. So a periodic checkpoint is
+// written on a thread of its own, while the coordinator goes on answering
+// its render nodes. Only one is written at a time, so two never write over
+// each other.
+//
+// A run may stop: it suspends, or no render node is left. Then its
+// checkpoint is written at once, on the coordinator's thread. That write
+// first waits for any periodic checkpoint still being written.
+//
+// Each write is a phase (docs/adr/0023-phases-are-timed-and-reported.md). A
+// periodic write logs no line. It logs a warning when it takes more than 5%
+// of the interval.
 
 #pragma once
 
@@ -42,16 +48,17 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
 
-// The share of the interval a periodic checkpoint may take before it is
-// warned about.
+// The share of the interval a periodic checkpoint may take before the
+// coordinator warns about it.
 inline constexpr double kSlowCheckpointShare = 0.05;
 
-// The checkpoints of a run on the coordinator, as above. Called from the
-// coordinator's thread alone.
+// The checkpoints of a run on the coordinator, as the file description
+// says. Only the coordinator's thread calls it.
 class Checkpoints {
  public:
-  // Writes the checkpoints of the run `identity` at `path`, a periodic one
-  // every `interval` of `clock` from now; `clock` outlives it.
+  // Writes the checkpoints of the run `identity` at `path`. A periodic
+  // checkpoint is due every `interval` of `clock`, from now. `clock`
+  // outlives the Checkpoints.
   Checkpoints(std::string path, resume::CheckpointIdentity identity,
               std::chrono::duration<double> interval,
               const remote::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS);
@@ -67,32 +74,32 @@ class Checkpoints {
     return path_;
   }
 
-  // Whether a periodic checkpoint is due: an interval has passed since the
-  // last, and none is being written.
+  // Whether a periodic checkpoint is due. It is due when an interval has
+  // passed since the last one, and none is being written.
   [[nodiscard]] bool IsDue() const;
 
-  // Writes `frame`, the frame in progress, as the periodic checkpoint, on
-  // a thread of its own; the next is due an interval from now. A write that
-  // fails is logged as an error, the last checkpoint left as it was.
+  // Writes `frame`, the frame in progress, as the periodic checkpoint, on a
+  // thread of its own. The next is due an interval from now. A failed write
+  // is logged as an error, and the last checkpoint stays as it was.
   void WriteLater(render::CheckpointFrame frame);
 
-  // Writes `frame` now, as a phase with a line, "Writing checkpoint",
-  // once the periodic one being written, if any, is. Fails as
+  // Writes `frame` now, as a phase with the line "Writing checkpoint". It
+  // first waits for any periodic checkpoint being written. Fails as
   // resume::WriteCheckpoint does.
   [[nodiscard]] std::expected<void, core::Error> WriteNow(
       const render::CheckpointFrame& frame);
 
-  // Removes the checkpoint, once the periodic one being written, if any,
-  // is: the run completed, or is cancelled. Fails as
+  // Removes the checkpoint, when the run completes or is cancelled. It first
+  // waits for any periodic checkpoint being written. Fails as
   // resume::RemoveCheckpoint does.
   [[nodiscard]] std::expected<void, core::Error> Remove();
 
-  // The figures of the checkpoints written so far, once the periodic one
-  // being written, if any, is.
+  // The figures of the checkpoints written so far. It first waits for any
+  // periodic checkpoint being written.
   [[nodiscard]] render::CheckpointStatistics Statistics();
 
  private:
-  // Writes `frame`, in a phase whose line `line` says, and counts it into
+  // Writes `frame` in a phase, with the line `line`. Counts the write into
   // the figures.
   [[nodiscard]] std::expected<void, core::Error> Write(
       const render::CheckpointFrame& frame, core::ProgressLine line)
@@ -100,9 +107,13 @@ class Checkpoints {
   // Waits for the periodic checkpoint being written, if any.
   void AwaitWrite();
 
+  // See path().
   std::string path_;
+  // The run's identity, which every checkpoint records.
   resume::CheckpointIdentity identity_;
+  // The time between two periodic checkpoints.
   std::chrono::duration<double> interval_;
+  // The clock that times the interval. It outlives the Checkpoints.
   const remote::Clock* clock_;
   // When the next periodic checkpoint is due.
   std::chrono::steady_clock::time_point due_;
@@ -112,8 +123,8 @@ class Checkpoints {
   std::mutex mutex_;
   // See Statistics.
   render::CheckpointStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
-  // Writes the periodic checkpoint; declared last, so that it is joined
-  // before what it uses goes.
+  // The thread that writes the periodic checkpoint. It is declared last, so
+  // that it is joined before the members it uses are destroyed.
   std::jthread writer_;
 };
 

@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a test's stage is rendered: see tests/delegate/stage_render.h.
+// Renders a test's stage. tests/delegate/stage_render.h says what a
+// StageRender is. It works in three steps:
 //
-// 1. The libraries are initialized once per process, as umbra's commands
-//    initialize them, those a render on the CPU reads alone. Under
-//    ThreadSanitizer, OpenUSD runs its own work on one thread: its parallel
-//    loops and dispatchers run on oneTBB through oneTBB's headers inlined
-//    into its libraries, which are not instrumented, so TSan does not see
-//    the waits that order its tasks, and reports races between them, and
-//    between the stack they ran on and umbra's code that reuses it later
-//    (as sanitizers/tsan.supp says of Embree). The devices and the render
-//    keep their own threads.
-// 2. A scratch directory of its own, under GoogleTest's temporary
-//    directory, gets the stage's text as scene.usda.
-// 3. OpenSession opens it on cpu0, or on the devices given, its products'
-//    passes from a WholePasses: each product's feed hands out its every
-//    pass, once its samples per pixel are known from the frame synced, its
-//    devices hand their films over only once done, and the last partial
-//    film, which holds them all, is kept, plane by plane, by the source of
-//    its var.
+// 1. Initialize the libraries once per process, as umbra's commands do.
+//    Initialize only the libraries that a render on the CPU reads.
+//    a. Under ThreadSanitizer, OpenUSD runs its own work on one thread.
+//    b. OpenUSD's parallel loops run on oneTBB, through oneTBB headers
+//       inlined into OpenUSD's libraries. Those libraries are not
+//       instrumented.
+//    c. So TSan does not see the waits that order OpenUSD's tasks. It
+//       reports races between the tasks, and with umbra's code that later
+//       reuses their stack. sanitizers/tsan.supp says the same of Embree.
+//    d. The devices and the render keep their own threads.
+// 2. Make a scratch directory of its own, under GoogleTest's temporary
+//    directory. Write the stage's text into it as scene.usda.
+// 3. Open the session on cpu0, or on the devices given. A WholePasses
+//    gives the products their passes:
+//    a. Each product's feed hands out every pass, once the synced frame
+//       gives its samples per pixel.
+//    b. The devices hand their films over only once done.
+//    c. WholePasses keeps the last partial film, which holds every pass.
+//       It keeps the film plane by plane, by the source of each var.
 
 #include "stage_render.h"
 
@@ -59,8 +62,8 @@
 #include "umbra/render/render_vars.h"
 #include "umbra/render/stage_identity.h"
 
-// Defined when ThreadSanitizer instruments the build, under which OpenUSD's
-// work runs on one thread (see InitializeLibraries).
+// Defined when ThreadSanitizer instruments the build. OpenUSD's work then
+// runs on one thread (see InitializeLibraries).
 #ifdef __has_feature
 #if __has_feature(thread_sanitizer)
 #include <pxr/base/work/threadLimits.h>
@@ -74,12 +77,13 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The libraries' initialization, run once for the whole process: OpenColorIO
-// converts the stage's colors, OpenUSD opens it, and Embree builds the CPU
-// device's BVHs.
+// Initializes the libraries once for the whole process. OpenColorIO
+// converts the stage's colors, OpenUSD opens the stage, and Embree builds
+// the CPU device's BVHs.
 std::expected<void, Error> InitializeLibraries() {
 #ifdef UMBRA_STAGE_RENDER_UNDER_TSAN
-  // Before OpenUSD's first parallel work, which loads its plugins.
+  // Sets the limit before OpenUSD's first parallel work, which loads its
+  // plugins.
   PXR_NS::WorkSetConcurrencyLimit(1);
 #endif
   static const std::expected<void, Error> kInitialized =
@@ -89,9 +93,9 @@ std::expected<void, Error> InitializeLibraries() {
   return kInitialized;
 }
 
-// A new, empty directory of its own under GoogleTest's temporary directory,
-// named after the process and a count, so that tests running at once in
-// other processes never share one.
+// Makes a new, empty directory under GoogleTest's temporary directory. The
+// name holds the process ID and a count. So tests that run at once in other
+// processes never share a directory.
 std::expected<std::filesystem::path, Error> MakeScratchDirectory() {
   static std::atomic<int> count = 0;
   std::filesystem::path directory =
@@ -108,13 +112,13 @@ std::expected<std::filesystem::path, Error> MakeScratchDirectory() {
   return directory;
 }
 
-// Every pass of one product, handed out in the batches the devices ask
-// for, from pass 0 to its samples per pixel, once those are known: until
-// then it hands out none, but no device asks before the frame is
-// committed.
+// Hands out every pass of one product, in the batches the devices ask for.
+// The passes run from 0 to the product's samples per pixel. Until that
+// count is known, the feed hands out none. No device asks before the frame
+// is committed.
 class AllPasses final : public device::PassFeed {
  public:
-  // Hands out passes 0 to `count`, excluded.
+  // Hands out passes 0 to `count`, `count` excluded.
   void SetCount(std::uint32_t count) {
     count_.store(count, std::memory_order_release);
   }
@@ -131,12 +135,12 @@ class AllPasses final : public device::PassFeed {
   }
 
  private:
-  // The passes to hand out, and the next one.
+  // The number of passes to hand out, and the next pass.
   std::atomic<std::uint32_t> count_{0};
   std::atomic<std::uint64_t> next_{0};
 };
 
-// A schedule that never asks for a partial film: each device hands its
+// A schedule that never asks for a partial film. Each device hands its
 // film over once, as it leaves the product.
 class NoPartialFilms final : public device::FilmSchedule {
  public:
@@ -146,8 +150,8 @@ class NoPartialFilms final : public device::FilmSchedule {
 
 }  // namespace
 
-// The planes of one product's film, by the source of their var, and the
-// passes they hold.
+// The planes of one product's device films, merged and keyed by the source
+// of their var, with the passes they hold.
 struct ProductPlanes {
   // See ProductPlanes.
   std::map<device::VarSource, std::vector<float>> planes;
@@ -156,7 +160,8 @@ struct ProductPlanes {
 
 class WholePasses final : public device::ProductPasses {
  public:
-  // Gives each product of the frame syncing its feed, made on demand.
+  // Gives each product of the syncing frame its feed. Makes the feed on
+  // demand.
   [[nodiscard]] device::PassFeed* UMBRA_NULLABLE
   FeedOf(std::size_t index) override {
     const std::scoped_lock lock(mutex_);
@@ -192,8 +197,8 @@ class WholePasses final : public device::ProductPasses {
     rendered_[index] = std::move(kept);
   }
 
-  // Has each feed of the frame synced hand out the passes of its product
-  // among `products`, and forgets the films of the frame rendered before.
+  // Sets each feed of the synced frame to hand out the passes of its
+  // product in `products`. Forgets the films of the frame rendered before.
   void Begin(std::span<const RenderProduct> products) {
     const std::scoped_lock lock(mutex_);
     for (std::size_t index = 0;
@@ -204,15 +209,16 @@ class WholePasses final : public device::ProductPasses {
     rendered_.clear();
   }
 
-  // Forgets the feeds of the frame rendered, for the next frame's.
+  // Forgets the feeds of the frame rendered, to make room for the next
+  // frame's.
   void End() {
     const std::scoped_lock lock(mutex_);
     feeds_.clear();
     films_.clear();
   }
 
-  // The planes of the `index`th product of the frame rendered last; null
-  // when it has none.
+  // Returns the planes of the `index`th product of the frame rendered last.
+  // Null when that product has none.
   [[nodiscard]] const ProductPlanes* UMBRA_NULLABLE
   Rendered(std::size_t index) const {
     const std::scoped_lock lock(mutex_);
@@ -221,10 +227,10 @@ class WholePasses final : public device::ProductPasses {
   }
 
  private:
-  // Guards everything below; the devices' threads call in.
+  // Guards every member below. The devices' threads call in.
   mutable std::mutex mutex_;
-  // One feed per product of the frame, made as the frame syncs; a deque,
-  // so that a feed never moves.
+  // One feed per product of the frame, made as the frame syncs. A deque
+  // holds them, so that a feed never moves.
   std::deque<AllPasses> feeds_;
   // The partial films of each product, from Rendering to Finished.
   std::map<std::size_t, device::PartialFilms*> films_;
@@ -289,9 +295,10 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
 }
 
 std::expected<void, Error> StageRender::RenderFrame(
-    std::optional<double> frame) {
+    std::optional<double> time_code, std::uint32_t number) {
   passes_->End();
-  if (auto started = session().StartFrame(frame); !started.has_value()) {
+  if (auto started = session().StartFrame(number, time_code);
+      !started.has_value()) {
     return std::unexpected(started.error());
   }
   settings_ = session().synced();
@@ -329,7 +336,7 @@ std::span<const float> StageRender::Pixels(std::string_view var,
 }
 
 Session& StageRender::session() {
-  // Open sets it before handing the render out.
+  // Open sets the session before it returns the render.
   return *session_;
 }
 
@@ -339,7 +346,7 @@ const std::filesystem::path& StageRender::scene() const { return scene_; }
 
 std::expected<render::StageIdentity, core::Error> StageRender::Identity()
     const {
-  // Open sets it before handing the render out.
+  // Open sets the session before it returns the render.
   return session_->Layers().and_then(
       [](const std::vector<render::LayerSource>& layers) {
         return render::IdentityOf(layers);

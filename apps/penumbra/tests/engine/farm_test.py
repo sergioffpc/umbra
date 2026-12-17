@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the farm: the queue, the exit statuses, losses, quarantine,
-stops and retention, against SQLite."""
+"""Tests of the farm, against SQLite.
+
+They cover the queue, the exit statuses, losses, quarantine, stops and
+retention.
+"""
 
 import unittest
 
@@ -17,6 +20,11 @@ class QueueTest(fixtures.FarmTestCase):
     """The queue is first in, first out, by job then by frame."""
 
     def test_hosts_take_the_oldest_jobs_tasks_in_order(self):
+        """Hosts take the oldest job's tasks first, in the order of its frames.
+
+        Three hosts take the two tasks of a first job, then the task of a
+        second. The queue is then empty.
+        """
         first = self.farm.submit(fixtures.job("a", (1, 2))).id
         second = self.farm.submit(fixtures.job("b", (1,))).id
         for host in ("h1", "h2", "h3"):
@@ -29,12 +37,21 @@ class QueueTest(fixtures.FarmTestCase):
         self.assertIsNone(self.farm.take("h1"))
 
     def test_a_host_runs_one_task_at_a_time(self):
+        """A host runs one task at a time.
+
+        A host that runs a task takes nothing more, though a task waits.
+        """
         self.farm.submit(fixtures.job())
         self.introduce()
         self.take()
         self.assertIsNone(self.farm.take("h1"))
 
     def test_a_suspended_task_goes_first_of_its_job(self):
+        """A suspended task goes first of its job.
+
+        A task that exits with 75 is queued again, and the host takes it before
+        the job's next task.
+        """
         job_id = self.farm.submit(fixtures.job()).id
         self.introduce()
         first = self.take()
@@ -43,6 +60,11 @@ class QueueTest(fixtures.FarmTestCase):
         self.assertEqual(self.take().task, "1-1")
 
     def test_the_assignment_renders_the_tasks_frames(self):
+        """An assignment renders the task's frames with the job's image.
+
+        A job with a RenderSettings prim gives the arguments of umbra render for
+        its one frame.
+        """
         submission = fixtures.job("shot", (1,))
         submission.settings = "/Render/final"
         self.farm.submit(submission)
@@ -61,6 +83,11 @@ class QueueTest(fixtures.FarmTestCase):
         )
 
     def test_a_job_of_a_queued_jobs_directories_is_refused(self):
+        """The engine refuses a job whose run directories a queued job holds.
+
+        The refusal names the queued job. Once that job is stopped, the same job
+        is accepted.
+        """
         first = self.farm.submit(fixtures.job()).id
         with self.assertRaises(farm_module.Conflict) as refused:
             self.farm.submit(fixtures.job())
@@ -69,6 +96,10 @@ class QueueTest(fixtures.FarmTestCase):
         self.farm.submit(fixtures.job())
 
     def test_two_tasks_of_one_directory_are_refused(self):
+        """The engine refuses a job whose tasks share a run directory.
+
+        A job of the frames 1 and 1 has two tasks of one run directory.
+        """
         submission = fixtures.job(frames=(1, 1))
         with self.assertRaises(farm_module.Invalid):
             self.farm.submit(submission)
@@ -83,6 +114,10 @@ class ExitStatusTest(fixtures.FarmTestCase):
         self.introduce()
 
     def test_zero_completes(self):
+        """Exit status 0 completes the task.
+
+        The job of one task completes too, and finishes at the report's time.
+        """
         self.report(self.take(), 0)
         self.assertEqual(self.state(self.job, "1-1"), TaskState.COMPLETED)
         view = self.farm.job(self.job)
@@ -90,11 +125,17 @@ class ExitStatusTest(fixtures.FarmTestCase):
         self.assertEqual(view.finished, self.clock.now)
 
     def test_seventy_five_queues_again(self):
+        """Exit status 75 queues the task again, without counting a retry."""
         self.report(self.take(), 75)
         self.assertEqual(self.state(self.job, "1-1"), TaskState.QUEUED)
         self.assertEqual(self.farm.task(self.job, "1-1").attempts, 0)
 
     def test_one_or_a_signal_retries_twice_then_fails(self):
+        """Exit status 1 or a signal is retried up to the retries, then fails.
+
+        With two retries, 1 and then 137 queue the task again. A third failure
+        fails it, after three invocations.
+        """
         for status, state in ((1, TaskState.QUEUED), (137, TaskState.QUEUED)):
             self.report(self.take(), status)
             self.assertEqual(self.state(self.job, "1-1"), state)
@@ -105,15 +146,22 @@ class ExitStatusTest(fixtures.FarmTestCase):
         self.assertEqual(task.invocations, 3)
 
     def test_two_fails_at_once(self):
+        """Exit status 2, a usage error, fails the task at once."""
         self.report(self.take(), 2)
         self.assertEqual(self.state(self.job, "1-1"), TaskState.FAILED)
 
     def test_one_hundred_thirty_is_cancelled(self):
+        """Exit status 130 cancels the task, and the job counts as failed."""
         self.report(self.take(), 130)
         self.assertEqual(self.state(self.job, "1-1"), TaskState.CANCELLED)
         self.assertEqual(self.farm.job(self.job).state, models.JobState.FAILED)
 
     def test_a_failed_task_leaves_the_rest_of_its_job_running(self):
+        """A task that fails leaves the rest of its job running.
+
+        The first task of a job fails with 2, and another host still takes the
+        second.
+        """
         job_id = self.farm.submit(fixtures.job("other", (1, 2))).id
         self.introduce("h2")
         self.report(self.take(), 0)
@@ -122,6 +170,10 @@ class ExitStatusTest(fixtures.FarmTestCase):
         self.assertEqual(self.take("h2").task, "2-2")
 
     def test_a_report_of_an_ended_invocation_changes_nothing(self):
+        """A report of an invocation that ended already changes nothing.
+
+        A second report, of 1, leaves the completed task completed.
+        """
         assignment = self.take()
         self.report(assignment, 0)
         self.report(assignment, 1)
@@ -129,9 +181,14 @@ class ExitStatusTest(fixtures.FarmTestCase):
 
 
 class StopTest(fixtures.FarmTestCase):
-    """A stop suspends the running tasks and takes the rest out."""
+    """A stop suspends the running tasks, and stops the queued ones."""
 
     def test_a_job_stopped_suspends_its_running_tasks(self):
+        """Stopping a job suspends its running tasks and stops its queued ones.
+
+        The queued task is stopped at once. The heartbeat's answer orders the
+        running one stopped, and its exit with 75 leaves it stopped.
+        """
         job_id = self.farm.submit(fixtures.job(frames=(1, 2))).id
         self.introduce()
         assignment = self.take()
@@ -146,6 +203,10 @@ class StopTest(fixtures.FarmTestCase):
         self.assertEqual(self.farm.job(job_id).state, models.JobState.STOPPED)
 
     def test_stopping_a_completed_job_is_refused(self):
+        """The engine refuses to stop a job with nothing to stop.
+
+        The refusal of a completed job says that it is completed.
+        """
         job_id = self.farm.submit(fixtures.job(frames=(1,))).id
         self.introduce()
         self.report(self.take(), 0)
@@ -154,6 +215,10 @@ class StopTest(fixtures.FarmTestCase):
         self.assertIn("completed", refused.exception.message)
 
     def test_a_task_killed_after_a_stop_is_stopped(self):
+        """A stopped task stays stopped whatever its exit status.
+
+        A running task, once stopped, exits with 137 after SIGKILL.
+        """
         job_id = self.farm.submit(fixtures.job(frames=(1,))).id
         self.introduce()
         assignment = self.take()
@@ -166,6 +231,12 @@ class LossTest(fixtures.FarmTestCase):
     """A task whose host is silent for L is queued again."""
 
     def test_a_task_silent_for_l_is_queued_again_without_a_retry(self):
+        """A task whose host is silent for L is queued again, with no retry.
+
+        The task still runs just before L, and is queued again just after.
+        Another host takes it. The old invocation is lost, and a heartbeat of
+        its host is told to stop it.
+        """
         job_id = self.farm.submit(fixtures.job(frames=(1, 2))).id
         self.introduce("h1")
         self.introduce("h2")
@@ -194,6 +265,11 @@ class QuarantineTest(fixtures.FarmTestCase):
     """K host faults in a row quarantine a host, until it is enabled."""
 
     def test_k_faults_in_a_row_quarantine_a_host(self):
+        """K faults in a row quarantine a host, and use no retry of the task.
+
+        The quarantined host gives the fault as its reason, and takes nothing.
+        Once enabled, it runs the task to completion.
+        """
         job_id = self.farm.submit(fixtures.job(frames=(1,))).id
         self.introduce()
         for _ in range(self.configuration.quarantine):
@@ -210,6 +286,10 @@ class QuarantineTest(fixtures.FarmTestCase):
         self.assertEqual(self.state(job_id, "1-1"), TaskState.COMPLETED)
 
     def test_a_run_between_faults_clears_them(self):
+        """An invocation that exits clears its host's faults.
+
+        Two faults, an exit and another fault leave the host enabled.
+        """
         self.farm.submit(fixtures.job(frames=(1, 2, 3, 4)))
         self.introduce()
         self.report(self.take(), None, fault="cannot start the container")
@@ -219,6 +299,10 @@ class QuarantineTest(fixtures.FarmTestCase):
         self.assertEqual(self.farm.hosts()[0].state, models.HostState.ENABLED)
 
     def test_a_disabled_host_takes_nothing(self):
+        """A disabled host takes nothing.
+
+        Disabling it again is refused.
+        """
         self.farm.submit(fixtures.job())
         self.introduce()
         self.farm.disable("h1")
@@ -227,6 +311,10 @@ class QuarantineTest(fixtures.FarmTestCase):
             self.farm.disable("h1")
 
     def test_a_host_missing_a_mount_takes_nothing(self):
+        """A host that lacks a mount of the farm takes nothing.
+
+        The host's reason names the missing mount.
+        """
         self.farm.submit(fixtures.job())
         self.introduce()
         self.farm.heartbeat(models.Heartbeat(host="h1", missing=["/mnt/shots"]))
@@ -238,6 +326,11 @@ class RetentionTest(fixtures.FarmTestCase):
     """A finished job is forgotten, with its output, after retention."""
 
     def test_a_finished_job_is_forgotten_after_retention(self):
+        """The sweep forgets a finished job, with its output, after retention.
+
+        A job whose task completed is gone after the retention period, and so is
+        its output file. A job still queued stays.
+        """
         job_id = self.farm.submit(fixtures.job(frames=(1,))).id
         active = self.farm.submit(fixtures.job("other", (1,))).id
         self.introduce()
@@ -263,6 +356,10 @@ class VersionTest(fixtures.FarmTestCase):
     """An engine refuses an agent of another version, naming both."""
 
     def test_an_agent_of_another_version_is_refused(self):
+        """The engine refuses an agent of another version.
+
+        The refusal names both versions.
+        """
         with self.assertRaises(farm_module.Conflict) as refused:
             self.farm.introduce(
                 models.Introduction(

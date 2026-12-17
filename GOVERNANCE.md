@@ -1,20 +1,21 @@
 # Governance
 
-How umbra decides what changes, who decides it, and what each role must
-do. What umbra intends to build is in [ROADMAP.md](ROADMAP.md); how to
-contribute is in [CONTRIBUTING.md](CONTRIBUTING.md).
+This file says how umbra decides what changes, who decides it, and what
+each role must do. What umbra intends to build is in
+[ROADMAP.md](ROADMAP.md). How to contribute is in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Model
 
 umbra has a single maintainer, who decides. Anyone may propose a change,
-report a problem or comment on one, in the open, on GitHub; the maintainer
-accepts or declines it and gives the reason on the issue or the pull
+report a problem or comment on one, in the open, on GitHub. The maintainer
+accepts or declines it, and gives the reason on the issue or the pull
 request.
 
-umbra's code is written by AI agents, with [Claude](https://claude.ai) (see
-the README's *About this project*). An agent works under the maintainer's
-direction: it takes an issue the maintainer has made ready for it, and its
-pull request merges only once the maintainer has reviewed it, under the
+AI agents write umbra's code, with [Claude](https://claude.ai) (see the
+README's *About this project*). An agent works under the maintainer's
+direction. It takes an issue that the maintainer has made ready for it. Its
+pull request merges only after the maintainer reviews it, under the
 maintainer's DCO sign-off.
 
 ## How decisions are made
@@ -32,8 +33,8 @@ maintainer's DCO sign-off.
 ## Roles
 
 Who holds the maintainer role is listed in [AUTHORS](AUTHORS) and
-[.github/CODEOWNERS](.github/CODEOWNERS); today that is Sergio Carvalho
-(@sergioffpc). Every other role is open to anyone.
+[.github/CODEOWNERS](.github/CODEOWNERS). The maintainer is Sergio
+Carvalho (@sergioffpc). Every other role is open to anyone.
 
 ### Maintainer
 
@@ -58,27 +59,31 @@ maintainer:
 ### Contributor
 
 Anyone who opens a pull request. A contributor follows
-[CONTRIBUTING.md](CONTRIBUTING.md): an issue first for anything beyond a
-small fix, git flow branches, signed Conventional Commits signed off under
-the [DCO](DCO), tests with major new functionality, and the documents
-updated with the code.
+[CONTRIBUTING.md](CONTRIBUTING.md):
+
+- an issue first, for anything beyond a small fix;
+- git flow branches;
+- signed Conventional Commits, signed off under the [DCO](DCO);
+- tests with major new functionality;
+- the documents updated with the code.
 
 ### AI agent
 
-An agent, such as Claude Code, that implements an issue labelled
-`ready-for-agent` under the maintainer's direction, following the same
-rules as a contributor and [CLAUDE.md](CLAUDE.md). It assigns the issue to
-itself, works on its own branch and opens a pull request; it never merges.
+An agent, such as Claude Code, implements an issue labelled
+`ready-for-agent` under the maintainer's direction. The agent follows the
+same rules as a contributor, and [CLAUDE.md](CLAUDE.md). It assigns the
+issue to itself, works on its own branch and opens a pull request. It
+never merges.
 
 ### Reporter
 
-Anyone who opens an issue, through the issue forms for bugs and feature
-requests, or who reports a vulnerability privately, per
-[SECURITY.md](SECURITY.md).
+Anyone who opens an issue through the issue forms for bugs and feature
+requests. Anyone who reports a vulnerability privately, per
+[SECURITY.md](SECURITY.md), is a reporter too.
 
 ## Continuity
 
-umbra has one maintainer, so its bus factor is 1: no one else holds the
+umbra has one maintainer, so its bus factor is 1. No one else holds the
 rights to merge, release or answer a vulnerability report. The code, its
 history, its issues and its documents are public under the Apache-2.0
-license, so anyone may fork it and continue it.
+license. Anyone may fork umbra and continue it.

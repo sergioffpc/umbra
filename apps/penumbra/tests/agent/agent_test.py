@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the agent, against a fake podman and a fake engine: an engine
-whose calls reach a farm in the test's process, unless it is cut off."""
+"""Tests of the agent, against a fake podman and a fake engine.
+
+The fake engine's calls reach a farm in the test's process, unless the test
+cuts the engine off.
+"""
 
 import unittest
 
@@ -27,15 +30,17 @@ class FakeContainer:
 
 
 class FakePodman:
-    """podman, as the agent sees it, with containers that run until the test
-    ends them."""
+    """podman, as the agent sees it.
+
+    Its containers run until the test ends them.
+    """
 
     def __init__(self):
         self.containers_by_name: dict[str, FakeContainer] = {}
         self.images_present: set[str] = set()
         self.pull_error: str | None = None
         self.run_error: str | None = None
-        # The exit status of a container on SIGTERM: umbra suspends.
+        # The exit status of a container on SIGTERM, where umbra suspends.
         self.on_stop = 75
         self.stops: list[str] = []
 
@@ -66,7 +71,7 @@ class FakePodman:
     def stop(self, name, grace):
         del grace  # Unused by the fake.
         self.stops.append(name)
-        # umbra says it suspended as it exits.
+        # umbra prints that it suspended as it exits.
         self.containers_by_name[name].output.append("Suspended")
         self.exit(name, self.on_stop)
 
@@ -87,7 +92,7 @@ class FakePodman:
 
 
 class FakeEngine:
-    """The engine's agents' calls, made on a farm, unless cut off."""
+    """The calls of the agents' API, made on a farm, unless cut off."""
 
     def __init__(self, farm):
         self.farm = farm
@@ -128,7 +133,7 @@ class AgentTestCase(fixtures.FarmTestCase):
         self.agent = self.new_agent()
 
     def new_agent(self) -> agent_module.Agent:
-        """Returns an agent of h1, as one that starts."""
+        """Returns a new agent of h1, as one that starts."""
         return agent_module.Agent(
             self.engine,
             self.podman,
@@ -151,6 +156,12 @@ class InvocationTest(AgentTestCase):
     """The life of an invocation."""
 
     def test_an_invocation_runs_reports_and_is_removed(self):
+        """An invocation runs, sends its output, is reported, then removed.
+
+        The container runs the job's image with the task's frames and the farm's
+        mounts. Its three lines of output reach the engine, the last after it
+        exits. Its exit with 0 completes the task.
+        """
         job = self.farm.submit(fixtures.job(frames=(1,))).id
         self.agent.step()
         container = self.container()
@@ -171,6 +182,12 @@ class InvocationTest(AgentTestCase):
         )
 
     def test_an_order_to_stop_suspends_the_invocation(self):
+        """An order to stop suspends the invocation.
+
+        After the job is stopped, the next heartbeat's answer stops the
+        container. umbra's last line reaches the engine, and the task is
+        stopped.
+        """
         job = self.farm.submit(fixtures.job(frames=(1,))).id
         self.agent.step()
         self.farm.stop_job(job)
@@ -182,6 +199,10 @@ class InvocationTest(AgentTestCase):
         self.assertEqual(self.podman.containers_by_name, {})
 
     def test_a_pull_that_fails_is_the_hosts_fault(self):
+        """A pull that fails is the host's fault, and queues the task again.
+
+        The invocation faults with podman's message, and no container starts.
+        """
         job = self.farm.submit(fixtures.job(frames=(1,))).id
         self.podman.pull_error = "manifest unknown"
         self.agent.step()
@@ -192,6 +213,11 @@ class InvocationTest(AgentTestCase):
         self.assertEqual(self.state(job, "1-1"), models.TaskState.QUEUED)
 
     def test_images_no_active_job_uses_are_removed(self):
+        """The agent removes the images that no active job uses.
+
+        Once the job completes, neither its image nor an older one of the same
+        repository stays.
+        """
         job = self.farm.submit(fixtures.job(frames=(1,))).id
         old = fixtures.IMAGE.replace("0" * 64, "1" * 64)
         self.podman.images_present.add(old)
@@ -207,6 +233,12 @@ class FencingTest(AgentTestCase):
     """An agent cut off for F stops its invocation and starts nothing."""
 
     def test_an_agent_cut_off_for_f_fences_itself(self):
+        """An agent cut off for F fences itself, and stops its invocation.
+
+        Just before F, nothing happens. Just after F, the agent stops the
+        container. Once the engine answers again, the agent reports the 75, and
+        takes the task again with no retry counted.
+        """
         job = self.farm.submit(fixtures.job(frames=(1, 2))).id
         self.agent.step()
         self.engine.reachable = False
@@ -228,10 +260,17 @@ class FencingTest(AgentTestCase):
 
 
 class RestartTest(AgentTestCase):
-    """An agent that restarts finds its invocations, and loses no exit
-    status."""
+    """An agent that restarts finds its invocations.
+
+    It loses no exit status.
+    """
 
     def test_a_restart_reports_an_exited_container(self):
+        """An agent that restarts reports a container that exited.
+
+        A new agent finds the container by its labels, reports its 0 and removes
+        it.
+        """
         job = self.farm.submit(fixtures.job(frames=(1,))).id
         self.agent.step()
         self.podman.exit(self.name(), 0)
@@ -240,6 +279,11 @@ class RestartTest(AgentTestCase):
         self.assertEqual(self.podman.containers_by_name, {})
 
     def test_a_restart_adopts_a_running_container(self):
+        """An agent that restarts adopts a container that still runs.
+
+        The new agent starts no second container. Once the adopted one exits,
+        the agent reports it and takes the next task.
+        """
         job = self.farm.submit(fixtures.job(frames=(1, 2))).id
         self.agent.step()
         restarted = self.new_agent()
@@ -256,6 +300,10 @@ class MountTest(AgentTestCase):
     """A host that lacks a farm mount takes no work, and says why."""
 
     def test_a_missing_mount_takes_no_work(self):
+        """A host that lacks a farm mount takes no work, and says why.
+
+        The agent's log and the host's reason both name the missing mount.
+        """
         self.farm.submit(fixtures.job(frames=(1,)))
         self.mounts.discard("/mnt/shots")
         with self.assertLogs("penumbra.agent", "WARNING") as logged:
@@ -269,6 +317,10 @@ class ShutdownTest(AgentTestCase):
     """On SIGTERM the agent suspends its invocation and says goodbye."""
 
     def test_shutdown_suspends_and_says_goodbye(self):
+        """Shutdown suspends the invocation and says goodbye.
+
+        The suspended task is queued again, and the host is offline at once.
+        """
         job = self.farm.submit(fixtures.job(frames=(1,))).id
         self.agent.step()
         self.agent.shutdown()

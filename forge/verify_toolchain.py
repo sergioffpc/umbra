@@ -2,12 +2,17 @@
 # Copyright The Umbra Authors
 """The toolchain image has the tools and runtimes the builds need.
 
-Runs inside the toolchain image, from a read-only checkout: the tools of the
-built toolchain resolve from /usr/local/bin, the system and Python tools are
-on PATH, clang has the pinned version, opt-viewer runs, the compiler-rt and
-BOLT runtimes exist, no LLVM package comes from apt (the stage-1 compiler is
-discarded), and the default toolchain builds a program, plain and sanitized,
-that runs and uses only the LLVM runtimes (see ``no_gcc_runtime``).
+The command runs inside the toolchain image, from a read-only checkout. It
+checks these rules:
+
+- The tools of the built toolchain resolve from /usr/local/bin.
+- The system and Python tools are on PATH.
+- clang has the pinned version.
+- opt-viewer runs.
+- The compiler-rt and BOLT runtimes exist.
+- No LLVM package comes from apt, since the stage-1 compiler is discarded.
+- The default toolchain builds a program, plain and sanitized. The program
+  runs, and uses only the LLVM runtimes (see ``no_gcc_runtime``).
 
 Usage: python3 -m forge image --verify-toolchain
 """
@@ -71,7 +76,7 @@ OTHER_TOOLS = (
     "pyink",
     "isort",
 )
-CLANG_VERSION = "23.1.6"
+CLANG_VERSION = "23.1.7"
 OPT_VIEWER = "/usr/local/share/opt-viewer/opt-viewer.py"
 COMPILER_RT = (
     "builtins",
@@ -126,7 +131,7 @@ class Verifier:
             return None
 
     def output(self, args: Sequence[str], cwd: str | None = None) -> str:
-        """Returns the standard output of a program; empty when it fails."""
+        """Returns the standard output of a program, or empty when it fails."""
         result = self.run(args, cwd)
         return result.stdout if result and not result.returncode else ""
 
@@ -208,7 +213,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Verifies the toolchain of the image it runs in.
 
     Args:
-        argv: The arguments without the program name; there are none.
+        argv: The arguments without the program name. There are none.
 
     Returns:
         The process exit status: 0 when every check passes, 1 otherwise.

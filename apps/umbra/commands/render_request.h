@@ -22,33 +22,36 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::commands {
 
-// What `umbra render` renders: its scene, how to load it, its frames, the
-// devices of its render node, and the display it shows them on.
+// What `umbra render` renders: the scene, how to load it, the frames, the
+// devices of its own render node, and the display that shows the frames.
 struct RenderRequest {
-  // The path of the USD file to render, as given; viewing argv.
+  // The path of the USD file to render, as given. It views argv.
   std::string_view scene;
-  // The RenderSettings prim of --settings, or empty for the stage's.
+  // The RenderSettings prim from --settings. Empty means the stage's.
   std::string settings;
-  // The frames of --frames, or none for the stage's.
+  // The frames from --frames. None means the stage's.
   std::optional<umbra::FrameRange> frames;
-  // The time codes between two frames, of --step: above 0.
+  // The time codes between two frames, from --step, above 0.
   double step = 1.0;
-  // The devices of --devices, for its render node, "all" or empty for all
-  // of them; "none" for no render node of its own.
+  // The devices of the own render node, from --devices. "all" or empty
+  // means every device. "none" means no render node of its own.
   std::string_view devices;
   // The tev of --display, if any.
   std::optional<umbra::TevAddress> display;
-  // The root of the run directories, of --root, or kDefaultRoot; viewing
-  // argv or static.
+  // The root of the run directories, from --root, or kDefaultRoot. It views
+  // argv or static storage.
   std::string_view root = resume::kDefaultRoot;
-  // The cluster it coordinates, if any.
+  // The cluster that the coordinator orchestrates, if any.
   ClusterOptions cluster;
 };
 
-// Whether `request` forks a render node of its own: unless --devices=none.
+// Whether `request` forks a render node of its own. It does, unless
+// --devices=none.
 [[nodiscard]] bool HasOwnRenderNode(const RenderRequest& request);
 
-// The scene and options of `umbra render`: exactly one scene.
+// Reads the scene and options of `umbra render`. Fails with
+// kInvalidArgument when the command line has no scene or more than one,
+// or an option is malformed.
 [[nodiscard]] std::expected<RenderRequest, core::Error> ParseRender(
     const cli::ParsedCommand& render);
 

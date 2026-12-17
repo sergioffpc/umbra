@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge's log: through the function SetLog was handed, if any. Private
-// to the OptiX bridge, for what it cannot return: a context's messages and
-// what the compiler writes.
+// The OptiX bridge's log, private to the bridge. It logs through the
+// function SetLog was handed, if any. The bridge logs here what it cannot
+// return: a context's messages and what the compiler writes.
 
 #pragma once
 
@@ -14,8 +14,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::optix {
 
-// The bridge's one log hook, which SetLog sets: one per process, shared by
-// every device.
+// The bridge's one log hook, which SetLog sets. The whole process has one
+// hook, shared by every device.
 [[nodiscard]] core::LogHook& Logging();
 
 }  // namespace umbra::ext::optix

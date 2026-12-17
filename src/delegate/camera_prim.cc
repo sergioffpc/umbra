@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The sync and the placement of a Camera prim. The physical camera it
-// describes is summarized in src/delegate/camera_prim.h and explained in
-// include/umbra/camera/camera_rays.h.
+// The sync and the placement of a Camera prim. src/delegate/camera_prim.h
+// summarizes the physical camera, and include/umbra/camera/camera_rays.h
+// explains it.
 //
-// How a camera syncs and is placed:
-//   1. Sync lets HdCamera read its attributes (focal length and apertures
-//      already in the stage's units, f-stop, focus distance, clipping range,
-//      exposure scale), then samples its transform over its own shutter.
-//   2. Place, once the render's shutter is known, resamples those samples
-//      to equally spaced times over it (see src/delegate/motion_samples.h).
-//   3. Converted scales every length, the translations of the transforms
-//      among them, into meters; the f-number and the exposure scale have
-//      no unit and are kept.
+// 1. Sync lets HdCamera read the camera's attributes: focal length and
+//    apertures, already in the stage's units, f-stop, focus distance,
+//    clipping range and exposure scale. Sync then samples the camera's
+//    transform over its own shutter.
+// 2. Once the render's shutter is known, Place resamples those samples to
+//    equally spaced times over it (see src/delegate/motion_samples.h).
+// 3. Converted scales every length into meters, the translations of the
+//    transforms among them. The f-number and the exposure scale have no
+//    unit, and stay as they are. An exposure scale that is not finite and
+//    positive becomes 1 (ExposureFault).
 
 #include "camera_prim.h"
 
@@ -25,7 +26,11 @@
 #include <pxr/usd/sdf/path.h>
 
 #include <array>
+#include <cmath>
+#include <format>
+#include <optional>
 #include <span>
+#include <string>
 
 #include "gf.h"
 #include "host_copy.h"
@@ -50,12 +55,20 @@ void CameraPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
                       pxr::HdRenderParam* UMBRA_NULLABLE render_param,
                       pxr::HdDirtyBits* dirty_bits) {
   const SyncTimer timer(counter_, render::PrimType::kCamera);
+  // HdCamera::Sync clears the bits.
+  const pxr::HdDirtyBits bits = *dirty_bits;
   pxr::HdCamera::Sync(scene_delegate, render_param, dirty_bits);
+  if ((bits & pxr::HdCamera::DirtyParams) != 0U && !GetId().IsEmpty()) {
+    exposure_f_stop_ =
+        scene_delegate
+            ->GetCameraParamValue(GetId(), pxr::HdCameraTokens->exposureFStop)
+            .GetWithDefault<float>(1.0F);
+  }
   const host::Shutter shutter{
       .open = GetShutterOpen(),
       .close = GetShutterClose(),
   };
-  // A fallback camera, which has no path, has no samples to give.
+  // A fallback camera has no path, so it has no samples to give.
   transform_samples_ =
       SampleTransform(*scene_delegate, GetId(), CameraToWorld(),
                       GetId().IsEmpty() ? host::Shutter{} : shutter);
@@ -67,14 +80,28 @@ math::Transformd<math::Camera, math::World> CameraPrim::CameraToWorld() const {
   return TransformOf<math::Camera, math::World>(GetTransform());
 }
 
+std::optional<std::string> CameraPrim::ExposureFault() const {
+  if (exposure_f_stop_ == 0.0F) {
+    return "exposure:fStop is 0";
+  }
+  const float scale = GetLinearExposureScale();
+  if (std::isfinite(scale) && scale > 0.0F) {
+    return std::nullopt;
+  }
+  return std::format(
+      "exposure, exposure:time, exposure:iso, exposure:fStop and "
+      "exposure:responsivity give a scale of {}",
+      scale);
+}
+
 host::Camera CameraPrim::Converted(
     std::span<const math::Transformd<math::Camera, math::World>>
         camera_to_world) const {
-  // Lengths are in the stage's units, the apertures and focal length too once
-  // Hydra has read them: UsdGeomCamera authors those in tenths of a scene
-  // unit, and usdImaging divides them by 10 as it hands them to Hydra.
-  const auto meters = [this](float length) {
-    return static_cast<double>(length) * meters_per_unit_;
+  // Lengths are in the stage's units. So are the apertures and focal length
+  // once Hydra has read them. UsdGeomCamera authors those in tenths of a
+  // stage unit, and usdImaging divides them by 10 for Hydra.
+  const auto meters = [this](float units) {
+    return ToMeters(SceneUnits<float>(units), meters_per_unit_);
   };
   const pxr::GfRange1f& clipping = GetClippingRange();
   return {
@@ -98,7 +125,8 @@ host::Camera CameraPrim::Converted(
       .clipping_range = {meters(clipping.GetMin()), meters(clipping.GetMax())},
       .f_stop = static_cast<double>(GetFStop()),
       .focus_distance = meters(GetFocusDistance()),
-      .exposure_scale = GetLinearExposureScale(),
+      .exposure_scale =
+          ExposureFault().has_value() ? 1.0F : GetLinearExposureScale(),
   };
 }
 

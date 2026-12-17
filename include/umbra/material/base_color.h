@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The base color of a material network: the color the placeholder
-// integrator gives a surface (include/umbra/integrator/placeholder.h), and the
-// albedo the denoiser reads. Host code, once per material at each commit; the
-// devices look the result up by material id as they render.
+// The base color of a material network. The base color is the share of the
+// light that a matte surface of the material sends back
+// (include/umbra/material/lambert.h). The denoiser reads it as the albedo.
+// This is host code. It runs once per material at each commit. The devices
+// then look the base color up by material id as they render.
 //
-// A surface's base color is the reflectance of its diffuse lobe, ρ, the
-// albedo of Lambert's BRDF f = ρ / π: the fraction of the light arriving
-// from every direction that it scatters back, per channel, in [0, 1] for a
-// physical material (see src/delegate/material.h for BSDFs and albedo).
-// Every shading model umbra takes names it with a color input and, for
-// some, a weight that scales it:
+// A surface's base color ρ is the albedo of its diffuse lobe. Albedo is the
+// fraction of the light, arriving from every direction, that the surface
+// scatters back. src/delegate/material.h defines BSDFs and albedo. ρ is the
+// albedo of Lambert's BRDF f = ρ / π. ρ is given per channel, and lies in
+// [0, 1] for a physical material.
+//
+// Every shading node that umbra reads names its base color with a color
+// input. Some nodes also have a weight input, which scales the color:
 //
 //   shader node                          color input    weight      default
 //   ND_UsdPreviewSurface_surfaceshader   diffuseColor   -           0.18
@@ -21,14 +24,17 @@
 //   ND_oren_nayar_diffuse_bsdf           color          weight      0.18 · 1
 //   ND_burley_diffuse_bsdf               color          weight      0.18 · 1
 //
-// The defaults are those the MaterialX nodedefs declare, for an input the
-// network does not give. A network's surface is one of these nodes, or
-// MaterialX's ND_surface, whose bsdf input connects to one of the two BSDF
-// nodes. A color or weight the network connects to another node (a
-// texture, a primvar reader) varies over the surface, and has no single
-// value at commit: such a material, an OSL shader and any other node take
-// the base color of the fallback material, 18% gray, as a material that
-// does not translate does.
+// The defaults are those that the MaterialX nodedefs declare. They stand for
+// an input that the network does not give. A network's surface is one of
+// these nodes. It may also be MaterialX's ND_surface, whose bsdf input
+// connects to one of these nodes, usually one of the two BSDF nodes.
+//
+// Some materials have no single base color at commit. A color or weight
+// that the network connects to another node, such as a texture or a primvar
+// reader, varies over the surface. Such a material takes the base color of
+// the fallback material, 18% gray. So do an OSL shader, a node outside the
+// table, and an input of the wrong type. A material that does not
+// translate gets the same gray.
 
 #pragma once
 
@@ -40,19 +46,21 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::material {
 
-// The base color of the fallback material, Lambert's BRDF of albedo 0.18:
-// the mean reflectance photographers assume of a scene.
+// The base color of the fallback material, in each channel. The fallback
+// material is Lambert's BRDF of albedo 0.18. Photographers assume 0.18 as
+// the mean reflectance of a scene.
 inline constexpr float kFallbackBaseColor = 0.18F;
 
-// The base color of the fallback material: kFallbackBaseColor in each
-// channel.
+// The base color of the fallback material as a color: kFallbackBaseColor in
+// each channel.
 inline constexpr device::Color kFallbackColor{
     .rgb = {kFallbackBaseColor, kFallbackBaseColor, kFallbackBaseColor},
 };
 
-// The base color of `material`, linear RGB in ACEScg: its surface's color
-// input times its weight, or kFallbackBaseColor in each channel when its
-// surface is not one of the nodes above or either input is connected.
+// Returns the base color of `material`, as linear RGB in ACEScg. The base
+// color is the surface's color input times its weight input. It is
+// kFallbackColor when the surface is not a node of the table above. It is
+// also kFallbackColor when either input is connected or of the wrong type.
 [[nodiscard]] device::Color BaseColorOf(
     const device::MaterialNetwork& material);
 

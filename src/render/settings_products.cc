@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a described RenderSettings prim is converted into render products.
+// How a described RenderSettings prim becomes render products.
 //
-// 1. Each product's vars are sorted first, so that those left out are
-//    listed even when a later check fails it: a var's quantity comes from
-//    render_vars.h's table, by its sourceType and its sourceName, or its
-//    name when it has none.
-// 2. A product's checks run in the order a user fixes them: what it lacks
-//    (orderedVars, a camera, a var umbra renders), then its values (its
-//    samples per pixel, its own checked before the settings'), then its
-//    data window, found in pixels from its dataWindowNDC.
-// 3. The implicit product takes the settings' framing and samples, and one
-//    color var of half channels, the precision a displayed color needs.
+// 1. Each product's vars are sorted first, into those umbra renders and
+//    those it leaves out. So the vars left out are listed even when a later
+//    check fails the product. A var's quantity comes from render_vars.h's
+//    table, by its sourceType and its sourceName. A var with no sourceName
+//    uses its name.
+// 2. A product's checks run in the order in which a user fixes them:
+//    a. what the product lacks: orderedVars, a camera, a var umbra renders;
+//    b. its samples per pixel, its own checked before the settings';
+//    c. its data window, found in pixels from its dataWindowNDC.
+// 3. The implicit product takes the settings' framing and samples. It holds
+//    one color var of half channels, the precision a displayed color needs.
 
 #include "umbra/render/settings_products.h"
 
@@ -38,8 +39,9 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The samples per pixel `authored` on the prim at `path`: none when it
-// authors none. Fails with kInvalidArgument when it is not an int above 0.
+// The samples per pixel `authored` on the prim at `path`; none when the prim
+// authors none. Fails with kInvalidArgument when the value is not an int
+// above 0.
 std::expected<std::optional<std::uint32_t>, Error> Authored(
     const AuthoredSamples& authored, std::string_view path) {
   if (authored.authored == SamplesAuthored::kNo) {
@@ -53,9 +55,9 @@ std::expected<std::optional<std::uint32_t>, Error> Authored(
   return static_cast<std::uint32_t>(authored.value);
 }
 
-// umbra:samplesPerPixel: that `product` authors, on the prim at
-// `product_path`, else that `settings` author, on the prim at
-// `settings_path`, else its default.
+// umbra:samplesPerPixel. It is the value `product` authors, on the prim at
+// `product_path`. Else it is the value `settings` author, on the prim at
+// `settings_path`. Else it is kDefaultSamplesPerPixel.
 std::expected<std::uint32_t, Error> SamplesPerPixel(
     const AuthoredSamples& product, std::string_view product_path,
     const AuthoredSamples& settings, std::string_view settings_path) {
@@ -72,7 +74,7 @@ std::expected<std::uint32_t, Error> SamplesPerPixel(
       });
 }
 
-// A product of `framing`, with no vars, for `file`, its window found; fails
+// A product of `framing` for `file`, with no vars, its window found. Fails
 // with kInvalidArgument, naming `owner`, when that window holds no pixel.
 std::expected<RenderProduct, Error> Framed(std::string file,
                                            const SettingsFraming& framing,
@@ -88,8 +90,8 @@ std::expected<RenderProduct, Error> Framed(std::string file,
       device::PixelWindowOf(product.resolution, product.data_window_ndc);
   product.motion_blur = framing.motion_blur;
   product.depth_of_field = framing.depth_of_field;
-  // The camera model may squeeze the pixels; until the render delegate
-  // evaluates it, the file's ratio is the authored one.
+  // The camera model may squeeze the pixels. Until the render delegate
+  // evaluates the camera, the file's ratio is the authored one.
   product.file_pixel_aspect_ratio = framing.pixel_aspect_ratio;
   if (product.window.IsEmpty()) {
     return std::unexpected(Error(
@@ -104,7 +106,8 @@ std::expected<RenderProduct, Error> Framed(std::string file,
   return product;
 }
 
-// The vars a product orders, those umbra renders and those it leaves out.
+// The vars that a product orders, sorted into those umbra renders and those
+// it leaves out.
 struct ProductVars {
   // In the product's order.
   std::vector<RenderVar> rendered;
@@ -148,8 +151,8 @@ ProductVars VarsOf(const ProductDescription& product) {
   return vars;
 }
 
-// The product `product` of `settings` at the frame `naming` gives, of the
-// vars of it umbra renders, `vars`.
+// The render product of `product` of `settings`, at the frame that `naming`
+// gives. `vars` are the vars of `product` that umbra renders.
 std::expected<RenderProduct, Error> Convert(const ProductDescription& product,
                                             std::vector<RenderVar> vars,
                                             const SettingsDescription& settings,
@@ -174,8 +177,8 @@ std::expected<RenderProduct, Error> Convert(const ProductDescription& product,
   if (!samples.has_value()) {
     return std::unexpected(samples.error());
   }
-  auto framed =
-      Framed(ExpandFrame(product.name, naming.frame), product.framing, owner);
+  auto framed = Framed(ExpandFrame(product.name, naming.time_code),
+                       product.framing, owner);
   if (!framed.has_value()) {
     return std::unexpected(framed.error());
   }
@@ -186,7 +189,7 @@ std::expected<RenderProduct, Error> Convert(const ProductDescription& product,
 }
 
 // The implicit product of `settings`, which name no products, at the frame
-// `naming` gives.
+// that `naming` gives.
 std::expected<RenderProduct, Error> Implicit(
     const SettingsDescription& settings, const ProductNaming& naming) {
   const std::string owner = std::format("render settings {}", settings.path);
@@ -199,7 +202,7 @@ std::expected<RenderProduct, Error> Implicit(
   if (!samples.has_value()) {
     return std::unexpected(samples.error());
   }
-  auto framed = Framed(ImplicitProductFile(naming.scene, naming.frame),
+  auto framed = Framed(ImplicitProductFile(naming.scene, naming.time_code),
                        settings.framing, owner);
   if (!framed.has_value()) {
     return std::unexpected(framed.error());

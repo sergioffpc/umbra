@@ -2,8 +2,9 @@
 // Copyright The Umbra Authors
 //
 // Tests of how a device finds the camera model of a render product among
-// the cameras it holds (see include/umbra/camera/frame_camera.h): from the
-// frame's camera when the table holds it, and none when it does not.
+// the cameras it holds (include/umbra/camera/frame_camera.h). The device
+// makes the model from the frame's camera when its table holds that camera.
+// The device makes no model when the table does not.
 
 #include "umbra/camera/frame_camera.h"
 
@@ -12,6 +13,7 @@
 #include <optional>
 
 #include "umbra/camera/camera_rays.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/camera.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/id_table.h"
@@ -21,10 +23,10 @@
 namespace umbra::camera {
 namespace {
 
-// A camera held as itself.
+// The view of a camera that the table holds as itself.
 device::Camera Itself(const device::Camera& held) { return held; }
 
-// The frame parameters of camera `camera`, for a 4×4 image.
+// The frame parameters of camera `camera`, for a 4 × 4 image.
 device::FrameParameters FrameOf(device::CameraId camera) {
   return {
       .shutter = {},
@@ -44,13 +46,15 @@ device::FrameParameters FrameOf(device::CameraId camera) {
   };
 }
 
+// The model comes from the frame's camera. The table holds an
+// orthographic camera, so the model is orthographic.
 TEST(FrameCameraModelTest, MakesTheModelOfTheFramesCamera) {
   device::IdTable<device::Camera, device::CameraId> cameras;
   cameras.Reserve(2);
   device::Camera camera;
   camera.id = device::CameraId{1};
   camera.projection = device::Projection::kOrthographic;
-  camera.aperture = {2.0, 2.0};
+  camera.aperture = {core::Meters<double>(2.0), core::Meters<double>(2.0)};
   ASSERT_TRUE(cameras.Add(camera.id, camera).has_value());
 
   const std::optional<CameraModel> model =
@@ -60,6 +64,8 @@ TEST(FrameCameraModelTest, MakesTheModelOfTheFramesCamera) {
             device::Projection::kOrthographic);
 }
 
+// A table without the frame's camera gives no model. The table here is
+// empty.
 TEST(FrameCameraModelTest, MakesNoneWithoutTheFramesCamera) {
   device::IdTable<device::Camera, device::CameraId> cameras;
   cameras.Reserve(2);

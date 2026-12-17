@@ -1,8 +1,8 @@
 # Roadmap
 
 What umbra intends to do, and not to do, from December 2026 through
-December 2027. Each item is a GitHub issue, where its detail and its state
-live, and each release is a GitHub milestone holding its issues; this file
+December 2027. Each item is a GitHub issue, which holds its detail and its
+state. Each release is a GitHub milestone that holds its issues. This file
 gives the direction and the order. The maintainer (see
 [GOVERNANCE.md](GOVERNANCE.md)) reviews it when a release ships, and at
 least once a year. Until 1.0.0, any release may break compatibility (see
@@ -11,25 +11,37 @@ least once a year. Until 1.0.0, any release may break compatibility (see
 
 ## Where umbra is
 
-The pipeline from a USD stage to the files is complete: umbra reads a scene
-through Hydra, commits it to every CPU NUMA node and NVIDIA GPU of the
-machine, or of each render node of a cluster, renders it in sample passes, and
-writes its render products as OpenEXR files, denoised, with checkpoints to
-suspend and resume a run. What it does not have yet is an integrator that
-shades light: `color` holds the unlit base color of what each camera ray
-meets first (see the README's *Status*). penumbra, its render farm
-manager, queues jobs across hosts and runs each task of a job as a
-container of umbra's release image (see the README's *penumbra, umbra's
-render farm*).
+The pipeline from a USD stage to the files is complete. umbra does these
+steps:
+
+1. It reads a scene through Hydra.
+2. It commits the scene to every CPU NUMA node and NVIDIA GPU of the
+   machine, or of each render node of a cluster.
+3. It renders the scene in sample passes.
+4. It writes its render products as OpenEXR files, denoised, with
+   checkpoints to suspend and resume a run.
+
+umbra shades light on its CPU devices. A path tracer carries light from the
+lights to the camera, over any number of matte surfaces. Its GPU devices
+compute no light yet (see the README's *Status*). penumbra is umbra's render farm manager. It queues jobs across
+hosts, and runs each task of a job as a container of umbra's release image
+(see the README's *penumbra, umbra's render farm*).
 
 ## Releases
 
-0.1.0 laid umbra's foundations, 0.2.0 settled the command line, 0.3.0
-gave umbra a render farm manager, and 0.4.0 laid the ground the integrator
-is written on, so that its mistakes are caught by the build rather than by
-review. The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer
-whose wavefront stages are written once and compiled for the CPU and for CUDA.
-Its issues open the next three releases; each later release builds on what
+Each release so far laid one part:
+
+- 0.1.0 laid umbra's foundations.
+- 0.2.0 settled the command line.
+- 0.3.0 gave umbra a render farm manager.
+- 0.4.0 laid the ground the integrator is written on. The build, rather
+  than review, catches the integrator's mistakes.
+- 0.5.0 rendered light end to end on the CPU.
+
+[#100](https://github.com/sergioffpc/umbra/issues/100) maps the integrator. It is a wavefront path tracer. Its math is
+written once and compiled for the CPU and for CUDA. Each kind of device
+schedules it its own way ([ADR 0071](docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
+Its issues open 0.5.0 and the next two releases. Each later release builds on what
 the one before it renders. Within a release, the order below is the order of
 the work.
 
@@ -37,29 +49,34 @@ the work.
 
 **Released on 2026-11-25.**
 
-The `umbra` executable, which lists the render devices, renders on them,
-and prints its version and help, logging its diagnostics to stderr and
-stopping with a fatal error on a CPU below its baseline; the toolchain and
-pinned dependencies, the devcontainer, the git hooks and CI that check
-every commit, the signed release image, and the Developer Certificate of
-Origin.
+- The `umbra` executable. It lists the render devices, renders on them,
+  and prints its version and help. It logs its diagnostics to stderr, and
+  stops with a fatal error on a CPU below its baseline.
+- The toolchain and pinned dependencies.
+- The devcontainer.
+- The git hooks and CI that check every commit.
+- The signed release image.
+- The Developer Certificate of Origin.
 
 ### [0.2.0: the command line settles](https://github.com/sergioffpc/umbra/milestone/8)
 
 **Released on 2026-12-06; 0.2.1 on 2026-12-07.**
 
-The run directory decides what a run does
-([#563](https://github.com/sergioffpc/umbra/issues/563)), the coordinator chooses the film interval
-([#565](https://github.com/sergioffpc/umbra/issues/565)), `umbra join` names a render node ([#569](https://github.com/sergioffpc/umbra/issues/569)), a movie is never
-overwritten ([#567](https://github.com/sergioffpc/umbra/issues/567)), tev is named as a URL ([#562](https://github.com/sergioffpc/umbra/issues/562)), and Ctrl-C is
-confirmed and Ctrl-Z explained ([#568](https://github.com/sergioffpc/umbra/issues/568)).
+- The run directory decides what a run does
+  ([#563](https://github.com/sergioffpc/umbra/issues/563)).
+- The coordinator chooses the film interval
+  ([#565](https://github.com/sergioffpc/umbra/issues/565)).
+- `umbra join` names a render node ([#569](https://github.com/sergioffpc/umbra/issues/569)).
+- A movie is never overwritten ([#567](https://github.com/sergioffpc/umbra/issues/567)).
+- tev is named as a URL ([#562](https://github.com/sergioffpc/umbra/issues/562)).
+- Ctrl-C is confirmed and Ctrl-Z explained ([#568](https://github.com/sergioffpc/umbra/issues/568)).
 
 ### [0.3.0: penumbra, umbra's render farm manager](https://github.com/sergioffpc/umbra/milestone/7)
 
 **Released on 2026-12-09.**
 
-Jobs split into tasks, queued first in, first out, and run as containers
-of umbra's release image by an agent on each host
+penumbra splits jobs into tasks and queues them first in, first out. An
+agent on each host runs the tasks as containers of umbra's release image
 ([ADR 0054](docs/adr/0054-penumbra-is-umbras-render-farm-manager.md),
 [ADR 0055](docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md),
 [ADR 0056](docs/adr/0056-a-tasks-run-directory-decides-its-state.md)).
@@ -78,9 +95,9 @@ of umbra's release image by an agent on each host
 
 The integrator is the code where a mistake is silent: a wrong coordinate
 space, a pdf in the wrong measure, a missing cosine. The types and tests
-that catch those mistakes land before it is written, with the documents
-and the feedback loop that a person or an agent writes it from. The
-integrator's decision is recorded already ([#101](https://github.com/sergioffpc/umbra/issues/101), [ADR 0011](docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)).
+that catch those mistakes land before the integrator is written. So do the
+documents and the feedback loop that a person or an agent writes it from.
+The integrator's decision is recorded already ([#101](https://github.com/sergioffpc/umbra/issues/101), [ADR 0011](docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)).
 
 1. Types: points, vectors and normals typed by their coordinate space
    ([#722](https://github.com/sergioffpc/umbra/issues/722)), then unit-length directions and the measures the integrator
@@ -99,6 +116,8 @@ integrator's decision is recorded already ([#101](https://github.com/sergioffpc/
    ([#733](https://github.com/sergioffpc/umbra/issues/733)).
 
 ### [0.5.0: the path tracer on the CPU](https://github.com/sergioffpc/umbra/milestone/1)
+
+**Released on 2026-12-17.**
 
 umbra shades light end to end on `cpu0`.
 
@@ -133,11 +152,12 @@ umbra shades light end to end on `cpu0`.
 4. Velocity motion blur from USD velocities ([#591](https://github.com/sergioffpc/umbra/issues/591)), for meshes,
    points and volumes.
 5. The evaluation of how the path tracer reaches light that camera paths
-   seldom find: Open PGL path guiding ([#28](https://github.com/sergioffpc/umbra/issues/28)), bidirectional transport by
-   BDPT or VCM ([#587](https://github.com/sergioffpc/umbra/issues/587)) and manifold next event estimation for caustics
-   through glass ([#583](https://github.com/sergioffpc/umbra/issues/583)) reach the same hard light in different ways, and
-   are compared together on the same scenes; a guiding field would be
-   trained at pass boundaries, as adaptive sampling decides
+   seldom find. Three methods reach the same hard light in different ways:
+   Open PGL path guiding ([#28](https://github.com/sergioffpc/umbra/issues/28)), bidirectional transport by BDPT or VCM
+   ([#587](https://github.com/sergioffpc/umbra/issues/587)), and manifold next event estimation for caustics through
+   glass ([#583](https://github.com/sergioffpc/umbra/issues/583)). They are compared together on the same scenes. A
+   guiding field would be trained at pass boundaries, where adaptive
+   sampling decides
    ([ADR 0044](docs/adr/0044-adaptive-sampling-decides-at-pass-boundaries.md)).
 
 ### [0.9.0: camera, film and compositing](https://github.com/sergioffpc/umbra/milestone/5)

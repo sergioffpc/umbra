@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a render node goes through the frames of a run
-// (include/umbra/remote/render_node.h), against a coordinator the test
-// scripts message by message over an InMemoryNetwork, on a stage that
-// renders nothing and records what the render node asks of it.
+// Tests how a render node goes through the frames of a run
+// (include/umbra/remote/render_node.h). The test scripts the coordinator
+// message by message over an InMemoryNetwork. The render node's stage
+// renders nothing, and records what the render node asks of it.
 //
-// A render node syncs frame N+1 on its host while its devices render N, and
-// commits it on its devices only once the coordinator announces N+1, which
-// it does once every pass of N is folded: so a frame's sync is hidden
-// behind the render of the one before, and no device ever holds two
-// frames. A frame's products are checked against the render node's own
-// evaluation of the settings before it commits them.
+// A render node syncs frame N+1 on its host while its devices render frame
+// N. It commits frame N+1 on its devices only once the coordinator
+// announces N+1. The coordinator announces N+1 once every pass of N is
+// folded. So the render of one frame hides the sync of the next, and no
+// device ever holds two frames. Before it commits a frame, the render node
+// checks the announced products against its own evaluation of the
+// settings.
 
 #include <gtest/gtest.h>
 
@@ -51,8 +52,8 @@ namespace {
 
 using ::umbra::cluster::MessageKind;
 
-// What the stage was asked, in order, as lines: "sync 1", "commit 1",
-// "finish 0".
+// Records what the stage was asked, in order, as lines such as "sync 1",
+// "commit 1" and "finish 0".
 class StageLog {
  public:
   void Add(std::string line) {
@@ -69,7 +70,7 @@ class StageLog {
     return lines_;
   }
 
-  // Waits a few seconds at most for `line`; whether it came.
+  // Waits 10 s at most for `line`, and says whether it came.
   [[nodiscard]] bool AwaitLine(std::string_view line) {
     std::unique_lock lock(mutex_);
     return changed_.wait_for(lock, std::chrono::seconds(10), [&] {
@@ -83,7 +84,7 @@ class StageLog {
   std::vector<std::string> lines_;
 };
 
-// A gate the test opens: the stage's FinishFrame waits on it, so that the
+// A gate that the test opens. The stage's FinishFrame waits on it, so the
 // frame renders until the test lets it end.
 class Gate {
  public:
@@ -106,8 +107,8 @@ class Gate {
   bool open_ = false;
 };
 
-// A stage of two devices that renders nothing: each frame's products are
-// `products`, its first device fits every frame, and its second sits out
+// A stage of two devices that renders nothing. Each frame's products are
+// `products`. The first device fits every frame. The second device sits out
 // frame `sits_out`, if any. FinishFrame waits for `finish`, if any.
 class LoggedStage final : public NodeStage {
  public:
@@ -123,10 +124,10 @@ class LoggedStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::optional<double> time_code) override {
+      std::uint32_t /*number*/, std::optional<double> time_code) override {
     synced_ = static_cast<std::uint32_t>(time_code.value_or(0.0));
     log_->Add(std::format("sync {}", synced_));
-    // Its figures name the frame they are of: a sync of frame N counts
+    // The figures name the frame they are of. A sync of frame N counts
     // 100 + N prims.
     figures_[synced_].sync.prims = 100 + synced_;
     return products_;
@@ -159,14 +160,17 @@ class LoggedStage final : public NodeStage {
       finish_->Await();
     }
     log_->Add(std::format("finish {}", rendering_));
-    // cpu0 renders 10 + N passes of frame N's product in 2 s, waiting
-    // 0.25 s of them.
+    // cpu0 renders 10 + N passes of frame N's product in 2 s. It waits
+    // 0.25 s of those 2 s.
     render::ProductStatistics& product =
         figures_[rendering_].products.emplace_back();
     product.render.devices = {{.name = "cpu0",
                                .passes = 10 + rendering_,
+                               .batches = 7,
+                               .batch_time = render::PhaseTime(0.25),
                                .time = render::PhaseTime(2.0),
-                               .waiting = render::PhaseTime(0.25)}};
+                               .waiting = render::PhaseTime(0.25),
+                               .dropped_samples = 0}};
     finished_ = rendering_;
     return {};
   }
@@ -186,17 +190,18 @@ class LoggedStage final : public NodeStage {
   std::vector<std::string> products_;
   Gate* UMBRA_NULLABLE finish_;
   std::optional<std::uint32_t> sits_out_;
-  // The frame synced last, and the frame committed last, each named by its
-  // time code, which the runs of these tests make its number.
+  // The frame synced last, and the frame committed last. Each is named by
+  // its time code, which these tests' runs make equal to its number.
   std::uint32_t synced_ = 0;
   std::uint32_t rendering_ = 0;
-  // The figures of each frame, by its number, and the frame finished last.
+  // The figures of each frame, by its number, and the frame finished
+  // last.
   std::map<std::uint32_t, render::FrameStatistics> figures_;
   std::uint32_t finished_ = 0;
 };
 
-// A render node of two devices serving the coordinator of `network` on a
-// thread of its own, on a LoggedStage.
+// A render node of two devices on a LoggedStage. It serves the
+// coordinator of `network` on its own thread.
 class LoggedRenderNode {
  public:
   LoggedRenderNode(cluster::InMemoryNetwork& network, StageLog& log,
@@ -227,7 +232,7 @@ class LoggedRenderNode {
               });
         }) {}
 
-  // Waits for the run to end, and gives how it ended.
+  // Waits for the run to end, and returns how it ended.
   [[nodiscard]] RunEnd Join() {
     thread_.join();
     return end_;
@@ -238,9 +243,9 @@ class LoggedRenderNode {
   std::thread thread_;
 };
 
-// The next message on `connection` within a few seconds, which must be of
-// `kind`, block requests and figures aside, unless one of those is asked
-// for; its payload.
+// Returns the payload of the next message on `connection` within 10 s.
+// The message must be of `kind`. Block requests and figures are skipped,
+// unless `kind` is one of them.
 std::vector<std::byte> Expect(cluster::Connection& connection,
                               MessageKind kind) {
   const auto until =
@@ -268,9 +273,9 @@ std::vector<std::byte> Expect(cluster::Connection& connection,
   return {};
 }
 
-// The coordinator's end of the render node's connection, once the render
-// node has joined a run of `frames` frames, whose time codes are their
-// numbers, and has been accepted.
+// Returns the coordinator's end of the render node's connection. The
+// render node joins a run of `frames` frames and is accepted. Each frame's
+// time code is its number.
 cluster::Link Admit(cluster::InMemoryNetwork& network, std::uint32_t frames) {
   std::optional<cluster::Link> link;
   while (!link.has_value()) {
@@ -305,6 +310,10 @@ void Announce(cluster::Connection& connection, std::uint32_t frame,
                   .has_value());
 }
 
+// A render node syncs the next frame while one renders, and commits it on
+// its announcement. The run has 2 frames, and frame 0 renders until the
+// test opens the gate. Frame 1 syncs meanwhile. Frame 1 commits only after
+// its announcement.
 TEST(RenderNodeFramesTest,
      SyncsTheNextFrameWhileOneRendersAndCommitsItOnItsAnnouncement) {
   cluster::InMemoryNetwork network;
@@ -320,7 +329,7 @@ TEST(RenderNodeFramesTest,
   ASSERT_TRUE(committed.has_value());
   EXPECT_EQ(committed->frame, 0U);
 
-  // Frame 0 renders until the gate opens: frame 1 syncs meanwhile, and
+  // Frame 0 renders until the gate opens. Frame 1 syncs meanwhile, and
   // waits for its announcement to commit.
   ASSERT_TRUE(log.AwaitLine("sync 1"));
   EXPECT_EQ(log.Lines(),
@@ -343,10 +352,14 @@ TEST(RenderNodeFramesTest,
                                       "finish 0", "commit 1", "finish 1"}));
 }
 
-// Frame N's sync runs while N−1 renders, yet its figures go with N's:
-// the figures sent as N+1 is announced carry the sync of N, its commit and
-// its render, and the load with the first frame alone; the last frame's go
-// as the run ends.
+// A render node sends each frame's figures once the frame is over. Frame
+// N's sync runs while N−1 renders, yet the sync's figures go with frame N.
+// The figures go this way:
+//
+// 1. When the coordinator announces N+1, the render node sends the figures
+//    of frame N: its sync, its commit and its render.
+// 2. Only the first frame's figures carry the load.
+// 3. The last frame's figures go as the run ends.
 TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   cluster::InMemoryNetwork network;
   StageLog log;
@@ -373,10 +386,12 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_EQ(cpu0.commit.held_bytes, 1000U);
   ASSERT_EQ(cpu0.products.size(), 1U);
   EXPECT_EQ(cpu0.products.front().passes, 10U);
+  EXPECT_EQ(cpu0.products.front().batches, 7U);
+  EXPECT_EQ(cpu0.products.front().batch_time, render::PhaseTime(0.25));
   EXPECT_EQ(cpu0.products.front().time, render::PhaseTime(2.0));
-  // Its waits for passes, and the wait from the frame's finish to its end.
+  // cpu0 waits for passes, and waits from the frame's finish to its end.
   EXPECT_GE(cpu0.waiting, render::PhaseTime(0.25));
-  // cpu1 rendered nothing of it.
+  // cpu1 renders nothing of frame 0.
   ASSERT_EQ(first->devices.at(1).products.size(), 1U);
   EXPECT_EQ(first->devices.at(1).products.front().passes, 0U);
   EXPECT_GT(first->peak_rss_bytes, 0U);
@@ -390,7 +405,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_FALSE(last->load.has_value());
   EXPECT_EQ(last->sync.prims, 101U);
   EXPECT_EQ(last->commit, render::PhaseTime(1.5));
-  // cpu1 sat frame 1 out: no render, no wait.
+  // cpu1 sits frame 1 out, so it has no render and no wait.
   EXPECT_EQ(last->devices.at(1).fit, render::CommitFit::kSatOut);
   EXPECT_TRUE(last->devices.at(1).products.empty());
   EXPECT_EQ(last->devices.at(1).waiting, render::PhaseTime(0.0));
@@ -398,6 +413,8 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_EQ(node.Join(), RunEnd::kRunEnded);
 }
 
+// A commit reports each device that fits or sits out a frame. cpu0 fits
+// frame 0 and holds 1000 bytes. cpu1 sits frame 0 out.
 TEST(RenderNodeFramesTest, ReportsEachDeviceThatFitOrSatOutAFrame) {
   cluster::InMemoryNetwork network;
   StageLog log;
@@ -419,6 +436,10 @@ TEST(RenderNodeFramesTest, ReportsEachDeviceThatFitOrSatOutAFrame) {
   EXPECT_EQ(node.Join(), RunEnd::kRunEnded);
 }
 
+// A render node leaves, naming both lists, when the announced products
+// differ from its own. The render node evaluates /Render/beauty and
+// /Render/aux. The coordinator announces /Render/beauty alone. The render
+// node leaves without a commit, and its run fails.
 TEST(RenderNodeFramesTest, LeavesNamingBothListsWhenTheProductsDiffer) {
   cluster::InMemoryNetwork network;
   StageLog log;
@@ -436,7 +457,7 @@ TEST(RenderNodeFramesTest, LeavesNamingBothListsWhenTheProductsDiffer) {
   // The coordinator closes the connection of a render node that left.
   connection.Close();
   EXPECT_EQ(node.Join(), RunEnd::kFailed);
-  // It committed nothing.
+  // The render node commits nothing.
   EXPECT_EQ(log.Lines(), (std::vector<std::string>{"sync 0"}));
 }
 

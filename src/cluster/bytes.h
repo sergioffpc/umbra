@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The protocol's integers as bytes: every one is little-endian
-// (include/umbra/cluster/frame.h), the byte order of every host umbra
-// builds for, so each is copied as it lies in memory, with no swap.
+// The protocol's integers as bytes. Every integer on the wire is
+// little-endian (include/umbra/cluster/frame.h). Every host that umbra
+// builds for is little-endian too. So each integer is copied as it lies in
+// memory, with no byte swap.
 
 #pragma once
 
@@ -29,7 +30,7 @@ void PutBytes(const T& value, std::span<std::byte, sizeof(T)> out) {
   std::ranges::copy(std::as_bytes(std::span(&value, 1)), out.begin());
 }
 
-// The T whose little-endian bytes are `bytes`.
+// Reads a T from its little-endian bytes, `bytes`.
 template <typename T>
   requires std::is_trivially_copyable_v<T>
 [[nodiscard]] T GetBytes(std::span<const std::byte, sizeof(T)> bytes) {

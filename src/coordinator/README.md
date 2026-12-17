@@ -1,121 +1,158 @@
 # coordinator
 
 The coordinator of a distributed render
-(`docs/adr/0035-only-the-render-node-renders.md`): what orchestrates it,
-with no scene, no render index and no device. It reads the render settings
-through the USD bridge, `umbra::ext::usd`, without Hydra, hands out the
-passes of each product frame to the render nodes of `remote`, folds their
-partial films into one film per product frame, and denoises and writes the
-products through `render`. It runs over the connections of `cluster`, and
-depends on `core`, `cluster`, `device`, `remote`, `render`, `resume`,
-`ext::usd`, `ext::json`, for the report's line, and `ext::oiio`, for the
+(`docs/adr/0035-only-the-render-node-renders.md`). It orchestrates the
+render, and holds no scene, no render index and no device. It reads the
+render settings through the USD bridge, `umbra::ext::usd`, without Hydra. It
+hands out the passes of each product frame to the render nodes of `remote`.
+It folds their partial films into one product film per product frame. It
+denoises and writes the products through `render`.
+
+The coordinator runs over the connections of `cluster`. It depends on `core`,
+`cluster`, `device`, `remote`, `render`, `resume` and `ext::usd`. It also
+depends on `ext::json`, for the report's line, and on `ext::oiio`, for the
 compression its writes report.
 
-It opens the stage, reads its render settings at every frame and the
-layers it used, for their digests, through `ext::usd`'s `Scene`, and closes
-it before the run begins, so that it holds no scene while the run renders.
-`Scene` keeps OpenUSD's headers inside the bridge, so the coordinator is
-built without exceptions and RTTI, as every module but the bridges and the
-render delegate is; it must reach no Hydra library, no render delegate and
-no device's backend, which `forge lint --only modules` checks.
+The coordinator opens the stage through the `Scene` of `ext::usd`. It reads
+the render settings at every frame, and the layers the stage used, for
+their digests. It closes the stage before the run begins, so it holds no
+scene while the run renders. `Scene` keeps OpenUSD's headers inside the
+bridge. The coordinator is thus built without exceptions and RTTI, like
+every module but the bridges and the render delegate. It reaches no Hydra
+library, no render delegate and no device's backend.
+`forge lint --only modules` checks this.
 
 Public headers (`include/umbra/coordinator/`). Code outside the module
-includes only `coordinator.h` and `frame_report.h` (`apps/umbra`); the
-others but `products.h` are public so that their tests reach them, since
-a test exercises a module's public interface only (**Testing policy** in
-`CONTRIBUTING.md`), and each of these parts, the ledger of passes, the
-fold of films, the choice of T, the cluster map, is checked apart, where
-a run through `Coordinate` could not reach its edges:
+includes only `coordinator.h` and `frame_report.h`, from `apps/umbra`. The
+other headers but `products.h` are public so that their tests reach them. A
+test exercises a module's public interface only (**Testing policy** in
+`CONTRIBUTING.md`). Each part is checked apart: the ledger of passes, the
+fold of films, the choice of T and the cluster map. A run through
+`Coordinate` could not reach their edges.
 
-- `coordinator.h`: `Coordinate`, the run of a distributed render with the
-  render nodes that connect to it at any time, each accepted only when the
-  identity of the stage it opened is the coordinator's
-  (`render::StageIdentity`), refused otherwise, naming what differs: the
-  run, the frames one after another, the blocks of passes from each product
-  frame's counter, sized by the render node's rate measured from its partial
-  films and its T, the films let go one at a time per product and folded as
-  their chunks arrive, the display and the progress lines of the product
-  frames, the denoise and the products' files of each frame while the next
-  renders; the render nodes lost or that leave, whose passes are handed out
-  again, the run waiting for another once it has none with a cluster,
-  failing without; the run failing a frame that fits no device of any render
-  node in it; the run's checkpoint, written from its own films every
-  interval, as it suspends, as it loses its last render node without a
-  cluster and as a frame cannot be written, which fails the run at once, a
-  suspend that stops every render node, a cancel, and the resume of a run
-  from its checkpoint (`RunCheckpoints`, `RunRequest::control`); the figures
-  of what it folded, of the render nodes that joined, and of those turned
-  away; and each frame's report, once its write has ended and its render
-  nodes' figures are in. Its tests, against a render node of the render
-  delegate in the same process, are in `tests/coordinator/`.
+- `coordinator.h` owns the coordinator's theory: joining, handing out
+  passes, folding films, frames one after another, losses, checkpoints and
+  resume.
+  - `Coordinate`: the run of a distributed render with the render nodes
+    that connect to it at any time. It accepts a render node only when the
+    stage identity of the stage it opened is the coordinator's
+    (`render::StageIdentity`). It refuses the others, naming what differs.
+  - Blocks of passes: each comes from a product frame's ledger. The render
+    node's rate, measured from its partial films, and its T size the block.
+  - Films: the coordinator grants one film at a time per product, and folds
+    it as its chunks arrive.
+  - Frames one after another: each frame is denoised and written while the
+    next renders. The display and the progress lines follow the product
+    frames.
+  - Losses: the passes of a render node lost or gone are handed out again.
+    With a cluster, the run waits for another render node once it has none.
+    Without one, the run fails. A frame that fits no device of any render
+    node fails the run.
+  - Checkpoints: the run writes its checkpoint from its own films every
+    interval and as it suspends. It writes the checkpoint too as it loses
+    its last render node without a cluster, and as a frame cannot be
+    written. A frame that cannot be written fails the run at once.
+  - `RunCheckpoints` and `RunRequest::control`: a suspend that stops every
+    render node, a cancel, and the resume of a run from its checkpoint.
+  - `RunFigures`: what the coordinator folded, the render nodes that joined,
+    and those turned away.
+  - `FrameEnded`: each frame's report, once its write has ended and its
+    render nodes' figures are in.
+  - The tests run against a render node of the render delegate in the same
+    process, in `tests/coordinator/`.
 - `cancel_confirmation.h`: `CancelConfirmation`, the confirmation of a
-  run's cancel: a first SIGINT, counted by `RunControl`, starts a cancel
-  pending for 5 s of the coordinator's clock, its countdown at the end of
-  the progress line, or one log line off a terminal; a second within them
-  requests the cancel, and without one it lapses.
+  run's cancel. `RunControl` counts a first SIGINT. It starts a cancel that
+  stays pending for 5 s of the coordinator's clock. The countdown shows at
+  the end of the progress line, or as one log line off a terminal. A second
+  SIGINT within the 5 s requests the cancel. Without one, the cancel lapses.
 - `cluster_map.h`: `ClusterMap`, what each render node and each of its
-  devices did over the run, read from the frames' reports and logged once
-  the run ends: passes, their percentages of the render's and of the
-  render node's, rates and time waiting for work.
-- `film_fold.h`: `FilmFold`, the two films of a product, reserved at the
-  start of the run for its largest frame, into which each partial film folds
-  chunk by chunk, from the current film into the second, the two swapping at
-  its end, or, resumed, from its checkpoint's film; a film cut short is
-  discarded with the second film, and gives back its passes. It grants one
-  render node at a time the right to send a film of the product, the others
-  in the order they asked.
-- `film_interval.h`: `FilmIntervalOf` and `FilmCosts`, how the
-  coordinator chooses each render node's film interval T: each film's cost,
-  from its grant to its fold, smoothed per product, and T = N·C/f, the
-  shortest that keeps the films of the N render nodes within f = 10% of
-  the coordinator's time, from 1 s to 60 s.
-- `frame_report.h`: `FrameReport`, a frame of a distributed render once
-  it is over: what the coordinator measured of each render node and the
-  figures each sent, its products' writes; its summary line, its hints,
-  each naming the render node it is about, and its line of the report,
-  `render_nodes` holding every render node's raw figures, a lost one's
-  only what the coordinator measured.
-- `pass_ledger.h`: `PassLedger`, where each pass of a product frame is:
-  not yet handed out, held by the render node it was handed to until a
-  film of it folds, returned by a render node lost or gone, which the next
-  block takes first, or folded; a product frame resumed starts with its
-  checkpoint's passes folded.
-- `product_progress.h`: `ProductProgress`, the passes of a product frame
-  its progress line counts: those folded, plus, per render node, those its
-  heartbeats say it finished that no folded film holds yet; a lost render
-  node's are taken back off.
+  devices did over the run. It is read from the frames' reports and logged
+  once the run ends. It gives the passes, their share of the render's
+  passes and of the render node's, the rates and the time spent waiting for
+  work.
+- `product_film.h`: `ProductFilm`, the product film.
+  - It holds two buffers of a product, reserved at the start of the run for
+    the product's largest frame.
+  - Each partial film folds into it chunk by chunk, from the current buffer
+    into the second. The two swap at the fold's end. A resumed product film
+    starts from its checkpoint's film.
+  - A film cut short is discarded with the second buffer, and gives back its
+    passes.
+  - It grants one render node at a time the right to send a film of the
+    product. The others wait in the order they asked.
+- `film_interval.h`: `FilmIntervalOf` and `FilmCosts`, how the coordinator
+  chooses each render node's film interval T.
+  - Each film's cost runs from its grant to its fold, and is smoothed per
+    product.
+  - T = N·C/f is the shortest interval that keeps the films of the N render
+    nodes within f = 10% of the coordinator's time. T stays from 1 s to
+    60 s.
+- `frame_report.h`: `FrameReport`, a frame of a distributed render once it
+  is over.
+  - It holds what the coordinator measured of each render node, the figures
+    each sent, and the writes of the frame's products.
+  - It gives the frame's summary line, and its hints, each naming the render
+    node it is about.
+  - It gives the warning of the samples the devices dropped as not finite,
+    with their total and the device that dropped the most.
+  - It gives the frame's line of the report. `render_nodes` holds every
+    render node's raw figures. A lost render node has only what the
+    coordinator measured.
+- `pass_ledger.h`: `PassLedger`, where each pass of a product frame is.
+  - Not yet handed out.
+  - Held by the render node it was handed to, until a film of it folds.
+  - Returned by a render node lost or gone. The next block takes returned
+    passes first.
+  - Folded. A resumed product frame starts with its checkpoint's passes
+    folded.
+- `product_progress.h`: `ProductProgress`, the passes that a product
+  frame's progress line counts. It counts the passes folded. It adds, per
+  render node, the passes its heartbeats report finished that no product
+  film holds yet. A lost render node's passes are taken back off.
 - `products.h`: `ProductsOf`, the render products of a frame as the
-  coordinator writes them: the RenderSettings prim read without Hydra,
-  described to the render module, which converts it as it does the render
-  delegate's (`include/umbra/render/settings_products.h`), each file then
-  resolved against the run's directory and prepared for writing.
+  coordinator writes them. The RenderSettings prim is read without Hydra,
+  and described to the render module. The render module converts it as it
+  converts the render delegate's
+  (`include/umbra/render/settings_products.h`). Each file is then resolved
+  against the run's directory, and prepared for writing.
 
-Private headers (`src/coordinator/`): `members.h`, `Members`, the render
-nodes of a run, joining and accepted: the listener's thread that accepts
-their connections, the run each is sent, the check of its join against the
-coordinator's identity, the round of the connections, one message of each at
-a time, that the coordinator's thread receives by, the heartbeats it sends
-each render node from a thread of its own, the silence it loses one for, and
-the watchdog that closes a connection whose send makes no progress;
-`checkpoints.h`, `Checkpoints`, the run's checkpoints on the coordinator:
-the periodic one, written on a thread of its own while the coordinator
-answers its render nodes, and the one written at once as the run stops;
-`film_display.h`, `FilmDisplay`, a product frame on the display, from its
-folded film, copied into buffers of the display's own between two folds,
-since the films swap at every fold; `product_film.h`, `ProductFilm`, a
-product frame on the coordinator, its ledger of passes and its films, the
-frame of the run's checkpoint taken from them and the resume of a product
-frame from one; `frame_run.h`, `FrameRun`, one frame of the run as its
-rounds go, each acting on one event among the render nodes, until the frame
-ends; `frame_passes.h`, `FramePasses`, the passes of one frame, from the
-block that hands each out to the partial film that folds it;
-`frame_measures.h`, `FrameMeasures`, what the coordinator measures of each
-render node over one frame, from which its blocks are sized and its entry of
-the frame's report is made; `frame_write.h`, `FrameWrite`, the denoise and
-write of a frame folded whole, on a thread of its own while the next frame
-renders; `run.h`, `Run`, the run once it is prepared, its frames one after
-another, each handed out, written while the next renders, then reported.
-`coordinator.cc` holds `Coordinate` and the run's preparation: the stage's
-opening and reading, the films' reservation and where the run starts.
+Private headers (`src/coordinator/`):
+
+- `members.h`: `Members`, the render nodes of a run, joining and accepted.
+  - The listener's thread accepts their connections. Each render node is
+    sent the run, and its join is checked against the coordinator's stage
+    identity.
+  - The coordinator's thread receives in rounds over the connections, one
+    message of each at a time.
+  - A thread of its own sends each render node heartbeats. A render node
+    silent for too long is lost.
+  - A watchdog closes a connection whose send makes no progress.
+- `checkpoints.h`: `Checkpoints`, the run's checkpoints on the coordinator.
+  The periodic checkpoint is written on a thread of its own, while the
+  coordinator answers its render nodes. The checkpoint as the run stops is
+  written at once.
+- `film_display.h`: `FilmDisplay`, a product frame on the display. Between
+  two folds, it copies the product film into buffers of the display's own,
+  since the buffers swap at every fold. It converts the light to ACEScg.
+- `product_frame_state.h`: `ProductFrameState`, a product frame on the
+  coordinator: its ledger of passes and its product film. It makes the
+  frame of the run's checkpoint from them, and resumes a product frame from
+  a checkpoint.
+- `frame_run.h`: `FrameRun`, one frame of the run, round by round. Each
+  round acts on one event among the render nodes, until the frame ends.
+- `frame_passes.h`: `FramePasses`, the passes of one frame, from the block
+  that hands each out to the partial film that folds it.
+- `frame_measures.h`: `FrameMeasures`, what the coordinator measures of each
+  render node over one frame. The coordinator sizes the render node's blocks
+  from it, and makes the render node's entry of the frame's report.
+- `frame_write.h`: `FrameWrite`, the write of a frame folded whole. It
+  converts to ACEScg, denoises and writes, on a thread of its own, while the
+  next frame renders.
+- `run.h`: `Run`, the run once it is prepared. It renders the frames one
+  after another. It hands out each frame, writes it while the next renders,
+  and then reports it.
+
+`coordinator.cc` holds `Coordinate` and the run's preparation. It opens and
+reads the stage, reserves the films, and finds where the run starts.
 `frame_run.cc`, `frame_passes.cc` and `frame_measures.cc` each define the
-class of the header of their name.
+class of the header with their name.

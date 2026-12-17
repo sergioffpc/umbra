@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The display's one out-of-line member, so that its vtable has one home;
-// the interface is in include/umbra/render/display.h.
+// The display's one out-of-line member. It gives the display's vtable one
+// home. The interface is in include/umbra/render/display.h.
 
 #include "umbra/render/display.h"
 

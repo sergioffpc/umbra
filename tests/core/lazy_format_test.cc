@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks that a LazyFormat makes the message std::format would, and that it
-// formats nothing until Format is called: the second property is why it
-// exists, since a call that succeeds must not pay for (or allocate) the
-// message of an error it never returns.
+// Checks two properties of a LazyFormat. It makes the message std::format
+// would make. It formats nothing until Format is called. The second
+// property is why LazyFormat exists. A call that succeeds must not pay for
+// the message of an error it never returns, nor allocate it.
 
 #include "umbra/core/lazy_format.h"
 
@@ -19,7 +19,7 @@ namespace {
 
 // A value that counts the times it is formatted into `formats`.
 struct Counted {
-  // Incremented by every format; the test owns it.
+  // The count, incremented by every format. The test owns it.
   int* formats;
 };
 
@@ -29,6 +29,7 @@ struct Counted {
 // Formats a Counted as "counted", and counts it.
 template <>
 struct std::formatter<umbra::core::Counted> : std::formatter<std::string_view> {
+  // Writes "counted" into the context's output, and counts the call.
   std::format_context::iterator format(const umbra::core::Counted& counted,
                                        std::format_context& context) const {
     ++*counted.formats;
@@ -45,6 +46,8 @@ std::string Formatted(const LazyFormat& message) { return message.Format(); }
 // Leaves `message` unformatted, as a call that succeeds does.
 void Unformatted(const LazyFormat& /*message*/) {}
 
+// A LazyFormat makes the message std::format would. "cannot {} device {}"
+// with "use" and 3 gives "cannot use device 3".
 TEST(LazyFormatTest, FormatsItsArgumentsWhenAsked) {
   const std::string_view verb = "use";
   const int ordinal = 3;
@@ -53,14 +56,16 @@ TEST(LazyFormatTest, FormatsItsArgumentsWhenAsked) {
             "cannot use device 3");
 }
 
+// A format string without arguments formats to itself.
 TEST(LazyFormatTest, FormatsAStringWithoutArguments) {
   EXPECT_EQ(
       Formatted(LazyFormat("cannot create a stream", std::make_format_args())),
       "cannot create a stream");
 }
 
-// The formatter of an argument never runs while the message is left
-// unformatted, and runs exactly once when it is formatted.
+// A LazyFormat formats nothing until Format is called. The formatter of an
+// argument never runs while the message stays unformatted. It runs once
+// when the message is formatted.
 TEST(LazyFormatTest, FormatsNothingUntilAsked) {
   int formats = 0;
   const Counted counted{.formats = &formats};

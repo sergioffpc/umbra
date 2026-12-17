@@ -3,7 +3,7 @@
 """Every header assumes pointers non-null.
 
 A header wraps everything after its includes in UMBRA_ASSUME_NONNULL_BEGIN and
-UMBRA_ASSUME_NONNULL_END, each once and on its own line, so that pointers are
+UMBRA_ASSUME_NONNULL_END, each once and on its own line. Its pointers are then
 non-null unless marked UMBRA_NULLABLE. The safety header, which defines the
 macros, is the only exception.
 

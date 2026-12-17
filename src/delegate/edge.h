@@ -1,28 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render delegate's edge: where the exceptions of OpenUSD, and of the
-// standard library under it, stop. The delegate derives from Hydra's
-// classes, so it is built with exceptions, as the bridges are; the modules
-// that call it, the render node's service and the umbra program among
-// them, are built without, and an exception that reached one would end the
-// process in std::terminate instead of in an error its caller reports once
+// The edge of the render delegate is where the exceptions of OpenUSD, and of
+// the standard library under it, stop. The render delegate derives from
+// Hydra's classes, so it is built with exceptions, as the bridges are. The
+// modules that call it are built without exceptions. The render node's
+// service and the umbra program are among them. An exception that reached
+// one of them would end the process in std::terminate. The caller could not
+// report it once as an error
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md,
 // docs/adr/0032-a-bridge-is-not-a-gateway.md, rule 2).
 //
-// So every public function of the delegate that reaches OpenUSD runs its
-// body through AtEdge, which turns what it throws into a core::Error. A
-// public function that does not is one that cannot throw: an accessor that
-// gives a reference to what the session holds, or one that reaches OpenUSD
-// only through another public function, which catches. The session's
-// destructor is the one exception: it cannot return an error, and it
-// destroys OpenUSD's objects, whose destructors are noexcept, as every C++
-// destructor is unless declared otherwise, so that a throw there would end
-// in std::terminate wherever it were caught.
+// So every public function of the render delegate that reaches OpenUSD runs
+// its body through AtEdge. AtEdge turns what the body throws into a
+// core::Error. A public function that skips AtEdge cannot throw:
 //
-// The error names the library a function drives: "Hydra" for the frame's
-// functions, which run the render index and its task, and "OpenUSD" for
-// those that only read the stage.
+// - an accessor that gives a reference to what the session holds;
+// - a function that reaches OpenUSD only through another public function,
+//   which catches.
+//
+// The session's destructor is the one exception to the rule. It cannot
+// return an error. It destroys OpenUSD's objects, whose destructors are
+// noexcept, as every C++ destructor is unless declared otherwise. A throw
+// there would end in std::terminate wherever it were caught.
+//
+// The error names the library a function drives. The frame's functions run
+// the render index and its task, and name "Hydra". The functions that only
+// read the stage name "OpenUSD".
 
 #pragma once
 
@@ -40,10 +44,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
 
-// Runs `body`, which gives a std::expected of core::Error, and gives what it
-// gives; an exception it throws comes back instead as an error of kInternal,
-// "<library>: <what>", `library` naming what threw ("OpenUSD", "Hydra"), or
-// "<library>: an unknown exception" for one that is not a std::exception.
+// Runs `body`, which returns a std::expected of core::Error, and returns its
+// result. An exception that `body` throws comes back as an error of
+// kInternal instead. Its message is "<library>: <what>", where `library`
+// names what threw ("OpenUSD", "Hydra"). An exception that is not a
+// std::exception gives "<library>: an unknown exception".
 template <typename Body>
   requires std::is_invocable_v<Body>
 std::invoke_result_t<Body> AtEdge(std::string_view library, Body&& body) {

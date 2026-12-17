@@ -13,20 +13,25 @@ find_package(OpenQMC CONFIG REQUIRED)
 
 umbra_add_loadable_module(umbra_device_gpu_backend
   SOURCES module.cc accel.cc device.cc held.cc instances.cc light.cc
-          pipeline.cc prototype.cc render.cc support.cc
+          light_record.cc pipeline.cc prototype.cc render.cc rows.cc
+          support.cc
           # The decision to refit or rebuild a prototype's GAS, the base
           # color of each material, resolved as it is committed, the camera
           # model, which the host makes for each render product, the film's
-          # layout, which it plans for it, and the words of the messages
-          # every device fails a commit with.
+          # layout, which it plans for it, the copy of the spectral tables,
+          # which it uploads, and the words of the messages every device
+          # fails a commit with.
           "${PROJECT_SOURCE_DIR}/src/camera/camera_rays.cc"
           "${PROJECT_SOURCE_DIR}/src/device/accel_update.cc"
           "${PROJECT_SOURCE_DIR}/src/device/film_layout.cc"
           "${PROJECT_SOURCE_DIR}/src/device/held_prims.cc"
           "${PROJECT_SOURCE_DIR}/src/device/image.cc"
           "${PROJECT_SOURCE_DIR}/src/material/base_color.cc"
+          "${PROJECT_SOURCE_DIR}/src/spectrum/spectral_tables.cc"
   HEADERS camera core device film integrator light material math sampling
-  LINK umbra::ext::cuda umbra::ext::optix Imath::Imath OpenQMC::OpenQMC)
+          spectrum
+  LINK umbra::ext::cuda umbra::ext::optix Imath::Imath OpenQMC::OpenQMC
+       umbra_spectral_tables)
 set_target_properties(umbra_device_gpu_backend PROPERTIES
   OUTPUT_NAME umbra-gpu
   LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib")

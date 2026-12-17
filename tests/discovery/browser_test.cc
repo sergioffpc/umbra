@@ -1,23 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the render node's half of discovery (see
-// include/umbra/discovery/browser.h), the state machine that looks for the
-// coordinator of the render node's cluster, keeps it while its records live,
-// and says when to connect to it. It takes the time and the messages the
-// render node hears as arguments, so each test plays the link: it builds a
-// coordinator's announcement and goodbye with the bridge's encoders
-// (include/umbra/ext/mdns/records.h), decodes them as the render node's socket
-// would, and steps the time. No socket is opened and no test sleeps.
+// Tests the browser, the render node's half of discovery
+// (include/umbra/discovery/browser.h). The browser is a state machine. It
+// looks for the coordinator of the render node's cluster. It keeps the
+// coordinator while the coordinator's records live, and says when to
+// connect to it.
 //
-// The times checked are RFC 6762's, independent of the code: a first query
-// 20 to 120 ms after the start, then queries one second apart and at least
-// twice as far apart each time, up to an hour (section 5.2); refreshes of a
-// record at 80%, 85%, 90% and 95% of its TTL, each up to 2% of it late
-// (section 5.2); a cache that forgets a record at the end of its TTL, or at
-// once on a goodbye (section 10.1). The SRV record of an announcement lives
-// 120 s (section 10). The waits between tries to connect, 1, 2, 4 and up
-// to 30 seconds, are ADR 0024's.
+// The browser takes the time and the messages that the render node hears
+// as arguments. So each test plays the link:
+//
+// 1. The test builds a coordinator's announcement or goodbye with the
+//    bridge's encoders (include/umbra/ext/mdns/records.h).
+// 2. The test decodes the message as the render node's socket would.
+// 3. The test steps the time.
+//
+// No test opens a socket, and no test sleeps.
+//
+// The times that the tests check come from RFC 6762, not from the code:
+//
+// - The first query goes 20 to 120 ms after the start (section 5.2).
+// - The next queries go one second apart, then at least twice as far apart
+//   each time, up to an hour (section 5.2).
+// - A record is refreshed at 80%, 85%, 90% and 95% of its TTL. Each
+//   refresh is at most 2% of the TTL late (section 5.2).
+// - A cache forgets a record at the end of its TTL, or at once on a
+//   goodbye (section 10.1).
+// - The SRV record of an announcement lives 120 s (section 10).
+//
+// The waits between tries to connect come from ADR 0024: 1, 2, 4 and up to
+// 30 seconds.
 
 #include "umbra/discovery/browser.h"
 
@@ -50,17 +62,20 @@ using ::umbra::ext::mdns::Message;
 // The TTL of an announced SRV record (RFC 6762, section 10).
 constexpr seconds kSrvTtl{120};
 
-// An arbitrary start, far from the clock's epoch.
+// The start of every test, an arbitrary time far from the clock's epoch.
 const Clock::time_point kStart = Clock::time_point{} + hours(1);
 
-// The coordinator's address, a second address of it on another interface,
-// and another machine's.
+// The coordinator's address.
 constexpr Ipv4Address kCoordinatorAddress{.octets = {192, 168, 1, 7}};
+
+// A second address of the coordinator, on another interface.
 constexpr Ipv4Address kSecondAddress{.octets = {10, 0, 0, 7}};
+
+// The address of another machine.
 constexpr Ipv4Address kOtherAddress{.octets = {192, 168, 1, 8}};
 
-// The instance of `cluster` served by `host` on `port`, whose TXT record
-// gives umbra's version as a coordinator announces it.
+// Returns the instance of `cluster` that `host` serves on `port`. Its TXT
+// record gives umbra's version, as a coordinator announces it.
 Instance MakeInstance(std::string cluster, std::string host,
                       std::uint16_t port) {
   return {
@@ -69,17 +84,18 @@ Instance MakeInstance(std::string cluster, std::string host,
       .host = std::move(host),
       .port = port,
       .addresses = {kCoordinatorAddress},
-      .txt = {{.key = "umbra", .value = "0.1.0"}},
+      .txt = {{.key = "version", .value = "0.1.0"}},
   };
 }
 
-// The coordinator of the cluster `render`.
+// Returns the coordinator of the cluster `render`.
 Instance RenderCoordinator() {
   return MakeInstance("render", "render-01", 41234);
 }
 
-// `bytes`, as the socket that heard them decodes them; an empty query when
-// either step fails, which fails the test.
+// Returns `bytes` as the socket that hears them decodes them. When the
+// encoding or the decoding fails, the test fails, and the result is an
+// empty message.
 Message Heard(const std::expected<std::vector<std::byte>, core::Error>& bytes) {
   EXPECT_TRUE(bytes.has_value());
   if (!bytes.has_value()) {
@@ -90,18 +106,18 @@ Message Heard(const std::expected<std::vector<std::byte>, core::Error>& bytes) {
   return std::move(message).value_or(Message{});
 }
 
-// `instance`'s announcement, as heard.
+// Returns the announcement of `instance`, as the render node hears it.
 Message Announcement(const Instance& instance) {
   return Heard(ext::mdns::EncodeAnnouncement(instance));
 }
 
-// `instance`'s goodbye, as heard.
+// Returns the goodbye of `instance`, as the render node hears it.
 Message Goodbye(const Instance& instance) {
   return Heard(ext::mdns::EncodeGoodbye(instance));
 }
 
-// The coordinator RenderCoordinator announces, as the render node finds it at
-// kCoordinatorAddress.
+// Returns the coordinator that RenderCoordinator announces, as the render
+// node finds it at kCoordinatorAddress.
 Coordinator ExpectedCoordinator() {
   return {
       .host = "render-01",
@@ -110,8 +126,8 @@ Coordinator ExpectedCoordinator() {
   };
 }
 
-// A browser of the cluster `render` that has found its coordinator at
-// `now`, which is ready at once.
+// Returns a browser of the cluster `render` that finds its coordinator at
+// `now`. The coordinator is ready at once.
 Browser FoundAt(Clock::time_point now) {
   Browser browser("render", 7, kStart);
   const std::vector<BrowseEvent> events = browser.Receive(
@@ -120,17 +136,18 @@ Browser FoundAt(Clock::time_point now) {
   return browser;
 }
 
-// The coordinator `browser` offers at `now`, compared by host and port, or
-// a coordinator with no host when it offers none.
+// Returns the coordinator that `browser` offers at `now`. When the browser
+// offers none, the result is a coordinator with no host.
 Coordinator ReadyAt(const Browser& browser, Clock::time_point now) {
   return browser.Ready(now).value_or(Coordinator{});
 }
 
-// A render node asks the link at once, after a random 20 to 120 ms so that
-// render nodes started together do not ask in step, then backs off: the first
-// two queries are a second apart, each interval twice the one before,
-// until they are an hour apart (section 5.2). A coordinator that starts
-// later announces itself unsolicited, so slow queries lose nothing.
+// The browser's queries back off from one second apart to an hour apart
+// (section 5.2). The first query goes after a random 20 to 120 ms, so that
+// render nodes started together do not ask in step. The first two queries
+// go a second apart. Each interval is then at least twice the one before,
+// up to an hour. Slow queries lose nothing, because a coordinator that
+// starts later announces itself unasked.
 TEST(BrowserTest, QueriesBackOffFromOneSecondToAnHour) {
   Browser browser("render", 7, kStart);
   Clock::time_point now = browser.Deadline();
@@ -157,8 +174,8 @@ TEST(BrowserTest, QueriesBackOffFromOneSecondToAnHour) {
   EXPECT_EQ(intervals.back(), hours(1));
 }
 
-// The first query's wait is drawn anew by each render node, within 20 to 120
-// ms.
+// Each browser draws its own wait before the first query, from 20 to
+// 120 ms. Browsers of 16 seeds do not all draw the same wait.
 TEST(BrowserTest, FirstQueryWaitIsRandom) {
   std::vector<Clock::time_point> firsts;
   for (std::uint64_t seed = 0; seed < 16; ++seed) {
@@ -170,9 +187,10 @@ TEST(BrowserTest, FirstQueryWaitIsRandom) {
   EXPECT_NE(std::ranges::min(firsts), std::ranges::max(firsts));
 }
 
-// The announcement of `render._umbra._tcp.local.` is the cluster's
-// coordinator: its SRV record gives the host and port, and the source of
-// the message is the address to connect to. It is ready at once.
+// The announcement of `render._umbra._tcp.local.` gives the coordinator
+// of the cluster `render`. Its SRV record gives the host and the port. The
+// source of the message is the address to connect to. The coordinator is
+// ready at once.
 TEST(BrowserTest, FindsTheCoordinatorOfItsCluster) {
   Browser browser("render", 7, kStart);
   const Clock::time_point heard = kStart + seconds(1);
@@ -190,8 +208,9 @@ TEST(BrowserTest, FindsTheCoordinatorOfItsCluster) {
             "render-01 (192.168.1.7:41234)");
 }
 
-// Instance labels compare without regard to ASCII case (RFC 1034, section
-// 3.1): the cluster `Render` is the cluster `render`.
+// Cluster names compare without regard to ASCII case, as instance labels
+// do (RFC 1034, section 3.1). A browser of the cluster `Render` finds the
+// coordinator of `render`.
 TEST(BrowserTest, ClusterNamesIgnoreCase) {
   Browser browser("Render", 7, kStart);
 
@@ -202,8 +221,9 @@ TEST(BrowserTest, ClusterNamesIgnoreCase) {
   EXPECT_EQ(events.at(0).kind, BrowseEventKind::kFound);
 }
 
-// Several clusters share a network: a render node hears every announcement of
-// `_umbra._tcp`, and ignores every coordinator but its own cluster's.
+// The browser ignores the coordinators of other clusters. Several clusters
+// can share a network, and the render node hears every announcement of
+// `_umbra._tcp`. An announcement of the cluster `lighting` finds nothing.
 TEST(BrowserTest, IgnoresAnotherClustersCoordinator) {
   Browser browser("render", 7, kStart);
 
@@ -216,7 +236,8 @@ TEST(BrowserTest, IgnoresAnotherClustersCoordinator) {
   EXPECT_FALSE(browser.Ready(kStart).has_value());
 }
 
-// Queries change nothing: the render node learns only from responses.
+// The browser learns only from responses, and queries change nothing. A
+// coordinator's probe finds nothing.
 TEST(BrowserTest, IgnoresQueries) {
   Browser browser("render", 7, kStart);
 
@@ -228,12 +249,12 @@ TEST(BrowserTest, IgnoresQueries) {
   EXPECT_FALSE(browser.Ready(kStart).has_value());
 }
 
-// The records do not decide whether a render node and a coordinator pair;
-// the handshake does, by their builds
-// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). So a
-// coordinator whose TXT record holds what the render node does not read,
-// here the `proto` of a build before that decision and another umbra
-// version, is found once and offered at once, as any other.
+// The browser offers a coordinator whatever its TXT record holds. The
+// handshake decides whether a render node and a coordinator pair, by their
+// builds (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). The
+// records do not decide it. Here the TXT record holds keys that the render
+// node does not read: `proto` and another umbra version. The browser finds
+// the coordinator once and offers it at once.
 TEST(BrowserTest, OffersACoordinatorWhateverItsTxtRecordHolds) {
   Browser browser("render", 7, kStart);
   Instance instance = RenderCoordinator();
@@ -255,9 +276,9 @@ TEST(BrowserTest, OffersACoordinatorWhateverItsTxtRecordHolds) {
   EXPECT_EQ(browser.Ready(kStart + seconds(1)), ExpectedCoordinator());
 }
 
-// A coordinator that ends its run withdraws its records at a TTL of 0
-// (section 10.1): the render node forgets it at once, rather than at the end of
-// the TTL, and has no coordinator to connect to.
+// The browser forgets a coordinator at once when the coordinator says
+// goodbye. A coordinator that ends its run withdraws its records at a TTL of
+// 0 (section 10.1). The browser then has no coordinator to offer.
 TEST(BrowserTest, ForgetsACoordinatorThatSaysGoodbye) {
   Browser browser = FoundAt(kStart);
 
@@ -270,9 +291,9 @@ TEST(BrowserTest, ForgetsACoordinatorThatSaysGoodbye) {
   EXPECT_FALSE(browser.Ready(kStart + seconds(5)).has_value());
 }
 
-// A goodbye withdraws only the records of the machine that sends it: one
-// for the cluster's name from another host and port, such as an old
-// coordinator's, leaves the one the render node keeps.
+// A goodbye withdraws only the records of the machine that sends it. A
+// goodbye of the cluster `render` from another host and port, such as an
+// old coordinator's, leaves the browser's coordinator in place.
 TEST(BrowserTest, KeepsItsCoordinatorOnAnotherMachinesGoodbye) {
   Browser browser = FoundAt(kStart);
 
@@ -284,8 +305,9 @@ TEST(BrowserTest, KeepsItsCoordinatorOnAnotherMachinesGoodbye) {
   EXPECT_EQ(ReadyAt(browser, kStart + seconds(5)), ExpectedCoordinator());
 }
 
-// Without a goodbye, as when a coordinator fails, the render node keeps the
-// coordinator for the TTL of its SRV record, 120 s, and forgets it then.
+// The browser forgets a coordinator when the coordinator's records expire.
+// With no goodbye, as when a coordinator fails, the browser keeps the
+// coordinator for the TTL of its SRV record, 120 s.
 TEST(BrowserTest, ForgetsACoordinatorWhoseRecordsExpire) {
   Browser browser = FoundAt(kStart);
 
@@ -299,8 +321,8 @@ TEST(BrowserTest, ForgetsACoordinatorWhoseRecordsExpire) {
   EXPECT_FALSE(browser.Ready(kStart + kSrvTtl).has_value());
 }
 
-// A new announcement of the same coordinator renews its records: it lives
-// a TTL from the last one heard.
+// A new announcement of the same coordinator renews its records. The
+// coordinator lives one TTL from the last announcement heard.
 TEST(BrowserTest, AnAnnouncementRenewsTheCoordinator) {
   Browser browser = FoundAt(kStart);
   const Clock::time_point renewed = kStart + seconds(100);
@@ -315,9 +337,9 @@ TEST(BrowserTest, AnAnnouncementRenewsTheCoordinator) {
   EXPECT_EQ(browser.Poll(renewed + kSrvTtl).size(), 1U);
 }
 
-// The render node sends its continuous queries until they are an hour apart,
-// from kStart; returns the time after the last, with the next one more
-// than half an hour away.
+// Sends the browser's continuous queries from kStart until they are an hour
+// apart. Returns a time just after the last query, when the next query is
+// more than half an hour away.
 Clock::time_point QueryUntilHourly(Browser& browser) {
   Clock::time_point now = browser.Deadline();
   while (now < kStart + hours(3)) {
@@ -327,11 +349,12 @@ Clock::time_point QueryUntilHourly(Browser& browser) {
   return now - hours(1) + milliseconds(1);
 }
 
-// So that a coordinator still there answers before its records expire, a
-// render node asks again at 80%, 85%, 90% and 95% of their TTL, each up to 2%
-// of the TTL late (section 5.2), and not again before they expire. The browser
-// is first queried until its continuous queries are an hour apart, so that
-// every query due in the TTL is a refresh.
+// The browser refreshes its coordinator at 80%, 85%, 90% and 95% of the
+// records' TTL (section 5.2). So a coordinator that is still there answers
+// before its records expire. Each refresh is at most 2% of the TTL late.
+// No other query is due before the records expire. The test first queries
+// until the continuous queries are an hour apart. So every query due within
+// the TTL is a refresh.
 TEST(BrowserTest, RefreshesTheCoordinatorAt80To95PercentOfItsTtl) {
   Browser browser("render", 7, kStart);
   const Clock::time_point heard = QueryUntilHourly(browser);
@@ -351,10 +374,11 @@ TEST(BrowserTest, RefreshesTheCoordinatorAt80To95PercentOfItsTtl) {
   EXPECT_FALSE(browser.IsQueryDue(heard + kSrvTtl - milliseconds(1)));
 }
 
-// A render node that cannot connect, as to a failed coordinator whose
-// announcement a cache still holds, tries again after 1, 2, 4 and up to 30
-// seconds (ADR 0024): fast enough to join a coordinator that was only
-// slow, without flooding one that is gone.
+// After a failure to connect, the browser offers the coordinator again
+// after 1, 2, 4 and up to 30 seconds (ADR 0024). A failure comes, for
+// example, from a failed coordinator whose announcement a cache still
+// holds. The waits are short enough to join a coordinator that is only
+// slow. They are long enough not to flood one that is gone.
 TEST(BrowserTest, TriesToConnectAgainAfter1To30Seconds) {
   Browser browser = FoundAt(kStart);
   Clock::time_point now = kStart;
@@ -366,20 +390,23 @@ TEST(BrowserTest, TriesToConnectAgainAfter1To30Seconds) {
         << wait;
     EXPECT_LE(browser.Deadline(), now + seconds(wait)) << wait;
     now += seconds(wait);
-    // Keep the coordinator's records alive, as its answers to the render node's
-    // refreshes would.
+    // The test keeps the coordinator's records alive, as the coordinator's
+    // answers to the refreshes would.
     static_cast<void>(browser.Receive(Announcement(RenderCoordinator()),
                                       kCoordinatorAddress, now));
   }
   EXPECT_EQ(ReadyAt(browser, now), ExpectedCoordinator());
 }
 
-// A coordinator that refuses the render node at the handshake, as one of
-// another build of umbra, would refuse it on every try, so it is not
-// offered again while it is known; the render node's warning
-// is then once per coordinator. A new coordinator of the cluster is tried
-// at once, and so is the same one once it said goodbye and announced
-// itself again, as a coordinator restarted on another build would.
+// The browser does not offer again a coordinator that refused the render
+// node, while the coordinator is known. Such a coordinator, of another build
+// of umbra for example, refuses the render node on every try. So the render
+// node warns once per coordinator. The browser offers two coordinators at
+// once:
+//
+// - the same coordinator, once it says goodbye and announces itself again,
+//   as a coordinator restarted on another build does;
+// - a new coordinator of the cluster.
 TEST(BrowserTest, ACoordinatorThatRefusedIsNotOfferedAgain) {
   Browser browser = FoundAt(kStart);
   ASSERT_EQ(ReadyAt(browser, kStart), ExpectedCoordinator());
@@ -408,9 +435,10 @@ TEST(BrowserTest, ACoordinatorThatRefusedIsNotOfferedAgain) {
   EXPECT_EQ(ReadyAt(browser, replaced).host, "render-02");
 }
 
-// A new coordinator of the cluster, on another host or port, replaces the
-// old one and is tried at once, with the wait after a failure back at 1 s:
-// it has not failed yet.
+// The browser offers a new coordinator of the cluster at once. The new
+// coordinator is on another host or port, and replaces the old one. The old
+// coordinator failed 4 times. The wait after the new coordinator's first
+// failure is back at 1 s, because the new coordinator had not failed.
 TEST(BrowserTest, ANewCoordinatorIsTriedAtOnce) {
   Browser browser = FoundAt(kStart);
   Clock::time_point now = kStart;
@@ -438,9 +466,10 @@ TEST(BrowserTest, ANewCoordinatorIsTriedAtOnce) {
   EXPECT_EQ(ReadyAt(browser, now + seconds(1)), fresh);
 }
 
-// A coordinator on two interfaces of the link is heard from two addresses.
-// It is one coordinator, named by its host and port, still reached at the
-// address first heard, and not found again.
+// A coordinator heard from a second address is the same coordinator. A
+// coordinator on two interfaces of the link is heard from two addresses.
+// The host and the port name the coordinator. The browser does not find it
+// again, and still reaches it at the address heard first.
 TEST(BrowserTest, ACoordinatorHeardOnASecondAddressIsTheSame) {
   Browser browser = FoundAt(kStart);
 
@@ -452,10 +481,11 @@ TEST(BrowserTest, ACoordinatorHeardOnASecondAddressIsTheSame) {
   EXPECT_EQ(ReadyAt(browser, kStart + seconds(1)).address, kCoordinatorAddress);
 }
 
-// A render node that has joined its coordinator holds it and is offered nothing
-// while it renders for it; once it leaves, the coordinator is offered
-// again a second later, time enough to hear the goodbye of one that ended
-// its run.
+// The browser offers a joined coordinator again only after the render node
+// leaves it. While the render node renders for its coordinator, the
+// browser offers nothing. Once the render node leaves, the browser offers
+// the coordinator again a second later. That second is time enough to hear
+// the goodbye of a coordinator that ended its run.
 TEST(BrowserTest, AJoinedCoordinatorIsOfferedAgainOnlyAfterLeaving) {
   Browser browser = FoundAt(kStart);
   browser.Joined(ExpectedCoordinator());
@@ -468,9 +498,10 @@ TEST(BrowserTest, AJoinedCoordinatorIsOfferedAgainOnlyAfterLeaving) {
   EXPECT_EQ(ReadyAt(browser, left + seconds(1)), ExpectedCoordinator());
 }
 
-// The coordinator a render node joined ends its run and says goodbye; the next
-// coordinator of the cluster is found and offered, so a long-lived render node
-// serves one run after another (ADR 0024).
+// The browser offers the cluster's next coordinator after the joined one
+// says goodbye. So a long-lived render node serves one run after another
+// (ADR 0024). Here the joined coordinator ends its run and says goodbye.
+// The next coordinator, on port 41300, is found and offered.
 TEST(BrowserTest, ServesTheNextCoordinatorAfterAGoodbye) {
   Browser browser = FoundAt(kStart);
   browser.Joined(ExpectedCoordinator());

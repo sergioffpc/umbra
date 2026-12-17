@@ -2,15 +2,24 @@
 # Copyright The Umbra Authors
 """Imath is named only in umbra::math and in the bridges of ext.
 
-umbra's code names umbra's math types; Imath is the framework underneath,
-named only in the module ``umbra::math`` (``include/umbra/math/``,
-``src/math/``) and in the bridges (``include/umbra/ext/``, ``src/ext/``)
+umbra's code names umbra's math types. Imath is the framework underneath
 (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md and
-docs/adr/0067-the-rest-of-imath-carries-its-space.md). A C++ file anywhere
-else fails when it writes ``Imath::``, includes an ``Imath/`` header,
-writes ``using namespace Imath``, or names ``imath_internal``, the one way
-to the conversions between umbra's math types and Imath's, which the types
-keep private. Comments are not read: a comment may tell what Imath does.
+docs/adr/0067-the-rest-of-imath-carries-its-space.md). Only two places name
+it:
+
+- the module ``umbra::math``: ``include/umbra/math/`` and ``src/math/``;
+- the bridges: ``include/umbra/ext/`` and ``src/ext/``.
+
+A C++ file anywhere else fails when it:
+
+- writes ``Imath::``;
+- includes an ``Imath/`` header;
+- writes ``using namespace Imath``;
+- names ``imath_internal``.
+
+``imath_internal`` is the one way to the conversions between umbra's math
+types and Imath's, which the types keep private. This validator reads no
+comments, so a comment may tell what Imath does.
 
 Usage: python3 -m checks.imath [--staged] [--json FILE] [PATH...]
 """

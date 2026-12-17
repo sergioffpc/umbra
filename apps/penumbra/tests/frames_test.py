@@ -8,9 +8,14 @@ from penumbra import frames
 
 
 class FramesTest(unittest.TestCase):
-    """Names as umbra gives them to run directories and stats files."""
+    """Names of run directories and stats files, as umbra gives them."""
 
     def test_time_codes_are_the_shortest_fixed_decimal(self):
+        """A time code is written as its shortest decimal, in fixed notation.
+
+        Whole numbers have no point, negative zero is 0, and 1e20 is written in
+        full.
+        """
         self.assertEqual(
             [frames.time_code_text(t) for t in (1.0, 2.5, 0.1, -5.0, -0.0)],
             ["1", "2.5", "0.1", "-5", "0"],
@@ -18,17 +23,30 @@ class FramesTest(unittest.TestCase):
         self.assertEqual(frames.time_code_text(1e20), "100000000000000000000")
 
     def test_a_run_directory_is_named_after_its_frames_and_step(self):
+        """A run directory is named after its first and last frames, and step.
+
+        A step of 1 is left out. Negative time codes keep their signs.
+        """
         self.assertEqual(frames.frames_name(1, 24, 1), "1-24")
         self.assertEqual(frames.frames_name(1, 23, 2), "1-23x2")
         self.assertEqual(frames.frames_name(-5, -1, 0.5), "-5--1x0.5")
 
     def test_a_stats_file_is_named_after_its_frame(self):
+        """A stats file is named after its frame's number.
+
+        The whole part is padded to four digits, a fraction follows, and the
+        default time has no number.
+        """
         self.assertEqual(frames.stats_file(1), "stats.0001.json")
         self.assertEqual(frames.stats_file(12.5), "stats.0012.5.json")
         self.assertEqual(frames.stats_file(-5), "stats.-005.json")
         self.assertEqual(frames.stats_file(None), "stats.json")
 
     def test_chunks_are_consecutive_frames(self):
+        """Chunks are consecutive frames, and the last may hold fewer.
+
+        Five frames in chunks of 2 give two chunks of 2 and one of 1.
+        """
         self.assertEqual(
             frames.chunks([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]
         )

@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of a product frame's ledger of passes on the coordinator
-// (include/umbra/coordinator/pass_ledger.h): blocks are cut from the passes not
-// yet handed out, each render node holds what it was handed until a film of it
-// folds, and a render node lost or gone returns what it holds, which the next
-// blocks take before any new pass: what a render node holds is what it returns.
-// A product frame resumed from a checkpoint hands out only the passes it lacks.
+// Tests the coordinator's ledger of the passes of one product frame
+// (include/umbra/coordinator/pass_ledger.h). The tests check four
+// properties:
+//
+// 1. The ledger cuts blocks from the passes it has not handed out.
+// 2. A render node holds the passes of its blocks until a partial film of
+//    them folds.
+// 3. A render node that is lost or gone returns exactly the passes it
+//    holds. The next blocks take those passes before any new pass.
+// 4. A product frame resumed from a checkpoint hands out only the passes it
+//    lacks.
 
 #include "umbra/coordinator/pass_ledger.h"
 
@@ -24,12 +29,16 @@ namespace {
 using ::umbra::device::PassBatch;
 using ::umbra::device::PassRanges;
 
-// A block's passes, as its first and the one after its last.
+// A block's passes, as a half-open range: its first pass, and the pass
+// after its last.
 using Passes = std::pair<std::uint32_t, std::uint32_t>;
 
-// The passes of `batch`.
+// Returns the range of passes of `batch` as a pair, for comparison.
 Passes PassesOf(PassBatch batch) { return {batch.first, batch.end}; }
 
+// The ledger cuts blocks in order from the passes it has not handed out.
+// Of 5 passes, blocks of 2 and of 4 take passes 0 to 5. The next block is
+// empty.
 TEST(PassLedgerTest, CutsBlocksInOrderUntilNoPassIsLeft) {
   PassLedger ledger(5);
   EXPECT_EQ(PassesOf(ledger.Take(1, 2)), (Passes{0, 2}));
@@ -38,6 +47,9 @@ TEST(PassLedgerTest, CutsBlocksInOrderUntilNoPassIsLeft) {
   EXPECT_EQ(ledger.PassesLeft(), 0U);
 }
 
+// A render node holds the passes of its blocks that no partial film has
+// folded. Render node 1 takes passes 0 to 4 and 6 to 8, and passes 0 to 3
+// fold. It returns pass 3 and passes 6 and 7.
 TEST(PassLedgerTest, ARenderNodeHoldsWhatNoFilmOfItHasFolded) {
   PassLedger ledger(8);
   static_cast<void>(ledger.Take(1, 4));
@@ -50,6 +62,9 @@ TEST(PassLedgerTest, ARenderNodeHoldsWhatNoFilmOfItHasFolded) {
   EXPECT_EQ(ledger.Return(3), PassRanges());
 }
 
+// A render node that is gone returns the passes it held, and they count as
+// left. Render node 1 holds passes 1 to 4 after pass 0 folds. Those 3
+// passes return.
 TEST(PassLedgerTest, ARenderNodeGoneReturnsWhatItHeld) {
   PassLedger ledger(8);
   static_cast<void>(ledger.Take(1, 4));
@@ -57,10 +72,13 @@ TEST(PassLedgerTest, ARenderNodeGoneReturnsWhatItHeld) {
   ledger.Folded(1, PassRanges{{.first = 0, .end = 1}});
   EXPECT_EQ(ledger.Return(1), (PassRanges{{.first = 1, .end = 4}}));
   EXPECT_EQ(ledger.PassesLeft(), 3U);
-  // A render node gone twice returns nothing the second time.
+  // A render node that goes twice returns nothing the second time.
   EXPECT_EQ(ledger.Return(1), PassRanges());
 }
 
+// The next blocks take returned passes before any pass not handed out. A
+// block takes one range at most, so the returned passes 0 and 3 come in two
+// blocks.
 TEST(PassLedgerTest, ReturnedPassesGoBeforeNewOnes) {
   PassLedger ledger(10);
   static_cast<void>(ledger.Take(1, 2));
@@ -68,7 +86,8 @@ TEST(PassLedgerTest, ReturnedPassesGoBeforeNewOnes) {
   static_cast<void>(ledger.Take(2, 2));
   ledger.Folded(1, PassRanges{{.first = 1, .end = 3}});
   static_cast<void>(ledger.Return(1));
-  // Passes 0 and 3 came back; 6 to 10 were never handed out.
+  // Render node 1 returns passes 0 and 3. Passes 6 to 10 are not handed
+  // out yet.
   EXPECT_EQ(PassesOf(ledger.Take(2, 4)), (Passes{0, 1}));
   EXPECT_EQ(PassesOf(ledger.Take(2, 4)), (Passes{3, 4}));
   EXPECT_EQ(PassesOf(ledger.Take(2, 4)), (Passes{6, 10}));
@@ -77,6 +96,9 @@ TEST(PassLedgerTest, ReturnedPassesGoBeforeNewOnes) {
             (PassRanges{{.first = 0, .end = 1}, {.first = 3, .end = 10}}));
 }
 
+// A product frame resumed from a checkpoint hands out only the passes it
+// lacks. Of 10 passes, the checkpoint holds 0 to 3 and 5 to 7. The blocks
+// take passes 3 to 5, then 7 to 10.
 TEST(PassLedgerTest, AResumedProductFrameHandsOutOnlyThePassesItLacks) {
   PassLedger ledger(10,
                     PassRanges{{.first = 0, .end = 3}, {.first = 5, .end = 7}});

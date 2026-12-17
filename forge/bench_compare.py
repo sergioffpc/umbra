@@ -2,23 +2,31 @@
 # Copyright The Umbra Authors
 """Compares the results of two benchmark runs, case by case.
 
-Each run is a results file of forge bench, or a commit: a ref names the
+Each run is a results file of forge bench, or a commit. A ref names the
 newest results file of its commit in build/bench/results, smoke runs left
-out, preferring, for the base, one of the new run's machine, suite and
-label. The cases of the two runs are matched by machine, executable and
-name, since the CPU's and the GPU's executables register the same names,
-and each pair gets a row: the two medians of the time of an iteration, their
-ratio (new / base, none against a base median of 0), the two interquartile
-ranges and a verdict:
+out. For the base, a results file of the new run's machine, suite and label
+is preferred.
 
-- ``within noise``: the IQR bands [Q₁, Q₃] of the two overlap, or the
-  medians differ by less than 2 %; the runs do not tell the two apart;
+The cases of the two runs are matched by machine, executable and name. The
+executable is part of the match because the CPU's and the GPU's
+executables register the same names. Each pair of cases gets a row:
+
+- the two medians of the time of an iteration;
+- their ratio, new / base, with none against a base median of 0;
+- the two interquartile ranges;
+- a verdict.
+
+The verdicts:
+
+- ``within noise``: the IQR bands [Q₁, Q₃] of the two cases overlap, or
+  the medians differ by less than 2 %. The runs do not tell the two apart.
 - ``faster`` or ``slower``: otherwise, by the medians.
 
 A case of one run only is listed as ``only in base`` or ``only in new``.
-The comparison is informative: it exits 0 whatever the verdicts, and 1 only
-when a run cannot be read. With --markdown FILE it also appends the table,
-as Markdown, to FILE (a CI job's summary, $GITHUB_STEP_SUMMARY).
+
+The comparison is informative. It exits 0 whatever the verdicts, and 1 only
+when a run cannot be read. With --markdown FILE, it also appends the table
+as Markdown to FILE: a CI job's summary, $GITHUB_STEP_SUMMARY.
 
 Usage: python3 -m forge bench --compare BASE NEW [--markdown FILE]
 """
@@ -57,8 +65,8 @@ class Row:
             case is only in the new run.
         new_median: The median of the new run, in seconds; None when the
             case is only in the base.
-        ratio: new_median / base_median, None for a case of one run or
-            a base median of 0.
+        ratio: new_median / base_median; None for a case of one run, or
+            for a base median of 0.
         base_iqr: The base's interquartile range, in seconds, if any.
         new_iqr: The new run's interquartile range, in seconds, if any.
     """
@@ -73,8 +81,11 @@ class Row:
 
 
 def ratio_of(base: Mapping[str, Any], new: Mapping[str, Any]) -> float | None:
-    """Returns new median / base median; None when the base's is 0, which
-    no ratio measures against."""
+    """Returns new median / base median.
+
+    Returns None when the base median is 0, since no ratio measures against
+    0.
+    """
     if base["median"] <= 0:
         return None
     return new["median"] / base["median"]
@@ -83,8 +94,9 @@ def ratio_of(base: Mapping[str, Any], new: Mapping[str, Any]) -> float | None:
 def verdict(base: Mapping[str, Any], new: Mapping[str, Any]) -> str:
     """Returns the verdict on a case from its base and new results.
 
-    The medians' change is compared with NOISE times the base's, not as a
-    ratio, so that a base median of 0 needs no division."""
+    The medians' change is compared with NOISE times the base median, not
+    as a ratio. A base median of 0 then needs no division.
+    """
     change = new["median"] - base["median"]
     overlap = new["q1"] <= base["q3"] and base["q1"] <= new["q3"]
     if overlap or abs(change) < NOISE * base["median"]:
@@ -93,8 +105,9 @@ def verdict(base: Mapping[str, Any], new: Mapping[str, Any]) -> str:
 
 
 def compare(base: Mapping[str, Any], new: Mapping[str, Any]) -> list[Row]:
-    """Returns a row per case of two runs, matched by machine, executable
-    and name.
+    """Returns a row for each case of two runs.
+
+    The cases are matched by machine, executable and name.
 
     Args:
         base: The results of the base run.
@@ -259,7 +272,7 @@ def results_of(ref: str, like: Mapping[str, Any] | None) -> pathlib.Path:
 
     Args:
         ref: The commit.
-        like: The other run, if known: a file of its machine, suite and
+        like: The other run, if known. A file of its machine, suite and
             label is preferred.
 
     Raises:

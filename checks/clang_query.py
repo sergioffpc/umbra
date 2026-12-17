@@ -3,16 +3,28 @@
 """The clang-query rules of checks/queries/ over translation units.
 
 Each rule file checks/queries/umbra-<rule>.query binds its matches to the
-rule's name, umbra-<rule>. A match in umbra's own code is an error unless the
-line carries ``// NOLINT(umbra-<rule>): <reason>`` or the line before it
-``// NOLINTNEXTLINE(umbra-<rule>): <reason>``; a suppression without a reason
-does not count.
+rule's name, umbra-<rule>. A match in umbra's own code is an error, unless
+a NOLINT suppresses it:
+
+- ``// NOLINT(umbra-<rule>): <reason>`` on the line;
+- ``// NOLINTNEXTLINE(umbra-<rule>): <reason>`` on the line before it.
+
+A suppression without a reason does not count.
+
+The unit rules are umbra-unit-field, umbra-unit-parameter, umbra-unit-return
+and umbra-unit-geometry. They warn instead of failing while some modules
+carry raw numbers for their quantities
+(docs/adr/0069-quantities-carry-their-unit.md, rule 10). umbra-unit-geometry
+covers the angles and the lengths. It fails in the migrated modules,
+GEOMETRY_MODULES, whose angles and lengths carry their units. The unit rules
+exempt the bridges of ext/ and the encoders of the wire and of the files. A
+raw number is what those boundaries take.
 
 Usage: python3 -m checks.clang_query [-p BUILD_DIR] TU...
 """
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 import concurrent.futures
 import os
 import pathlib
@@ -37,7 +49,58 @@ MESSAGES = {
     "with an explicit underlying type",
     "umbra-predicate-name": "a function returning bool is a predicate named "
     "Is, Has, Can, Should, Contains or Equals...",
+    "umbra-unit-field": "raw number or string data member named for a unit "
+    "or a role; use a Quantity, an Index, a Count or an enum class",
+    "umbra-unit-parameter": "raw number or string parameter named for a unit "
+    "or a role; use a Quantity, an Index, a Count or an enum class",
+    "umbra-unit-return": "function named for a unit or a role returns a raw "
+    "number or string; return a Quantity, an Index, a Count or an enum class",
+    "umbra-unit-geometry": "raw number named for an angle or a length; use "
+    "core::Radians, core::Meters or math::RayParameter",
 }
+# The rule of the angles and the lengths.
+GEOMETRY_RULE = "umbra-unit-geometry"
+# The unit rules. They warn rather than fail, except GEOMETRY_RULE in the
+# migrated modules.
+UNIT_RULES = frozenset(
+    {
+        "umbra-unit-field",
+        "umbra-unit-parameter",
+        "umbra-unit-return",
+        GEOMETRY_RULE,
+    }
+)
+# The migrated modules: their angles and lengths carry their units, and
+# GEOMETRY_RULE fails in them.
+GEOMETRY_MODULES = (
+    "camera",
+    "delegate",
+    "film",
+    "integrator",
+    "light",
+    "math",
+    "sampling",
+    "spectrum",
+)
+# The directories of those modules' sources and public headers.
+GEOMETRY_PATHS = tuple(
+    f"{parent}/{module}/"
+    for module in GEOMETRY_MODULES
+    for parent in ("src", "include/umbra")
+)
+# What the unit rules exempt: the bridges, and the encoders of the wire and
+# of the files, where a raw number is what the boundary takes.
+UNIT_EXEMPT = (
+    "src/ext/",
+    "include/umbra/ext/",
+    "include/umbra/cluster/frame.h",
+    "src/cluster/bytes.h",
+    "src/cluster/frame.cc",
+    "src/remote/figures_wire.",
+    "src/remote/protocol.cc",
+    "src/remote/wire.h",
+    "src/resume/checkpoint_file.cc",
+)
 # Code that is not umbra's own: the build trees and the dependencies.
 FOREIGN_DIRS = ("build/", "third_party/")
 
@@ -102,6 +165,31 @@ def is_suppressed(path: str, line: int, rule: str) -> bool:
     return nolint.suppresses(current, previous, rule)
 
 
+def is_exempt(path: str, rule: str) -> bool:
+    """Returns whether a rule leaves a file of umbra's out."""
+    return rule in UNIT_RULES and path.startswith(UNIT_EXEMPT)
+
+
+def is_warning(failure: report.Failure) -> bool:
+    """Returns whether a match warns rather than fails."""
+    if failure.rule not in UNIT_RULES:
+        return False
+    migrated = failure.file is not None and failure.file.startswith(
+        GEOMETRY_PATHS
+    )
+    return not (failure.rule == GEOMETRY_RULE and migrated)
+
+
+def partition(
+    found: Iterable[report.Failure],
+) -> tuple[list[report.Failure], list[report.Failure]]:
+    """Returns the failures and the warnings among matches, each sorted."""
+    matches = list(found)
+    errors = [f for f in matches if not is_warning(f)]
+    warnings = [f for f in matches if is_warning(f)]
+    return sorted(errors, key=str), sorted(warnings, key=str)
+
+
 def violations(output: str) -> set[report.Failure]:
     """Returns the unsuppressed matches in umbra's code of clang-query output.
 
@@ -118,7 +206,11 @@ def violations(output: str) -> set[report.Failure]:
         line = int(match.group("line"))
         rule = match.group("rule")
         column = int(match.group("column"))
-        if path is None or is_suppressed(path, line, rule):
+        if (
+            path is None
+            or is_exempt(path, rule)
+            or is_suppressed(path, line, rule)
+        ):
             continue
         message = MESSAGES.get(rule, "matched")
         errors.add(
@@ -135,17 +227,19 @@ def run(translation_units: Sequence[str], build_dir: pathlib.Path) -> int:
         build_dir: The build tree holding compile_commands.json.
 
     Returns:
-        The process exit status: 0 when no rule matches, 1 otherwise.
+        The process exit status: 0 when every match is a warning, 1 otherwise.
     """
-    errors: set[report.Failure] = set()
+    found: set[report.Failure] = set()
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for output, error in pool.map(
             lambda tu: query(tu, build_dir), translation_units
         ):
-            errors |= violations(output)
+            found |= violations(output)
             if error:
-                errors.add(error)
-    return report.fail("clang-query rules violated", sorted(errors, key=str))
+                found.add(error)
+    errors, warnings = partition(found)
+    report.warn("clang-query unit rules matched", warnings)
+    return report.fail("clang-query rules violated", errors)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -156,7 +250,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             None.
 
     Returns:
-        The process exit status: 0 when no rule matches, 1 otherwise.
+        The process exit status: 0 when every match is a warning, 1 otherwise.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(

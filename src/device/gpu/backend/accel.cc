@@ -5,14 +5,14 @@
 // the structures are, and include/umbra/device/accel_update.h for when one
 // is built, refitted or rebuilt.
 //
-// 1. Ask OptiX how much memory the build needs: the output, and a
-//    temporary buffer for a build anew or a smaller one for an update.
+// 1. Ask OptiX how much memory the build needs. It needs the output, and
+//    a temporary buffer. An update needs a smaller temporary buffer.
 // 2. Allocate the temporary buffer and, for a build anew, the output.
-// 3. Queue the build on the device's stream and wait for it, so that the
-//    temporary buffer and the build's inputs can be freed when it returns.
+// 3. Queue the build on the device's stream, and wait for it. The
+//    temporary buffer and the build's inputs can then be freed.
 // 4. Keep the handle OptiX returns, and the output it points into.
-// 5. Count the build or update, and its time on the host's clock from the
-//    sizing to the end of the wait, into the GPU's tally.
+// 5. Count the build or update into the GPU's tally. Count its time too,
+//    on the host's clock, from the sizing to the end of the wait.
 
 #include "accel.h"
 
@@ -36,8 +36,8 @@ using ext::cuda::DeviceBuffer;
 namespace {
 
 // Runs a build or an update of `inputs` into `output`, with the scratch
-// memory `temp`, and waits for it: its handle once the GPU has finished.
-// `temp` is freed by the caller as soon as this returns.
+// memory `temp`, and waits for it. Returns the handle once the GPU has
+// finished. The caller frees `temp` as soon as Run returns.
 Result<OptixTraversableHandle> Run(const Gpu& gpu,
                                    const OptixAccelBuildOptions& options,
                                    std::span<const OptixBuildInput> inputs,

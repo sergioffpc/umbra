@@ -2,15 +2,15 @@
 # Copyright The Umbra Authors
 """The forge command line: see forge.cli.
 
-Every step is echoed to stderr before it runs, and the command stops at the
-first step that fails, with its exit status.
+forge echoes every step to stderr before the step runs. The command stops
+at the first step that fails, with that step's exit status.
 
 Usage: python3 -m forge COMMAND [OPTION...]
        python3 -m forge help [COMMAND]
 """
 
-# Python fixes the name of a package's entry point, which is not a valid
-# module name.
+# Python fixes the name of a package's entry point, and that name is not a
+# valid module name.
 # pylint: disable=invalid-name
 
 import sys

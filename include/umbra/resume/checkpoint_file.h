@@ -1,39 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The checkpoint of a run as a file: `checkpoint` in the run directory
-// (include/umbra/resume/run_directory.h), one multipart OpenEXR file
-// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
-// docs/adr/0030-a-run-writes-into-its-own-directory.md). This file owns its
-// layout. What a checkpoint holds, and why, is in
-// include/umbra/render/checkpoint.h.
+// The checkpoint of a run as a file. The file is `checkpoint` in the run
+// directory (include/umbra/resume/run_directory.h), one multipart OpenEXR
+// file (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
+// docs/adr/0030-a-run-writes-into-its-own-directory.md). This header owns
+// the file's layout. include/umbra/render/checkpoint.h says what a
+// checkpoint holds, and why.
 //
 // The file holds one frame, the frame in progress, since frames render one
 // after another (docs/adr/0036-frames-render-one-after-another.md). For each
-// product of that frame it has one part of its count plane, each pixel's
-// samples, then one part per render var, named "<product>/<var>", the product
-// by its index in the render settings ("0/color", and "0/umbra:samples" for the
-// counts: kSamplesVar). Each part is a float32 image of the var's channels, or
-// of the one channel of the counts, over the product's data window, compressed
-// with ZIP. OpenEXR requires the parts of one file to share their display
-// window, and the products may each have a resolution of their own: every
-// part's display window is the widest width and the tallest height among the
-// products, and its product's resolution is an attribute. Every part's header
-// carries:
+// product of that frame, the file has these parts:
+// 1. one part of the product's count plane, the samples of each pixel;
+// 2. one part per render var.
+//
+// A part is named "<product>/<var>", the product by its index in the render
+// settings. Examples are "0/color", and "0/umbra:samples" for the counts
+// (kSamplesVar). Each part is a float32 image over the product's data
+// window, compressed with ZIP. The image holds the var's channels, or the
+// one channel of the counts.
+//
+// OpenEXR requires the parts of one file to share their display window.
+// The products may each have their own resolution. So every part's display
+// window takes the widest width and the tallest height among the products.
+// An attribute holds the product's own resolution.
+//
+// Every part's header carries these attributes:
 //
 //   umbra:frame             the frame's time code (absent at the default
 //                           time)
 //   umbra:product           the product's index in the render settings
-//   umbra:file              its file, once its frame has started
+//   umbra:file              the product's file, once its frame has started
 //   umbra:var               the var's name, or kSamplesVar for the counts
-//   umbra:resolution        the product's resolution: "1920 1080"; a
-//                           checkpoint without it has each part's display
-//                           window the product's resolution
+//   umbra:value             what the part's floats are: "CIE XYZ" for a var
+//                           of light
+//   umbra:resolution        the product's resolution: "1920 1080"
 //   umbra:samplesPerPixel   the passes the product renders in all
-//   umbra:passes            the passes its means average
-//   umbra:passRanges        which ones, as half-open ranges: "[0,4) [12,16)"
-//   umbra:version           umbra's version, and the commit it was built
-//   umbra:commit            from (empty when unknown)
+//   umbra:passes            the passes the part's means average
+//   umbra:passRanges        those passes, as half-open ranges:
+//                           "[0,4) [12,16)"
+//   umbra:version           umbra's version
+//   umbra:commit            the commit umbra was built from (empty when
+//                           unknown)
 //   umbra:scene             the scene's canonical path (CanonicalScenePath)
 //   umbra:settings          the render settings prim's path
 //   umbra:layers            one line per layer of the stage: its SHA-1, two
@@ -42,11 +50,17 @@
 //                           size in bytes, its modification time in
 //                           nanoseconds since the epoch, and its path
 //
-// The file has no `.exr` suffix, so that a glob of the run's images never
-// takes it for a frame; tev and `oiiotool --info` read it by its contents.
-// It is written beside the old one, flushed and renamed over it, so a crash
-// leaves the previous checkpoint whole. A resumed run reads it back
-// (include/umbra/resume/resume.h).
+// A part without umbra:value holds its var's own channels. A run whose film
+// holds light does not resume from a checkpoint that holds light as RGB. A
+// checkpoint without
+// umbra:resolution has each part's display window as the product's
+// resolution.
+//
+// The file has no `.exr` suffix, so a glob of the run's images never takes
+// it for a frame. tev and `oiiotool --info` read it by its contents.
+// WriteCheckpoint writes the new file beside the old one, flushes it and
+// renames it over the old one. A crash thus leaves the previous checkpoint
+// whole. A resumed run reads the file back (include/umbra/resume/resume.h).
 
 #pragma once
 
@@ -65,11 +79,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::resume {
 
-// What a checkpoint says of the run it belongs to, besides its frame: what
-// a resumed run must match to continue it.
+// What a checkpoint says of its run, besides the frame. A resumed run must
+// match the identity to continue the run.
 struct CheckpointIdentity {
-  // umbra's version, and the commit it was built from, abbreviated; empty
-  // when unknown.
+  // umbra's version, and the abbreviated commit it was built from. The
+  // commit is empty when unknown.
   std::string umbra;
   std::string commit;
   // The scene's canonical path, as CanonicalScenePath gives it.
@@ -80,29 +94,33 @@ struct CheckpointIdentity {
   std::vector<render::LayerDigest> layers;
 };
 
-// The scene at `path`, as the command line gives it, by its canonical path:
-// absolute, with no "." or "..", and with every symlink that exists on the
-// way resolved, so that every spelling of one file, from any working
-// directory, gives the same path. A run directory is named after the
-// scene's file name only, so two files of one name in two directories share
-// it; their canonical paths tell them apart. The path as given when it
-// cannot be resolved.
+// The canonical path of the scene at `path`, as the command line gives it.
+// The canonical path is absolute, has no "." or "..", and resolves every
+// symlink that exists on the way. So every spelling of one file, from any
+// working directory, gives the same path. A run directory takes only the
+// scene's file name. Two files of one name in two directories thus share a
+// run directory, and their canonical paths tell them apart. Returns the
+// path as given when it cannot be resolved.
 [[nodiscard]] std::string CanonicalScenePath(std::string_view path);
 
-// The umbra:var of the part that holds a product's count plane: a name no
-// RenderVar prim, nor AOV, can have, since neither holds a colon.
+// The umbra:var of the part that holds a product's count plane. No
+// RenderVar prim or AOV can have this name, since neither name holds a
+// colon.
 inline constexpr std::string_view kSamplesVar = "umbra:samples";
 
-// Writes the checkpoint of `frame`, the frame in progress of the run
-// `identity`, at `path`, as the file this header describes. Fails when the
-// frame has no var, or as ext::oiio::WriteMultipartExr does.
+// The `umbra:value` of a part of light, render::FilmValue::kXyz.
+inline constexpr std::string_view kXyzValue = "CIE XYZ";
+
+// Writes the checkpoint of `frame` at `path`, as the file this header
+// describes. `frame` is the frame in progress of the run `identity`. Fails
+// when the frame has no var, or as ext::oiio::WriteMultipartExr does.
 [[nodiscard]] std::expected<ext::oiio::ExrWritten, core::Error> WriteCheckpoint(
     std::string_view path, const CheckpointIdentity& identity,
     const render::CheckpointFrame& frame);
 
-// Removes the checkpoint at `path`, if any, with its temporary file: the
-// run has completed or is cancelled. Fails with kUnavailable when a file
-// is there and cannot be removed.
+// Removes the checkpoint at `path`, if any, with its temporary file. The
+// run calls it when the run completes or is cancelled. Fails with
+// kUnavailable when a file is there and cannot be removed.
 [[nodiscard]] std::expected<void, core::Error> RemoveCheckpoint(
     std::string_view path);
 

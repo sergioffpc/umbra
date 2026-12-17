@@ -1,43 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The transport between machines: a coordinator's TcpListener and a
-// render node's TcpDialer, over TCP on IPv4
+// The transport between machines, over TCP on IPv4: a coordinator's
+// TcpListener and a render node's TcpDialer
 // (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). The
-// handshake and the one connection are in include/umbra/cluster/transport.h.
+// handshake and the one connection are in
+// include/umbra/cluster/transport.h. This file owns the socket options of
+// that connection.
 //
-// The connection carries small messages and films alike, a film in chunks
-// between which the small ones go, so it is set for both. It sets TCP_NODELAY.
-// Without it, Nagle's algorithm holds a small segment back while an earlier one
-// is unacknowledged, so a small message could wait a round trip, or the peer's
-// delayed acknowledgement, up to 40 ms on Linux, for nothing (RFC 896;
-// RFC 9293, section 3.7.4). Each message is still written whole before it
-// leaves: a connection holds its header back until its payload follows
-// (MSG_MORE), so a small message leaves in one segment.
+// The connection carries small messages and films alike. A film crosses in
+// chunks, and the small messages go between them. So the connection is set
+// for both.
 //
-// Its socket buffers are sized for the bandwidth of the link times its round
-// trip, the bytes in flight that keep the link full: a sender may have at most
-// a receive window of bytes unacknowledged, so a transfer through a window w
-// over a round trip t runs at most at w/t (RFC 7323, section 1.1). kBufferBytes
-// is that product for a link of 100 Gbit/s and a round trip of 500 µs, 6.25 MB.
-// Linux grows a buffer by itself up to the last value of net.ipv4.tcp_rmem or
-// tcp_wmem, but no longer once a program has set it, and caps a buffer a
-// program sets at net.core.rmem_max or wmem_max. So a connection leaves a
-// buffer to Linux when Linux grows it to kBufferBytes by itself, and sets it to
-// that only when Linux would not and the cap allows it (tcp(7)). Linux takes
-// the window scale a connection offers from those limits, not from the socket's
-// buffer, so the coordinator may size the buffers of a connection it has
-// accepted once its hello is read.
+// TCP_NODELAY. The connection sets TCP_NODELAY. Without it, Nagle's
+// algorithm holds a small segment back while an earlier one is
+// unacknowledged. A small message could then wait a round trip for
+// nothing, or the peer's delayed acknowledgement: up to 40 ms on Linux
+// (RFC 896; RFC 9293, section 3.7.4). Each message still leaves whole. The
+// connection holds the header back until the payload follows (MSG_MORE).
+// So a small message leaves in one segment.
 //
-// The connection turns TCP keepalive on, as a backstop under the
-// heartbeats of a distributed render (include/umbra/remote/liveness.h): a
-// connection idle for 10 s is probed every 5 s, and fails after 3 probes
-// unanswered, so a peer that vanished ends it within about 25 s, even
-// while nobody reads it (tcp(7)). The heartbeats notice a silent peer
-// sooner; keepalive notices a dead one whose connection nothing reads.
+// Socket buffers. The connection sizes its socket buffers for the bytes in
+// flight that keep the link full: the bandwidth times the round trip. A
+// sender may have at most a receive window of bytes unacknowledged. So a
+// transfer through a window w over a round trip t runs at most at w/t
+// (RFC 7323, section 1.1). kBufferBytes is that product for a link of
+// 100 Gbit/s and a round trip of 500 µs: 6.25 MB.
 //
-// Beyond the handshake's magic, build and cluster token, neither end
-// authenticates the traffic: keeping it private is the network's
+// Linux grows a buffer by itself, up to the last value of
+// net.ipv4.tcp_rmem or tcp_wmem. It stops once a program sets the buffer.
+// Linux also caps a buffer that a program sets, at net.core.rmem_max or
+// wmem_max (tcp(7)). So the connection chooses per buffer:
+//
+// - When Linux grows the buffer to kBufferBytes by itself, the connection
+//   leaves the buffer to Linux.
+// - Otherwise, when the cap allows kBufferBytes, the connection sets the
+//   buffer to kBufferBytes.
+// - Otherwise, the connection leaves the buffer to Linux.
+//
+// Linux takes the window scale that a connection offers from those limits,
+// not from the socket's buffer. So the coordinator may size the buffers of
+// a connection it accepted after reading its hello.
+//
+// Keepalive. The connection turns TCP keepalive on, as a backstop under the
+// heartbeats of a distributed render (include/umbra/remote/liveness.h). A
+// connection idle for 10 s is probed every 5 s. It fails after 3 probes go
+// unanswered. So the connection to a peer that vanished ends within about
+// 25 s, even while nobody reads it (tcp(7)). The heartbeats notice a silent
+// peer sooner. Keepalive notices a dead peer whose connection nothing
+// reads.
+//
+// The handshake checks the magic, the build and the cluster token. Beyond
+// that, neither end authenticates the traffic. The network keeps the
+// traffic private
 // (docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md).
 //
 // Sources: J. Nagle, "Congestion Control in IP/TCP Internetworks", RFC 896,
@@ -56,6 +71,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <ratio>
 #include <utility>
 #include <vector>
 
@@ -69,99 +85,116 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
 
-// The bandwidth a connection is sized for, in bytes per second: a link of
-// 100 Gbit/s.
+// The bandwidth that a connection is sized for, in bytes per second: a
+// link of 100 Gbit/s.
 inline constexpr std::int64_t kLinkBytesPerSecond = 100'000'000'000 / 8;
 
-// The round trip a connection is sized for: a few switches of a render
-// farm's network, under load.
+// The round trip that a connection is sized for: a few switches of a
+// machine room's network, under load.
 inline constexpr std::chrono::microseconds kLinkRoundTrip{500};
 
-// The size, in bytes, of each socket buffer of a connection: the bandwidth
-// times the round trip, the bytes in flight that keep the link full,
-// 6.25 MB, for the films.
-inline constexpr int kBufferBytes =
-    static_cast<int>(kLinkBytesPerSecond * kLinkRoundTrip.count() / 1'000'000);
+// A duration counted in the time that the link takes to carry one byte. So
+// the duration's count is the bytes that the link carries in it.
+using LinkByteTimes =
+    std::chrono::duration<std::int64_t, std::ratio<1, kLinkBytesPerSecond>>;
 
-// The coordinator's side over TCP: a socket listening on one address, or
-// every address, of the machine, that accepts the render nodes' connections,
-// one each.
+// The bandwidth times the round trip: the bytes in flight that keep the
+// link full.
+inline constexpr std::int64_t kLinkBytesInFlight =
+    std::chrono::round<LinkByteTimes>(kLinkRoundTrip).count();
+static_assert(std::in_range<int>(kLinkBytesInFlight),
+              "setsockopt takes a buffer's size as an int");
+
+// The size, in bytes, of each socket buffer of a connection: the bytes in
+// flight that keep the link full, 6.25 MB. The films need it.
+inline constexpr int kBufferBytes = static_cast<int>(kLinkBytesInFlight);
+static_assert(kBufferBytes == 6'250'000);
+
+// The coordinator's side over TCP. A socket listens on one address of the
+// machine, or on every address. It accepts one connection per render node.
 class TcpListener final : public Listener {
-  // What only Open can make, so that only Open calls the constructor.
+  // A value that only Open can make, so that only Open calls the
+  // constructor.
   struct Key {
     explicit Key() = default;
   };
 
  public:
-  // Listens at `where`, holding `token` or none
-  // (include/umbra/cluster/token.h), as `build`, ThisBuild but in a test of the
-  // refusal of another, and on the loopback too, at the same port, when `where`
-  // is one address of the machine other than the loopback's: a coordinator
-  // always accepts connections on the loopback, from the render nodes of its
-  // own machine. A port of 0 has the system choose one; port() says which.
-  // Fails with kUnavailable when the address is not the machine's or the port
-  // is taken, on either.
+  // Listens at `where`. The listener holds `token`, or none
+  // (include/umbra/cluster/token.h). It is of `build`, which is ThisBuild
+  // except in a test of the refusal of another build.
+  //
+  // `where` may be one address of the machine other than the loopback's.
+  // The listener then listens on the loopback too, at the same port. So a
+  // coordinator always accepts the render nodes of its own machine on the
+  // loopback. A port of 0 lets the system choose one, and port() says
+  // which. Fails with kUnavailable when the address is not the machine's,
+  // or the port is taken on either address.
   [[nodiscard]] static std::expected<std::unique_ptr<TcpListener>, core::Error>
   Open(const Endpoint& where, std::optional<ClusterToken> token = std::nullopt,
        Build build = ThisBuild());
 
-  // The port it listens on, the one the system chose when Open was given 0;
-  // render nodes connect to it.
+  // The port that the listener listens on, which render nodes connect to.
+  // It is the port that the system chose when Open was given 0.
   [[nodiscard]] std::uint16_t port() const { return port_; }
 
-  // Takes over the listening `sockets`, each bound to `port`; see Open.
+  // Takes over the listening `sockets`, each bound to `port`. See Open.
   TcpListener(Key key, std::vector<int> sockets, std::uint16_t port,
               std::optional<ClusterToken> token, Build build);
   TcpListener(const TcpListener&) = delete;
   TcpListener& operator=(const TcpListener&) = delete;
   TcpListener(TcpListener&&) = delete;
   TcpListener& operator=(TcpListener&&) = delete;
-  // Stops listening; the Links it gave stay open.
+  // Stops listening. The Links that the listener gave stay open.
   ~TcpListener() override;
 
-  // See Listener. The handshake of each connection runs in this call, one
-  // at a time, each for at most kHandshakeTimeout.
+  // See Listener. The handshake of each connection runs in this call. The
+  // handshakes run one at a time, each for at most kHandshakeTimeout.
   [[nodiscard]] std::expected<std::optional<Link>, core::Error> Accept(
       std::chrono::milliseconds timeout) override;
 
  private:
-  // Accepts one connection on the listening socket `listening` and runs its
-  // handshake: the render node's Link; none when the connection is refused,
-  // with a warning. Fails only when accept itself fails.
+  // Accepts one connection on the listening socket `listening`, and runs
+  // its handshake. Gives the render node's Link, or none when the listener
+  // refuses the connection with a warning. Fails only when accept itself
+  // fails.
   [[nodiscard]] std::expected<std::optional<Link>, core::Error> AcceptOne(
       int listening);
-  // The first listening socket with a connection waiting, waiting at most
-  // `wait`; none when none has one by then. Fails when poll fails.
+  // The first listening socket with a connection waiting. It waits at most
+  // `wait`, and gives none when no socket has one by then. Fails when poll
+  // fails.
   [[nodiscard]] std::expected<std::optional<int>, core::Error> ReadyWithin(
       std::chrono::nanoseconds wait) const;
-  // Runs the handshake of `connection`, accepted on `socket` from `peer`,
-  // and welcomes it with a new session id: the render node's Link. Fails
-  // when the connection is refused.
+  // Runs the handshake of `connection`, accepted on `socket` from `peer`.
+  // It welcomes the render node with a new session id, and gives the render
+  // node's Link. Fails when the connection is refused.
   [[nodiscard]] std::expected<std::optional<Link>, core::Error> Admit(
       std::unique_ptr<Connection> connection, int socket, const Endpoint& peer);
 
-  // The listening sockets' descriptors, at `where` and maybe on the
-  // loopback, closed by the destructor.
+  // The listening sockets' descriptors: at `where`, and perhaps on the
+  // loopback. The destructor closes them.
   std::vector<int> sockets_;
   // See port().
   std::uint16_t port_ = 0;
-  // The build it is, which its welcomes carry and each hello is checked
-  // against: ThisBuild but in a test of the refusal of another.
+  // The listener's build. Its welcomes carry it, and it checks each hello
+  // against it. ThisBuild, except in a test of the refusal of another.
   Build build_ = ThisBuild();
-  // The cluster token each render node must prove it holds; none for a
-  // cluster open to any machine.
+  // The cluster token that each render node must prove it holds. None for
+  // a cluster open to any machine.
   std::optional<ClusterToken> token_;
-  // The session id the next render node gets, from 1 up; 0 is no session.
+  // The session id that the next render node gets, from 1 up. 0 is no
+  // session.
   std::uint32_t next_session_ = 1;
 };
 
-// The render node's side over TCP: it holds nothing between connects, so one
-// dialer may connect to a coordinator again after a Link closes.
+// The render node's side over TCP. It holds no connection between
+// connects. So one dialer may connect to a coordinator again after a Link
+// closes.
 class TcpDialer final {
  public:
-  // A dialer that holds `token`, or none, and waits at most `welcome_wait`
-  // for the coordinator's welcome, as `build`, ThisBuild but in a test of
-  // the refusal of another.
+  // A dialer that holds `token`, or none. It waits at most `welcome_wait`
+  // for the coordinator's welcome. It is of `build`, which is ThisBuild
+  // except in a test of the refusal of another build.
   explicit TcpDialer(std::optional<ClusterToken> token = std::nullopt,
                      std::chrono::milliseconds welcome_wait = kHandshakeTimeout,
                      Build build = ThisBuild())
@@ -171,23 +204,28 @@ class TcpDialer final {
 
   // Opens the connection to the coordinator at `coordinator`, with its
   // greetings, and gives the Link. The connection must connect within
-  // kHandshakeTimeout, and be welcomed within the dialer's wait. Fails with
-  // kFailedPrecondition when the coordinator is of another build, which the
-  // error names, both its and this umbra's, or when the two ends' cluster
-  // tokens do not prove each other, saying why: the render node would be
-  // refused on every try. Fails with kUnavailable when the coordinator
-  // cannot be reached, does not answer in time, or refuses the render node
-  // otherwise.
+  // kHandshakeTimeout, and be welcomed within the dialer's wait. Fails as
+  // follows:
+  // - kFailedPrecondition when the render node would be refused on every
+  //   try. Either the coordinator is of another build, and the error names
+  //   both builds. Or the two ends' cluster tokens do not prove each other,
+  //   and the error says why.
+  // - kPeerGone when the coordinator is gone. Nothing listens at its
+  //   endpoint, or it closed or reset the connection before the handshake
+  //   was over.
+  // - kUnavailable when the coordinator cannot be reached otherwise, does
+  //   not answer in time, or answers with what is not umbra's.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
       const Endpoint& coordinator);
 
  private:
-  // The build it is, which its hellos carry.
+  // The dialer's build, which its hellos carry.
   Build build_ = ThisBuild();
-  // The cluster token it proves it holds, and the coordinator must prove
-  // it holds too; none for a cluster open to any machine.
+  // The cluster token that the dialer proves it holds. The coordinator
+  // must prove that it holds the same token. None for a cluster open to
+  // any machine.
   std::optional<ClusterToken> token_;
-  // The longest it waits for the coordinator's welcome.
+  // The longest that the dialer waits for the coordinator's welcome.
   std::chrono::milliseconds welcome_wait_ = kHandshakeTimeout;
 };
 

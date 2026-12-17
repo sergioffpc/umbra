@@ -7,7 +7,7 @@
 
 cmake_minimum_required(VERSION 4.2)
 
-project(umbra VERSION 0.4.0
+project(umbra VERSION 0.5.0
         DESCRIPTION "Umbra renderer"
         HOMEPAGE_URL "https://github.com/sergioffpc/umbra"
         LANGUAGES CXX)
@@ -28,10 +28,10 @@ include(UmbraModuleAbi)
 # debug and release build them, so that they keep compiling.
 option(UMBRA_BENCHMARKS "Build the benchmarks" ON)
 
-# The fuzz targets of the parsers of bytes from the network build alone, from
+# The fuzz targets of umbra's own parsers build alone, from
 # the parsers' sources, without the dependencies of a render: see
 # fuzz/CMakeLists.txt.
-option(UMBRA_FUZZ "Build only the fuzz targets of the network parsers" OFF)
+option(UMBRA_FUZZ "Build only the fuzz targets of umbra's own parsers" OFF)
 if(UMBRA_FUZZ)
   add_subdirectory(fuzz)
   return()
@@ -46,6 +46,7 @@ add_subdirectory(src/core)
 add_subdirectory(src/math)
 add_subdirectory(src/device)
 add_subdirectory(src/sampling)
+add_subdirectory(src/spectrum)
 add_subdirectory(src/camera)
 add_subdirectory(src/film)
 add_subdirectory(src/light)

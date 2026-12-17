@@ -4,21 +4,24 @@
 // How the bash completion script is written from the tables. See
 // apps/umbra/bash_completion.h for what it completes.
 //
-// 1. Five functions hold the tables' data: one prints the commands, and
-//    four are each a `case` on the command (empty before one), for the
-//    options of each command, those of them that take a value, how each
-//    such value completes and how each command's argument completes. Every
-//    word in them is single-quoted.
-// 2. Three fixed functions add the candidates that start with the word to
-//    COMPREPLY: the words of a list, the directories, and the scenes with
-//    the directories. The last two have bash show them as file names,
-//    a '/' after a directory.
-// 3. The completion function reads the words before the one completed,
-//    then chooses among those functions; `complete` binds it to the
-//    program's name.
+// 1. Five functions hold the tables' data. One prints the commands. The
+//    other four are each a `case` on the command, which is empty before a
+//    command. They give:
+//    a. the options of each command;
+//    b. the options of each command that take a value;
+//    c. how each such value completes;
+//    d. how each command's argument completes.
+//    Every word in them is single-quoted.
+// 2. Three fixed functions add to COMPREPLY the candidates that start with
+//    the word: the words of a list, the directories, and the scenes with the
+//    directories. The last two have bash show their candidates as file
+//    names, with a '/' after a directory.
+// 3. The completion function reads the words before the one completed. Then
+//    it chooses among those functions. `complete` binds it to the program's
+//    name.
 //
-// The fixed text names its functions after a placeholder, PROGRAM, which
-// is then replaced with the program's name.
+// The fixed text names its functions after a placeholder, PROGRAM. The
+// ReplaceProgram replaces it with the program's name.
 
 #include "bash_completion.h"
 
@@ -41,7 +44,7 @@ namespace {
 constexpr std::string_view kProgramPlaceholder = "PROGRAM";
 
 // The functions that do not depend on the tables, and the completion
-// function, with kProgramPlaceholder for the program's name.
+// function. kProgramPlaceholder stands for the program's name.
 constexpr std::string_view kFixedFunctions =
     R"bash(# Adds the words of the list $1 that start with $2 to COMPREPLY.
 _PROGRAM_words() {
@@ -143,7 +146,8 @@ _PROGRAM() {
 complete -F _PROGRAM PROGRAM
 )bash";
 
-// `text` as one single-quoted word of bash, its own single quotes escaped.
+// `text` as one single-quoted word of bash, with its own single quotes
+// escaped.
 std::string Quote(std::string_view text) {
   std::string quoted = "'";
   for (const char character : text) {
@@ -187,7 +191,7 @@ enum class Listed : std::uint8_t {
   kValues,
 };
 
-// The names of `options`, those that `listed` keeps, as one single-quoted
+// The names of the `options` that `listed` keeps, as one single-quoted
 // word.
 std::string QuoteOptionNames(std::span<const OptionSpec> options,
                              Listed listed) {
@@ -201,8 +205,9 @@ std::string QuoteOptionNames(std::span<const OptionSpec> options,
   return QuoteWords(views);
 }
 
-// A function `name`, after the comment `comment`, of a `case` on `subject`
-// ("$1"), with one branch per "patterns) commands" of `branches`.
+// A bash function `name` after the comment `comment`. Its body is a `case`
+// on `subject` ("$1"), with one branch per "patterns) commands" of
+// `branches`.
 std::string CaseFunction(std::string_view comment, std::string_view name,
                          std::string_view subject,
                          std::span<const std::string> branches) {
@@ -214,14 +219,14 @@ std::string CaseFunction(std::string_view comment, std::string_view name,
   return text + "  esac\n}\n";
 }
 
-// The key of `spec` in the functions' cases: its name, or empty for the
-// program, whose options come before a command.
+// The key of `spec` in the functions' cases: its name. The key is empty for
+// the program, whose options come before a command.
 std::string_view CaseKey(const CommandSpec& spec, const CommandSpec& program) {
   return &spec == &program ? std::string_view() : spec.name;
 }
 
-// The function that prints the options of a command, or the program's
-// before one, those that `listed` keeps.
+// The function that prints the options that `listed` keeps of a command.
+// Before a command, it prints the program's options.
 std::string OptionsFunction(std::string_view prefix,
                             std::span<const CommandSpec* const> specs,
                             const CommandSpec& program, Listed listed) {
@@ -242,8 +247,9 @@ std::string OptionsFunction(std::string_view prefix,
                    std::format("{}_options", prefix), "\"$1\"", branches);
 }
 
-// How the value of `option`, $3, completes: its choices, directories for a
-// <dir>; empty for a flag, or a value of no fixed set that is no file.
+// How the value $3 of `option` completes: to its choices, or to directories
+// for a <dir>. Empty for a flag, or for a value of no fixed set that is no
+// file.
 std::string ValueAction(std::string_view prefix, const OptionSpec& option) {
   if (option.kind != OptionKind::kValue) {
     return {};
@@ -258,8 +264,8 @@ std::string ValueAction(std::string_view prefix, const OptionSpec& option) {
   return {};
 }
 
-// The patterns of `option` of the command `key` in a case on "$1 $2":
-// 'render --root', and one more for a short name.
+// The patterns of `option` of the command `key` in a case on "$1 $2", such
+// as 'render --root'. A short name adds one more pattern.
 std::string OptionPatterns(std::string_view key, const OptionSpec& option) {
   std::string patterns;
   for (const std::string& name : OptionNames(option)) {
@@ -271,8 +277,8 @@ std::string OptionPatterns(std::string_view key, const OptionSpec& option) {
   return patterns;
 }
 
-// The branches of the options of `spec`, the command `key`, whose value
-// completes, as ValueAction says.
+// The branches of the options of `spec` whose value completes, as
+// ValueAction says. `key` is the command's key.
 std::vector<std::string> ValueBranches(std::string_view prefix,
                                        const CommandSpec& spec,
                                        std::string_view key) {
@@ -288,7 +294,7 @@ std::vector<std::string> ValueBranches(std::string_view prefix,
 }
 
 // The function that completes $3, the value of the option $2 of the command
-// $1, as ValueAction says.
+// $1. ValueAction says how.
 std::string ValueFunction(std::string_view prefix,
                           std::span<const CommandSpec* const> specs,
                           const CommandSpec& program) {
@@ -303,9 +309,9 @@ std::string ValueFunction(std::string_view prefix,
 }
 
 // The function that completes $2, an argument of the command $1 after $3
-// others: its argument choices, the commands for a <command>, the scenes
-// for a <scene>. A command whose placeholder has no "..." takes one
-// argument, and completes none after it.
+// others. It completes to the argument choices, to the commands for a
+// <command>, or to the scenes for a <scene>. A command whose placeholder
+// has no "..." takes one argument, and completes none after it.
 std::string ArgumentFunction(std::string_view prefix,
                              std::span<const CommandSpec> commands) {
   std::vector<std::string> branches;
@@ -353,7 +359,7 @@ std::string ReplaceProgram(std::string_view text, std::string_view name) {
 std::string FormatBashCompletion(const CommandSpec& program,
                                  std::span<const CommandSpec> commands) {
   const std::string prefix = std::format("_{}", program.name);
-  // The program first, for its global options, then its commands.
+  // The program goes first, for its global options, then its commands.
   std::vector<const CommandSpec*> specs = {&program};
   std::vector<std::string_view> names;
   for (const CommandSpec& command : commands) {

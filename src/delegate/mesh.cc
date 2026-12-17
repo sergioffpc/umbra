@@ -1,26 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a polygon mesh Hydra gives becomes its host copy (ConvertMesh).
-// Triangulation, winding, primvar rates and smooth normals: see
-// src/delegate/mesh.h; reading a primvar: see src/delegate/primvar.h; stage
-// units: see src/delegate/meters.h.
+// ConvertMesh turns a polygon mesh that Hydra gives into its host copy.
+// Triangulation, winding, primvar rates and smooth normals are explained in
+// src/delegate/mesh.h. Reading a primvar is in src/delegate/primvar.h. Stage
+// units are in src/delegate/meters.h.
 //
-// 1. Its points, which must be point3f[], are scaled to meters.
-// 2. Its topology is checked (every face three points or more, counts that
-//    add up to the indices, every index a point) and fanned into
-//    triangles, holes skipped, leftHanded fans flipped. Each triangle
-//    corner remembers its face-vertex, for faceVarying primvars.
-// 3. Each primvar is classified: its rate from its interpolation, its
-//    numbers from its type (scalars, vectors and 4 × 4 matrices of float,
-//    double, half or int; ints stay ints, the rest become float). A
-//    primvar umbra cannot take is dropped with a debug message; one whose
-//    count does not match its rate fails the mesh.
-// 4. Indexed values are resolved into elements, but for faceVarying, whose
-//    face-vertex indices become three per triangle through the corners.
-// 5. Normals are the authored ones when usable, smooth ones from the
-//    points at the frame otherwise.
-// 6. Its points are one array per motion sample, or the frame's alone.
+// 1. The points, which must be point3f[], are scaled to meters.
+// 2. The topology is checked. Every face has three points or more, the
+//    counts add up to the indices, and every index names a point.
+// 3. The faces are fanned into triangles. Holes are skipped, and leftHanded
+//    fans are flipped. Each triangle corner remembers its face-vertex, for
+//    faceVarying primvars.
+// 4. Each primvar is classified. Its rate comes from its interpolation. Its
+//    numbers come from its type: scalars, vectors and 4 × 4 matrices of
+//    float, double, half or int. Ints stay ints, and the rest become float.
+//    A primvar umbra cannot take is dropped with a debug message. A primvar
+//    whose count does not match its rate fails the mesh.
+// 5. Indexed values are resolved into elements. A faceVarying primvar is the
+//    exception. Its face-vertex indices become three per triangle, through
+//    the corners.
+// 6. The normals are the authored ones when usable. Otherwise they are
+//    smooth normals from the points at the frame.
+// 7. The points are one array per motion sample, or the frame's alone.
 
 #include "mesh.h"
 
@@ -58,24 +60,26 @@ using host::HostBuffer;
 
 // A polygon mesh's topology, checked, and fanned into triangles.
 struct Triangulation {
-  // The vertices of each source face, holes included, each 3 or more.
+  // The vertices of each source face, holes included, 3 or more each.
   HostBuffer<std::uint32_t> face_vertex_counts;
-  // Point indices, counterclockwise from the front.
+  // Point indices, counterclockwise seen from the front.
   HostBuffer<host::Triangle> triangles;
   // The source face of each triangle.
   HostBuffer<std::uint32_t> source_faces;
   // The face-vertex of each triangle corner, three per triangle.
   std::vector<std::uint32_t> corners;
-  // The count of face-vertices: what a faceVarying primvar needs.
+  // The count of face-vertices, as many values as a faceVarying primvar
+  // needs.
   std::size_t face_vertices = 0;
-  // The count of points: what a vertex or varying primvar needs.
+  // The count of points, as many values as a vertex or varying primvar
+  // needs.
   std::size_t points = 0;
 };
 
-// The face-vertex counts, checked: three or more each, adding up to
+// The face-vertex counts, checked. Each is three or more, and they add up to
 // `index_count`, the count of faceVertexIndices. A face of fewer than three
-// points has no area, and counts that do not add up leave faces without
-// their points.
+// points has no area. Counts that do not add up leave faces without their
+// points.
 std::expected<HostBuffer<std::uint32_t>, std::string> CheckedCounts(
     const pxr::VtIntArray& counts, std::size_t index_count) {
   HostBuffer<std::uint32_t> checked;
@@ -97,8 +101,8 @@ std::expected<HostBuffer<std::uint32_t>, std::string> CheckedCounts(
   return checked;
 }
 
-// Whether each face is a hole: 1 for a hole, 0 otherwise. Hole indices
-// out of range name no face.
+// Whether each face is a hole: 1 for a hole, 0 otherwise. Hole indices out
+// of range name no face.
 std::vector<std::uint8_t> HoleMarks(const pxr::VtIntArray& holes,
                                     std::size_t face_count) {
   std::vector<std::uint8_t> marks(face_count, 0);
@@ -108,8 +112,8 @@ std::vector<std::uint8_t> HoleMarks(const pxr::VtIntArray& holes,
   return marks;
 }
 
-// Fans the faces into triangles, counterclockwise: those of a leftHanded
-// mesh flipped. Holes give none.
+// Fans the faces into triangles, counterclockwise. The triangles of a
+// leftHanded mesh are flipped. Holes give none.
 void Fan(const pxr::HdMeshTopology& topology,
          const std::vector<std::uint32_t>& indices, Triangulation& out) {
   const bool flip = topology.GetOrientation() == pxr::HdTokens->leftHanded;
@@ -118,8 +122,8 @@ void Fan(const pxr::HdMeshTopology& topology,
   std::uint32_t first = 0;
   for (std::uint32_t face = 0; face < out.face_vertex_counts.size(); ++face) {
     const std::uint32_t count = out.face_vertex_counts.at(face);
-    // The fan from the face's first face-vertex: n − 2 triangles, none for
-    // a hole.
+    // The fan from the face's first face-vertex has n − 2 triangles. A hole
+    // has none.
     for (std::uint32_t i = 1; holes.at(face) == 0 && i + 1 < count; ++i) {
       // Swapping the last two corners reverses a clockwise triangle.
       const std::uint32_t second = first + (flip ? i + 1 : i);
@@ -165,9 +169,9 @@ std::size_t Needed(host::PrimvarRate rate, const Triangulation& shape) {
   return 0;
 }
 
-// The index of the value of each triangle corner of a face-varying primvar:
-// the value of the corner's face-vertex, three per triangle in the
-// triangle's order.
+// The index of the value of each triangle corner of a face-varying primvar.
+// Each corner takes the value of its face-vertex. There are three per
+// triangle, in the triangle's order.
 std::expected<HostBuffer<std::uint32_t>, std::string> CornerIndices(
     const Values& values, const SourcePrimvar& source,
     const Triangulation& shape) {
@@ -184,9 +188,9 @@ std::expected<HostBuffer<std::uint32_t>, std::string> CornerIndices(
   return indices;
 }
 
-// A primvar of a polygon mesh at the rates devices take; none for one it
-// drops. Fails when its count does not match its rate, or an index is out
-// of range.
+// A primvar of a polygon mesh at the rates devices take. Empty for a primvar
+// it drops. Fails when the count does not match the rate, or an index is
+// out of range.
 std::expected<std::optional<host::Primvar>, std::string> ConvertPrimvar(
     const SourcePrimvar& source, const Triangulation& shape,
     std::string_view path) {
@@ -218,8 +222,8 @@ std::expected<std::optional<host::Primvar>, std::string> ConvertPrimvar(
   return primvar;
 }
 
-// `source`, points in the stage's units, in meters, at the stride devices
-// read.
+// `source`, points in the stage's units, converted to meters at the stride
+// devices read.
 HostBuffer<host::Float3> InMeters(const pxr::VtVec3fArray& source,
                                   double meters_per_unit) {
   const auto scale = static_cast<float>(meters_per_unit);
@@ -234,7 +238,8 @@ HostBuffer<host::Float3> InMeters(const pxr::VtVec3fArray& source,
   return points;
 }
 
-// `source`, points of a motion sample in the stage's units, in meters.
+// `source`, points of a motion sample in the stage's units, converted to
+// meters.
 HostBuffer<host::Float3> InMeters(
     std::span<const math::Pointf<math::Object>> source,
     double meters_per_unit) {
@@ -250,16 +255,16 @@ HostBuffer<host::Float3> InMeters(
   return points;
 }
 
-// Smooth per-vertex normals: the unit sum of the area-weighted normals of
-// the triangles around each point; zero for a point on none. Object space,
-// from `points` at one time.
+// Smooth normals per point, in object space, from `points` at one time. Each
+// is the unit sum of the area-weighted normals of the triangles around the
+// point. A point on no triangle gets zero.
 host::Primvar SmoothNormals(const HostBuffer<host::Float3>& points,
                             const HostBuffer<host::Triangle>& triangles) {
-  // Sums of normals, not normalized yet: vectors.
+  // Sums of normals, not normalized yet, so they are vectors.
   std::vector<math::Vectorf<math::Object>> sums(points.size());
   for (const auto& [first, second, third] : triangles) {
     const math::Pointf<math::Object>& origin = points.at(first).value;
-    // Not normalized: its length, twice the triangle's area, is the weight.
+    // Not normalized. Its length, twice the triangle's area, is the weight.
     const math::Vectorf<math::Object> normal = Cross(
         points.at(second).value - origin, points.at(third).value - origin);
     for (const std::uint32_t vertex : {first, second, third}) {
@@ -269,8 +274,8 @@ host::Primvar SmoothNormals(const HostBuffer<host::Float3>& points,
   HostBuffer<float> numbers;
   numbers.reserve(sums.size() * 3);
   for (const math::Vectorf<math::Object>& sum : sums) {
-    // A point on no triangle, or on degenerate ones only, sums to zero,
-    // which has no normal: it keeps the zero vector.
+    // A point on no triangle, or on degenerate ones only, sums to zero.
+    // Zero has no normal, so the point keeps the zero vector.
     const math::Vectorf<math::Object> normal =
         sum == math::Vectorf<math::Object>()
             ? sum
@@ -286,18 +291,18 @@ host::Primvar SmoothNormals(const HostBuffer<host::Float3>& points,
   };
 }
 
-// Whether `primvar` can be a mesh's normals: floats, three components, not
-// constant. A constant normal would shade a curved mesh flat in one
-// direction, so it is not taken.
+// Whether `primvar` can be a mesh's normals: floats, three components, and
+// not constant. A constant normal would shade a curved mesh flat, in one
+// direction. So it is not taken.
 bool IsNormals(const host::Primvar& primvar) {
   return primvar.rate != host::PrimvarRate::kConstant &&
          primvar.components == 3 &&
          std::holds_alternative<HostBuffer<float>>(primvar.values);
 }
 
-// Takes the authored normals, unless they cannot be normals; computes
-// smooth ones from `points` otherwise, or when there are none. Returns
-// which it did.
+// Takes the authored normals, unless they cannot be normals. Otherwise, or
+// when there are none, computes smooth normals from `points`. Returns which
+// it did.
 NormalsSource SetNormals(std::optional<host::Primvar> authored,
                          const HostBuffer<host::Float3>& points,
                          host::Mesh& mesh) {
@@ -315,9 +320,9 @@ NormalsSource SetNormals(std::optional<host::Primvar> authored,
   return NormalsSource::kComputed;
 }
 
-// Converts the primvars of `source` into `mesh`, its normals apart: none
-// when the mesh asks for subdivision, which ignores them. Its skinning
-// inputs are left out.
+// Converts the primvars of `source` into `mesh`, and returns the normals
+// apart. A mesh that asks for subdivision ignores its normals, so they are
+// empty. The skinning inputs are left out.
 std::expected<std::optional<host::Primvar>, std::string> ConvertPrimvars(
     const SourceMesh& source, const Triangulation& shape, host::Mesh& mesh) {
   std::optional<host::Primvar> normals;

@@ -2,9 +2,10 @@
 # Copyright The Umbra Authors
 #
 # Initial cache for OpenImageIO (cmake -C): libOpenImageIO and
-# libOpenImageIO_Util, shared, with the format plugins embedded, without the
-# tools, the tests, the bindings, the viewer, the docs or the fonts. The
-# common settings of the layer come from layers/deps.cmake.
+# libOpenImageIO_Util, shared, with the format plugins embedded, and the
+# command line tools (oiiotool, iinfo, maketx, ...), without the tests, the
+# bindings, the viewer, the docs or the fonts. The common settings of the
+# layer come from layers/deps.cmake.
 #
 # Every dependency comes from the layer or from Ubuntu, and OpenImageIO
 # builds none of its own (BUILD_MISSING_DEPS and BUILD_LOCAL_DEPS empty).
@@ -23,7 +24,7 @@
 # its TextureSystem runs on the CPU. The API reports errors through return
 # values and geterror(), not exceptions.
 
-set(OIIO_BUILD_TOOLS OFF CACHE BOOL "")
+set(OIIO_BUILD_TOOLS ON CACHE BOOL "")
 set(OIIO_BUILD_TESTS OFF CACHE BOOL "")
 set(BUILD_TESTING OFF CACHE BOOL "")
 set(BUILD_DOCS OFF CACHE BOOL "")
@@ -35,6 +36,10 @@ set(USE_QT OFF CACHE BOOL "")
 set(OIIO_USE_HWY OFF CACHE BOOL "")
 set(USE_CCACHE OFF CACHE BOOL "")
 set(STOP_ON_WARNING OFF CACHE BOOL "")
+
+# The tools are installed to bin/ and find the libraries in lib/; for the
+# libraries themselves the second entry is their own directory again.
+set(CMAKE_INSTALL_RPATH "$ORIGIN;$ORIGIN/../lib" CACHE STRING "" FORCE)
 
 set(OpenImageIO_BUILD_MISSING_DEPS "" CACHE STRING "")
 set(OpenImageIO_BUILD_LOCAL_DEPS "" CACHE STRING "")

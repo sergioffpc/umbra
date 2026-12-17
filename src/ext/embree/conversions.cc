@@ -2,11 +2,12 @@
 // Copyright The Umbra Authors
 //
 // The conversions between Embree's types and umbra's. See
-// include/umbra/ext/embree/conversions.h for what each means; the CPU
-// device's use of them is in src/device/cpu/trace.h.
+// include/umbra/ext/embree/conversions.h for what each one means. The CPU
+// device uses them in src/device/cpu/trace.h.
 //
-// How: each converts field by field, and the lanes of a packet are a span
-// over Embree's valid mask.
+// How:
+// 1. Each conversion copies field by field.
+// 2. The lanes of a packet are a span over Embree's valid mask.
 
 #include "umbra/ext/embree/conversions.h"
 
@@ -37,21 +38,19 @@ RTCBounds EmbreeBounds(const math::Boxf<math::Light>& bounds) {
   };
 }
 
+math::Boxf<math::World> WorldBox(const RTCBounds& bounds) {
+  return {
+      {bounds.lower_x, bounds.lower_y, bounds.lower_z},
+      {bounds.upper_x, bounds.upper_y, bounds.upper_z},
+  };
+}
+
 std::span<const int> Lanes(const int* valid, unsigned int count)
     [[clang::nonblocking]] {
   // SAFETY: Embree passes a valid mask of one int per ray of the packet.
   UMBRA_UNSAFE_BUFFER_BEGIN
   return {valid, count};
   UMBRA_UNSAFE_BUFFER_END
-}
-
-light::ShapeRay ShapeRayOf(const RTCRay& ray) [[clang::nonblocking]] {
-  return {
-      .origin = {ray.org_x, ray.org_y, ray.org_z},
-      .direction = {ray.dir_x, ray.dir_y, ray.dir_z},
-      .t_min = ray.tnear,
-      .t_max = ray.tfar,
-  };
 }
 
 RTCHit HitOf(const light::ShapeHit& shape_hit,
@@ -64,8 +63,8 @@ RTCHit HitOf(const light::ShapeHit& shape_hit,
   hit.Ng_z = normal.z();
   hit.primID = args.primID;
   hit.geomID = args.geomID;
-  // The instance the ray is in, from Embree's instancing stack: one level
-  // deep in the CPU device's two-level BVH.
+  // The instance the ray is in, from Embree's instancing stack. The stack is
+  // one level deep in the CPU device's two-level BVH.
   hit.instID[0] = args.context->instID[0];
   return hit;
 }

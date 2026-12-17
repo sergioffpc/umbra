@@ -1,23 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the coordinator's half of discovery (see
-// include/umbra/discovery/responder.h), the state machine that claims the
-// name of a cluster on the link, announces it and answers the queries for
-// it. It takes the time and the messages it hears as arguments, so each
-// test plays the link: it builds messages with the bridge's encoders
-// (include/umbra/ext/mdns/records.h), decodes them as the coordinator's
-// socket would, and steps the time from one deadline to the next. No
-// socket is opened and no test sleeps.
+// Tests the responder, the coordinator's half of discovery
+// (include/umbra/discovery/responder.h). The responder is a state machine.
+// It claims the name of a cluster on the link, announces the name and
+// answers the queries for it.
 //
-// The times checked are RFC 6762's, independent of the code: a random wait
-// of 0 to 250 ms, three probes 250 ms apart and 250 ms more for an answer
-// (section 8.1); two announcements one second apart (section 8.3); answers
-// to a shared question after 20 to 120 ms, to a unique one at once, never
-// two within a second, or 250 ms when defending against a probe (sections 6
-// and 6.2); and no answer to a query that already knows it (section 7.1).
-// That a coordinator whose name is taken refuses to start, rather than take
-// another name, is ADR 0024's decision.
+// The responder takes the time and the messages that it hears as
+// arguments. So each test plays the link:
+//
+// 1. The test builds messages with the bridge's encoders
+//    (include/umbra/ext/mdns/records.h).
+// 2. The test decodes them as the coordinator's socket would.
+// 3. The test steps the time from one deadline to the next.
+//
+// No test opens a socket, and no test sleeps.
+//
+// The times that the tests check come from RFC 6762, not from the code:
+//
+// - A claim starts with a random wait of 0 to 250 ms (section 8.1).
+// - Three probes go 250 ms apart, and an answer has 250 ms more to come
+//   (section 8.1).
+// - Two announcements go one second apart (section 8.3).
+// - An answer to a shared question waits 20 to 120 ms (section 6).
+// - An answer to a unique question goes at once (section 6).
+// - Two answers go at least a second apart, or 250 ms apart in defense
+//   against a probe (section 6.2).
+// - A query that already knows the answer gets none (section 7.1).
+//
+// ADR 0024 decides that a coordinator whose name is taken refuses to start.
+// The coordinator does not take another name.
 
 #include "umbra/discovery/responder.h"
 
@@ -54,15 +66,17 @@ using ::umbra::ext::mdns::Section;
 // The name every instance of the tests claims: the cluster `render`.
 constexpr std::string_view kInstanceName = "render._umbra._tcp.local.";
 
-// An arbitrary start, far from the clock's epoch.
+// The start of every test, an arbitrary time far from the clock's epoch.
 const Clock::time_point kStart = Clock::time_point{} + std::chrono::hours(1);
 
-// The coordinator's address, and a rival's on the same link.
+// The coordinator's address.
 constexpr Ipv4Address kOwnAddress{.octets = {192, 168, 1, 7}};
+
+// The address of a rival on the same link.
 constexpr Ipv4Address kRivalAddress{.octets = {192, 168, 1, 8}};
 
-// The instance of the cluster `render` served by `host` on `port`, with the
-// TXT record a coordinator announces.
+// Returns the instance of the cluster `render` that `host` serves on
+// `port`. Its TXT record is the one a coordinator announces.
 Instance RenderInstance(std::string host, std::uint16_t port) {
   return {
       .service_type = std::string(kServiceType),
@@ -70,15 +84,16 @@ Instance RenderInstance(std::string host, std::uint16_t port) {
       .host = std::move(host),
       .port = port,
       .addresses = {},
-      .txt = {{.key = "umbra", .value = "0.1.0"}},
+      .txt = {{.key = "version", .value = "0.1.0"}},
   };
 }
 
-// The coordinator's own instance.
+// Returns the coordinator's own instance.
 Instance OwnInstance() { return RenderInstance("render-01", 41234); }
 
-// `bytes`, as the socket that heard them decodes them; an empty query when
-// either step fails, which fails the test.
+// Returns `bytes` as the socket that hears them decodes them. When the
+// encoding or the decoding fails, the test fails, and the result is an
+// empty message.
 Message Heard(const std::expected<std::vector<std::byte>, core::Error>& bytes) {
   EXPECT_TRUE(bytes.has_value());
   if (!bytes.has_value()) {
@@ -89,7 +104,7 @@ Message Heard(const std::expected<std::vector<std::byte>, core::Error>& bytes) {
   return std::move(message).value_or(Message{});
 }
 
-// A query of one question, for `name` of `type`.
+// Returns a query of one question, for the record of `type` at `name`.
 Message Question(std::string name, RecordType type) {
   return {
       .kind = MessageKind::kQuery,
@@ -100,15 +115,15 @@ Message Question(std::string name, RecordType type) {
 
 // One message the responder sent, and when.
 struct Sent {
-  // When Poll returned it.
+  // The time at which Poll returns the message.
   Clock::time_point at;
-  // What it was.
+  // The kind of the message.
   Outgoing kind = Outgoing::kProbe;
 };
 
-// Steps `responder` from deadline to deadline, polling at each until
-// nothing more is due, while the deadline is before `until`; returns what
-// it sent.
+// Steps `responder` from deadline to deadline while the deadline is before
+// `until`. At each deadline, it polls until nothing more is due. Returns
+// what the responder sends.
 std::vector<Sent> RunUntil(Responder& responder, Clock::time_point until) {
   std::vector<Sent> sent;
   for (Clock::time_point now = responder.Deadline(); now < until;
@@ -120,12 +135,12 @@ std::vector<Sent> RunUntil(Responder& responder, Clock::time_point until) {
   return sent;
 }
 
-// A responder that has probed and announced, with every message it sent;
-// the last announcement is the last message.
+// A responder that has probed and announced, with every message it sent.
+// The last message is the last announcement.
 struct Announced {
   // The responder, in kAnnounced.
   Responder responder;
-  // What it sent to get there.
+  // The messages that the responder sent to reach kAnnounced.
   std::vector<Sent> sent;
 };
 
@@ -141,18 +156,22 @@ Announced Announce(std::uint64_t seed) {
   return announced;
 }
 
-// When the responder last sent, which the rate of answers counts from.
+// Returns the time of the responder's last message. The limit on the rate
+// of answers counts from that time.
 Clock::time_point LastSent(const Announced& announced) {
   return announced.sent.empty() ? kStart : announced.sent.back().at;
 }
 
-// A coordinator claims its name in the order RFC 6762 gives: three probes a
-// quarter of a second apart, after a random wait of at most 250 ms so that
-// machines powered on together do not probe in step (section 8.1); then,
-// once a quarter of a second has passed after the last with no answer, the
-// name is its own and it announces it twice, a second apart, so that a
-// cache that loses one still learns it (section 8.3). Then it is quiet
-// until someone asks.
+// The responder claims its name in the order that RFC 6762 gives:
+//
+// 1. The responder waits a random time of at most 250 ms, so that machines
+//    powered on together do not probe in step (section 8.1).
+// 2. The responder sends three probes a quarter of a second apart.
+// 3. A quarter of a second after the last probe, with no answer, the name
+//    is the responder's own.
+// 4. The responder announces the name twice, a second apart, so that a
+//    cache that loses one announcement still learns it (section 8.3).
+// 5. The responder is then quiet until someone asks.
 TEST(ResponderTest, ProbesThreeTimesThenAnnouncesTwice) {
   Responder responder(OwnInstance(), 7, kStart);
   EXPECT_EQ(responder.state(), ResponderState::kProbing);
@@ -177,9 +196,10 @@ TEST(ResponderTest, ProbesThreeTimesThenAnnouncesTwice) {
   EXPECT_FALSE(responder.conflict().has_value());
 }
 
-// The wait before the first probe is drawn anew by each machine, so two
-// coordinators started at the same instant rarely probe in step; every
-// draw stays within section 8.1's 0 to 250 ms.
+// Each responder draws its own wait before the first probe, from 0 to
+// 250 ms (section 8.1). So two coordinators started at the same instant
+// rarely probe in step. Responders of 16 seeds do not all draw the same
+// wait.
 TEST(ResponderTest, FirstProbeWaitIsRandomWithinAQuarterSecond) {
   std::vector<Clock::time_point> firsts;
   for (std::uint64_t seed = 0; seed < 16; ++seed) {
@@ -191,9 +211,11 @@ TEST(ResponderTest, FirstProbeWaitIsRandomWithinAQuarterSecond) {
   EXPECT_NE(std::ranges::min(firsts), std::ranges::max(firsts));
 }
 
-// The system loops a machine's multicast back to it, so the coordinator
-// hears its own probes. A probe proposing exactly its own records is its
-// own and must not delay it, or a coordinator would never claim a name.
+// The responder ignores its own probe. The system loops a machine's
+// multicast back to the machine, so the coordinator hears its own probes. A
+// probe of exactly the responder's records is the responder's own. Such a
+// probe does not delay the claim, or a coordinator would never claim a
+// name.
 TEST(ResponderTest, IgnoresItsOwnProbe) {
   Responder responder(OwnInstance(), 7, kStart);
   const Clock::time_point first = responder.Deadline();
@@ -211,11 +233,12 @@ TEST(ResponderTest, IgnoresItsOwnProbe) {
   EXPECT_EQ(sent.at(2).at, first + milliseconds(750));
 }
 
-// A cluster has at most one coordinator. Another machine's response with a
-// record of the name while the coordinator probes means the name is taken:
-// the coordinator sends nothing more, and refuses to start, naming the
-// machine that answered, rather than take another name and split the
-// cluster's render nodes between two coordinators (ADR 0024).
+// The responder refuses a name that another machine holds, because a
+// cluster has at most one coordinator (ADR 0024). Here another machine
+// responds with a record of the name while the coordinator probes. The
+// coordinator then sends nothing more, and refuses to start. It names the
+// machine that answered. Another name would split the cluster's render
+// nodes between two coordinators.
 TEST(ResponderTest, RefusesANameAlreadyTaken) {
   Responder responder(OwnInstance(), 7, kStart);
   const Clock::time_point first = responder.Deadline();
@@ -235,8 +258,9 @@ TEST(ResponderTest, RefusesANameAlreadyTaken) {
   EXPECT_FALSE(responder.Poll(first + seconds(10)).has_value());
 }
 
-// A goodbye withdraws a name: a failed or finished coordinator's records at
-// a TTL of 0 claim nothing, so a new coordinator still takes the name.
+// A goodbye withdraws a name and does not take it. The records of a failed
+// or finished coordinator at a TTL of 0 claim nothing. So a new coordinator
+// still takes the name.
 TEST(ResponderTest, AGoodbyeDoesNotTakeTheName) {
   Responder responder(OwnInstance(), 7, kStart);
   const Clock::time_point first = responder.Deadline();
@@ -252,14 +276,19 @@ TEST(ResponderTest, AGoodbyeDoesNotTakeTheName) {
   EXPECT_EQ(responder.state(), ResponderState::kAnnounced);
 }
 
-// Two machines probing for one name at once hear each other's probes,
-// queries and not responses, and break the tie by comparing the records
-// they propose as unsigned bytes (section 8.2). Sorted by type, the TXT
-// record (16) comes before the SRV (33); with equal TXT records, the SRV
-// data decides, and after a priority and weight of 0 its next bytes are
-// the port, big-endian. A rival on port 41235 is later than the
-// coordinator's 41234 and wins: the coordinator waits a second and probes
-// again, three times, from the start.
+// A responder that loses a simultaneous probe probes again a second later.
+// Two machines that probe for one name at once hear each other's probes.
+// Probes are queries, not responses. The machines break the tie by
+// comparing their proposed records as unsigned bytes (section 8.2). The
+// comparison goes this way:
+//
+// 1. Sorted by type, the TXT record (16) comes before the SRV record (33).
+// 2. The TXT records are equal, so the SRV data decides.
+// 3. After a priority and a weight of 0, the next bytes of the SRV data are
+//    the port, big-endian.
+//
+// A rival on port 41235 is later than the coordinator's 41234, and wins.
+// The coordinator waits a second, then sends its three probes again.
 TEST(ResponderTest, LosingASimultaneousProbeProbesAgainASecondLater) {
   Responder responder(OwnInstance(), 7, kStart);
   const Clock::time_point first = responder.Deadline();
@@ -284,8 +313,9 @@ TEST(ResponderTest, LosingASimultaneousProbeProbesAgainASecondLater) {
   EXPECT_EQ(sent.at(3).kind, Outgoing::kAnnouncement);
 }
 
-// The other side of the tie: a rival on port 41233 is earlier, so the
-// coordinator wins and goes on probing as if it had heard nothing.
+// A responder that wins a simultaneous probe goes on probing, as if it had
+// heard nothing. A rival on port 41233 is earlier than the coordinator's
+// 41234, so the coordinator wins.
 TEST(ResponderTest, WinningASimultaneousProbeGoesOn) {
   Responder responder(OwnInstance(), 7, kStart);
   const Clock::time_point first = responder.Deadline();
@@ -304,9 +334,10 @@ TEST(ResponderTest, WinningASimultaneousProbeGoesOn) {
   EXPECT_EQ(sent.at(2).at, first + milliseconds(750));
 }
 
-// A render node asks for the PTR records of `_umbra._tcp.local.`, which every
-// coordinator on the link shares. So that their answers do not collide,
-// each waits a random 20 to 120 ms before it answers (section 6).
+// The responder answers a query of the service after a random 20 to
+// 120 ms (section 6). A render node asks for the PTR records of
+// `_umbra._tcp.local.`. Every coordinator on the link shares that name. The
+// random wait keeps the coordinators' answers from colliding.
 TEST(ResponderTest, AnswersAServiceQueryAfter20To120Milliseconds) {
   Announced announced = Announce(7);
   const Clock::time_point asked = LastSent(announced) + seconds(5);
@@ -325,9 +356,9 @@ TEST(ResponderTest, AnswersAServiceQueryAfter20To120Milliseconds) {
   EXPECT_EQ(announced.responder.Deadline(), Clock::time_point::max());
 }
 
-// The SRV and TXT records of `render._umbra._tcp.local.` are the
-// coordinator's alone, so a question for them is answered at once, with no
-// collision to avoid (section 6).
+// The responder answers a query of its instance at once (section 6). The
+// SRV and TXT records of `render._umbra._tcp.local.` belong to the
+// coordinator alone. So the answer has no collision to avoid.
 TEST(ResponderTest, AnswersAnInstanceQueryAtOnce) {
   Announced announced = Announce(7);
   const Clock::time_point asked = LastSent(announced) + seconds(5);
@@ -340,9 +371,9 @@ TEST(ResponderTest, AnswersAnInstanceQueryAtOnce) {
   EXPECT_EQ(announced.responder.Poll(asked), Outgoing::kAnnouncement);
 }
 
-// A responder multicasts a record no more than once a second (section
-// 6.2): a query that comes right after an announcement is answered once a
-// second has passed since it, not before.
+// The responder multicasts a record no more than once a second
+// (section 6.2). A query comes 300 ms after an announcement. The responder
+// answers it a second after the announcement, not before.
 TEST(ResponderTest, AnswersNoMoreThanOnceASecond) {
   Announced announced = Announce(7);
   const Clock::time_point last = LastSent(announced);
@@ -359,9 +390,9 @@ TEST(ResponderTest, AnswersNoMoreThanOnceASecond) {
             Outgoing::kAnnouncement);
 }
 
-// A probe for a name the coordinator owns is answered within 250 ms, not a
-// second: the prober must hear the answer before its own probing ends
-// (section 6.2), or it would take the name too.
+// The responder answers a probe of its own name within 250 ms, not a
+// second (section 6.2). The prober must hear the answer before its own
+// probing ends. Otherwise the prober takes the name too.
 TEST(ResponderTest, DefendsItsNameAgainstAProbeWithinAQuarterSecond) {
   Announced announced = Announce(7);
   const Clock::time_point last = LastSent(announced);
@@ -376,8 +407,10 @@ TEST(ResponderTest, DefendsItsNameAgainstAProbeWithinAQuarterSecond) {
             Outgoing::kAnnouncement);
 }
 
-// The PTR record of `_umbra._tcp.local.` that points at the instance, with
-// half its TTL of 4500 s or more left (section 7.1).
+// Returns a query for the PTR records of `_umbra._tcp.local.` that lists a
+// known answer (section 7.1). The known answer is the PTR record that
+// points at the instance, with `ttl` seconds left. The full TTL of the
+// record is 4500 s.
 Message QueryKnowing(std::uint32_t ttl) {
   Message query = Question(std::string(kServiceType), RecordType::kPtr);
   query.records.push_back({
@@ -389,9 +422,10 @@ Message QueryKnowing(std::uint32_t ttl) {
   return query;
 }
 
-// A query that lists the coordinator's PTR record among its known answers,
-// with at least half its TTL left, already knows it: answering would only
-// load the link (known-answer suppression, section 7.1).
+// The responder does not answer a query that already knows the answer
+// (known-answer suppression, section 7.1). The query lists the
+// coordinator's PTR record among its known answers, with its full TTL
+// left. An answer would only load the link.
 TEST(ResponderTest, DoesNotAnswerAQueryThatKnowsTheAnswer) {
   Announced announced = Announce(7);
   const Clock::time_point asked = LastSent(announced) + seconds(5);
@@ -403,8 +437,10 @@ TEST(ResponderTest, DoesNotAnswerAQueryThatKnowsTheAnswer) {
   EXPECT_FALSE(announced.responder.Poll(asked + seconds(1)).has_value());
 }
 
-// A known answer with less than half its TTL left is about to expire from
-// the asker's cache, so the coordinator answers to refresh it.
+// The responder answers a query whose known answer is stale. A known
+// answer with less than half its TTL left, here 2000 s of 4500 s, is about
+// to expire from the asker's cache. So the coordinator answers to refresh
+// it.
 TEST(ResponderTest, AnswersAQueryWhoseKnownAnswerIsStale) {
   Announced announced = Announce(7);
   const Clock::time_point asked = LastSent(announced) + seconds(5);
@@ -417,8 +453,9 @@ TEST(ResponderTest, AnswersAQueryWhoseKnownAnswerIsStale) {
   EXPECT_EQ(announced.responder.Poll(due), Outgoing::kAnnouncement);
 }
 
-// The coordinator hears its own announcements looped back; records equal
-// to its own are no conflict, and need no answer.
+// The responder ignores its own announcement. The coordinator hears its
+// own announcements looped back. Records equal to its own are no conflict,
+// and need no answer.
 TEST(ResponderTest, IgnoresItsOwnAnnouncement) {
   Announced announced = Announce(7);
   const Clock::time_point heard = LastSent(announced) + milliseconds(1);
@@ -431,13 +468,17 @@ TEST(ResponderTest, IgnoresItsOwnAnnouncement) {
   EXPECT_EQ(announced.responder.Deadline(), Clock::time_point::max());
 }
 
-// A machine that announces the name after the coordinator has, with other
-// records, is a conflict (section 9). The coordinator reports it once, for
-// a warning, and announces again at once, as soon as the rate of answers to
-// probes allows, so that the cache-flush bit of its records makes every
-// cache drop the rival's; it does not answer every later announcement of
-// the same rival, or two coordinators would announce at each other without
-// end.
+// The responder defends its name once against a rival's announcement. A
+// machine that announces the name with other records, after the
+// coordinator, is a conflict (section 9). The coordinator handles it this
+// way:
+//
+// 1. The coordinator reports the rival once, for a warning.
+// 2. The coordinator announces again at once. The cache-flush bit of its
+//    records makes every cache drop the rival's records.
+// 3. The coordinator does not answer later announcements of the same
+//    rival. Otherwise two coordinators would announce at each other
+//    without end.
 TEST(ResponderTest, DefendsAgainstARivalAnnouncementOnce) {
   Announced announced = Announce(7);
   const Clock::time_point heard = LastSent(announced) + seconds(5);

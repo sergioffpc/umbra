@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the delegate reads the color space of a color or a texture: see
-// src/delegate/color_space.h.
+// How the render delegate reads the color space of a color or a texture.
+// src/delegate/color_space.h says what it reads.
 
 #include "color_space.h"
 
@@ -24,9 +24,9 @@ namespace {
 
 using ::umbra::core::Error;
 
-// The first file of `file`: the first tile of a UDIM set (a path with
-// <UDIM> in it, which stands for 1001, 1002, ...), the file itself
-// otherwise; none when a UDIM set has no tile.
+// The first file of `file`. For a UDIM set, it is the first tile. A UDIM
+// set is a path with <UDIM> in it, which stands for 1001, 1002, and so on.
+// Otherwise it is the file itself. It is none when a UDIM set has no tile.
 std::optional<std::string> FirstFile(const std::string& file) {
   if (!pxr::UsdShadeUdimUtils::IsUdimIdentifier(file)) {
     return file;
@@ -59,7 +59,8 @@ std::expected<std::string, std::string> TextureColorSpace(
   if (name == "auto") {
     name = IsSrgb(file) ? "sRGB" : "raw";
   }
-  // UsdUVTexture's sourceColorSpace names sRGB as no config does.
+  // UsdUVTexture's sourceColorSpace names sRGB as no config does. So the
+  // name changes to the config's.
   if (name == "sRGB") {
     name = "srgb_texture";
   }

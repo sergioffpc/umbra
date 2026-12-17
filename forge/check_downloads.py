@@ -3,38 +3,55 @@
 """Reports the pinned toolchain downloads that have a newer upstream release.
 
 The downloads are the archives that docker/toolchain.Dockerfile and
-docker/deps.Dockerfile pin by version and SHA-256 (``DOWNLOADS``): the
-NVIDIA stack (CUDA, its components, CCCL, the cuRAND headers and the OptiX
-headers), ISPC and the prebuilt tools. Each one's pinned version is read from
-its Dockerfile ``ARG``, the single source of truth, and compared with the
-newest stable release upstream:
+docker/deps.Dockerfile pin by version and SHA-256 (``DOWNLOADS``):
 
-- GitHub releases, or tags for a repository that publishes no releases: the
-  newest by version, leaving out drafts, pre-releases and every tag not
-  shaped like the pinned version (the same count of dot-separated numbers
-  after the prefix), such as ``v2.0.0-rc.1``, ``stable`` or
-  ``trunk-artifacts``.
-- NVIDIA's CUDA redist site: the newest ``redistrib_<version>.json`` of its
-  index is the newest CUDA release, and gives the version of each component
-  in it.
+- the NVIDIA stack: CUDA, its components, CCCL, the cuRAND headers and the
+  OptiX headers;
+- ISPC;
+- the prebuilt tools.
 
-It only reports: nothing is bumped. A download is bumped by hand, its
-version and every architecture's SHA-256 in its Dockerfile together with its
-row of third_party/versions.md, then the deps workflow is run on the branch
-(docs/maintaining.md, "Third-party dependencies"). CUDA and OptiX need the most
-care: a newer CUDA needs a newer minimum NVIDIA driver on every GPU host, an
-OptiX SDK has a minimum driver of its own, and CI has no GPU, so a green pull
-request proves only that the GPU module compiles. The report names OptiX's
-minimum driver, read from its release notes, and links CUDA's, which NVIDIA
-publishes only as a table.
+The Dockerfile ``ARG`` of a download is the single source of truth for its
+pinned version. The command compares that version with the newest stable
+release upstream:
 
-The command prints a line per download and exits 0 whether or not one is
-behind; it exits 1 when an upstream cannot be read or a version is not
-pinned. With --issue-label it also keeps one issue of the repository titled
-``TITLE``: opened with that label when a download is behind, its body
-replaced on later runs, and closed once every download is current. GitHub is
-read through gh, authenticated with ``GH_TOKEN`` (``gh auth login`` by hand),
-and NVIDIA's site over HTTPS.
+- GitHub releases, or tags for a repository that publishes no releases. The
+  newest is the highest version. Drafts and pre-releases are left out. So is
+  every tag not shaped like the pinned version, such as ``v2.0.0-rc.1``,
+  ``stable`` or ``trunk-artifacts``. A tag of the same shape has the same
+  count of dot-separated numbers after the prefix.
+- NVIDIA's CUDA redist site. The newest ``redistrib_<version>.json`` of its
+  index is the newest CUDA release. That manifest gives the version of each
+  component in the release.
+
+The command only reports, and bumps nothing. A maintainer bumps a download by
+hand. The bump changes its version and every architecture's SHA-256 in its
+Dockerfile, together with its row of third_party/versions.md. Then the
+maintainer runs the deps workflow on the branch (docs/maintaining.md,
+"Third-party dependencies").
+
+CUDA and OptiX need the most care:
+
+- A newer CUDA needs a newer minimum NVIDIA driver on every GPU host.
+- An OptiX SDK has a minimum driver of its own.
+- CI has no GPU, so a green pull request proves only that the GPU module
+  compiles.
+
+The report names OptiX's minimum driver, read from its release notes. It
+links CUDA's minimum driver, which NVIDIA publishes only as a table.
+
+The command prints a line per download. It exits 0 whether or not a download
+is behind. It exits 1 when a download cannot be checked, such as when an
+upstream cannot be read or a version is not pinned.
+
+With --issue-label, the command also keeps one issue of the repository,
+titled ``TITLE``:
+
+- It opens the issue with that label when a download is behind.
+- It replaces the issue's body on later runs.
+- It closes the issue once every download is current.
+
+The command reads GitHub through gh, authenticated with ``GH_TOKEN``
+(``gh auth login`` by hand). It reads NVIDIA's site over HTTPS.
 
 Usage: python3 -m forge deps --check-downloads [--issue-label NAME]
 """
@@ -62,14 +79,13 @@ CUDA_NOTES = (
 )
 # Their table of the minimum driver of each CUDA release.
 CUDA_DRIVERS = f"{CUDA_NOTES}#cuda-driver"
-# The title of the report issue. The vulnerability scan reports to code
-# scanning, not to an issue, so no other issue of the dependencies label
-# carries it.
+# The title of the report issue. No other issue of the dependencies label
+# carries it, since the vulnerability scan reports to code scanning instead.
 TITLE = "Newer toolchain downloads available"
 # How long a request to NVIDIA's site may take, in seconds.
 TIMEOUT = 60
 
-# Returns the text of a URL's response; raises LookupFailed when it cannot.
+# Returns the text of a URL's response. Raises LookupFailed when it cannot.
 Fetch = Callable[[str], str]
 
 
@@ -95,8 +111,8 @@ class Release:
     Attributes:
         version: Its version, written as the Dockerfile pins it.
         notes: The URL of its release notes.
-        driver: The minimum NVIDIA driver it needs, or a link to where it is
-            given; empty when it needs none.
+        driver: The minimum NVIDIA driver it needs, or a link to the page
+            that gives it; empty when it needs none.
     """
 
     version: str
@@ -107,12 +123,14 @@ class Release:
 def newest_shaped(
     candidates: Sequence[tuple[str, Release]], prefix: str, pinned: str
 ) -> Release | None:
-    """Returns the newest release whose tag is the prefix and a version of
-    the pinned version's shape.
+    """Returns the newest release whose tag has the pinned version's shape.
+
+    A tag of that shape is the prefix, then as many dot-separated numbers as
+    the pinned version has.
 
     Args:
-        candidates: Each stable release's tag and the release, its version
-            not yet set.
+        candidates: Each stable release's tag and the release, with an empty
+            version.
         prefix: What the tags put before the version.
         pinned: The pinned version.
     """
@@ -220,10 +238,12 @@ class CudaRedist:
     component: str = ""
 
     def newest(self, pinned: str, fetch: Fetch) -> Release | None:
-        """Returns the component in the newest CUDA release, or that
-        release, or None when the site lists none or it lacks the
-        component."""
-        del pinned  # Every manifest is a release: none to leave out.
+        """Returns the component in the newest CUDA release, or that release.
+
+        Returns None when the site lists no release, or when the newest
+        release lacks the component.
+        """
+        del pinned  # Every manifest is a release, so none is left out.
         labels = re.findall(r"redistrib_([0-9.]+)\.json", fetch(REDIST))
         versions = [
             (version, label)
@@ -333,9 +353,9 @@ class Result:
         pinned: The version its Dockerfile pins; empty when it pins none.
         newest: The newest upstream release's version; empty when unknown.
         notes: The URL of that release's notes.
-        driver: The minimum NVIDIA driver it needs, or a link to where it is
-            given; empty when it needs none.
-        error: Why the download could not be checked; empty when it was.
+        driver: The minimum NVIDIA driver it needs, or a link to the page
+            that gives it; empty when it needs none.
+        error: Why the download cannot be checked; empty when it can.
     """
 
     download: Download
@@ -354,8 +374,10 @@ class Result:
 
 
 def pinned_version(dockerfile: str, arg: str) -> str:
-    """Returns the default value of an ``ARG`` of a Dockerfile; empty when
-    it has none."""
+    """Returns the default value of a Dockerfile's ``ARG``, or empty.
+
+    The value is empty when the ``ARG`` has no default.
+    """
     match = re.search(
         rf"^ARG {re.escape(arg)}=(\S+)$", dockerfile, flags=re.MULTILINE
     )
@@ -377,7 +399,7 @@ def check_one(download: Download, dockerfile: str, fetch: Fetch) -> Result:
     except LookupFailed as failure:
         return Result(download, pinned, error=str(failure))
     except (ValueError, KeyError, TypeError) as failure:
-        # json.JSONDecodeError is a ValueError: upstream answered, but not
+        # json.JSONDecodeError is a ValueError. Upstream answered, but not
         # with what the check reads.
         return Result(
             download, pinned, error=f"unexpected upstream answer: {failure!r}"
@@ -426,8 +448,10 @@ def line(result: Result) -> str:
 
 
 def issue_body(results: Sequence[Result]) -> str:
-    """Returns the body of the report issue: the downloads behind, and
-    those that could not be checked."""
+    """Returns the body of the report issue.
+
+    The body lists the downloads behind, and those that cannot be checked.
+    """
     behind = [result for result in results if result.behind]
     failed = [result for result in results if result.error]
     rows = "".join(
@@ -470,9 +494,13 @@ def report_issue(
 ) -> None:
     """Opens, updates or closes the report issue.
 
-    Opened when a download is behind and no issue of the title is open, its
-    body replaced when one is; closed when none is behind and every download
-    was checked, and left alone otherwise.
+    - A download is behind, and no issue of the title is open: the function
+      opens one.
+    - A download is behind, and the issue is open: the function replaces its
+      body.
+    - No download is behind, and every download is checked: the function
+      closes the issue.
+    - Otherwise the function leaves the issue alone.
     """
     listed = json.loads(
         github.gh(
@@ -541,8 +569,9 @@ def report_issue(
 
 
 def fetch_upstream(url: str) -> str:
-    """Returns the text of a URL's response: GitHub's API through gh, other
-    sites over HTTPS.
+    """Returns the text of a URL's response.
+
+    The function reads GitHub's API through gh, and other sites over HTTPS.
 
     Raises:
         LookupFailed: The URL cannot be read.
@@ -567,8 +596,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             NAME]``.
 
     Returns:
-        The process exit status: 0 when every download was checked, behind
-        or not; 1 when one could not be.
+        The process exit status: 0 when every download is checked, behind
+        or not; 1 when one cannot be.
 
     Raises:
         StepError: gh fails to keep the issue, or GITHUB_REPOSITORY is unset

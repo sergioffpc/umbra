@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The report umbra writes on stderr when a fatal signal ends it: SIGSEGV,
-// SIGILL, SIGBUS, SIGFPE or SIGABRT. Without it the process dies with
-// nothing but the shell's "Illegal instruction (core dumped)", and in a
-// container the core dump is usually out of reach. With it, the report
-// names the signal, where it struck and the stack that led there:
+// The crash report: what umbra writes on stderr when a fatal signal ends
+// it. The fatal signals are SIGSEGV, SIGILL, SIGBUS, SIGFPE and SIGABRT.
+// Without the report, the shell prints only "Illegal instruction (core
+// dumped)". In a container, the core dump is usually out of reach. The
+// report names the signal, where it struck, and the stack that led there:
 //
 //   umbra crashed: SIGILL: illegal opcode
 //     fault address 0xffff8a024444, pc 0xffff8a024444
@@ -19,21 +19,23 @@
 //     /opt/umbra/lib/libkernels.so
 //     /opt/umbra/bin/umbra build ID 9e04...
 //
-// The first line gives the signal and why the kernel sent it (si_code,
-// signal(7)); the next, the address it reports and the program counter
-// where the thread stopped; for a signal another process or the thread
-// itself sent (kill, raise, abort), there is no fault address, and the
-// sender's process ID takes its place. The frames and the objects, and how
-// to read them, are described in stack_trace.h, which the thread stacks
-// (thread_stacks.h) share.
+// The lines of the report:
+// - The first line gives the signal, and why it was sent (si_code,
+//   signal(7)).
+// - The second line gives the fault address and the program counter where
+//   the thread stopped. A signal that a process sent has no fault address,
+//   such as one from kill, raise or abort. The sender's process ID takes
+//   its place.
+// - The frames and the objects follow. stack_trace.h describes them and how
+//   to read them. The thread stacks of thread_stacks.h share that format.
 //
-// Then the signal's default action runs, as if no report were installed:
-// the core dump and the exit status (128 + the signal, in a shell) stay
-// what they would be.
+// Then the signal's default action runs, as if no report were installed.
+// The core dump and the exit status stay what they would be. In a shell,
+// the exit status is 128 plus the signal's number.
 //
-// The report is written only with calls that are safe in a signal handler,
-// but those that stack_trace.h lists, whose wait is bounded; how, and why,
-// is in crash_report.cc.
+// The report uses only calls that are safe in a signal handler, except
+// those that stack_trace.h lists. A watchdog bounds their wait. See
+// crash_report.cc for how and why.
 
 #pragma once
 
@@ -46,15 +48,18 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra {
 
-// Installs the report on every fatal signal, for the whole process, and
-// gives the calling thread its alternate signal stack
-// (include/umbra/core/signal_stack.h). Called once, from main, before any
-// command runs. One report per process: a fault while reporting, or in
-// another thread at the same time, dies with the signal's default action,
-// the latter after giving the first report two seconds to finish.
+// Installs the report on every fatal signal, for the whole process. Gives
+// the calling thread its alternate signal stack
+// (include/umbra/core/signal_stack.h). main calls it once, before any
+// command runs.
 //
-// Fails when a handler cannot be installed; a thread without an alternate
-// stack still reports every fault but a stack overflow.
+// A process writes one report at most:
+// - A fault while reporting dies at once with the signal's default action.
+// - A fault in another thread at the same time gives the first report two
+//   seconds to finish. Then it dies with its own signal's default action.
+//
+// Fails when a handler cannot be installed. A thread without an alternate
+// stack still reports every fault except a stack overflow.
 std::expected<void, core::Error> InstallCrashReport();
 
 }  // namespace umbra

@@ -43,11 +43,19 @@ class MigrationsTest(unittest.TestCase):
             ).get_current_revision()
 
     def test_an_empty_database_is_migrated_to_the_tables(self):
+        """Migrating an empty database builds the tables of the schema module.
+
+        The database ends at the newest revision, with no difference.
+        """
         database.migrate(self.engine)
         self.assertEqual(self.current(), self.scripts.get_current_head())
         self.assertEqual(self.differences(), [])
 
     def test_each_revision_migrates_the_one_before(self):
+        """Each revision migrates the database that the one before it left.
+
+        The test migrates one revision at a time, from the first to the newest.
+        """
         revisions = list(reversed(list(self.scripts.walk_revisions())))
         for revision in revisions:
             database.migrate(self.engine, revision.revision)
@@ -55,6 +63,10 @@ class MigrationsTest(unittest.TestCase):
         self.assertEqual(self.differences(), [])
 
     def test_migrating_a_migrated_database_changes_nothing(self):
+        """Migrating a migrated database changes nothing.
+
+        A host row written between two migrations is still there, alone.
+        """
         database.migrate(self.engine)
         with self.engine.begin() as connection:
             connection.execute(

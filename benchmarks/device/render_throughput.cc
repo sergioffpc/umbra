@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render throughput cases of every kind of device: see
-// benchmarks/device/render_throughput.h.
+// The render throughput cases that every kind of device runs.
+// benchmarks/device/render_throughput.h says what they measure.
 
 #include "device/render_throughput.h"
 
@@ -13,10 +13,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <map>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "fixtures/scenes.h"
@@ -32,8 +32,8 @@ namespace {
 // The arguments of a case, in the order RenderThroughputCases names them.
 enum Argument : std::uint8_t { kWindow, kPasses, kVars };
 
-// What a configuration's first case measured once, outside its timed loop:
-// it is the same for every repetition.
+// The figures a configuration's first case measures once, outside its timed
+// loop. They are the same for every repetition.
 struct RenderFigures {
   // The batches the device took.
   std::uint64_t batches = 0;
@@ -41,21 +41,31 @@ struct RenderFigures {
   std::int64_t allocations = 0;
 };
 
-// The image a window argument names: 512 a 512 × 512 square, 1080 a 1920 ×
-// 1080 frame.
+// The resolution a window argument names. 512 is a 512 × 512 square, 1080 a
+// 1920 × 1080 frame, and 2160 a 3840 × 2160 frame.
+std::array<std::int32_t, 2> WindowResolution(std::int64_t window) {
+  switch (window) {
+    case 2160:
+      return {3840, 2160};
+    case 1080:
+      return {1920, 1080};
+    default:
+      return {512, 512};
+  }
+}
+
+// The image a window argument names. Its data window is the whole image.
 Image WindowImage(std::int64_t window) {
-  const std::array<std::int32_t, 2> resolution =
-      window == 1080 ? std::array<std::int32_t, 2>{1920, 1080}
-                     : std::array<std::int32_t, 2>{512, 512};
+  const std::array<std::int32_t, 2> resolution = WindowResolution(window);
   return {
       .resolution = resolution,
       .window = {.x_end = resolution.at(0), .y_end = resolution.at(1)},
   };
 }
 
-// The render buffers of a product, one per var, each as large as the
-// image's pixels times its channels: RGBA color, RGB albedo and normal, and
-// depth.
+// The render buffers of a product, one per var. Each holds the image's
+// pixels times the var's channels. The vars are RGBA color, RGB albedo, RGB
+// normal and depth.
 struct RenderBuffers {
   // Buffers for an image of `pixels` pixels, zeroed.
   explicit RenderBuffers(std::size_t pixels)
@@ -64,19 +74,20 @@ struct RenderBuffers {
         normal(3 * pixels),
         depth(pixels) {}
 
-  // Radiance and coverage, RGBA, 4 floats a pixel (VarSource, in
-  // include/umbra/device/image.h, says what each var holds).
+  // Radiance and coverage, RGBA, 4 floats a pixel. VarSource, in
+  // include/umbra/device/image.h, says what each var holds.
   std::vector<float> color;
   // The diffuse reflectance of the first hit, RGB, 3 floats a pixel.
   std::vector<float> albedo;
-  // Its geometric normal, 3 floats a pixel.
+  // The geometric normal of the first hit, 3 floats a pixel.
   std::vector<float> normal;
-  // Its distance along the camera ray, 1 float a pixel.
+  // The distance of the first hit along the camera ray, 1 float a pixel.
   std::vector<float> depth;
 };
 
-// Renders the product `frame` describes on `device` into `film`, with a
-// counter of its own, and returns the time of Render alone.
+// Renders the product `frame` describes on `device` into `film`, and returns
+// the time of Render alone. The render takes its passes from a counter of its
+// own and records its batches in `log`.
 std::expected<std::chrono::steady_clock::duration, core::Error> TimeRender(
     Device& device, const FrameParameters& frame, HostFilm& film,
     BatchLog& log) {
@@ -94,22 +105,30 @@ std::expected<std::chrono::steady_clock::duration, core::Error> TimeRender(
 // The time a configuration renders before its first timed render.
 constexpr std::chrono::seconds kWarmUp{1};
 
-// The figures of the configuration `state` runs, keyed by its family's
-// name (the scene) and its arguments, measured at its first run, which
-// also warms it up: a render that records its batches, then, once the
-// film has grown, one whose allocations are counted, as a timed render
-// makes them, then more until they have rendered for kWarmUp. The warm-up
-// is the case's own, and Google Benchmark's flag adds to it, since a case's
-// MinWarmUpTime counts only beside a MinTime of its own, which would
-// override the suites' --benchmark_min_time.
+// A configuration: its device, its window, its passes and its vars. The
+// device holds one scene for the whole process.
+using Configuration =
+    std::tuple<const Device*, std::int64_t, std::int64_t, std::int64_t>;
+
+// Returns the figures of the configuration `state` runs on `device`. The
+// configuration's first run measures them and warms the device up:
+//
+// 1. A render records its batches.
+// 2. A second render, once the film has grown, counts its allocations, as a
+//    timed render makes them.
+// 3. More renders run until all of them add up to kWarmUp.
+//
+// The case runs this warm-up itself, not through MinWarmUpTime. A case's
+// MinWarmUpTime counts only beside a MinTime of its own, and that MinTime
+// would override the suites' --benchmark_min_time. Google Benchmark's warm-up
+// flag still adds its own warm-up.
 std::expected<RenderFigures, core::Error> MeasureOnce(
     const benchmark::State& state, Device& device, const FrameParameters& frame,
     HostFilm& film) {
-  // Never destroyed, as the devices are not: the figures last the process.
-  static auto* const figures = new std::map<std::string, RenderFigures>();
-  const std::string key =
-      std::format("{}/{}/{}/{}", state.name(), state.range(kWindow),
-                  state.range(kPasses), state.range(kVars));
+  // Never destroyed, like the devices: the figures last the process.
+  static auto* const figures = new std::map<Configuration, RenderFigures>();
+  const Configuration key = {&device, state.range(kWindow),
+                             state.range(kPasses), state.range(kVars)};
   if (const auto found = figures->find(key); found != figures->end()) {
     return found->second;
   }
@@ -148,7 +167,7 @@ std::expected<RenderFigures, core::Error> MeasureOnce(
   return measured;
 }
 
-// Seconds, as Google Benchmark takes them.
+// Converts `time` to seconds, as Google Benchmark takes them.
 double Seconds(std::chrono::steady_clock::duration time) {
   return std::chrono::duration<double>(time).count();
 }
@@ -190,8 +209,8 @@ void RenderThroughput(benchmark::State& state, Device& device) {
       .vars = std::span(all_vars).first(
           static_cast<std::size_t>(state.range(kVars))),
   };
-  // One film for every render, grown by the first: a render pass makes
-  // one per product, which its first copy grows, outside Render's time.
+  // One film serves every render, and the first render grows it. A render
+  // pass makes one film per product, and its first copy grows the film.
   HostFilm film;
   BatchLog unrecorded;
 
@@ -225,8 +244,8 @@ void RenderThroughput(benchmark::State& state, Device& device) {
 }
 
 void RenderThroughputCases(benchmark::Benchmark* benchmark) {
-  // The quick suite renders the preview, 512 × 512 at 16 passes; the full
-  // one adds the 1080p frame and 256 passes.
+  // The quick suite renders the preview, 512 × 512 at 16 passes. The full
+  // suite adds the 1080p frame and 256 passes.
   const bool full = bench::FullSuite();
   const std::vector<std::int64_t> windows =
       full ? std::vector<std::int64_t>{512, 1080}

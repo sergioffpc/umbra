@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the meshes of a commit become prototypes. What a prototype is, and
-// when a mesh is one, is in src/delegate/commit_geometry.h.
+// How the meshes of a commit become prototypes.
+// src/delegate/commit_geometry.h says what a prototype is, and when a mesh
+// is one.
 //
-// 1. Tally the mesh: invalid, or, once placed, its mesh light issues when
-//    its emission changed, and its motion.
-// 2. A mesh not placed is removed, if the ledger holds it.
-// 3. A placed mesh the ledger does not hold is taken an id, given its
-//    materials and added whole.
-// 4. A placed mesh it holds is updated with its change flags, its materials
-//    given again when kMaterials is among them; with no flag, nothing.
-// 5. After every mesh, the prototypes whose mesh was destroyed are removed.
+// 1. Tally the mesh. An invalid mesh counts as invalid. A placed mesh
+//    counts its motion, and its mesh light issues when its emission
+//    changed.
+// 2. Remove a mesh that is not placed, if the ledger holds it.
+// 3. A placed mesh the ledger does not hold takes an id. The commit gives
+//    it its materials and adds it whole.
+// 4. A placed mesh the ledger holds is updated with its change flags. Its
+//    materials are given again when kMaterials is among the flags. With no
+//    flag, nothing changes.
+// 5. After every mesh, remove the prototypes whose mesh was destroyed.
 
 #include "commit_geometry.h"
 
@@ -45,8 +48,9 @@ std::vector<std::string> Geometry::MaterialKeys(const MeshPrim& mesh) const {
 
 void Geometry::AssignMaterials(MeshPrim& mesh, HeldPrototype& held) {
   std::vector<std::string> keys = MaterialKeys(mesh);
-  // The materials no prototype reads any more are removed after every mesh
-  // (Materials::RemoveUnread), so giving up the old keys here removes none.
+  // The materials that no prototype reads any more are removed after every
+  // mesh (Materials::RemoveUnread). So giving up the old keys here removes
+  // no material.
   const std::vector<device::MaterialId> ids = materials_->Read(keys);
   materials_->Unread(std::exchange(held.materials, std::move(keys)));
   mesh.mesh().materials.assign(ids.begin(), ids.end());
@@ -67,6 +71,9 @@ void Geometry::Count(const pxr::SdfPath& path, const MeshPrim& mesh) {
   if (device::HasAny(mesh.changes(), device::ChangeFlags::kEmission)) {
     for (const LightNote& note : mesh.emission_notes()) {
       emission_issues_[note.issue].Add(path, note.detail);
+    }
+    if (mesh.IsLight()) {
+      emission_issues_[LightIssue::kNotSampled].Add(path, "a mesh light");
     }
   }
   motion_->Add(path, mesh.motion_outcome());

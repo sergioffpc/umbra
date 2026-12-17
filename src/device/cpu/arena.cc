@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The oneTBB arena of a CPU device and the observer that configures its
+// The oneTBB arena of a CPU device, and the observer that configures its
 // threads. See src/device/cpu/arena.h for why a device's threads keep to
 // its NUMA node.
 //
 // How:
 //
 // 1. The arena's constraints bind it to the node when oneTBB lists the node
-//    among those it knows; otherwise the arena spans every core.
-// 2. The observer, made on the arena, sees every thread enter it: it sets
-//    the thread's floating-point state, names a oneTBB pool thread the first
-//    time it enters (include/umbra/core/thread_setup.h), binds its memory
-//    policy to the node, keeping the policy it had in a thread-local slot, and
-//    charges its Embree allocations to the device.
-// 3. As the thread leaves the arena, the observer restores that policy and
-//    charges its Embree allocations to no device, so a thread that serves
-//    another device next binds and charges afresh.
+//    among those it knows. Otherwise the arena spans every core.
+// 2. The observer, made on the arena, sees every thread enter it.
+//    a. It sets the thread's floating-point state.
+//    b. It names a oneTBB pool thread the first time the thread enters
+//       (include/umbra/core/thread_setup.h).
+//    c. It charges the thread's Embree allocations to the device.
+//    d. It binds the thread's memory policy to the node. It keeps the policy
+//       the thread had in a thread-local slot.
+// 3. As the thread leaves the arena, the observer restores that policy. It
+//    charges the thread's Embree allocations to no device. So a thread that
+//    serves another device next binds and charges afresh.
 
 #include "arena.h"
 
@@ -41,15 +43,16 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
-// The memory policy of the calling thread before it entered a CPU device's
-// arena, while it is in the arena.
+// Returns the slot of the calling thread's memory policy from before it
+// entered a CPU device's arena. The slot holds a policy only while the
+// thread is in the arena.
 std::optional<core::MemoryPolicy>& SavedPolicy() {
   thread_local std::optional<core::MemoryPolicy> policy;
   return policy;
 }
 
-// The constraints of the arena of NUMA node `node`: bound to it when
-// oneTBB knows of it.
+// Returns the constraints of the arena of NUMA node `node`. They bind the
+// arena to the node when oneTBB knows of it, and are automatic otherwise.
 tbb::task_arena::constraints ConstraintsOf(int node) {
   const std::vector<tbb::numa_node_id> nodes = tbb::info::numa_nodes();
   if (std::ranges::contains(nodes, node)) {

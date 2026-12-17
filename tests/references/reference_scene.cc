@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Rendering a reference scene with the built umbra executable; what a
-// reference scene is, is explained in reference_scene.h.
+// Renders a reference scene with the built umbra executable.
+// reference_scene.h explains what a reference scene is.
 //
 // How a scene is rendered:
-//   1. Start UMBRA_EXECUTABLE as `umbra render --devices=cpu0 --root=<root>
-//      <scene>.usda`, its stdout and stderr into <root>/umbra.log, with the
-//      environment of this process, which CTest gives what umbra requires.
-//   2. Wait for it to end; a failure gives back its log.
-//   3. Find the one OpenEXR file under the run directories of <root>, the
-//      scene's one product.
+//
+// 1. Start UMBRA_EXECUTABLE as `umbra render --devices=cpu0 --root=<root>
+//    <scene>.usda`. Its stdout and stderr go into <root>/umbra.log. It runs
+//    with the environment of this process, which CTest sets up as umbra
+//    requires.
+// 2. Wait for it to end. On a failure, return its log.
+// 3. Find the one OpenEXR file under the run directories of <root>. That
+//    file is the scene's one render product.
 
 #include "reference_scene.h"
 
@@ -33,8 +35,8 @@
 namespace umbra::references {
 namespace {
 
-// What umbra wrote on stdout and stderr, from `log`; empty when it cannot
-// be read.
+// Returns what umbra writes on stdout and stderr, read from `log`. It
+// returns an empty string when `log` cannot be read.
 std::string LogOf(const std::filesystem::path& log) {
   std::ifstream file(log);
   std::stringstream contents;
@@ -42,9 +44,9 @@ std::string LogOf(const std::filesystem::path& log) {
   return contents.str();
 }
 
-// Runs umbra with `arguments`, its stdout and stderr into `log`, and gives
-// its exit status, or 128 plus the signal that ended it; -1 when it cannot
-// start.
+// Runs umbra with `arguments`, its stdout and stderr into `log`. It returns
+// umbra's exit status, or 128 plus the signal that ends umbra. It returns -1
+// when umbra cannot start, or when the wait for it fails.
 int RunUmbra(std::vector<std::string> arguments,
              const std::filesystem::path& log) {
   std::string program = UMBRA_EXECUTABLE;

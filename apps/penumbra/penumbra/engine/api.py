@@ -1,36 +1,41 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The engine's HTTP API: JSON over HTTP, with FastAPI, over the farm.
+"""The engine's HTTP API serves the farm as JSON over HTTP, with FastAPI.
 
-Every call needs the farm token, as a bearer token; a call without it, or
-with another, is answered 401 and nothing else
+Every call needs the farm token, as a bearer token. The engine answers a
+call without it, or with another token, with 401 and nothing else
 (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md). Every
-error is one JSON shape, ``{"error": {"status": ..., "message": ...}}``,
-whose message a person can read, as the command line shows it.
+error has one JSON shape, ``{"error": {"status": ..., "message": ...}}``.
+Its message is a sentence a person can read, and the command line shows
+it.
 
-Its calls are under ``/api/v1``, in two parts:
+The calls are under ``/api/v1``, in two parts:
 
-- **The public API**, which the command line uses and any client may: the
-  farm, jobs, tasks, invocations and their output, and hosts
-  (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). The OpenAPI
-  description the engine serves, ``/openapi.json``, and its docs page,
-  ``/docs``, describe it, its models and its errors; they are served
-  without the token, since they hold nothing of the farm's state, so that a
-  browser can show the page. A job comes resolved and is not checked
-  again: the engine refuses only a call without the token (401) and a job
-  whose run directories belong to a job still in the queue (409).
-- **The agents' API**, under ``/api/v1/agent``, internal to a release:
-  introduce, heartbeat, take, report and goodbye. The engine never connects
-  to a host; its orders come back in the answer to a heartbeat. It is left
-  out of the OpenAPI description.
+- **The public API** serves the command line and any other client. It
+  covers the farm, jobs, tasks, invocations and their output, and hosts
+  (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). The engine
+  serves an OpenAPI description, ``/openapi.json``, and a docs page,
+  ``/docs``. They describe the public API, its models and its errors. They
+  need no token, since they hold nothing of the farm's state. A browser
+  can then show the page. A job comes resolved, and the engine does not
+  check it again. The engine refuses a job only in three cases:
+
+  - a missing token (401);
+  - tasks that share a name or a run directory (422);
+  - run directories of a job still in the queue (409).
+- **The agents' API** is under ``/api/v1/agent``, and is internal to a
+  release. Its calls are introduce, heartbeat, take, report and goodbye.
+  The engine never connects to a host. Its orders come back in the answer
+  to a heartbeat. The OpenAPI description leaves the agents' API out.
 
 ``GET /api/v1/output`` streams the output of some jobs, or of the farm, as
-it comes: one JSON object per line (OutputLine), the invocations' lines and
-the engine's events, from the moment the call is made until the client
-closes it. It reads what the farm records every POLL seconds.
+it comes. Each line is one JSON object (OutputLine): a line of an
+invocation's output, or an event of the engine. The stream starts when the
+call is made, and lasts until the client closes it. It reads what the farm
+records every POLL seconds.
 
 The calls that read or change the database run in FastAPI's thread pool,
-since SQLAlchemy Core is synchronous; the farm serializes its changes.
+since SQLAlchemy Core is synchronous. The farm serializes its changes.
 """
 
 import asyncio
@@ -98,8 +103,11 @@ def validation_message(error: fastapi.exceptions.RequestValidationError) -> str:
 
 @dataclasses.dataclass
 class Stream:
-    """Where a stream of output is in what the farm recorded: the bytes it
-    read of each invocation's output, and the last event it sent."""
+    """Where a stream of output is in what the farm recorded.
+
+    The stream keeps the bytes it read of each invocation's output, and the
+    last event it sent.
+    """
 
     farm: farm_module.Farm
     jobs: list[int] | None
@@ -162,13 +170,13 @@ def create_app(
         farm: The farm.
         token: The farm token every call must carry.
         sweep: How often the farm is swept for lost tasks and old jobs, in
-            seconds, while the API runs; None for never, as in tests that
-            sweep themselves.
+            seconds, while the API runs. None for never, as in tests that
+            sweep the farm themselves.
     """
 
     @contextlib.asynccontextmanager
     async def lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
-        del app  # Unused: the lifespan sweeps the farm.
+        del app  # Unused: the lifespan only sweeps the farm.
         task = None
         if sweep is not None:
 

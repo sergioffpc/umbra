@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks at compile time that the algebra of include/umbra/math/values.h
-// and include/umbra/math/transform.h rejects what has no meaning: two
-// points added, any operation across two spaces, a transform applied to a
-// value outside the space it starts from, a normal used as a vector, and
-// a change of precision that is not asked for. Each check asks whether an
-// expression compiles, so that a forbidden operation that started to
-// compile fails the build. It then checks at run time the operations that
-// do compile, on values worked by hand, and that a normal is never made
-// from the zero vector, which has no direction: a debug build aborts.
+// Checks that the algebra of include/umbra/math/values.h and
+// include/umbra/math/transform.h rejects what has no meaning. At compile
+// time, these do not compile:
+//
+// - two points added;
+// - any operation across two spaces;
+// - a transform applied to a value outside the space it starts from;
+// - a normal used as a vector;
+// - a change of precision that is not asked for.
+//
+// Each check asks whether an expression compiles. A forbidden operation
+// that compiles fails the build.
+//
+// At run time, the test checks the operations that do compile, on values
+// worked by hand. It also checks that a debug build aborts on a normal
+// made from the zero vector, which has no direction.
 
 #include "umbra/math/spaces.h"
 
@@ -60,7 +67,7 @@ using DomeVector = Vectorf<Dome>;
 using LightVector = Vectorf<Light>;
 using DomeToLight = Transformf<Dome, Light>;
 
-// What compiles.
+// The operations that have a meaning compile.
 static_assert(Subtractable<WorldPoint, WorldPoint>);
 static_assert(Addable<WorldPoint, WorldVector>);
 static_assert(Subtractable<WorldPoint, WorldVector>);
@@ -74,7 +81,7 @@ static_assert(Appliable<ObjectToWorld, ObjectNormal>);
 static_assert(Composable<ObjectToWorld, WorldToCamera>);
 static_assert(Appliable<DomeToLight, DomeVector>);
 
-// Two points do not add: the sum would depend on where the origin is.
+// Two points do not add, since their sum depends on where the origin is.
 static_assert(!Addable<WorldPoint, WorldPoint>);
 // A vector does not take a point away.
 static_assert(!Subtractable<WorldVector, WorldPoint>);
@@ -87,7 +94,8 @@ static_assert(!Dottable<WorldVector, ObjectVector>);
 static_assert(!Dottable<WorldNormal, ObjectVector>);
 static_assert(!std::is_convertible_v<ObjectPoint, WorldPoint>);
 static_assert(!std::is_constructible_v<WorldPoint, ObjectPoint>);
-// A direction of a dome's texture is not one of its light's space.
+// A vector of dome space, the frame of a dome light's texture, is not a
+// vector of light space.
 static_assert(!Addable<DomeVector, LightVector>);
 static_assert(!Dottable<DomeVector, LightVector>);
 static_assert(!std::is_convertible_v<DomeVector, LightVector>);
@@ -101,14 +109,15 @@ static_assert(!Composable<WorldToCamera, ObjectToWorld>);
 static_assert(!std::is_convertible_v<ObjectToWorld, WorldToCamera>);
 static_assert(!Appliable<DomeToLight, LightVector>);
 
-// A normal is not a vector: it adds to nothing, and is not taken for one.
+// A normal is not a vector. It adds to nothing, and is not taken for a
+// vector.
 static_assert(!Addable<WorldPoint, WorldNormal>);
 static_assert(!Addable<WorldNormal, WorldNormal>);
 static_assert(!Addable<WorldVector, WorldNormal>);
 static_assert(!std::is_convertible_v<WorldNormal, WorldVector>);
 static_assert(!std::is_constructible_v<WorldVector, WorldNormal>);
 
-// A change of precision is asked for, and keeps the space; a transform
+// A change of precision is explicit, and keeps the space. A transform
 // applies only to values of its own precision.
 static_assert(!std::is_convertible_v<Pointd<World>, WorldPoint>);
 static_assert(std::is_constructible_v<WorldPoint, Pointd<World>>);
@@ -116,6 +125,8 @@ static_assert(!std::is_constructible_v<WorldPoint, Pointd<Object>>);
 static_assert(!Appliable<ObjectToWorld, Pointd<Object>>);
 static_assert(!Addable<WorldPoint, Vectord<World>>);
 
+// The operations of points and vectors give the values worked by hand.
+// From (1, 2, 3) to (4, 6, 3) is the vector (3, 4, 0), of length 5.
 TEST(SpacesTest, ComputesTheAlgebraOfPointsAndVectors) {
   const WorldPoint from(1.0F, 2.0F, 3.0F);
   const WorldPoint to(4.0F, 6.0F, 3.0F);
@@ -134,8 +145,9 @@ TEST(SpacesTest, ComputesTheAlgebraOfPointsAndVectors) {
             WorldVector(0.6F, 0.8F, 0.0F));
 }
 
-// A point between two others is an affine combination of them, whose ends
-// are the points themselves.
+// Lerp between two points is an affine combination of them. Its ends are
+// the points themselves. A quarter of the way from (1, 2, 3) to (5, 6, −1)
+// is (2, 3, 2).
 TEST(SpacesTest, InterpolatesBetweenPoints) {
   const WorldPoint from(1.0F, 2.0F, 3.0F);
   const WorldPoint to(5.0F, 6.0F, -1.0F);
@@ -144,6 +156,8 @@ TEST(SpacesTest, InterpolatesBetweenPoints) {
   EXPECT_EQ(Lerp(from, to, 0.25F), WorldPoint(2.0F, 3.0F, 2.0F));
 }
 
+// A normal is of unit length, whatever the length of the vector it is made
+// along. Along (0, 3, 4), its dot product with that vector is 5.
 TEST(SpacesTest, KeepsANormalOfUnitLength) {
   const WorldNormal normal = WorldNormal::Along(WorldVector(0.0F, 3.0F, 4.0F));
   EXPECT_FLOAT_EQ(Length(normal.AsVector()), 1.0F);
@@ -151,6 +165,8 @@ TEST(SpacesTest, KeepsANormalOfUnitLength) {
   EXPECT_EQ((-normal).AsVector(), -normal.AsVector());
 }
 
+// A point or a vector changes precision by an explicit construction, and
+// keeps its value. The case goes from double to float and back.
 TEST(SpacesTest, ChangesPrecisionOnlyWhenAsked) {
   const Pointd<World> precise(0.5, 0.25, 2.0);
   EXPECT_EQ(WorldPoint(precise), WorldPoint(0.5F, 0.25F, 2.0F));
@@ -160,8 +176,8 @@ TEST(SpacesTest, ChangesPrecisionOnlyWhenAsked) {
 
 #ifndef NDEBUG
 
-// The zero vector has no direction, so no normal is along it: a normal is
-// of unit length by invariant, and a debug build aborts on the attempt.
+// No normal lies along the zero vector, which has no direction. A normal
+// is of unit length by invariant. A debug build aborts on the attempt.
 TEST(SpacesDeathTest, AbortsOnANormalAlongTheZeroVector) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_DEATH(static_cast<void>(WorldNormal::Along(WorldVector())),

@@ -23,6 +23,7 @@ class AppliesToTest(unittest.TestCase):
     """C++ outside umbra::math and the bridges is in scope."""
 
     def test_cpp_outside_math_and_ext_is_in_scope(self):
+        """C++ of any module but math and ext is in scope, device code too."""
         for path in (
             "src/camera/camera_rays.cc",
             "include/umbra/device/film_layout.h",
@@ -34,6 +35,7 @@ class AppliesToTest(unittest.TestCase):
                 self.assertTrue(imath.applies_to(path))
 
     def test_math_ext_and_other_files_are_out_of_scope(self):
+        """umbra::math, the bridges and files not in C++ are out of scope."""
         for path in (
             "include/umbra/math/values.h",
             "src/math/CMakeLists.txt",
@@ -47,17 +49,20 @@ class AppliesToTest(unittest.TestCase):
 
 
 class ValidateTest(unittest.TestCase):
-    """Every way of naming Imath fails; a comment about it does not."""
+    """Every way of naming Imath fails. A comment about Imath does not."""
 
     def test_a_file_without_imath_is_valid(self):
+        """A file that names only umbra's math types is valid."""
         text = '#include "umbra/math/values.h"\nmath::Pointf<World> p;\n'
         self.assertEqual(imath.validate("src/a.cc", text), [])
 
     def test_a_comment_may_name_imath(self):
+        """A comment may name Imath, on its own line or after code."""
         text = "// Forwards to Imath::lerp.\nint a = 0;  // Imath::V3f\n"
         self.assertEqual(imath.validate("src/a.cc", text), [])
 
     def test_each_name_of_imath_fails(self):
+        """Each of the four ways of naming Imath fails on its own line."""
         text = (
             "#include <Imath/ImathVec.h>\n"
             "Imath::V3f color;\n"

@@ -1,37 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the payload of a message of a distributed render is written and read:
-// a sequence of fields, each a little-endian number, a string, or an array,
-// with no padding and no alignment, in the order the writer puts them and
-// the reader takes them (include/umbra/remote/protocol.h lays out each
-// message).
-// Every number is copied as it lies in memory, little-endian on every host
-// umbra builds for (include/umbra/cluster/frame.h), so neither end swaps
-// bytes.
+// How the payload of a message of a distributed render is written and read.
+// A payload is a sequence of fields with no padding and no alignment. Each
+// field is a little-endian number, a string or an array. The reader takes
+// the fields in the order the writer puts them.
+// include/umbra/remote/protocol.h lays out each message.
 //
-// A coordinator and its render nodes may be of different architectures, amd64
-// and arm64 (docs/adr/0029-linux-arm64-is-a-native-target.md), whose
-// compilers are free to lay one struct out differently: padding, alignment,
-// the width of a bool. So a field is a number of fixed width or an enum,
-// never a struct: a struct crosses member by member, in the order its
-// encoder puts them, and its bytes on the wire do not depend on its layout
-// in memory. The writer and the reader take numbers and enums alone, so a
-// struct put whole does not compile. An array of structs too large to copy
-// crosses as its bytes only where its encoder checks, as umbra compiles,
-// that they are the bytes member by member writing would give: its numbers
+// Every number is copied as it lies in memory. Every host umbra builds for is
+// little-endian (include/umbra/cluster/frame.h). So neither end swaps bytes.
+//
+// Why fields and not structs. A coordinator and its render nodes may be of
+// different architectures, amd64 and arm64
+// (docs/adr/0029-linux-arm64-is-a-native-target.md). Their compilers may lay
+// one struct out differently: its padding, its alignment, the width of a
+// bool. So a field is a number of fixed width or an enum, never a struct. A
+// struct crosses member by member, in the order its encoder puts them. Its
+// bytes on the wire then do not depend on its layout in memory.
+//
+// The writer and the reader take numbers and enums alone. So code that puts
+// a whole struct does not compile. An array of structs may cross as its raw
+// bytes only under one condition. Its encoder checks, at compile time, that
+// those bytes equal what writing member by member gives. That is its numbers
 // one after another, with no padding.
 //
-// A string is its length in bytes, a 64-bit count, then its bytes; an
-// array is its count of elements, then their bytes, one after another. A
-// reader checks every count against the bytes left before it allocates, so
-// a payload that is cut short or lies about a count fails its read instead
-// of making it allocate what the payload cannot hold.
+// Strings and arrays. A string is its length in bytes, a 64-bit count, then
+// its bytes. An array is its count of elements, then its elements one after
+// another. A reader checks every count against the bytes left before it
+// allocates. So a payload that is cut short, or lies about a count, fails
+// its read. The payload cannot make the reader allocate more than it holds.
 //
-// A chunk of a film is an array that already lies in memory. The writer
-// copies only the small fields, into chunks of its own, and views each
-// large array where it lies, so a message is a list of parts
-// that a connection sends one after another without copying them together
+// Parts. The planes of a film chunk already lie in memory. The writer copies
+// the small fields into buffers of its own. It views each large array where
+// the array lies. So a message is a list of parts. A connection sends the
+// parts one after another, without copying them together
 // (include/umbra/cluster/connection.h, SendParts).
 
 #pragma once
@@ -47,6 +49,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "umbra/core/safety.h"
@@ -57,11 +60,14 @@ namespace umbra::remote::internal {
 
 static_assert(std::endian::native == std::endian::little);
 
-// A type a field holds: an integer, a float or a double, each of one width
-// and one meaning on every host umbra builds for, or an enum, as its
-// underlying integer. A bool, whose width is the compiler's to choose,
-// crosses as a byte; a char and a wchar_t, signed on amd64 and unsigned on
-// arm64, and a long double, whose width differs between them, do not cross.
+// A type that a field holds. It is an integer, a float or a double, each of
+// one width and one meaning on every host umbra builds for. Or it is an
+// enum, which crosses as its underlying integer. Three types are left out:
+//
+// - bool, whose width the compiler chooses. A bool crosses as a
+//   std::uint8_t instead.
+// - char and wchar_t, signed on amd64 and unsigned on arm64.
+// - long double, whose width differs between the two.
 template <typename T>
 concept WireNumber =
     std::is_enum_v<T> || std::same_as<T, float> || std::same_as<T, double> ||
@@ -69,8 +75,8 @@ concept WireNumber =
      !std::same_as<T, wchar_t>);
 
 // The payload of a message as it is written: parts to send one after
-// another. Its parts view the arrays it was given, which must outlive the
-// send.
+// another. The parts view the large arrays the writer was given. Those
+// arrays must outlive the send.
 class WireWriter {
  public:
   // Writes `value` as its bytes.
@@ -85,16 +91,23 @@ class WireWriter {
     Copy(std::as_bytes(std::span(text)));
   }
 
-  // Writes `bytes` as they are, with no count, viewed in place when they
-  // are many: the elements of an array whose count was written apart, or
-  // an array of structs whose encoder checks, as it compiles, that their
-  // bytes are their members' one after another with no padding.
+  // Writes `passes`, a count of passes of a product frame, in 64 bits.
+  // GetPasses reads it.
+  void PutPasses(std::uint32_t passes) { Put<std::uint64_t>(passes); }
+
+  // Writes `bytes` as they are, with no count. Large spans are viewed in
+  // place. `bytes` is one of two things:
+  //
+  // - the elements of an array whose count is written apart;
+  // - an array of structs whose encoder checks, at compile time, that their
+  //   bytes are their members' one after another, with no padding.
   void PutBytes(
       std::span<const std::byte> bytes UMBRA_LIFETIME_CAPTURE_BY_THIS) {
     View(bytes);
   }
 
-  // The payload's parts, in order; the writer takes nothing more after it.
+  // The payload's parts, in order. The writer takes nothing more after this
+  // call.
   [[nodiscard]] std::span<const std::span<const std::byte>> parts()
       UMBRA_LIFETIMEBOUND {
     Close();
@@ -102,17 +115,19 @@ class WireWriter {
   }
 
  private:
-  // The fewest bytes an array has to be viewed in place rather than
-  // copied: below it, a part of its own costs more than the copy.
+  // The fewest bytes of an array that the writer views in place rather than
+  // copies. Below it, a part of its own costs more than the copy.
   static constexpr std::size_t kViewedBytes = 4096;
 
-  // Appends `bytes` to the chunk being written.
+  // Appends `bytes` to the chunk being written. A chunk is one of the
+  // writer's own buffers.
   void Copy(std::span<const std::byte> bytes) {
     chunk_.insert(chunk_.end(), bytes.begin(), bytes.end());
   }
 
-  // Appends `bytes` as a part of its own when they are many, after the
-  // chunk written so far; copies them into it otherwise.
+  // Appends `bytes` as a part of its own, after the chunk written so far,
+  // when they are kViewedBytes or more. Copies them into the chunk
+  // otherwise.
   void View(std::span<const std::byte> bytes) {
     if (bytes.size() < kViewedBytes) {
       Copy(bytes);
@@ -127,8 +142,8 @@ class WireWriter {
     if (chunk_.empty()) {
       return;
     }
-    // A deque keeps its elements in place as it grows, and a moved vector
-    // keeps its storage, so the part stays valid.
+    // A deque keeps its elements in place as it grows. A moved vector keeps
+    // its storage. So the part stays valid.
     chunks_.push_back(std::move(chunk_));
     chunk_.clear();
     parts_.emplace_back(chunks_.back());
@@ -143,9 +158,9 @@ class WireWriter {
 };
 
 // The fields of a payload as they are read, in the order they were
-// written. A read past the end, or a count the bytes left cannot hold,
-// fails the reader: it then reads zeros and empties, and HasFailed says so,
-// so that a decoder checks once, at its end.
+// written. A read past the end fails the reader. So does a count the bytes
+// left cannot hold. A failed reader reads zeros and empties, and HasFailed
+// says so. A decoder then checks once, at its end.
 class WireReader {
  public:
   // A reader of `bytes`, which outlive it.
@@ -153,7 +168,7 @@ class WireReader {
       std::span<const std::byte> bytes UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : rest_(bytes) {}
 
-  // The next value of type T, as Put wrote it; T() once failed.
+  // The next value of type T, as Put wrote it. T() once the reader failed.
   template <WireNumber T>
   [[nodiscard]] T Get() {
     const std::span<const std::byte> bytes = Take(sizeof(T));
@@ -165,8 +180,8 @@ class WireReader {
     return std::bit_cast<T>(raw);
   }
 
-  // The next enum of type E, which fails the reader when its value lies
-  // above `last`, its last enumerator.
+  // The next enum of type E. Fails the reader when the value lies above
+  // `last`, the last enumerator.
   template <typename E>
     requires std::is_enum_v<E>
   [[nodiscard]] E GetEnum(E last) {
@@ -188,8 +203,8 @@ class WireReader {
     return text;
   }
 
-  // The next count of items each written as at least `least_bytes` bytes,
-  // which fails the reader when the bytes left cannot hold them.
+  // The next count of items, each written as at least `least_bytes` bytes.
+  // Fails the reader when the bytes left cannot hold that many items.
   [[nodiscard]] std::uint64_t GetCount(std::uint64_t least_bytes) {
     const auto count = Get<std::uint64_t>();
     if (count > rest_.size() / std::max<std::uint64_t>(least_bytes, 1)) {
@@ -197,6 +212,19 @@ class WireReader {
       return 0;
     }
     return count;
+  }
+
+  // The next count of passes of a product frame, as PutPasses wrote it in
+  // 64 bits. Every pass number and count of umbra has 32 bits
+  // (include/umbra/device/film_layout.h). So a larger count fails the
+  // reader.
+  [[nodiscard]] std::uint32_t GetPasses() {
+    const auto passes = Get<std::uint64_t>();
+    if (!std::in_range<std::uint32_t>(passes)) {
+      Fail();
+      return 0;
+    }
+    return static_cast<std::uint32_t>(passes);
   }
 
   // Fails the reader, for a field whose value is no valid one.
@@ -208,13 +236,14 @@ class WireReader {
   // Whether a read failed.
   [[nodiscard]] bool HasFailed() const { return state_ == State::kFailed; }
 
-  // The bytes not read yet; empty once failed.
+  // The bytes not read yet; empty once the reader failed.
   [[nodiscard]] std::span<const std::byte> rest() const UMBRA_LIFETIMEBOUND {
     return rest_;
   }
 
  private:
-  // The next `count` bytes; empty, failing the reader, when fewer are left.
+  // The next `count` bytes. When fewer are left, fails the reader and
+  // returns none.
   [[nodiscard]] std::span<const std::byte> Take(std::uint64_t count) {
     if (count > rest_.size()) {
       Fail();
@@ -230,7 +259,7 @@ class WireReader {
   enum class State : std::uint8_t {
     // Every read so far found its bytes.
     kReading,
-    // A read failed; every later one reads nothing.
+    // A read failed. Every later read reads nothing.
     kFailed,
   };
 

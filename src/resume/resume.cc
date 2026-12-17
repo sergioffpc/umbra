@@ -1,28 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a checkpoint is read back, and a resumed run compared with it. See
-// include/umbra/resume/resume.h for why, and
-// include/umbra/resume/checkpoint_file.h for the file.
+// How umbra reads a checkpoint back, and compares a resumed run with it.
+// include/umbra/resume/resume.h says why. The file's layout is in
+// include/umbra/resume/checkpoint_file.h.
 //
 // 1. Read every part of the file. Each part is one var of one product, or
-//    its counts: the product's index, file, resolution, samples per pixel
-//    and ranges of passes, the var's name, kSamplesVar for the counts, and
-//    its channels' means, or each pixel's count, over the product's data
-//    window, which the part's pixels hold in the order the checkpoint
-//    keeps them, every channel of a pixel together. Group the vars by
-//    product, in the order of their parts. Every part gives the frame's
-//    time code, the first's: a part of another frame refuses the file.
+//    the product's counts. A part gives:
+//    - the product's index, file, resolution, samples per pixel and ranges
+//      of passes;
+//    - the var's name, or kSamplesVar for the counts;
+//    - the var's means, or each pixel's count, over the product's data
+//      window.
+//    The part's pixels keep the checkpoint's order, every channel of a pixel
+//    together. The reader groups the vars by product, in the order of their
+//    parts. Every part must give the first part's time code. A part of
+//    another frame refuses the file.
 // 2. Read the run's identity and the textures from the first part's header,
-//    which every part shares: the version, commit, scene and settings as
-//    they are, the layers one per line, "<sha1>  <identifier>", and the
-//    textures one per line, "<bytes> <modified ns> <path>".
-// 3. Compare the identity with the run's now, part by part, in the order a
-//    user would look for the change: umbra, the scene, the settings, the
-//    layers, then each texture, whose size and modification time are read
-//    again from the disk. Both scenes are canonical paths
-//    (CanonicalScenePath), so that any path to the same file matches; a
-//    checkpoint written before they were holds the path as it was typed.
+//    which every part shares:
+//    - the version, commit, scene and settings, as they are;
+//    - the layers, one per line: "<sha1>  <identifier>";
+//    - the textures, one per line: "<bytes> <modified ns> <path>".
+// 3. Compare the identity with the run's identity now, part by part. The
+//    order is the one in which a user would look for the change: umbra, the
+//    scene, the settings, the layers, then each texture. umbra reads each
+//    texture's size and modification time again from the disk. Both scenes
+//    are canonical paths (CanonicalScenePath), so any path to the same file
+//    matches. A checkpoint may hold the scene's path as typed, not
+//    canonical. That path matches only when it is already canonical.
 // 4. Find the frame in progress among the frames to render, one index
 //    after the other.
 
@@ -53,6 +58,7 @@
 #include "umbra/device/pass_ranges.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/render/checkpoint.h"
+#include "umbra/render/film_color.h"
 #include "umbra/render/stage_identity.h"
 #include "umbra/resume/checkpoint_file.h"
 
@@ -62,14 +68,15 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The error of a file at `path` that is not a checkpoint of umbra's, for
-// `reason`.
+// The error for a file at `path` that is not umbra's checkpoint. `reason`
+// says why.
 Error NotACheckpoint(std::string_view path, std::string_view reason) {
   return {ErrorCode::kUnavailable,
           std::format("cannot read the checkpoint '{}': {}", path, reason)};
 }
 
-// The attribute `name` of `part`, if its header has one of type `Value`.
+// The attribute `name` of `part`, if the part's header has one of type
+// `Value`.
 template <typename Value>
 std::optional<Value> AttributeOf(const ext::oiio::ExrReadPart& part,
                                  std::string_view name) {
@@ -82,7 +89,7 @@ std::optional<Value> AttributeOf(const ext::oiio::ExrReadPart& part,
   return std::nullopt;
 }
 
-// The number `text` is, all of it, if it is one.
+// The number that `text` spells, if all of `text` is one number.
 template <typename Number>
 std::optional<Number> NumberOf(std::string_view text) {
   Number number{};
@@ -95,7 +102,7 @@ std::optional<Number> NumberOf(std::string_view text) {
   return number;
 }
 
-// The lines of `text`, those that are not empty.
+// The lines of `text` that are not empty.
 std::vector<std::string_view> LinesOf(std::string_view text) {
   std::vector<std::string_view> lines;
   for (const auto line : std::views::split(text, '\n')) {
@@ -106,8 +113,8 @@ std::vector<std::string_view> LinesOf(std::string_view text) {
   return lines;
 }
 
-// The passes of `text`, as RangesText writes them ("[0,4) [12,16)"), if it
-// reads as such.
+// The passes of `text`, as RangesText writes them: "[0,4) [12,16)".
+// Returns none when `text` does not read as such.
 std::optional<device::PassRanges> RangesOf(std::string_view text) {
   device::PassRanges ranges;
   for (const auto token : std::views::split(text, ' ')) {
@@ -128,8 +135,8 @@ std::optional<device::PassRanges> RangesOf(std::string_view text) {
   return ranges;
 }
 
-// The layers of `text`, one per line, "<sha1>  <identifier>", if it reads
-// as such.
+// The layers of `text`, one per line: "<sha1>  <identifier>". Returns none
+// when `text` does not read as such.
 std::optional<std::vector<render::LayerDigest>> LayersOf(
     std::string_view text) {
   std::vector<render::LayerDigest> layers;
@@ -146,12 +153,15 @@ std::optional<std::vector<render::LayerDigest>> LayersOf(
   return layers;
 }
 
-// The textures of `text`, one per line, "<bytes> <modified ns> <path>", if
-// it reads as such.
+// The textures of `text`, one per line: "<bytes> <modified ns> <path>".
+// Returns none when `text` does not read as such.
 std::optional<std::vector<render::FileStamp>> FilesOf(std::string_view text) {
   std::vector<render::FileStamp> files;
   for (const std::string_view line : LinesOf(text)) {
     const std::size_t first = line.find(' ');
+    if (first == std::string_view::npos) {
+      return std::nullopt;
+    }
     const std::size_t second = line.find(' ', first + 1);
     if (second == std::string_view::npos) {
       return std::nullopt;
@@ -171,10 +181,10 @@ std::optional<std::vector<render::FileStamp>> FilesOf(std::string_view text) {
   return files;
 }
 
-// The resolution of `part`'s product: its umbra:resolution, "<width>
-// <height>", or, in a checkpoint written before every part shared one
-// display window, the part's display window. None when the attribute is
-// not two numbers.
+// The resolution of `part`'s product. The resolution is the part's
+// umbra:resolution: "<width> <height>". A part without that attribute gives
+// its display window instead. Returns none when the attribute is not two
+// numbers.
 std::optional<std::array<std::int32_t, 2>> ResolutionOf(
     const ext::oiio::ExrReadPart& part) {
   const auto text = AttributeOf<std::string>(part, "umbra:resolution");
@@ -194,7 +204,8 @@ std::optional<std::array<std::int32_t, 2>> ResolutionOf(
   return std::array<std::int32_t, 2>{*width, *height};
 }
 
-// The product of `frame` at `index`, made when the frame has fewer.
+// The product of `frame` at `index`. The frame grows to hold it when the
+// frame has fewer products.
 render::CheckpointProduct& ProductAt(render::CheckpointFrame& frame,
                                      std::size_t index) {
   if (frame.products.size() <= index) {
@@ -203,10 +214,43 @@ render::CheckpointProduct& ProductAt(render::CheckpointFrame& frame,
   return frame.products.at(index);
 }
 
-// Adds `part`, one var of one product or its counts, to `frame`, the
-// product's figures with it. Gives why it cannot, when the part lacks one
-// of them.
+// Adds the values of `part` to `product`:
+// - as the product's counts when `var` is kSamplesVar;
+// - else as the product's var of that name. The var holds XYZ when the
+//   part's umbra:value is kXyzValue.
+// Returns why it cannot, when a part of counts has more than one channel.
+std::expected<void, std::string> AddValues(std::string var,
+                                           ext::oiio::ExrReadPart part,
+                                           render::CheckpointProduct& product) {
+  if (var == kSamplesVar) {
+    if (part.channels.size() != 1) {
+      return std::unexpected(std::format(
+          "its part '{}' holds counts of more than one channel", part.name));
+    }
+    product.samples = std::move(part.pixels);
+    return {};
+  }
+  const bool xyz =
+      AttributeOf<std::string>(part, "umbra:value") == std::string(kXyzValue);
+  product.vars.push_back({
+      .name = std::move(var),
+      .channels = static_cast<std::uint32_t>(part.channels.size()),
+      .value = xyz ? render::FilmValue::kXyz : render::FilmValue::kAsShown,
+      .means = std::move(part.pixels),
+  });
+  return {};
+}
+
+// Adds `part` to `frame`, with the figures of its product. The part holds
+// one var of one product, or the product's counts. The file has `parts`
+// parts. Returns why it cannot:
+// - when the part lacks one of the product's figures;
+// - when the part is of a product the file cannot hold.
+// Each product has at least one part of its own, so its index is below
+// `parts`. An index beyond that must not make room for billions of
+// products.
 std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
+                                         std::size_t parts,
                                          render::CheckpointFrame& frame) {
   const auto index = AttributeOf<std::int32_t>(part, "umbra:product");
   const auto samples = AttributeOf<std::int32_t>(part, "umbra:samplesPerPixel");
@@ -222,6 +266,12 @@ std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
                     "passes or var",
                     part.name));
   }
+  if (std::cmp_greater_equal(*index, parts)) {
+    return std::unexpected(
+        std::format("its part '{}' is of product {}, which a file of {} parts "
+                    "cannot hold",
+                    part.name, *index, parts));
+  }
   render::CheckpointProduct& product =
       ProductAt(frame, static_cast<std::size_t>(*index));
   product.file = AttributeOf<std::string>(part, "umbra:file").value_or("");
@@ -230,24 +280,12 @@ std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
   product.data_size = part.data_size;
   product.samples_per_pixel = static_cast<std::uint32_t>(*samples);
   product.ranges = *ranges;
-  if (*var == kSamplesVar) {
-    if (part.channels.size() != 1) {
-      return std::unexpected(std::format(
-          "its part '{}' holds counts of more than one channel", part.name));
-    }
-    product.samples = std::move(part.pixels);
-    return {};
-  }
-  product.vars.push_back({
-      .name = *std::move(var),
-      .channels = static_cast<std::uint32_t>(part.channels.size()),
-      .means = std::move(part.pixels),
-  });
-  return {};
+  return AddValues(*std::move(var), std::move(part), product);
 }
 
-// The identity of the run, and the frame's time code and textures, from
-// the header of `part`, the first. Gives why it cannot, when it lacks one.
+// The identity of the run and the frame's textures, from the header of
+// `part`, the first part. Returns why it cannot, when the header lacks one
+// of them.
 std::expected<StoredCheckpoint, std::string> RunOf(
     const ext::oiio::ExrReadPart& part) {
   auto layers =
@@ -273,8 +311,8 @@ std::expected<StoredCheckpoint, std::string> RunOf(
   return stored;
 }
 
-// The size and modification time of the file at `path` now, both 0 when
-// it cannot be read, as the checkpoint stamps it.
+// The size and modification time of the file at `path` now, as the
+// checkpoint stamps a file. Both are 0 when the file cannot be read.
 render::FileStamp StampOf(const std::string& path) {
   struct stat status{};
   if (stat(path.c_str(), &status) != 0) {
@@ -290,7 +328,8 @@ render::FileStamp StampOf(const std::string& path) {
   };
 }
 
-// The refusal of a resume whose `what` changed: it was `was`, and is `now`.
+// The refusal of a resume whose `what` changed. `what` was `was`, and is
+// `now`.
 Error Changed(std::string_view what, std::string_view was,
               std::string_view now) {
   return {ErrorCode::kInvalidArgument,
@@ -300,7 +339,7 @@ Error Changed(std::string_view what, std::string_view was,
                       now.empty() ? "none" : now)};
 }
 
-// Checks that the layers of `now` are those of `stored`, each with its
+// Checks that the layers of `now` are those of `stored`, each with the same
 // digest. Fails as CheckSameRun does, naming the layer.
 std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
                                        const CheckpointIdentity& now) {
@@ -363,14 +402,14 @@ std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
   if (!stored.has_value()) {
     return std::unexpected(NotACheckpoint(path, stored.error()));
   }
-  stored->frame.frame = AttributeOf<double>(parts->front(), "umbra:frame");
+  stored->frame.time_code = AttributeOf<double>(parts->front(), "umbra:frame");
   for (ext::oiio::ExrReadPart& part : *parts) {
-    if (AttributeOf<double>(part, "umbra:frame") != stored->frame.frame) {
+    if (AttributeOf<double>(part, "umbra:frame") != stored->frame.time_code) {
       return std::unexpected(NotACheckpoint(
           path, std::format("its part '{}' is of another frame than its first",
                             part.name)));
     }
-    if (auto added = AddPart(std::move(part), stored->frame);
+    if (auto added = AddPart(std::move(part), parts->size(), stored->frame);
         !added.has_value()) {
       return std::unexpected(NotACheckpoint(path, added.error()));
     }
@@ -401,9 +440,9 @@ std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
 
 std::expected<std::uint64_t, Error> FirstFrameToRender(
     const StoredCheckpoint& stored, std::uint64_t count,
-    const FrameAt& frame_at) {
+    const TimeCodeAt& time_code_at) {
   for (std::uint64_t index = 0; index < count; ++index) {
-    if (frame_at(index) == stored.frame.frame) {
+    if (time_code_at(index) == stored.frame.time_code) {
       return index;
     }
   }

@@ -2,16 +2,18 @@
 # Copyright The Umbra Authors
 """The target graph (modules, executables, tests) must be acyclic.
 
-CMake accepts cycles between static libraries, so this checks the graph that
-the debug configure writes with --graphviz, in build/graph/. Every edge of the
-graph is printed, and a cycle is reported with the targets along it. It also
-checks that no module reaches a target it must stay apart from: APART holds
-the rules that docs/architecture.md (Level 1) states and explains, such as no
-OpenUSD below the render delegate and no bridge under `device`. And it checks
-that only tests and benchmarks reach a test-support library
-(umbra_add_test_support), FuzzTest, the framework of the property tests,
-or RE2, which FuzzTest links: no code umbra ships exists only for the tests
-(Testing policy in CONTRIBUTING.md).
+CMake accepts cycles between static libraries. So this command checks the
+graph that the debug configure writes with --graphviz, in build/graph/. It
+prints every edge of the graph, and reports a cycle with the targets along
+it. It makes two more checks:
+
+- No module reaches a target that it must stay apart from. APART holds the
+  rules that docs/architecture.md (Level 1) states and explains. Examples
+  are no OpenUSD below the render delegate, and no bridge under `device`.
+- Only tests and benchmarks reach test-only code. That is a test-support
+  library (umbra_add_test_support), FuzzTest, or RE2. FuzzTest is the
+  framework of the property tests, and links RE2. No code that umbra ships
+  exists only for the tests (Testing policy in CONTRIBUTING.md).
 
 Usage: python3 -m forge lint --only modules
 """
@@ -33,9 +35,9 @@ EDGE = re.compile(
 
 # Hydra's libraries, which only the render delegate links.
 HYDRA = ("hd", "hdsi", "hdx", "hf", "usdImaging")
-# OpenUSD's libraries, Hydra's among them, and umbra's bridge to OpenUSD: the
-# pxr targets umbra links and those below them, to extend when it links
-# another.
+# OpenUSD's libraries, Hydra's among them, and umbra's bridge to OpenUSD.
+# The list holds the pxr targets that umbra links and those below them. A
+# pxr target that umbra starts to link joins the list.
 OPENUSD = HYDRA + (
     "ar",
     "arch",
@@ -67,7 +69,7 @@ BELOW_DELEGATE = OPENUSD + ("umbra_delegate",)
 DEVICE_BACKENDS = ("umbra_device_cpu", "umbra_device_gpu")
 # Every bridge module, as an fnmatch pattern.
 BRIDGES = ("umbra_ext_*",)
-# The single-source rendering modules, which lie between `device` and the
+# The single-source rendering modules. They lie between `device` and the
 # devices' backends
 # (docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md).
 RENDERING = (
@@ -77,10 +79,11 @@ RENDERING = (
     "umbra_light",
     "umbra_material",
     "umbra_sampling",
+    "umbra_spectrum",
 )
 
-# The targets each module must not reach, directly or through others, by
-# name or fnmatch pattern.
+# The targets that each module must not reach, directly or through others,
+# by name or fnmatch pattern.
 APART: dict[str, tuple[str, ...]] = {
     "umbra_coordinator": HYDRA
     + ("umbra_delegate",)
@@ -106,8 +109,8 @@ APART: dict[str, tuple[str, ...]] = {
     + RENDERING,
     "umbra_render": BELOW_DELEGATE + RENDERING,
     "umbra_device": BELOW_DELEGATE + BRIDGES + RENDERING,
-    # Below the devices' backends, and over no bridge: code clang and nvcc
-    # both compile.
+    # The rendering modules lie below the devices' backends, and over no
+    # bridge. Both clang and nvcc compile their code.
     **{
         module: BELOW_DELEGATE + BRIDGES + DEVICE_BACKENDS
         for module in RENDERING
@@ -117,9 +120,10 @@ APART: dict[str, tuple[str, ...]] = {
 }
 
 
-# The test-support libraries of tests/<module>/ (umbra_add_test_support),
-# FuzzTest's libraries and RE2, which umbra_add_test's FUZZTEST links, and the
-# targets that may reach them: the tests, their main() objects, the
+# The test-only code, and the targets that may reach it. The test-only code:
+# - the test-support libraries of tests/<module>/ (umbra_add_test_support);
+# - FuzzTest's libraries and RE2, which umbra_add_test's FUZZTEST links.
+# The targets that may reach it: the tests, their main() objects, the
 # benchmarks and the test-only libraries themselves.
 TEST_SUPPORT = "umbra_*_test_support"
 TEST_ONLY = (TEST_SUPPORT, "fuzztest::*", "re2::*")
@@ -161,8 +165,8 @@ def find_cycle(pairs: Iterable[tuple[str, str]]) -> list[str]:
     for root, targets in successors.items():
         if root in done:
             continue
-        # A depth-first search: the path from the root, and for each target
-        # on it the successors not visited yet.
+        # A depth-first search. It keeps the path from the root, and for each
+        # target on the path, the successors not visited yet.
         path = [root]
         pending = [iter(targets)]
         while path:
@@ -254,9 +258,9 @@ def reaching_test_only(
         pairs: The edges, from a target to a target it depends on.
 
     Returns:
-        Each target that is not a test, a benchmark or their support, and
-        reaches a test-support library, FuzzTest or RE2, with the libraries
-        it reaches.
+        Each target that reaches a test-support library, FuzzTest or RE2,
+        with the libraries it reaches. Tests, benchmarks and their support
+        are left out.
     """
     found = {}
     for target in sorted({source for source, _ in pairs}):
@@ -275,10 +279,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: The arguments without the program name; there are none.
 
     Returns:
-        The process exit status: 0 when the graph is acyclic and every module
-        stays apart from what APART says and no target but a test or a
-        benchmark reaches test-only code, the configure's status when it
-        fails, and 1 on a cycle or a target that reaches what it must not.
+        The process exit status:
+        - 0 when the graph is acyclic, every module stays apart from what
+          APART says, and only tests and benchmarks reach test-only code;
+        - the configure's status when the configure fails;
+        - 1 on a cycle, or on a target that reaches what it must not.
     """
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
         argv

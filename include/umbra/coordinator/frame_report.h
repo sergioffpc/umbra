@@ -1,39 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What the coordinator says of each frame of a distributed render, once it
-// is over: its summary line, its object of the report
-// (`stats.<frame>.json`) and its hints. The coordinator alone writes them, from
-// what it measured itself, the films it folded and the products it wrote, and
-// from each render node's own figures (kFigures,
-// include/umbra/remote/render_node_figures.h)
-// (docs/adr/0023-phases-are-timed-and-reported.md).
+// What the coordinator reports of each frame once the frame is over: its
+// summary line, its object of the report (`stats.<frame>.json`) and its
+// hints (docs/adr/0023-phases-are-timed-and-reported.md). The coordinator
+// alone writes them. It draws on two sources:
 //
-// A frame is over once its products are written and every render node that
-// rendered it has sent its figures of it, which it does as the next frame
-// is announced, or the run ends: so a frame's report comes while the next
-// frame renders. A render node lost before it sent them has none: its part
-// of the frame is what the coordinator measured of it alone, the passes
-// folded from its films, the bytes it sent, its rate, the passes that
-// returned as it went, and why. One that left cleanly sent them with its
-// leave.
+// - what it measures itself: the films it folds and the products it writes;
+// - each render node's own figures (kFigures,
+//   include/umbra/remote/render_node_figures.h).
+//
+// A frame is over when two things hold:
+//
+// 1. Its products are written.
+// 2. Every render node that rendered it has sent its figures of it.
+//
+// A render node sends its figures of a frame as the next frame is announced,
+// or as the run ends. So a frame's report comes while the next frame
+// renders.
+//
+// A render node lost before it sends its figures has none. Its part of the
+// frame is what the coordinator measured alone:
+//
+// - the passes folded from its films;
+// - the bytes it sent, and its rate;
+// - the passes that returned as it went, and why it went.
+//
+// A render node that leaves cleanly sends its figures with its leave.
 //
 //   frame N   ──── folds ───┐ kFrame N+1
 //   write N                 └─ denoise, write ─┐
 //   figures of N            ◄── kFigures ──    ├─► the report of N:
 //                                              ┘   summary, file, hints
 //
-// The summary line (info) names the render nodes and devices that rendered
-// the frame and its passes, the slowest sync and commit with their render
-// node, the largest peak RSS of a render node and the coordinator's own,
-// and the render nodes lost. The hints (include/umbra/render/hints.h) are
-// evaluated once for the coordinator, on its own figures: memory-limit,
-// cpu-limit and write-io; once per render node, on its figures and system:
-// memory-limit, cpu-limit and load-io; once per render node's connection:
-// network-buffer, retransmissions and film-interval, the last from what
-// the coordinator measured of its films alone
-// (include/umbra/coordinator/film_interval.h); and once for the frame:
-// too-few-passes.
+// The summary is logged at info. Its first line names the frame's passes,
+// and the render nodes and devices that rendered the frame. Each of these
+// then follows on an indented line of its own:
+//
+// - the slowest sync and the slowest commit, each with its render node;
+// - the largest peak RSS of a render node;
+// - the coordinator's own peak RSS;
+// - the lost render nodes.
+//
+// The coordinator evaluates the hints (include/umbra/render/hints.h) as
+// this table says:
+//
+//   once for              on                         hints
+//   the coordinator       its own figures            memory-limit, cpu-limit,
+//                                                    write-io
+//   each render node      its figures and system     memory-limit, cpu-limit,
+//                                                    load-io
+//   each render node's    the connection, and the    network-buffer,
+//   connection            films the coordinator      retransmissions,
+//                         measured                   film-interval
+//   the frame             its passes                 too-few-passes
+//
+// The film-interval hint draws only on what the coordinator measured of the
+// render node's films (include/umbra/coordinator/film_interval.h).
 
 #pragma once
 
@@ -58,124 +81,160 @@ namespace umbra::coordinator {
 // What the coordinator measured of one render node over one frame, from
 // its side of the connection.
 struct NodeMeasures {
-  // The passes folded from its films of the frame, and those films.
+  // The passes folded from the render node's films of the frame, over every
+  // product.
   std::uint64_t passes = 0;
+  // The render node's films of the frame that are folded.
   std::uint64_t films = 0;
-  // The bytes received from it over the frame, its films mostly, the
-  // frames' headers included.
+  // The bytes received from the render node over the frame, the message
+  // headers included. Films make up most of them.
   std::uint64_t received_bytes = 0;
-  // Its rate over the frame, in passes per second: the passes of its films
-  // folded over the times they measured (include/umbra/coordinator/
-  // coordinator.h); none before a film measured one.
+  // The render node's rate over the frame, in passes per second. It is the
+  // passes of its folded films over the times they measured
+  // (include/umbra/coordinator/coordinator.h). None before a film measures
+  // one.
   std::optional<double> rate;
-  // The passes it held that returned as it went, to be rendered again.
+  // The passes the render node held that returned as it went, to render
+  // again.
   std::uint64_t passes_returned = 0;
-  // Its film interval T, in seconds: the mean of the T of the blocks
-  // handed to it over the frame; none when it was handed none.
+  // The render node's film interval T, in seconds: the mean T of the blocks
+  // handed to it over the frame. None when it was handed no block.
   std::optional<double> film_interval_seconds;
-  // The mean cost of its films folded over the frame, in seconds, from the
-  // coordinator's grant to their fold whole, and of that, the time folding
-  // them; none when none folded.
+  // The mean cost of the render node's folded films over the frame, in
+  // seconds. A film's cost runs from the coordinator's grant until the film
+  // is folded whole. None when no film folded.
   std::optional<double> film_seconds;
-  std::optional<double> film_fold_seconds;
-  // Its T, with what it was chosen from, when the longest T prevailed over
-  // the budget for a block handed to it over the frame, the one of those
-  // whose budget asked for the longest; none when it never did.
+  // The part of film_seconds spent folding the films. None when no film
+  // folded.
+  std::optional<double> folding_seconds;
+  // The render node's T, with the values it was chosen from, when the
+  // longest T prevailed over the budget. Of the frame's blocks where it did,
+  // this is the one whose budget asked for the longest T. None when the
+  // longest T never prevailed.
   std::optional<FilmInterval> film_interval_held;
-  // The TCP segments sent to it over the frame, those sent again included,
-  // and those sent again; 0 over a transport in memory.
+  // The TCP segments sent to the render node over the frame, retransmitted
+  // ones included. 0 over a transport in memory.
   std::uint64_t segments_sent = 0;
+  // The TCP segments retransmitted to the render node over the frame. 0 over
+  // a transport in memory.
   std::uint64_t segments_retransmitted = 0;
-  // The largest the coordinator's kernel lets its connection's receive
-  // buffer grow; none over a transport in memory.
+  // The largest size the coordinator's kernel lets the connection's receive
+  // buffer grow to. None over a transport in memory.
   std::optional<std::uint64_t> receive_buffer_ceiling;
 };
 
 // One render node's part of a frame.
 struct RenderNodeFrame {
-  // Its number in the run, its host and devices, as it joined.
+  // The render node's number in the run, from its join.
   std::uint32_t number = 0;
+  // The render node's host, from its join.
   std::string host;
+  // The render node's devices, from its join.
   std::vector<remote::NodeDevice> devices;
-  // The devices the frame's render data fit, as its kCommitted said; none
-  // when it did not commit the frame.
+  // The number of devices that the frame's render data fit, as the render
+  // node's kCommitted says. None when it did not commit the frame.
   std::optional<std::uint32_t> fit;
-  // What the coordinator measured of it.
+  // What the coordinator measured of the render node.
   NodeMeasures measures;
-  // Its own figures of the frame, as it sent them; none when it was lost
-  // before it could, or sent none.
+  // The render node's own figures of the frame, as it sent them. None when
+  // it was lost before it could send them, or sent none.
   std::optional<remote::RenderNodeFigures> figures;
-  // Whether it was lost during the frame, its connection closed, silent or at
-  // fault, rather than leaving.
+  // Whether the render node is lost during the frame: its connection closed,
+  // went silent or was at fault. A render node that leaves is not lost.
   enum class Lost : std::uint8_t { kNo, kYes };
+  // Whether this render node is lost during the frame.
   Lost lost = Lost::kNo;
-  // Why it took no part in the rest of the run, lost or left; empty when it
-  // stayed.
+  // Why the render node takes no part in the rest of the run, lost or left.
+  // Empty when it stays.
   std::string gone;
 
-  // How the coordinator's lines name it: "render node 2 (render-02)".
+  // How the coordinator's lines name the render node, such as "render node
+  // 2 (render-02)".
   [[nodiscard]] std::string Name() const;
 };
 
 // One product of a frame, as the coordinator folded and wrote it.
 struct ProductReport {
-  // Its file, as its lines name it.
+  // The product's file, as its lines name it.
   std::string file;
-  // The pixels of its data window, its samples per pixel, and the partial
-  // films folded into its film.
+  // The pixels of the product's data window.
   std::uint64_t pixels = 0;
-  std::uint64_t samples_per_pixel = 0;
+  // The product's samples per pixel.
+  std::uint32_t samples_per_pixel = 0;
+  // The partial films folded into the product film.
   std::uint64_t films = 0;
-  // Its denoise, when it has a denoised var, and its write.
+  // The product's denoise. None when it has no denoised render var.
   std::optional<render::DenoiseStatistics> denoise;
+  // The product's write.
   render::WriteStatistics write;
 };
 
 // A frame of a distributed render, once it is over.
 struct FrameReport {
-  // Its number in the run, and its time code; none for the default time.
+  // The frame's number in the run.
   std::uint32_t frame = 0;
+  // The frame's time code. None for the default time.
   std::optional<double> time_code;
-  // Its render, from its announcement to its last film folded.
+  // The frame's render, from its announcement to its last folded film.
   render::PhaseTime render{};
-  // Its whole time on the coordinator, from its announcement to the end of
-  // its last write, and when it ended, from the start of the run.
+  // The frame's whole time on the coordinator, from its announcement to the
+  // end of its last write.
   render::PhaseTime time{};
+  // When the frame ended, from the start of the run.
   render::PhaseTime end{};
-  // Its products, in the RenderSettings' order.
+  // The frame's products, in the order of the RenderSettings.
   std::vector<ProductReport> products;
-  // The render nodes that took part in it, in the order they joined.
+  // The render nodes that took part in the frame, in the order they joined.
   std::vector<RenderNodeFrame> render_nodes;
-  // The coordinator's peak RSS, read as the frame's report is made, and its
-  // machine's state over the frame.
+  // The coordinator's peak RSS, read as the coordinator makes the report.
   std::uint64_t peak_rss_bytes = 0;
+  // The state of the coordinator's machine over the frame.
   core::SystemFigures system;
-  // The network file system of each product's file, in their order; empty
-  // for one on a local one.
+  // The network file system of each product's file, in product order. Empty
+  // for a file on a local file system.
   std::vector<std::string> product_file_systems;
-  // The frames of the run, which the film-interval hint's remedy reads.
+  // The number of frames in the run. The film-interval hint's remedy reads
+  // it.
   std::uint64_t run_frames = 1;
-  // The hints its figures fire, as ReportHints gives them.
+  // The hints the frame's figures fire, as ReportHints returns them.
   std::vector<render::Hint> hints;
 };
 
-// The hints `report` fires, in the order of the file's description: the
-// coordinator's, then each render node's and its connection's, in the
-// order they joined, then too-few-passes.
+// The hints `report` fires, in the order of the file description's table:
+//
+// 1. the coordinator's hints;
+// 2. each render node's hints and its connection's, in the order the render
+//    nodes joined;
+// 3. too-few-passes.
 [[nodiscard]] std::vector<render::Hint> ReportHints(const FrameReport& report);
 
-// The summary line of `report`: see the file's description.
+// The summary line of `report`. See the file description.
 [[nodiscard]] std::string SummaryLine(const FrameReport& report);
 
-// The entry of `node` in `render_nodes` of the report's object: its every
-// raw figure, device by device, and what the coordinator measured; for one
-// lost, `lost: true` and what the coordinator measured alone.
+// The warning of the samples that the devices of `report` dropped as not
+// finite: their total, and the device that dropped the most. Empty when they
+// dropped none. A sample dropped comes from a fault in a shader or the
+// scene, which no setting of the run tunes. So it is a warning, not a hint:
+//
+//   Frame 1001: 37 samples dropped as NaN or infinite (most on render node 2
+//   (render-02) cpu1)
+[[nodiscard]] std::optional<std::string> DroppedSamplesWarning(
+    const FrameReport& report);
+
+// The entry of `node` in `render_nodes` of the report's object. It holds
+// every raw figure of the render node, device by device, and what the
+// coordinator measured. A lost render node's entry holds `lost: true` and
+// what the coordinator measured alone.
 [[nodiscard]] ext::json::Value RenderNodeOf(const RenderNodeFrame& node);
 
-// The members of `report`'s object in the report, which its writer puts
-// after the schema's version and the run's identity: the frame, its times,
-// the coordinator's peak RSS, the products, `render_nodes`, and `hints`
-// when it fired any.
+// The members of the object of `report` in the report file. The writer puts
+// them after the schema's version and the run's identity:
+//
+// - the frame and its times;
+// - the coordinator's peak RSS;
+// - the products;
+// - `render_nodes`;
+// - `hints`, when the frame fires any.
 [[nodiscard]] ext::json::Object FrameLineOf(const FrameReport& report);
 
 }  // namespace umbra::coordinator

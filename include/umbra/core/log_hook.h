@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A log that goes through a function handed over at run time. Header-only:
-// the GPU module, which links no umbra module, and the bridges linked into
-// it log through umbra's diagnostics this way.
+// A log that goes through a function handed over at run time. It is
+// header-only. The GPU module links no umbra module. So the GPU module, and
+// the bridges linked into it, log through umbra's diagnostics this way.
 
 #pragma once
 
@@ -18,25 +18,25 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::core {
 
-// A function that logs `message` at `level`, from the source line `origin`
-// names.
+// A function that logs `message` at `level`, from the source line that
+// `origin` names.
 using LogFunction = void (*)(LogLevel level, std::string_view message,
                              LogOrigin origin);
 
-// The function a log goes through, and the least severe level it shows.
-// Nothing is logged while the function is null. Any thread may log through
-// it, and set it.
+// The function that a log goes through, and the least severe level it
+// shows. Nothing is logged while the function is null. Any thread may log
+// through the hook, and set it.
 class LogHook {
  public:
-  // Logs through `log` from now on, the messages of `threshold` and more
-  // severe ones.
+  // Logs through `log` from now on. The hook shows the messages of
+  // `threshold` and the more severe ones.
   void Set(LogFunction UMBRA_NULLABLE log, LogLevel threshold) {
     threshold_.store(threshold, std::memory_order_relaxed);
     log_.store(log, std::memory_order_relaxed);
   }
 
-  // The function that logs a message of `level`; null when it is not shown,
-  // so that the message need not be made.
+  // The function that logs a message of `level`. Null when the level is not
+  // shown, so the caller need not make the message.
   [[nodiscard]] LogFunction UMBRA_NULLABLE For(LogLevel level) const {
     if (level > threshold_.load(std::memory_order_relaxed)) {
       return nullptr;
@@ -44,7 +44,8 @@ class LogHook {
     return log_.load(std::memory_order_relaxed);
   }
 
-  // Logs `message` at `level`, from the caller's line, when it is shown.
+  // Logs `message` at `level`, from the caller's line, when the level is
+  // shown.
   void Log(
       LogLevel level, std::string_view message,
       std::source_location location = std::source_location::current()) const {
@@ -55,9 +56,10 @@ class LogHook {
   }
 
  private:
-  // The function messages go through; null logs nothing.
+  // The function that messages go through. Null logs nothing.
   std::atomic<LogFunction> log_{nullptr};
-  // The least severe level shown: errors and fatal ones until Set.
+  // The least severe level shown. Until Set, only errors and fatal errors
+  // show.
   std::atomic<LogLevel> threshold_{LogLevel::kError};
 };
 

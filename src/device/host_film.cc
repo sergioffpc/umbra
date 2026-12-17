@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The folds of two films of one product, pixel by pixel, and the merge of
-// the devices' films into render buffers; see
+// The fold of two films of one product, pixel by pixel, and the merge of
+// the device films into render buffers. The theory is in
 // include/umbra/device/host_film.h.
 //
-// 1. FoldPixels dispatches on the plane's fold kind. A plane of means folds
-//    value by value with the running mean of
-//    include/umbra/device/film_layout.h, each pixel's c values weighted by that
-//    pixel's counts, n and m, read once per pixel; a plane of ranked entries,
-//    which no film holds yet, is left alone.
-// 2. FoldFilm folds every var plane first, then sums the counts: the
-//    planes read the counts the two films held before the fold, so they
-//    must not change before the last plane has folded.
+// 1. FoldPixels dispatches on the plane's fold kind.
+//    a. A plane of means folds value by value with the running mean of
+//       include/umbra/device/film_layout.h. Each pixel's c values are
+//       weighted by the pixel's counts, n and m, read once per pixel.
+//    b. A plane of ranked entries is left alone. No film holds one.
+// 2. FoldFilm folds every var plane first, then sums the counts. The planes
+//    read the counts the two films held before the fold. So the counts must
+//    not change before the last plane has folded.
 // 3. TakeFilms folds the films into the render buffers one after another,
-//    in the devices' order, as FoldFilm does: the first film is copied as
-//    it is, counts included, so the result is the count-weighted mean of
-//    the films, pixel by pixel.
-// 4. The passes of each film taken in are read with its means, under its
-//    lock, and the film is emptied under the same lock, so the ranges
+//    in the devices' order, as FoldFilm does. The first film is copied as it
+//    is, counts included. The result is the count-weighted mean of the
+//    films, pixel by pixel.
+// 4. TakeFilms reads the passes of each film with its means, under the
+//    film's lock. It empties the film under the same lock. So the ranges
 //    merged are exactly the passes the merged means average.
 
 #include "umbra/device/host_film.h"
@@ -38,9 +38,10 @@
 namespace umbra::device {
 namespace {
 
-// Folds `added` into `held`, writing `into`, which may be `held`: the
-// values of `channels` per pixel of a plane of means, as many pixels as
-// `counts` gives, each weighted by its counts.
+// Folds `added` into `held`, and writes the result to `into`, which may be
+// `held`. The spans hold a plane of means with `channels` values per pixel.
+// They hold as many pixels as `counts` gives. Each pixel is weighted by its
+// counts.
 void FoldMeans(std::uint32_t channels, std::span<const float> held,
                std::span<const float> added, const PixelCounts& counts,
                std::span<float> into) {
@@ -60,8 +61,8 @@ void FoldMeans(std::uint32_t channels, std::span<const float> held,
   }
 }
 
-// Writes into `into` each pixel's count, the sum of `held`'s and `added`'s;
-// `into` may be `held`.
+// Writes each pixel's count into `into`: the sum of its counts in `held`
+// and `added`. `into` may be `held`.
 void AddCounts(std::span<const float> held, std::span<const float> added,
                std::span<float> into) {
   for (const auto& [out, before, batch] : std::views::zip(into, held, added)) {
@@ -79,8 +80,8 @@ void FoldPixels(const FilmPlane& plane, std::span<const float> held,
       FoldMeans(plane.channels, held, added, counts, into);
       return;
     case FoldKind::kRankedEntries:
-      // No film holds a plane of ranked entries: PlanFilm refuses one until
-      // a var gives it its fold.
+      // No film holds a plane of ranked entries. PlanFilm refuses a product
+      // with a var that folds this way.
       return;
   }
 }
@@ -102,7 +103,7 @@ void FoldFilm(std::span<float> into, std::span<const float> added,
   AddCounts(counts.held, counts.added, into.first(pixels));
 }
 
-std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
+std::uint32_t MergeFilm(const FilmView& film, std::uint32_t merged,
                         const FilmLayout& layout, const FilmBuffers& into) {
   const auto pixels = static_cast<std::size_t>(layout.pixels);
   if (film.passes == 0 || film.means.size() < pixels ||
@@ -132,12 +133,12 @@ std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
   return film.passes;
 }
 
-std::uint64_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
+std::uint32_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
                         const FilmBuffers& into,
                         PassRanges* UMBRA_NULLABLE ranges) {
-  std::uint64_t merged = 0;
+  std::uint32_t merged = 0;
   const auto merge = [&](const FilmView& view) {
-    const std::uint64_t taken = MergeFilm(view, merged, layout, into);
+    const std::uint32_t taken = MergeFilm(view, merged, layout, into);
     merged += taken;
     if (ranges != nullptr && taken > 0 && view.ranges != nullptr) {
       ranges->Add(*view.ranges);

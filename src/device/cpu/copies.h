@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A CPU device's own copies of the prims a change set gives: views of the
-// same types as the change set's, which point into memory the device owns,
-// allocated by the thread that copies them, on the device's NUMA node.
+// A CPU device's own copies of the prims a change set gives. They are views
+// of the same types as the change set's. They point into memory the device
+// owns. The thread that copies them allocates that memory, on the device's
+// NUMA node.
 //
-// The change set's views point into the render delegate's host copies,
-// valid only during the commit
-// (docs/adr/0013-devices-render-from-their-own-memory.md); a device that
+// The change set's views point into the render delegate's host copies. They
+// are valid only during the commit
+// (docs/adr/0013-devices-render-from-their-own-memory.md). A device that
 // renders from its own memory copies what it keeps. Its BVHs read these
-// copies in place (see src/device/cpu/trace.h), and the copy of a
-// prototype is split by the groups of members an update replaces, so that
-// an update of its points copies only its points. See
-// include/umbra/device/change_set.h for the change flags. The copies are
-// the one place a CPU device allocates through an arena of its own; why,
-// and why nowhere else, ADR 0064 says:
+// copies in place (see src/device/cpu/trace.h).
+//
+// The copy of a prototype is split by the groups of members an update
+// replaces. So an update of its points copies only its points. See
+// include/umbra/device/change_set.h for the change flags.
+//
+// The copies are the one place a CPU device allocates through an arena of
+// its own. This ADR says why, and why nowhere else:
 // docs/adr/0064-allocation-is-placed-by-the-thread-and-counted-by-the-device.md
 
 #pragma once
@@ -37,21 +40,24 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
 
-// Memory that holds copies of arrays, a monotonic arena: it allocates
-// chunks and hands out arrays from them, and frees them all at once. Each
-// array stays where it is, so that the views into it stay valid, until the
-// storage is cleared or destroyed, and starts at a multiple of
-// kBufferAlignment. A group of members an update replaces together has a
-// storage of its own (see PrototypeCopy), whose small arrays share a
-// chunk: a commit of many small prims makes about one allocation per group
-// rather than one per array. How it lays them out is in
-// src/device/cpu/copies.cc.
+// Memory that holds copies of arrays: a monotonic arena. It allocates
+// chunks, hands out arrays from them, and frees them all at once.
+//
+// - Each array stays where it is until the storage is cleared or destroyed.
+//   So the views into it stay valid.
+// - Each array starts at a multiple of kBufferAlignment.
+// - A group of members that an update replaces together has a storage of
+//   its own (see PrototypeCopy). Its small arrays share a chunk. So a commit
+//   of many small prims makes about one allocation per group, not one per
+//   array.
+//
+// src/device/cpu/copies.cc says how the storage lays the arrays out.
 class UMBRA_OWNER Storage {
  public:
   Storage() = default;
   Storage(const Storage&) = delete;
   Storage& operator=(const Storage&) = delete;
-  // The chunks move with their arrays, which stay where they are; the
+  // The chunks move with their arrays, which stay where they are. The
   // storage moved from holds nothing, as a vector moved from is empty.
   Storage(Storage&& other) noexcept
       : chunks_(std::move(other.chunks_)),
@@ -69,17 +75,17 @@ class UMBRA_OWNER Storage {
   }
   ~Storage() = default;
 
-  // A copy of `values`, valid until Clear; empty, with no allocation, when
-  // `values` is.
+  // Returns a copy of `values`, valid until Clear. The copy is empty, with no
+  // allocation, when `values` is.
   template <typename T>
   [[nodiscard]] std::span<const T> Keep(std::span<const T> values)
       UMBRA_LIFETIMEBOUND {
     if (values.empty()) {
       return {};
     }
-    // Copied into the bytes as they are, with no value written first. A
-    // trivial copy constructor copies an object's bytes, so such elements
-    // are copied as the array's bytes, at once.
+    // The values are copied into the bytes as they are, with no value
+    // written first. A trivial copy constructor copies an object's bytes. So
+    // such elements are copied as the array's bytes, at once.
     const std::span<T> copy = Array<T>(values.size());
     if constexpr (std::is_trivially_copy_constructible_v<T>) {
       std::ranges::copy(std::as_bytes(values),
@@ -90,13 +96,14 @@ class UMBRA_OWNER Storage {
     return copy;
   }
 
-  // A copy of `text`, valid until Clear; empty when `text` is.
+  // Returns a copy of `text`, valid until Clear. It is empty when `text`
+  // is.
   [[nodiscard]] std::string_view Keep(std::string_view text)
       UMBRA_LIFETIMEBOUND;
 
-  // The copy `copy_one` makes of each of `values`, in an array valid until
-  // Clear; empty, with no allocation, when `values` is. `copy_one` may keep
-  // the arrays its copy points to in this storage.
+  // Returns the copy `copy_one` makes of each of `values`, in an array valid
+  // until Clear. The array is empty, with no allocation, when `values` is.
+  // `copy_one` may keep in this storage the arrays its copy points to.
   template <typename From, typename CopyOne,
             typename T = std::invoke_result_t<const CopyOne&, const From&>>
   [[nodiscard]] std::span<const T> KeepEach(std::span<const From> values,
@@ -114,16 +121,16 @@ class UMBRA_OWNER Storage {
     return copies;
   }
 
-  // Frees every chunk: every view into the storage dangles after it.
+  // Frees every chunk. Every view into the storage dangles after it.
   void Clear();
 
-  // The bytes of the chunks it holds, as allocated, the room left in the
-  // open one included.
+  // Returns the bytes of the chunks the storage holds, as allocated. The
+  // room left in the open chunk counts too.
   [[nodiscard]] std::uint64_t bytes() const { return bytes_; }
 
  private:
-  // A chunk's bytes, which no value is written to before an array is
-  // copied in, and their owner.
+  // A chunk's bytes, and their owner. No value is written to the bytes
+  // before an array is copied in.
   // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays): owns raw bytes.
   // NOLINTBEGIN(modernize-avoid-c-arrays): owns raw bytes.
   using ChunkBytes = std::byte[];
@@ -131,15 +138,15 @@ class UMBRA_OWNER Storage {
   // NOLINTEND(cppcoreguidelines-avoid-c-arrays)
   using Chunk = std::unique_ptr<ChunkBytes>;
 
-  // The bytes of the first chunk it opens, and of the largest: enough for
-  // the arrays of a small prim, and a bound on the room a storage leaves
-  // unused.
+  // The bytes of the first chunk the storage opens, and of the largest. The
+  // first holds the arrays of a small prim. The largest bounds the room a
+  // storage leaves unused.
   static constexpr std::size_t kFirstChunk = 256;
   static constexpr std::size_t kLargestChunk = std::size_t{64} << 10U;
 
-  // The bytes of an array of `count` elements of T, `count` above 0, with
-  // no element made yet. T is trivially destructible, since Clear frees
-  // the chunks without destroying what they hold.
+  // Returns the bytes of an array of `count` elements of T, with no element
+  // made yet. `count` is above 0. T is trivially destructible, since Clear
+  // frees the chunks without destroying what they hold.
   template <typename T>
   [[nodiscard]] std::span<T> Array(std::size_t count) {
     static_assert(std::is_trivially_destructible_v<T>);
@@ -153,18 +160,18 @@ class UMBRA_OWNER Storage {
     UMBRA_UNSAFE_BUFFER_END
   }
 
-  // A new chunk of `size` bytes, kept until Clear.
+  // Returns a new chunk of `size` bytes, kept until Clear.
   std::span<std::byte> NewChunk(std::size_t size);
 
-  // `size` bytes at a multiple of kBufferAlignment, from the open chunk, a
-  // new open chunk, or a chunk of their own.
+  // Returns `size` bytes at a multiple of kBufferAlignment. They come from
+  // the open chunk, a new open chunk, or a chunk of their own.
   std::span<std::byte> Bytes(std::size_t size);
 
-  // Every chunk it allocated.
+  // Every chunk the storage allocated.
   std::vector<Chunk> chunks_;
   // The bytes of the open chunk no array holds yet.
   std::span<std::byte> open_;
-  // The bytes of the open chunk; 0 before it opens one.
+  // The bytes of the open chunk. It is 0 before the storage opens one.
   std::size_t open_size_ = 0;
   // See bytes().
   std::uint64_t bytes_ = 0;
@@ -173,9 +180,9 @@ class UMBRA_OWNER Storage {
 // A prototype, copied, with the storage of each group of members an update
 // replaces together.
 struct PrototypeCopy {
-  // The prototype, its spans into the storages below.
+  // The prototype. Its spans point into the storages below.
   device::Prototype view;
-  // Its path.
+  // The prototype's path.
   Storage path;
   // kPlacement: its instances.
   Storage placement;
@@ -187,19 +194,19 @@ struct PrototypeCopy {
   Storage primvars;
   // kMaterials: its materials and the material of each triangle.
   Storage materials;
-  // kEmission: its emission, held in the view, which needs no storage.
+  // kEmission: its emission. The view holds it, so it needs no storage.
 };
 
 // A light, a camera, a material network or a texture, copied whole.
 template <typename View>
 struct Copy {
-  // The prim, its spans into `storage`.
+  // The prim. Its spans point into `storage`.
   View view;
   // Everything `view` points to.
   Storage storage;
 };
 
-// The bytes the storages of `copy` hold.
+// Returns the bytes the storages of `copy` hold.
 [[nodiscard]] std::uint64_t BytesOf(const PrototypeCopy& copy);
 
 // Copies `prototype` into `copy`, every member. Returns the bytes it
@@ -207,13 +214,13 @@ struct Copy {
 std::uint64_t CopyPrototype(const device::Prototype& prototype,
                             PrototypeCopy& copy);
 
-// Applies `updated` to `copy`: copies the members its flags name, and keeps
-// the others. Returns the bytes it copied.
+// Applies `updated` to `copy`. It copies the members the flags name, and
+// keeps the others. Returns the bytes it copied.
 std::uint64_t UpdatePrototype(const device::UpdatedPrototype& updated,
                               PrototypeCopy& copy);
 
-// Copies of a light, a camera, a material network and a texture, the
-// arrays and strings they point to copied into `storage`, which must
+// Return copies of a light, a camera, a material network and a texture. The
+// arrays and strings they point to are copied into `storage`. `storage` must
 // outlive the copy.
 [[nodiscard]] device::Light CopyOf(const device::Light& light,
                                    Storage& storage UMBRA_LIFETIMEBOUND);

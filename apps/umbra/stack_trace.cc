@@ -1,33 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a stack is walked and written from a signal handler; what a frame and
-// the list of objects look like, and why only these calls, see
-// stack_trace.h.
+// How umbra walks and writes a stack from a signal handler. See
+// stack_trace.h for what a frame and the list of objects look like, and why
+// only these calls.
 //
-// 1. Walk the stack with LLVM libunwind's unw_* interface into a fixed
-//    array, starting from the registers the signal interrupted, which the
-//    handler receives in its ucontext_t: a cursor made where the handler
-//    runs (unw_getcontext, unw_init_local) gets the interrupted thread's
-//    registers, the program counter last, and steps from there. So the walk
-//    never steps through the handler's own frames or the kernel's sigreturn
-//    trampoline. Stepping through the trampoline is not safe on arm64: there
-//    the unwinder may take a stale pointer-authentication state for the
-//    frame it lands on, and authenticate a return address that was never
-//    signed, which faults with SIGILL on a CPU with FEAT_FPAC, as the M2
-//    and later are, killing the thread inside its own handler. The first
-//    frame is the interrupted instruction; when its code, or a caller's, has
-//    no call frame information, the unwinder cannot step out of it, and its
-//    callers are unknown.
-// 2. Write each frame: _dl_find_object gives its object and load bias;
-//    Abseil's symbolizer the name of the function around it, from the
-//    object's symbol table, demangled; and the unwinder the function's
-//    start, from its call frame information, for the offset in it. When the
-//    symbolizer finds no name, dladdr gives the exported symbol around the
-//    frame, if any.
-// 3. Write each object that a frame lies in, once, with its build ID, read
-//    from the NT_GNU_BUILD_ID note that its program headers point at, in
-//    memory (System V gABI, "Program Header" and "Note Section").
+// 1. Walk the stack into a fixed array, with LLVM libunwind's unw_*
+//    interface:
+//    a. The walk starts from the registers the signal interrupted, which
+//       the handler receives in its ucontext_t.
+//    b. A cursor is made where the handler runs (unw_getcontext,
+//       unw_init_local). It gets the interrupted thread's registers, the
+//       program counter last, and steps from there.
+//    c. So the walk never steps through the handler's own frames, or the
+//       kernel's sigreturn trampoline. Stepping through the trampoline is
+//       not safe on arm64. There the unwinder may take a stale
+//       pointer-authentication state for the frame it lands on.
+//    d. The unwinder then authenticates a return address that was never
+//       signed. That faults with SIGILL on a CPU with FEAT_FPAC, as the M2
+//       and later are. The fault kills the thread inside its own handler.
+//    e. The first frame is the interrupted instruction. When its code, or
+//       a caller's, has no call frame information, the unwinder cannot step
+//       out of it. Its callers are then unknown.
+// 2. Write each frame:
+//    a. _dl_find_object gives its object and load bias.
+//    b. Abseil's symbolizer gives the name of the function around it, from
+//       the object's symbol table, demangled.
+//    c. The unwinder gives the function's start, from its call frame
+//       information, for the offset in the function.
+//    d. When the symbolizer finds no name, dladdr gives the exported symbol
+//       around the frame, if any.
+// 3. Write each object that a frame lies in, once, with its build ID. The
+//    build ID comes from the NT_GNU_BUILD_ID note that the object's program
+//    headers point at, in memory (System V gABI, "Program Header" and "Note
+//    Section").
 
 #include "stack_trace.h"
 
@@ -61,15 +67,17 @@
 namespace umbra {
 namespace {
 
-// Indexed by a digit's value, in base 10 or 16.
+// The digits of base 10 and 16, indexed by a digit's value.
 constexpr std::string_view kHexDigits = "0123456789abcdef";
 
-// The text the handlers cannot prepare themselves, prepared beforehand.
+// The text the handlers cannot prepare themselves, prepared beforehand by
+// PrepareStackTraces.
 struct PreparedText {
-  // "X.Y.Z (<build type>, <arch>)", and its length.
+  // The version text, "X.Y.Z (<build type>, <arch>)", and its length.
   std::array<char, 256> version{};
   std::size_t version_size = 0;
-  // The program's path, which its link map leaves empty, and its length.
+  // The program's path, and its length. The program's link map leaves its
+  // path empty.
   std::array<char, 4096> program_path{};
   std::size_t program_path_size = 0;
 
@@ -83,17 +91,17 @@ struct PreparedText {
   }
 };
 
-// Written once before any handler is installed, read by the handlers,
-// which reach nothing but globals.
+// The prepared text. PrepareStackTraces writes it once, before any handler
+// is installed. The handlers read it, since they reach nothing but globals.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
 PreparedText prepared;
 
-// The registers a signal interrupted, as libunwind numbers them, each with
-// its value in `context`.
+// One register a signal interrupted, as libunwind numbers it, with its
+// value in the handler's context.
 struct InterruptedRegister {
   // The register, as libunwind numbers it (UNW_X86_64_*, UNW_AARCH64_*).
   int number = 0;
-  // Its value when the signal interrupted the thread.
+  // The register's value when the signal interrupted the thread.
   unw_word_t value = 0;
 };
 
@@ -101,17 +109,17 @@ struct InterruptedRegister {
 // ucontext_t, and its register indices, through internal headers.
 
 #ifdef __x86_64__
-// A register libunwind steps with: its number there, and its index in a
-// ucontext_t's general registers.
+// A register libunwind steps with: its number in libunwind, and its index
+// in a ucontext_t's general registers.
 struct RegisterIndex {
-  // libunwind's number for it.
+  // libunwind's number for the register (UNW_X86_64_*).
   int number = 0;
-  // Its index in uc_mcontext.gregs.
+  // The register's index in uc_mcontext.gregs (REG_*).
   int index = 0;
 };
 
-// The general-purpose registers and the stack pointer; the program counter
-// is set apart, last.
+// The general-purpose registers and the stack pointer. The program counter
+// is left out, since MoveToInterrupted sets it last.
 constexpr std::array kRegisterIndices = {
     RegisterIndex{.number = UNW_X86_64_RAX, .index = REG_RAX},
     RegisterIndex{.number = UNW_X86_64_RDX, .index = REG_RDX},
@@ -131,7 +139,7 @@ constexpr std::array kRegisterIndices = {
     RegisterIndex{.number = UNW_X86_64_R15, .index = REG_R15},
 };
 
-// The general-purpose registers in `context` and the stack pointer,
+// The general-purpose registers and the stack pointer in `context`,
 // numbered as libunwind numbers them.
 auto InterruptedRegisters(const ucontext_t& context) {
   const std::span general(context.uc_mcontext.gregs);
@@ -147,12 +155,15 @@ auto InterruptedRegisters(const ucontext_t& context) {
   return registers;
 }
 #elifdef __aarch64__
-// The general-purpose registers in `context`, x0 to x30, which are
-// libunwind's registers 0 to 30, and the stack pointer, its 31; the program
-// counter is set apart, last. The pointer-authentication state of the
-// interrupted frame starts cleared, as a frame's does on entry, and its
-// call frame information sets it where the frame signed its return
-// address.
+// The registers in `context`, numbered as libunwind numbers them:
+// - the general-purpose registers x0 to x30, libunwind's 0 to 30;
+// - the stack pointer, libunwind's 31;
+// - the pointer-authentication state, cleared.
+//
+// The program counter is left out, since MoveToInterrupted sets it last.
+// The pointer-authentication state starts cleared, as a frame's does on
+// entry. The frame's call frame information sets it where the frame signed
+// its return address.
 auto InterruptedRegisters(const ucontext_t& context) {
   std::array<InterruptedRegister, 33> registers{};
   int number = 0;
@@ -177,17 +188,20 @@ auto InterruptedRegisters(const ucontext_t& context) {
 
 // NOLINTEND(misc-include-cleaner)
 
-// Moves `cursor` to the frame a signal interrupted at `context`: its
-// registers, then its program counter, plus one. libunwind takes every
-// program counter for a return address, and applies the call frame
-// information of the instructions before it only, the call's; for an
-// interrupted instruction, the rules that hold are those of the
-// instruction itself, which it applies at the next byte, still inside the
-// instruction and so inside the function. Without the byte, a frame
-// interrupted just after its prologue saved and signed its return address
-// is stepped with the rules of before the save: from the wrong stack
-// offset and, on arm64, authenticating the return address with the wrong
-// modifier, which faults. UNW_ESUCCESS, or libunwind's error.
+// Moves `cursor` to the frame a signal interrupted at `context`. Sets the
+// frame's registers, then its program counter plus one. Returns
+// UNW_ESUCCESS, or libunwind's error.
+//
+// The extra byte matters. libunwind takes every program counter for a
+// return address. So it applies only the call frame information of the
+// instructions before it, the call's. For an interrupted instruction, the
+// rules of the instruction itself hold. libunwind applies them at the next
+// byte, still inside the instruction and so inside the function.
+//
+// Without the byte, take a frame interrupted just after its prologue saved
+// and signed its return address. libunwind steps it with the rules from
+// before the save. It reads from the wrong stack offset. On arm64, it also
+// authenticates the return address with the wrong modifier, which faults.
 int MoveToInterrupted(unw_cursor_t& cursor, const ucontext_t& context) {
   for (const InterruptedRegister& set : InterruptedRegisters(context)) {
     if (const int status = unw_set_reg(&cursor, set.number, set.value);
@@ -200,20 +214,21 @@ int MoveToInterrupted(unw_cursor_t& cursor, const ucontext_t& context) {
 }
 
 // Whether the unwinder has call frame information for the frame at
-// `cursor`: without it, it cannot step to the frame's caller.
+// `cursor`. Without that information, the unwinder cannot step to the
+// frame's caller.
 bool HasUnwindInfo(unw_cursor_t& cursor) {
   unw_proc_info_t info{};
   return unw_get_proc_info(&cursor, &info) == UNW_ESUCCESS && info.end_ip != 0;
 }
 
 // Walks the callers of the frame at `cursor`, the interrupted one, into
-// `walk`, which holds that frame already.
+// `walk`. The walk holds that frame already. Sets how the walk ended.
 void StepFrames(unw_cursor_t& cursor, Walk& walk) {
-  // The interrupted frame's callers are unknown when the unwinder cannot
-  // step out of it for want of call frame information. At a later frame,
-  // libunwind tells the two apart no better: the outermost frames, _start
-  // and the start of a thread, often have none, so a step that ends there
-  // is the end of the stack, and only a step that fails loses the callers.
+  // A first step that ends is the stack's end only when the frame has call
+  // frame information. Without it, the callers are lost. At a later frame,
+  // the outermost frames, _start and a thread's start, often lack it. So
+  // there a step that ends is the stack's end. Only a failed step loses
+  // the callers.
   if (unw_step(&cursor) <= 0) {
     walk.end = HasUnwindInfo(cursor) ? WalkEnd::kComplete : WalkEnd::kLost;
     return;
@@ -241,7 +256,7 @@ void StepFrames(unw_cursor_t& cursor, Walk& walk) {
 }
 
 // The address that names a frame's code: the interrupted instruction
-// itself, or the call before a return address.
+// itself, or the call one byte before a return address.
 std::uintptr_t LookupAddress(const Frame& frame) {
   return frame.kind == FrameKind::kInterrupted ? frame.pc : frame.pc - 1;
 }
@@ -256,8 +271,8 @@ std::optional<dl_find_object> FindObject(std::uintptr_t address) {
   return object;
 }
 
-// The path of the object `map` describes: its name, or the program's own
-// path, which the program's link map leaves empty.
+// The path of the object `map` describes. That is its name, or the
+// program's own path, since the program's link map leaves its name empty.
 std::string_view ObjectPath(const link_map& map) {
   const std::string_view name =
       map.l_name == nullptr ? std::string_view() : std::string_view(map.l_name);
@@ -265,16 +280,18 @@ std::string_view ObjectPath(const link_map& map) {
 }
 
 // The name of a function, as the symbolizer writes it, terminated by a
-// zero: 1 KiB, as the buffer Abseil demangles into, so that every name it
-// demangles fits.
+// zero. Its 1 KiB matches the buffer Abseil demangles into, so every name
+// Abseil demangles fits.
 using FunctionName = std::array<char, 1024>;
 
-// Writes into `name` the name of the function around `address`, from the
-// symbol table of its object (.symtab, or .dynsym when the object has
-// none), demangled, and returns its length; 0 when there is none, or when
-// it does not fit. Abseil leaves mangled a name whose demangled form does
-// not fit its buffer, and cuts a name that does not fit `name`, filling
-// it: a name that fills it is taken for no name, so that a name is never
+// Writes into `name` the name of the function around `address`, demangled,
+// and returns its length. The name comes from the symbol table of the
+// function's object: .symtab, or .dynsym when the object has no .symtab.
+// Returns 0 when there is no name, or when the name does not fit.
+//
+// Abseil leaves a name mangled when its demangled form does not fit
+// Abseil's buffer. Abseil cuts a name that does not fit `name`, and fills
+// `name`. So a name that fills `name` counts as no name. A name is never
 // written cut.
 std::size_t SymbolizeFunction(std::uintptr_t address, FunctionName& name) {
   if (!absl::Symbolize(std::bit_cast<const void*>(address), name.data(),
@@ -287,15 +304,16 @@ std::size_t SymbolizeFunction(std::uintptr_t address, FunctionName& name) {
 }
 
 // The address where the function around `address` starts, from its call
-// frame information, or 0 when the function has none, as the kernels that
-// ISPC compiles have none.
+// frame information. Returns 0 when the function has none, as with the
+// kernels that ISPC compiles.
 std::uintptr_t FunctionStart(std::uintptr_t address) {
   return std::bit_cast<std::uintptr_t>(
       _Unwind_FindEnclosingFunction(std::bit_cast<void*>(address)));
 }
 
-// Writes " <name>+<offset>" for `address` in the function `name` starting at
-// `start`, or " <name>" alone when the start is unknown or not before it.
+// Writes " <name>+<offset>" for `address` in the function `name` that
+// starts at `start`. Writes " <name>" alone when the start is 0, or after
+// `address`.
 void AppendFunction(ReportText& text, std::string_view name,
                     std::uintptr_t start, std::uintptr_t address) {
   text.Append(" ");
@@ -306,8 +324,8 @@ void AppendFunction(ReportText& text, std::string_view name,
   }
 }
 
-// Writes one frame: its address, its object and offset, and the function it
-// lies in, if its name is found.
+// Writes one frame: its number, its address, its object and offset, and
+// the function it lies in, when its name is found.
 void WriteFrame(ReportText& text, std::size_t number, const Frame& frame) {
   const std::uintptr_t address = LookupAddress(frame);
   text.Append("  #");
@@ -335,19 +353,20 @@ void WriteFrame(ReportText& text, std::size_t number, const Frame& frame) {
   text.Append("\n");
 }
 
-// The `size` bytes mapped at `address` in this process.
+// The `size` bytes mapped at `address` in this process. The caller vouches
+// that the range is mapped.
 std::span<const std::byte> MappedBytes(std::uintptr_t address,
                                        std::size_t size) {
-  // SAFETY: the callers pass a range of a loaded object, its ELF header,
-  // its program headers or a PT_NOTE segment, which the loader mapped
-  // readable and keeps mapped while the object is loaded.
+  // SAFETY: the callers pass a loaded object's ELF header, program headers
+  // or PT_NOTE segment. The loader maps each readable, and keeps it mapped
+  // while the object is loaded.
   UMBRA_UNSAFE_BUFFER_BEGIN
   return {std::bit_cast<const std::byte*>(address), size};
   UMBRA_UNSAFE_BUFFER_END
 }
 
 // The ELF structure T at `offset` in `bytes`, or nullopt when it does not
-// fit; copied out, since the bytes need not be aligned for T.
+// fit. It is copied out, since the bytes need not be aligned for T.
 template <typename T>
 std::optional<T> ReadAt(std::span<const std::byte> bytes, std::size_t offset) {
   if (offset > bytes.size() || bytes.size() - offset < sizeof(T)) {
@@ -365,10 +384,12 @@ bool EqualsText(std::span<const std::byte> bytes, std::string_view text) {
 }
 
 // The address of the ELF header of the object `object` describes, or 0
-// when it cannot be found. For a shared object, the mapping that
-// _dl_find_object reports starts with it; for the program, that mapping is
-// its code alone, and the header lies at the load bias, where a
-// position-independent program, as umbra is, maps its first segment.
+// when the header cannot be found. The header lies in one of two places:
+// - For a shared object, the mapping that _dl_find_object reports starts
+//   with the header.
+// - For the program, that mapping is its code alone. The header lies at
+//   the load bias, where a position-independent program maps its first
+//   segment. umbra is such a program.
 std::uintptr_t ElfHeaderAddress(const dl_find_object& object) {
   constexpr std::string_view kMagic(ELFMAG, SELFMAG);
   const auto start = std::bit_cast<std::uintptr_t>(object.dlfo_map_start);
@@ -383,7 +404,8 @@ std::uintptr_t ElfHeaderAddress(const dl_find_object& object) {
 
 // The description of the NT_GNU_BUILD_ID note among `notes`, or empty when
 // they hold none. Each note is a header, its owner's name and its
-// description, each padded to four bytes.
+// description. The name and the description are each padded to four
+// bytes.
 std::span<const std::byte> FindBuildId(std::span<const std::byte> notes) {
   constexpr std::string_view kGnu("GNU\0", 4);
   const auto padded = [](std::size_t size) { return (size + 3) & ~3UZ; };
@@ -404,7 +426,7 @@ std::span<const std::byte> FindBuildId(std::span<const std::byte> notes) {
 }
 
 // The build ID of the object `object` describes, from the notes its
-// program headers point at, or empty when it has none.
+// program headers point at. Empty when the object has none.
 std::span<const std::byte> BuildId(const dl_find_object& object) {
   const std::uintptr_t address = ElfHeaderAddress(object);
   if (address == 0) {
@@ -492,8 +514,8 @@ void ReportText::Flush() {
   while (!text.empty()) {
     // NOLINTNEXTLINE(misc-include-cleaner): <unistd.h> declares ssize_t.
     const ssize_t written = write(STDERR_FILENO, text.data(), text.size());
-    // Retried when interrupted before writing anything; given up on
-    // otherwise, since there is nowhere left to report it.
+    // A write interrupted before any byte is retried. Any other failure
+    // ends the flush, since nothing is left to report it to.
     if (written < 0 && errno == EINTR) {
       continue;
     }
@@ -546,11 +568,10 @@ void PrepareStackTraces() {
   const ssize_t length = readlink("/proc/self/exe", path.data(), path.size());
   prepared.program_path_size =
       length > 0 ? static_cast<std::size_t>(length) : 0;
-  // The symbolizer keeps a copy of the program's path, for when
-  // /proc/self/exe cannot be opened: the path is the text before the first
-  // zero of `path`, which readlink leaves unterminated, and so is passed
-  // only when one follows it. It maps its arena, reads its object map and
-  // fills its cache on the first lookup, which is made here rather than in
+  // The symbolizer copies the program's path for when /proc/self/exe
+  // cannot open. readlink leaves `path` unterminated, so it is passed only
+  // when a zero fits after it. The first lookup maps the symbolizer's
+  // arena, reads its object map and fills its cache. It runs here, not in
   // a handler.
   const bool terminated = prepared.program_path_size != 0 &&
                           prepared.program_path_size < path.size();
@@ -584,7 +605,8 @@ void RaiseDefault(int signal) {
   action.sa_handler = SIG_DFL;
   sigemptyset(&action.sa_mask);
   sigaction(signal, &action, nullptr);
-  // Nothing is left to do if it fails: the handler returns either way.
+  // A failed raise leaves nothing to do, since the handler returns either
+  // way.
   static_cast<void>(raise(signal));
 }
 

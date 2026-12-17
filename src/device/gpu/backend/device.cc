@@ -2,33 +2,40 @@
 // Copyright The Umbra Authors
 //
 // How a device on a GPU commits a change set and renders. See device.h for
-// what it holds, and pipeline.h for the traversable graph its IAS roots.
+// what the device holds, and pipeline.h for the traversable graph that its
+// IAS roots.
 //
-// 1. Create: load OptiX, check the GPU is sm_120 or newer, make it current,
-//    and make the device's stream and OptiX context.
-// 2. Commit: apply the prototypes (removals, updates that refit or rebuild
-//    their GAS, additions that build it), then the lights and cameras,
-//    each uploaded whole, the materials, each held as its base color
-//    (include/umbra/material/base_color.h), and the ids of the textures;
-//    each kind's ids applied first, worded as a CPU device words them
-//    (include/umbra/device/held_prims.h). Rebuild the IAS from every
-//    instance record; upload the lights' shapes by id, and what the
-//    closest-hit programs color a hit with: each light's color, each
-//    prototype's materials and each material's base color, by id; wait for
-//    the stream, even when a step failed, since the copies queued before it
-//    still read the change set's host memory. Count its figures: the bytes
-//    held and uploaded, from the CUDA bridge's counts for the GPU before and
-//    after; the GASes built and refitted, which BuildAccel tallies; the
-//    IAS's instances and time; and the GASes kept, those held that were
-//    neither built nor refitted.
-// 3. PrepareRender: make the product's camera model from the held camera,
-//    and have the renderer lay out the film and write the launch's
+// 1. Create. Load OptiX, and check that the GPU is sm_120 or newer. Make
+//    the GPU current, and make the device's stream and OptiX context.
+// 2. Commit.
+//    a. Apply the prototypes. Removals come first. Updates refit or
+//       rebuild their GAS. Additions build their GAS.
+//    b. Apply the lights and cameras, each uploaded whole.
+//    c. Apply the materials, each held as its base color
+//       (include/umbra/material/base_color.h).
+//    d. Apply the ids of the textures.
+//    e. Each kind applies its ids first. A failure is worded as a CPU
+//       device words it (include/umbra/device/held_prims.h).
+//    f. Rebuild the IAS from every instance record.
+//    g. Upload the lights' shapes by id. Upload what the closest-hit
+//       programs color a hit with, by id: each light's color, each
+//       prototype's materials and each material's base color.
+//    h. Wait for the stream, even when a step failed. The copies queued
+//       before the failure still read the change set's host memory.
+//    i. Count the commit's figures:
+//       - the bytes held and uploaded, from the CUDA bridge's counts for
+//         the GPU before and after;
+//       - the GASes built and refitted, which BuildAccel tallies;
+//       - the IAS's instances and time;
+//       - the GASes kept: those held that were neither built nor refitted.
+// 3. PrepareRender. Make the product's camera model from the held camera.
+//    The renderer lays out the device film and writes the launch's
 //    parameters.
-// 4. RenderPasses: launch the batch over the data window and wait for it;
-//    CopyFilm: copy the film into host memory.
+// 4. RenderPasses. Launch the batch over the data window, and wait for it.
+// 5. CopyFilm. Copy the device film into host memory.
 //
-// The IAS is rebuilt, never refitted, at each commit: instances come and
-// go, and a refit cannot change the number of records it was built over.
+// Each commit rebuilds the IAS, and never refits it. Instances come and go,
+// and a refit cannot change the count of records the IAS was built over.
 
 #include "device.h"
 
@@ -79,8 +86,8 @@ using backend::Result;
 using device::PrimKind;
 using ext::cuda::DeviceBuffer;
 
-// Fails when the GPU of CUDA ordinal `ordinal` is older than sm_120, or the
-// runtime cannot read its compute capability.
+// Fails when the GPU of CUDA ordinal `ordinal` is older than sm_120, or when
+// the runtime cannot read its compute capability.
 Result<void> CheckArchitecture(int ordinal) {
   const auto major = ext::cuda::ComputeCapabilityMajor(
       ordinal, "cannot describe device {}", ordinal);
@@ -94,8 +101,8 @@ Result<void> CheckArchitecture(int ordinal) {
   return {};
 }
 
-// Calls `apply` on each of `items`, in order, until one fails, and returns
-// that failure.
+// Calls `apply` on each of `items`, in order, until one fails. Returns that
+// failure.
 template <typename Range, typename Apply>
 Result<void> ApplyEach(const Range& items, const Apply& apply) {
   for (const auto& item : items) {
@@ -106,9 +113,9 @@ Result<void> ApplyEach(const Range& items, const Apply& apply) {
   return {};
 }
 
-// What UploadColors uploads, each a table by id (device::ValuesById), so
-// that an id nothing holds keeps a fallback. The color of each light, black
-// for none.
+// The color of each light, by id, or black for an id no light holds. Each
+// table that UploadColors uploads is by id (device::ValuesById). An id that
+// nothing holds thus keeps a fallback.
 std::vector<device::Color> LightColorsOf(
     const device::IdTable<backend::GpuLight, device::LightId>& lights,
     const device::IdCounts& ids) {
@@ -117,8 +124,8 @@ std::vector<device::Color> LightColorsOf(
       [](const backend::GpuLight& held) { return held.color; });
 }
 
-// Where the materials of each prototype lie; none for an id no prototype
-// holds, which then shows the fallback material's gray.
+// Where the materials of each prototype lie, by id. An id that no prototype
+// holds has none, and shows the fallback material's gray.
 std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
     const device::IdTable<backend::GpuPrototype, device::PrototypeId>&
         prototypes,
@@ -137,7 +144,8 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
       });
 }
 
-// The base color of each material, the fallback material's for none.
+// The base color of each material, by id. An id that no material holds has
+// the fallback material's color.
 std::vector<device::Color> BaseColorsOf(
     const device::IdTable<device::Color, device::MaterialId>& materials,
     const device::IdCounts& ids) {
@@ -145,8 +153,8 @@ std::vector<device::Color> BaseColorsOf(
                             [](const device::Color& color) { return color; });
 }
 
-// Replaces `held` with what `upload` makes of `view`; leaves it as it was
-// when the upload fails.
+// Replaces `held` with what `upload` makes of `view`. Leaves `held` as it
+// was when the upload fails.
 template <typename T, typename View, typename Upload>
 Result<void> UploadInto(T& held, const View& view, const Upload& upload) {
   return upload(view).transform(
@@ -154,8 +162,8 @@ Result<void> UploadInto(T& held, const View& view, const Upload& upload) {
 }
 
 // Applies the removals, updates and additions of `changes` to `table`, of
-// `count` ids of the prims `kind`: `upload` uploads a light or a camera,
-// which is added and updated whole.
+// `count` ids of the prims `kind`. `upload` uploads one prim, such as a
+// light or a camera. Each prim is added and updated whole.
 template <typename T, typename View, typename Id, typename Upload>
 Result<void> ApplyWhole(const device::Changes<View, Id>& changes,
                         std::uint32_t count, device::IdTable<T, Id>& table,
@@ -171,19 +179,22 @@ Result<void> ApplyWhole(const device::Changes<View, Id>& changes,
 }
 
 // What the IAS holds: the records of the prototypes' instances, then those
-// of the lights' instances. The counts size its input and fill the log.
+// of the lights' instances. The counts size the IAS's input and fill the
+// log.
 struct IasCounts {
-  // The records of prototypes' instances, and how many of them sit behind
-  // a motion transform.
+  // The count of records of prototypes' instances, and how many of them
+  // sit behind a motion transform.
   std::uint32_t instances = 0;
   std::uint32_t moving = 0;
-  // The records of lights' instances, and how many of them move.
+  // The count of records of lights' instances, and how many of them
+  // move.
   std::uint32_t lights = 0;
   std::uint32_t moving_lights = 0;
 };
 
-// The options of a build of a static acceleration structure, one that is
-// rebuilt and never refitted: one motion key, built for fast tracing.
+// The options of a build of a static acceleration structure. Such a
+// structure is rebuilt and never refitted. It has one motion key, and is
+// built for fast tracing.
 OptixAccelBuildOptions StaticBuild() {
   return backend::BuildOptions(OPTIX_BUILD_FLAG_PREFER_FAST_TRACE,
                                OPTIX_BUILD_OPERATION_BUILD, 1);
@@ -193,8 +204,8 @@ OptixAccelBuildOptions StaticBuild() {
 using Lights = device::IdTable<backend::GpuLight, device::LightId>;
 using Prototypes = device::IdTable<backend::GpuPrototype, device::PrototypeId>;
 
-// The records the prims of `table` add to the IAS, and how many of them
-// move: a prim without a GAS adds none.
+// The count of records that the prims of `table` add to the IAS, and how
+// many of them move. A prim without a GAS adds none.
 template <typename Table>
 std::pair<std::uint32_t, std::uint32_t> CountRecords(const Table& table) {
   std::pair<std::uint32_t, std::uint32_t> counts;
@@ -219,9 +230,9 @@ IasCounts CountIas(const Prototypes& prototypes, const Lights& lights) {
 }
 
 // Copies the records of every prim of `table` into `input`, from the record
-// `first` on, and tells the record after the last it copied. The copies
-// are queued, from the GPU's memory to the GPU's memory; once one fails,
-// the rest are skipped and the failure is returned.
+// `first` on. Returns the record after the last one copied. The copies are
+// queued, from the GPU's memory to the GPU's memory. Once one fails, the
+// rest are skipped and the failure is returned.
 template <typename Table>
 Result<std::uint32_t> CopyEachRecords(const Table& table, DeviceBuffer& input,
                                       std::uint32_t first,
@@ -235,8 +246,8 @@ Result<std::uint32_t> CopyEachRecords(const Table& table, DeviceBuffer& input,
   return copied.transform([&] { return first; });
 }
 
-// The GASes of `table` that the device holds: one per prim with triangles
-// or a shape.
+// The count of GASes of `table` that the device holds: one per prim with
+// triangles or a shape.
 template <typename Table>
 std::uint64_t CountGases(const Table& table) {
   std::uint64_t gases = 0;
@@ -246,9 +257,9 @@ std::uint64_t CountGases(const Table& table) {
   return gases;
 }
 
-// The `total` records of the IAS, gathered into one array of OptixInstance
-// in the GPU's memory, as an instance build input takes them: those of
-// every prototype's instances, then those of every light's.
+// Gathers the `total` records of the IAS into one array of OptixInstance,
+// in the GPU's memory, as an instance build input takes them. The records
+// of every prototype's instances come first, then those of every light's.
 Result<DeviceBuffer> GatherInstances(const Prototypes& prototypes,
                                      const Lights& lights, std::uint32_t total,
                                      cudaStream_t stream) {
@@ -366,15 +377,15 @@ Result<void> ModuleDevice::UploadAndBuild(const device::ChangeSet& changes) {
           .and_then([&] {
             const auto start = std::chrono::steady_clock::now();
             Result<void> built = BuildIas();
-            last_commit_.top_level_time =
-                std::chrono::steady_clock::now() - start;
+            last_commit_.tlas_time = std::chrono::steady_clock::now() - start;
             return built;
           })
           .and_then([&] { return UploadLightShapes(changes.ids.lights); })
           .and_then([&] { return UploadColors(changes.ids); });
-  // Outside the chain, which an error ends: a queued copy reads its host
-  // memory only when the stream reaches it (ADR 0013). The first error is
-  // the commit's.
+  // The wait stays outside the chain, which an error ends. A queued copy
+  // reads its host memory only when the stream reaches it
+  // (docs/adr/0013-devices-render-from-their-own-memory.md). The first
+  // error is the commit's.
   Result<void> waited = ext::cuda::Synchronize(
       stream_.get(), "cannot wait for the commit's copies");
   if (!applied.has_value()) {
@@ -416,9 +427,9 @@ Result<void> ModuleDevice::ApplyPrims(const device::ChangeSet& changes) {
 }
 
 Result<void> ModuleDevice::UploadLightShapes(std::uint32_t lights) {
-  // Indexed by light id, so a light without a shape, or an id no light
-  // holds, keeps zeros; rays never reach those, as no instance points
-  // there.
+  // The shapes are indexed by light id. A light without a shape, or an id
+  // that no light holds, keeps zeros. Rays never reach those, since no
+  // instance points there.
   const std::vector<light::LightShape> shapes = device::ValuesById(
       lights_, lights, light::LightShape(), [](const backend::GpuLight& held) {
         return held.shape.value_or(light::LightShape());
@@ -482,8 +493,8 @@ Result<void> ModuleDevice::PrepareRender(const device::FrameParameters& frame) {
   });
 }
 
-Result<void> ModuleDevice::RenderPasses(const device::PassBatch& batch,
-                                        std::uint64_t rendered) {
+Result<std::uint64_t> ModuleDevice::RenderPasses(const device::PassBatch& batch,
+                                                 std::uint32_t rendered) {
   return MakeCurrent().and_then(
       [&] { return renderer_.RenderPasses(batch, rendered, stream_.get()); });
 }
@@ -519,14 +530,14 @@ Result<void> ModuleDevice::ApplyPrototypes(
 Result<void> ModuleDevice::BuildIas() {
   const IasCounts counts = CountIas(prototypes_, lights_);
   const std::uint32_t total = counts.instances + counts.lights;
-  last_commit_.top_level_instances = total;
+  last_commit_.tlas_instances = total;
   if (total == 0) {
     ias_ = {};
     Log(core::LogLevel::kTrace, "{}: the IAS is empty", name_);
     return {};
   }
-  // The build reads the records from the GPU's memory; `input` must live
-  // until the build has run, which BuildAccel waits for.
+  // The build reads the records from the GPU's memory. `input` must live
+  // until the build has run. BuildAccel waits for the build.
   auto input = GatherInstances(prototypes_, lights_, total, stream_.get());
   if (!input.has_value()) {
     return std::unexpected(input.error());
@@ -540,7 +551,8 @@ Result<void> ModuleDevice::BuildIas() {
           .instanceArray = instances,
       },
   };
-  // Not tallied with the GASes: the figures time the top level apart.
+  // The IAS is not tallied with the GASes. The figures time the TLAS
+  // apart.
   backend::Gpu untallied = gpu();
   untallied.tally = nullptr;
   return backend::BuildAccel(untallied, StaticBuild(), inputs, ias_)

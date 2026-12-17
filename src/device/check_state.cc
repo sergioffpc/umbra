@@ -34,21 +34,21 @@ std::vector<LightId> PortalsOf(const Light::Shape& shape) {
              : std::vector<LightId>(dome->portals.begin(), dome->portals.end());
 }
 
-// The key of a texture's record, which names it whatever its id: its file
-// and color space, joined by a newline.
+// The key of a texture's record, which names the texture whatever its id.
+// The key is its file and color space, joined by a newline.
 std::string KeyOf(const TextureRecord& record) {
   return record.file + '\n' + record.color_space;
 }
 
-// The key of the record of any other prim, which names it whatever its id:
-// its path.
+// The key of the record of any other prim, which names the prim whatever
+// its id. The key is its path.
 template <typename Record>
 std::string KeyOf(const Record& record) {
   return record.path;
 }
 
-// The key of the prim `prim` names in `state`, as KeyOf gives it; empty
-// when it is not held.
+// The key of the prim that `prim` names in `state`, as KeyOf gives it. The
+// key is empty when the prim is not held.
 template <PrimId Id>
 std::string KeyOf(const State& state, Id prim) {
   const auto find = [prim](const auto& table) -> std::string {
@@ -68,8 +68,9 @@ std::string KeyOf(const State& state, Id prim) {
   }
 }
 
-// `digested`, its ids resolved by `state` to the keys of the prims they
-// name: its digest with those keys hashed in, in the order it met them.
+// `digested` with its ids resolved by `state` to the keys of the prims they
+// name. The result hashes those keys into the digest, in the order the
+// digest met the ids.
 Digest Resolved(const Digested& digested, const State& state) {
   Hasher resolved;
   resolved.Value(digested.digest);
@@ -80,8 +81,8 @@ Digest Resolved(const Digested& digested, const State& state) {
   return resolved.digest();
 }
 
-// The resolved digest of a prototype's record: those of its members, in
-// order.
+// The resolved digest of a prototype's record: the resolved digests of its
+// members, in order.
 Digest Resolved(const PrototypeRecord& record, const State& state) {
   Hasher resolved;
   for (const Digested& member : record.members) {
@@ -96,9 +97,9 @@ Digest Resolved(const Record& record, const State& state) {
   return Resolved(record.digest, state);
 }
 
-// Each prim of `table`, by its key, with its resolved digest, sorted by
-// key. Sorting by key, a path or a texture's file, puts the prims in an
-// order no id affects.
+// Each prim of `table`, by its key, with its resolved digest, sorted by key.
+// The key is a path or a texture's file. Sorting by key puts the prims in an
+// order that no id affects.
 template <typename Record, typename Id>
 std::vector<std::pair<std::string, Digest>> Entries(
     const IdTable<Record, Id>& table, const State& state) {

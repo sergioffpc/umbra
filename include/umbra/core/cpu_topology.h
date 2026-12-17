@@ -1,42 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The CPUs of the machine, one entry per NUMA node with CPUs, as Linux
-// describes them in sysfs: the model, the cores and threads, the memory
-// attached to the node, and the caches, with the cores grouped by their cache
-// sizes. A render device on the CPU is one NUMA node
-// (docs/adr/0004-render-devices.md); `umbra devices` shows what this file
+// This file reads the CPUs of the machine from Linux's sysfs. It gives one
+// entry per NUMA node with CPUs. Each entry holds the model, the cores and
+// threads, the memory attached to the node, and the caches. The entry groups
+// the cores by their cache sizes. A render device on the CPU is one NUMA node
+// (docs/adr/0004-render-devices.md). `umbra devices` shows what this file
 // reads.
 //
-// In a non-uniform memory access (NUMA) machine, memory is split among
-// nodes: each node is a group of cores (a socket, or part of one when the
-// firmware divides a socket into several nodes) with the memory controllers
-// and DRAM attached to it. Every core can read every node's memory, but a
-// read from its own node is local, while a read from another crosses the
-// interconnect between the nodes: it takes longer, and it shares the
-// interconnect's bandwidth with every other remote read. The kernel gives the
-// relative cost of each pair of nodes as a distance: 10 for a node's own
-// memory, and more for every other node's, about twice as much between
-// sockets.
+// A NUMA (non-uniform memory access) machine splits its memory among nodes.
+// A node is a group of cores with the memory controllers and DRAM attached
+// to it. A node is a socket, or part of one when the firmware divides a
+// socket into several nodes. Every core can read every node's memory. A read
+// from the core's own node is local. A read from another node crosses the
+// interconnect between the nodes. That read takes longer. It also shares the
+// interconnect's bandwidth with every other remote read. The kernel gives
+// the relative cost of each pair of nodes as a distance. The distance is 10
+// for a node's own memory, and more for every other node's. Between sockets
+// it is about twice as much.
 //
-// Ray tracing is bound by memory latency more than by arithmetic: a ray's
-// walk down a bounding volume hierarchy, the triangles it tests and the
-// texels its hit shades from are scattered reads that no prefetcher
-// predicts, each a cache miss that waits on DRAM. A renderer that left its
-// render data on one node would make every core of the other nodes pay the
-// remote latency on most of its misses. So umbra makes each node a device
-// of its own: the device's threads run on its node's cores, it holds its own
-// copy of the render data, allocated and first touched there, and while it
-// renders it reads only that copy
-// (docs/adr/0013-devices-render-from-their-own-memory.md). Placing a page is
-// the kernel's work: see include/umbra/core/memory_policy.h.
+// Memory latency bounds ray tracing more than arithmetic does. A ray walks
+// down a bounding volume hierarchy, tests triangles and shades from texels.
+// These reads are scattered, and no prefetcher predicts them. Each is a
+// cache miss that waits on DRAM. Suppose a renderer left its render data on
+// one node. Every core of the other nodes would then pay the remote latency
+// on most of its misses. So umbra makes each node a device of its own:
+// - the device's threads run on the node's cores;
+// - the device holds its own copy of the render data, allocated and first
+//   touched on the node;
+// - while the device renders, it reads only that copy
+//   (docs/adr/0013-devices-render-from-their-own-memory.md).
+// The kernel places each page: see include/umbra/core/memory_policy.h.
 //
-// Within a node, cores are not all alike either. A core runs one or more
-// hardware threads (simultaneous multithreading), which share its caches; a
-// last-level cache is shared by a group of cores (a die, or a core complex);
-// and a hybrid CPU mixes cores whose caches differ. The caches, and the
-// widest vector ISA the cores run, tell how fast a node will render, which
-// is why they are read and shown with the device.
+// The cores of one node differ too. A core runs one or more hardware
+// threads, which share its caches. This is simultaneous multithreading
+// (SMT). A group of cores shares a last-level cache: a die, or a core
+// complex. A hybrid CPU mixes cores whose caches differ. The caches and the
+// widest vector ISA of the cores tell how fast a node renders. So this file
+// reads them, and the device shows them.
 
 #pragma once
 
@@ -61,7 +62,8 @@ enum class CacheType : std::uint8_t {
   kData,
   // Instructions only: an L1i.
   kInstruction,
-  // Both: L2 and beyond on current CPUs, and any type sysfs names otherwise.
+  // Both data and instructions: L2 and beyond on current CPUs. Any other
+  // type sysfs names maps here too.
   kUnified,
 };
 
@@ -69,23 +71,23 @@ enum class CacheType : std::uint8_t {
 struct CacheLevel {
   // 1 for the cache nearest the core, up to the last level (3 on most CPUs).
   int level = 0;
-  // Whether it holds data, instructions or both; a level split in two (L1d
-  // and L1i) is two CacheLevels.
+  // Whether the level holds data, instructions or both. A level split in two
+  // (L1d and L1i) is two CacheLevels.
   CacheType type = CacheType::kUnified;
-  // The size of one instance, in bytes, or 0 when unknown: a virtual machine
-  // may describe its caches to the guest without their sizes, as Apple's
-  // Virtualization framework does.
+  // The size of one instance in bytes, or 0 when unknown. A virtual machine
+  // may describe its caches without their sizes, as Apple's Virtualization
+  // framework does.
   std::uint64_t size_bytes = 0;
-  // How many cores share one instance of it: 1 for a per-core cache.
+  // How many cores share one instance: 1 for a per-core cache.
   int cores_per_instance = 1;
-  // How many distinct instances the group's cores use: one per core for a
-  // per-core cache, fewer for a shared one (8 L3 slices for 32 cores in
-  // complexes of 4).
+  // How many distinct instances the group's cores use. A per-core cache has
+  // one per core. A shared cache has fewer: 32 cores in complexes of 4 use
+  // 8 L3 slices.
   int instances = 0;
 };
 
-// Cores of a node whose caches have the same sizes at every level, as the
-// P- and E-cores of a hybrid CPU do not.
+// The cores of a node whose caches have the same sizes at every level. The
+// P-cores and E-cores of a hybrid CPU form two groups.
 struct CoreGroup {
   // The physical cores in the group, not counting their hardware threads.
   int cores = 0;
@@ -97,50 +99,54 @@ struct CoreGroup {
 struct CpuNode {
   // The node's number in sysfs.
   int node = 0;
-  // The model name ("AMD Ryzen Threadripper PRO 3975WX"). On arm64, whose
-  // kernel gives no model name, the one its implementer and part numbers
-  // stand for ("ARM Neoverse-V2"), or the implementer and the part number
-  // when the part is not a known one ("Apple CPU, part 0x000"). "unknown
-  // CPU" when procfs says neither.
+  // The model name, such as "AMD Ryzen Threadripper PRO 3975WX". The arm64
+  // kernel gives no model name. There the name comes from the implementer
+  // and part numbers, such as "ARM Neoverse-V2". An unknown part gives the
+  // implementer and the part number: "Apple CPU, part 0x000". The name is
+  // "unknown CPU" when procfs says neither.
   std::string model;
   // The physical cores of the node.
   int cores = 0;
-  // The hardware threads (logical CPUs) of the node: cores times the
-  // threads each runs, 2 per core with SMT on.
+  // The hardware threads (logical CPUs) of the node. They are the cores
+  // times the threads each core runs: 2 per core with SMT on.
   int threads = 0;
-  // The memory attached to the node, in bytes, or 0 when unknown; the whole
-  // machine's on a machine with no NUMA in sysfs.
+  // The memory attached to the node in bytes, or 0 when unknown. A machine
+  // with no NUMA in sysfs gives the whole machine's memory.
   std::uint64_t memory_bytes = 0;
-  // The cache line size of its first CPU's L1, in bytes (64 on x86-64), or
-  // 0 when unknown: the unit memory moves in between caches and DRAM.
+  // The cache line size of the node's first CPU's L1 in bytes, or 0 when
+  // unknown. It is 64 on x86-64. Memory moves between caches and DRAM in
+  // lines.
   int cache_line_bytes = 0;
   // The node's cores grouped by their cache sizes, in order of their first
-  // core; one group unless the node mixes kinds of core.
+  // core. A node has one group unless it mixes kinds of core.
   std::vector<CoreGroup> core_groups;
 };
 
-// The machine's NUMA nodes with CPUs, in node order, read from the sysfs and
-// procfs under `root` ("/" on a running system; a test passes a directory
-// tree of its own). A machine without NUMA in sysfs is one node, 0. Fails
-// with kUnavailable when no CPU is described, or when sysfs's node
-// directory is there but cannot be read.
+// Reads the machine's NUMA nodes with CPUs, in node order. It reads sysfs
+// and procfs under `root`: "/" on a running system, or a test's own tree. A
+// machine without NUMA in sysfs is one node, 0. It fails with kUnavailable
+// when no CPU is described. It fails too when sysfs's node directory exists
+// but cannot be read.
 [[nodiscard]] std::expected<std::vector<CpuNode>, Error> ReadCpuNodes(
     const std::filesystem::path& root = "/");
 
-// The widest vector ISA the running CPU supports. On amd64: "AVX-512" (16
-// float lanes, counting AVX-512F only), "AVX2" (8 lanes, adding 256-bit
-// integer instructions), "AVX" (8 float lanes) or "SSE" (4 lanes). On arm64:
-// "NEON" (4 float lanes), the one umbra is built for there. It tells how many
-// rays or shading points one instruction can process. Cheap; the view is of
-// a string literal.
+// Returns the widest vector ISA the running CPU supports. The ISA tells how
+// many rays or shading points one instruction processes. On amd64 it is one
+// of:
+// - "AVX-512": 16 float lanes, counting AVX-512F only;
+// - "AVX2": 8 lanes, adding 256-bit integer instructions;
+// - "AVX": 8 float lanes;
+// - "SSE": 4 lanes.
+// On arm64 it is "NEON", 4 float lanes, which umbra is built for there. The
+// call is cheap, and the view is of a string literal.
 [[nodiscard]] std::string_view CpuVectorIsa();
 
-// The NUMA node a device's sysfs numa_node file names, from its text: a
-// non-negative decimal, optionally followed by a newline. Nothing for a
-// device attached to no node, which the kernel writes as -1, and for text
-// that is not such a number (empty, negative, or past int's range). A GPU's
-// node is the one its PCIe link attaches to: the node whose memory its
-// transfers reach without crossing the interconnect.
+// Parses the NUMA node a device's sysfs numa_node file names. The text is a
+// non-negative decimal, with an optional trailing newline. It returns
+// nothing for a device attached to no node, which the kernel writes as -1.
+// It returns nothing too for other text: empty, negative, or past int's
+// range. A GPU's node is the one its PCIe link attaches to. The GPU's
+// transfers reach that node's memory without crossing the interconnect.
 [[nodiscard]] std::optional<int> ParseNumaNode(std::string_view text);
 
 }  // namespace umbra::core

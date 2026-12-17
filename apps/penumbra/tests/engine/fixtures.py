@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""A farm for the engine's tests: SQLite in a temporary directory, migrated,
-with a clock the test moves on, and the jobs and hosts tests submit."""
+"""A farm for the engine's tests.
+
+The farm runs over SQLite in a temporary directory, migrated. Its clock
+moves only when the test moves it. Helpers make the jobs and hosts that
+tests submit.
+"""
 
 import pathlib
 import tempfile
@@ -107,7 +111,7 @@ class FarmTestCase(unittest.TestCase):
         )
 
     def take(self, host: str = "h1") -> models.Assignment:
-        """Has a host take a task, which there must be."""
+        """Has a host take a task, and fails the test when there is none."""
         assignment = self.farm.take(host)
         self.assertIsNotNone(assignment)
         return assignment

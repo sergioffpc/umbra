@@ -3,11 +3,11 @@
 """Formats the sources: clang-format for C++, pyink and isort for Python.
 
 Formats the given files in place, or every tracked C++ and Python file when
-none is given. With --check it changes no file and fails when formatting
-would change one (``python3 -m forge lint`` and CI). The ``check_*``
-functions check content without changing any file: the pre-commit hook checks
-the staged changes, and the linter checks the Python embedded in the
-workflows.
+none is given. With --check, it changes no file and fails when formatting
+would change one. ``python3 -m forge lint`` and CI run it so. The
+``check_*`` functions check content without changing any file. The
+pre-commit hook checks the staged changes with them. The linter checks the
+Python embedded in the workflows with them.
 
 Usage: python3 -m checks.formatting [--check] [PATH...]
 """
@@ -23,9 +23,10 @@ from checks import sources
 # The rule that names the formatting's failures.
 RULE = "formatting"
 TOOLS = ("clang-format", "git-clang-format", "pyink", "isort")
-# The C++ suffixes as git-clang-format matches them: by the last extension,
-# so ".cc.in" becomes "in". Without the list it also formats its defaults,
-# such as JSON, which the C++-only .clang-format cannot style.
+# The C++ suffixes as git-clang-format matches them. It matches the last
+# extension, so ".cc.in" becomes "in". Without this list, git-clang-format
+# also formats its defaults, such as JSON. The C++-only .clang-format cannot
+# style those.
 CLANG_FORMAT_EXTENSIONS = ",".join(
     sorted({suffix.rsplit(".", 1)[-1] for suffix in sources.CPP_SUFFIXES})
 )

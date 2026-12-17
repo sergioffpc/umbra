@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The Material prim, which translates its network at each sync and holds
-// the translation as its host copy. What a material is, and how its
-// network translates: see src/delegate/material.h.
+// The Material prim. It translates its network at each sync, and holds the
+// translation as its host copy. src/delegate/material.h explains what a
+// material is and how its network translates.
 
 #pragma once
 
@@ -27,15 +27,16 @@ namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
 
-// A Material prim, synced: its network for MaterialX or the universal
-// render context, translated.
+// A Material prim. Its sync translates its network for MaterialX or the
+// universal render context.
 class MaterialPrim final : public pxr::HdMaterial {
  public:
-  // Counts its sync into `counter`, unless it is a fallback prim.
+  // Counts each sync into `counter`. A fallback prim has a null `counter`.
   MaterialPrim(const pxr::SdfPath& prim_id,
                SyncCounter* UMBRA_NULLABLE counter);
 
-  // Every bit: a material translates its whole network at each sync.
+  // Returns every bit, because a material translates its whole network at
+  // each sync.
   [[nodiscard]] pxr::HdDirtyBits GetInitialDirtyBitsMask() const override;
   // Translates its network (HdSprim's contract), unless it is a fallback
   // prim.
@@ -43,30 +44,33 @@ class MaterialPrim final : public pxr::HdMaterial {
             pxr::HdRenderParam* UMBRA_NULLABLE render_param,
             pxr::HdDirtyBits* dirty_bits) override;
 
-  // Its translation once synced, or the error that stops the render.
+  // The translation once synced, or the error that stops the render. Before
+  // a sync and after the commit, the translation's network is the error
+  // "not synced".
   [[nodiscard]] const std::expected<TranslatedMaterial, core::Error>&
   translation() const UMBRA_LIFETIMEBOUND {
     return translation_;
   }
-  // Its network, its host copy, when it translates; none otherwise.
+  // The network, the prim's host copy, when it translates. Null otherwise.
   [[nodiscard]] const host::MaterialNetwork* UMBRA_NULLABLE
   network() const UMBRA_LIFETIMEBOUND;
-  // Whether it synced since its host copy was last committed.
+  // Whether the prim synced since its host copy was last committed.
   [[nodiscard]] bool IsChanged() const { return changed_ == Changed::kYes; }
-  // Frees its host copy, once committed: it is then as before its sync.
+  // Frees the host copy, once committed. The prim is then as before its
+  // sync.
   void FreeHostCopy();
 
  private:
-  // Whether it synced since its host copy was last committed: the commit
-  // takes only the materials that did.
+  // Whether the prim synced since its host copy was last committed. The
+  // commit takes only the materials that did.
   enum class Changed : std::uint8_t { kNo, kYes };
 
-  // Where it counts its syncs; null for a fallback prim, which translates
-  // nothing.
+  // Where the prim counts its syncs. Null for a fallback prim, which
+  // translates nothing.
   SyncCounter* UMBRA_NULLABLE counter_;
   // See Changed.
   Changed changed_ = Changed::kNo;
-  // See translation(): "not synced" before a sync and after the commit.
+  // See translation().
   std::expected<TranslatedMaterial, core::Error> translation_;
 };
 

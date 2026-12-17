@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the handshake over TCP (see include/umbra/cluster/tcp_transport.h,
-// and the handshake in include/umbra/cluster/transport.h), on the loopback,
-// at a port the system picks, so that tests running at once never collide.
+// Tests the handshake over TCP (include/umbra/cluster/tcp_transport.h).
+// include/umbra/cluster/transport.h owns the handshake. The tests run on the
+// loopback, at a port that the system picks. So tests that run at once never
+// collide.
 //
-// Over TCP the two ends run in two threads, as on two machines: the
-// coordinator's Accept in the test's thread, the render node's Connect in
-// another. A coordinator listens to whatever connects, so it must also
-// refuse, and promptly, a peer that is not an umbra of its build: one
-// that closes before or within its hello, or sends bytes that are no frame
-// at all, as a port scanner or a misdirected HTTP client would. So must a
-// render node whose coordinator's address answers with such bytes. Here those
-// peers are raw sockets of the test's own.
+// Over TCP, the two ends run in two threads, as on two machines. The
+// coordinator's Accept runs in the test's thread. The render node's Connect
+// runs in another thread.
 //
-// Each step waits at most kStep, longer than the handshake's own timeout,
-// kHandshakeTimeout, so that a step that hangs fails the test instead of
-// blocking the suite.
+// A coordinator listens to whatever connects. So it must also refuse, and
+// promptly, a peer that is not an umbra of its build. Such a peer closes
+// before or within its hello. Or it sends bytes that are no message frame
+// at all, as a port scanner or a misdirected HTTP client does. A render node
+// must refuse a coordinator's address that answers with such bytes too. The
+// test plays those peers with raw sockets of its own.
+//
+// Each step waits at most kStep, which is longer than the handshake's own
+// timeout, kHandshakeTimeout. So a step that hangs fails the test, rather
+// than blocking the suite.
 
 #include "umbra/cluster/tcp_transport.h"
 
@@ -56,25 +59,26 @@ using core::Error;
 using core::ErrorCode;
 using Clock = std::chrono::steady_clock;
 
-// The longest a step of a test waits: beyond kHandshakeTimeout, which
-// bounds every wait of a handshake that goes wrong.
+// The longest wait of a step of a test. It is longer than kHandshakeTimeout,
+// which bounds every wait of a handshake that goes wrong.
 constexpr std::chrono::milliseconds kStep = 2 * kHandshakeTimeout;
 
 // How long one Accept waits while a test watches a render node's Connect.
 constexpr std::chrono::milliseconds kPoll{20};
 
-// The loopback, where the listener listens.
+// The loopback address, where the listener listens.
 constexpr std::array<std::uint8_t, 4> kLoopback = {127, 0, 0, 1};
 
-// A build other than this umbra's: the same version, built from another
-// commit, as of a machine left on a branch's earlier commit.
+// Gives a build other than this umbra's, with the same version and another
+// commit. A machine left on an earlier commit of a branch runs such a build.
 Build OtherCommit() {
   return {.version = ThisBuild().version,
           .commit = "0123456789abcdef0123456789abcdef01234567"};
 }
 
-// What a web client sends first: twelve bytes of it read as a frame's
-// header give a length of terabytes and a kind that is none.
+// The first bytes that a web client sends. Read as a message frame's header,
+// the first twelve bytes give a length of about 6 exabytes. They also give a
+// kind that names no message.
 constexpr std::string_view kGarbage = "GET / HTTP/1.1\r\nHost: umbra\r\n\r\n";
 
 // Whether `text` names both the version and the commit of `build`.
@@ -82,30 +86,31 @@ bool NamesBuild(std::string_view text, const Build& build) {
   return text.contains(build.version) && text.contains(build.commit);
 }
 
-// A raw TCP socket of the test's own, closed when destroyed.
+// A raw socket is a TCP socket of the test's own, closed when destroyed.
 class RawSocket {
  public:
-  // Takes over the descriptor `socket`; -1 is none.
+  // Takes over the descriptor `socket`. The value -1 means no socket.
   explicit RawSocket(int socket) : socket_(socket) {}
   RawSocket(const RawSocket&) = delete;
   RawSocket& operator=(const RawSocket&) = delete;
-  // Takes over `other`'s socket, leaving it none.
+  // Takes over the socket of `other`, and leaves `other` with none.
   RawSocket(RawSocket&& other) noexcept
       : socket_(std::exchange(other.socket_, -1)) {}
   RawSocket& operator=(RawSocket&&) = delete;
   // Closes the socket, if any.
   ~RawSocket() { Close(); }
 
-  // The descriptor, -1 once closed.
+  // Gives the descriptor, or -1 once the socket is closed.
   [[nodiscard]] int get() const { return socket_; }
-  // Closes the socket now: its peer reads the end of the stream.
+  // Closes the socket now. The peer then reads the end of the stream.
   void Close() {
     if (socket_ >= 0) {
       close(socket_);
       socket_ = -1;
     }
   }
-  // Writes all of `bytes`, blocking; whether it did.
+  // Writes `bytes` in one blocking send. Says whether the send wrote them
+  // all.
   [[nodiscard]] bool HasWritten(std::string_view bytes) const {
     return std::cmp_equal(
         send(socket_, bytes.data(), bytes.size(), MSG_NOSIGNAL), bytes.size());
@@ -116,7 +121,7 @@ class RawSocket {
   int socket_;
 };
 
-// The loopback's address at `port`, for the socket calls.
+// Gives the loopback address at `port`, for the socket calls.
 sockaddr_in LoopbackAddress(std::uint16_t port) {
   sockaddr_in address{};
   address.sin_family = AF_INET;
@@ -125,7 +130,8 @@ sockaddr_in LoopbackAddress(std::uint16_t port) {
   return address;
 }
 
-// A blocking socket connected to the loopback at `port`; none on failure.
+// Gives a blocking socket connected to the loopback at `port`. It gives no
+// socket on a failure.
 RawSocket ConnectRaw(std::uint16_t port) {
   RawSocket socket(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
   const sockaddr_in address = LoopbackAddress(port);
@@ -141,8 +147,8 @@ RawSocket ConnectRaw(std::uint16_t port) {
   return socket;
 }
 
-// A socket listening on the loopback, at a port the system picks, and that
-// port; a coordinator that is not umbra.
+// Gives a socket that listens on the loopback, and the port that the system
+// picks for it. The socket plays a coordinator that is not umbra.
 std::pair<RawSocket, std::uint16_t> ListenRaw() {
   RawSocket socket(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
   sockaddr_in address = LoopbackAddress(0);
@@ -162,8 +168,8 @@ std::pair<RawSocket, std::uint16_t> ListenRaw() {
   return {std::move(socket), ntohs(address.sin_port)};
 }
 
-// The next connection to `listening`, waiting at most kStep; none when
-// none came.
+// Gives the next connection to `listening`, after a wait of at most kStep.
+// It gives no socket when no connection came.
 RawSocket AcceptRaw(const RawSocket& listening) {
   pollfd ready{.fd = listening.get(), .events = POLLIN, .revents = 0};
   if (poll(&ready, 1, static_cast<int>(kStep.count())) != 1) {
@@ -172,8 +178,8 @@ RawSocket AcceptRaw(const RawSocket& listening) {
   return RawSocket(accept4(listening.get(), nullptr, nullptr, SOCK_CLOEXEC));
 }
 
-// Reads what has arrived on `socket` within kStep, so that closing it
-// after sends no reset that could drop what it wrote.
+// Reads what arrives on `socket` within kStep. So a later close sends no
+// reset, which could drop what the socket wrote.
 void Drain(const RawSocket& socket) {
   pollfd ready{.fd = socket.get(), .events = POLLIN, .revents = 0};
   std::array<char, 256> bytes{};
@@ -182,7 +188,8 @@ void Drain(const RawSocket& socket) {
   }
 }
 
-// A listener on the loopback at a port the system picks, of `build`.
+// Opens a listener of `build` on the loopback, at a port that the system
+// picks.
 std::unique_ptr<TcpListener> OpenListener(Build build = ThisBuild()) {
   auto listener = TcpListener::Open({.address = kLoopback, .port = 0},
                                     std::nullopt, std::move(build));
@@ -190,9 +197,9 @@ std::unique_ptr<TcpListener> OpenListener(Build build = ThisBuild()) {
   return listener.has_value() ? std::move(*listener) : nullptr;
 }
 
-// A render node of `build` connecting to the loopback at `port`, in a thread
-// of its own, holding `token` or none; its Link or its error comes in the
-// future.
+// Connects a render node of `build` to the loopback at `port`, in a thread
+// of its own. The render node holds `token`, or none. The future gives the
+// render node's Link or its error.
 std::future<std::expected<Link, Error>> Dial(
     std::uint16_t port, Build build = ThisBuild(),
     std::optional<ClusterToken> token = std::nullopt) {
@@ -203,7 +210,7 @@ std::future<std::expected<Link, Error>> Dial(
   });
 }
 
-// The token of `text`, which must be one.
+// Gives the token of `text`. The text must be a valid token.
 ClusterToken TokenOf(std::string_view text) {
   auto token = ClusterToken::FromText(text);
   EXPECT_TRUE(token.has_value()) << token.error().message();
@@ -216,8 +223,8 @@ bool IsReadyInTime(const std::future<T>& future) {
   return future.wait_for(kStep) == std::future_status::ready;
 }
 
-// Accepts on `listener` until `render_node` has finished connecting, or kStep
-// has passed: whether the listener gave a Link meanwhile.
+// Accepts on `listener` until `render_node` finishes connecting, or until
+// kStep passes. Says whether the listener gave a Link meanwhile.
 bool HasAcceptedWhile(
     TcpListener& listener,
     const std::future<std::expected<Link, Error>>& render_node) {
@@ -232,8 +239,8 @@ bool HasAcceptedWhile(
   return has_accepted;
 }
 
-// Sends a message of `kind` from `sender` and checks that `receiver` receives
-// it whole within kStep.
+// Sends a message of `kind` from `sender`. Checks that `receiver` receives
+// the message whole within kStep.
 void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
   const std::array<std::byte, 5> payload = {
       std::byte{0x00}, std::byte{0x7f}, std::byte{0x80},
@@ -247,9 +254,8 @@ void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
   EXPECT_TRUE(std::ranges::equal(received->payload, payload));
 }
 
-// Checks that `listener` accepts a render node of its build after the peers
-// before it were refused: the refusals cost it no listening, and did not
-// hang it.
+// Checks that `listener` accepts a render node of its build after it refused
+// the peers before. The refusals neither stop nor hang the listener.
 void ExpectAcceptsARenderNode(TcpListener& listener) {
   auto render_node = Dial(listener.port());
   const auto accepted = listener.Accept(kStep);
@@ -262,9 +268,9 @@ void ExpectAcceptsARenderNode(TcpListener& listener) {
   EXPECT_EQ((*accepted)->session, link->session);
 }
 
-// A render node of the listener's build is accepted over TCP: both ends hold
-// a Link of the first session, the render node's peer is the coordinator's
-// endpoint, and its socket carries messages both ways.
+// A listener accepts a render node of its own build over TCP. Both ends hold
+// a Link of the first session. The render node's peer is the coordinator's
+// endpoint. The socket carries messages both ways.
 TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
@@ -290,11 +296,15 @@ TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
   ExpectCarried(*link->control, *coordinator.control, MessageKind::kFilmChunk);
 }
 
-// A render node that waits longer than kHandshakeTimeout for its welcome,
-// as the one `umbra render` forks does, is accepted by a coordinator that
-// starts accepting only after that timeout, as one does once it has read a
-// large stage's plan; and one whose coordinator closes its listener first
-// stops waiting at once, its connection reset.
+// A render node with a longer wait than kHandshakeTimeout gets a late
+// welcome. The render node that `umbra render` forks waits that long. The
+// test shows two cases:
+//
+// 1. The coordinator starts to accept only after kHandshakeTimeout, as it
+//    does after it reads a large stage's plan. It still accepts the render
+//    node.
+// 2. The coordinator closes its listener first. The render node's connection
+//    is reset, and the render node stops waiting at once, with kPeerGone.
 TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
@@ -322,11 +332,14 @@ TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
   std::this_thread::sleep_for(kPoll * 10);
   closed.reset();
   ASSERT_EQ(refused.wait_for(kHandshakeTimeout), std::future_status::ready);
-  EXPECT_FALSE(refused.get().has_value());
+  const auto gone = refused.get();
+  ASSERT_FALSE(gone.has_value());
+  EXPECT_EQ(gone.error().code(), ErrorCode::kPeerGone)
+      << gone.error().message();
 }
 
-// An IPv4 address of this machine other than the loopback's, of an
-// interface that is up; none when it has none.
+// Gives an IPv4 address of this machine, other than a loopback address, of
+// an interface that is up. It gives none when the machine has none.
 std::optional<std::array<std::uint8_t, 4>> OtherAddress() {
   ifaddrs* interfaces = nullptr;
   if (getifaddrs(&interfaces) != 0) {
@@ -356,6 +369,8 @@ std::optional<std::array<std::uint8_t, 4>> OtherAddress() {
   return found;
 }
 
+// IsLoopback holds for every address of 127.0.0.0/8, and for no other. The
+// cases are 127.0.0.1, 127.1.2.3, 10.0.0.5 and 0.0.0.0.
 TEST(TcpTransportTest, TellsTheLoopbackFromOtherAddresses) {
   EXPECT_TRUE(IsLoopback({.address = kLoopback, .port = 7300}));
   EXPECT_TRUE(IsLoopback({.address = {127, 1, 2, 3}, .port = 0}));
@@ -363,9 +378,9 @@ TEST(TcpTransportTest, TellsTheLoopbackFromOtherAddresses) {
   EXPECT_FALSE(IsLoopback({.address = {0, 0, 0, 0}, .port = 0}));
 }
 
-// A coordinator that listens on one interface's address listens on the
-// loopback too, at the same port, so that a render node on its machine
-// connects over the loopback.
+// A coordinator that listens on an interface's address also listens on the
+// loopback, at the same port. A render node on the coordinator's machine
+// connects over the loopback, and the coordinator sees a loopback peer.
 TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
   const auto other = OtherAddress();
   if (!other.has_value()) {
@@ -382,10 +397,13 @@ TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
   EXPECT_TRUE(IsLoopback((*accepted)->peer));
 }
 
-// A render node of another build is refused on both ends over TCP, as in
-// memory: its Connect fails with kFailedPrecondition naming both builds,
-// the coordinator's from its welcome, and the coordinator gives no Link,
-// warning with both builds named.
+// Both ends refuse a render node of another commit over TCP, as in memory:
+//
+// - Connect fails with kFailedPrecondition.
+// - The error names both builds. The coordinator's build comes from its
+//   welcome.
+// - The coordinator gives no Link.
+// - The coordinator warns, and names both builds.
 TEST(TcpTransportTest, RefusesARenderNodeOfAnotherBuild) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
@@ -406,8 +424,8 @@ TEST(TcpTransportTest, RefusesARenderNodeOfAnotherBuild) {
   EXPECT_TRUE(NamesBuild(warning, ThisBuild())) << warning;
 }
 
-// A coordinator of another build refuses a render node of this one alike,
-// whichever end is the newer.
+// A coordinator of another build refuses a render node of this build alike,
+// whichever end is newer. Here the coordinator has another commit.
 TEST(TcpTransportTest, IsRefusedByACoordinatorOfAnotherBuild) {
   const auto listener = OpenListener(OtherCommit());
   ASSERT_NE(listener, nullptr);
@@ -428,11 +446,16 @@ TEST(TcpTransportTest, IsRefusedByACoordinatorOfAnotherBuild) {
   EXPECT_TRUE(NamesBuild(warning, ThisBuild())) << warning;
 }
 
-// A peer that closes before its hello, one that closes halfway through the
-// hello's frame header, and one that sends garbage are each refused at
-// once, in the order they connected; the render node of the listener's build
-// that comes after them is still accepted, within kStep, so none of them
-// held the listener up.
+// A listener refuses peers that close or send garbage, and none of them
+// holds the listener up. Three peers connect:
+//
+// 1. One closes before its hello.
+// 2. One closes halfway through the hello's message frame header.
+// 3. One sends garbage.
+//
+// The listener refuses each one at once, in the order they connected. It
+// then accepts a render node of its build within kStep. It warns once per
+// refused peer.
 TEST(TcpTransportTest, RefusesPeersThatCloseOrSendGarbage) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
@@ -443,7 +466,7 @@ TEST(TcpTransportTest, RefusesPeersThatCloseOrSendGarbage) {
   ASSERT_GE(halfway.get(), 0);
   ASSERT_GE(garbage.get(), 0);
   closed.Close();
-  // Six of a header's twelve bytes: the hello was begun, never finished.
+  // Six of a header's twelve bytes make a hello that begins and never ends.
   ASSERT_TRUE(halfway.HasWritten(std::string_view("\x10\0\0\0\0\0", 6)));
   halfway.Close();
   ASSERT_TRUE(garbage.HasWritten(kGarbage));
@@ -451,7 +474,7 @@ TEST(TcpTransportTest, RefusesPeersThatCloseOrSendGarbage) {
   const core::testing::LogCapture logged;
   ExpectAcceptsARenderNode(*listener);
   const std::string warnings = logged.Text();
-  // One warning of a refused connection per peer.
+  // The listener warns once for each refused peer.
   std::size_t refusals = 0;
   for (std::size_t at = warnings.find("refused"); at != std::string::npos;
        at = warnings.find("refused", at + 1)) {
@@ -460,9 +483,9 @@ TEST(TcpTransportTest, RefusesPeersThatCloseOrSendGarbage) {
   EXPECT_EQ(refusals, 3U) << warnings;
 }
 
-// A render node whose coordinator's address answers its hello with garbage
-// fails to connect, with kUnavailable, instead of reading the garbage as a
-// welcome or waiting for one.
+// A render node fails to connect, with kUnavailable, when its coordinator's
+// address answers the hello with garbage. The render node neither reads the
+// garbage as a welcome nor waits for one.
 TEST(TcpTransportTest, RefusesACoordinatorThatSendsGarbage) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
@@ -478,8 +501,9 @@ TEST(TcpTransportTest, RefusesACoordinatorThatSendsGarbage) {
   EXPECT_EQ(link.error().code(), ErrorCode::kUnavailable);
 }
 
-// A render node whose coordinator's address closes the connection without a
-// welcome fails to connect, with kUnavailable, as soon as it closes.
+// A render node fails to connect, with kPeerGone, when its coordinator's
+// address closes the connection without a welcome. The render node fails as
+// soon as the connection closes.
 TEST(TcpTransportTest, RefusesACoordinatorThatCloses) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
@@ -492,13 +516,70 @@ TEST(TcpTransportTest, RefusesACoordinatorThatCloses) {
   ASSERT_TRUE(IsReadyInTime(render_node));
   const auto link = render_node.get();
   ASSERT_FALSE(link.has_value());
-  EXPECT_EQ(link.error().code(), ErrorCode::kUnavailable);
+  EXPECT_EQ(link.error().code(), ErrorCode::kPeerGone)
+      << link.error().message();
 }
 
-// Over TCP, a render node that holds the listener's cluster token proves
-// it and joins; one of another token is refused, its Connect failing with
-// kFailedPrecondition, and the listener gives no Link for it and goes on
-// listening (include/umbra/cluster/token.h).
+// A render node fails to connect, with kPeerGone, when its coordinator's
+// address resets the connection without a welcome. The system resets the
+// connection of a process that ends with the hello unread.
+TEST(TcpTransportTest, RefusesACoordinatorThatResets) {
+  const auto [listening, port] = ListenRaw();
+  ASSERT_GE(listening.get(), 0);
+  auto render_node = Dial(port);
+  RawSocket coordinator = AcceptRaw(listening);
+  ASSERT_GE(coordinator.get(), 0);
+  Drain(coordinator);
+  // A close that lingers for no time resets the connection (socket(7)).
+  const linger reset{.l_onoff = 1, .l_linger = 0};
+  ASSERT_EQ(setsockopt(coordinator.get(), SOL_SOCKET, SO_LINGER, &reset,
+                       sizeof(reset)),
+            0);
+  coordinator.Close();
+
+  ASSERT_TRUE(IsReadyInTime(render_node));
+  const auto link = render_node.get();
+  ASSERT_FALSE(link.has_value());
+  EXPECT_EQ(link.error().code(), ErrorCode::kPeerGone)
+      << link.error().message();
+}
+
+// A render node fails to connect, with kPeerGone, once its coordinator stops
+// listening. The system refuses the connection.
+TEST(TcpTransportTest, RefusesACoordinatorThatNoLongerListens) {
+  auto [listening, port] = ListenRaw();
+  ASSERT_GE(listening.get(), 0);
+  listening.Close();
+
+  TcpDialer dialer;
+  const auto link = dialer.Connect({.address = kLoopback, .port = port});
+  ASSERT_FALSE(link.has_value());
+  EXPECT_EQ(link.error().code(), ErrorCode::kPeerGone)
+      << link.error().message();
+}
+
+// A render node fails to connect, with kUnavailable, when its coordinator's
+// address takes the connection and stays silent. The render node fails once
+// its wait for the welcome passes. kUnavailable says that the coordinator may
+// still be there.
+TEST(TcpTransportTest, GivesUpOnACoordinatorThatNeverAnswers) {
+  const auto [listening, port] = ListenRaw();
+  ASSERT_GE(listening.get(), 0);
+
+  TcpDialer dialer(std::nullopt, kPoll);
+  const auto link = dialer.Connect({.address = kLoopback, .port = port});
+  ASSERT_FALSE(link.has_value());
+  EXPECT_EQ(link.error().code(), ErrorCode::kUnavailable)
+      << link.error().message();
+}
+
+// Over TCP, the listener lets in only a render node that proves the cluster
+// token (include/umbra/cluster/token.h). The test shows two cases:
+//
+// 1. A render node of another token is refused. Its Connect fails with
+//    kFailedPrecondition, and the listener gives no Link for it.
+// 2. The listener goes on listening. A render node of the right token then
+//    joins.
 TEST(TcpTransportTest, ProvesTheClusterToken) {
   constexpr std::string_view kToken = "3f6c1a9e0b7d4e2f8a5c6b1d9e0f7a3c";
   auto listener =

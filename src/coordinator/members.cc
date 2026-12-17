@@ -1,40 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator holds the render nodes of a run: see members.h.
+// How the coordinator holds the render nodes of a run. See members.h for
+// the threads and why each exists.
 //
-// 1. The listener's thread accepts the connections, and hands each over.
-// 2. Each round of Next first sends the run to the connections handed
-//    over, which join from then on.
-// 3. Then it looks at each connection in turn, from the one after the last
-//    that had a message: an accepted render node's message, or its
-//    connection lost, is the run's to deal with. A joining render node's
-//    join is checked against the coordinator's identity, and accepted or
-//    refused; its leave, or any other message, turns it away; a joining
-//    render node lost is forgotten.
-// 4. When no connection has anything, it rests kIdle before giving none.
-//    It polls, a Receive that waits for nothing on each connection in turn,
-//    since a cluster::Connection waits on itself alone: a wait on every
-//    connection at once would need a set of them in the cluster module, on
-//    poll(2) over TCP and on a shared condition in memory. At kIdle, the
-//    rest costs a render node's request at most a millisecond, against the
-//    T its block lasts, and an idle coordinator a wake a millisecond.
-// 5. In the round, a render node in the run whose connection has nothing
-//    waiting, and that was last heard from over kSilence ago, is lost.
-// 6. The heartbeat's thread reads the clock every kBeatPoll, and once
-//    kHeartbeatInterval of it has passed since the last heartbeat, sends
-//    one to each render node in the run: those accepted, kept apart in
-//    in_run_ under a lock of their own, so that it never reads the round's
-//    state, which is the coordinator's thread's alone.
-// 7. Every message to a render node goes through Sent, on whichever
-//    thread: it holds wire_mutex_ for the whole send, so that the two
-//    threads take turns, and marks the send under way for the watchdog's
-//    thread: every kWatch, it looks at how many bytes the connection has
-//    written (liveness.h's ProgressWatch), and closes it once they have not
-//    moved for kSilence.
-// 8. A render node goes from joining to accepted, in Join, and from
-//    accepted to gone, in Remove, never back: each move asserts the state
-//    it leaves, as Next asserts that Begin gave it the run.
+// 1. The listener's thread accepts the connections, and hands each one over.
+// 2. Each round of Next first sends the run to the connections handed over.
+//    They join from then on.
+// 3. Next then looks at each connection in turn, from the one after the
+//    last that had a message:
+//    a. An accepted render node's message, or its lost connection, is for
+//       the run to deal with.
+//    b. A joining render node's join is checked against the coordinator's
+//       stage identity, and accepted or refused.
+//    c. A joining render node's leave, or any other message of it, turns
+//       it away.
+//    d. A joining render node that is lost is forgotten.
+// 4. When no connection has anything, Next rests kIdle, and then gives no
+//    event. It polls each connection in turn with a Receive that waits for
+//    nothing. A cluster::Connection can wait only on itself. A wait on every
+//    connection at once would need a set of connections in the cluster
+//    module. That set would rest on poll(2) over TCP, and on a shared
+//    condition in memory. At kIdle, the rest delays a render node's request
+//    by at most a millisecond. The render node's block lasts T. An idle
+//    coordinator wakes once a millisecond.
+// 5. In the round, a render node in the run is lost when two things hold.
+//    Its connection has nothing waiting, and it was last heard from more
+//    than kSilence ago.
+// 6. The heartbeat thread reads the clock every kBeatPoll. Once
+//    kHeartbeatInterval has passed since the last heartbeat, it sends one
+//    to each render node in the run. Those render nodes are the accepted
+//    ones, kept apart in in_run_ under a lock of their own. The heartbeat
+//    thread thus never reads the round's state, which belongs to the
+//    coordinator's thread alone.
+// 7. Every message to a render node goes through Sent, on either thread.
+//    Sent holds wire_mutex_ for the whole send, so the two threads take
+//    turns. Sent also marks the send under way for the watchdog thread.
+//    Every kWatch, the watchdog looks at how many bytes the connection has
+//    written (ProgressWatch, liveness.h). It closes the connection once the
+//    count has not moved for kSilence.
+// 8. A render node goes from joining to accepted in Join, and from accepted
+//    to gone in Remove. It never goes back. Each move asserts the state it
+//    leaves. Next likewise asserts that Begin gave it the run.
+//
+//   joining ──Join──► accepted ──Remove──► gone
 
 #include "members.h"
 
@@ -74,25 +83,25 @@ namespace {
 using ::umbra::cluster::MessageKind;
 using ::umbra::cluster::ReceiveStatus;
 
-// How long the listener waits for a connection before it looks again
+// How long the listener waits for a connection before it checks again
 // whether to stop.
 constexpr std::chrono::milliseconds kAcceptWait{250};
-// How long it rests when a wait ended at once with none, as an in-memory
-// listener's does.
+// How long the listener rests when a wait ended at once without a
+// connection, as an in-memory listener's wait does.
 constexpr std::chrono::milliseconds kAcceptPause{5};
-// How long Next rests when no connection has anything: short beside a
-// round trip of a block request, which a render node sends before it runs
-// out of passes.
+// How long Next rests when no connection has anything. The rest is short
+// beside the round trip of a block request. A render node sends that
+// request before it runs out of passes.
 constexpr std::chrono::milliseconds kIdle{1};
 // How often the watchdog looks at the send under way.
 constexpr std::chrono::milliseconds kWatch{100};
-// How often the heartbeat's thread reads the clock, a test's own included,
-// to see whether a heartbeat is due: a heartbeat goes out at most this late.
+// How often the heartbeat thread reads the clock, a test's clock included,
+// to see whether a heartbeat is due. A heartbeat goes out at most this late.
 constexpr std::chrono::milliseconds kBeatPoll{100};
 
-// Sleeps for `duration`, or less once `stop` is requested, as a thread of
-// Members does between two looks; gives whether to look again: false
-// once stopped.
+// Sleeps for `duration`, or less once `stop` is requested. A thread of
+// Members sleeps so between two looks. Gives whether to look again, which
+// is false once stopped.
 bool ShouldLookAgain(const std::stop_token& stop,
                      std::chrono::milliseconds duration) {
   std::mutex sleeping;
@@ -103,8 +112,8 @@ bool ShouldLookAgain(const std::stop_token& stop,
   return !stop.stop_requested();
 }
 
-// `member`, which has joined, as the debug line of its join names it: its
-// name, address and devices.
+// `member`, which has joined, as the debug line of its join names it. The
+// text gives its name, address and devices.
 std::string JoinOf(const Member& member) {
   const std::size_t devices = member.figures.devices.size();
   return std::format("{}, {}, {} {}", member.Name(),
@@ -127,8 +136,8 @@ Members::Members(cluster::Listener& listener, const remote::Clock& clock)
       beating_([this](const std::stop_token& stop) { Beat(stop); }) {}
 
 Members::~Members() {
-  // The heartbeat first, while the watchdog still ends a send of its that
-  // makes no progress.
+  // Stop the heartbeat thread first. The watchdog still runs, and ends a
+  // heartbeat send that makes no progress.
   beating_.request_stop();
   if (beating_.joinable()) {
     beating_.join();
@@ -198,7 +207,7 @@ std::optional<MemberEvent> Members::Look(std::size_t index) {
   const auto received =
       member.link.control->Receive(std::chrono::milliseconds(0));
   if (received.has_value() && received->status == ReceiveStatus::kTimedOut) {
-    // Judged only once nothing is waiting: see liveness.h.
+    // Silence is judged only once nothing is waiting. See liveness.h.
     if (!member.IsLive() || (*clock_)() - member.heard <= remote::kSilence) {
       return std::nullopt;
     }
@@ -465,7 +474,7 @@ void Members::Watch(const std::stop_token& stop) {
       progress.Look(remote::Backlog::kEmpty, 0);
       continue;
     }
-    // Another send than the one looked at last: its time runs from now.
+    // A new send since the last look. Its time runs from now.
     if (sends_ != watched) {
       watched = sends_;
       progress.Look(remote::Backlog::kEmpty, 0);

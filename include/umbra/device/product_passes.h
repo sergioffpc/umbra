@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Where the sample passes of a frame's render products come from, and where
-// their films go, since the count of each product's passes is not on the
-// render node: the coordinator hands out every product's passes in blocks,
-// and folds the partial films the render node sends it into one film per
-// product, which it denoises and writes. The render node's devices render
-// each product batch by batch from a counter
-// (include/umbra/device/pass_counter.h), fed by the product's PassFeed, and
-// their films go back to the coordinator a partial film at a time: each
-// device hands its film over when one is due, swap and zero
-// (include/umbra/device/host_film.h), and PartialFilms merges what they
-// handed over into the partial film.
+// Where a render node takes the sample passes of a frame's render products,
+// and where their films go. The render node does not count each product's
+// passes itself:
+// - The coordinator hands out every product's passes in blocks.
+// - The render node's devices render each product batch by batch, from a
+//   counter (include/umbra/device/pass_counter.h). The product's PassFeed
+//   feeds the counter.
+// - Each device hands its device film over by swap and zero when a partial
+//   film is due (include/umbra/device/host_film.h). PartialFilms merges what
+//   the devices handed over into the partial film.
+// - The render node sends the partial film to the coordinator. The
+//   coordinator folds the partial films into one product film per product,
+//   and denoises and writes it.
 
 #pragma once
 
@@ -33,26 +35,30 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// What sends a partial film: given its buffers, each pixel's count and the
-// planes of its vars in its layout's order, which hold the mean of the
-// passes of its ranges, both valid during the call only.
+// What sends a partial film. It is given the film's buffers and its pass
+// ranges, both valid during the call only. The buffers hold each pixel's
+// count, and the planes of the vars in the layout's order. The planes hold
+// the mean of the passes of the ranges.
 using FilmSink =
     std::function<void(const FilmBuffers& film, const PassRanges& ranges)>;
 
-// The films a render node's devices hand over for one render product, one
-// HostFilm per device, and the partial films made of them: Ask has every
-// device hand its film over after the batch it renders, and Take merges
-// what they handed over since the last Take, each pixel weighted by its
-// counts, into the render buffers of the product's vars and a count plane
-// of its own, and empties the films, so that each pass reaches one partial
-// film only. Thread-safe: takes are serialized, and a device hands over
-// while a take merges.
+// The device films that a render node's devices hand over for one render
+// product, one HostFilm per device, and the partial films made of them.
+// - Ask has every device hand its film over after the batch it renders.
+// - Take merges what the devices handed over since the last Take, each pixel
+//   weighted by its counts. It merges into the render buffers of the
+//   product's vars, and into a count plane of its own. It then empties the
+//   films, so each pass reaches one partial film only.
+//
+// PartialFilms is thread-safe. Takes are serialized, and a device may hand
+// over while a take merges.
 class PartialFilms {
  public:
-  // The partial films of the devices' `films`, laid out as `layout`, merged
-  // into the buffers of `vars`, in the layout's order, the hand-overs asked
-  // for through `requests`, which the devices' frame parameters answer;
-  // all outlive it. The layout is read only from the first take on.
+  // The partial films of the devices' `films`, laid out as `layout`. They
+  // merge into the buffers of `vars`, in the layout's order. PartialFilms
+  // asks for the hand-overs through `requests`, which the devices' frame
+  // parameters answer. All four outlive it. The layout is read only from the
+  // first take on.
   PartialFilms(std::span<HostFilm> films UMBRA_LIFETIME_CAPTURE_BY_THIS,
                const FilmLayout& layout UMBRA_LIFETIME_CAPTURE_BY_THIS,
                std::span<const FilmVar> vars UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -63,20 +69,25 @@ class PartialFilms {
   void Ask() { requests_->Raise(); }
 
   // Merges the films handed over since the last take into the vars'
-  // buffers and the counts, empties them, and has `send` send the partial
-  // film when it holds a pass, before the next take may write the buffers.
-  // Gives the passes it holds: 0 when no device has handed a pass over
-  // since. The first take allocates the counts, off the hot path.
-  std::uint64_t Take(const FilmSink& send) UMBRA_EXCLUDES(mutex_);
+  // buffers and the counts, and empties the films. When the partial film
+  // holds a pass, `send` sends it before the next take may write the
+  // buffers. Returns the passes the partial film holds: 0 when no device has
+  // handed a pass over since the last take. The first take allocates the
+  // counts, off the hot path.
+  std::uint32_t Take(const FilmSink& send) UMBRA_EXCLUDES(mutex_);
 
-  // The passes the devices have handed over since the last take: what the
-  // next take would send, but for hand-overs meanwhile.
-  [[nodiscard]] std::uint64_t HandedOver() const;
+  // The passes the devices have handed over since the last take. The next
+  // take sends these, and any handed over meanwhile.
+  [[nodiscard]] std::uint32_t HandedOver() const;
 
  private:
+  // The device films, one per device. See the constructor.
   std::span<HostFilm> films_;
+  // The layout of every film. See the constructor.
   const FilmLayout* layout_;
+  // The vars whose render buffers a take merges into. See the constructor.
   std::span<const FilmVar> vars_;
+  // What Ask raises for the devices to answer. See the constructor.
   CopyRequest* requests_;
   // Held while a take merges and sends.
   std::mutex mutex_;
@@ -86,8 +97,8 @@ class PartialFilms {
 };
 
 // The passes of the products of the frame a render starts, and their films,
-// when another machine hands the passes out. Its methods are called from
-// the render's host threads, outside the hot path.
+// when another machine hands the passes out. The render's host threads call
+// its methods, outside the hot path.
 class ProductPasses {
  public:
   ProductPasses() = default;
@@ -97,24 +108,25 @@ class ProductPasses {
   ProductPasses& operator=(ProductPasses&&) = delete;
   virtual ~ProductPasses() = default;
 
-  // The feed the devices take the passes of the `index`th product of the
-  // frame starting from, which outlives its render; null when the frame has
-  // no such product, as the one who hands the passes out knows it: the
-  // render then fails.
+  // The feed from which the devices take the passes of the `index`th
+  // product of the starting frame. The feed outlives the product's render.
+  // It is null when the frame has no such product, as the machine that
+  // hands the passes out knows the frame. The render then fails.
   [[nodiscard]] virtual PassFeed* UMBRA_NULLABLE FeedOf(std::size_t index) = 0;
 
-  // The devices are about to render the `index`th product, handing their
-  // films over to `films`, which outlives the render until Finished: gives
-  // what tells them when a partial film is due, which outlives the render.
+  // Called when the devices are about to render the `index`th product. They
+  // hand their films over to `films`, which outlives the render until
+  // Finished. Returns what tells the devices when a partial film is due. The
+  // returned FilmSchedule outlives the render.
   [[nodiscard]] virtual FilmSchedule& Rendering(std::size_t index,
                                                 PartialFilms& films) = 0;
 
-  // Every device has returned from the `index`th product: what they handed
-  // over since the last partial film is the last of the product, which it
-  // takes from the PartialFilms given to Rendering, and uses no more once
-  // it returns, a film being sent included, so that the caller may free
-  // them. Called once per product Rendering was called for, on the thread
-  // that finishes the frame.
+  // Called when every device has returned from the `index`th product. What
+  // the devices handed over since the last partial film is the product's
+  // last. Finished takes it from the PartialFilms given to Rendering. Once
+  // Finished returns, it no longer uses those PartialFilms, nor a film being
+  // sent, so the caller may free them. It is called once per product that
+  // Rendering was called for, on the thread that finishes the frame.
   virtual void Finished(std::size_t index) = 0;
 };
 

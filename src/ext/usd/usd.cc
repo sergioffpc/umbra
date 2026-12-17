@@ -3,15 +3,16 @@
 //
 // How OpenUSD is initialized for the process.
 //
-// 1. A diagnostic delegate is registered with Tf, once, which logs each
-//    error, warning and status OpenUSD posts as the usd component, at the
-//    matching level, and skips those posted quiet.
-// 2. TF_DEBUG output is sent to stderr, keeping stdout for results.
-// 3. The plugin registry is loaded, and the .usda file format looked up as
-//    the proof that OpenUSD's plugins were found: without them no stage
-//    opens.
-// 4. OpenUSD's thread count, on the process's oneTBB pool, and its
-//    version are logged at debug.
+// 1. Initialize registers a diagnostic delegate with Tf, OpenUSD's base
+//    library, once. The delegate logs each error, warning and status that
+//    OpenUSD posts, as the usd component, at the matching level. It skips
+//    those posted quiet.
+// 2. TF_DEBUG output goes to stderr, which keeps stdout for results.
+// 3. Initialize loads the plugin registry and looks up the .usda file
+//    format. Finding the format proves that OpenUSD's plugins are in
+//    place. Without them no stage opens.
+// 4. Initialize logs at debug the plugin count, OpenUSD's thread count on
+//    the process's oneTBB pool, and OpenUSD's version.
 
 #include "umbra/ext/usd/usd.h"
 
@@ -46,13 +47,14 @@ using ::umbra::core::ErrorCode;
 using ::umbra::core::LogComponent;
 using ::umbra::core::LogLevel;
 
-// OpenUSD's diagnostics, routed into umbra's log. Tf prints nothing of its
-// own once a delegate is registered, except for fatal errors, which it still
-// reports and then aborts on. It may call the delegate from any thread.
+// Routes OpenUSD's diagnostics into umbra's log. Once a delegate is
+// registered, Tf prints nothing of its own, except fatal errors. Tf still
+// reports a fatal error, then aborts. Tf may call the delegate from any
+// thread.
 class LogDelegate final : public pxr::TfDiagnosticMgr::Delegate {
  public:
-  // An error, at error level; a coding error names the function that posted
-  // it, as it points at a bug rather than at the scene.
+  // Logs an error at error level. A coding error also names the function
+  // that posted it, because it points at a bug rather than at the scene.
   void IssueError(const pxr::TfError& error) override {
     if (error.GetQuiet()) {
       return;
@@ -67,21 +69,21 @@ class LogDelegate final : public pxr::TfDiagnosticMgr::Delegate {
     core::Log(LogLevel::kError, LogComponent::kUsd, error.GetCommentary());
   }
 
-  // A fatal error, at fatal level, before Tf aborts.
+  // Logs a fatal error at fatal level, before Tf aborts.
   void IssueFatalError(const pxr::TfCallContext& context,
                        const std::string& message) override {
     core::Log(LogLevel::kFatal, LogComponent::kUsd,
               std::format("in {}: {}", context.GetFunction(), message));
   }
 
-  // A status message, at debug level: OpenUSD's progress notes.
+  // Logs a status message, one of OpenUSD's progress notes, at debug level.
   void IssueStatus(const pxr::TfStatus& status) override {
     if (!status.GetQuiet()) {
       core::Log(LogLevel::kDebug, LogComponent::kUsd, status.GetCommentary());
     }
   }
 
-  // A warning, at warning level.
+  // Logs a warning at warning level.
   void IssueWarning(const pxr::TfWarning& warning) override {
     if (!warning.GetQuiet()) {
       core::Log(LogLevel::kWarning, LogComponent::kUsd,
@@ -90,8 +92,8 @@ class LogDelegate final : public pxr::TfDiagnosticMgr::Delegate {
   }
 };
 
-// Registers the process's delegate, once. It is never removed: Tf may report
-// until the process exits.
+// Registers the process's delegate, once. The delegate is never removed,
+// because Tf may report until the process exits.
 void RouteDiagnostics() {
   static LogDelegate delegate;
   static const bool kRegistered = [] {
@@ -102,7 +104,7 @@ void RouteDiagnostics() {
 }
 
 // Loads the plugin registry and checks that the file formats are among the
-// plugins: without them no stage opens.
+// plugins. Without them no stage opens. Logs the plugin count at debug.
 std::expected<void, Error> LoadPlugins() {
   const pxr::PlugRegistry& registry = pxr::PlugRegistry::GetInstance();
   if (!pxr::SdfFileFormat::FindByExtension("usda")) {
@@ -119,8 +121,8 @@ std::expected<void, Error> LoadPlugins() {
 
 std::expected<void, Error> Initialize() {
   RouteDiagnostics();
-  // TF_DEBUG output goes to stdout by default, which carries only results;
-  // Tf writes it to a file, so it cannot go through the log.
+  // TF_DEBUG output goes to stdout by default, which carries only results.
+  // Tf writes the output to a file, so it cannot go through the log.
   pxr::TfDebug::SetOutputFile(stderr);
   try {
     if (auto loaded = LoadPlugins(); !loaded.has_value()) {
@@ -132,7 +134,7 @@ std::expected<void, Error> Initialize() {
         std::format("OpenUSD: cannot load its plugins: {}", error.what())));
   }
   // OpenUSD runs on the process's oneTBB pool. umbra sets no limit of its
-  // own; PXR_WORK_THREAD_LIMIT still applies.
+  // own, and PXR_WORK_THREAD_LIMIT still applies.
   UMBRA_LOG_DEBUG(kUsd, "{} threads", pxr::WorkGetConcurrencyLimit());
   UMBRA_LOG_DEBUG(kUsd, "OpenUSD {}.{:02}", PXR_MINOR_VERSION,
                   PXR_PATCH_VERSION);

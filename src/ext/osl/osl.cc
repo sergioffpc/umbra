@@ -1,32 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The OSL bridge: the error handler of its shading systems and the
-// measure of its batch width. What a shader and a closure are is
-// summarized in include/umbra/ext/osl/osl.h.
+// The OSL bridge holds the error handler of OSL's shading systems, and
+// measures OSL's batch width. include/umbra/ext/osl/osl.h summarizes what a
+// shader and a closure are.
 //
-// How the batch width is measured:
-//   1. Create a shading system on OSL's base renderer services, reporting
-//      to umbra's error handler, with fused multiply-add allowed, which
-//      batched execution needs.
-//   2. Ask it to configure batched execution at 16 lanes, then 8; the
-//      first it accepts is the width, 0 when it accepts none or OSL is
-//      built without batched execution.
-//   3. Remember the result for the process.
+// The batch width is measured in three steps:
+// 1. Create a shading system on OSL's base renderer services. It reports to
+//    umbra's error handler. It allows fused multiply-add, which batched
+//    execution needs.
+// 2. Ask the shading system to configure batched execution at 16 lanes,
+//    then at 8. The first width it accepts is the batch width. The width is
+//    0 when it accepts none, or when OSL is built without batched
+//    execution.
+// 3. Remember the result for the process.
 
 #include "umbra/ext/osl/osl.h"
 
 #include <OSL/oslconfig.h>
 #include <OSL/oslversion.h>
-// The definition of ErrorHandler, which LogErrorHandler derives from; the
-// name reaches OIIO:: through nsversions.h.
+// The definition of ErrorHandler, which LogErrorHandler derives from. The
+// name OIIO:: comes from nsversions.h.
 #include <OpenImageIO/errorhandler.h>  // IWYU pragma: keep
 #include <OpenImageIO/nsversions.h>
 
 #include <expected>
 #include <string>
 
-// What only batched shading uses; oslconfig.h defines OSL_USE_BATCHED.
+// What only batched shading uses. oslconfig.h defines OSL_USE_BATCHED.
 #if OSL_USE_BATCHED
 #include <OSL/oslexec.h>
 #include <OSL/rendererservices.h>
@@ -45,8 +46,8 @@ namespace {
 using ::umbra::core::LogComponent;
 using ::umbra::core::LogLevel;
 
-// umbra's level for an OpenImageIO error code, which OSL's shading systems
-// report with.
+// Returns umbra's log level for an OpenImageIO error code. OSL's shading
+// systems report with these codes.
 LogLevel LevelOf(int code) {
   switch (code) {
     case OIIO::ErrorHandler::EH_ERROR:
@@ -60,7 +61,7 @@ LogLevel LevelOf(int code) {
   }
 }
 
-// The error handler of the process's shading systems: every message goes to
+// The error handler of the process's shading systems. Every message goes to
 // umbra's log, which filters it by level.
 class LogErrorHandler final : public OIIO::ErrorHandler {
  public:
@@ -70,21 +71,22 @@ class LogErrorHandler final : public OIIO::ErrorHandler {
   }
 };
 
-// The error handler of every shading system of the process, which it
-// outlives.
+// Returns the error handler of every shading system of the process. The
+// handler outlives them all.
 LogErrorHandler& ProcessHandler() {
   static LogErrorHandler handler;
   return handler;
 }
 
-// OSL_USE_BATCHED is 0 on arm64, where OSL is built without batched
+// OSL_USE_BATCHED is 0 on arm64. There OSL is built without batched
 // shading (third_party/config/OpenShadingLanguage.cmake).
 #if OSL_USE_BATCHED
-// The batch widths umbra's OSL is built for, widest first: 16 floats fill
-// an AVX-512 register, 8 an AVX2 one.
+// The batch widths umbra's OSL is built for, widest first. 16 floats fill
+// an AVX-512 register, and 8 fill an AVX2 one.
 constexpr std::array kBatchWidths = {16, 8};
 
-// The widest of kBatchWidths `shading` can be configured for, or 0.
+// Returns the widest of kBatchWidths that `shading` can be configured for,
+// or 0.
 int WidestBatch(OSL::ShadingSystem& shading) {
   const auto* const width =
       std::ranges::find_if(kBatchWidths, [&shading](int candidate) {
@@ -94,12 +96,13 @@ int WidestBatch(OSL::ShadingSystem& shading) {
 }
 #endif
 
-// The widest batch a shading system can be configured for on this CPU, or
-// 0; a failure is logged as a warning and gives 0.
+// Returns the widest batch a shading system can be configured for on this
+// CPU, or 0. A failure is logged as a warning and gives 0.
 int MeasureBatchWidth() {
 #if OSL_USE_BATCHED
   try {
-    // OSL needs a renderer; the base one does for configuring a batch.
+    // OSL needs a renderer. The base renderer is enough to configure a
+    // batch.
     OSL::RendererServices renderer;
     OSL::ShadingSystem shading(&renderer, nullptr, &ProcessHandler());
     // Batched execution needs fused multiply-add to be allowed.

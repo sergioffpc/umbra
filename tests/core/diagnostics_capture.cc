@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The sinks the tests capture the libraries' diagnostics with. Their
-// contract: see tests/core/diagnostics_capture.h.
+// The sinks that tests capture the libraries' diagnostics with. Their
+// contract is in tests/core/diagnostics_capture.h.
 //
-// 1. Construction installs the sink, destruction installs none again.
-//    LogToStderr writes each message whole, retrying an interrupted write.
-// 2. Every event appends one record under the mutex.
-// 3. The waits look again every few milliseconds until the text shows or
-//    the patience runs out.
+// 1. Construction installs the sink. Destruction installs no sink again.
+//    The log sinks also set the filter, and put back the default.
+// 2. LogToStderr writes each message whole. It retries an interrupted
+//    write.
+// 3. Every event appends one record under the mutex.
+// 4. The waits look again every few milliseconds. They stop when the text
+//    shows or the patience runs out.
 
 #include "diagnostics_capture.h"
 
@@ -36,8 +38,8 @@ namespace {
 // How long a wait sleeps between two looks.
 constexpr std::chrono::milliseconds kLookInterval{5};
 
-// Whether `found` holds by the time `patience` has passed, asked again
-// every kLookInterval until it does.
+// Whether `found` holds before `patience` runs out. It asks again every
+// kLookInterval.
 template <typename Found>
 bool HoldsWithin(Found found, std::chrono::milliseconds patience) {
   const auto end = std::chrono::steady_clock::now() + patience;

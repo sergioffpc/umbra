@@ -2,24 +2,29 @@
 // Copyright The Umbra Authors
 //
 // Tests of the encoding of a sequence of frames into a movie,
-// include/umbra/movie/encode.h. The frames are small OpenEXR files written
-// here, as umbra writes its products, with the attributes a frame of a
-// sequence carries.
+// include/umbra/movie/encode.h. The tests write small OpenEXR frames, as
+// umbra writes its products. Each frame carries the attributes of a frame
+// of a sequence.
 //
-// ReadSequence is right when it orders the files by frame, takes the
-// movie's rate from the stage's rate and the frames' spacing (24 time codes
-// per second every second time code is 12 pictures per second, and NTSC's
-// 24000/1001 stays exact), takes the picture from the display window and
-// the pixel aspect ratio as a fraction, and when it refuses each way a set
-// of files is not one sequence: no frames, a file that is no frame or
-// cannot be read, a rate, a window or a pixel aspect ratio that differs from
-// the first file's, an odd size, a missing layer, two files of one frame,
-// frames off the grid, and frames missing, which it lists.
+// ReadSequence is right when it does the following:
+// - It orders the files by frame.
+// - It takes the movie's rate from the stage's rate and the frames' spacing.
+//   Frames every second time code at 24 time codes per second play at 12
+//   pictures per second. NTSC's 24000/1001 stays exact.
+// - It takes the picture from the display window, and the pixel aspect
+//   ratio as a fraction.
+// - It refuses every set of files that is not one sequence. The tests cover
+//   no frames, a file that is no frame, and a file that cannot be read.
+//   They cover an odd size, a missing layer, and two files of one frame.
+//   They cover frames off the grid, and missing frames, which it lists.
+//   They cover a rate, a window or a pixel aspect ratio that differs from
+//   the first file's.
 //
-// Encode is right when the movie it writes holds one picture per frame,
-// replaces its temporary file, and measures light where the frames have
-// some and none where they are black; and when a frame that cannot be read
-// or a movie that cannot be written fails it and leaves no file behind.
+// Encode is right when the movie it writes holds one picture per frame and
+// replaces its temporary file. Encode measures light where the frames have
+// some, and none where they are black. A frame that cannot be read, or a
+// movie that cannot be written, makes Encode fail. A failure leaves no file
+// behind.
 
 #include "umbra/movie/encode.h"
 
@@ -59,12 +64,13 @@ constexpr std::array<std::string_view, 3> kChannels = {"R", "G", "B"};
 // A stage's usual rate: 24 time codes per second.
 constexpr ExrRational kFilm{.numerator = 24, .denominator = 1};
 
-// A frame to write: where it lies in time and how it is framed, and the
-// value of all its pixels.
+// A frame to write. It says where the frame lies in time, how it is framed,
+// and the value of all its pixels.
 struct FrameSpec {
-  // Its frame attribute; none to write none.
-  std::optional<double> frame;
-  // Its framesPerSecond attribute; none to write none.
+  // Its time code, written as its frame attribute. None writes no frame
+  // attribute.
+  std::optional<double> time_code;
+  // Its framesPerSecond attribute. None writes no such attribute.
   std::optional<ExrRational> rate = kFilm;
   // Its display window, from (0, 0).
   std::array<std::int32_t, 2> resolution = {8, 6};
@@ -79,7 +85,8 @@ struct FrameSpec {
   float value = 0.18F;
 };
 
-// Initializes the bridges the encoding goes through, once for the process.
+// Initializes the bridges that the encoding goes through, once for the
+// process.
 const std::expected<void, Error>& InitializeOnce() {
   static const std::expected<void, Error> kInitialized =
       ext::oiio::Initialize()
@@ -88,9 +95,9 @@ const std::expected<void, Error>& InitializeOnce() {
   return kInitialized;
 }
 
-// Tests that write frames and movies into a directory of their own, created
-// empty under GoogleTest's temporary directory, named after the process and
-// a count, and removed when the test ends.
+// Tests that write frames and movies into a directory of their own. SetUp
+// creates the directory empty under GoogleTest's temporary directory. Its
+// name holds the process id and a count. TearDown removes it.
 class EncodeTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -115,11 +122,12 @@ class EncodeTest : public ::testing::Test {
     return (directory_ / name).string();
   }
 
-  // Writes `spec` into the file `name`, and returns its path. Its channels
-  // are 32-bit floats, the format the pixels are given in: OpenImageIO
-  // converts them to another on its own thread pool, whose queue lies in a
-  // library ThreadSanitizer does not instrument, and the tsan preset would
-  // report the pool's tasks as races. What Encode reads is the same.
+  // Writes `spec` into the file `name`, and returns its path. The channels
+  // are 32-bit floats, the format the pixels come in. OpenImageIO converts
+  // any other format on its own thread pool. ThreadSanitizer does not
+  // instrument the library that holds the pool's queue. The tsan preset
+  // would then report the pool's tasks as races. Encode reads the same
+  // pixels either way.
   [[nodiscard]] std::string Write(std::string_view name,
                                   const FrameSpec& spec) const {
     const std::string file = PathOf(name);
@@ -142,38 +150,42 @@ class EncodeTest : public ::testing::Test {
         .world_to_camera = {},
         .world_to_ndc = {},
         .pixel_aspect_ratio = spec.pixel_aspect_ratio,
+        .chromaticities = std::nullopt,
         .software = "umbra tests",
-        .frame = spec.frame,
+        .time_code = spec.time_code,
         .frames_per_second = spec.rate,
     });
     EXPECT_TRUE(written.has_value()) << written.error().message();
     return file;
   }
 
-  // Writes one file per frame of `frames`, named after it, each as `spec`
-  // says but for its frame, and returns their paths in that order.
+  // Writes one file per time code of `time_codes`, named after the time
+  // code. Each file is as `spec` says, but for its time code. Returns the
+  // paths in the order of `time_codes`.
   [[nodiscard]] std::vector<std::string> WriteFrames(
-      const std::vector<double>& frames, FrameSpec spec = {}) const {
+      const std::vector<double>& time_codes, FrameSpec spec = {}) const {
     std::vector<std::string> files;
-    for (const double frame : frames) {
-      spec.frame = frame;
-      files.push_back(Write(std::format("beauty.{}.exr", frame), spec));
+    for (const double time_code : time_codes) {
+      spec.time_code = time_code;
+      files.push_back(Write(std::format("beauty.{}.exr", time_code), spec));
     }
     return files;
   }
 
-  // Whether `name` is on disk in the test's directory: a movie written, or
-  // a temporary file a failure left behind.
+  // Whether `name` is on disk in the test's directory. It may be a movie
+  // written, or a temporary file that a failure left behind.
   [[nodiscard]] bool Holds(std::string_view name) const {
     return std::filesystem::exists(directory_ / name);
   }
 
  private:
-  // Where the frames and movies are written, removed with the test.
+  // The directory the test writes frames and movies into, removed with the
+  // test.
   std::filesystem::path directory_;
 };
 
-// Expects `result` to have failed with `code`, its message holding `what`.
+// Expects `result` to have failed with `code`, with a message that holds
+// `what`.
 template <typename T>
 void ExpectRefused(const std::expected<T, Error>& result, ErrorCode code,
                    std::string_view what) {
@@ -183,6 +195,8 @@ void ExpectRefused(const std::expected<T, Error>& result, ErrorCode code,
       << result.error().message();
 }
 
+// ReadSequence orders the files by frame, whatever order they come in.
+// Frames 3, 1 and 2 come out as 1, 2 and 3, at the stage's 24 per second.
 TEST_F(EncodeTest, ReadsTheFramesInTheOrderOfTheirFrames) {
   const std::vector<std::string> files = WriteFrames({3.0, 1.0, 2.0});
 
@@ -197,6 +211,8 @@ TEST_F(EncodeTest, ReadsTheFramesInTheOrderOfTheirFrames) {
   EXPECT_EQ(sequence->frame_rate.denominator, 1);
 }
 
+// The movie's rate is the stage's rate over the spacing. Frames 1, 3 and 5
+// at 24 time codes per second play at 12 pictures per second.
 TEST_F(EncodeTest, PlaysFramesOfEverySecondTimeCodeAtHalfTheRate) {
   const auto sequence = ReadSequence(WriteFrames({1.0, 3.0, 5.0}), kLayer);
 
@@ -205,9 +221,11 @@ TEST_F(EncodeTest, PlaysFramesOfEverySecondTimeCodeAtHalfTheRate) {
   EXPECT_EQ(sequence->frame_rate.denominator, 1);
 }
 
+// The movie's rate is an exact fraction. A stage at NTSC's 24000/1001
+// gives a movie at 24000/1001.
 TEST_F(EncodeTest, KeepsAnNtscRateExact) {
   const FrameSpec ntsc{
-      .frame = std::nullopt,
+      .time_code = std::nullopt,
       .rate = ExrRational{.numerator = 24000, .denominator = 1001},
   };
 
@@ -218,6 +236,8 @@ TEST_F(EncodeTest, KeepsAnNtscRateExact) {
   EXPECT_EQ(sequence->frame_rate.denominator, 1001);
 }
 
+// A spacing below one time code raises the rate. Frames 1, 1.5 and 2 at 24
+// time codes per second play at 48 pictures per second.
 TEST_F(EncodeTest, SpacesFractionalFramesByTheirStep) {
   const auto sequence = ReadSequence(WriteFrames({1.0, 1.5, 2.0}), kLayer);
 
@@ -226,6 +246,8 @@ TEST_F(EncodeTest, SpacesFractionalFramesByTheirStep) {
   EXPECT_EQ(sequence->frame_rate.denominator, 1);
 }
 
+// A single frame has a spacing of one time code. Frame 7 alone plays at the
+// stage's 24 per second.
 TEST_F(EncodeTest, ReadsASingleFrameAtTheStagesRate) {
   const auto sequence = ReadSequence(WriteFrames({7.0}), kLayer);
 
@@ -234,9 +256,12 @@ TEST_F(EncodeTest, ReadsASingleFrameAtTheStagesRate) {
   EXPECT_EQ(sequence->frame_rate.denominator, 1);
 }
 
+// The picture is the display window, and its aspect is the pixel aspect
+// ratio. A 10 × 4 display window with a smaller data window and pixels
+// twice as wide gives a 10 × 4 picture with a sample aspect ratio of 2/1.
 TEST_F(EncodeTest, FramesThePictureByTheDisplayWindowAndItsAspect) {
   const FrameSpec anamorphic{
-      .frame = std::nullopt,
+      .time_code = std::nullopt,
       .resolution = {10, 4},
       .data_origin = {2, 1},
       .data_size = {4, 2},
@@ -253,11 +278,13 @@ TEST_F(EncodeTest, FramesThePictureByTheDisplayWindowAndItsAspect) {
   EXPECT_EQ(sequence->sample_aspect_ratio.denominator, 1);
 }
 
+// A movie needs at least one frame. An empty list of files fails.
 TEST_F(EncodeTest, RefusesNoFrames) {
   ExpectRefused(ReadSequence({}, kLayer), ErrorCode::kInvalidArgument,
                 "a movie needs frames");
 }
 
+// A file that does not exist fails ReadSequence with kNotFound.
 TEST_F(EncodeTest, RefusesAFileThatCannotBeRead) {
   const std::vector<std::string> files = {PathOf("missing.exr")};
 
@@ -268,6 +295,7 @@ TEST_F(EncodeTest, RefusesAFileThatCannotBeRead) {
       << sequence.error().message();
 }
 
+// Every file must have a frame attribute. A still image with none fails.
 TEST_F(EncodeTest, RefusesAFileWithNoFrame) {
   const std::vector<std::string> files = {Write("still.exr", {})};
 
@@ -275,18 +303,22 @@ TEST_F(EncodeTest, RefusesAFileWithNoFrame) {
                 "has no frame attribute");
 }
 
+// Every file must have a framesPerSecond attribute. A frame with none
+// fails.
 TEST_F(EncodeTest, RefusesAFileWithNoRate) {
   const std::vector<std::string> files = {
-      Write("frame.exr", {.frame = 1.0, .rate = std::nullopt})};
+      Write("frame.exr", {.time_code = 1.0, .rate = std::nullopt})};
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
                 "has no framesPerSecond attribute");
 }
 
+// Every file must share the first file's rate. A frame at 25 per second
+// after one at 24 fails.
 TEST_F(EncodeTest, RefusesFramesAtAnotherRate) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.frame = 1.0}),
-      Write("b.exr", {.frame = 2.0,
+      Write("a.exr", {.time_code = 1.0}),
+      Write("b.exr", {.time_code = 2.0,
                       .rate = ExrRational{.numerator = 25, .denominator = 1}}),
   };
 
@@ -294,87 +326,109 @@ TEST_F(EncodeTest, RefusesFramesAtAnotherRate) {
                 "is at 25/1 frames per second");
 }
 
+// Every file must share the first file's display window. A 10 × 6 frame
+// after an 8 × 6 one fails.
 TEST_F(EncodeTest, RefusesFramesOfAnotherDisplayWindow) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.frame = 1.0}),
+      Write("a.exr", {.time_code = 1.0}),
       Write("b.exr",
-            {.frame = 2.0, .resolution = {10, 6}, .data_size = {10, 6}}),
+            {.time_code = 2.0, .resolution = {10, 6}, .data_size = {10, 6}}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
                 "has a display window of 10×6");
 }
 
+// Every file must share the first file's pixel aspect ratio. A frame of
+// ratio 2 after one of ratio 1 fails.
 TEST_F(EncodeTest, RefusesFramesOfAnotherPixelAspectRatio) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.frame = 1.0}),
-      Write("b.exr", {.frame = 2.0, .pixel_aspect_ratio = 2.0F}),
+      Write("a.exr", {.time_code = 1.0}),
+      Write("b.exr", {.time_code = 2.0, .pixel_aspect_ratio = 2.0F}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
                 "has a pixel aspect ratio of 2");
 }
 
+// 4:2:0 needs an even width and height. A 7 × 6 frame fails.
 TEST_F(EncodeTest, RefusesAnOddWidthOrHeight) {
   const std::vector<std::string> files = {
       Write("odd.exr",
-            {.frame = 1.0, .resolution = {7, 6}, .data_size = {7, 6}}),
+            {.time_code = 1.0, .resolution = {7, 6}, .data_size = {7, 6}}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
                 "must be even");
 }
 
+// The pixel aspect ratio must be a fraction a movie holds. A ratio of
+// 0.0001234567 has no close fraction with a denominator of at most 1000,
+// and fails.
 TEST_F(EncodeTest, RefusesAPixelAspectRatioNoMovieHolds) {
   const std::vector<std::string> files = {
-      Write("odd.exr", {.frame = 1.0, .pixel_aspect_ratio = 0.0001234567F}),
+      Write("odd.exr", {.time_code = 1.0, .pixel_aspect_ratio = 0.0001234567F}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
                 "which no movie holds");
 }
 
+// Every file must have the layer the movie shows. A frame whose only layer
+// is albedo fails.
 TEST_F(EncodeTest, RefusesAFrameWithoutTheLayer) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.frame = 1.0}),
-      Write("b.exr", {.frame = 2.0, .layer = "albedo"}),
+      Write("a.exr", {.time_code = 1.0}),
+      Write("b.exr", {.time_code = 2.0, .layer = "albedo"}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
                 "has no layer 'color'");
 }
 
+// Every frame must be distinct. Two files of frame 1 fail.
 TEST_F(EncodeTest, RefusesTwoFilesOfOneFrame) {
   const std::vector<std::string> files = {
-      Write("a.exr", {.frame = 1.0}),
-      Write("b.exr", {.frame = 1.0}),
+      Write("a.exr", {.time_code = 1.0}),
+      Write("b.exr", {.time_code = 1.0}),
   };
 
   ExpectRefused(ReadSequence(files, kLayer), ErrorCode::kInvalidArgument,
                 "holds frame 1, as");
 }
 
+// Every frame must lie a whole number of spacings after the first. Frames
+// 1, 3 and 4.5 have a spacing of 1.5, and frame 3 lies off that grid.
 TEST_F(EncodeTest, RefusesFramesOffTheGridOfTheirSpacing) {
   ExpectRefused(ReadSequence(WriteFrames({1.0, 3.0, 4.5}), kLayer),
                 ErrorCode::kInvalidArgument, "are not evenly spaced");
 }
 
+// The error lists the missing frames. Frames 1, 2, 5 and 7 lack frames 3,
+// 4 and 6.
 TEST_F(EncodeTest, ListsTheFramesMissing) {
   ExpectRefused(ReadSequence(WriteFrames({1.0, 2.0, 5.0, 7.0}), kLayer),
                 ErrorCode::kInvalidArgument,
                 "the frames from 1 to 7, every 1, lack frames: 3, 4, 6");
 }
 
+// The error lists at most kMissingListed missing frames, and counts the
+// rest. Frames 1, 2 and 30 lack 27 frames: the error lists 20 and counts 7
+// more.
 TEST_F(EncodeTest, CountsTheMissingFramesBeyondThoseItLists) {
   ExpectRefused(ReadSequence(WriteFrames({1.0, 2.0, 30.0}), kLayer),
                 ErrorCode::kInvalidArgument, "and 7 more");
 }
 
+// The error names a single missing frame in the singular. Frames 1, 2 and 4
+// lack frame 3.
 TEST_F(EncodeTest, NamesASingleMissingFrame) {
   ExpectRefused(ReadSequence(WriteFrames({1.0, 2.0, 4.0}), kLayer),
                 ErrorCode::kInvalidArgument, "lack frame: 3");
 }
 
+// The movie holds one picture per frame, and replaces its temporary file.
+// Three frames give a movie of three pictures, and no .tmp file remains.
 TEST_F(EncodeTest, WritesOnePicturePerFrame) {
   const auto sequence = ReadSequence(WriteFrames({1.0, 2.0, 3.0}), kLayer);
   ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
@@ -388,17 +442,18 @@ TEST_F(EncodeTest, WritesOnePicturePerFrame) {
   EXPECT_FALSE(Holds("beauty.mp4.tmp"));
 }
 
-// The light levels follow the frames' light: frames of one gray everywhere
-// have a MaxFALL equal to their MaxCLL, every pixel being the brightest,
-// and frames four times as bright measure brighter, the view's tone curve
-// being increasing.
+// The light levels follow the frames' light. Frames of one gray everywhere
+// have a MaxFALL equal to their MaxCLL, since every pixel is the brightest.
+// Frames four times as bright measure brighter, since the view's tone curve
+// is increasing.
 TEST_F(EncodeTest, MeasuresTheLightOfTheFrames) {
   const auto grey = ReadSequence(WriteFrames({1.0, 2.0}), kLayer);
   ASSERT_TRUE(grey.has_value()) << grey.error().message();
   const auto dim = Encode(*grey, PathOf("grey.mp4"));
   ASSERT_TRUE(dim.has_value()) << dim.error().message();
   const auto bright_frames = ReadSequence(
-      WriteFrames({3.0, 4.0}, {.frame = std::nullopt, .value = 0.72F}), kLayer);
+      WriteFrames({3.0, 4.0}, {.time_code = std::nullopt, .value = 0.72F}),
+      kLayer);
   ASSERT_TRUE(bright_frames.has_value()) << bright_frames.error().message();
   const auto bright = Encode(*bright_frames, PathOf("bright.mp4"));
   ASSERT_TRUE(bright.has_value()) << bright.error().message();
@@ -411,9 +466,12 @@ TEST_F(EncodeTest, MeasuresTheLightOfTheFrames) {
             levels.max_content_light_level);
 }
 
+// Black frames measure no light. Frames whose every pixel is 0 give a
+// MaxCLL and a MaxFALL of 0.
 TEST_F(EncodeTest, MeasuresNoLightInBlackFrames) {
   const auto sequence = ReadSequence(
-      WriteFrames({1.0, 2.0}, {.frame = std::nullopt, .value = 0.0F}), kLayer);
+      WriteFrames({1.0, 2.0}, {.time_code = std::nullopt, .value = 0.0F}),
+      kLayer);
   ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
 
   const auto encoded = Encode(*sequence, PathOf("black.mp4"));
@@ -423,9 +481,12 @@ TEST_F(EncodeTest, MeasuresNoLightInBlackFrames) {
   EXPECT_EQ(encoded->light_level.max_frame_average_light_level, 0);
 }
 
+// The display window outside the data window is black. A data window of a
+// sixth of the picture gives the same MaxCLL as a full frame, and a lower
+// MaxFALL.
 TEST_F(EncodeTest, EncodesADataWindowSmallerThanThePicture) {
   const FrameSpec cropped{
-      .frame = std::nullopt,
+      .time_code = std::nullopt,
       .resolution = {8, 6},
       .data_origin = {2, 2},
       .data_size = {4, 2},
@@ -438,8 +499,8 @@ TEST_F(EncodeTest, EncodesADataWindowSmallerThanThePicture) {
   ASSERT_TRUE(full_sequence.has_value()) << full_sequence.error().message();
   const auto full = Encode(*full_sequence, PathOf("full.mp4"));
 
-  // The data window covers a sixth of the picture and the rest is black:
-  // the brightest pixel is as bright as a full frame's, the average less.
+  // The data window covers a sixth of the picture, and the rest is black.
+  // The brightest pixel matches a full frame's, and the average is lower.
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
   ASSERT_TRUE(full.has_value()) << full.error().message();
   EXPECT_EQ(encoded->written.pictures, 2U);
@@ -449,9 +510,11 @@ TEST_F(EncodeTest, EncodesADataWindowSmallerThanThePicture) {
             full->light_level.max_frame_average_light_level);
 }
 
+// A data window wholly outside the display window gives a black picture.
+// Its MaxCLL is 0.
 TEST_F(EncodeTest, EncodesADataWindowOutsideThePictureAsBlack) {
   const FrameSpec outside{
-      .frame = std::nullopt,
+      .time_code = std::nullopt,
       .resolution = {8, 6},
       .data_origin = {20, 20},
       .data_size = {4, 2},
@@ -465,6 +528,8 @@ TEST_F(EncodeTest, EncodesADataWindowOutsideThePictureAsBlack) {
   EXPECT_EQ(encoded->light_level.max_content_light_level, 0);
 }
 
+// A failure leaves no file behind. A frame removed after ReadSequence makes
+// Encode fail, with neither the movie nor its .tmp file on disk.
 TEST_F(EncodeTest, FailsAndLeavesNoMovieWhenAFrameIsGone) {
   const std::vector<std::string> files = WriteFrames({1.0, 2.0});
   const auto sequence = ReadSequence(files, kLayer);
@@ -478,6 +543,8 @@ TEST_F(EncodeTest, FailsAndLeavesNoMovieWhenAFrameIsGone) {
   EXPECT_FALSE(Holds("gone.mp4.tmp"));
 }
 
+// A movie that cannot be written fails with kUnavailable. A movie in a
+// directory that does not exist fails.
 TEST_F(EncodeTest, FailsWhenTheMovieCannotBeWritten) {
   const auto sequence = ReadSequence(WriteFrames({1.0, 2.0}), kLayer);
   ASSERT_TRUE(sequence.has_value()) << sequence.error().message();

@@ -2,35 +2,38 @@
 // Copyright The Umbra Authors
 //
 // How the devices that render word what goes wrong with the prims they
-// hold, and find and tabulate them by id: the CPU devices and the GPU
-// module both call it, so that a change set whose ids do not apply fails
-// both with the same message, and both lay out their tables by id alike.
-// The change set check, which the committer runs on a change set before
-// any device commits it, words what it finds in its own messages
+// hold, and how they find and tabulate those prims by id. The CPU devices
+// and the GPU module both call this file. So a change set whose ids do not
+// apply fails both with the same message, and both lay out their tables by
+// id alike. The GPU module links no umbra module, so it builds
+// held_prims.cc in.
+//
+// The committer runs the change set check on a change set before any
+// device commits it. That check words what it finds in its own messages
 // (include/umbra/device/change_set_check.h). The rules by which a change
 // set's ids apply, and the faults that break them, are in
-// include/umbra/device/id_table.h. The GPU module, which links no umbra
-// module, builds held_prims.cc in.
+// include/umbra/device/id_table.h.
 //
-// A device names a prim in a message by its kind and its id, as
-// "prototype 7": an id is meaningful only within its kind
-// (include/umbra/device/change_set.h). An id fault then reads as the kind,
-// the id and the rule it breaks, "prototype 7 is updated twice", and each
-// device that renders fails its commit at the first. The messages are
-// strings, which cross the GPU module's ABI as they are; a CPU device fails
-// with them as kInternal errors, since a fault means the render delegate
-// and the device disagree on what the device holds.
+// Messages. A device names a prim in a message by its kind and its id, as
+// "prototype 7". An id is meaningful only within its kind
+// (include/umbra/device/change_set.h). An id fault reads as the kind, the
+// id and the rule it breaks: "prototype 7 is updated twice". Each device
+// that renders fails its commit at the first fault. The messages are
+// strings, which cross the GPU module's ABI as they are. A CPU device fails
+// with them as kInternal errors. A fault means that the render delegate and
+// the device disagree on what the device holds.
 //
-// What a device's render reads by id (the color of each light, the base
-// color of each material, ...) it lays out at the commit as one value per
-// id, indexed by the id, so that a lookup is an index with no search: the
-// ids are dense, so the table is about as long as the prims of the kind.
-// An id no prim holds keeps a value that stands for none.
+// Tables by id. A device's render reads some values by id, such as the
+// color of each light or the base color of each material. The device lays
+// them out at the commit as one value per id, indexed by the id. So a
+// lookup is an index, with no search. The ids are dense, so the table is
+// about as long as the prims of the kind. An id that no prim holds keeps a
+// value that stands for none.
 //
-// The bytes a device holds are not counted here, since no walk of its
-// tables sees them all: a CPU device sums its copies, its BVHs and what
-// Embree holds for it (src/device/cpu/commit.h), and a GPU device takes the
-// count the CUDA bridge keeps of every buffer it allocated
+// This file does not count the bytes a device holds, since no walk of the
+// tables sees them all. A CPU device sums its copies, its BVHs and what
+// Embree holds for it (src/device/cpu/commit.h). A GPU device takes the
+// count that the CUDA bridge keeps of every buffer it allocated
 // (src/device/gpu/backend/device.h).
 
 #pragma once
@@ -62,17 +65,18 @@ enum class PrimKind : std::uint8_t {
   kTexture,
 };
 
-// The message of `error`, an id of the prims `kind` that does not apply:
-// the kind, the id and the rule it breaks, "prototype 7 is updated twice".
+// The message of `error`, an id of the prims `kind` that does not apply.
+// It gives the kind, the id and the rule it breaks: "prototype 7 is updated
+// twice".
 [[nodiscard]] std::string MessageOf(const IdError& error, PrimKind kind);
 
 // The message of `key`, an id of the prims `kind`, under which a device
 // holds nothing where it must hold a prim: "camera 2 is not held".
 [[nodiscard]] std::string NotHeldMessage(PrimKind kind, std::uint32_t key);
 
-// Applies the ids of `changes`, of `count` ids of the prims `kind`, to
-// `table`, as ApplyIds does: fails with the message of the first id that
-// does not apply.
+// Applies the ids of `changes` to `table`, as ApplyIds does. The prims
+// `kind` have `count` ids. Fails with the message of the first id that does
+// not apply.
 template <typename Changes, typename T, typename Id>
 [[nodiscard]] std::expected<void, std::string> ApplyKindIds(
     const Changes& changes, std::uint32_t count, IdTable<T, Id>& table,
@@ -82,9 +86,9 @@ template <typename Changes, typename T, typename Id>
           [kind](const IdError& error) { return MessageOf(error, kind); });
 }
 
-// What `table`, of the prims `kind`, holds under `key`, or its
-// NotHeldMessage when it holds nothing there: after the ids of a change
-// set applied, every id the change set adds or updates is held. The
+// What `table`, of the prims `kind`, holds under `key`. Fails with the
+// NotHeldMessage when the table holds nothing there. Once a change set's
+// ids apply, the table holds every id the change set adds or updates. The
 // pointer lives as long as the entry in `table`.
 template <typename T, typename Id>
 [[nodiscard]] std::expected<T*, std::string> HeldIn(
@@ -97,9 +101,10 @@ template <typename T, typename Id>
   return &value;
 }
 
-// A value per id below `count`, indexed by id: `value_of` of what `table`
-// holds under the id, called as Value(const T&), and `none` for an id it
-// holds nothing under. An id held at or past `count` is left out.
+// A value per id below `count`, indexed by id. The value is `value_of` of
+// what `table` holds under the id, called as Value(const T&). It is `none`
+// for an id the table holds nothing under. An id held at or past `count`
+// is left out.
 template <typename Value, typename T, typename Id, typename ValueOf>
 [[nodiscard]] std::vector<Value> ValuesById(const IdTable<T, Id>& table,
                                             std::uint32_t count,

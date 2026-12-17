@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The PQ decode, the Y′CbCr 4:2:0 conversion and the light levels of
-// include/umbra/movie/hdr10.h, which explains them.
+// The PQ decode, the Y′CbCr 4:2:0 conversion and the light levels.
+// include/umbra/movie/hdr10.h explains them.
 //
 // How a picture becomes Y′CbCr 4:2:0:
-//   1. Clamp each pixel's R′G′B′ to [0, 1], a NaN to 0.
-//   2. Y′ of each pixel, the dot product of R′G′B′ with BT.2020's weights,
-//      quantized to its limited range.
-//   3. For each 2 × 2 block, the mean of its four pixels' Cb and Cr,
-//      quantized to theirs.
+// 1. Clamp each pixel's R′G′B′ to [0, 1], and take a NaN as 0.
+// 2. Compute each pixel's Y′, the dot product of R′G′B′ with BT.2020's
+//    weights. Quantize it to Y′'s limited range.
+// 3. Average the Cb and Cr of the four pixels of each 2 × 2 block. Quantize
+//    the means to the limited range of Cb and Cr.
 
 #include "umbra/movie/hdr10.h"
 
@@ -36,20 +36,21 @@ constexpr double kC3 = 2392.0 / 4096.0 * 32.0;
 // PQ's peak, in cd/m²: the luminance of the signal 1.
 constexpr double kPqPeak = 10000.0;
 
-// BT.2020's non-constant-luminance weights of R′ and B′; G′'s is the rest.
+// BT.2020's non-constant-luminance weights of R′ and B′. The weight of G′
+// is the rest.
 constexpr float kKr = 0.2627F;
 constexpr float kKb = 0.0593F;
 // The weight of G′ in Y′.
 constexpr float kKg = 1.0F - kKr - kKb;
 
-// The 10-bit limited range of BT.2100's table 9: Y′ spans 876 codes from 64,
-// Cb and Cr 896 codes around 512.
+// The 10-bit limited range of BT.2100's table 9. Y′ spans 876 codes from
+// 64. Cb and Cr span 896 codes, centered on 512.
 constexpr float kLumaScale = 876.0F;
 constexpr float kLumaOffset = 64.0F;
 constexpr float kChromaScale = 896.0F;
 constexpr float kChromaOffset = 512.0F;
 
-// `value` clamped to [0, 1], 0 when it is not a number.
+// `value` clamped to [0, 1], or 0 when `value` is a NaN.
 float Unit(float value) {
   return std::isnan(value) ? 0.0F : math::Clamp(value, 0.0F, 1.0F);
 }
@@ -59,8 +60,8 @@ std::array<float, 3> UnitSignal(const std::array<float, 3>& signal) {
   return {Unit(signal.at(0)), Unit(signal.at(1)), Unit(signal.at(2))};
 }
 
-// The color differences of a pixel, or their mean over a block: not a
-// point of space, so not one of umbra's math types.
+// The color differences of a pixel, or their mean over a block. They are
+// not a point of space, so they are not one of umbra's math types.
 struct ColorDifferences {
   // Cb, from the blue difference B′ − Y′.
   float cb = 0.0F;
@@ -74,7 +75,8 @@ ColorDifferences operator+(const ColorDifferences& left,
   return {.cb = left.cb + right.cb, .cr = left.cr + right.cr};
 }
 
-// The nearest code to `code`, already within the range of 10 bits.
+// The nearest whole code to `code`. `code` already lies within the range of
+// 10 bits.
 std::uint16_t Code(float code) {
   return static_cast<std::uint16_t>(std::lround(code));
 }
@@ -88,8 +90,8 @@ ColorDifferences DifferencesOf(const std::array<float, 3>& rgb, float luma) {
   };
 }
 
-// Codes pixel `index` of `signal` into its Y′ sample in `luma`, and gives
-// its color differences.
+// Codes pixel `index` of `signal` into its Y′ sample in `luma`. Returns the
+// pixel's color differences.
 ColorDifferences CodePixel(std::span<const std::array<float, 3>> signal,
                            std::size_t index,
                            std::vector<std::uint16_t>& luma) {
@@ -143,7 +145,7 @@ void LightLevels::Add(std::span<const std::array<float, 3>> signal) {
   double sum = 0.0;
   for (const std::array<float, 3>& pixel : signal) {
     const std::array<float, 3> rgb = UnitSignal(pixel);
-    // PQ is monotonic: the brightest component decodes to the brightest
+    // PQ is monotonic, so the brightest component decodes to the brightest
     // light.
     const auto level = static_cast<double>(
         PqDecode(std::max({rgb.at(0), rgb.at(1), rgb.at(2)})));

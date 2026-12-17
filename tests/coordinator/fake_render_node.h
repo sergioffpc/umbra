@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A coordinator's run (include/umbra/coordinator/coordinator.h) of a stage
-// of one small product, on a thread of its own with a clock the test
-// steps, and render nodes the test plays by hand over its InMemoryNetwork,
-// which render nothing and send the messages the test tells them to: the
-// harness of the tests of how a coordinator hands out passes and survives
-// its render nodes.
+// The harness of the tests of how a coordinator hands out passes and
+// survives its render nodes. It has two parts:
+//
+// 1. CoordinatorRun runs a coordinator on a stage of one small product
+//    (include/umbra/coordinator/coordinator.h). The run has a thread of its
+//    own, and a clock that the test steps.
+// 2. FakeRenderNode is a render node that the test plays by hand over the
+//    run's InMemoryNetwork. It renders nothing. It sends the messages the
+//    test tells it to.
 
 #pragma once
 
@@ -57,13 +60,13 @@ using ::umbra::cluster::MessageKind;
 using ::umbra::cluster::ReceiveStatus;
 using ::umbra::delegate::StageRender;
 
-// How long the test waits for a message it expects.
+// How long the test waits for a message it expects, in seconds.
 inline constexpr std::chrono::seconds kPatience{20};
-// How long it waits to see that no message comes.
+// How long the test waits to see that no message comes.
 inline constexpr std::chrono::milliseconds kQuiet{300};
 
-// A stage of one product of 2 × 2 pixels, whose color, of 4 channels,
-// a film holds in 16 floats; its samples per pixel are the test's.
+// A stage of one product of 2 × 2 pixels. A film holds the product's color,
+// of 4 channels, in 16 floats. StageOf sets the samples per pixel.
 inline constexpr std::string_view kStage = R"(#usda 1.0
 (
     defaultPrim = "World"
@@ -112,12 +115,12 @@ def Scope "Render"
 }
 )";
 
-// The pixels of the stage's product, and the floats of its color's plane.
+// The pixels of the stage's product, and the floats of its color plane.
 inline constexpr std::size_t kPixels = 2 * 2;
 inline constexpr std::size_t kFloats = kPixels * 4;
 
-// The stage with `samples` samples per pixel, of `products` products,
-// 1 or 2: the second, "second.exr", sees what the first sees.
+// Returns kStage with `samples` samples per pixel, and `products` products,
+// 1 or 2. The second product, "second.exr", sees what the first sees.
 inline std::string StageOf(std::uint32_t samples, std::uint32_t products = 1) {
   std::string usda(kStage);
   const std::string_view anchor = "int2 resolution = (2, 2)";
@@ -143,7 +146,8 @@ inline std::string StageOf(std::uint32_t samples, std::uint32_t products = 1) {
 // A clock that moves only when the test moves it.
 class ManualClock {
  public:
-  // It, as a Clock; reads it, which outlives the Clock.
+  // Returns this clock as a remote::Clock. The ManualClock must outlive the
+  // remote::Clock, which reads it.
   [[nodiscard]] remote::Clock AsClock() {
     return [this] {
       return std::chrono::steady_clock::time_point(
@@ -151,19 +155,20 @@ class ManualClock {
     };
   }
 
-  // Moves it on by `step`.
+  // Moves the clock on by `step`.
   void Advance(std::chrono::milliseconds step) { now_ += step.count(); }
 
  private:
-  // Milliseconds since its epoch.
+  // The clock's time, in milliseconds since its epoch.
   std::atomic<std::int64_t> now_{0};
 };
 
-// A block's passes, as its first and the one after its last.
+// A block's passes, as a half-open range: its first pass, and the pass
+// after its last.
 using Passes = std::pair<std::uint32_t, std::uint32_t>;
 
-// A message the render node received: its kind, kNone for none, and its
-// payload, copied.
+// A message the render node receives. It holds the message's kind, kNone
+// for no message, and a copy of its payload.
 struct Message {
   MessageKind kind = MessageKind::kNone;
   std::vector<std::byte> payload;
@@ -171,20 +176,23 @@ struct Message {
 
 class CoordinatorRun;
 
-// The render node the test plays, of host `host` and `devices` devices,
-// the last `sitting_out` of which every frame does not fit, which joins the
-// coordinator of `run` and renders nothing: it sends the films the test
-// tells it to, and, as the run ends, its figures of the last frame, as a
-// render node does. It joins with the identity of the run's stage as a
-// render node computes it (StageRender::Identity).
+// The render node the test plays. It joins the coordinator of `run`, and
+// renders nothing. It runs on host `host`, with `devices` devices. The last
+// `sitting_out` devices do not fit any frame.
+//
+// The render node sends the partial films the test tells it to. As the run
+// ends, it sends its figures of the last frame, as a real render node does.
+// It joins with the stage identity that a render node computes for the
+// run's stage (StageRender::Identity).
 class FakeRenderNode {
  public:
-  // Defined after CoordinatorRun, whose network and identity it takes.
+  // Takes the network and the stage identity of `run`. The constructor is
+  // defined after CoordinatorRun.
   FakeRenderNode(CoordinatorRun& run, std::uint32_t devices,
                  std::uint32_t sitting_out = 0, std::string host = "render-01");
 
-  // Connects, reads the run, joins and is accepted; gives the run, none
-  // when one of these fails.
+  // Connects, reads the run, joins, and waits to be accepted. Returns the
+  // run, or nothing when a step fails.
   std::optional<remote::RunMessage> Join() {
     auto link = network_->Connect(cluster::Endpoint{});
     if (!link.has_value()) {
@@ -217,7 +225,8 @@ class FakeRenderNode {
     return *std::move(read);
   }
 
-  // Reads the next frame announced and commits it; gives its number.
+  // Reads the next frame announced and commits it. Returns the frame's
+  // number.
   std::uint32_t AwaitFrame() {
     const Message frame = Next();
     EXPECT_EQ(frame.kind, MessageKind::kFrame);
@@ -238,7 +247,7 @@ class FakeRenderNode {
     return number;
   }
 
-  // Asks for passes of frame `frame` and gives the block that answers.
+  // Asks for passes of frame `frame`, and returns the block that answers.
   Passes Ask(std::uint32_t frame) {
     AskOnly(frame);
     const device::PassBatch block = NextBlock();
@@ -251,8 +260,8 @@ class FakeRenderNode {
                     .has_value());
   }
 
-  // Whether it receives no message for a while, the coordinator's
-  // heartbeats aside.
+  // Returns whether the render node receives no message for kQuiet. The
+  // coordinator's heartbeats do not count.
   bool StaysQuiet() {
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < kQuiet) {
@@ -273,8 +282,8 @@ class FakeRenderNode {
     return true;
   }
 
-  // The next block it receives: an empty one says the product has no
-  // pass left.
+  // Returns the next block the render node receives. An empty block says
+  // that the product has no pass left.
   device::PassBatch NextBlock() {
     const Message block = Next();
     EXPECT_EQ(block.kind, MessageKind::kBlock);
@@ -284,7 +293,8 @@ class FakeRenderNode {
                             : device::PassBatch{.first = 0, .end = 0};
   }
 
-  // The next block it receives, with its product frame.
+  // Returns the next block the render node receives, with its product
+  // frame.
   remote::PassBlock NextProductBlock() {
     const Message block = Next();
     EXPECT_EQ(block.kind, MessageKind::kBlock);
@@ -297,29 +307,29 @@ class FakeRenderNode {
     });
   }
 
-  // Asks for passes of frame `frame` and gives the block that answers,
-  // with its product frame.
+  // Asks for passes of frame `frame`. Returns the block that answers, with
+  // its product frame.
   remote::PassBlock AskProduct(std::uint32_t frame) {
     AskOnly(frame);
     return NextProductBlock();
   }
 
-  // Says a partial film of frame `frame` holding passes [first, end) is
-  // due, and sends it once the coordinator lets it.
+  // Announces a partial film of frame `frame` that holds passes
+  // [first, end). Sends the partial film once the coordinator grants it.
   void SendFilm(std::uint32_t frame, std::uint32_t first, std::uint32_t end) {
     SendFilmOf(frame, device::PassRanges{{.first = first, .end = end}});
   }
 
-  // As SendFilm, of the `product`th product of the frame.
-  void SendProductFilm(std::uint32_t frame, std::uint32_t product,
+  // Does what SendFilm does, for product number `product` of the frame.
+  void SendPartialFilm(std::uint32_t frame, std::uint32_t product,
                        std::uint32_t first, std::uint32_t end) {
     SendFilmOf(frame, device::PassRanges{{.first = first, .end = end}},
                product);
   }
 
-  // Says a partial film of frame `frame` holding the passes of `ranges` is
-  // due, of its `index`th product, and sends it once the coordinator lets
-  // it.
+  // Announces a partial film of product number `index` of frame `frame`.
+  // The partial film holds the passes of `ranges`. Sends it once the
+  // coordinator grants it.
   void SendFilmOf(std::uint32_t frame, const device::PassRanges& ranges,
                   std::uint32_t index = 0) {
     const remote::ProductFrame product{.frame = frame, .product = index};
@@ -338,11 +348,15 @@ class FakeRenderNode {
                     .has_value());
   }
 
-  // Says a partial film of frame `frame` holding passes [first, end) is
-  // due, and once the coordinator lets it, moves `clock`, the
-  // coordinator's, on by `cost` before it sends it: the film costs the
-  // coordinator `cost`, from its grant to its fold. It beats every 2 s of
-  // the clock meanwhile, so that the coordinator does not hold it silent.
+  // Announces a partial film of frame `frame` that holds passes
+  // [first, end), and makes it cost the coordinator `cost`. The cost runs
+  // from the grant to the fold. The function works in three steps:
+  //
+  // 1. It waits for the coordinator's grant.
+  // 2. It moves `clock`, the coordinator's clock, on by `cost`. It sends a
+  //    heartbeat every 2 s of the clock, so the coordinator does not find
+  //    the render node silent.
+  // 3. It sends the partial film.
   void SendFilmCosting(std::uint32_t frame, std::uint32_t first,
                        std::uint32_t end, ManualClock& clock,
                        std::chrono::milliseconds cost) {
@@ -369,9 +383,9 @@ class FakeRenderNode {
                     .has_value());
   }
 
-  // Says a partial film of frame `frame` holding passes [first, end) is
-  // due, and once the coordinator lets it, sends its header only: a film
-  // cut short as the render node is lost.
+  // Announces a partial film of frame `frame` that holds passes
+  // [first, end). Once the coordinator grants it, sends only its header. The
+  // partial film stays cut short, as when a render node is lost.
   void SendFilmHead(std::uint32_t frame, std::uint32_t first,
                     std::uint32_t end) {
     const remote::ProductFrame product{.frame = frame, .product = 0};
@@ -397,7 +411,7 @@ class FakeRenderNode {
                     .has_value());
   }
 
-  // Leaves the run, for `reason`, with `message`.
+  // Leaves the run, for `reason`, with `message` as the error, if any.
   void Leave(const std::string& reason, const std::string& message = {}) {
     EXPECT_TRUE(remote::Send(*control(), remote::NodeLeave{.reason = reason,
                                                            .message = message,
@@ -405,20 +419,22 @@ class FakeRenderNode {
                     .has_value());
   }
 
-  // Closes its connection, as a render node that vanishes does.
+  // Closes the connection, as a render node that vanishes does.
   void Vanish() { control()->Close(); }
 
-  // Sends a message of `kind` whose payload is `payload`, as it is: one
-  // that does not decode, when it is not what the kind lays out.
+  // Sends a message of `kind` with `payload`, unchanged. The message does
+  // not decode when `payload` is not what the kind lays out.
   void SendRaw(MessageKind kind, std::span<const std::byte> payload) {
     EXPECT_TRUE(control()->Send(kind, payload).has_value());
   }
 
-  // Sends a chunk of a film of the first product of frame `frame` that
-  // holds `floats` floats: one beyond its film when the film it follows
-  // has fewer left. FilmSender never sends more than its film holds, so the
-  // chunk is laid out here, as src/remote/protocol.cc lays it out: the
-  // product frame's two numbers, then the floats' bytes.
+  // Sends a chunk of `floats` floats of a partial film of frame `frame`'s
+  // first product. The chunk can go beyond the partial film, when the film
+  // has fewer floats left.
+  //
+  // FilmSender never sends more than its film holds. So this function lays
+  // out the chunk itself, as src/remote/protocol.cc does: the product
+  // frame's two numbers, then the floats' bytes.
   void SendChunk(std::uint32_t frame, std::size_t floats) {
     const remote::ProductFrame product{.frame = frame, .product = 0};
     std::vector<std::byte> payload;
@@ -432,9 +448,9 @@ class FakeRenderNode {
     SendRaw(MessageKind::kFilmChunk, payload);
   }
 
-  // Sends its figures of frame `frame`: its devices, by name, none of
-  // which rendered a pass, as far as the figures go; gives whether they
-  // went.
+  // Sends the render node's figures of frame `frame`. The figures name its
+  // devices, and say that none renders a pass. Returns whether the send
+  // succeeds.
   bool SendFigures(std::uint32_t frame) {
     remote::RenderNodeFigures figures;
     figures.frame = frame;
@@ -452,8 +468,8 @@ class FakeRenderNode {
     return remote::Send(*control(), figures).has_value();
   }
 
-  // The next message, a heartbeat or any other, waiting for it; one of kind
-  // kNone once the connection is closed.
+  // Waits for the next message, a heartbeat or any other, and returns it.
+  // Returns a message of kind kNone once the connection is closed.
   Message NextAny() {
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < kPatience) {
@@ -468,8 +484,8 @@ class FakeRenderNode {
     return {};
   }
 
-  // The next message, the coordinator's heartbeats aside, waiting for it;
-  // one of kind kNone once the connection is closed.
+  // Waits for the next message that is not a heartbeat, and returns it.
+  // Returns a message of kind kNone once the connection is closed.
   Message Next() {
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < kPatience) {
@@ -486,9 +502,9 @@ class FakeRenderNode {
   }
 
  private:
-  // `received`, copied; the run's end has it send its figures of the
-  // last frame first, as a render node does, unless the coordinator has
-  // closed already, as a run cancelled does.
+  // Returns a copy of `received`. At the run's end, the render node first
+  // sends its figures of the last frame, as a real render node does. A
+  // cancelled run closes the connection first, so the send fails.
   Message Received(const cluster::Received& received) {
     Message message{
         .kind = received.kind,
@@ -500,25 +516,31 @@ class FakeRenderNode {
     return message;
   }
 
+  // The connection that carries every message of the test.
   [[nodiscard]] cluster::Connection* control() { return link_.control.get(); }
 
+  // The run's network, which outlives the render node.
   cluster::InMemoryNetwork* network_;
-  // The identity it joins with.
+  // The stage identity the render node joins with.
   std::expected<render::StageIdentity, core::Error> identity_;
+  // The number of devices the render node reports.
   std::uint32_t devices_;
+  // How many of the last devices sit out every frame.
   std::uint32_t sitting_out_;
+  // The host name the render node joins with.
   std::string host_;
+  // The connection to the coordinator, once the render node joins.
   cluster::Link link_;
-  // The frame announced last.
+  // The frame the coordinator announces last.
   std::uint32_t frame_ = 0;
 };
 
-// What a test changes of a run's request before it starts.
+// Changes a run's request before the run starts.
 using Configure = std::function<void(RunRequest&)>;
 
-// The coordinator's run of the stage with `samples` samples per pixel, of
-// `frames` frames, on a thread of its own, as the test's render node joins
-// it, its request changed by `configure`, if set.
+// A coordinator's run on a thread of its own. The run renders `frames`
+// frames of a stage with `samples` samples per pixel. `configure`, if set,
+// changes the run's request. The test's render nodes join the run.
 class CoordinatorRun {
  public:
   CoordinatorRun(std::uint32_t samples, std::size_t frames,
@@ -532,27 +554,28 @@ class CoordinatorRun {
     Start(*std::move(stage), frames, cluster, configure);
   }
 
-  // A run of `stage`, a run's before, as the constructor above makes one:
-  // the same scene, in the same directory.
+  // A run of `stage`, which an earlier run opens. The new run has the same
+  // scene, in the same directory.
   CoordinatorRun(std::shared_ptr<StageRender> stage, std::size_t frames,
                  Cluster cluster = Cluster::kNo,
                  const Configure& configure = {}) {
     Start(std::move(stage), frames, cluster, configure);
   }
 
-  // How the run ended, once it has.
+  // Waits for the run to end, and returns how it ends.
   std::expected<RunFigures, core::Error> Result() { return figures_.get(); }
 
-  // The network its render nodes join through, and its clock.
+  // The network that the run's render nodes join through.
   [[nodiscard]] cluster::InMemoryNetwork& network() { return network_; }
-  // The identity of its stage as a render node computes it, which the
-  // render nodes the test plays join with.
+  // The stage identity that a render node computes for the run's stage. The
+  // render nodes the test plays join with it.
   [[nodiscard]] const std::expected<render::StageIdentity, core::Error>&
   identity() const {
     return identity_;
   }
+  // The coordinator's clock, which the test steps.
   [[nodiscard]] ManualClock& clock() { return clock_; }
-  // The stage, and the directory its products are written in.
+  // The stage, and the directory the run writes its products in.
   [[nodiscard]] const std::shared_ptr<StageRender>& stage() const {
     return stage_;
   }
@@ -561,7 +584,7 @@ class CoordinatorRun {
   }
 
  private:
-  // Starts the run of `stage`, as the constructors say.
+  // Starts the run of `stage`, as the constructors describe.
   void Start(std::shared_ptr<StageRender> stage, std::size_t frames,
              Cluster cluster, const Configure& configure) {
     stage_ = std::move(stage);
@@ -572,14 +595,14 @@ class CoordinatorRun {
         .scene = stage_->scene().string(),
         .settings = {},
         .directory = out.string(),
-        .frames = std::vector<std::optional<double>>(frames),
+        .time_codes = std::vector<std::optional<double>>(frames),
         .display = nullptr,
         .writing = {},
         .frame_ended = {},
         .cluster = cluster,
     };
     for (std::size_t frame = 0; frame < frames; ++frame) {
-      request_.frames.at(frame) = static_cast<double>(frame + 1);
+      request_.time_codes.at(frame) = static_cast<double>(frame + 1);
     }
     if (configure) {
       configure(request_);
@@ -589,13 +612,18 @@ class CoordinatorRun {
     });
   }
 
+  // The stage the run renders.
   std::shared_ptr<StageRender> stage_;
-  // See identity(); none until the run starts.
+  // See identity(). It holds an error until the run starts.
   std::expected<render::StageIdentity, core::Error> identity_ =
       std::unexpected(core::Error(core::ErrorCode::kInternal, "no run"));
+  // See network().
   cluster::InMemoryNetwork network_;
+  // See clock().
   ManualClock clock_;
+  // The run's request, which the coordinator reads while it runs.
   RunRequest request_;
+  // How the run ends, once the coordinator's thread returns.
   std::future<std::expected<RunFigures, core::Error>> figures_;
 };
 

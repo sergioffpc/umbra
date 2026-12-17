@@ -14,7 +14,7 @@ from typing import NamedTuple
 from checks import git
 from checks import report
 
-# .cu is CUDA device code (CUDA kernels and OptiX programs), compiled by nvcc;
+# .cu is CUDA device code (CUDA kernels and OptiX programs), compiled by nvcc.
 # .cuh is a header of it.
 DEVICE_SUFFIXES = (".cu", ".cuh")
 CPP_SUFFIXES = (".h", ".cc", ".h.in", ".cc.in") + DEVICE_SUFFIXES
@@ -159,9 +159,10 @@ def validator_main(
 ) -> int:
     """The command-line entry point of a file validator.
 
-    Validates the files given on the command line (all tracked files when
-    none is given), or the staged content of the staged files, and with
-    --json also writes the failures as JSON records (see ``report``).
+    Validates the files given on the command line, or all tracked files when
+    none is given. With --staged, it validates the staged content of the
+    staged files. --json also writes the failures as JSON records (see
+    ``report``).
 
     Args:
         subject: What the errors are about, for example ``"missing SPDX

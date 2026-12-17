@@ -1,115 +1,128 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device renders the sample passes of a product. See
-// src/device/cpu/render.h for what it renders and the placeholder
-// integrator.
+// How a CPU device renders the sample passes of a product.
+// src/device/cpu/render.h says what the device renders.
+// src/device/cpu/stages.h says what a thread does within a tile.
 //
-// How:
+// How the device renders:
 //
-// 1. MakeRenderState, on the arena, allocates the state every batch reads,
-//    so with the node's memory policy, and logs where it lies.
-// 2. StartProduct, on the arena, initializes the sampler's cache at the
-//    first render and grows the film when the product needs more floats,
-//    each first touched, so placed, on the node, logs where it lies, and
-//    copies the product's camera model, film layout and data window into
-//    the batch's inputs.
-// 3. RenderBatches takes batches of kPassesPerBatch passes from the
-//    counter and writes each batch's passes and counts into the inputs;
-//    within a batch, oneTBB renders the data window's rows in parallel on
-//    the arena's threads, each reading only the device's state.
-// 4. For each pixel of a row, the placeholder pixel generates the camera
-//    rays of the batch's samples, traces each to its first hit, looks up
-//    the base color of what it meets and averages them, and the average is
-//    taken into each var's plane of the film as a running mean over the
-//    samples the pixel's count holds, and the count grows by the batch's.
-// 5. The film and the ranges of the passes it holds are copied into the
-//    host's film as device::FilmHandOff decides: after the batch that
-//    follows a copy request, and once after the last batch when no copy
-//    holds it yet.
+// 1. MakeRenderState allocates the state that every batch reads, on the
+//    arena. So the state follows the node's memory policy.
+//    MakeRenderState logs where the state lies.
+// 2. StartProduct runs on the arena, and readies the product:
+//    a. It initializes the sampler's cache and the spectral tables at the
+//       first render.
+//    b. It grows the device film when the product needs more floats.
+//    c. The arena's thread touches each of these first, so each is placed
+//       on the node. StartProduct logs where each lies.
+//    d. It copies the product's camera model, film layout, data window and
+//       frame number into the batch's inputs.
+// 3. RenderBatches takes batches of about device::kBatchTarget from the
+//    counter. It writes each batch's passes and counts into the inputs.
+// 4. Within a batch, oneTBB hands the data window's tiles out to the
+//    arena's threads. Each thread reads only the device's state. oneTBB
+//    splits the grid of tiles, not of pixels. So every tile is a whole
+//    square, cut only by the window's right and bottom edges. A thread out
+//    of tiles steals a block of neighboring ones.
+// 5. Each thread renders its tiles in its own path buffer. The thread finds
+//    the buffer by its index in the arena. StartProduct made one buffer per
+//    thread, so a batch allocates nothing.
+// 6. device::FilmHandOff decides when the device film, and the ranges of
+//    the passes it holds, go to the host's film:
+//    a. after the batch that follows a copy request;
+//    b. on a render node, before the device waits for passes;
+//    c. once after the last batch, when no copy holds the film yet.
 
 #include "render.h"
 
+#include <oneapi/tbb/blocked_range2d.h>
 #include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/task_arena.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <memory>
-#include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
-#include "held.h"
-#include "trace.h"
+#include "paths.h"
+#include "stages.h"
 #include "umbra/camera/camera_rays.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/memory_policy.h"
-#include "umbra/device/cpu/cpu_device.h"
+#include "umbra/core/safety.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/image.h"
-#include "umbra/film/accumulation.h"
-#include "umbra/integrator/placeholder.h"
-#include "umbra/math/direction.h"
 #include "umbra/sampling/sampler.h"
+#include "umbra/spectrum/spectral_tables.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
 
-// The first hit of `ray` in what `held` traces: its distance in meters,
-// since a camera ray's direction is of unit length, its normal and the base
-// color of what it meets; FirstHit's no-hit value on a miss.
-integrator::FirstHit TraceFirstHit(const Held& held,
-                                   const camera::CameraRay& ray)
-    [[clang::nonblocking]] {
-  const std::optional<Hit> hit =
-      Intersect(held.top.get(), held.placements,
-                {
-                    .origin = ray.origin,
-                    .direction = ray.direction.AsVector(),
-                    .time = ray.time,
-                    .t_min = ray.t_min,
-                    .t_max = ray.t_max,
-                });
-  if (!hit.has_value()) {
-    return {};
-  }
+// A range of a data window's tiles: rows and columns of the window's grid
+// of tiles, numbered from the top left tile.
+using TileRange = tbb::blocked_range2d<std::int32_t>;
+
+// The number of tiles of side `tile_size` that cover `pixels` pixels. The
+// last tile covers pixels only in part when `tile_size` does not divide
+// them. It is 0 for no pixel.
+std::int32_t TilesAcross(std::int32_t pixels, std::int32_t tile_size) {
+  return pixels <= 0 ? 0 : ((pixels - 1) / tile_size) + 1;
+}
+
+// The pixels of the tile at `row` and `column` of the grid of tiles over
+// `window`, of side `tile_size`. The tile is a square, cut at the window's
+// right and bottom edges.
+device::PixelWindow TileAt(const device::PixelWindow& window,
+                           std::int32_t tile_size, std::int32_t row,
+                           std::int32_t column) [[clang::nonblocking]] {
+  const std::int32_t x_min = window.x_min + (column * tile_size);
+  const std::int32_t y_min = window.y_min + (row * tile_size);
   return {
-      .distance = hit->distance,
-      .normal = hit->normal,
-      .base_color = BaseColorOf(held, *hit),
+      .x_min = x_min,
+      .y_min = y_min,
+      .x_end = x_min + std::min(tile_size, window.x_end - x_min),
+      .y_end = y_min + std::min(tile_size, window.y_end - y_min),
   };
 }
 
-// Renders the batch's samples of every pixel of `row` of the data window,
-// and takes each pixel's mean of them into `film`, the planes of `state`'s
-// film, reading nothing else.
-void RenderRow(const RenderState& state, std::span<float> film,
-               std::int32_t row) [[clang::nonblocking]] {
-  const BatchInputs& inputs = state.inputs;
-  const integrator::PixelSampling sampling{
-      .camera = &inputs.camera,
-      .sampler_cache = state.film.sampler_cache.data(),
-      .passes = inputs.passes,
-  };
-  const auto trace =
-      [&held = state.held](const camera::CameraRay& ray)
-          [[clang::nonblocking]] { return TraceFirstHit(held, ray); };
-  for (std::int32_t column = inputs.window.x_min; column < inputs.window.x_end;
-       ++column) {
-    film::AccumulatePixel(
-        integrator::PlaceholderPixel(sampling, column, row, trace),
-        inputs.counts, device::PixelIndex(inputs.window, column, row),
-        inputs.layout, film);
+// Renders the batch's samples of the tiles of `tiles`, one after another.
+// It renders into `film`, the planes of `state`'s device film. `paths` is
+// the calling thread's path buffer.
+void RenderTiles(const RenderState& state, PathBuffer& paths,
+                 std::span<float> film, const TileRange& tiles)
+    [[clang::nonblocking]] {
+  for (std::int32_t row = tiles.rows().begin(); row < tiles.rows().end();
+       ++row) {
+    for (std::int32_t column = tiles.cols().begin();
+         column < tiles.cols().end(); ++column) {
+      RenderTile(state, paths,
+                 TileAt(state.inputs.window, state.tile_size, row, column),
+                 film);
+    }
   }
 }
 
-// Copies the film of `state` into the span it is given, no larger than the
-// film.
+// The path buffer of the calling thread, among those of `state`. The
+// thread is one of the device's arena. A thread keeps its index while it
+// runs a task. No other thread of the arena has the same index.
+PathBuffer& PathsOfThisThread(const RenderState& state UMBRA_LIFETIMEBOUND) {
+  const auto index =
+      static_cast<std::size_t>(tbb::this_task_arena::current_thread_index());
+  return *state.paths.at(index);
+}
+
+// Copies the device film of `state` into the span it is given. The span is
+// no larger than the film.
 auto CopyOf(const RenderState& state) {
   return [&state](std::span<float> into) {
     std::ranges::copy(std::span(state.film.planes).first(into.size()),
@@ -118,8 +131,8 @@ auto CopyOf(const RenderState& state) {
   };
 }
 
-// Logs, at debug level, the NUMA node of `what`, which `device` allocated
-// and touched at `address`.
+// Logs the NUMA node of `what`, at debug level. `device` allocated and
+// touched `what` at `address`.
 void LogNode(std::string_view device, std::string_view what,
              const void* const address) {
   if (!core::IsLogEnabled(core::LogComponent::kDevice,
@@ -133,10 +146,10 @@ void LogNode(std::string_view device, std::string_view what,
                       : std::format("unknown ({})", node.error().message()));
 }
 
-// Readies `film` to hold a film of `layout`: its sampler's cache, the
-// first time, and planes large enough, each first touched, so placed, by
-// the calling thread of the arena. Logs, as the device `name`, where each
-// lies.
+// Readies `film` to hold a device film of `layout`. It makes the sampler's
+// cache and the spectral tables the first time, and planes large enough.
+// The calling thread of the arena touches each first, so each is placed on
+// the thread's node. Logs where each lies, as the device `name`.
 void PrepareFilm(Film& film, const device::FilmLayout& layout,
                  std::string_view name) {
   if (film.sampler_cache.empty()) {
@@ -144,27 +157,68 @@ void PrepareFilm(Film& film, const device::FilmLayout& layout,
     sampling::InitializeSamplerCache(film.sampler_cache);
     LogNode(name, "sampler cache", film.sampler_cache.data());
   }
+  if (film.spectral_tables == nullptr) {
+    film.spectral_tables = std::make_unique<spectrum::SpectralTables>();
+    spectrum::InitializeSpectralTables(*film.spectral_tables);
+    LogNode(name, "spectral tables", film.spectral_tables.get());
+  }
   if (film.planes.size() < layout.floats) {
     film.planes = std::vector<float>(layout.floats);
     LogNode(name, "film", film.planes.data());
   }
 }
 
+// Makes one path buffer per thread of the calling thread's arena, the first
+// time. The calling thread touches every page as it fills the buffers with
+// zeros. Every thread of the arena has its memory policy bound to the
+// device's NUMA node. So the buffers lie there. Logs where the first buffer
+// lies, as the device `name`.
+void PreparePaths(RenderState& state, std::string_view name) {
+  const auto threads =
+      static_cast<std::size_t>(tbb::this_task_arena::max_concurrency());
+  if (state.paths.size() >= threads) {
+    return;
+  }
+  state.paths.reserve(threads);
+  while (state.paths.size() < threads) {
+    state.paths.push_back(std::make_unique<PathBuffer>());
+  }
+  LogNode(name, "paths", state.paths.front().get());
+}
+
+// The samples that the threads of `state` dropped since the last call. Each
+// thread's count starts again from 0. Runs between two batches, when no
+// thread renders.
+std::uint64_t TakeDropped(const RenderState& state) {
+  std::uint64_t dropped = 0;
+  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
+    dropped += std::exchange(paths->dropped, 0);
+  }
+  return dropped;
+}
+
 }  // namespace
 
-std::unique_ptr<RenderState> MakeRenderState(std::string_view name) {
+std::unique_ptr<RenderState> MakeRenderState(std::string_view name,
+                                             std::int32_t tile_size) {
+  UMBRA_ASSERT(tile_size > 0,
+               "a device's tile size is kTileSize, or one its maker chose, "
+               "which CpuDevice requires to be at least 1");
   auto state = std::make_unique<RenderState>();
+  state->tile_size = tile_size;
   LogNode(name, "render state", state.get());
   return state;
 }
 
 void StartProduct(RenderState& state, const camera::CameraModel& camera,
                   const device::FilmLayout& layout,
-                  const device::PixelWindow& window, std::string_view name) {
+                  const device::FrameParameters& frame, std::string_view name) {
   PrepareFilm(state.film, layout, name);
+  PreparePaths(state, name);
   state.inputs.camera = camera;
   state.inputs.layout = layout;
-  state.inputs.window = window;
+  state.inputs.window = frame.image.window;
+  state.inputs.frame = frame.number;
 }
 
 std::expected<void, core::Error> RenderBatches(
@@ -173,10 +227,13 @@ std::expected<void, core::Error> RenderBatches(
   device::FilmHandOff hand_off(frame, state.inputs.layout, host);
   const auto copy = CopyOf(state);
   const std::span<float> film(state.film.planes);
+  const TileRange tiles(
+      0, TilesAcross(state.inputs.window.height(), state.tile_size), 0,
+      TilesAcross(state.inputs.window.width(), state.tile_size));
   auto result = passes.counter->ForEachBatch(
-      kPassesPerBatch, *passes.log,
+      device::BatchSize(), *passes.log,
       [&](const device::PassBatch& batch) -> std::expected<void, core::Error> {
-        // Between two batches: the rows read the batch's passes and counts
+        // Between two batches. The tiles read the batch's passes and counts
         // from the device's render state, not from this thread's stack.
         state.inputs.passes = batch;
         state.inputs.counts = {
@@ -184,10 +241,12 @@ std::expected<void, core::Error> RenderBatches(
             .batch = batch.size(),
         };
         const RenderState& read = state;
-        tbb::parallel_for(
-            read.inputs.window.y_min, read.inputs.window.y_end,
-            [&read, film](std::int32_t row)
-                [[clang::nonblocking]] { RenderRow(read, film, row); });
+        // Finding the thread's buffer asks oneTBB, which no annotation
+        // covers. RenderTiles is nonblocking, and all the rendering is in it.
+        tbb::parallel_for(tiles, [&read, film](const TileRange& range) {
+          RenderTiles(read, PathsOfThisThread(read), film, range);
+        });
+        passes.log->Dropped(TakeDropped(state));
         return hand_off.AfterBatch(batch, copy);
       },
       [&] { return hand_off.BeforeWait(copy); });

@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+name: codeql
+
+# CodeQL analyzes the GitHub Actions workflows, the C++ and the Python of
+# the repository, with the security-extended queries. It runs on every pull
+# request into develop or main, on every push to them, and every week.
+#
+# This workflow replaces CodeQL's default setup, which analyzes no pull
+# request into main. OpenSSF Scorecard's SAST check counts a commit as
+# analyzed only when the head of its pull request is. Without this
+# workflow, the commits of every release pull request count as unanalyzed.
+#
+# The default setup must stay disabled in the repository's settings: code
+# scanning refuses the results of this workflow while it is enabled.
+#
+# Each language is analyzed without a build (build-mode: none). The
+# categories are those of the default setup, so its alerts carry over.
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+  schedule:
+    - cron: '7 19 * * 6'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-26.04
+    permissions:
+      # Reads the workflow run that the results belong to.
+      actions: read
+      contents: read
+      # Uploads the results to code scanning.
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, c-cpp, python]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}

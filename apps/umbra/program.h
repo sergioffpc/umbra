@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's tables as a whole: the program with its global options, and its
-// commands, each declared in its own file of apps/umbra/commands/. The
-// parser, the help and the shell completion read these same tables, so a
-// command or an option added to them is parsed, shown and completed
-// alike.
+// umbra's command-line tables as a whole: the program with its global
+// options, and its commands. Each command is declared in its own file of
+// apps/umbra/commands/. The parser, the help and the shell completion read
+// these same tables. So a command or an option added to them is parsed,
+// shown and completed alike.
 
 #pragma once
 
@@ -33,7 +33,7 @@ inline constexpr std::array<cli::OptionSpec, 3> kGlobalOptions = {
     cli::FlagOption('q', "quiet", "show errors only"),
 };
 
-// umbra itself, as the parser and the help see it: its name and global
+// umbra itself as the parser and the help see it: its name and its global
 // options.
 inline constexpr cli::CommandSpec kProgram = {
     .name = "umbra",

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The penumbra command line: its commands, parsed and dispatched.
+"""The penumbra command line parses its commands and dispatches them.
 
 penumbra's commands are subcommands of one program, ``penumbra``, as
-umbra's are of ``umbra``. Each command is a module of its own, which adds
-its parser to the program's and runs once it is parsed.
+umbra's are of ``umbra``. Each command is a module of its own. The module
+adds its parser to the program's, and runs once the command line is parsed.
 
 Exit statuses follow umbra's: 0 success, 1 a failure, 2 a usage error.
 """
@@ -48,11 +48,11 @@ def main(argv: Sequence[str] | None = None, **given: object) -> int:
     """Runs penumbra's command line.
 
     Args:
-        argv: The arguments without the program name; those of the process
-            when None.
-        **given: What the commands would make themselves, given instead,
-            as tests give them: ``client``, the engine's client, and
-            ``podman``, the submitting machine's podman.
+        argv: The arguments without the program name. None takes those
+            of the process.
+        **given: Objects that the commands would make themselves, given
+            instead, as tests give them. They are ``client``, the engine's
+            client, and ``podman``, the submitting machine's podman.
 
     Returns:
         The process exit status.

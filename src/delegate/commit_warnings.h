@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The warnings of the commits: each reports the prims of one kind at fault,
-// by their count and the first, and is logged once.
+// The warnings of the commits. Each warning reports the prims of one kind
+// at fault, by their count and the first. Each warning is logged once.
 //
 // A stage of a million prims can have thousands at fault for the same
-// reason; one line per reason, with how many and which first, keeps the log
-// readable. A render of many frames commits once a frame, so the ledger
-// keeps every warning logged and a later commit logs only what is new.
+// reason. One line per reason, with how many and which first, keeps the log
+// readable. A render of many frames commits once a frame. So the ledger
+// keeps every warning logged, and a later commit logs only what is new.
 
 #pragma once
 
@@ -27,11 +27,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
 
-// The warnings of the commits, each logged once: a commit that finds the
-// same prims at fault as an earlier one does not log them again.
+// The warnings of the commits, each logged once. A commit that finds the
+// same prims at fault as an earlier commit does not log them again.
 class Warnings {
  public:
-  // Logs into the ledger's set `logged`, which outlives the commit.
+  // Records what it logs into the ledger's set `logged`, which outlives the
+  // commit.
   explicit Warnings(std::set<std::string>& logged UMBRA_LIFETIMEBOUND)
       : logged_(&logged) {}
 
@@ -43,29 +44,30 @@ class Warnings {
   std::set<std::string>* logged_;
 };
 
-// The prims of one kind a warning reports: their count and the first, with
-// a detail of the first.
+// The prims of one kind that a warning reports. It holds their count and
+// the first, with a detail of the first.
 class Tally {
  public:
-  // Counts the prim at `path`; the first counted keeps its path and its
+  // Counts the prim at `path`. The first prim counted keeps its path and its
   // `detail`, such as why it is at fault.
   void Add(const pxr::SdfPath& path, std::string_view detail = {});
 
   // See count_.
   [[nodiscard]] std::size_t count() const { return count_; }
-  // "/World/Car/Body" for one, "first /World/Car/Body" for more.
+  // Names the first prim: "/World/Car/Body" when there is one prim, and
+  // "first /World/Car/Body" when there are more.
   [[nodiscard]] std::string First() const;
-  // The path of the first: "/World/Car/Body".
+  // The path of the first prim, such as "/World/Car/Body".
   [[nodiscard]] const std::string& first_path() const UMBRA_LIFETIMEBOUND {
     return first_;
   }
-  // The detail of the first; empty when it had none.
+  // The detail of the first prim. It is empty when the prim had none.
   [[nodiscard]] const std::string& detail() const UMBRA_LIFETIMEBOUND {
     return detail_;
   }
 
  private:
-  // The prims counted, one per Add: the number a warning reports.
+  // The prims counted, one per Add. A warning reports this number.
   std::size_t count_ = 0;
   // The path of the first prim counted.
   std::string first_;
@@ -77,14 +79,16 @@ class Tally {
 // them.
 class MotionTallies {
  public:
-  // Counts the prim at `path` by what resampling did with its motion:
-  // nothing for a prim sampled as authored.
+  // Counts the prim at `path` by what resampling did with its motion. A
+  // prim sampled as authored is not counted.
   void Add(const pxr::SdfPath& path, MotionOutcome outcome);
 
-  // "warning: usd: 3 prims change topology within the shutter, rendered
-  // without motion blur (first /World/fluid)", and "warning: usd: 2 prims
-  // have more than 16 motion samples over the shutter, resampled down to
-  // 16 (first /World/sim)".
+  // Reports one warning for each tally that counts a prim:
+  //
+  //   warning: usd: 3 prims change topology within the shutter, rendered
+  //   without motion blur (first /World/fluid)
+  //   warning: usd: 2 prims have more than 16 motion samples over the
+  //   shutter, resampled down to 16 (first /World/sim)
   void Report(Warnings& warnings) const;
 
  private:
@@ -94,14 +98,13 @@ class MotionTallies {
   Tally resampled_;
 };
 
-// "warning: usd: 2 lights have light filters, which umbra does not take
-// yet; ignored (first /World/key)", and so on; with the `prefix` "mesh ",
-// of mesh lights.
+// Warns of the lights in `tally` that have `issue`, in kIssueWords' words.
+// With the `prefix` "mesh ", the warning is about mesh lights.
 void ReportLightIssue(LightIssue issue, const Tally& tally, Warnings& warnings,
                       std::string_view prefix = {});
 
-// "warning: usd: 2 volume prims not supported yet; left out (first
-// /World/smoke)": the prims of `type`.
+// Warns of the prims in `tally`, whose type `type` umbra does not render.
+// The prims are left out.
 void ReportUnsupported(std::string_view type, const Tally& tally,
                        Warnings& warnings);
 

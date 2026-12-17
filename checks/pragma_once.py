@@ -3,9 +3,9 @@
 """Every header is included once by #pragma once, never by a guard.
 
 A header's first preprocessor directive, after its SPDX header and
-description block, is ``#pragma once``, and the header has no include guard:
-no ``#ifndef NAME`` or ``#if !defined(NAME)`` whose next directive is a
-bare ``#define NAME`` (CONTRIBUTING.md, Style and lint).
+description block, is ``#pragma once`` (CONTRIBUTING.md, Style and lint).
+The header has no include guard. A guard is an ``#ifndef NAME`` or an
+``#if !defined(NAME)`` whose next directive is a bare ``#define NAME``.
 
 Usage: python3 -m checks.pragma_once [--staged] [--json FILE] [PATH...]
 """

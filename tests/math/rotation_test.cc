@@ -2,11 +2,15 @@
 // Copyright The Umbra Authors
 //
 // Checks the rotations of include/umbra/math/rotation.h on values worked by
-// hand: a quaternion is normalized as it is made, so q and 2q are the same
-// rotation, and the zero quaternion is the identity; the quarter turn about
-// Z, from its quaternion or from its axis and angle, carries +X to +Y, for
-// row vectors; slerp half-way between no turn and a quarter turn is the
-// eighth turn, and takes the shorter arc when the end is given as −q.
+// hand:
+//
+// - A quaternion is normalized as it is made, so q and 2q are the same
+//   rotation.
+// - The zero quaternion is the identity.
+// - The quarter turn about Z carries +X to +Y, for row vectors. It does so
+//   from its quaternion and from its axis and angle.
+// - Slerp half-way between no turn and a quarter turn is the eighth turn.
+// - Slerp takes the shorter arc when the end is given as −q.
 
 #include "umbra/math/rotation.h"
 
@@ -15,9 +19,11 @@
 #include <cmath>
 #include <numbers>
 
+#include "umbra/core/quantity.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
+#include "umbra/math/trigonometry.h"
 #include "umbra/math/values.h"
 
 namespace umbra::math {
@@ -25,10 +31,15 @@ namespace {
 
 using ObjectToWorld = Rotationd<Object, World>;
 
-// The rotation by `angle`, in radians, about +Z: cos(θ/2) + sin(θ/2) k.
-ObjectToWorld AboutZ(double angle) {
-  return ObjectToWorld::OfQuaternion(std::cos(0.5 * angle), 0.0, 0.0,
-                                     std::sin(0.5 * angle));
+// A quarter turn.
+constexpr core::Radians<double> kQuarterTurn(0.5 * std::numbers::pi);
+
+// Gives the rotation by `angle` about +Z. Its quaternion is:
+//
+//   cos(θ/2) + sin(θ/2) k
+ObjectToWorld AboutZ(core::Radians<double> angle) {
+  return ObjectToWorld::OfQuaternion(Cos(0.5 * angle), 0.0, 0.0,
+                                     Sin(0.5 * angle));
 }
 
 // Expects `actual` to equal (`x`, `y`, `z`) within double rounding.
@@ -38,6 +49,9 @@ void ExpectNear(const Vectord<World>& actual, double x, double y, double z) {
   EXPECT_NEAR(actual.z(), z, 1e-12);
 }
 
+// A quaternion is normalized as it is made. The quaternion 2 is the
+// identity. A quarter turn about Z with every number tripled still carries
+// +X to +Y.
 TEST(RotationTest, IsNormalizedAsItIsMade) {
   EXPECT_EQ(ObjectToWorld::OfQuaternion(2.0, 0.0, 0.0, 0.0), ObjectToWorld());
   const Vectord<Object> along_x(1.0, 0.0, 0.0);
@@ -47,34 +61,42 @@ TEST(RotationTest, IsNormalizedAsItIsMade) {
              0.0, 1.0, 0.0);
 }
 
+// The zero quaternion, which has no direction to normalize, is the
+// identity.
 TEST(RotationTest, TakesTheZeroQuaternionAsTheIdentity) {
   EXPECT_EQ(ObjectToWorld::OfQuaternion(0.0, 0.0, 0.0, 0.0), ObjectToWorld());
 }
 
+// The quarter turn about Z, from its quaternion, turns the plane z = 0.
+// It carries +X to +Y and leaves +Z where it is.
 TEST(RotationTest, CarriesXToYByAQuarterTurnAboutZ) {
-  const Transformd<Object, World> turn =
-      AboutZ(0.5 * std::numbers::pi).AsTransform();
+  const Transformd<Object, World> turn = AboutZ(kQuarterTurn).AsTransform();
   ExpectNear(turn(Vectord<Object>(1.0, 0.0, 0.0)), 0.0, 1.0, 0.0);
   ExpectNear(turn(Vectord<Object>(0.0, 0.0, 1.0)), 0.0, 0.0, 1.0);
 }
 
+// A rotation made from an axis and an angle turns about that axis. A
+// quarter turn about +Z carries +X to +Y.
 TEST(RotationTest, TurnsAboutAnAxis) {
   const ObjectToWorld turn = ObjectToWorld::AboutAxis(
-      Directiond<Object>::FromUnit({0.0, 0.0, 1.0}), 0.5 * std::numbers::pi);
+      Directiond<Object>::FromUnit({0.0, 0.0, 1.0}), kQuarterTurn);
   ExpectNear(turn.AsTransform()(Vectord<Object>(1.0, 0.0, 0.0)), 0.0, 1.0, 0.0);
 }
 
+// Slerp moves at a constant rate along the arc. Half-way from no turn to a
+// quarter turn is the eighth turn, which carries +X to (cos 45°, sin 45°, 0).
 TEST(RotationTest, SlerpsHalfWayAlongTheArc) {
-  const ObjectToWorld half =
-      Slerp(ObjectToWorld(), AboutZ(0.5 * std::numbers::pi), 0.5);
+  const ObjectToWorld half = Slerp(ObjectToWorld(), AboutZ(kQuarterTurn), 0.5);
   const double cosine = std::cos(0.25 * std::numbers::pi);
   ExpectNear(half.AsTransform()(Vectord<Object>(1.0, 0.0, 0.0)), cosine, cosine,
              0.0);
 }
 
+// Slerp takes the shorter arc. The quarter turn given as −q still gives the
+// eighth turn half-way.
 TEST(RotationTest, SlerpsAlongTheShorterArc) {
-  // −q for the quarter turn: the same rotation, its quaternion across the
-  // sphere from the identity's.
+  // −q is the same rotation as q. Its quaternion lies across the sphere
+  // from the identity's.
   const double half = std::sin(0.25 * std::numbers::pi);
   const ObjectToWorld negated =
       ObjectToWorld::OfQuaternion(-half, 0.0, 0.0, -half);

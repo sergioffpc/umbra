@@ -9,6 +9,8 @@ umbra_add_test_support(core SOURCES diagnostics_capture.cc DEPENDS core)
 umbra_add_test(umbra_core_tests FUZZTEST SOURCES apportion_test.cc
                cpu_topology_test.cc
                lazy_format_test.cc log_test.cc progress_test.cc
+               fraction_test.cc index_test.cc quantity_format_test.cc
+               quantity_test.cc
                safety_test.cc version_test.cc wrapping_test.cc
                DEPENDS core)
 target_link_libraries(umbra_core_tests PRIVATE umbra_core_test_support)

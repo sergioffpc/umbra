@@ -2,39 +2,45 @@
 # Copyright The Umbra Authors
 """Generates the scenes that the macro benchmarks render.
 
-Each scene stands for one kind of production load, at a size that makes
-its phase measurable, and is the same on every run and every machine: the
-generator draws from Python's seeded Mersenne Twister and writes every
-number with six significant digits.
+Each scene stands for one kind of production load. Its size makes its
+phase measurable. A scene is the same on every run and every machine. The
+generator draws from Python's seeded Mersenne Twister, and writes every
+number with six significant digits. The scenes:
 
-- ``cloud``: a million triangles of a soup, each its own random plane in a
-  cube, as the cloud of benchmarks/fixtures/scenes.h: one large mesh, whose
-  sync copies it and whose commit builds one large structure.
-- ``forest``: a PointInstancer of ten thousand trees, three prototypes of a
-  trunk and a crown, on a ground plane: few triangles held, many instances,
-  as a set dressed with props.
-- ``subdiv``: a grid of Catmull-Clark tori, a quad cage each, which the sync
-  dices to the pixels the camera sees them at (ADR 0016).
-- ``animated``: spheres orbiting over a rippling grid, frame 1 to 8: each
+- ``cloud``: a soup of a million triangles, each in its own random plane in
+  a cube, as the cloud of benchmarks/fixtures/scenes.h. It is one large
+  mesh. Its sync copies the mesh, and its commit builds one large
+  structure.
+- ``forest``: a PointInstancer of ten thousand trees on a ground plane.
+  Three prototypes of a trunk and a crown make the trees. The devices hold
+  few triangles and many instances, as for a set dressed with props.
+- ``subdiv``: a grid of Catmull-Clark tori, each a quad cage. The sync
+  dices each torus to the pixels that the camera sees it at
+  (docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md).
+- ``animated``: spheres orbiting over a rippling grid, frames 1 to 8. Each
   later frame syncs and commits only the transforms and points that
-  changed, as a shot renders.
+  change, as a shot renders.
 - ``cornell_box``: the Cornell box of examples/, a handful of quads under
-  an area light: a scene whose frame is little but its pixels, so that a
-  denoise of it costs what any image of its size costs.
+  an area light. Its frame costs little but its pixels. So a denoise of it
+  costs what any image of its size costs.
 
-Every scene has three RenderSettings: ``/Render/bench``, which the macro
-benchmarks render (640 x 360, 16 samples per pixel, the color only);
-``/Render/open``, the same with 1 sample per pixel, for a benchmark that
-times the load and the sync and wants the rest of the frame short; and
-``/Render/denoise``, three times as wide and as high (1920 x 1080), at 1
-sample per pixel, whose product holds the color, the albedo and the normal
-it denoises from, and the denoised color.
+Every scene has three RenderSettings:
 
-A scene is written as ``.usda`` and converted by OpenUSD's ``usdcat`` into
-``.usdc``, the binary format production scenes come in, under
-build/bench/scenes/. The ``.usdc`` is kept with the key it was made from,
-the hash of this file and the scene's parameters, and made again only when
-the key changes.
+- ``/Render/bench``: the settings that the macro benchmarks render,
+  640 × 360, 16 samples per pixel, the color only;
+- ``/Render/open``: the same with 1 sample per pixel. A benchmark that
+  times the load and the sync uses it, to keep the rest of the frame short.
+- ``/Render/denoise``: three times as wide and as high, 1920 × 1080, at 1
+  sample per pixel.
+
+The product of ``/Render/denoise`` holds the color, the albedo and the
+normal that the denoise reads, and the denoised color.
+
+forge writes a scene as ``.usda`` under build/bench/scenes/. OpenUSD's
+``usdcat`` converts it into ``.usdc``, the binary format that production
+scenes come in. The ``.usdc`` is kept with the key it was made from: the
+hash of this file and of the scene's parameters. forge makes the scene
+again only when the key changes.
 """
 
 from collections.abc import Callable, Iterable, Mapping
@@ -52,13 +58,13 @@ from typing import Any, TextIO
 from checks import git
 
 SCENES_DIR = git.REPO_ROOT / "build" / "bench" / "scenes"
-# The settings the macro benchmarks render, and those of a session opened
-# only to time its load and sync.
+# The settings that the macro benchmarks render, and those of a session
+# opened only to time its load and sync.
 BENCH_SETTINGS = "/Render/bench"
 OPEN_SETTINGS = "/Render/open"
 # The settings of the denoise's benchmarks, and how many times the bench
-# settings' width and height their image is: 1920 x 1080 for a 16:9 scene,
-# a frame of the size a shot denoises.
+# settings' width and height their image is. A 16:9 scene gets 1920 × 1080,
+# a frame of the size that a shot denoises.
 DENOISE_SETTINGS = "/Render/denoise"
 DENOISE_SCALE = 3
 # The Cornell box of the examples, which the cornell_box scene renders.
@@ -72,8 +78,10 @@ class SceneError(Exception):
 
 
 def number(value: float) -> str:
-    """Returns `value` as the scene writes every number: six significant
-    digits, and no negative zero."""
+    """Returns `value` as the scene writes every number.
+
+    The number has six significant digits, and no negative zero.
+    """
     text = f"{value:.6g}"
     return "0" if text == "-0" else text
 
@@ -109,8 +117,10 @@ def cross(a: Vector, b: Vector) -> Vector:
 
 
 def gaussian_vector(rng: random.Random) -> Vector:
-    """Returns a vector of normal deviates, whose direction is uniform on
-    the sphere."""
+    """Returns a vector of normal deviates.
+
+    The vector's direction is uniform on the sphere.
+    """
     return (rng.gauss(0, 1), rng.gauss(0, 1), rng.gauss(0, 1))
 
 
@@ -121,8 +131,12 @@ def write_header(
     meters_per_unit: float = 1,
     sublayers: Iterable[str] = (),
 ) -> None:
-    """Writes the layer's metadata: Y up, frames 1 to `frames`, in units of
-    `meters_per_unit`, over `sublayers`, the paths of the layers below it."""
+    """Writes the layer's metadata.
+
+    The layer has Y up, frames 1 to `frames`, and units of
+    `meters_per_unit`. It lies over `sublayers`, the paths of the layers
+    below it.
+    """
     out.write("#usda 1.0\n(\n")
     out.write(f'    doc = "{doc}"\n')
     out.write('    defaultPrim = "World"\n')
@@ -138,8 +152,11 @@ def write_header(
 
 
 def write_camera(out: TextIO, position: Vector, tilt: float) -> None:
-    """Writes /World/camera at `position`, looking down -Z, pitched by
-    `tilt` degrees: a 35 mm lens on a 16:9 gate of 36 mm."""
+    """Writes /World/camera at `position`, and the scene's light beside it.
+
+    The camera looks down -Z, pitched by `tilt` degrees. It has a 35 mm
+    lens on a 16:9 gate of 36 mm.
+    """
     out.write('    def Camera "camera"\n    {\n')
     out.write("        float focalLength = 35\n")
     out.write("        float horizontalAperture = 36\n")
@@ -152,10 +169,13 @@ def write_camera(out: TextIO, position: Vector, tilt: float) -> None:
         ' "xformOp:rotateX"]\n'
     )
     out.write("    }\n\n")
-    out.write('    def DistantLight "sun"\n    {\n')
-    out.write("        float inputs:intensity = 3\n")
-    out.write("        float xformOp:rotateX = -50\n")
-    out.write('        uniform token[] xformOpOrder = ["xformOp:rotateX"]\n')
+    # A distant light lights nothing here, since CPU devices sample only the
+    # lights that have an area. This sphere, 100 m away, stands for the sun.
+    out.write('    def SphereLight "sun"\n    {\n')
+    out.write("        float inputs:radius = 10\n")
+    out.write("        float inputs:intensity = 100\n")
+    out.write("        double3 xformOp:translate = (0, 77, 64)\n")
+    out.write('        uniform token[] xformOpOrder = ["xformOp:translate"]\n')
     out.write("    }\n\n")
 
 
@@ -172,8 +192,8 @@ def write_mesh(
     """Writes a Mesh prim of `points` and its faces, `counts` vertices each.
 
     Args:
-        scheme: Its subdivisionScheme: "none" for a polygon mesh, whose
-            faces are rendered as they are; USD's fallback is catmullClark.
+        scheme: The mesh's subdivisionScheme. "none" is a polygon mesh,
+            whose faces render as they are. USD's fallback is catmullClark.
         extra: More lines of the prim, such as its transform.
     """
     inner = indent + "    "
@@ -189,9 +209,12 @@ def write_mesh(
 
 
 def write_render(out: TextIO, resolution: tuple[int, int] = (640, 360)) -> None:
-    """Writes /Render: the bench and open settings at `resolution`, one
-    product each with the color var, and the denoise settings at
-    DENOISE_SCALE times it, whose product denoises its color."""
+    """Writes /Render: the bench, open and denoise settings.
+
+    The bench and open settings are at `resolution`, with one product each
+    that holds the color var. The denoise settings are DENOISE_SCALE times
+    `resolution`, and their product denoises its color.
+    """
     width, height = resolution
     color = ["color"]
     denoised = ["color", "albedo", "normal", "denoised"]
@@ -225,8 +248,10 @@ def write_render(out: TextIO, resolution: tuple[int, int] = (640, 360)) -> None:
 def uv_sphere(
     centre: Vector, radius: float, sides: int, rings: int
 ) -> tuple[list[Vector], list[int], list[int]]:
-    """Returns a sphere of `sides` x `rings` faces: quads, and triangles
-    at the poles."""
+    """Returns a sphere of `sides` × `rings` faces.
+
+    The faces are quads, and triangles at the poles.
+    """
     points: list[Vector] = [(centre[0], centre[1] + radius, centre[2])]
     for ring in range(1, rings):
         polar = math.pi * ring / rings
@@ -269,10 +294,12 @@ def uv_sphere(
 def cloud(
     params: Mapping[str, Any], out: TextIO, directory: pathlib.Path
 ) -> None:
-    """Writes the cloud: `triangles` equilateral triangles, centres uniform
-    in [-1, 1]^3, each in a random plane at a random angle, of edge
-    2 / cbrt(triangles), so that the cloud's opacity does not depend on
-    its size."""
+    """Writes the cloud: `triangles` equilateral triangles.
+
+    The triangles' centres are uniform in [-1, 1]³. Each triangle lies in a
+    random plane, at a random angle. Its edge is 2 / cbrt(triangles), so
+    the cloud's opacity does not depend on its size.
+    """
     del directory  # Unused: the scene names no other file.
     count = params["triangles"]
     rng = random.Random(params["seed"])
@@ -304,9 +331,11 @@ def cloud(
 def forest(
     params: Mapping[str, Any], out: TextIO, directory: pathlib.Path
 ) -> None:
-    """Writes the forest: `instances` trees of three prototypes, a trunk
-    and a crown of `segments` sides each, placed, turned and scaled at
-    random over a 100 m square."""
+    """Writes the forest: `instances` trees of three prototypes.
+
+    Each prototype is a trunk and a crown of `segments` sides each. The
+    trees are placed, turned and scaled at random over a 100 m square.
+    """
     del directory  # Unused: the scene names no other file.
     count = params["instances"]
     segments = params["segments"]
@@ -375,8 +404,10 @@ def cylinder(
 def torus(
     centre: Vector, rings: int, sides: int
 ) -> tuple[list[Vector], list[int], list[int]]:
-    """Returns a torus in the XY plane, facing +Z: radii 1 and 0.35, a cage
-    of `rings` x `sides` quads."""
+    """Returns a torus in the XY plane, facing +Z.
+
+    The torus has radii 1 and 0.35, and a cage of `rings` × `sides` quads.
+    """
     points: list[Vector] = []
     for ring in range(rings):
         major = 2 * math.pi * ring / rings
@@ -407,8 +438,11 @@ def torus(
 def subdiv(
     params: Mapping[str, Any], out: TextIO, directory: pathlib.Path
 ) -> None:
-    """Writes the subdivision scene: `rows` x `columns` Catmull-Clark tori,
-    a cage of `rings` x `sides` quads each, 3 m apart, facing the camera."""
+    """Writes the subdivision scene: `rows` × `columns` Catmull-Clark tori.
+
+    Each torus is a cage of `rings` × `sides` quads. The tori are 3 m apart,
+    and face the camera.
+    """
     del directory  # Unused: the scene names no other file.
     rows, columns = params["rows"], params["columns"]
     write_header(
@@ -443,9 +477,12 @@ def subdiv(
 def animated(
     params: Mapping[str, Any], out: TextIO, directory: pathlib.Path
 ) -> None:
-    """Writes the animated scene: frames 1 to `frames` of `spheres` spheres
-    orbiting at random speeds over a `grid` x `grid` quad grid whose points
-    ripple, a time sample per frame each."""
+    """Writes the animated scene: frames 1 to `frames`.
+
+    `spheres` spheres orbit at random speeds over a `grid` × `grid` quad
+    grid. The grid's points ripple. The spheres and the grid have a time
+    sample per frame each.
+    """
     del directory  # Unused: the scene names no other file.
     frames = params["frames"]
     rng = random.Random(params["seed"])
@@ -526,12 +563,14 @@ def animated(
 def cornell_box(
     params: Mapping[str, Any], out: TextIO, directory: pathlib.Path
 ) -> None:
-    """Writes the Cornell box: the example's layer, in millimetres, under
-    the benchmarks' settings, its bench images `size` pixels square.
+    """Writes the Cornell box: the example's layer under the benchmarks'
+    settings.
 
+    The layer is in millimetres. Its bench images are `size` pixels square.
     The example is a sublayer, named relative to `directory`, where the
-    scene is written, so the scene renders the example as it is now and its
-    key does not depend on it."""
+    scene is written. So the scene renders the example as the example
+    stands, and the scene's key does not depend on the example.
+    """
     size = params["size"]
     write_header(
         out,
@@ -542,7 +581,7 @@ def cornell_box(
     write_render(out, (size, size))
 
 
-# Each scene's generator and the parameters the benchmarks render it with.
+# Each scene's generator, and the parameters the benchmarks render it with.
 SCENES: dict[
     str,
     tuple[
@@ -567,23 +606,29 @@ def write_usda(
     out: TextIO,
     directory: pathlib.Path = SCENES_DIR,
 ) -> None:
-    """Writes scene `name`, made with `params`, to `out` as usda text, for
-    a file in `directory`, which the paths of the files it names are
-    relative to."""
+    """Writes scene `name`, made with `params`, to `out` as usda text.
+
+    The text is for a file in `directory`. The paths of the files that the
+    scene names are relative to `directory`.
+    """
     SCENES[name][0](params, out, directory)
 
 
 def scene_key(name: str, params: Mapping[str, Any]) -> str:
-    """Returns the key a generated scene is cached by: the SHA-256 of this
-    generator's source, the scene's name and its parameters."""
+    """Returns the key that a generated scene is cached by.
+
+    The key is the SHA-256 of this generator's source, the scene's name and
+    its parameters.
+    """
     digest = hashlib.sha256(pathlib.Path(__file__).read_bytes())
     digest.update(json.dumps([name, params], sort_keys=True).encode())
     return digest.hexdigest()
 
 
 def find_usdcat() -> str:
-    """Returns OpenUSD's usdcat: on PATH, or in bin/ of a prefix of
-    CMAKE_PREFIX_PATH, where the dependency image installs OpenUSD.
+    """Returns OpenUSD's usdcat, on PATH or in bin/ of CMAKE_PREFIX_PATH.
+
+    The dependency image installs OpenUSD in a prefix of CMAKE_PREFIX_PATH.
 
     Raises:
         SceneError: There is none.
@@ -602,8 +647,10 @@ def find_usdcat() -> str:
 
 
 def generate(name: str, directory: pathlib.Path = SCENES_DIR) -> pathlib.Path:
-    """Returns scene `name` as .usdc in `directory`, generated and
-    converted unless the one there was made with the same key.
+    """Returns scene `name` as .usdc in `directory`.
+
+    The scene is generated and converted, unless the one in `directory` was
+    made with the same key.
 
     Raises:
         SceneError: usdcat is missing or fails.

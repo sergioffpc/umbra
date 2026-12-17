@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the comparison of a render with its reference
-// (reference_image.h), on small images made in memory: the per-pixel rule
-// |r − e| ≤ a + ρ·|e| holds at its bound and fails just past it, in any
-// channel; two images of other channels, resolutions or data windows are
-// not compared pixel by pixel and say why; and a reference written twice is
-// the same bytes, so that rewriting the references of an unchanged commit
-// changes no file.
+// Tests how a render is compared with its reference image
+// (reference_image.h), on small images made in memory. The tests check three
+// properties:
+//
+// 1. The per-pixel bound |r − e| ≤ a + ρ·|e| holds at its edge, and fails
+//    just past it, in any channel.
+// 2. Two images with other channels, resolutions or data windows are not
+//    compared pixel by pixel. The verdict says why.
+// 3. A reference image written twice gives the same bytes. So a rewrite of
+//    the reference images of an unchanged commit changes no file.
 
 #include "reference_image.h"
 
@@ -28,11 +31,11 @@
 namespace umbra::references {
 namespace {
 
-// A tolerance of round numbers, so that its bound is exact in the tests.
+// A tolerance of round numbers, so that each bound in the tests is exact.
 constexpr Tolerance kTolerance{.absolute = 0.25F, .relative = 0.5F};
 
-// A 2×2 image of channels color.R and color.G, its data window the whole
-// display window, its values 1 to 8.
+// Returns a 2 × 2 image of channels color.R and color.G. Its data window is
+// the whole display window, and its values are 1 to 8.
 Image TwoByTwo() {
   return Image{
       .resolution = {2, 2},
@@ -44,12 +47,14 @@ Image TwoByTwo() {
   };
 }
 
-// The bytes of the file at `path`.
+// Returns the bytes of the file at `path`.
 std::string BytesOf(const std::filesystem::path& path) {
   std::ifstream file(path, std::ios::binary);
   return {std::istreambuf_iterator<char>(file), {}};
 }
 
+// An image compared with itself passes, and no pixel differs. The case is
+// the 2 × 2 image against a copy of it.
 TEST(CompareTest, TheSameImagePassesWithNoDifference) {
   const Verdict verdict = Compare(TwoByTwo(), TwoByTwo(), kTolerance);
   EXPECT_TRUE(verdict.Passed());
@@ -58,10 +63,12 @@ TEST(CompareTest, TheSameImagePassesWithNoDifference) {
   EXPECT_EQ(verdict.greatest_error, 0.0);
 }
 
-// The bound of a value e is a + ρ·|e|: at it the pixel passes, but differs.
+// A value exactly at its bound a + ρ·|e| passes, though its pixel counts as
+// differing. The case moves one value by exactly its bound.
 TEST(CompareTest, AValueAtItsBoundPasses) {
   Image rendered = TwoByTwo();
-  // e = 4, at pixel (1, 0), channel G: the bound is 0.25 + 0.5 · 4 = 2.25.
+  // The value e = 4 is at pixel (1, 0), channel G. Its bound is
+  // 0.25 + 0.5 · 4 = 2.25.
   rendered.pixels[3] = 4.0F + 2.25F;
   const Verdict verdict = Compare(rendered, TwoByTwo(), kTolerance);
   EXPECT_TRUE(verdict.Passed()) << Describe(verdict);
@@ -69,13 +76,15 @@ TEST(CompareTest, AValueAtItsBoundPasses) {
   EXPECT_EQ(verdict.greatest_error, 2.25);
 }
 
-// Past the bound the pixel fails, and the verdict says where its greatest
-// error is.
+// A value past its bound fails the render, and the verdict says where the
+// greatest error is. The case moves one value past its bound and another
+// within it.
 TEST(CompareTest, AValuePastItsBoundFailsTheRender) {
   Image rendered = TwoByTwo();
-  // e = 7, at pixel (1, 1), channel R: the bound is 3.75.
+  // The value e = 7 is at pixel (1, 1), channel R. Its bound is 3.75.
   rendered.pixels[6] = 7.0F - 4.0F;
-  // e = 1, at pixel (0, 0): within its bound of 0.75.
+  // The value e = 1 is at pixel (0, 0). The move stays within its bound of
+  // 0.75.
   rendered.pixels[0] = 1.5F;
   const Verdict verdict = Compare(rendered, TwoByTwo(), kTolerance);
   EXPECT_FALSE(verdict.Passed());
@@ -89,7 +98,8 @@ TEST(CompareTest, AValuePastItsBoundFailsTheRender) {
             "color.R, at pixel (1, 1); 2 pixels differ at all");
 }
 
-// Near zero the absolute tolerance alone bounds a value.
+// Near zero, the absolute tolerance alone bounds a value. The case sets a
+// reference value of 0. A move of 0.3 fails, and a move of 0.25 passes.
 TEST(CompareTest, AValueNearZeroIsBoundByTheAbsoluteTolerance) {
   Image reference = TwoByTwo();
   reference.pixels[1] = 0.0F;
@@ -100,8 +110,8 @@ TEST(CompareTest, AValueNearZeroIsBoundByTheAbsoluteTolerance) {
   EXPECT_TRUE(Compare(rendered, reference, kTolerance).Passed());
 }
 
-// A NaN where the reference has a number fails, with an infinite error; a
-// NaN where the reference has one too is no difference.
+// A NaN fails unless the reference image has a NaN there too. A NaN against
+// a number gives an infinite error. A NaN against a NaN is no difference.
 TEST(CompareTest, ANaNFailsUnlessTheReferenceHasOne) {
   Image rendered = TwoByTwo();
   rendered.pixels[2] = std::numeric_limits<float>::quiet_NaN();
@@ -111,7 +121,8 @@ TEST(CompareTest, ANaNFailsUnlessTheReferenceHasOne) {
   EXPECT_TRUE(Compare(rendered, rendered, kTolerance).Passed());
 }
 
-// The channels are matched by name, whatever order each file keeps them in.
+// Channels match by name, whatever order each image keeps them in. The case
+// swaps the render's two channels, and their values with them.
 TEST(CompareTest, ChannelsAreMatchedByName) {
   Image rendered = TwoByTwo();
   rendered.channels = {"color.G", "color.R"};
@@ -119,6 +130,8 @@ TEST(CompareTest, ChannelsAreMatchedByName) {
   EXPECT_TRUE(Compare(rendered, TwoByTwo(), kTolerance).Passed());
 }
 
+// A render that lacks a channel of the reference image fails, and the
+// verdict names the channel. The case drops color.G.
 TEST(CompareTest, AMissingChannelFailsAndIsNamed) {
   Image rendered = TwoByTwo();
   rendered.channels = {"color.R"};
@@ -129,6 +142,8 @@ TEST(CompareTest, AMissingChannelFailsAndIsNamed) {
             "the render lacks the reference's channel color.G");
 }
 
+// A render with a channel the reference image lacks fails, and the verdict
+// names the channel. The case adds color.B.
 TEST(CompareTest, AnExtraChannelFailsAndIsNamed) {
   Image rendered = TwoByTwo();
   rendered.channels.emplace_back("color.B");
@@ -139,6 +154,8 @@ TEST(CompareTest, AnExtraChannelFailsAndIsNamed) {
             "the render has a channel the reference lacks, color.B");
 }
 
+// A render of another resolution fails, and the verdict gives both
+// resolutions. The case widens the render to 4 × 2.
 TEST(CompareTest, AnotherResolutionFailsAndSaysBoth) {
   Image rendered = TwoByTwo();
   rendered.resolution = {4, 2};
@@ -148,6 +165,8 @@ TEST(CompareTest, AnotherResolutionFailsAndSaysBoth) {
             "the render's resolution is 4×2, the reference's 2×2");
 }
 
+// A render of another data window fails, and the verdict gives both data
+// windows. The case keeps only the render's right column.
 TEST(CompareTest, AnotherDataWindowFailsAndSaysBoth) {
   Image rendered = TwoByTwo();
   rendered.data_origin = {1, 0};
@@ -160,7 +179,8 @@ TEST(CompareTest, AnotherDataWindowFailsAndSaysBoth) {
             "at (0, 0)");
 }
 
-// The difference holds |r − e| in the reference's channels, in floats.
+// The difference image holds |r − e| of each value, as floats, in the
+// reference image's channels. The case moves one value from 6 to 1.
 TEST(DifferenceTest, HoldsTheAbsoluteErrorOfEachValue) {
   Image rendered = TwoByTwo();
   rendered.pixels[5] = 1.0F;
@@ -180,12 +200,13 @@ class WriteImageTest : public testing::Test {
   }
   void TearDown() override { std::filesystem::remove_all(directory_); }
 
-  // Holds the files a test writes, removed after it.
+  // The directory of the files a test writes. TearDown removes it.
   std::filesystem::path directory_;
 };
 
-// A reference reads back as it was written: its windows, channels, formats
-// and values, a data window smaller than the display window included.
+// A reference image reads back as it is written: its windows, channels,
+// formats and values. The case has a data window smaller than its display
+// window.
 TEST_F(WriteImageTest, AnImageReadsBackAsItWasWritten) {
   Image image = TwoByTwo();
   image.resolution = {4, 3};
@@ -202,8 +223,9 @@ TEST_F(WriteImageTest, AnImageReadsBackAsItWasWritten) {
   EXPECT_EQ(read->pixels, image.pixels);
 }
 
-// The same image written twice, a second apart, gives the same bytes: no
-// date or other attribute of the moment is written.
+// The same image always writes the same bytes, because no date or other
+// attribute of the moment is written. The case writes one image twice, a
+// second apart.
 TEST_F(WriteImageTest, TheSameImageWritesTheSameBytes) {
   const std::filesystem::path first = directory_ / "first.exr";
   const std::filesystem::path second = directory_ / "second.exr";
@@ -213,6 +235,8 @@ TEST_F(WriteImageTest, TheSameImageWritesTheSameBytes) {
   EXPECT_EQ(BytesOf(first), BytesOf(second));
 }
 
+// Reading a file that does not exist fails with an error. The case reads a
+// missing file in the test's directory.
 TEST_F(WriteImageTest, AFileThatIsNotThereFailsToRead) {
   EXPECT_FALSE(ReadImage(directory_ / "none.exr").has_value());
 }

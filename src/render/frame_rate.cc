@@ -2,17 +2,18 @@
 // Copyright The Umbra Authors
 //
 // How a frame rate is worked out as a fraction:
-// 1. Snap a rate within 0.002 of an NTSC rate, k × 1000/1001 for k in 24,
-//    30, 48, 60 and 120, to it, checked first since the closest fraction
-//    of a rounded 23.976 is 2997/125, not 24000/1001.
-// 2. Otherwise expand the rate as a continued fraction,
-//    x = a₀ + 1/(a₁ + 1/(a₂ + …)), whose convergents pₙ/qₙ, with
-//    pₙ = aₙ·pₙ₋₁ + pₙ₋₂ and qₙ = aₙ·qₙ₋₁ + qₙ₋₂, are the best
-//    approximations of x for their denominators, until the next would pass
-//    1000.
+// 1. Snap a rate within 0.002 of an NTSC rate to that rate. The NTSC rates
+//    are k × 1000/1001, for k in 24, 30, 48, 60 and 120. This step comes
+//    first, since the closest fraction of a rounded 23.976 is 2997/125, not
+//    24000/1001.
+// 2. Otherwise expand the rate x as a continued fraction,
+//    x = a₀ + 1/(a₁ + 1/(a₂ + …)). Its convergents pₙ/qₙ follow
+//    pₙ = aₙ·pₙ₋₁ + pₙ₋₂ and qₙ = aₙ·qₙ₋₁ + qₙ₋₂. Each convergent is the
+//    best approximation of x for its denominator. The expansion stops
+//    before the next convergent's denominator would pass 1000.
 // 3. Compare the last convergent with the semiconvergent
-//    (pₙ₋₁ + k·pₙ)/(qₙ₋₁ + k·qₙ) of the largest k that keeps the
-//    denominator at most 1000: the closest fraction is one of the two.
+//    (pₙ₋₁ + k·pₙ)/(qₙ₋₁ + k·qₙ), for the largest k that keeps the
+//    denominator at most 1000. The closest fraction is one of the two.
 
 #include "umbra/render/frame_rate.h"
 
@@ -24,9 +25,9 @@
 namespace umbra::render {
 namespace {
 
-// The NTSC rate within 0.002 of `rate`, if any: one of the film and
-// television rates of k frames per second slowed by 1000/1001, which color
-// NTSC broadcast needed.
+// Returns the NTSC rate within 0.002 of `rate`, if any. An NTSC rate is a
+// film or television rate of k frames per second, slowed by 1000/1001.
+// Color NTSC broadcast needed that slowdown.
 std::optional<FrameRate> NtscRateOf(double rate) {
   constexpr std::array<std::int32_t, 5> kBases{24, 30, 48, 60, 120};
   constexpr double kTolerance = 0.002;
@@ -50,24 +51,25 @@ std::optional<FrameRate> NtscRateOf(double rate) {
 struct Fraction {
   // At least 0, as the rates are.
   double numerator = 0.0;
-  // At least 0; 0 only for the 1/0 that seeds the convergents.
+  // At least 0. It is 0 only in the 1/0 that seeds the convergents.
   double denominator = 1.0;
 };
 
-// The largest denominator of a frame rate's fraction: every decimal of
+// The largest denominator of a frame rate's fraction. Every decimal of
 // three places is exact over it.
 constexpr double kMaxDenominator = 1000.0;
 
-// The fraction closest to `value`, a rate above 0, whose denominator is at
-// most kMaxDenominator: the last convergent of its continued fraction, or the
-// semiconvergent past it, whichever is closer.
+// Returns the fraction closest to `value`, a rate above 0, whose
+// denominator is at most kMaxDenominator. The result is the last convergent
+// of the continued fraction, or the semiconvergent past it, whichever is
+// closer.
 Fraction ClosestFractionOf(double value) {
-  // The convergents pₙ₋₁/qₙ₋₁ and pₙ/qₙ, from p₋₂/q₋₂ = 0/1 and
+  // The convergents pₙ₋₁/qₙ₋₁ and pₙ/qₙ, seeded with p₋₂/q₋₂ = 0/1 and
   // p₋₁/q₋₁ = 1/0.
   Fraction before{.numerator = 0.0, .denominator = 1.0};
   Fraction last{.numerator = 1.0, .denominator = 0.0};
-  // (pₙ₋₁ + steps·pₙ)/(qₙ₋₁ + steps·qₙ): the next convergent for steps aₙ₊₁,
-  // a semiconvergent for fewer.
+  // Returns (pₙ₋₁ + steps·pₙ)/(qₙ₋₁ + steps·qₙ). With steps = aₙ₊₁ it is
+  // the next convergent. With fewer steps it is a semiconvergent.
   const auto advance = [&before, &last](double steps) {
     return Fraction{
         .numerator = before.numerator + (steps * last.numerator),
@@ -90,8 +92,8 @@ Fraction ClosestFractionOf(double value) {
     }
     remainder = 1.0 / fraction;
   }
-  // The semiconvergent of the most steps of qₙ that fit; the first pass
-  // always fits, so qₙ is at least 1.
+  // The semiconvergent of the most steps of qₙ that fit. The loop's first
+  // iteration always fits, so qₙ is at least 1.
   const double steps =
       std::floor((kMaxDenominator - before.denominator) / last.denominator);
   const Fraction semi = advance(steps);
@@ -105,7 +107,7 @@ Fraction ClosestFractionOf(double value) {
 }  // namespace
 
 std::optional<FrameRate> FrameRateOf(double time_codes_per_second) {
-  // Past it, frames = rate × seconds could pass 2³¹.
+  // Above this rate, frames = rate × seconds could pass 2³¹.
   constexpr double kMaxRate = 1e6;
   if (!std::isfinite(time_codes_per_second) || time_codes_per_second <= 0.0 ||
       time_codes_per_second > kMaxRate) {

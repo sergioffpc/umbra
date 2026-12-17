@@ -2,16 +2,14 @@
 // Copyright The Umbra Authors
 //
 // What a GPU holds of the prims committed to it, in its own memory
-// (docs/adr/0013-devices-render-from-their-own-memory.md): primvars and
-// placements uploaded to the GPU's memory, and the transforms in the
-// layout OptiX takes. Transforms cross from umbra's row-vector convention
-// (include/umbra/device/render_data.h) to OptiX's column vectors here.
+// (docs/adr/0013-devices-render-from-their-own-memory.md). The GPU holds
+// primvars and placements, uploaded to the GPU's memory. The placements'
+// transforms are in the layout OptiX takes (rows.h).
 
 #pragma once
 
 #include <driver_types.h>
 
-#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -20,59 +18,42 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
-#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
 // A primvar in a GPU's memory: its values and, per corner, their indices.
-// See device::Primvar (include/umbra/device/primvar.h) for what each
-// rate means; this is its copy, owned by the GPU.
+// It is the GPU's own copy of a device::Primvar. See
+// include/umbra/device/primvar.h for what each rate means.
 struct HeldPrimvar {
-  // Its name, owned, since the change set's views end with the commit.
+  // The primvar's name. HeldPrimvar owns it, since the change set's views
+  // end with the commit.
   std::string name;
-  // How its values are given over the mesh: per point, face, corner or
+  // How the values are given over the mesh: per point, face or corner, or
   // for the whole mesh.
   device::PrimvarRate rate = device::PrimvarRate::kConstant;
-  // The numbers of each value: 1 to 4, or 16 for a 4×4 matrix.
+  // The count of numbers in each value: 1 to 4, or 16 for a 4×4 matrix.
   std::uint32_t components = 1;
-  // Its values as floats, `components` each; empty for integers.
+  // The values as floats, `components` each. It is empty for integers.
   ext::cuda::DeviceBuffer floats;
-  // Its values as 32-bit integers; empty for floats.
+  // The values as 32-bit integers. It is empty for floats.
   ext::cuda::DeviceBuffer integers;
-  // For a per-corner primvar, three indices into its values per triangle;
-  // empty otherwise.
+  // For a per-corner primvar, three indices into the values per triangle.
+  // It is empty otherwise.
   ext::cuda::DeviceBuffer indices;
 };
 
-// Uploads `primvar` on `stream`. The upload is queued; the caller waits for
+// Uploads `primvar` on `stream`. The upload is queued. The caller waits for
 // the stream before the views of `primvar` end.
 [[nodiscard]] Result<HeldPrimvar> UploadPrimvar(const device::Primvar& primvar,
                                                 cudaStream_t stream);
 
-// The 3×4 rows of the transform whose 16 numbers, row by row, are
-// `numbers`, for column vectors, as OptiX takes a transform: the transform
-// is for row vectors. A row vector is placed as p' = p·M, with M's bottom
-// row the translation; OptiX places a column vector as p' = A·p + t. So A
-// is the transpose of M's upper-left 3×3 and t is M's bottom row: row i of
-// the result is column i of M.
-[[nodiscard]] std::array<float, 12> RowsOf(
-    const std::array<float, 16>& numbers);
-
-// The 3×4 rows of `transform`, in float, as OptiX takes them: see the
-// numbers' RowsOf. OptiX carries what it traverses from the space `From`
-// to the space `To` by them.
-template <typename From, typename To>
-[[nodiscard]] std::array<float, 12> RowsOf(
-    const math::Transformd<From, To>& transform) {
-  return RowsOf(math::RowMajor<float>(transform));
-}
-
-// Where each instance of a prim is in a GPU's memory: the first key and the
-// number of keys of each, and every key, as RowsOf gives it. A key is an
-// object-to-world transform at one motion sample; an instance that moves
-// has more than one, equally spaced over the shutter.
+// Where each instance of a prim is, in a GPU's memory. It holds the first
+// key and the count of keys of each instance, and every key, as RowsOf
+// gives it. A key is an object-to-world transform at one motion sample. An
+// instance that moves has more than one key, equally spaced over the
+// shutter.
 struct HeldPlacements {
   // A KeyRange per instance, in the order of the instances.
   ext::cuda::DeviceBuffer ranges;
@@ -82,16 +63,16 @@ struct HeldPlacements {
   std::uint32_t count = 0;
 };
 
-// The first key of an instance in HeldPlacements::keys, and its number of
-// keys: 1 for an instance that does not move.
+// The first key of an instance in HeldPlacements::keys, and its count of
+// keys. The count is 1 for an instance that does not move.
 struct KeyRange {
   std::uint32_t first = 0;
   std::uint32_t count = 0;
 };
 
 // Uploads the transforms of `instances`, of a light or of a camera, on
-// `stream`, as RowsOf gives them: queued, so the caller waits for the
-// stream before `instances` ends.
+// `stream`, as RowsOf gives them. The upload is queued. The caller waits
+// for the stream before `instances` ends.
 template <typename Space>
 [[nodiscard]] Result<HeldPlacements> UploadPlacements(
     std::span<const device::Placement<Space>> instances, cudaStream_t stream);

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How umbra's own materials are built: see src/delegate/own_materials.h.
+// How umbra's own materials are built. src/delegate/own_materials.h says
+// what they are.
 
 #include "own_materials.h"
 
@@ -27,12 +28,12 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// The reflectance of umbra's diffuse materials: 18% gray, the albedo ρ of
-// their Lambertian BRDF ρ / π, the same in each ACEScg channel.
+// The reflectance of umbra's diffuse materials: 18% gray. It is the albedo
+// ρ of their Lambertian BRDF ρ / π, the same in each ACEScg channel.
 constexpr float kGray = 0.18F;
 
-// A MaterialX node named `name` of the nodedef `shader`, with no
-// parameters or connections yet: for umbra's own materials.
+// A MaterialX node named `name` of the nodedef `shader`, for umbra's own
+// materials. It has no parameters or connections. The caller adds them.
 host::MaterialNode MaterialXNode(std::string name, std::string shader) {
   return {
       .name = std::move(name),

@@ -3,19 +3,22 @@
 """Opens a pull request per submodule with a newer upstream release tag.
 
 Each pull request moves a submodule and its third_party/versions.md row
-together (see ``third_party``). Release tags are the tags shaped like the
-pinned one: the same prefix, then X.Y.Z, so pre-releases are ignored; a
-pinned tag of another shape is skipped with a warning. The branch is
-``feature/bump-<dependency>-<tag>``, and a dependency whose branch exists is
+together (see ``third_party``). A release tag is shaped like the pinned tag:
+the same prefix, then X.Y.Z. The shape leaves pre-releases out. A pinned tag
+of another shape is skipped with a warning. The branch is
+``feature/bump-<dependency>-<tag>``. A dependency whose branch exists is
 skipped.
 
-The commit is created on the checked-out base through the REST Git database
-API, which can record a submodule commit, with no author or committer, so
-GitHub signs it. The pull requests carry a label, created when missing.
-Branches and pull requests created with the workflow's token start no
-workflow runs: the deps workflow is dispatched on the branch by hand, which
-builds and pins the image and then dispatches CI on it. Needs git, access to
-the upstream repositories and gh, authenticated with ``GH_TOKEN``.
+The module creates the commit on the checked-out base through the REST Git
+database API, which can record a submodule commit. The commit has no author
+or committer, so GitHub signs it. The pull requests carry a label, which the
+module creates when it is missing.
+
+Branches and pull requests that the workflow's token creates start no
+workflow runs. Someone dispatches the deps workflow on the branch by hand. That
+workflow builds and pins the image, then dispatches CI on the branch. The
+module needs git, access to the upstream repositories, and gh authenticated
+with ``GH_TOKEN``.
 
 Usage: python3 -m forge deps --bump-submodules --base BRANCH --label NAME
 """
@@ -146,7 +149,7 @@ class Base:
 def create_commit(
     base: Base, entry: third_party.Entry, tag: str, commit: str, message: str
 ) -> str:
-    """Creates the bump commit of an entry, unsigned by any author.
+    """Creates the bump commit of an entry, with no author, for GitHub to sign.
 
     Returns:
         The new commit.

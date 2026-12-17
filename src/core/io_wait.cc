@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a phase's IO figures are read. What they mean: see
+// This file reads a phase's IO figures. What they mean is in
 // include/umbra/core/io_wait.h.
 //
-// 1. At construction the meter finds the io.pressure file of umbra's
+// 1. At construction, the meter finds the io.pressure file of umbra's
 //    cgroup v2 (src/core/cgroup.h). A system with only cgroup v1 has none.
 // 2. A sample reads the `total` of that file's `some` line. The file is
-//    missing for the root cgroup and when the kernel has no PSI, and
-//    reading it fails when PSI is disabled at boot (psi=0); then the sample
-//    has no total.
-// 3. It also reads getrusage(RUSAGE_SELF), whose ru_majflt, ru_inblock and
-//    ru_oublock sum every thread of the process, living or joined.
+//    missing for the root cgroup and when the kernel has no PSI. Reading it
+//    fails when PSI is disabled at boot (psi=0). Then the sample has no
+//    total.
+// 3. A sample also reads getrusage(RUSAGE_SELF). Its ru_majflt, ru_inblock
+//    and ru_oublock sum every thread of the process, living or joined.
 // 4. Read() takes a second sample from the same file and subtracts. A
-//    counter never falls, so a fall can only be a misread, and gives 0.
+//    counter never falls. So a fall can only be a misread, and gives 0.
 
 #include "umbra/core/io_wait.h"
 
@@ -35,18 +35,19 @@ namespace {
 // own block size.
 constexpr std::uint64_t kBlockBytes = 512;
 
-// The io.pressure file of umbra's cgroup, or empty when it has none.
+// Returns the io.pressure file of umbra's cgroup, or empty when umbra has
+// no cgroup v2.
 std::string PressurePath() {
   const std::string directory = internal::CgroupDirectory();
   return directory.empty() ? std::string() : directory + "/io.pressure";
 }
 
-// `end` − `start`, or 0 when the counter fell.
+// Returns `end` − `start`, or 0 when the counter fell.
 std::uint64_t Growth(std::uint64_t start, std::uint64_t end) {
   return end >= start ? end - start : 0;
 }
 
-// A getrusage counter, which is never negative, as unsigned.
+// Returns a getrusage counter, which is never negative, as unsigned.
 std::uint64_t NonNegative(std::int64_t count) {
   return count < 0 ? 0 : static_cast<std::uint64_t>(count);
 }

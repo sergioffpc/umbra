@@ -1,16 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra log [job|task] [-f]``: the output of a task's invocations, the
-invocations of a job, or the farm's output as it comes.
+"""``penumbra log [job|task] [-f]`` shows output and invocations.
 
-- A task: each of its invocations under a header, its job, task, frames,
-  invocation, host, start → end and exit, then its output.
-- A job: its invocations as a table.
+The command shows one of three things:
+
+- For a task: each of its invocations, then its output. A header line
+  gives the job, the task, the frames, the invocation, the host, the start
+  → end and the exit.
+- For a job: its invocations, as a table.
 - With -f: the output of the given jobs, or of the whole farm, as it
-  comes, each line prefixed ``<job> <task> <host> |`` in an aligned
-  column, one color per job, and the engine's events as ``penumbra |``.
-  Colors are left out with --no-color, when NO_COLOR is set, or when
-  stdout is not a terminal (https://no-color.org/).
+  comes. A prefix ``<job> <task> <host> |`` starts each line, in an aligned
+  column, with one color per job. The engine's events start with
+  ``penumbra |``.
+
+The command leaves the colors out with --no-color, when NO_COLOR is set,
+or when stdout is not a terminal (https://no-color.org/).
 """
 
 import argparse
@@ -131,8 +135,10 @@ def log(arguments: argparse.Namespace) -> int:
 
 
 def follow(lines: Iterable[models.OutputLine], color: bool) -> None:
-    """Prints lines of the farm's output as they come, prefixed in an
-    aligned column, one color per job."""
+    """Prints lines of the farm's output as they come.
+
+    A prefix in an aligned column starts each line, with one color per job.
+    """
     width = 0
     colors: dict[int, int] = {}
     for line in lines:

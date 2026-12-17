@@ -1,20 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a cancel is confirmed
-// (include/umbra/coordinator/cancel_confirmation.h): a first Ctrl-C only
-// asks, a second within 5 s cancels, one after them asks again, and once a
-// run suspends or cancels no signal changes how.
+// Tests how the coordinator confirms a cancel
+// (include/umbra/coordinator/cancel_confirmation.h). The rule has three
+// parts:
 //
-// The rule alone first: RunControl takes the signals as their handler
-// does, and CancelConfirmation looks at them at times the test steps by
-// hand, its prompt the progress notice a sink of the test's records. Then the
-// coordinator's own confirmation, against a render node the test plays by
-// hand over an InMemoryNetwork (tests/coordinator/fake_render_node.h): a
-// first interrupt leaves the render going, a second cancels it, and an
-// interrupt during a suspend leaves it a suspend, which says how to
-// resume. Those tests record what the coordinator logs and notices, so
-// that they can wait for the prompt before they go on.
+// 1. A first Ctrl-C only asks. A second Ctrl-C within 5 s cancels the run.
+// 2. A Ctrl-C after those 5 s asks again.
+// 3. Once a run suspends or cancels, no signal changes how it stops.
+//
+// The first tests check the rule alone. RunControl takes the signals as
+// their handler does. CancelConfirmation reads them at times the test steps
+// by hand. A sink of the test's records takes the prompt, as the progress
+// notice.
+//
+// The later tests check the coordinator's own confirmation. The test plays a
+// render node by hand over an InMemoryNetwork
+// (tests/coordinator/fake_render_node.h). They show three cases:
+//
+// a. A first interrupt leaves the render going.
+// b. A second interrupt cancels the render.
+// c. An interrupt during a suspend leaves it a suspend. The last line says
+//    how to resume.
+//
+// These tests record what the coordinator logs and notices. So they can
+// wait for the prompt before they go on.
 
 #include "umbra/coordinator/cancel_confirmation.h"
 
@@ -52,10 +62,10 @@ using ::umbra::render::SignalTaken;
 using ::umbra::render::StopSignal;
 using TimePoint = std::chrono::steady_clock::time_point;
 
-// The prompt of a cancel pending with 5 s to go, as off a terminal.
+// The prompt of a pending cancel with 5 s to go, as written off a terminal.
 constexpr std::string_view kPrompt = "Ctrl-C again within 5 s to cancel";
 
-// The times `notice` was set among `notices`.
+// Counts how often `notice` appears among `notices`.
 std::size_t Occurrences(const std::vector<std::string>& notices,
                         std::string_view notice) {
   return static_cast<std::size_t>(std::ranges::count(notices, notice));
@@ -71,9 +81,10 @@ TEST(CancelPromptTest, CountsTheSecondsLeftUp) {
   EXPECT_EQ(CancelPrompt(milliseconds(0)), "Ctrl-C again within 1 s to cancel");
 }
 
-// One interrupt cancels nothing: the cancel is pending for 5 s of the
-// clock, and its prompt is the notice, set again only as its seconds
-// change, however often the coordinator looks, and taken away at the end.
+// One interrupt cancels nothing. The cancel is pending for 5 s of the
+// clock, and its prompt is the notice. The notice is set again only when
+// its seconds change, however often the coordinator looks. The notice is
+// cleared at the end.
 TEST(CancelConfirmationTest, AFirstInterruptOnlyAsks) {
   RunControl control;
   const TimePoint start;
@@ -108,7 +119,7 @@ TEST(CancelConfirmationTest, ASecondInterruptWithinFiveSecondsCancels) {
   EXPECT_EQ(control.requested(), RunStop::kCancel);
 }
 
-// Two interrupts between two looks confirm each other.
+// Two interrupts between two looks of the coordinator confirm each other.
 TEST(CancelConfirmationTest, TwoInterruptsAtOnceCancel) {
   RunControl control;
   CancelConfirmation confirmation;
@@ -118,8 +129,8 @@ TEST(CancelConfirmationTest, TwoInterruptsAtOnceCancel) {
   EXPECT_EQ(control.requested(), RunStop::kCancel);
 }
 
-// After 5 s with no second interrupt, the cancel lapses, and the next
-// interrupt asks again, for 5 s of its own; the prompt is set again.
+// A cancel lapses after 5 s with no second interrupt. The next interrupt
+// asks again, for 5 s of its own, and the prompt is set again.
 TEST(CancelConfirmationTest, ASecondInterruptAfterFiveSecondsAsksAgain) {
   RunControl control;
   const TimePoint start;
@@ -142,8 +153,9 @@ TEST(CancelConfirmationTest, ASecondInterruptAfterFiveSecondsAsksAgain) {
   EXPECT_EQ(Occurrences(shown.Notices(), kPrompt), 2U);
 }
 
-// The deadline comes first: a second interrupt the coordinator sees only
-// once the 5 s have passed asks again rather than cancels.
+// The deadline comes first. The coordinator may see a second interrupt
+// only after the 5 s have passed. That interrupt asks again, and does not
+// cancel.
 TEST(CancelConfirmationTest, AnInterruptSeenAfterTheDeadlineAsksAgain) {
   RunControl control;
   CancelConfirmation confirmation;
@@ -156,8 +168,8 @@ TEST(CancelConfirmationTest, AnInterruptSeenAfterTheDeadlineAsksAgain) {
   EXPECT_EQ(control.requested(), RunStop::kNone);
 }
 
-// Once the run suspends, an interrupt or another suspend changes nothing:
-// a suspend never becomes a cancel, and a pending cancel goes.
+// Once the run suspends, an interrupt or another suspend changes nothing.
+// A suspend never becomes a cancel, and a pending cancel is dropped.
 TEST(CancelConfirmationTest, ASuspendIsNeverCancelled) {
   RunControl control;
   CancelConfirmation confirmation;
@@ -193,8 +205,9 @@ class CancelConfirmationRunTest : public testing::Test {
   }
 };
 
-// What has a run checkpoint into `directory`, where a stale checkpoint
-// lies, its stops asked by `control`.
+// Configures a run to write its checkpoint into `directory`, and to take
+// its stops from `control`. The function first writes a stale checkpoint
+// there.
 scripted::Configure CheckpointedBy(RunControl& control,
                                    const std::filesystem::path& directory) {
   std::ofstream(directory / "checkpoint") << "an earlier checkpoint";
@@ -210,9 +223,9 @@ scripted::Configure CheckpointedBy(RunControl& control,
   };
 }
 
-// A first interrupt leaves the render going, its prompt noticed; a second
-// cancels it: the render node is told the run ended, and the checkpoint
-// is deleted.
+// A first interrupt leaves the render going, and the prompt is noticed. A
+// second interrupt cancels the render. The coordinator tells the render node
+// that the run ended, and deletes the checkpoint.
 TEST_F(CancelConfirmationRunTest, TheCoordinatorCancelsOnTheSecondInterrupt) {
   auto stage = StageRender::Open(scripted::StageOf(64));
   ASSERT_TRUE(stage.has_value());
@@ -240,9 +253,9 @@ TEST_F(CancelConfirmationRunTest, TheCoordinatorCancelsOnTheSecondInterrupt) {
   EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint"));
 }
 
-// An interrupt during a suspend changes nothing: the run is suspended, its
-// checkpoint written, and the last line says that the same command
-// resumes it.
+// An interrupt during a suspend changes nothing. The run suspends and
+// writes its checkpoint. The last line says that the same command resumes
+// the run.
 TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
   auto stage = StageRender::Open(scripted::StageOf(64));
   ASSERT_TRUE(stage.has_value());

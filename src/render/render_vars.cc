@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a RenderVar prim's sourceType, sourceName and dataType become the
-// quantity, the channels and the channel type umbra renders it with. What
-// each quantity is, and the table this reads, is in
-// include/umbra/render/render_vars.h.
+// How a RenderVar prim's attributes become what umbra renders. The
+// sourceType and sourceName give the var's source. The dataType gives its
+// channels and their type in the file. include/umbra/render/render_vars.h
+// says what each source is, and holds the table this file reads.
 
 #include "umbra/render/render_vars.h"
 
@@ -18,12 +18,12 @@
 namespace umbra::render {
 namespace {
 
-// The largest trailing count of a USD value type: the 4 of float4, or of
-// matrix4d, whose count is its side.
+// The largest trailing count of a USD value type. It is the 4 of float4,
+// and the 4 of matrix4d, whose count is the matrix's side.
 constexpr std::uint32_t kMaxTypeCount = 4;
 
-// The components of a quaternion (quatf, quath, quatd): a real part and an
-// imaginary vector of 3, though its type name carries no count.
+// The components of a quaternion (quatf, quath, quatd). A quaternion has a
+// real part and an imaginary vector of 3. Its type name carries no count.
 constexpr std::uint32_t kQuatComponents = 4;
 
 }  // namespace
@@ -47,8 +47,8 @@ std::uint32_t ComponentsOf(std::string_view data_type) {
     return kQuatComponents;
   }
   std::string_view name = data_type;
-  // Strip the letters of a precision suffix ("f", "h", "d") that follow
-  // the count, so that the count is the last character.
+  // Strip the precision suffix ("f", "h", "d") after the count. The count
+  // is then the last character.
   while (!name.empty() &&
          std::isalpha(static_cast<unsigned char>(name.back())) != 0 &&
          name.size() > 1 &&
@@ -64,8 +64,8 @@ std::uint32_t ComponentsOf(std::string_view data_type) {
   if (count < 1 || count > kMaxTypeCount) {
     return 1;
   }
-  // A matrix's count is the size of its side: an N×N matrix, or a frame
-  // (a 4×4 transform), holds N² values.
+  // A matrix's count is its side. An N×N matrix holds N² values. So does a
+  // frame, a 4×4 transform.
   const bool square = name.starts_with("matrix") || name.starts_with("frame");
   return square ? count * count : count;
 }

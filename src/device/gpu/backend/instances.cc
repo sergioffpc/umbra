@@ -5,13 +5,15 @@
 // instances.h for why a moving instance sits behind a motion transform.
 //
 // 1. Order the instances: still ones (one key) first, then moving ones.
-// 2. Still: one OptixInstance each, its transform the instance's only key
-//    in OptiX's 3×4 rows, pointing to the GAS.
-// 3. Moving: lay out an OptixMatrixMotionTransform per instance, on the
-//    host, byte by byte: its child (the GAS), its motion options and its
-//    keys, at a stride that fits the most keys; upload them, ask OptiX for
-//    the handle of each, and give each a record with the identity that
-//    points to that handle.
+// 2. Give each still instance one OptixInstance. Its transform is the
+//    instance's only key, in OptiX's 3×4 rows. It points to the GAS.
+// 3. For the moving instances:
+//    a. Lay out an OptixMatrixMotionTransform per instance, on the host,
+//       byte by byte. Each holds its child (the GAS), its motion options
+//       and its keys. The stride fits the most keys.
+//    b. Upload the motion transforms, and ask OptiX for the handle of each.
+//    c. Give each instance a record with the identity transform. The
+//       record points to the handle of its motion transform.
 // 4. After a rebuild of the GAS, patch the child handle in place, with one
 //    strided copy per kind of record.
 
@@ -31,7 +33,7 @@
 #include <vector>
 
 #include "accel.h"
-#include "held.h"
+#include "rows.h"
 #include "support.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/conversions.h"
@@ -48,11 +50,12 @@ using ext::cuda::Replace;
 
 namespace {
 
-// The record of `kind` that points to `handle`, whose results are in
-// `Space`, and places them in the world by `transform`, for row vectors: a
-// still instance's only key, from its prim's space, or, for a moving
-// instance, the identity of the world, since `handle` is then its motion
-// transform, which already gives the world.
+// The record of `kind` that points to `handle`. The results of `handle`
+// are in `Space`. The record places them in the world by `transform`, for
+// row vectors. For a still instance, `transform` is its only key, from its
+// prim's space. For a moving instance, `transform` is the world's identity.
+// `handle` is then the instance's motion transform, which already gives
+// the world.
 template <typename Space>
 OptixInstance RecordOf(const math::Transformd<Space, math::World>& transform,
                        RecordKind kind, OptixTraversableHandle handle) {
@@ -72,9 +75,9 @@ bool IsMoving(const device::Placement<Space>& instance) {
   return instance.to_world.size() > 1;
 }
 
-// Writes the bytes of `value` into `out` at `offset`, which must fit: how a
-// motion transform, whose keys trail past the end of its struct, is laid
-// out.
+// Writes the bytes of `value` into `out` at `offset`, which must fit. It
+// lays out a motion transform, whose keys trail past the end of its
+// struct.
 template <typename T>
 void Put(std::span<std::byte> out, std::size_t offset, const T& value) {
   const auto bytes = std::bit_cast<std::array<std::byte, sizeof(T)>>(value);
@@ -82,17 +85,17 @@ void Put(std::span<std::byte> out, std::size_t offset, const T& value) {
 }
 
 // The offset of the keys in an OptixMatrixMotionTransform. The struct
-// declares room for two keys; a transform with N keys extends past it, the
-// keys one after another.
+// declares room for two keys. A transform with N keys extends past the
+// struct, the keys one after another.
 constexpr std::size_t kKeysOffset =
     offsetof(OptixMatrixMotionTransform, transform);
 // The bytes of a key: a 3×4 matrix of floats.
 constexpr std::size_t kKeyBytes = 12 * sizeof(float);
 
-// The bytes from one motion transform to the next, for `moving`: the
-// header and the most keys any of them has, rounded up to
-// OPTIX_TRANSFORM_BYTE_ALIGNMENT, which every transform's address must
-// keep.
+// The bytes from one motion transform to the next, for `moving`. The
+// stride holds the header and the most keys any of them has. It is rounded
+// up to OPTIX_TRANSFORM_BYTE_ALIGNMENT, which every transform's address
+// must keep.
 template <typename Space>
 std::size_t TransformStride(
     std::span<const device::Placement<Space>* const> moving) {
@@ -106,8 +109,8 @@ std::size_t TransformStride(
 }
 
 // The motion transforms of `moving`, `stride` bytes apart, each pointing to
-// `child`: its keys equally spaced over the shutter, which OptiX
-// interpolates linearly at a ray's time.
+// `child`. Each transform's keys are equally spaced over the shutter. OptiX
+// interpolates them linearly at a ray's time.
 template <typename Space>
 std::vector<std::byte> TransformsOf(
     std::span<const device::Placement<Space>* const> moving, std::size_t stride,
@@ -150,8 +153,9 @@ Result<void> UploadStill(std::span<const device::Placement<Space>* const> still,
                  stream);
 }
 
-// The records that point to the motion transforms of `records`, already in
-// the GPU's memory: OptiX turns each transform's address into a handle.
+// The records that point to the motion transforms of `records`, which are
+// already in the GPU's memory. OptiX turns each transform's address into a
+// handle.
 Result<std::vector<OptixInstance>> MovingRecords(const InstanceRecords& records,
                                                  RecordKind kind,
                                                  const Gpu& gpu) {
@@ -172,8 +176,8 @@ Result<std::vector<OptixInstance>> MovingRecords(const InstanceRecords& records,
   return moving;
 }
 
-// Uploads the motion transforms of the moving instances and their records,
-// in that order, since a record needs the address of its transform.
+// Uploads the motion transforms of the moving instances, then their
+// records. A record needs the address of its transform.
 template <typename Space>
 Result<void> UploadMoving(
     std::span<const device::Placement<Space>* const> moving, RecordKind kind,
@@ -218,7 +222,8 @@ Result<void> UploadRecords(const OrderedInstances<Space>& ordered,
       });
 }
 
-// The instances ordered and uploaded: of prototypes and of lights.
+// The kinds of instance ordered and uploaded: of prototypes and of
+// lights.
 template OrderedInstances<math::Object> Order(
     std::span<const device::Instance> instances);
 // See the instances of prototypes.
@@ -235,8 +240,8 @@ template Result<void> UploadRecords(
 
 Result<void> PointAt(const InstanceRecords& records, OptixTraversableHandle gas,
                      cudaStream_t stream) {
-  // Writes `gas` into `count` places `stride` bytes apart from `first`: a
-  // 2D copy whose rows are one handle each.
+  // Writes `gas` into `count` places, `stride` bytes apart from `first`.
+  // It is a 2D copy whose rows are one handle each.
   const auto patch = [&](CUdeviceptr first, std::size_t stride,
                          std::uint32_t count) -> Result<void> {
     if (count == 0) {
@@ -255,8 +260,8 @@ Result<void> PointAt(const InstanceRecords& records, OptixTraversableHandle gas,
         },
         stream, "cannot point the instances at their GAS");
   };
-  // A still record's child is its traversableHandle; a motion transform's
-  // is its first field, at offset 0.
+  // A still record's child is its traversableHandle. A motion transform's
+  // child is its first field, at offset 0.
   return patch(records.still.address() +
                    offsetof(OptixInstance, traversableHandle),
                sizeof(OptixInstance), records.still_count)

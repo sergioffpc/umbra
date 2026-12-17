@@ -1,25 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a coordinator accepts its render nodes over TCP and a render node
-// connects to its coordinator; the handshake is in
-// include/umbra/cluster/transport.h.
+// How a coordinator accepts its render nodes over TCP, and how a render
+// node connects to its coordinator. include/umbra/cluster/transport.h owns
+// the handshake.
+//
+// The coordinator listens at the address it is given. When that address
+// is one of the machine's own, other than the loopback's, the coordinator
+// listens on the loopback too.
 //
 // The coordinator's Accept:
-// 1. Poll the listening sockets, at the address given and, for one address
-//    of the machine's other than the loopback's, on the loopback too, until
-//    the deadline; accept a connection on the first with one waiting.
-// 2. Read its hello. A refused one is warned about and closed, and the
-//    wait goes on.
-// 3. The connection gets keepalive, TCP_NODELAY and its buffers, and the
-//    next session id in its welcome.
-// 4. The challenge of the cluster token, then its answer, checked: that
-//    render node's Link is returned (include/umbra/cluster/token.h).
+// 1. Poll the listening sockets until the deadline. Accept a connection on
+//    the first socket that has one waiting.
+// 2. Read the connection's hello. The coordinator warns about a refused
+//    connection and closes it, and the wait goes on.
+// 3. Set keepalive, TCP_NODELAY and the buffers on the connection. Send the
+//    welcome with the next session id.
+// 4. Send the challenge of the cluster token, then check its answer
+//    (include/umbra/cluster/token.h). Return the render node's Link.
 //
-// The render node's Connect: open the connection, keepalive, TCP_NODELAY
-// and its buffers set before the connect; send the hello and wait for the
-// welcome, which gives the session id; answer the challenge and check the
-// verdict.
+// The render node's Connect:
+// 1. Open a socket, and set keepalive, TCP_NODELAY and the buffers.
+// 2. Connect to the coordinator.
+// 3. Send the hello, and wait for the welcome, which gives the session id.
+// 4. Answer the challenge, and check the verdict.
 
 #include "umbra/cluster/tcp_transport.h"
 
@@ -54,21 +58,26 @@ using core::Error;
 using Clock = std::chrono::steady_clock;
 
 // Whether an accept that failed with `error` ran out of descriptors or
-// memory: the connection waits in the queue until some are freed.
+// memory. The connection then waits in the queue until some are freed.
 bool IsOutOfResources(int error) {
   return error == EMFILE || error == ENFILE || error == ENOBUFS ||
          error == ENOMEM;
 }
 
-// Whether an accept that failed with `error` failed only for the one
-// connection it would have accepted, which the peer gave up on: the
-// listener goes on.
+// Whether an accept that failed with `error` leaves the listener usable.
+// The listener then goes on. The accept fails this way in four cases:
+//
+// - no connection waits (EAGAIN, EWOULDBLOCK);
+// - a signal interrupts it (EINTR);
+// - the peer gives up on its connection (ECONNABORTED, EPROTO);
+// - descriptors or memory run out (IsOutOfResources).
 bool IsTransient(int error) {
   return error == EAGAIN || error == EWOULDBLOCK || error == EINTR ||
          error == ECONNABORTED || error == EPROTO || IsOutOfResources(error);
 }
 
-// Opens a connection to `coordinator`, its socket options set.
+// Opens a connection to `coordinator`, with the socket options of a render
+// node's connection set.
 std::expected<std::unique_ptr<Connection>, Error> Dial(
     const Endpoint& coordinator) {
   const auto socket = OpenSocket();
@@ -86,9 +95,9 @@ std::expected<std::unique_ptr<Connection>, Error> Dial(
   return connection;
 }
 
-// Opens a connection to `coordinator`, greets it with `hello`, waits at
-// most `welcome_wait` for its welcome, and proves `token` to it, giving the
-// connection and the session id of the welcome.
+// Opens a connection to `coordinator` and greets it with `hello`. Waits at
+// most `welcome_wait` for the welcome, then proves `token` to the
+// coordinator. Returns the connection and the welcome's session id.
 std::expected<std::pair<std::unique_ptr<Connection>, std::uint32_t>, Error>
 OpenGreeted(const Endpoint& coordinator, const Greeting& hello,
             const std::optional<ClusterToken>& token,
@@ -122,7 +131,7 @@ OpenGreeted(const Endpoint& coordinator, const Greeting& hello,
 
 std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
     const Endpoint& where, std::optional<ClusterToken> token, Build build) {
-  // Each socket opened so far, closed when one fails.
+  // The sockets opened so far. They all close when one step fails.
   std::vector<int> sockets;
   const auto fail = [&sockets](Error error) {
     std::ranges::for_each(sockets, close);
@@ -142,7 +151,7 @@ std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
   if (!port.has_value()) {
     return fail(port.error());
   }
-  // Every address, 0.0.0.0, holds the loopback's already.
+  // The wildcard address 0.0.0.0 covers the loopback already.
   const Endpoint loopback{.address = kLoopback, .port = *port};
   if (where.address != Endpoint{}.address && !IsLoopback(where)) {
     if (auto also = listen_at(loopback); !also.has_value()) {
@@ -246,7 +255,7 @@ std::expected<std::optional<Link>, Error> TcpListener::Admit(
       !judged.has_value()) {
     return std::unexpected(judged.error());
   }
-  // A render node refused for its token leaves its session id to the next.
+  // A refused render node leaves its session id to the next render node.
   ++next_session_;
   UMBRA_LOG_DEBUG(kCluster, "render node {} connected from {}", session,
                   FormatEndpoint(peer));

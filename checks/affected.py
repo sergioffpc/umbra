@@ -4,20 +4,21 @@
 
 A translation unit of the compilation database is affected when it changed,
 or when it includes a changed file directly or through other project headers.
-Project includes are quoted, either relative to the including file or as
-"umbra/<module>/<header>.h" from include/; a test also includes the headers
-of the test-support libraries under tests/ by name. A change to a .clang-tidy
-file affects every translation unit below its directory.
+A project include is quoted. Its name is relative to the including file,
+or of the form "umbra/<module>/<header>.h" from include/. A test also
+includes the headers of the test-support libraries under tests/ by name. A
+change to a .clang-tidy file affects every translation unit below its
+directory.
 
 Only tracked sources of the repository count: generated sources in the build
 tree are not analyzed. Only umbra's own code is linted: the translation units
-of apps/umbra/ and src/, and through them the headers of include/; the tests
-and benchmarks are left out, as is apps/penumbra/, which is Python.
+of apps/umbra/ and src/, and through them the headers of include/. The tests
+and benchmarks are left out. So is apps/penumbra/, which is Python.
 
-The same graph selects the tests that a change needs (forge.test_selection):
-there every tracked translation unit counts, the tests' among them, and each
-leads to the CMake targets that compile it, which the compilation database
-names in the path of each object file.
+forge.test_selection uses the same graph to select the tests that a change
+needs. There every tracked translation unit counts, the tests' among them.
+Each one leads to the CMake targets that compile it. The compilation
+database names these targets in the path of each object file.
 
 Usage: python3 -m checks.affected [-p BUILD_DIR] [PATH...]
 """
@@ -83,10 +84,11 @@ def database_targets(build_dir: pathlib.Path) -> dict[str, set[str]]:
         build_dir: The build tree holding compile_commands.json.
 
     Returns:
-        For each tracked file of the repository that the compilation database
-        compiles, relative to its root, device code and the tests included,
-        the CMake targets whose object files it compiles to. A source that
-        several targets compile is in each of them.
+        The CMake targets whose object files each tracked source compiles
+        to, by source. The sources are the files of the repository that the
+        compilation database compiles, relative to its root. Device code and
+        the tests are among them. A source that several targets compile is
+        in each of them.
     """
     database = json.loads(
         (build_dir / "compile_commands.json").read_text(encoding="utf-8")
@@ -111,8 +113,8 @@ def includes(
 
     A name is looked up relative to the including file, then in include/.
     A test sees the headers of the test-support libraries it links by name,
-    from their directories under tests/: a name that neither lookup finds,
-    in a file under tests/, stands for each header of tests/ so named.
+    from their directories under tests/. In a file under tests/, a name that
+    neither lookup finds stands for each header of tests/ so named.
 
     Args:
         path: The including file, relative to the repository root.

@@ -1,32 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Benchmarks of opening a scene (see include/umbra/delegate/session.h).
+// Benchmarks of opening a session (include/umbra/delegate/session.h).
 // BM_SessionOpen times the two phases that turn a USD file into umbra's
-// own copy of it, before any device sees it: loading the stage, where
-// OpenUSD reads and composes the layers, and the first frame's sync, where
-// Hydra walks every prim and the delegate copies the meshes, instances,
-// lights and cameras into host memory, dicing each subdivision surface on
-// the way (docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md).
+// host copies, before any device sees them:
+// 1. The load: OpenUSD reads and composes the stage's layers.
+// 2. The first frame's sync: Hydra walks every prim. The render delegate
+//    copies the meshes, instances, lights and cameras into host memory. It
+//    dices each subdivision surface on the way
+//    (docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md).
 //
 // The macro benchmarks of `forge bench` (forge/bench_macro.py) measure the
-// same phases in a process of umbra's, whose start-up, the loading of
-// OpenUSD's plugins and the creation of the devices, they pay at every run.
-// This case opens the session again and again in one process, so its
-// numbers are the phases' alone: those a long render, or a frame of a shot
-// after the first, pays.
+// same phases in an umbra process. They pay umbra's start-up at every run:
+// the loading of OpenUSD's plugins and the creation of the devices. This
+// case opens the session again and again in one process. Its numbers are
+// thus the phases' alone. A long render pays those, as does each frame of
+// a shot after the first.
 //
-// It adds no timer: the time of an iteration is the sum of the two phases'
-// times as the session measured them, the figures `umbra render`'s stats
-// report (docs/adr/0023-phases-are-timed-and-reported.md). Each iteration
-// opens a session on a fresh CPU device and renders its first frame with
-// the scene's /Render/open settings, as a render node whose coordinator
-// hands it no pass, so that the commit and the render that follow the sync
-// cost little; neither is in the time.
+// The case adds no timer. The time of an iteration is the sum of the two
+// phases' times, as the session measured them. `umbra render` reports the
+// same figures in its stats (docs/adr/0023-phases-are-timed-and-reported.md).
+// Each iteration opens a session on a fresh CPU device. It renders the
+// first frame with the scene's /Render/open settings. It acts as a render
+// node whose coordinator hands out no pass. The commit and the render
+// after the sync thus cost little, and neither is in the time.
 //
-// The scenes are those forge/bench_scenes.py generates in
-// build/bench/scenes/, which `forge bench` generates before it runs the
-// cases: cloud, forest, subdiv and animated.
+// The scenes are cloud, forest, subdiv and animated. forge/bench_scenes.py
+// generates them in build/bench/scenes/. `forge bench` generates them
+// before it runs the cases.
 
 #include <benchmark/benchmark.h>
 
@@ -61,11 +62,11 @@
 namespace umbra::delegate {
 namespace {
 
-// The settings the case renders, as forge/bench_scenes.py names them.
+// The render settings of the case, as forge/bench_scenes.py names them.
 constexpr std::string_view kOpenSettings = "/Render/open";
 
-// What a render node's coordinator would hand out, were it to hand out no
-// pass: every product's feed is empty, and no partial film is ever due.
+// The passes of a render node whose coordinator hands out no pass. Every
+// product's feed is empty, and no partial film is ever due.
 class NoPasses final : public device::ProductPasses,
                        device::PassFeed,
                        device::FilmSchedule {
@@ -87,9 +88,10 @@ class NoPasses final : public device::ProductPasses,
   void AfterHandOver() override {}
 };
 
-// Sets the log's thresholds to warnings and errors, as umbra -q does, and
-// initializes the libraries a session uses, as umbra does at startup;
-// once per process. No log sink is installed, so nothing is written.
+// Sets the log's thresholds to warnings, so only warnings and errors pass.
+// Initializes the libraries that a session uses, as umbra does at
+// start-up. Runs once per process. No log sink is installed, so nothing is
+// written.
 std::expected<void, core::Error> Initialize() {
   static const std::expected<void, core::Error> initialized =
       []() -> std::expected<void, core::Error> {
@@ -106,6 +108,8 @@ std::expected<void, core::Error> Initialize() {
   return initialized;
 }
 
+// Measures the time to load a scene's stage and sync its first frame. It
+// also reports the triangles synced, and millions of them per second.
 void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
   if (const auto initialized = Initialize(); !initialized.has_value()) {
     state.SkipWithError(std::string(initialized.error().message()));
@@ -123,8 +127,8 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
                             .passes = &passes};
   double triangles = 0;
   for (auto _ : state) {
-    // A fresh device for each session: one that holds a scene's prims
-    // refuses them again.
+    // Each session takes a fresh device. A device that holds a scene's
+    // prims refuses them again.
     device::cpu::CpuDevice device(0);
     device::Device* const devices[] = {&device};
     auto session = OpenSession(path.string(), options, devices);
@@ -132,7 +136,7 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
       state.SkipWithError(std::string(session.error().message()));
       return;
     }
-    if (auto started = (*session)->StartFrame(1.0); !started.has_value()) {
+    if (auto started = (*session)->StartFrame(0, 1.0); !started.has_value()) {
       state.SkipWithError(std::string(started.error().message()));
       return;
     }

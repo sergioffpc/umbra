@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node's feed hands the passes of its blocks to its devices;
-// blocks are explained in include/umbra/remote/blocks.h.
+// How a render node's feed hands the passes of its blocks to its devices.
+// include/umbra/remote/blocks.h explains blocks.
 //
-// 1. BlockFeed::Take, under its lock, cuts a batch from the front of its
-//    first block, dropping the block once it is empty (Next). Holding
-//    nothing, it waits for Give or Stop, unless the feed has ended.
-// 2. Leave, like Stop, has every Take give nothing, but keeps the blocks,
-//    the first one cut where its devices stopped.
-// 3. TakeOrIdle, about to wait for the first time, releases the lock and
-//    has the device hand its film over (device::FeedIdle), then looks
-//    again: a block may have come meanwhile.
-// 4. With a board, a feed that holds nothing, and is not ended, looks at
-//    the board before it waits: while another feed of the frame holds
-//    passes, it gives none (after the device has handed its film over, as
-//    before a wait), so that the device renders that product meanwhile.
-//    Each change of what it holds is posted on the board, under its own
-//    lock and then the board's; Nudge wakes a Take waiting, which looks
-//    at the board again.
+// 1. BlockFeed::Take cuts a batch from the front of the first block, under
+//    the feed's lock. TakeFromFront drops the block once it is empty.
+//    When the feed holds nothing and has not ended, Take waits to be woken:
+//    by Give, Stop, Leave or Nudge.
+// 2. Leave, like Stop, has every Take give nothing. Leave keeps the blocks,
+//    though. The first block is cut where the devices stopped.
+// 3. TakeOrIdle is about to wait for the first time. It releases the lock
+//    and has the device hand its film over (device::FeedIdle). Then it
+//    looks again, since a block may have come meanwhile.
+// 4. With a board, a feed that holds nothing and has not ended looks at the
+//    board before it waits:
+//    a. While another feed of the frame holds passes, Take gives none. The
+//       device then renders that product meanwhile. The device first hands
+//       its film over, as before a wait.
+//    b. The feed posts each change of what it holds on the board. It takes
+//       its own lock, then the board's.
+//    c. Nudge wakes a waiting Take, which looks at the board again.
 
 #include "umbra/remote/blocks.h"
 
@@ -34,7 +36,7 @@
 
 namespace umbra::remote {
 
-void FeedBoard::Set(std::size_t index, std::uint64_t held) {
+void FeedBoard::Set(std::size_t index, std::uint32_t held) {
   const std::scoped_lock lock(mutex_);
   if (held_.size() <= index) {
     held_.resize(index + 1, 0);
@@ -57,14 +59,13 @@ BlockFeed::BlockFeed(FeedBoard* UMBRA_NULLABLE board, std::size_t index)
 
 void BlockFeed::Post() {
   if (board_ != nullptr) {
-    board_->Set(index_,
-                state_ == State::kOpen || state_ == State::kLast ? held_ : 0);
+    board_->Set(index_, HandedOut());
   }
 }
 
 void BlockFeed::Nudge() {
-  // Under the lock, so that a Take between its look and its wait sees the
-  // board as it is now, or is woken.
+  // Nudge takes the lock. So a Take between its look and its wait either
+  // sees the board as it is now, or is woken.
   const std::scoped_lock lock(mutex_);
   arrived_.notify_all();
 }
@@ -75,9 +76,13 @@ bool BlockFeed::IsOver() const {
          (state_ == State::kLast && blocks_.empty());
 }
 
-bool BlockFeed::HasAtHand() const {
+std::uint32_t BlockFeed::AtHand() const {
   const std::scoped_lock lock(mutex_);
-  return (state_ == State::kOpen || state_ == State::kLast) && held_ > 0;
+  return HandedOut();
+}
+
+std::uint32_t BlockFeed::HandedOut() const {
+  return state_ == State::kOpen || state_ == State::kLast ? held_ : 0;
 }
 
 void BlockFeed::Give(device::PassBatch block) {
@@ -127,12 +132,12 @@ device::PassBatch BlockFeed::TakeOrIdle(std::uint32_t size,
 
 device::PassBatch BlockFeed::Taken(std::uint32_t size,
                                    device::FeedIdle* UMBRA_NULLABLE idle) {
-  // Locked and unlocked by hand, around the wait and the idle call, so
-  // that the analysis of the lock follows it; the condition variable waits
-  // on the mutex itself.
+  // Taken locks and unlocks the mutex by hand, around the wait and the idle
+  // call. So the analysis of the lock can follow it. The condition variable
+  // waits on the mutex itself.
   mutex_.lock();
-  // The device is called before the first wait only: once it has handed
-  // its film over, it holds nothing more until its next batch.
+  // Taken calls the device before the first wait only. Once the device
+  // hands its film over, it holds nothing more until its next batch.
   bool idled = idle == nullptr;
   while (true) {
     const Step step = Next(size);
@@ -147,7 +152,7 @@ device::PassBatch BlockFeed::Taken(std::uint32_t size,
       arrived_.wait(mutex_);
       continue;
     }
-    // kReturn's batch, or, under kMoveOn, none for now.
+    // The batch of kReturn, or none for now under kMoveOn.
     mutex_.unlock();
     return step.batch;
   }
@@ -169,7 +174,7 @@ BlockFeed::Step BlockFeed::Next(std::uint32_t size) {
   return {.then = Then::kWait, .batch = {}};
 }
 
-std::uint64_t BlockFeed::taken() const {
+std::uint32_t BlockFeed::taken() const {
   const std::scoped_lock lock(mutex_);
   return taken_;
 }

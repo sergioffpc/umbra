@@ -3,10 +3,11 @@
 #
 # The GPU's render and its id faults against the CPU's, through the GPU
 # module of the build tree: they need a GPU. The renders are compared by the
-# integrator's test of two devices' films.
+# integrator's test of two device films.
 
 umbra_add_test(umbra_device_gpu_tests SOURCES id_fault_test.cc module_test.cc
-               DEPENDS device::gpu device::cpu ext::embree LABELS gpu)
+               DEPENDS camera device::gpu device::cpu ext::embree film
+                       integrator sampling spectrum LABELS gpu)
 target_compile_definitions(
   umbra_device_gpu_tests PRIVATE
   UMBRA_GPU_MODULE_PATH="$<TARGET_FILE:umbra_device_gpu_backend>")

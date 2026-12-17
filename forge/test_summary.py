@@ -2,14 +2,21 @@
 # Copyright The Umbra Authors
 """Writes the failed tests of a JUnit report to the job's summary.
 
-Reads the JUnit report that ``forge check --junit FILE`` has ctest write, one
-test case per test, and writes a Markdown table of those that failed: the
-test, how it failed (ctest's message, such as Failed or Timeout) and the file
-and line of its first failure, read from its output, where GoogleTest prints
-``file:line: Failure``. Under GitHub Actions the table goes to the job's
-summary (GITHUB_STEP_SUMMARY); elsewhere it is printed. A missing report is
-said, and is not a failure: the build failed before the tests ran, and the
-check step has failed already.
+The command reads the JUnit report that ``forge check --junit FILE`` has
+ctest write, one test case per test. It writes a Markdown table of the
+tests that failed. Each row holds these cells:
+
+- the test;
+- how it failed: ctest's message, such as Failed or Timeout;
+- the file and line of its first failure.
+
+The file and line come from the test's output, where GoogleTest prints
+``file:line: Failure``. Under GitHub Actions, the table goes to the job's
+summary (GITHUB_STEP_SUMMARY). Elsewhere, it is printed.
+
+The summary says when the report is missing, and that is not a failure.
+The build then failed before the tests ran, and the check step has failed
+already.
 
 Usage: python3 -m forge check --summary FILE
 """
@@ -25,8 +32,8 @@ from checks import sources
 from forge import github
 
 TITLE = "Failed tests"
-# Where a test failed, as GoogleTest prints it, or a sanitizer's or a
-# compiler's ``file:line:column: error``.
+# Where a test failed, as GoogleTest prints it. A sanitizer's or a
+# compiler's ``file:line:column: error`` also matches.
 FAILURE = re.compile(
     r"^(?P<file>[^\s:][^:\n]*):(?P<line>\d+):(?:\d+:)? ?"
     r"(?:Failure|error)\b",
@@ -40,9 +47,10 @@ class FailedTest:
 
     Attributes:
         name: The test's name, as ctest knows it.
-        how: How it failed, as ctest says: Failed, Timeout, a signal...
+        how: How the test failed, as ctest says: Failed, Timeout, a
+            signal...
         where: ``file:line`` of its first failure, relative to the
-            repository root; empty when its output names none.
+            repository root. Empty when its output names none.
     """
 
     name: str
@@ -51,8 +59,11 @@ class FailedTest:
 
 
 def first_failure(output: str) -> str:
-    """Returns ``file:line`` of the first failure in a test's output, the
-    file relative to the repository root; empty when there is none."""
+    """Returns ``file:line`` of the first failure in a test's output.
+
+    The file is relative to the repository root. The result is empty when
+    there is no failure.
+    """
     match = FAILURE.search(output)
     if match is None:
         return ""

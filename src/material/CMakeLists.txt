@@ -7,4 +7,7 @@ umbra_add_module(
   base_color.cc
   DEPENDS
   core
-  device)
+  device
+  math
+  sampling
+  spectrum)

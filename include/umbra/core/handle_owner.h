@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The owner of a library's handle, which releases it with the library's
-// function. Header-only: the bridges linked into the GPU module, which links
-// no umbra module, own their handles with it too.
+// The owner of a library's handle. It releases the handle with the
+// library's function. It is header-only, because the GPU module links no
+// umbra module. The bridges linked into the GPU module own their handles
+// with it too.
 
 #pragma once
 
@@ -15,10 +16,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::core {
 
-// Owns a `Handle`, a pointer or an integer whose value-initialized value
-// (null, 0) means none, and calls `Release` on it when it is destroyed or
-// replaced. `Release` cannot fail, or logs its failure: an owner whose
-// release can fail and must say so has a Destroy of its own.
+// Owns a `Handle`, and calls `Release` on it when destroyed or replaced.
+// The handle is a pointer or an integer. Its value-initialized value, null
+// or 0, means none.
+//
+// `Release` cannot fail, or logs its failure. An owner whose release can
+// fail, and must say so, has a Destroy of its own.
 template <typename Handle, auto Release>
 class UMBRA_OWNER HandleOwner {
  public:
@@ -27,10 +30,10 @@ class UMBRA_OWNER HandleOwner {
   explicit HandleOwner(Handle handle) : handle_(handle) {}
   HandleOwner(const HandleOwner&) = delete;
   HandleOwner& operator=(const HandleOwner&) = delete;
-  // Takes `other`'s handle and leaves it owning none.
+  // Takes `other`'s handle, and leaves `other` owning none.
   HandleOwner(HandleOwner&& other) noexcept
       : handle_(std::exchange(other.handle_, Handle{})) {}
-  // Releases its own handle and takes `other`'s, leaving it owning none.
+  // Releases its own handle and takes `other`'s. `other` then owns none.
   HandleOwner& operator=(HandleOwner&& other) noexcept {
     if (this != &other) {
       reset(std::exchange(other.handle_, Handle{}));
@@ -40,11 +43,11 @@ class UMBRA_OWNER HandleOwner {
   // Releases its handle, if any.
   ~HandleOwner() { reset(); }
 
-  // The handle, still owned; none when it owns none.
+  // Gives the handle, still owned. It gives none when it owns none.
   [[nodiscard]] Handle get() const { return handle_; }
 
-  // Releases the handle it owns, if any, and owns `handle` instead; Release
-  // is never called on none.
+  // Releases the handle it owns, if any, and owns `handle` instead. It
+  // never calls Release on none.
   void reset(Handle handle = Handle{}) {
     if (const Handle released = std::exchange(handle_, handle);
         released != Handle{}) {

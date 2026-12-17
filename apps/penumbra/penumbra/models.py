@@ -1,20 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The engine's API as Pydantic models: the contract between the engine, its
-agents and its clients.
+"""The engine's API as Pydantic models.
 
-The engine serves them as JSON over HTTP, and validates every request
-against them. The models of the public API, which the command line and any
-client use, describe jobs, tasks, invocations and hosts; those of the
-agents are internal to a release, since an engine and its agents are of one
+The models are the contract between the engine, its agents and its
+clients. The engine serves them as JSON over HTTP, and validates every
+request against them.
+
+The models of the public API describe jobs, tasks, invocations and hosts.
+The command line and any other client use them. The models of the agents'
+API are internal to a release, since an engine and its agents are of one
 version (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
 
-A job is what a user submits: a scene and the options of ``umbra render``
-that choose its frames and where they go, split into tasks. A task is one
-run, ``umbra render --frames=a..b``, in a run directory of its own. Each
-process that runs a task on a host is an invocation of it: a task
-suspended and resumed, or retried, has several
-(docs/adr/0054-penumbra-is-umbras-render-farm-manager.md).
+The terms come from docs/adr/0054-penumbra-is-umbras-render-farm-manager.md:
+
+- A job is what a user submits: a scene and the options of ``umbra
+  render`` that choose its frames and where they go, split into tasks.
+- A task is one run, ``umbra render --frames=a..b``, in a run directory of
+  its own.
+- An invocation is one process that runs a task on a host. A task that is
+  suspended and resumed, or retried, has several.
 """
 
 import enum
@@ -27,14 +31,15 @@ class TaskState(enum.StrEnum):
 
     # Waiting for a host.
     QUEUED = "queued"
-    # An invocation of it runs on a host.
+    # An invocation of the task runs on a host.
     RUNNING = "running"
     # It rendered every frame: umbra exited with 0.
     COMPLETED = "completed"
-    # It failed with 2, or with 1 or a signal past its retries.
+    # It failed with 2, or with 1, a signal or another status past its
+    # retries.
     FAILED = "failed"
-    # It was stopped: suspended to its checkpoint, or taken out of the
-    # queue. Rendering the job again resumes it.
+    # Someone stopped it. A running task suspends to its checkpoint, and a
+    # queued one leaves the queue. Rendering the job again resumes it.
     STOPPED = "stopped"
     # Someone on its host cancelled it: umbra exited with 130.
     CANCELLED = "cancelled"
@@ -45,7 +50,7 @@ ACTIVE_TASK_STATES = frozenset({TaskState.QUEUED, TaskState.RUNNING})
 
 
 class JobState(enum.StrEnum):
-    """Where a job is, as its tasks are."""
+    """Where a job is, from the states of its tasks."""
 
     # No task runs, and some wait for a host.
     QUEUED = "queued"
@@ -53,9 +58,9 @@ class JobState(enum.StrEnum):
     RUNNING = "running"
     # Every task completed.
     COMPLETED = "completed"
-    # None is active, and some failed or were cancelled.
+    # No task is active, and some failed or were cancelled.
     FAILED = "failed"
-    # None is active or failed, and some were stopped.
+    # No task is active, failed or cancelled, and some were stopped.
     STOPPED = "stopped"
 
 
@@ -64,28 +69,29 @@ class HostState(enum.StrEnum):
 
     # It takes tasks.
     ENABLED = "enabled"
-    # Taken out of the farm by ``penumbra host disable``.
+    # ``penumbra host disable`` took it out of the farm.
     DISABLED = "disabled"
-    # Taken out after K host faults in a row, until enabled.
+    # The engine took it out after K host faults in a row. It stays out
+    # until someone enables it.
     QUARANTINED = "quarantined"
 
 
 class InvocationState(enum.StrEnum):
     """Where an invocation is in its life."""
 
-    # Its container was handed to the host, and runs.
+    # The engine handed it to the host, and its container runs.
     RUNNING = "running"
     # It exited, with its exit status.
     EXITED = "exited"
-    # Its host was silent for L: the task was queued again.
+    # Its host was silent for L. The task is queued again, unless stopped.
     LOST = "lost"
-    # It never ran, for a fault of its host's own: an image it could not
-    # pull, a container it could not start.
+    # It never ran, for a fault of its host's own. The host could not pull
+    # the image, or could not start the container.
     FAULTED = "faulted"
 
 
 class Model(pydantic.BaseModel):
-    """A model of the API: unknown fields are refused."""
+    """A model of the API. It refuses unknown fields."""
 
     model_config = pydantic.ConfigDict(extra="forbid")
 
@@ -140,8 +146,10 @@ class TaskSubmission(Model):
 
 
 class JobSubmission(Model):
-    """A job, resolved by its client: the engine checks only what its own
-    state shows."""
+    """A job that its client resolved.
+
+    The engine checks only what its own state shows.
+    """
 
     name: str = pydantic.Field(min_length=1, description="The job's name.")
     user: str = pydantic.Field(
@@ -255,8 +263,8 @@ class OutputKind(enum.StrEnum):
 
     # A line an invocation wrote.
     OUTPUT = "output"
-    # A line of the engine's: a task done, retried, lost, a host
-    # quarantined.
+    # An event of the engine, such as a task done, retried or lost, or a
+    # host quarantined.
     EVENT = "event"
 
 
@@ -286,7 +294,11 @@ class Introduction(Model):
 
 
 class Welcome(Model):
-    """The engine's answer to an introduction: what the agent needs."""
+    """The engine's answer to an introduction: what the agent needs.
+
+    It holds the heartbeat period H, the fencing F, the grace period and
+    the farm's mounts.
+    """
 
     heartbeat: float
     fence: float
@@ -306,7 +318,7 @@ class Heartbeat(Model):
 
 
 class HeartbeatAnswer(Model):
-    """The engine's answer to a heartbeat: its orders."""
+    """The engine's answer to a heartbeat, which carries its orders."""
 
     stop: bool = pydantic.Field(
         description="Whether to stop the invocation of the heartbeat."
@@ -349,7 +361,7 @@ class Report(Model):
 
 
 class Acknowledgement(Model):
-    """The engine has recorded what it was told."""
+    """The engine's answer that it recorded a call."""
 
     acknowledged: bool = True
 

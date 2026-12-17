@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the tilt factor, the inclination and the TILT parser of
-// src/delegate/ies_tilt.h. A tilt factor is right when it is exactly the
-// file's factor at a tilt angle, linear between two angles, and held
-// beyond the first and the last: these are the three cases of the
-// interpolation, so together they fix it everywhere. The inclination is
-// right when it is the angle between the light's -Z axis and gravity for
-// rotations whose answer is known by hand (0, 60, 90 and 180 degrees, on
-// Y-up and Z-up stages), and when a matrix's scale and translation change
-// nothing. The parser is right when it reads each form of the TILT line
-// (NONE, INCLUDE, a file name) and refuses each way data can break LM-63
-// (geometry, angle order and range, negative factors, counts that do not
-// match the values).
+// Tests the tilt factor, the inclination and the TILT parser of
+// src/delegate/ies_tilt.h.
+//
+// - The tilt factor is right when it has three properties. It is exactly
+//   the file's factor at a tilt angle. It is linear between two angles. It
+//   holds beyond the first and the last angle. These are the three cases of
+//   the interpolation, so together they fix it everywhere.
+// - The inclination is right when it is the angle between the light's -Z
+//   axis and gravity. Rotations of 0, 60, 90 and 180 degrees, on Y-up and
+//   Z-up stages, have answers known by hand. A matrix's scale and
+//   translation change nothing.
+// - The parser is right when it reads each form of the TILT line: NONE,
+//   INCLUDE and a file name. It must also refuse each way data can break
+//   LM-63: the geometry, the angles' order and range, negative factors, and
+//   counts that do not match the values.
 
 #include "ies_tilt.h"
 
@@ -24,56 +27,69 @@
 #include <string_view>
 
 #include "gf.h"
+#include "umbra/core/quantity.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 
 namespace umbra::delegate::internal {
 namespace {
 
-// A lamp whose output falls from 1 when hanging down to 0.6 when level and
-// 0.2 when pointing up.
+// Converts `degrees`, as a file and these tests write angles, into
+// radians.
+constexpr core::Radians<double> Angle(double degrees) {
+  return core::ToRadians(core::Degrees<double>(degrees));
+}
+
+// A lamp whose output falls from 1 when it hangs down, to 0.6 when level,
+// to 0.2 when it points up.
 const IesTilt kTilt{
     .geometry = 1,
-    .angles = {0.0F, 90.0F, 180.0F},
+    .angles = {Angle(0.0), Angle(90.0), Angle(180.0)},
     .factors = {1.0F, 0.6F, 0.2F},
 };
 
-// At a tilt angle the factor is the file's, with no interpolation error.
+// The factor at a tilt angle is the file's, with no interpolation error.
+// The case is each of the three angles.
 TEST(IesTiltFactorTest, IsTheFactorOfATiltAngle) {
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 0.0), 1.0F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 90.0), 0.6F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 180.0), 0.2F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(0.0)), 1.0F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(90.0)), 0.6F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(180.0)), 0.2F);
 }
 
-// Midway and a quarter of the way between two angles, the factor is
-// midway and a quarter of the way between theirs.
+// The factor is linear between two angles. Midway and a quarter of the way
+// between two angles, it is midway and a quarter of the way between theirs.
 TEST(IesTiltFactorTest, InterpolatesLinearlyBetweenTiltAngles) {
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 45.0), 0.8F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 135.0), 0.4F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, 22.5), 0.9F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(45.0)), 0.8F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(135.0)), 0.4F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(kTilt, Angle(22.5)), 0.9F);
 }
 
+// The factor holds outside the angles. Below 30° it is the first factor,
+// and above 60° the last.
 TEST(IesTiltFactorTest, HoldsTheFactorOfTheFirstOrLastAngleBeyondThem) {
   const IesTilt tilt{
       .geometry = 1,
-      .angles = {30.0F, 60.0F},
+      .angles = {Angle(30.0), Angle(60.0)},
       .factors = {0.5F, 0.7F},
   };
-  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, 0.0), 0.5F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, 180.0), 0.7F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, Angle(0.0)), 0.5F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, Angle(180.0)), 0.7F);
 }
 
+// A table of one angle gives one factor at every inclination. The case is
+// 0° and 120°, on either side of the single angle at 45°.
 TEST(IesTiltFactorTest, IsConstantForASingleAngle) {
-  const IesTilt tilt{.geometry = 2, .angles = {45.0F}, .factors = {0.8F}};
-  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, 0.0), 0.8F);
-  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, 120.0), 0.8F);
+  const IesTilt tilt{.geometry = 2, .angles = {Angle(45.0)}, .factors = {0.8F}};
+  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, Angle(0.0)), 0.8F);
+  EXPECT_FLOAT_EQ(IesTiltFactor(tilt, Angle(120.0)), 0.8F);
 }
 
 // A light's placement in the world, as the delegate samples it.
 using LightToWorld = math::Transformd<math::Light, math::World>;
 
-// The transform for row vectors whose numbers, row-major, are `numbers`
-// (see include/umbra/math/transform.h): the third row is the image of +Z.
+// Builds the transform for row vectors whose numbers, row-major, are
+// `numbers` (see include/umbra/math/transform.h). The third row is the
+// image of +Z.
 LightToWorld Rows(const std::array<double, 16>& numbers) {
   return TransformOfRows<math::Light, math::World>(numbers);
 }
@@ -88,8 +104,8 @@ constexpr std::array<double, 16> kRotateXBy90{
     0.0, 0.0,  0.0, 1.0,
 };
 
-// A rotation by -90 degrees about X: -Z turns to -Y. Scaled by 2 and
-// translated, which change nothing.
+// A rotation by -90 degrees about X: -Z turns to -Y. The transform also
+// scales by 2 and translates, which change nothing.
 constexpr std::array<double, 16> kRotateXByMinus90{
     2.0, 0.0, 0.0,  0.0,  //
     0.0, 0.0, -2.0, 0.0,  //
@@ -107,26 +123,39 @@ constexpr std::array<double, 16> kRotateYBy60{
     0.0,    0.0, 0.0,     1.0,
 };
 
-// An unrotated light's -Z axis is the down direction of a Z-up stage.
+// Returns the inclination, in degrees, of a light placed by
+// `light_to_world` on a stage whose up is `up_axis`.
+double InclinationInDegrees(const LightToWorld& light_to_world,
+                            UpAxis up_axis) {
+  return core::ToDegrees(IesInclination(light_to_world, up_axis)).Value();
+}
+
+// The inclination is 0 when the nadir points down. An unrotated light's -Z
+// axis is the down direction of a Z-up stage.
 TEST(IesInclinationTest, IsZeroForALightFacingDownAZUpStage) {
-  EXPECT_NEAR(IesInclination(kIdentity, UpAxis::kZ), 0.0, 1e-9);
+  EXPECT_NEAR(InclinationInDegrees(kIdentity, UpAxis::kZ), 0.0, 1e-9);
 }
 
-// On a Y-up stage, -Z is horizontal: the light aims level.
+// The inclination is 90° when the light aims level. On a Y-up stage, an
+// unrotated light's -Z is horizontal.
 TEST(IesInclinationTest, IsLevelForAnUnrotatedLightOnAYUpStage) {
-  EXPECT_NEAR(IesInclination(kIdentity, UpAxis::kY), 90.0, 1e-9);
+  EXPECT_NEAR(InclinationInDegrees(kIdentity, UpAxis::kY), 90.0, 1e-9);
 }
 
-// Rotations whose inclination is known by hand, one of them scaled and
-// translated: the nadir is a direction, so only the rotation counts.
+// The inclination follows the light's rotation, and only the rotation. The
+// case is rotations whose inclination is known by hand. One of them is
+// also scaled and translated, which the nadir, a direction, ignores.
 TEST(IesInclinationTest, FollowsTheLightsRotation) {
-  EXPECT_NEAR(IesInclination(Rows(kRotateXBy90), UpAxis::kY), 180.0, 1e-9);
-  EXPECT_NEAR(IesInclination(Rows(kRotateXByMinus90), UpAxis::kY), 0.0, 1e-9);
-  EXPECT_NEAR(IesInclination(Rows(kRotateYBy60), UpAxis::kZ), 60.0, 1e-9);
-  EXPECT_NEAR(IesInclination(Rows(kRotateYBy60), UpAxis::kY), 90.0, 1e-9);
+  EXPECT_NEAR(InclinationInDegrees(Rows(kRotateXBy90), UpAxis::kY), 180.0,
+              1e-9);
+  EXPECT_NEAR(InclinationInDegrees(Rows(kRotateXByMinus90), UpAxis::kY), 0.0,
+              1e-9);
+  EXPECT_NEAR(InclinationInDegrees(Rows(kRotateYBy60), UpAxis::kZ), 60.0, 1e-9);
+  EXPECT_NEAR(InclinationInDegrees(Rows(kRotateYBy60), UpAxis::kY), 90.0, 1e-9);
 }
 
-// A degenerate matrix gives 0 rather than the NaN of acos(0 / 0).
+// A degenerate matrix gives an inclination of 0, rather than the NaN of
+// acos(0 / 0). The case is a matrix that flattens Z.
 TEST(IesInclinationTest, IsZeroWhenTheNadirHasNoLength) {
   // Flattened along Z.
   constexpr std::array<double, 16> kFlat{
@@ -135,17 +164,19 @@ TEST(IesInclinationTest, IsZeroWhenTheNadirHasNoLength) {
       0.0, 0.0, 0.0, 0.0,  //
       0.0, 0.0, 0.0, 1.0,
   };
-  EXPECT_EQ(IesInclination(Rows(kFlat), UpAxis::kY), 0.0);
+  EXPECT_EQ(IesInclination(Rows(kFlat), UpAxis::kY), Angle(0.0));
 }
 
 // The header of a profile, before its TILT line.
 constexpr std::string_view kHeader =
     "IESNA:LM-63-2002\r\n[TEST] tilt\r\n[MANUFAC] umbra\r\n";
 
-// What follows the TILT data of a profile: its photometry.
+// The photometry that follows the TILT data of a profile.
 constexpr std::string_view kPhotometry =
     "1 1000 1 2 1 1 2 0 0 0\n1 1 100\n0 90\n0\n100 50\n";
 
+// TILT=NONE reads as no TILT data. The line ends with \r\n, as the
+// header's lines do.
 TEST(ParseIesTiltLineTest, ReadsNone) {
   const std::string profile =
       std::format("{}TILT=NONE\r\n{}", kHeader, kPhotometry);
@@ -154,8 +185,9 @@ TEST(ParseIesTiltLineTest, ReadsNone) {
   EXPECT_EQ(*line, IesTiltLine(IesTiltNone{}));
 }
 
-// Commas, spaces and line breaks all separate values, and the data may
-// break its lines anywhere; the photometry after it is left alone.
+// Included data reads whatever separates its values. Commas, spaces and
+// line breaks all separate values, and the data may break its lines
+// anywhere. The photometry after the data is left alone.
 TEST(ParseIesTiltLineTest, ReadsIncludedData) {
   const std::string profile = std::format(
       "{}TILT=INCLUDE\r\n1\r\n3\r\n0, 90 ,180\r\n1.0 0.6\r\n0.2\r\n{}", kHeader,
@@ -165,7 +197,8 @@ TEST(ParseIesTiltLineTest, ReadsIncludedData) {
   EXPECT_EQ(*line, IesTiltLine(kTilt));
 }
 
-// The name is the rest of the line, trimmed, inner spaces kept.
+// A TILT file's name is the rest of the line, trimmed. The spaces inside
+// the name are kept.
 TEST(ParseIesTiltLineTest, ReadsTheNameOfATiltFile) {
   const std::string profile =
       std::format("{}TILT= lamp tilt.dat \r\n{}", kHeader, kPhotometry);
@@ -174,10 +207,12 @@ TEST(ParseIesTiltLineTest, ReadsTheNameOfATiltFile) {
   EXPECT_EQ(*line, IesTiltLine(IesTiltFile{.name = "lamp tilt.dat"}));
 }
 
+// A profile must have a TILT line. The case is a header alone.
 TEST(ParseIesTiltLineTest, FailsWithoutATiltLine) {
   EXPECT_FALSE(ParseIesTiltLine(kHeader).has_value());
 }
 
+// The geometry must be 1, 2 or 3. The case is a geometry of 4.
 TEST(ParseIesTiltLineTest, FailsOnAGeometryOutsideOneToThree) {
   const std::string profile =
       std::format("{}TILT=INCLUDE\n4\n2\n0 90\n1 1\n{}", kHeader, kPhotometry);
@@ -186,8 +221,9 @@ TEST(ParseIesTiltLineTest, FailsOnAGeometryOutsideOneToThree) {
   EXPECT_TRUE(line.error().contains("geometry")) << line.error();
 }
 
-// Descending, repeated, above 180 and negative angles: each would break
-// the binary search or the range of an inclination.
+// The angles must strictly ascend within 0 and 180. The cases are
+// descending, repeated, above 180 and negative angles. Each would break the
+// binary search or the range of an inclination.
 TEST(ParseIesTiltLineTest, FailsOnAnglesThatDoNotAscendWithinZeroAnd180) {
   for (const std::string_view angles : {"90 0", "0 0", "0 190", "-5 90"}) {
     const std::string profile = std::format("{}TILT=INCLUDE\n1\n2\n{}\n1 1\n{}",
@@ -198,6 +234,7 @@ TEST(ParseIesTiltLineTest, FailsOnAnglesThatDoNotAscendWithinZeroAnd180) {
   }
 }
 
+// A factor must not be negative. The case is a factor of -0.5.
 TEST(ParseIesTiltLineTest, FailsOnANegativeFactor) {
   const std::string profile = std::format(
       "{}TILT=INCLUDE\n1\n2\n0 90\n1 -0.5\n{}", kHeader, kPhotometry);
@@ -206,7 +243,8 @@ TEST(ParseIesTiltLineTest, FailsOnANegativeFactor) {
   EXPECT_TRUE(line.error().contains("factors")) << line.error();
 }
 
-// A count of 0, a negative count, and a count above the values left.
+// The count must match the values that follow. The cases are a count of 0,
+// a negative count, and a count above the values left.
 TEST(ParseIesTiltLineTest, FailsOnACountWithoutAsManyValues) {
   for (const std::string_view data :
        {"1\n0\n", "1\n-2\n", "1\n3\n0 90 180\n1"}) {
@@ -218,6 +256,7 @@ TEST(ParseIesTiltLineTest, FailsOnACountWithoutAsManyValues) {
   }
 }
 
+// The count must be an integer. The case is a count of 2.0.
 TEST(ParseIesTiltLineTest, FailsOnACountThatIsNotAnInteger) {
   const std::string profile = std::format(
       "{}TILT=INCLUDE\n1\n2.0\n0 90\n1 1\n{}", kHeader, kPhotometry);
@@ -226,8 +265,8 @@ TEST(ParseIesTiltLineTest, FailsOnACountThatIsNotAnInteger) {
   EXPECT_TRUE(line.error().contains("integer")) << line.error();
 }
 
-// The photometry starts after included data only when INCLUDE follows the
-// equals sign at once.
+// INCLUDE means included data only when it follows the equals sign at
+// once. After a space, INCLUDE reads as the name of a TILT file.
 TEST(ParseIesTiltLineTest, ReadsIncludeAfterASpaceAsTheNameOfAFile) {
   const std::string profile =
       std::format("{}TILT= INCLUDE\n{}", kHeader, kPhotometry);
@@ -236,13 +275,14 @@ TEST(ParseIesTiltLineTest, ReadsIncludeAfterASpaceAsTheNameOfAFile) {
   EXPECT_EQ(*line, IesTiltLine(IesTiltFile{.name = "INCLUDE"}));
 }
 
+// A TILT file reads as the data alone. The case is the data of kTilt.
 TEST(ParseIesTiltFileTest, ReadsItsData) {
   const auto tilt = ParseIesTiltFile("1\n3\n0 90 180\n1 0.6 0.2\n");
   ASSERT_TRUE(tilt.has_value()) << tilt.error();
   EXPECT_EQ(*tilt, kTilt);
 }
 
-// A TILT file holds its data alone, so values short of the count and
+// A TILT file holds its data alone. So values short of the count and
 // values beyond it both fail.
 TEST(ParseIesTiltFileTest, FailsOnACountThatDoesNotMatchItsValues) {
   for (const std::string_view text :
@@ -253,6 +293,7 @@ TEST(ParseIesTiltFileTest, FailsOnACountThatDoesNotMatchItsValues) {
   }
 }
 
+// Every value must be a number. The case is an angle written as a word.
 TEST(ParseIesTiltFileTest, FailsOnAValueThatIsNotANumber) {
   EXPECT_FALSE(ParseIesTiltFile("1\n2\n0 ninety\n1 1\n").has_value());
 }

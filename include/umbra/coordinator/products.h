@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render products of a frame as the coordinator of a distributed render
-// writes them, from the RenderSettings prim read without Hydra
-// (include/umbra/ext/usd/render_settings.h): the coordinator holds no
-// scene and no render index, yet folds each product's films and writes its
-// file, so it converts each product by the render module's rules, those the
-// render delegate commits it by (include/umbra/render/settings_products.h):
-// its file, its framing, its data window, its samples per pixel and its
-// vars.
+// The render products of a frame, as the coordinator writes them. The
+// coordinator reads the RenderSettings prim without Hydra
+// (include/umbra/ext/usd/render_settings.h). It holds no scene and no render
+// index, yet it folds each product film and writes the product's file.
 //
-// What only the camera gives is not read here: the coordinator has no
-// camera model. A product's worldToCamera, worldToNDC and file pixel
-// aspect ratio come from the render nodes, whose sync evaluated the
-// cameras, with their commit of each frame (kCommitted,
-// include/umbra/remote/protocol.h); until then they are the identity and
-// the product's own.
+// The coordinator converts each product by the render module's rules. The
+// render delegate commits a product by the same rules
+// (include/umbra/render/settings_products.h). A product has a file, a
+// framing, a data window, samples per pixel and render vars.
+//
+// This file reads nothing that only the camera gives, since the coordinator
+// has no camera model. The render nodes evaluate the cameras in their sync.
+// They send a product's worldToCamera, worldToNDC and file pixel aspect
+// ratio when they commit each frame (kCommitted,
+// include/umbra/remote/protocol.h). Before that, the two transforms are the
+// identity, and the pixel aspect ratio is the product's own.
 
 #pragma once
 
@@ -33,23 +34,25 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
 
-// Where a frame's products are written, and of which frame.
+// Where the products of a frame are written, and which frame they hold.
 struct ProductPlace {
   // The scene's file, which names the implicit product's file.
   std::string_view scene;
-  // The directory relative productNames resolve against; empty for the
-  // current directory.
+  // The directory that a relative productName resolves against. Empty means
+  // the current directory.
   std::string_view directory;
-  // The frame, which expands the files' frame tokens; none for the default
-  // time.
-  std::optional<double> frame;
+  // The frame's time code, which expands the frame tokens in the file names.
+  // None means the default time.
+  std::optional<double> time_code;
 };
 
-// The products of `settings` at a frame placed by `place`, as
-// render::ProductsOf converts them, each file then resolved against the
-// directory unless absolute, and prepared for writing. Fails as
-// render::ProductsOf does, and with kInvalidArgument when a file is not
-// .exr, kUnavailable when one cannot be written.
+// The products of `settings` at the frame and place `place` gives.
+// render::ProductsOf converts them. Then each relative file resolves against
+// the directory, and is prepared for writing.
+//
+// ProductsOf fails as render::ProductsOf does. It also fails with
+// kInvalidArgument when a file is not .exr, and with kUnavailable when a
+// file cannot be written.
 [[nodiscard]] std::expected<std::vector<render::RenderProduct>, core::Error>
 ProductsOf(const ext::usd::SettingsPrim& settings, const ProductPlace& place);
 

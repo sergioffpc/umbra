@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The layout of the render buffers a product renders into: which buffers
-// the render delegate's render task creates for it, in each frame, and in
-// which order, and which the coordinator of a distributed render folds its
-// films into and writes.
+// The layout of the render buffers a product renders into. The layout says
+// which buffers a product has, in which order, with their channels and size.
+// - The render delegate's render task creates these buffers for the
+//   product, each frame.
+// - The coordinator of a distributed render folds the partial films of the
+//   product into these buffers, and writes them.
 //
 // A product renders one render buffer per render var (see
-// include/umbra/render/render_vars.h). Its denoised var is computed from the
-// color and from two auxiliary features, the albedo and the normal (see
-// include/umbra/render/denoiser.h), so a product with one renders those three
-// too, into buffers of their own when it has no var of them: no file holds
-// them, but the denoise reads them. The layout says which buffers that
-// makes, with their channels and size.
+// include/umbra/render/render_vars.h). The denoised var needs three more
+// inputs: the color, and two auxiliary features, the albedo and the normal
+// (see include/umbra/render/denoiser.h). A product with a denoised var
+// renders all three. An input the product has no var of gets a buffer of
+// its own. No file holds that buffer, but the denoise reads it.
 
 #pragma once
 
@@ -27,38 +28,43 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render {
 
-// One render buffer of a product: the AOV of `source` it binds, with
-// `channels` float32 channels per pixel, and how its plane of a film folds.
+// One render buffer of a product. The buffer binds the AOV of `source`. It
+// holds `channels` float32 channels per pixel. `fold` says how its plane of
+// a film folds.
 struct BufferSlot {
-  // What the buffer holds, and so the name of the AOV it binds.
+  // What the buffer holds. The source also names the AOV it binds.
   RenderVarSource source = RenderVarSource::kColor;
-  // 1 to 4, from the var, or from kRenderVars for a denoise input.
+  // 1 to 4. A var's buffer takes the var's channels. A denoise input with
+  // no var takes its source's channels from kRenderVars.
   std::uint32_t channels = 1;
-  // From kRenderVars: how the devices' films, the partial films, the
-  // coordinator's fold and the checkpoint fold this var, pixel by pixel
-  // (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+  // How this var folds, pixel by pixel, from kRenderVars. The device films,
+  // the partial films, the product film and the checkpoint all fold it this
+  // way (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
   device::FoldKind fold = device::FoldKind::kMean;
 
   friend bool operator==(const BufferSlot&, const BufferSlot&) = default;
 };
 
-// The render buffers of a product, each `width` by `height` pixels, its data
-// window.
-// Two layouts are equal exactly when the same buffers can serve both.
+// The render buffers of a product. Each buffer is `width` by `height`
+// pixels, the size of the product's data window. Two layouts are equal
+// exactly when the same buffers can serve both.
 struct BufferLayout {
-  // In pixels: the size of the product's data window.
+  // The size of the product's data window, in pixels.
   std::int32_t width = 0;
   std::int32_t height = 0;
-  // In the order of the buffers: see LayoutOf.
+  // One slot per buffer, in the buffers' order (see LayoutOf).
   std::vector<BufferSlot> slots;
 
   friend bool operator==(const BufferLayout&, const BufferLayout&) = default;
 };
 
-// The render buffers of `product`: one per var, in its order, then, for a
-// product with a denoised var, one per input of its denoise it has no
-// var of, in the order of kRenderVars (color, normal, albedo), with the
-// channels of its source; each with its source's fold kind.
+// Returns the render buffers of `product`, in this order:
+// 1. one buffer per var, in the product's order;
+// 2. for a product with a denoised var, one buffer per denoise input that
+//    the product has no var of. The inputs follow kRenderVars: color,
+//    normal, albedo. Each takes its source's channels.
+//
+// Every buffer takes its source's fold kind.
 [[nodiscard]] BufferLayout LayoutOf(const RenderProduct& product);
 
 }  // namespace umbra::render

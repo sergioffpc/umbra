@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The light a mesh's surface emits, a luminance in nits that may be
+// The light a mesh's surface emits. It is a luminance in nits, which may be
 // normalized by the surface's area.
 //
 // Read in the units and conventions of render data: see
@@ -20,34 +20,38 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// Whether a light's emission is divided by its size, so that its power does
-// not change with it: by the world-space area of an area light or of
-// each instance of an emissive mesh, by the solid angle of a distant light.
+// Whether a light's emission is divided by the light's size. Divided, the
+// light's power does not change with its size. The size is:
+//
+// - the world-space area, for an area light or each instance of an emissive
+//   mesh;
+// - the solid angle, for a distant light.
 enum class Normalization : std::uint8_t {
-  // The emission is a luminance as given: a larger light emits more power.
+  // The emission is a luminance as given. A larger light emits more power.
   kUnnormalized,
-  // The emission is divided by the light's area or solid angle: its power
-  // stays the same whatever its size.
+  // The emission is divided by the light's area or solid angle. The light's
+  // power stays the same whatever its size.
   kNormalized,
 };
 
-// The light a mesh's surface emits, authored by UsdLux's MeshLightAPI, as a
-// Light's emission is: every instance of the mesh emits alike.
+// The light a mesh's surface emits, authored by UsdLux's MeshLightAPI. It
+// holds what a Light's emission holds. Every instance of the mesh emits
+// alike.
 struct Emission {
-  // Its luminance, in nits (cd/m²), before its color: L = intensity ·
-  // 2ᴱ, E the exposure below (see src/delegate/light.h).
+  // The luminance, in nits (cd/m²), before the color: L = intensity · 2ᴱ,
+  // with E the exposure below. See src/delegate/light.h.
   float intensity = 1.0F;
   // The power of 2 that scales intensity, in stops: +1 doubles the light.
   float exposure = 0.0F;
   // Whether the emission is divided by the world-space area of each
   // instance.
   Normalization normalization = Normalization::kUnnormalized;
-  // The color it emits, of the illuminant kind
+  // The color the surface emits, of the illuminant kind
   // (docs/adr/0007-spectral-rendering-from-acescg.md).
   Color color{.rgb = {1.0F, 1.0F, 1.0F}};
-  // The temperature, in kelvin, of the blackbody whose spectrum, normalized
-  // so that 6500 K is white, multiplies its color; none for its color alone.
-  // It is never turned into RGB.
+  // The temperature, in kelvin, of a blackbody whose spectrum multiplies the
+  // color. The spectrum is normalized so that 6500 K is white. None leaves
+  // the color alone. The temperature is never turned into RGB.
   std::optional<float> color_temperature;
 };
 

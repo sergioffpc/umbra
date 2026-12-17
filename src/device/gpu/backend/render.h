@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU renders a render product with the placeholder integrator, from
-// its own memory (docs/adr/0013-devices-render-from-their-own-memory.md):
-// its pipeline, its sampler's cache, and a film that covers the product's
-// data window, in float32, for each of its render vars, which holds the
-// running mean of the samples it has rendered. It renders the sample passes
-// its host thread takes, a batch per launch over the whole data window, and
-// copies the film into host memory when the host asks
+// How a GPU renders a render product with the placeholder integrator. The
+// GPU renders from its own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md). It holds:
+// - its pipeline;
+// - its sampler's cache;
+// - its spectral tables;
+// - a device film over the product's data window, in float32, for each
+//   render var of the product.
+// The device film holds the running mean of the samples the GPU has
+// rendered. The GPU renders the sample passes that its host thread takes.
+// Each launch renders one batch over the whole data window. The GPU copies
+// the device film into host memory when the host asks
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). See
 // include/umbra/device/film_layout.h for the film and its planes,
-// include/umbra/device/pass_counter.h for sample passes, and pipeline.h for the
-// launch.
+// include/umbra/device/pass_counter.h for sample passes, and pipeline.h for
+// the launch.
 
 #pragma once
 
@@ -35,16 +40,16 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
-// What a render product is rendered from, besides its frame parameters:
-// what the device holds, as the launch reads it.
+// What a render product is rendered from, besides its frame parameters. It
+// is what the device holds, as the launch reads it.
 struct Scene {
   // The camera model of the product's camera at the frame
   // (include/umbra/camera/camera_rays.h).
   camera::CameraModel camera;
-  // The IAS; 0 when it is empty.
+  // The IAS, or 0 when the IAS is empty.
   OptixTraversableHandle top = 0;
-  // The shape of each light, by light id, in the GPU's memory: a
-  // light::LightShape each.
+  // The shape of each light, by light id, in the GPU's memory. Each shape
+  // is a light::LightShape.
   CUdeviceptr light_shapes = 0;
   // The colors of the lights, the materials of the prototypes and the base
   // colors of the materials, as LaunchParams holds them.
@@ -55,48 +60,58 @@ struct Scene {
   std::uint32_t base_color_count = 0;
 };
 
-// What a GPU renders with. It keeps its pipeline, its sampler's cache and its
-// film across render products, and grows the film when a product needs more.
+// What a GPU renders with. It keeps its pipeline, its sampler's cache, its
+// spectral tables and its device film across render products. It grows the
+// device film when a product needs more.
 class Renderer {
  public:
-  // Prepares the render of the product `frame` describes, of `scene`: makes
-  // the pipeline and uploads the sampler's cache, at its first render, and
-  // lays out the film for `frame`'s vars.
+  // Prepares the render of the product that `frame` describes, of `scene`.
+  // At its first render, it makes the pipeline and uploads the sampler's
+  // cache and the spectral tables. It lays out the device film for the vars
+  // of `frame`.
   [[nodiscard]] Result<void> Prepare(const device::FrameParameters& frame,
                                      const Scene& scene,
                                      OptixDeviceContext context,
                                      cudaStream_t stream);
 
-  // Renders the passes of `batch` into the film in one launch of one thread
-  // per pixel of the data window, each taking its mean of them into its
-  // running mean of the `rendered` passes the film holds, and waits for
-  // it. Fails when no product is prepared.
-  [[nodiscard]] Result<void> RenderPasses(const device::PassBatch& batch,
-                                          std::uint64_t rendered,
-                                          cudaStream_t stream);
+  // Renders the passes of `batch` into the device film, and waits for the
+  // launch. The launch runs one thread per pixel of the data window. Each
+  // thread takes the mean of the samples its pixel kept over the batch. It
+  // folds that mean into the running mean of the `rendered` passes the
+  // device film holds. Gives the samples the launch dropped as not finite.
+  // Fails when no product is prepared.
+  [[nodiscard]] Result<std::uint64_t> RenderPasses(
+      const device::PassBatch& batch, std::uint32_t rendered,
+      cudaStream_t stream);
 
-  // Copies the film into `film`, in host memory, plane after plane, and
-  // waits for the copies. Fails when no product is prepared or `film` is
-  // smaller than the film.
+  // Copies the device film into `film`, in host memory, plane after plane,
+  // and waits for the copies. Fails when no product is prepared, or when
+  // `film` is smaller than the device film.
   [[nodiscard]] Result<void> CopyFilm(std::span<float> film,
                                       cudaStream_t stream) const;
 
  private:
-  // Makes the pipeline and uploads the sampler's cache, unless it holds
-  // them.
+  // Makes the pipeline and uploads the sampler's cache and the spectral
+  // tables, unless the renderer holds them already.
   [[nodiscard]] Result<void> Initialize(OptixDeviceContext context,
                                         cudaStream_t stream);
 
-  // The pipeline, made at the first render; none before.
+  // The pipeline, made at the first render. It is empty before.
   std::optional<Pipeline> pipeline_;
   // The sampler's cache, uploaded at the first render
-  // (include/umbra/sampling/sampler.h); empty before.
+  // (include/umbra/sampling/sampler.h). It is empty before.
   ext::cuda::DeviceBuffer sampler_cache_;
-  // The film of the product prepared, whose layout launch_ holds.
+  // The spectral tables, uploaded at the first render
+  // (include/umbra/spectrum/spectral_tables.h). They are empty before.
+  ext::cuda::DeviceBuffer spectral_tables_;
+  // The device film of the product prepared. launch_ holds its layout.
   ext::cuda::DeviceBuffer film_;
-  // The LaunchParams of the product prepared, as the host writes them
-  // before each launch, with the batch's passes; and the GPU's copy of
-  // them, which the launch reads.
+  // The count of the samples a launch drops, an unsigned long long,
+  // allocated at the first render.
+  ext::cuda::DeviceBuffer dropped_;
+  // The LaunchParams of the product prepared, and the GPU's copy of them.
+  // The host writes launch_ before each launch, with the batch's passes.
+  // The launch reads params_.
   LaunchParams launch_{};
   ext::cuda::DeviceBuffer params_;
 };

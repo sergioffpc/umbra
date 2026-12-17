@@ -2,9 +2,9 @@
 // Copyright The Umbra Authors
 //
 // What every part of the GPU module shares: its logging through umbra, and
-// its errors, which are messages that the entry points turn into a
+// its errors. The errors are messages that the entry points turn into a
 // ModuleStatus. The module links no umbra library, so it logs through the
-// function the loader hands it (include/umbra/device/gpu/module_abi.h).
+// function that the loader hands it (include/umbra/device/gpu/module_abi.h).
 
 #pragma once
 
@@ -25,14 +25,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
-// The module's log: umbra's log function and the gpu component's threshold,
-// handed over by the loader before any other call (ModuleApi::set_log). One
-// per process, for every device of the module; nothing is logged until it
-// is set.
+// The module's log: umbra's log function and the gpu component's threshold.
+// The loader hands them over before any other call (ModuleApi::set_log).
+// There is one log per process, for every device of the module. Nothing is
+// logged until it is set.
 core::LogHook& Logging();
 
-// A format string and the source line it is written on, captured where Log
-// is called so that each message names the module's own file and line.
+// A format string and the source line it is written on. It is captured
+// where Log is called, so each message names the module's own file and line.
 // The format string is checked at compile time against `Args`.
 template <typename... Args>
 struct LocatedFormat {
@@ -55,8 +55,8 @@ struct LocatedFormat {
   std::source_location location;
 };
 
-// Logs a message through umbra, formatting it only when it will be shown:
-// below the gpu component's threshold, or before the log is set, it costs a
+// Logs a message through umbra, and formats it only when it is shown. Below
+// the gpu component's threshold, or before the log is set, it costs a
 // comparison and no allocation.
 template <typename... Args>
 void Log(core::LogLevel level,
@@ -68,13 +68,13 @@ void Log(core::LogLevel level,
   }
 }
 
-// The oldest GPU architecture the module is built for: sm_120, the major
-// version of its compute capability. Older GPUs are described but not
-// usable.
+// The oldest GPU architecture that the module is built for, sm_120, as the
+// major version of its compute capability. Older GPUs are described, but
+// not usable.
 inline constexpr int kMinComputeCapabilityMajor = 12;
 
-// Errors inside the module are messages, as those of the bridges to CUDA and
-// OptiX are; the entry points turn them into a ModuleStatus.
+// Errors inside the module are messages, as the errors of the bridges to
+// CUDA and OptiX are. The entry points turn them into a ModuleStatus.
 template <typename T>
 using Result = std::expected<T, std::string>;
 

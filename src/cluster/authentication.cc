@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How each end proves it holds the cluster token, and checks the other's
-// proof; the exchange is in include/umbra/cluster/token.h.
+// How each end proves it holds the cluster token, and checks the other
+// end's proof. include/umbra/cluster/token.h owns the exchange.
 //
-// 1. Each proof is the HMAC-SHA-256 tag, keyed by the token, of a label
-//    that says which end proves, then the other end's nonce, then this
-//    end's: "umbra render node proof" ‖ Nc ‖ Nr ‖ hello for the render node,
-//    which adds the payload of its hello, and "umbra coordinator proof" ‖
-//    Nr ‖ Nc for the coordinator. Every field after the label is of a fixed
-//    size but the hello, which comes last, so no two messages are the same
-//    bytes.
-// 2. A proof is checked by computing the expected one and comparing the
+// 1. Each proof is an HMAC-SHA-256 tag keyed by the token. The tag covers
+//    a label that names the proving end, then the other end's nonce, then
+//    this end's nonce. The render node also adds the payload of its hello.
+//    With Nc the coordinator's nonce and Nr the render node's, the two
+//    proofs cover these bytes:
+//
+//      render node:  "umbra render node proof" ‖ Nc ‖ Nr ‖ hello
+//      coordinator:  "umbra coordinator proof" ‖ Nr ‖ Nc
+//
+//    Every field after the label has a fixed size, except the hello, which
+//    comes last. So no two messages are the same bytes.
+// 2. An end checks a proof by computing the expected one. It compares the
 //    two in constant time (ext::sodium::EqualsInConstantTime).
-// 3. The flags are compared before any proof: a token on one end alone is
-//    refused by both, the coordinator with a verdict that says why.
-// 4. Without a token on either end, the nonces are still drawn and sent,
-//    and the proofs are zeros: the exchange is the same, and proves
+// 3. The ends compare the TokenHeld fields before any proof. Both ends
+//    refuse a token on one end alone. The coordinator's verdict says why.
+// 4. When neither end holds a token, both still draw and send nonces, and
+//    the proofs are all zeros. The exchange keeps its shape, and proves
 //    nothing.
 
 #include "authentication.h"
@@ -50,17 +54,19 @@ constexpr std::string_view kRenderNodeLabel = "umbra render node proof";
 // The label of the coordinator's proof.
 constexpr std::string_view kCoordinatorLabel = "umbra coordinator proof";
 
-// How a render node is told to set its token, in an error.
+// The advice an error gives a render node that lacks a token.
 constexpr std::string_view kSetToken =
     "set UMBRA_CLUSTER_TOKEN or --cluster-token-file";
 
-// The kFailedPrecondition error of a refusal for `reason`.
+// The kFailedPrecondition error of a refusal for `reason`. A retry fails
+// the same way.
 Error Refusal(std::string reason) {
   return {ErrorCode::kFailedPrecondition, std::move(reason)};
 }
 
-// The render node's proof of `token` over the coordinator's nonce
-// `challenge`, its own `nonce` and `hello`, the payload of its hello.
+// The render node's proof of `token`. It covers the coordinator's nonce
+// `challenge`, the render node's own `nonce`, and `hello`, the payload of
+// the render node's hello.
 Proof RenderNodeProof(const ClusterToken& token, const Nonce& challenge,
                       const Nonce& nonce, std::span<const std::byte> hello) {
   const std::array<std::span<const std::byte>, 4> parts = {
@@ -72,8 +78,8 @@ Proof RenderNodeProof(const ClusterToken& token, const Nonce& challenge,
   return ext::sodium::HmacSha256(token.bytes(), parts);
 }
 
-// The coordinator's proof of `token` over the render node's nonce `answer`
-// and its own `challenge`.
+// The coordinator's proof of `token`. It covers the render node's nonce
+// `answer`, then the coordinator's own nonce `challenge`.
 Proof CoordinatorProof(const ClusterToken& token, const Nonce& answer,
                        const Nonce& challenge) {
   const std::array<std::span<const std::byte>, 3> parts = {
@@ -84,15 +90,15 @@ Proof CoordinatorProof(const ClusterToken& token, const Nonce& answer,
   return ext::sodium::HmacSha256(token.bytes(), parts);
 }
 
-// A nonce drawn from the system's secure random generator.
+// Draws a nonce from the system's secure random generator.
 Nonce DrawNonce() {
   Nonce nonce{};
   ext::sodium::RandomBytes(nonce);
   return nonce;
 }
 
-// The refusal by the coordinator, as the render node reports it, of
-// `verdict`, which is not kAccepted.
+// The render node's error for the coordinator's `verdict`, which is not
+// kAccepted.
 Error Refused(Verdict verdict) {
   switch (verdict) {
     case Verdict::kWrongProof:
@@ -114,13 +120,14 @@ Error Refused(Verdict verdict) {
   return Refusal("the coordinator refused this render node");
 }
 
-// Whether `token` is held: of `token`'s end.
+// Whether an end holds a token, from the end's own `token`.
 TokenHeld HeldOf(const std::optional<ClusterToken>& token) {
   return token.has_value() ? TokenHeld::kYes : TokenHeld::kNo;
 }
 
-// The coordinator's verdict on an answer, `answer`, to `challenge` after
-// `hello`, against its own `token`.
+// The coordinator's verdict on `answer`, the reply to `challenge`. The
+// coordinator checks it against its own `token` and `hello`, the payload of
+// the render node's hello.
 Verdict Judge(const Answer& answer, const Challenge& challenge,
               std::span<const std::byte> hello,
               const std::optional<ClusterToken>& token) {
@@ -138,8 +145,8 @@ Verdict Judge(const Answer& answer, const Challenge& challenge,
              : Verdict::kWrongProof;
 }
 
-// Why the coordinator refused a render node for `verdict`, which is not
-// kAccepted, as its warning says.
+// The coordinator's error for its own `verdict`, which is not kAccepted.
+// The coordinator's warning gives this reason.
 Error RefusedRenderNode(Verdict verdict) {
   switch (verdict) {
     case Verdict::kWrongProof:
@@ -229,9 +236,9 @@ std::expected<void, Error> JudgeTokenAnswer(
     }
     return SendVerdict(connection, verdict);
   }
-  // The verdict tells the render node why; the refusal stands whether or
-  // not it arrives, as a render node that found the tokens differ has
-  // already closed its end.
+  // The verdict tells the render node why. The refusal stands whether or
+  // not the verdict arrives. A render node that sees a token on one end
+  // alone has already closed its end.
   if (const auto told = SendVerdict(connection, verdict); !told.has_value()) {
     UMBRA_LOG_DEBUG(kCluster, "cannot tell a refused render node why: {}",
                     told.error().message());

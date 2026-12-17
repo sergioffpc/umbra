@@ -2,11 +2,11 @@
 // Copyright The Umbra Authors
 //
 // The count and times of motion samples. The theory, and the templates that
-// resample: see src/delegate/motion_samples.h.
+// resample, are in src/delegate/motion_samples.h.
 //
 // 1. CountMotionSamples counts the authored times strictly inside the
-//    shutter, compared in float, and adds the shutter's two ends.
-// 2. It caps the count at kMaxMotionSamples and says so in the outcome.
+//    shutter, compared in float. It adds the shutter's two ends.
+// 2. It caps the count at kMaxMotionSamples, and the outcome says so.
 // 3. UniformTime places sample i of n at t₀ + i (t₁ − t₀) / (n − 1).
 
 #include "motion_samples.h"
@@ -30,12 +30,12 @@ MotionSampleCount CountMotionSamples(std::span<const float> times,
   }
   const auto within =
       static_cast<std::size_t>(std::ranges::count_if(times, [&](float time) {
-        // Hydra's times are floats: its ends are those of the shutter, in
-        // float.
+        // Hydra's times are floats, so the shutter's ends are compared in
+        // float too.
         return time > static_cast<float>(shutter.open) &&
                time < static_cast<float>(shutter.close);
       }));
-  // The shutter's ends, and the times between them.
+  // The count is the shutter's two ends plus the times between them.
   const std::size_t count = within + 2;
   if (count > kMaxMotionSamples) {
     return {

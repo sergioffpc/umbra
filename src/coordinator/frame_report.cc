@@ -5,18 +5,20 @@
 // render nodes sent. What each part says is in
 // include/umbra/coordinator/frame_report.h.
 //
-// 1. The hints: the coordinator's own frame statistics, its peak RSS, its
-//    frame's time and each product's write, read with its system; each
-//    render node's figures made into frame statistics of its own, its sync,
-//    commit and peak RSS over its span, read with its system and its load,
-//    each hint then naming it; each connection's link, the devices' render
-//    time and film wait against the smaller ceiling of the two kernels';
-//    each render node's films against the coordinator's budget for them,
-//    when its T was held at the longest; and the frame's passes against
-//    the devices it fit.
-// 2. The line of the report: the objects of the frame statistics as
-//    include/umbra/render/report_json.h writes them, one owner for each
-//    object.
+// 1. The hints:
+//    a. The coordinator's own frame statistics: its peak RSS, the frame's
+//       time and each product's write. They are read with its system.
+//    b. Each render node's figures, made into frame statistics of its own:
+//       its sync, commit and peak RSS over its span. They are read with its
+//       system and its load, and each hint names the render node.
+//    c. Each connection's link: the devices' render time and film wait,
+//       against the smaller of the two kernels' buffer ceilings.
+//    d. Each render node's films against the coordinator's budget for them,
+//       when its T is held at the longest.
+//    e. The frame's passes against the devices the frame fit.
+// 2. The line of the report: the objects of the frame statistics, as
+//    include/umbra/render/report_json.h writes them. Each object has one
+//    owner.
 
 #include "umbra/coordinator/frame_report.h"
 
@@ -54,10 +56,11 @@ using ::umbra::ext::json::Value;
 using ::umbra::render::SecondsOf;
 
 // The coordinator's figures of `report` as frame statistics, for the hints
-// about its own machine: its time, its peak RSS and each product's write.
+// about its own machine. They are the frame's time, the peak RSS and each
+// product's write.
 render::FrameStatistics CoordinatorStatisticsOf(const FrameReport& report) {
   render::FrameStatistics frame;
-  frame.frame = report.time_code;
+  frame.time_code = report.time_code;
   frame.time = report.time;
   frame.peak_rss_bytes = report.peak_rss_bytes;
   for (const ProductReport& product : report.products) {
@@ -68,8 +71,8 @@ render::FrameStatistics CoordinatorStatisticsOf(const FrameReport& report) {
   return frame;
 }
 
-// `figures`, a render node's, as frame statistics, for the hints about its
-// machine: its span, its peak RSS, its sync and its commit.
+// A render node's `figures` as frame statistics, for the hints about its
+// machine. They are its span, its peak RSS, its sync and its commit.
 render::FrameStatistics NodeStatisticsOf(
     const remote::RenderNodeFigures& figures) {
   render::FrameStatistics frame;
@@ -80,7 +83,7 @@ render::FrameStatistics NodeStatisticsOf(
   return frame;
 }
 
-// Its devices' time rendering the frame, summed.
+// The render node's devices' time rendering the frame, summed.
 render::PhaseTime RenderingOf(const remote::RenderNodeFigures& figures) {
   render::PhaseTime rendering{};
   for (const remote::DeviceFigures& device : figures.devices) {
@@ -91,7 +94,7 @@ render::PhaseTime RenderingOf(const remote::RenderNodeFigures& figures) {
   return rendering;
 }
 
-// The smaller of the ceilings that are known; none when neither is.
+// The smaller of the ceilings that are known. None when neither is known.
 std::optional<std::uint64_t> SmallerOf(std::optional<std::uint64_t> one,
                                        std::optional<std::uint64_t> other) {
   if (!one.has_value()) {
@@ -103,8 +106,8 @@ std::optional<std::uint64_t> SmallerOf(std::optional<std::uint64_t> one,
   return std::min(*one, *other);
 }
 
-// The connection of `node`, which sent `figures`, as the network rules
-// read it.
+// The connection of `node` as the network hints read it. `node` sent
+// `figures`.
 render::NodeLink LinkOf(const RenderNodeFrame& node,
                         const remote::RenderNodeFigures& figures) {
   return {
@@ -120,7 +123,8 @@ render::NodeLink LinkOf(const RenderNodeFrame& node,
   };
 }
 
-// The hints about `node`'s machine and its connection, each naming it.
+// The hints about the machine of `node` and its connection. Each hint names
+// the render node.
 std::vector<render::Hint> NodeHintsOf(const RenderNodeFrame& node) {
   std::vector<render::Hint> hints;
   if (!node.figures.has_value()) {
@@ -144,8 +148,9 @@ std::vector<render::Hint> NodeHintsOf(const RenderNodeFrame& node) {
   return hints;
 }
 
-// The film-interval hint of `node`, in a run of `frames` frames: its films
-// against the coordinator's budget, when its T was held at the longest.
+// The film-interval hint of `node`, in a run of `frames` frames. It weighs
+// the render node's films against the coordinator's budget. It fires only
+// when the render node's T is held at the longest.
 std::optional<render::Hint> FilmIntervalHintOf(const RenderNodeFrame& node,
                                                std::uint64_t frames) {
   const NodeMeasures& measures = node.measures;
@@ -157,7 +162,7 @@ std::optional<render::Hint> FilmIntervalHintOf(const RenderNodeFrame& node,
   return render::FilmIntervalHint({
       .render_node = node.host,
       .film = render::PhaseTime(*measures.film_seconds),
-      .fold = render::PhaseTime(measures.film_fold_seconds.value_or(0.0)),
+      .fold = render::PhaseTime(measures.folding_seconds.value_or(0.0)),
       .wanted = held.wanted,
       .render_nodes = held.render_nodes,
       .longest = kLongestFilmInterval,
@@ -166,9 +171,9 @@ std::optional<render::Hint> FilmIntervalHintOf(const RenderNodeFrame& node,
   });
 }
 
-// The devices of `node` the frame fit: as its kCommitted said or, when the
-// frame ended before that reached the coordinator, as its own figures say;
-// none when it sent neither.
+// The number of devices of `node` that the frame fit, as its kCommitted
+// says. The frame may end before the kCommitted reaches the coordinator.
+// Then the render node's own figures say it. None when it sent neither.
 std::optional<std::uint64_t> DevicesFitOf(const RenderNodeFrame& node) {
   if (node.fit.has_value()) {
     return *node.fit;
@@ -181,9 +186,10 @@ std::optional<std::uint64_t> DevicesFitOf(const RenderNodeFrame& node) {
                          &remote::DeviceFigures::fit));
 }
 
-// The frame's passes against the devices it fit, over every render node
-// that committed it. A render node still committing when another rendered
-// the last pass counts: its devices would have had none either.
+// The frame's passes against the devices the frame fit, over every render
+// node that committed it. A render node still committing when another
+// renders the last pass counts too. Its devices would have had no pass
+// either.
 render::PassSpread SpreadOf(const FrameReport& report) {
   render::PassSpread spread{
       .passes = 0,
@@ -208,9 +214,34 @@ std::string_view FitName(render::CommitFit fit) {
   return fit == render::CommitFit::kFits ? "fits" : "sat_out";
 }
 
-// A device's part of the frame on a render node: its name and kind, its
-// fit, its commit, its passes and render of each product, and its time
-// waiting for work.
+// A device's render of a product: its passes, its batches and their mean
+// time, its time, and the part of that time spent waiting for work.
+Value DeviceProductOf(const remote::DeviceProductFigures& product) {
+  return Object{
+      {.name = "passes", .value = product.passes},
+      {.name = "batches", .value = product.batches},
+      {
+          .name = "batch_seconds",
+          .value = product.batches > 0 ? Value(SecondsOf(product.batch_time))
+                                       : Value(),
+      },
+      {.name = "seconds", .value = SecondsOf(product.time)},
+      {.name = "waiting_seconds", .value = SecondsOf(product.waiting)},
+  };
+}
+
+// The samples `device` dropped over the frame, summed over its products.
+std::uint64_t DroppedBy(const remote::DeviceFigures& device) {
+  std::uint64_t dropped = 0;
+  for (const remote::DeviceProductFigures& product : device.products) {
+    dropped += product.dropped_samples;
+  }
+  return dropped;
+}
+
+// A device's part of the frame on a render node. It holds the device's name
+// and kind, its fit and its commit. It also holds its passes and render of
+// each product, and its time waiting for work.
 Value DeviceOf(const remote::DeviceFigures& device,
                const std::vector<remote::NodeDevice>& joined) {
   const auto found =
@@ -220,11 +251,7 @@ Value DeviceOf(const remote::DeviceFigures& device,
   products.reserve(device.products.size());
   for (const remote::DeviceProductFigures& product : device.products) {
     passes += product.passes;
-    products.emplace_back(Object{
-        {.name = "passes", .value = product.passes},
-        {.name = "seconds", .value = SecondsOf(product.time)},
-        {.name = "waiting_seconds", .value = SecondsOf(product.waiting)},
-    });
+    products.emplace_back(DeviceProductOf(product));
   }
   return Object{
       {.name = "name", .value = device.name},
@@ -244,6 +271,7 @@ Value DeviceOf(const remote::DeviceFigures& device,
           }),
       },
       {.name = "passes", .value = passes},
+      {.name = "dropped_samples", .value = DroppedBy(device)},
       {.name = "products", .value = std::move(products)},
       {.name = "waiting_seconds", .value = SecondsOf(device.waiting)},
   };
@@ -275,10 +303,16 @@ Value SystemOf(const core::SystemFigures& system) {
   };
 }
 
-// The members of `node`'s entry: its number and host, then what the
-// coordinator measured of it: the passes and films folded, the bytes
-// received, the rate, the passes returned, its mean film interval and its
-// mean film cost, each null when it has none.
+// The members of the entry of `node`. Its number and host come first. Then
+// come the coordinator's measures of it:
+//
+// - the passes and films folded;
+// - the bytes received;
+// - the rate;
+// - the passes returned;
+// - the mean film interval and the mean film cost.
+//
+// Each measure is null when the render node has none.
 Object MeasuresOf(const RenderNodeFrame& node) {
   const NodeMeasures& measures = node.measures;
   return Object{
@@ -307,8 +341,8 @@ Object MeasuresOf(const RenderNodeFrame& node) {
   };
 }
 
-// A product of the frame: its file and pixels, its render's samples per
-// pixel and films folded, its denoise when it has one, and its write.
+// A product of the frame: its file and pixels, its samples per pixel, its
+// folded films, its denoise when it has one, and its write.
 Value ProductOf(const ProductReport& product) {
   Object members{
       {.name = "file", .value = product.file},
@@ -333,9 +367,19 @@ Value ProductOf(const ProductReport& product) {
   return members;
 }
 
+// The name of the frame of `report` in a log line: "Frame 1001", or "Frame
+// default" for the stage's default time.
+std::string FrameNameOf(const FrameReport& report) {
+  return report.time_code.has_value()
+             ? std::format("Frame {}", *report.time_code)
+             : std::string("Frame default");
+}
+
 // A render node that sent its figures of the frame, and those figures.
 struct Sent {
+  // The render node, owned by the frame's report.
   const RenderNodeFrame* node;
+  // The render node's figures, owned by `node`.
   const remote::RenderNodeFigures* figures;
 };
 
@@ -350,9 +394,32 @@ std::vector<Sent> SentOf(const std::vector<RenderNodeFrame>& nodes) {
   return sent;
 }
 
-// "; <what> <value>, <render node>" of the render node of `sent` whose
-// figures `measure` reads largest, `format` writing the value; empty when
-// none sent figures.
+// The samples the devices of a frame dropped, and the device that dropped
+// the most.
+struct Drops {
+  // The samples dropped, every device's summed.
+  std::uint64_t total = 0;
+  // The most samples one device dropped.
+  std::uint64_t most = 0;
+  // That device, as "render node 2 (render-02) cpu1".
+  std::string where;
+
+  // Adds the devices of the render node of `sent`.
+  void Add(const Sent& sent) {
+    for (const remote::DeviceFigures& device : sent.figures->devices) {
+      const std::uint64_t dropped = DroppedBy(device);
+      total += dropped;
+      if (dropped > most) {
+        most = dropped;
+        where = std::format("{} {}", sent.node->Name(), device.name);
+      }
+    }
+  }
+};
+
+// The summary line of the render node of `sent` whose figures `measure`
+// reads largest, as "\n  <what>: <value>, <render node>". `format` writes
+// the value. Empty when no render node sent figures.
 template <typename Measure, typename Format>
 std::string LargestOf(const std::vector<Sent>& sent, std::string_view what,
                       const Measure& measure, const Format& format) {
@@ -361,7 +428,7 @@ std::string LargestOf(const std::vector<Sent>& sent, std::string_view what,
   if (largest == sent.end()) {
     return {};
   }
-  return std::format("; {} {}, {}", what, format(measure(*largest->figures)),
+  return std::format("\n  {}: {}, {}", what, format(measure(*largest->figures)),
                      largest->node->Name());
 }
 
@@ -383,8 +450,8 @@ std::uint64_t DevicesThatRendered(const std::vector<Sent>& sent) {
   return devices;
 }
 
-// "; lost <render node>, ..." of the render nodes of `nodes` lost during
-// the frame; empty when none was.
+// The summary line of the render nodes of `nodes` lost during the frame, as
+// "\n  lost: <render node>, ...". Empty when none is lost.
 std::string LostOf(const std::vector<RenderNodeFrame>& nodes) {
   std::string names;
   for (const RenderNodeFrame& node : nodes) {
@@ -392,11 +459,12 @@ std::string LostOf(const std::vector<RenderNodeFrame>& nodes) {
       names += (names.empty() ? "" : ", ") + node.Name();
     }
   }
-  return names.empty() ? names : "; lost " + names;
+  return names.empty() ? names : "\n  lost: " + names;
 }
 
-// The members of `node`'s entry past what the coordinator measured:
-// `figures`, its own, the load first when they hold it.
+// The members of the entry of `node` after the coordinator's measures. They
+// are the render node's own `figures`, with the load first when the figures
+// hold it.
 Object FiguresOf(const remote::RenderNodeFigures& figures,
                  const RenderNodeFrame& node) {
   Array devices;
@@ -466,11 +534,9 @@ std::string SummaryLine(const FrameReport& report) {
     return core::FormatDuration(time);
   };
   return std::format(
-      "{}: {} {} on {} {}{} in {}{}{}{}; coordinator's peak RSS {}{}",
-      report.time_code.has_value() ? std::format("Frame {}", *report.time_code)
-                                   : std::string("Frame default"),
-      core::FormatCount(passes), core::Plural(passes, "pass", "passes"),
-      core::FormatCount(nodes),
+      "{}: {} {} on {} {}{} in {}{}{}{}\n  coordinator's peak RSS: {}{}",
+      FrameNameOf(report), core::FormatCount(passes),
+      core::Plural(passes, "pass", "passes"), core::FormatCount(nodes),
       core::Plural(nodes, "render node", "render nodes"),
       devices > 0 ? std::format(", {} {}", core::FormatCount(devices),
                                 core::Plural(devices, "device", "devices"))
@@ -491,6 +557,20 @@ std::string SummaryLine(const FrameReport& report) {
           },
           [](std::uint64_t bytes) { return core::FormatBytes(bytes); }),
       core::FormatBytes(report.peak_rss_bytes), LostOf(report.render_nodes));
+}
+
+std::optional<std::string> DroppedSamplesWarning(const FrameReport& report) {
+  Drops drops;
+  for (const Sent& one : SentOf(report.render_nodes)) {
+    drops.Add(one);
+  }
+  if (drops.total == 0) {
+    return std::nullopt;
+  }
+  return std::format("{}: {} {} dropped as NaN or infinite (most on {})",
+                     FrameNameOf(report), core::FormatCount(drops.total),
+                     core::Plural(drops.total, "sample", "samples"),
+                     drops.where);
 }
 
 Value RenderNodeOf(const RenderNodeFrame& node) {

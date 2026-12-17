@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render node's search for its coordinator, as a state machine; querying,
-// the coordinator's records, the build and the backoff are explained in
-// include/umbra/discovery/browser.h.
+// The render node's search for its coordinator, as a state machine.
+// include/umbra/discovery/browser.h explains querying, the coordinator's
+// records, the build and the backoff.
 //
-// How a response is taken in:
-//   1. A goodbye of the cluster's instance, its PTR, SRV or TXT record at a
-//      TTL of 0, ends there: it forgets the coordinator known when it is
-//      that coordinator's, by its SRV record's host and port or, without
-//      one, by its source.
-//   2. Otherwise the instance's SRV record is picked out; its TXT record
-//      says nothing the render node reads. An SRV record that names another
-//      coordinator than the one known, by host or port, replaces what is
-//      known; one of the coordinator known refreshes it, the address
-//      staying the first one heard.
-//   3. A coordinator not known until then is reported found, which makes
-//      it ready at once with the wait back at 1 s.
+// How the browser takes in a response:
+//
+// 1. A goodbye of the cluster's instance ends there. A goodbye is the
+//    instance's PTR, SRV or TXT record at a TTL of 0. The browser forgets the
+//    coordinator known when the goodbye is that coordinator's. It matches by
+//    the SRV record's host and port, or by the source without an SRV record.
+// 2. Otherwise the browser picks out the instance's SRV record. The TXT
+//    record says nothing that the render node reads.
+//    a. An SRV record that names another host or port than the coordinator
+//       known replaces what is known.
+//    b. An SRV record of the coordinator known refreshes it. The address
+//       stays the first one heard.
+// 3. The browser reports a coordinator not known until then as found. That
+//    coordinator is ready at once, and the wait goes back to 1 s.
 
 #include "umbra/discovery/browser.h"
 
@@ -46,26 +48,29 @@ using ::umbra::ext::mdns::Message;
 using ::umbra::ext::mdns::PtrData;
 using ::umbra::ext::mdns::SrvData;
 
-// The random delay before the first query (RFC 6762, section 5.2).
+// The bounds of the random delay before the first query (RFC 6762,
+// section 5.2).
 constexpr milliseconds kMinFirstQuery{20};
 constexpr milliseconds kMaxFirstQuery{120};
-// The time between the first two queries, which doubles up to the longest
-// (section 5.2).
+// The time between the first two queries, and the longest time between two
+// queries. The time doubles after each query (section 5.2).
 constexpr seconds kFirstQueryInterval{1};
 constexpr hours kMaxQueryInterval{1};
-// The refresh queries of a record: at 80% of its TTL, then every 5% up to
-// 95% (section 5.2).
+// The refresh queries of a record (section 5.2). The first goes at 80% of
+// the TTL, then one every 5% up to 95%. kPercent turns a percent into a
+// fraction.
 constexpr int kRefreshes = 4;
 constexpr int kFirstRefreshPercent = 80;
 constexpr int kRefreshStepPercent = 5;
 constexpr int kPercent = 100;
-// The wait after the first failed try to connect, which doubles up to the
-// longest (ADR 0024).
+// The wait after the first failed try to connect, and the longest wait. The
+// wait doubles after each failed try
+// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 constexpr seconds kFirstBackoff{1};
 constexpr seconds kMaxBackoff{30};
 
-// Whether `message` withdraws `instance`: a PTR record pointing at it, or a
-// record of its own, at a TTL of 0.
+// Whether `message` withdraws `instance`. It does when it holds, at a TTL
+// of 0, a PTR record that points at `instance` or a record of `instance`.
 bool IsGoodbye(const Message& message, std::string_view instance) {
   return std::ranges::any_of(message.records, [&](const auto& record) {
     if (record.ttl != 0) {
@@ -78,15 +83,16 @@ bool IsGoodbye(const Message& message, std::string_view instance) {
   });
 }
 
-// The SRV record of an instance in one message, the last of them.
+// The SRV record of an instance in one message. When the message holds
+// several, it is the last.
 struct InstanceRecords {
-  // Its SRV record's data, if the message has one.
+  // The SRV record's data, if the message has one.
   std::optional<SrvData> srv;
   // That record's TTL, in seconds.
   std::uint32_t srv_ttl = 0;
 };
 
-// The records of `instance` in `message`.
+// Picks out the SRV record of `instance` in `message`.
 InstanceRecords RecordsOf(const Message& message, std::string_view instance) {
   InstanceRecords found;
   for (const auto& record : message.records) {
@@ -138,8 +144,8 @@ void Browser::Queried(Clock::time_point now) {
     query_interval_ =
         std::min<Clock::duration>(2 * query_interval_, kMaxQueryInterval);
   }
-  // One query refreshes every record due; a late one skips the refreshes
-  // it overtook.
+  // One query refreshes every record due. A late query skips the refreshes
+  // that it overtakes.
   while (known_.has_value() && now >= RefreshDue()) {
     ++known_->refreshes;
   }
@@ -196,12 +202,12 @@ std::optional<BrowseEvent> Browser::Fold(const Message& message,
       .address = source,
       .port = records.srv->port,
   };
-  // Another coordinator replaces what was known of the old one.
+  // Another coordinator replaces what is known of the old one.
   if (known_.has_value() && known_->coordinator != coordinator) {
     Forget();
   }
-  // A record of the coordinator known refreshes it, keeping the address it
-  // was first heard from.
+  // A record of the coordinator known refreshes it. The coordinator keeps
+  // the address that the browser first heard it from.
   if (known_.has_value()) {
     known_->heard = now;
     known_->ttl = seconds(records.srv_ttl);

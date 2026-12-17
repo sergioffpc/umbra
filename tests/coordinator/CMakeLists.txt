@@ -15,11 +15,11 @@ umbra_add_test(
   checkpoints_test.cc
   coordinator_test.cc
   display_test.cc
-  film_fold_test.cc
   film_interval_test.cc
   frame_report_test.cc
   losses_test.cc
   pass_ledger_test.cc
+  product_film_test.cc
   product_progress_test.cc
   layer_registry.cc
   "${PROJECT_SOURCE_DIR}/tests/delegate/stage_render.cc"

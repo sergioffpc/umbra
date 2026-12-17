@@ -2,17 +2,18 @@
 # Copyright The Umbra Authors
 """git flow branch names.
 
+A branch name is one of:
+
 - main and develop;
 - feature/<name> and bugfix/<name>, where <name> is kebab-case;
 - release/X.Y.Z and hotfix/X.Y.Z, where X.Y.Z is a SemVer core version.
 
-Disposable research/<name> and prototype/<name> branches may be pushed but
-never opened as pull requests; --pull-request rejects them. With --current,
-the checked-out branch is validated; a detached HEAD has no branch name to
+Disposable research/<name> and prototype/<name> branches may be pushed, but
+they never head a pull request. --pull-request rejects them. --current
+validates the checked-out branch. A detached HEAD has no branch name to
 validate.
 
-With --json FILE the failures are also written as JSON records (see
-``checks.report``).
+--json FILE also writes the failures as JSON records (see ``checks.report``).
 
 Usage: python3 -m checks.branch_name [--pull-request] [--json FILE]
                                      (--current | NAME...)

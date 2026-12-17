@@ -42,6 +42,7 @@ umbra_add_test(
   umbra_delegate_session_tests
   SOURCES
   frames_in_progress_test.cc
+  ies_photometry_test.cc
   render_settings_reader_test.cc
   session_test.cc
   stage_render.cc
@@ -52,15 +53,17 @@ umbra_add_test(
   ext::embree
   ext::ocio
   ext::usd
-  render)
+  render
+  spectrum)
 # OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer.
 find_package(pxr CONFIG REQUIRED)
 target_link_libraries(umbra_delegate_session_tests PRIVATE work)
 # OpenUSD's Sdf and Usd, through which the tests edit a stage between frames,
 # and whose headers need RTTI: the tests are built as the delegate is.
 target_link_libraries(umbra_delegate_session_tests PRIVATE sdf usd)
-target_link_libraries(umbra_delegate_session_tests PRIVATE
-                      umbra_core_test_support)
+target_link_libraries(
+  umbra_delegate_session_tests PRIVATE umbra_core_test_support
+                                       umbra_integrator_test_support)
 umbra_enable_exceptions(umbra_delegate_session_tests)
 target_include_directories(umbra_delegate_session_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/delegate")
@@ -68,7 +71,7 @@ target_include_directories(umbra_delegate_session_tests PRIVATE
 # The render end to end on a GPU, against the same render on the CPU,
 # through the GPU module of the build tree: it needs a GPU. It renders the
 # example Cornell box, and compares the films by the integrator's test of
-# two devices' films.
+# two device films.
 if(UMBRA_GPU_ENABLED)
   umbra_add_test(
     umbra_delegate_gpu_tests

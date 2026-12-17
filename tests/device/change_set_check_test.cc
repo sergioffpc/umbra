@@ -1,23 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the change set check (include/umbra/device/change_set_check.h),
-// which the committer runs on each change set when the device component logs
-// at debug. It is right when a change set whose ids do not apply to what the
-// change sets before gave, or whose prims refer to one not held, fails with
-// kInternal and names the prim at fault, and leaves the check holding what it
-// held before; and when its digest of what it holds depends on the prims and
-// their values alone, never on the ids the render delegate gave them, so that
-// two commits of one stage can be compared whatever the order of their ids.
+// Tests of the change set check (include/umbra/device/change_set_check.h).
+// The committer runs the check on each change set when the device component
+// logs at debug level. The check is right in two ways:
 //
-// Its checks of a prim's content are right when a valid prim of each kind
-// passes and each way of breaking one rule fails with the message that
-// names it: a quad prototype with its points, triangles, source faces,
-// normals, primvars of every rate, materials and instances, and its updates
-// by flag; materials and their nodes, textures, cameras, and lights of
-// every shape with their IES profiles, tilt factors and portals. Each test
-// breaks one member of a change set that otherwise passes, so that the
-// rule it breaks is the one the message names.
+// - A change set fails with kInternal, naming the prim at fault, when its ids
+//   do not apply to what the change sets before gave. It fails too when its
+//   prims refer to a prim not held. The check then holds what it held
+//   before.
+// - The digest of what the check holds depends on the prims and their values
+//   alone. It never depends on the ids that the render delegate gave them.
+//   Two commits of one stage thus compare, whatever the order of their ids.
+//
+// The checks of a prim's content are right when a valid prim of each kind
+// passes. Each way of breaking one rule must fail with the message that
+// names the rule. The tests cover these prims:
+//
+// - a quad prototype, with its points, triangles, source faces, normals,
+//   primvars of every rate, materials and instances, and its updates by
+//   flag;
+// - materials and their nodes;
+// - textures and cameras;
+// - lights of every shape, with their IES profiles, tilt factors and
+//   portals.
+//
+// Each test breaks one member of a change set that otherwise passes. The
+// rule it breaks is thus the one that the message names.
 
 #include "umbra/device/change_set_check.h"
 
@@ -36,6 +45,7 @@
 #include "faulty_change_sets.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/spaces.h"
@@ -44,17 +54,23 @@
 namespace umbra::device {
 namespace {
 
-// One camera-to-world transform, the identity, aligned to kBufferAlignment
-// as every numeric array of a change set must be.
+// One camera-to-world transform, the identity. It is aligned to
+// kBufferAlignment, as every numeric array of a change set must be.
 struct alignas(kBufferAlignment) Transforms {
   std::array<math::Transformd<math::Camera, math::World>, 1> matrices{};
 };
 
-// The transforms every camera of these tests views.
+// The transforms that every camera of these tests views.
 const Transforms kTransforms;
 
-// A camera at `path`, under `id`, of focal length `focal_length`, in meters.
-Camera CameraAt(CameraId id, std::string_view path, double focal_length) {
+// A length of a camera or a light, as render data holds it.
+using Meters = core::Meters<double>;
+// The sun's angular diameter.
+constexpr core::Radians<double> kSunDiameter =
+    core::ToRadians(core::Degrees<double>(0.53));
+
+// A camera at `path`, under `id`, of focal length `focal_length`.
+Camera CameraAt(CameraId id, std::string_view path, Meters focal_length) {
   return {
       .id = id,
       .path = path,
@@ -63,7 +79,7 @@ Camera CameraAt(CameraId id, std::string_view path, double focal_length) {
   };
 }
 
-// A change set that adds `cameras`, the camera ids counting `count`.
+// A change set that adds `cameras`, with `count` camera ids.
 ChangeSet Adding(std::span<const Camera> cameras, std::uint32_t count) {
   ChangeSet changes;
   changes.ids.cameras = count;
@@ -71,15 +87,15 @@ ChangeSet Adding(std::span<const Camera> cameras, std::uint32_t count) {
   return changes;
 }
 
-// The first two words of `message`, the kind and the id of the prim it names:
-// "prototype 0".
+// The first two words of `message`: the kind and the id of the prim it
+// names, such as "prototype 0".
 std::string_view PrimNamed(std::string_view message) {
   return message.substr(0, message.find(' ', message.find(' ') + 1));
 }
 
-// Each faulty change set of tests/device/faulty_change_sets.h fails a fresh
-// check with kInternal, naming the prim whose id does not apply: the ids of
-// every kind are applied.
+// The check applies the ids of every kind. Each faulty change set of
+// tests/device/faulty_change_sets.h fails a fresh check with kInternal. The
+// error names the prim whose id does not apply.
 TEST(ChangeSetCheckTest, FailsAChangeSetWhoseIdsDoNotApply) {
   for (const testing::FaultyChangeSet& faulty : testing::kFaultyChangeSets) {
     SCOPED_TRACE(faulty.name);
@@ -93,8 +109,8 @@ TEST(ChangeSetCheckTest, FailsAChangeSetWhoseIdsDoNotApply) {
   }
 }
 
-// A material whose node reads a texture no change set added refers to a prim
-// not held, which a device would read past its tables.
+// A reference to a prim not held fails. A material's node reads a texture
+// that no change set added. A device would read past its tables.
 TEST(ChangeSetCheckTest, FailsAMaterialThatReadsATextureNotHeld) {
   const std::array<Parameter, 1> parameters = {
       Parameter{.name = "file", .value = TextureId{0}},
@@ -128,40 +144,43 @@ TEST(ChangeSetCheckTest, FailsAMaterialThatReadsATextureNotHeld) {
             "material 0 (/Looks/wood), node image: texture 0 is not held");
 }
 
-// A change set that fails leaves the check holding what it held: its digest
+// A change set that fails leaves the check holding what it held. The digest
 // is unchanged, and a change set that applies to what it held then passes.
 TEST(ChangeSetCheckTest, HoldsWhatItHeldBeforeAChangeSetThatFails) {
   ChangeSetCheck check;
-  const std::array<Camera, 1> first = {CameraAt(CameraId{0}, "/cam", 0.05)};
+  const std::array<Camera, 1> first = {
+      CameraAt(CameraId{0}, "/cam", Meters(0.05))};
   ASSERT_TRUE(check.Check(Adding(first, 1)).has_value());
   const std::uint64_t held = check.HeldDigest();
-  // Camera 0 is held: adding it again does not apply.
-  const std::array<Camera, 1> again = {CameraAt(CameraId{0}, "/other", 0.05)};
+  // Camera 0 is held, so adding it again does not apply.
+  const std::array<Camera, 1> again = {
+      CameraAt(CameraId{0}, "/other", Meters(0.05))};
   ASSERT_FALSE(check.Check(Adding(again, 1)).has_value());
   EXPECT_EQ(check.HeldDigest(), held);
   ChangeSet update;
   update.ids.cameras = 1;
-  const std::array<Camera, 1> updated = {CameraAt(CameraId{0}, "/cam", 0.035)};
+  const std::array<Camera, 1> updated = {
+      CameraAt(CameraId{0}, "/cam", Meters(0.035))};
   update.cameras.updated = updated;
   EXPECT_TRUE(check.Check(update).has_value());
   EXPECT_NE(check.HeldDigest(), held);
 }
 
-// Two checks given the same cameras under swapped ids hold the same prims
-// with the same values, and digest them alike; a camera of another focal
-// length digests apart.
+// The digest does not depend on ids. Two checks given the same cameras under
+// swapped ids digest them alike. A camera of another focal length digests
+// apart.
 TEST(ChangeSetCheckTest, DigestsThePrimsWhateverTheirIds) {
   const std::array<Camera, 2> ordered = {
-      CameraAt(CameraId{0}, "/a", 0.05),
-      CameraAt(CameraId{1}, "/b", 0.035),
+      CameraAt(CameraId{0}, "/a", Meters(0.05)),
+      CameraAt(CameraId{1}, "/b", Meters(0.035)),
   };
   const std::array<Camera, 2> swapped = {
-      CameraAt(CameraId{1}, "/a", 0.05),
-      CameraAt(CameraId{0}, "/b", 0.035),
+      CameraAt(CameraId{1}, "/a", Meters(0.05)),
+      CameraAt(CameraId{0}, "/b", Meters(0.035)),
   };
   const std::array<Camera, 2> refocused = {
-      CameraAt(CameraId{0}, "/a", 0.05),
-      CameraAt(CameraId{1}, "/b", 0.085),
+      CameraAt(CameraId{0}, "/a", Meters(0.05)),
+      CameraAt(CameraId{1}, "/b", Meters(0.085)),
   };
   ChangeSetCheck first;
   ChangeSetCheck second;
@@ -186,8 +205,8 @@ void ExpectPassed(const std::expected<void, core::Error>& checked) {
   EXPECT_TRUE(checked.has_value()) << checked.error().message();
 }
 
-// A primvar named `name`, at `rate`, of `components` numbers per value:
-// `floats` or `integers`, and `indices` when per corner.
+// A primvar named `name`, at `rate`, of `components` numbers per value. It
+// holds `floats` or `integers`, and `indices` when it is per corner.
 Primvar PrimvarOf(std::string_view name, PrimvarRate rate,
                   std::uint32_t components, std::span<const float> floats = {},
                   std::span<const std::int32_t> integers = {},
@@ -213,7 +232,7 @@ const std::array<MaterialNode, 1> kSurfaceNode = {
     },
 };
 
-// The material `id` at `path`, its surface `nodes`' first.
+// The material `id` at `path`. Its surface is the first of `nodes`.
 MaterialNetwork MaterialAt(MaterialId id, std::string_view path,
                            std::span<const MaterialNode> nodes = kSurfaceNode) {
   return {
@@ -224,9 +243,9 @@ MaterialNetwork MaterialAt(MaterialId id, std::string_view path,
   };
 }
 
-// The arrays of a quad, two triangles of one polygon of four points, each
-// aligned to kBufferAlignment as a change set's must be, and the views a
-// prototype makes of them.
+// The arrays of a quad, and the views a prototype makes of them. The quad is
+// two triangles of one polygon of four points. Each array is aligned to
+// kBufferAlignment, as a change set's must be.
 struct Quad {
   alignas(kBufferAlignment) std::array<Float3, 4> points = {{
       {.value = {0.0F, 0.0F, 0.0F}},
@@ -234,7 +253,7 @@ struct Quad {
       {.value = {1.0F, 1.0F, 0.0F}},
       {.value = {0.0F, 1.0F, 0.0F}},
   }};
-  // Three points: another number of points than the quad's.
+  // Three points, a number of points other than the quad's.
   alignas(kBufferAlignment) std::array<Float3, 3> three_points{};
   // The two triangles, both wound counterclockwise seen from +Z.
   alignas(kBufferAlignment) std::array<Triangle, 2> triangles = {{
@@ -272,9 +291,9 @@ struct Quad {
   std::array<Instance, 1> instances{};
 };
 
-// Tests of the prims a change set adds or updates, each of which breaks one
-// rule of a valid change set. The check starts holding material 0 of two
-// material ids, so that a prototype may read it and material 1 is not
+// Tests of the prims a change set adds or updates. Each test breaks one rule
+// of a valid change set. The check starts holding material 0, of two
+// material ids. A prototype may thus read material 0, and material 1 is not
 // held.
 class PrimCheckTest : public ::testing::Test {
  protected:
@@ -290,7 +309,7 @@ class PrimCheckTest : public ::testing::Test {
     ExpectPassed(check_.Check(changes));
   }
 
-  // The quad at /quad, as prototype 0: every check passes it.
+  // The quad at /quad, as prototype 0. Every check passes it.
   [[nodiscard]] Prototype QuadPrototype() const {
     return {
         .id = PrototypeId{0},
@@ -317,7 +336,7 @@ class PrimCheckTest : public ::testing::Test {
     };
   }
 
-  // Checks a change set that adds `prototype`, the one prototype id.
+  // Checks a change set that adds `prototype`, under the one prototype id.
   [[nodiscard]] std::expected<void, core::Error> Add(
       const Prototype& prototype) {
     const std::array<Prototype, 1> added = {prototype};
@@ -328,7 +347,7 @@ class PrimCheckTest : public ::testing::Test {
     return check_.Check(changes);
   }
 
-  // Checks a change set that adds the quad `primvar` is a primvar of.
+  // Checks a change set that adds the quad, with `primvar` as its primvar.
   [[nodiscard]] std::expected<void, core::Error> AddWith(
       const Primvar& primvar) {
     const std::array<Primvar, 1> primvars = {primvar};
@@ -337,8 +356,8 @@ class PrimCheckTest : public ::testing::Test {
     return Add(prototype);
   }
 
-  // Checks a change set that updates prototype 0 with `prototype`, its
-  // `flags` naming what changed.
+  // Checks a change set that updates prototype 0 with `prototype`. `flags`
+  // names what changed.
   [[nodiscard]] std::expected<void, core::Error> Update(
       const Prototype& prototype, ChangeFlags flags) {
     const std::array<UpdatedPrototype, 1> updated = {
@@ -350,7 +369,8 @@ class PrimCheckTest : public ::testing::Test {
     return check_.Check(changes);
   }
 
-  // Prototype 0 at /quad, giving no member: what an update fills in.
+  // Prototype 0 at /quad, giving no member. An update fills in what it
+  // gives.
   [[nodiscard]] static Prototype EmptyUpdate() {
     Prototype prototype;
     prototype.id = PrototypeId{0};
@@ -358,20 +378,24 @@ class PrimCheckTest : public ::testing::Test {
     return prototype;
   }
 
-  // The arrays the quad's views point into, which a test may break.
+  // The arrays that the quad's views point into. A test may break them.
   Quad quad_;
   // The check under test, holding material 0.
   ChangeSetCheck check_;
 };
 
+// A valid prototype passes. The quad, with every member set, passes the check.
 TEST_F(PrimCheckTest, PassesTheQuad) { ExpectPassed(Add(QuadPrototype())); }
 
+// A prototype needs points. The quad with no points fails.
 TEST_F(PrimCheckTest, FailsAPrototypeWithoutPoints) {
   Prototype prototype = QuadPrototype();
   prototype.points = {};
   ExpectInconsistent(Add(prototype), "prototype 0 (/quad): no points");
 }
 
+// Motion samples have as many points as each other. Samples of 4 and of 3
+// points fail.
 TEST_F(PrimCheckTest, FailsMotionSamplesOfOtherCounts) {
   Prototype prototype = QuadPrototype();
   prototype.points = quad_.uneven_samples;
@@ -379,6 +403,8 @@ TEST_F(PrimCheckTest, FailsMotionSamplesOfOtherCounts) {
                      "prototype 0 (/quad): motion samples of 4 and 3 points");
 }
 
+// A triangle indexes only the prototype's points. A triangle that names
+// point 4 of 4 fails.
 TEST_F(PrimCheckTest, FailsATriangleOfAPointNotHeld) {
   quad_.triangles.back() = {0, 2, 4};
   ExpectInconsistent(
@@ -386,6 +412,7 @@ TEST_F(PrimCheckTest, FailsATriangleOfAPointNotHeld) {
       "prototype 0 (/quad): a triangle indexes a point not below 4");
 }
 
+// Every triangle has a source face. One source face for 2 triangles fails.
 TEST_F(PrimCheckTest, FailsASourceFaceMissing) {
   Prototype prototype = QuadPrototype();
   prototype.source_faces = std::span(quad_.source_faces).first(1);
@@ -393,12 +420,15 @@ TEST_F(PrimCheckTest, FailsASourceFaceMissing) {
                      "prototype 0 (/quad): 1 source faces, for 2 triangles");
 }
 
+// A source face names one of the polygons. Source face 1, of one polygon,
+// fails.
 TEST_F(PrimCheckTest, FailsASourceFacePastThePolygons) {
   quad_.source_faces.back() = 1;
   ExpectInconsistent(Add(QuadPrototype()),
                      "prototype 0 (/quad): a source face not below 1");
 }
 
+// Normals vary over the mesh. Constant normals fail.
 TEST_F(PrimCheckTest, FailsConstantNormals) {
   Prototype prototype = QuadPrototype();
   prototype.normals.rate = PrimvarRate::kConstant;
@@ -408,6 +438,7 @@ TEST_F(PrimCheckTest, FailsConstantNormals) {
       "rate but constant");
 }
 
+// Per-vertex normals have one value per point. 3 normals for 4 points fail.
 TEST_F(PrimCheckTest, FailsNormalsFewerThanThePoints) {
   Prototype prototype = QuadPrototype();
   prototype.normals.floats = std::span(quad_.normals).first(9);
@@ -416,6 +447,8 @@ TEST_F(PrimCheckTest, FailsNormalsFewerThanThePoints) {
       "prototype 0 (/quad): primvar normals has 3 values, 4 needed");
 }
 
+// A valid primvar of each rate passes. The quad passes with a constant
+// primvar, and with a per-face, a per-vertex and a per-corner one.
 TEST_F(PrimCheckTest, PassesAPrimvarOfEachRate) {
   ExpectPassed(AddWith(PrimvarOf("st", PrimvarRate::kConstant, 2U,
                                  std::span(quad_.floats).first(4))));
@@ -440,11 +473,13 @@ TEST_F(PrimCheckTest, PassesAPrimvarOfEachRate) {
   ExpectPassed(fresh.Check(changes));
 }
 
+// A primvar has components. A primvar of 0 components fails.
 TEST_F(PrimCheckTest, FailsAPrimvarWithoutComponents) {
   ExpectInconsistent(AddWith(PrimvarOf("st", PrimvarRate::kPerVertex, 0U)),
                      "prototype 0 (/quad): primvar st has no components");
 }
 
+// A primvar holds floats or integers, not both. A primvar of both fails.
 TEST_F(PrimCheckTest, FailsAPrimvarOfFloatsAndIntegers) {
   ExpectInconsistent(
       AddWith(PrimvarOf("st", PrimvarRate::kPerVertex, 1U,
@@ -452,6 +487,7 @@ TEST_F(PrimCheckTest, FailsAPrimvarOfFloatsAndIntegers) {
       "prototype 0 (/quad): primvar st has both floats and integers");
 }
 
+// A primvar holds whole values. 8 numbers of 3 components fail.
 TEST_F(PrimCheckTest, FailsAPrimvarOfPartOfAValue) {
   ExpectInconsistent(
       AddWith(PrimvarOf("st", PrimvarRate::kPerVertex, 3U, quad_.floats)),
@@ -459,6 +495,8 @@ TEST_F(PrimCheckTest, FailsAPrimvarOfPartOfAValue) {
       "of its 3 components");
 }
 
+// A primvar's numbers are aligned to kBufferAlignment. Floats that start
+// one float past an aligned address fail.
 TEST_F(PrimCheckTest, FailsAPrimvarNotAligned) {
   ExpectInconsistent(
       AddWith(PrimvarOf("st", PrimvarRate::kPerVertex, 1U,
@@ -467,6 +505,8 @@ TEST_F(PrimCheckTest, FailsAPrimvarNotAligned) {
       "16 bytes");
 }
 
+// Only a per-corner primvar has indices. A per-vertex primvar with
+// indices fails.
 TEST_F(PrimCheckTest, FailsIndicesOfAPrimvarNotPerCorner) {
   ExpectInconsistent(
       AddWith(PrimvarOf("st", PrimvarRate::kPerVertex, 1U,
@@ -475,6 +515,8 @@ TEST_F(PrimCheckTest, FailsIndicesOfAPrimvarNotPerCorner) {
       "corner");
 }
 
+// A per-corner primvar has three indices per triangle. 3 indices for 2
+// triangles fail.
 TEST_F(PrimCheckTest, FailsCornerIndicesOfOtherTriangles) {
   ExpectInconsistent(
       AddWith(PrimvarOf("st", PrimvarRate::kPerCorner, 1U,
@@ -484,6 +526,8 @@ TEST_F(PrimCheckTest, FailsCornerIndicesOfOtherTriangles) {
       "triangles");
 }
 
+// A corner index names one of the primvar's values. Index 2, of 2 values,
+// fails.
 TEST_F(PrimCheckTest, FailsACornerIndexPastTheValues) {
   ExpectInconsistent(
       AddWith(PrimvarOf("st", PrimvarRate::kPerCorner, 1U,
@@ -491,29 +535,38 @@ TEST_F(PrimCheckTest, FailsACornerIndexPastTheValues) {
       "prototype 0 (/quad): primvar st indexes value 2, of 2");
 }
 
+// A constant primvar has at least one value. A constant primvar of none
+// fails.
 TEST_F(PrimCheckTest, FailsAConstantPrimvarWithoutAValue) {
   ExpectInconsistent(AddWith(PrimvarOf("st", PrimvarRate::kConstant, 1U)),
                      "prototype 0 (/quad): primvar st has 0 values, 1 needed");
 }
 
+// A per-face primvar has one value per source face. 2 values for one face
+// fail.
 TEST_F(PrimCheckTest, FailsAPerFacePrimvarOfOtherFaces) {
   ExpectInconsistent(AddWith(PrimvarOf("st", PrimvarRate::kPerFace, 1U,
                                        std::span(quad_.floats).first(2))),
                      "prototype 0 (/quad): primvar st has 2 values, 1 needed");
 }
 
+// A prototype has a material. The quad with no material fails.
 TEST_F(PrimCheckTest, FailsAPrototypeWithoutMaterial) {
   Prototype prototype = QuadPrototype();
   prototype.materials = {};
   ExpectInconsistent(Add(prototype), "prototype 0 (/quad): no material");
 }
 
+// A prototype reads only held materials. The quad that reads material 1,
+// not held, fails.
 TEST_F(PrimCheckTest, FailsAMaterialNotHeld) {
   quad_.materials.front() = MaterialId{1};
   ExpectInconsistent(Add(QuadPrototype()),
                      "prototype 0 (/quad): material 1 is not held");
 }
 
+// Triangle materials are none, or one per triangle. 1 triangle material
+// for 2 triangles fails.
 TEST_F(PrimCheckTest, FailsTriangleMaterialsOfOtherTriangles) {
   Prototype prototype = QuadPrototype();
   prototype.triangle_materials = std::span(quad_.triangle_materials).first(1);
@@ -522,24 +575,30 @@ TEST_F(PrimCheckTest, FailsTriangleMaterialsOfOtherTriangles) {
       "prototype 0 (/quad): 1 triangle materials, for 2 triangles");
 }
 
+// A triangle material indexes the prototype's materials. Index 1, of one
+// material, fails.
 TEST_F(PrimCheckTest, FailsATriangleMaterialPastTheMaterials) {
   quad_.triangle_materials.back() = 1;
   ExpectInconsistent(Add(QuadPrototype()),
                      "prototype 0 (/quad): a triangle's material not below 1");
 }
 
+// A prototype has an instance. The quad with no instance fails.
 TEST_F(PrimCheckTest, FailsAPrototypeWithoutInstance) {
   Prototype prototype = QuadPrototype();
   prototype.instances = {};
   ExpectInconsistent(Add(prototype), "prototype 0 (/quad): no instance");
 }
 
+// An instance has a transform. An instance with none fails.
 TEST_F(PrimCheckTest, FailsAnInstanceWithoutTransform) {
   quad_.instances.front().to_world = {};
   ExpectInconsistent(Add(QuadPrototype()),
                      "prototype 0 (/quad), instance 0: no transform");
 }
 
+// An instance's primvars are constant. A per-vertex primvar on an instance
+// fails.
 TEST_F(PrimCheckTest, FailsAnInstancePrimvarNotConstant) {
   const std::array<Primvar, 1> primvars = {
       PrimvarOf("tint", PrimvarRate::kPerVertex, 1U,
@@ -551,6 +610,9 @@ TEST_F(PrimCheckTest, FailsAnInstancePrimvarNotConstant) {
       "prototype 0 (/quad), instance 0: primvar tint is not constant");
 }
 
+// A valid update of each flag passes, and changes the digest. The quad is
+// updated in turn by placement, points, primvars with materials, emission,
+// and topology.
 TEST_F(PrimCheckTest, PassesAnUpdateOfEachMember) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   const std::uint64_t added = check_.HeldDigest();
@@ -582,6 +644,8 @@ TEST_F(PrimCheckTest, PassesAnUpdateOfEachMember) {
   EXPECT_NE(check_.HeldDigest(), added);
 }
 
+// An update keeps the prim's path. An update of prototype 0 at /other,
+// held as /quad, fails.
 TEST_F(PrimCheckTest, FailsAnUpdateOfAnotherPath) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   Prototype moved = EmptyUpdate();
@@ -591,12 +655,14 @@ TEST_F(PrimCheckTest, FailsAnUpdateOfAnotherPath) {
                      "prototype 0 (/other): updated, and held as /quad");
 }
 
+// An update changes something. An update with kNone fails.
 TEST_F(PrimCheckTest, FailsAnUpdateWithoutChange) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   ExpectInconsistent(Update(EmptyUpdate(), ChangeFlags::kNone),
                      "prototype 0 (/quad): updated with no change");
 }
 
+// kTopology comes with kPrimvars and kMaterials. kTopology alone fails.
 TEST_F(PrimCheckTest, FailsATopologyWithoutItsPrimvarsAndMaterials) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   Prototype remeshed = QuadPrototype();
@@ -606,6 +672,8 @@ TEST_F(PrimCheckTest, FailsATopologyWithoutItsPrimvarsAndMaterials) {
                      "primvars and its materials, or with its points alone");
 }
 
+// An update gives only the members its flags name. A kPoints update that
+// gives instances too fails.
 TEST_F(PrimCheckTest, FailsAnUpdateGivingAMemberItsFlagsDoNotName) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   Prototype moved = EmptyUpdate();
@@ -617,6 +685,8 @@ TEST_F(PrimCheckTest, FailsAnUpdateGivingAMemberItsFlagsDoNotName) {
       "flags do not name");
 }
 
+// New points without kTopology keep the number of points. 3 points for a
+// quad of 4 fail.
 TEST_F(PrimCheckTest, FailsPointsOfAnotherCountWithoutTopology) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   const std::array<std::span<const Float3>, 1> three = {quad_.three_points};
@@ -628,12 +698,15 @@ TEST_F(PrimCheckTest, FailsPointsOfAnotherCountWithoutTopology) {
       "topology did not");
 }
 
+// A kPlacement update gives an instance. A placement of no instance fails.
 TEST_F(PrimCheckTest, FailsAPlacementWithoutInstance) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   ExpectInconsistent(Update(EmptyUpdate(), ChangeFlags::kPlacement),
                      "prototype 0 (/quad): no instance");
 }
 
+// A kept prototype reads only held materials. Removing material 0, which
+// the quad reads, fails.
 TEST_F(PrimCheckTest, FailsAMaterialRemovedThatAPrototypeKeptReads) {
   ASSERT_TRUE(Add(QuadPrototype()).has_value());
   const std::array removed = {MaterialId{0}};
@@ -645,6 +718,8 @@ TEST_F(PrimCheckTest, FailsAMaterialRemovedThatAPrototypeKeptReads) {
                      "prototype 0 (/quad): reads material 0, not held");
 }
 
+// A material's surface is one of its nodes. Surface node 1, of one node,
+// fails.
 TEST_F(PrimCheckTest, FailsAMaterialWhoseSurfaceIsNoNode) {
   MaterialNetwork material = MaterialAt(MaterialId{1}, "/Looks/bad");
   material.surface.node = 1;
@@ -656,6 +731,8 @@ TEST_F(PrimCheckTest, FailsAMaterialWhoseSurfaceIsNoNode) {
                      "material 1 (/Looks/bad): its surface is node 1, of 1");
 }
 
+// A node's inputs come from the material's nodes. An input from node 2, of
+// one node, fails.
 TEST_F(PrimCheckTest, FailsAnInputFromANodeNotOfTheMaterial) {
   const std::array<Connection, 1> connections = {
       Connection{.input = "base_color", .node = 2, .output = "out"}};
@@ -677,6 +754,8 @@ TEST_F(PrimCheckTest, FailsAnInputFromANodeNotOfTheMaterial) {
       "from node 2, of 1");
 }
 
+// A node's array parameter is aligned to kBufferAlignment. Weights that
+// start one float past an aligned address fail.
 TEST_F(PrimCheckTest, FailsAnArrayParameterNotAligned) {
   const std::array<Parameter, 1> parameters = {
       Parameter{.name = "weights",
@@ -699,7 +778,8 @@ TEST_F(PrimCheckTest, FailsAnArrayParameterNotAligned) {
       "are not aligned to 16 bytes");
 }
 
-// A texture read by a material the same change set adds is held by then.
+// A texture added with the material that reads it is held in time. The
+// texture is held by the time the material is checked.
 TEST_F(PrimCheckTest, PassesAMaterialReadingATextureAddedWithIt) {
   const std::array<Texture, 1> textures = {Texture{.id = TextureId{0},
                                                    .file = "/textures/wood.exr",
@@ -726,6 +806,7 @@ TEST_F(PrimCheckTest, PassesAMaterialReadingATextureAddedWithIt) {
   ExpectPassed(check_.Check(changes));
 }
 
+// A texture's file is absolute. The file wood.exr fails.
 TEST_F(PrimCheckTest, FailsATextureOfARelativeFile) {
   const std::array<Texture, 1> textures = {
       Texture{.id = TextureId{0}, .file = "wood.exr", .color_space = "ACEScg"}};
@@ -737,6 +818,7 @@ TEST_F(PrimCheckTest, FailsATextureOfARelativeFile) {
                      "texture 0 (wood.exr): its file is not absolute");
 }
 
+// A texture has a color space. A texture with an empty one fails.
 TEST_F(PrimCheckTest, FailsATextureWithoutColorSpace) {
   const std::array<Texture, 1> textures = {
       Texture{.id = TextureId{0}, .file = "/wood.exr", .color_space = ""}};
@@ -748,6 +830,7 @@ TEST_F(PrimCheckTest, FailsATextureWithoutColorSpace) {
                      "texture 0 (/wood.exr): no color space");
 }
 
+// A camera has a transform. A camera with none fails.
 TEST_F(PrimCheckTest, FailsACameraWithoutTransform) {
   Camera camera;
   camera.id = CameraId{0};
@@ -770,7 +853,7 @@ Light::Dome DomeGuidedBy(std::span<const LightId> portals) {
   };
 }
 
-// Tests of the lights a change set adds: each light has one instance, at the
+// Tests of the lights a change set adds. Each light has one instance, at the
 // identity, and its tilt factor.
 class LightCheckTest : public ::testing::Test {
  protected:
@@ -798,10 +881,13 @@ class LightCheckTest : public ::testing::Test {
   // The one instance's transform, the identity.
   alignas(kBufferAlignment)
       std::array<math::Transformd<math::Light, math::World>, 1> transforms_{};
-  // Ones, for tilt factors, IES angles and candelas, and primvar values.
+  // Ones, for tilt factors, IES candelas, and primvar values.
   alignas(kBufferAlignment) std::array<float, 4> numbers_ = {1.0F, 1.0F, 1.0F,
                                                              1.0F};
-  // One tilt factor, for the one instance: no tilt.
+  // The angles of an IES profile.
+  alignas(kBufferAlignment) std::array<core::Radians<float>, 2> angles_ = {
+      core::Radians<float>(1.0F), core::Radians<float>(1.0F)};
+  // One tilt factor, for the one instance. It applies no tilt.
   std::span<const float> tilt_factors_ = std::span(numbers_).first(1);
   // Where each light is placed: once, at the identity.
   std::array<LightInstance, 1> instances_ = {
@@ -810,25 +896,32 @@ class LightCheckTest : public ::testing::Test {
   ChangeSetCheck check_;
 };
 
+// A valid light of each shape passes. A sphere, a disk, a cylinder, a
+// distant light and a rect pass together.
 TEST_F(LightCheckTest, PassesALightOfEachShape) {
   const std::array<Light, 5> lights = {
-      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5}),
-      LightAt(LightId{1}, "/disk", Light::Disk{.radius = 0.5}),
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)}),
+      LightAt(LightId{1}, "/disk", Light::Disk{.radius = Meters(0.5)}),
       LightAt(LightId{2}, "/cylinder",
-              Light::Cylinder{.length = 1.0, .radius = 0.1}),
-      LightAt(LightId{3}, "/sun", Light::Distant{.angle = 0.53}),
-      LightAt(
-          LightId{4}, "/rect",
-          Light::Rect{.width = 1.0, .height = 1.0, .texture = std::nullopt}),
+              Light::Cylinder{.length = Meters(1.0), .radius = Meters(0.1)}),
+      LightAt(LightId{3}, "/sun",
+              Light::Distant{.angular_diameter = kSunDiameter}),
+      LightAt(LightId{4}, "/rect",
+              Light::Rect{.width = Meters(1.0),
+                          .height = Meters(1.0),
+                          .texture = std::nullopt}),
   };
   ExpectPassed(Add(lights, 5));
 }
 
+// A light reads only held textures. A rect light that reads texture 0, not
+// held, fails.
 TEST_F(LightCheckTest, FailsARectWhoseTextureIsNotHeld) {
   const std::array<Light, 1> lights = {
-      LightAt(
-          LightId{0}, "/rect",
-          Light::Rect{.width = 1.0, .height = 1.0, .texture = TextureId{0}}),
+      LightAt(LightId{0}, "/rect",
+              Light::Rect{.width = Meters(1.0),
+                          .height = Meters(1.0),
+                          .texture = TextureId{0}}),
   };
   ChangeSet changes;
   changes.ids.lights = 1;
@@ -838,21 +931,26 @@ TEST_F(LightCheckTest, FailsARectWhoseTextureIsNotHeld) {
                      "light 0 (/rect): texture 0 is not held");
 }
 
+// A light's instances have no primvars. An instance with a constant
+// primvar fails.
 TEST_F(LightCheckTest, FailsAnInstanceWithPrimvars) {
   const std::array<Primvar, 1> primvars = {
       PrimvarOf("tint", PrimvarRate::kConstant, 1U, numbers_)};
   instances_.front().primvars = primvars;
   const std::array<Light, 1> lights = {
-      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5})};
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)})};
   ExpectInconsistent(Add(lights),
                      "light 0 (/sphere): an instance has primvars");
 }
 
+// An IES profile has one candela per pair of angles. 1 candela for 2
+// angles fails.
 TEST_F(LightCheckTest, FailsAnIesProfileOfTooFewCandelas) {
-  Light light = LightAt(LightId{0}, "/spot", Light::Sphere{.radius = 0.1});
+  Light light =
+      LightAt(LightId{0}, "/spot", Light::Sphere{.radius = Meters(0.1)});
   light.ies_profile = IesProfile{
-      .vertical_angles = std::span(numbers_).first(2),
-      .horizontal_angles = std::span(numbers_).first(1),
+      .vertical_angles = std::span(angles_).first(2),
+      .horizontal_angles = std::span(angles_).first(1),
       .candelas = std::span(numbers_).first(1),
   };
   const std::array<Light, 1> lights = {light};
@@ -861,59 +959,73 @@ TEST_F(LightCheckTest, FailsAnIesProfileOfTooFewCandelas) {
       "light 0 (/spot): its IES profile has 1 candelas for 2 angles");
 }
 
+// An IES profile that fills its angles passes. 2 candelas for 2 angles
+// pass.
 TEST_F(LightCheckTest, PassesAnIesProfileThatFillsItsAngles) {
-  Light light = LightAt(LightId{0}, "/spot", Light::Sphere{.radius = 0.1});
+  Light light =
+      LightAt(LightId{0}, "/spot", Light::Sphere{.radius = Meters(0.1)});
   light.ies_profile = IesProfile{
-      .vertical_angles = std::span(numbers_).first(2),
-      .horizontal_angles = std::span(numbers_).first(1),
+      .vertical_angles = std::span(angles_).first(2),
+      .horizontal_angles = std::span(angles_).first(1),
       .candelas = std::span(numbers_).first(2),
   };
   const std::array<Light, 1> lights = {light};
   ExpectPassed(Add(lights));
 }
 
+// A light has one tilt factor per instance. 0 tilt factors for 1 instance
+// fail.
 TEST_F(LightCheckTest, FailsATiltFactorMissing) {
-  Light light = LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5});
+  Light light =
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)});
   light.tilt_factors = {};
   const std::array<Light, 1> lights = {light};
   ExpectInconsistent(Add(lights),
                      "light 0 (/sphere): 0 tilt factors for 1 instances");
 }
 
+// A light has an instance. A light with none fails.
 TEST_F(LightCheckTest, FailsALightWithoutInstance) {
-  Light light = LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5});
+  Light light =
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)});
   light.instances = {};
   light.tilt_factors = {};
   const std::array<Light, 1> lights = {light};
   ExpectInconsistent(Add(lights), "light 0 (/sphere): no instance");
 }
 
+// A dome light may be guided by a held portal. A dome and its portal, added
+// together, pass.
 TEST_F(LightCheckTest, PassesADomeGuidedByAPortal) {
   const std::array portals = {LightId{1}};
   const std::array<Light, 2> lights = {
       LightAt(LightId{0}, "/dome", DomeGuidedBy(portals)),
       LightAt(LightId{1}, "/window",
-              Light::Portal{.width = 1.0, .height = 2.0}),
+              Light::Portal{.width = Meters(1.0), .height = Meters(2.0)}),
   };
   ExpectPassed(Add(lights, 2));
 }
 
+// A dome light's portals are portals. A dome guided by a sphere light
+// fails.
 TEST_F(LightCheckTest, FailsADomeGuidedByALightNotAPortal) {
   const std::array portals = {LightId{1}};
   const std::array<Light, 2> lights = {
       LightAt(LightId{0}, "/dome", DomeGuidedBy(portals)),
-      LightAt(LightId{1}, "/sphere", Light::Sphere{.radius = 0.5}),
+      LightAt(LightId{1}, "/sphere", Light::Sphere{.radius = Meters(0.5)}),
   };
   ExpectInconsistent(Add(lights, 2),
                      "light 0 (/dome): its portal 1 is not a portal held");
 }
 
+// A kept dome light is guided only by held portals. Removing the portal of
+// a kept dome fails.
 TEST_F(LightCheckTest, FailsAPortalRemovedThatADomeKeptReads) {
   const std::array portals = {LightId{1}};
   const std::array<Light, 2> lights = {
       LightAt(LightId{0}, "/dome", DomeGuidedBy(portals)),
       LightAt(LightId{1}, "/window",
-              Light::Portal{.width = 1.0, .height = 2.0}),
+              Light::Portal{.width = Meters(1.0), .height = Meters(2.0)}),
   };
   ASSERT_TRUE(Add(lights, 2).has_value());
   ChangeSet changes;
@@ -923,9 +1035,10 @@ TEST_F(LightCheckTest, FailsAPortalRemovedThatADomeKeptReads) {
                      "light 0 (/dome): its portal 1 is not a portal held");
 }
 
+// A change set updates a light at most once. Light 0 updated twice fails.
 TEST_F(LightCheckTest, FailsALightUpdatedTwice) {
   const std::array<Light, 1> light = {
-      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5})};
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)})};
   ASSERT_TRUE(Add(light).has_value());
   const std::array<Light, 2> twice = {light.front(), light.front()};
   ChangeSet changes;
@@ -934,9 +1047,11 @@ TEST_F(LightCheckTest, FailsALightUpdatedTwice) {
   ExpectInconsistent(check_.Check(changes), "light 0: updated twice");
 }
 
+// Every held id stays below its kind's count. A light count of 0, with
+// light 0 held, fails.
 TEST_F(LightCheckTest, FailsALightStillHeldPastItsCount) {
   const std::array<Light, 1> light = {
-      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5})};
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = Meters(0.5)})};
   ASSERT_TRUE(Add(light).has_value());
   ChangeSet changes;
   changes.ids.lights = 0;
@@ -945,10 +1060,10 @@ TEST_F(LightCheckTest, FailsALightStillHeldPastItsCount) {
       "light 0: still held, and its id is not below their count, 0");
 }
 
-// With the device's debug and trace messages on, a check of change sets
-// that add, update and remove prims of every kind passes as without them,
-// and logs each change set it checks, the prims it removes by the paths
-// it held, and that it found it consistent.
+// Logging at trace level changes no result. With the device's debug and trace
+// messages on, change sets of every kind still pass. The log names each
+// change set, the prims removed by their held paths, and each consistent
+// result.
 TEST_F(PrimCheckTest, LogsWhatItChecksAtTrace) {
   std::optional<core::testing::LogCapture> logging(
       std::in_place, core::LogFilter(core::LogLevel::kTrace));
@@ -959,7 +1074,7 @@ TEST_F(PrimCheckTest, LogsWhatItChecksAtTrace) {
       Camera{.id = CameraId{0},
              .path = "/cam",
              .camera_to_world = kTransforms.matrices,
-             .focal_length = 0.05}};
+             .focal_length = Meters(0.05)}};
   alignas(kBufferAlignment)
       const std::array<math::Transformd<math::Light, math::World>, 1>
           sun_at{};
@@ -968,7 +1083,7 @@ TEST_F(PrimCheckTest, LogsWhatItChecksAtTrace) {
   Light sun;
   sun.id = LightId{0};
   sun.path = "/sun";
-  sun.shape = Light::Distant{.angle = 0.53};
+  sun.shape = Light::Distant{.angular_diameter = kSunDiameter};
   sun.instances = sun_instances;
   sun.tilt_factors = std::span(quad_.floats).first(1);
   const std::array<Light, 1> lights = {sun};

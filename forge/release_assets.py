@@ -3,38 +3,41 @@
 """The assets and the release notes of a release's GitHub Release.
 
 A release publishes its image as an image index of one platform image per
-architecture (docs/adr/0029-linux-arm64-is-a-native-target.md), and the
-GitHub Release of its tag carries, beside the notes, the files that describe
-and sign each of them. For a platform image, of architecture ARCH:
+architecture (docs/adr/0029-linux-arm64-is-a-native-target.md). The GitHub
+Release of its tag carries the notes. It also carries the files that
+describe and sign each image. A platform image of architecture ARCH has
+three:
 
-- ``umbra-X.Y.Z-ARCH.intoto.jsonl``, its SLSA build provenance: the
-  Sigstore bundle of its attestation, one JSON object on one line, whose
-  DSSE envelope holds the in-toto statement;
+- ``umbra-X.Y.Z-ARCH.intoto.jsonl``, its SLSA build provenance. That is the
+  Sigstore bundle of its attestation, one JSON object on one line. The
+  bundle's DSSE envelope holds the in-toto statement.
 - ``umbra-X.Y.Z-ARCH.sigstore.json``, the Sigstore bundle of its cosign
-  signature: the signature of its digest, the certificate of the workflow's
-  identity and the entry of Sigstore's transparency log;
+  signature. The bundle holds the signature of the image's digest, the
+  certificate of the workflow's identity and the entry of Sigstore's
+  transparency log.
 - ``umbra-X.Y.Z-ARCH.spdx.json``, its SPDX SBOM.
 
-The index, which the release's tags name, has the first two without the
-architecture, ``umbra-X.Y.Z.intoto.jsonl`` and ``umbra-X.Y.Z.sigstore.json``,
-and no SBOM: what it holds is its platform images, which have theirs.
+The release's tags name the index. The index has the first two assets,
+without the architecture: ``umbra-X.Y.Z.intoto.jsonl`` and
+``umbra-X.Y.Z.sigstore.json``. It has no SBOM, since it holds only its
+platform images, which have theirs.
 
-The penumbra image, the engine's and the agents'
-(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md), is one
-image index too, whose three assets, with --penumbra, are
+The penumbra image is the image of the engine and the agents
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md). It is one
+image index too. With --penumbra, the command writes its three assets:
 ``penumbra-X.Y.Z.intoto.jsonl``, ``penumbra-X.Y.Z.sigstore.json`` and
-``penumbra-X.Y.Z.spdx.json``; the dry run gives only the SBOM. Beside them,
-the release carries penumbra's command line as a wheel,
-``penumbra-X.Y.Z-py3-none-any.whl``, which ``python3 -m forge release
---wheel`` writes (forge.penumbra).
+``penumbra-X.Y.Z.spdx.json``. The dry run gives only the SBOM. The release
+also carries penumbra's command line as a wheel,
+``penumbra-X.Y.Z-py3-none-any.whl``. ``python3 -m forge release --wheel``
+writes it (forge.penumbra).
 
 X.Y.Z is the CMake project version. The notes are the body of the version's
-section of CHANGELOG.md, without its heading, and are written to
-``notes.md``. Each asset is read before it is copied, so that a file of the
-wrong kind fails the step. The provenance and the signature are made only
-when the release is published, since both are records of Sigstore's public
-transparency log: the dry run of a release pull request gives only the SBOM
-of each platform image.
+section of CHANGELOG.md, without its heading. The command writes them to
+``notes.md``. It reads each asset before it copies it, so that a file of the
+wrong kind fails the step. The provenance and the signature are records of
+Sigstore's public transparency log. So they are made only when the release
+is published. The dry run of a release pull request gives only the SBOM of
+each platform image.
 
 Usage: python3 -m forge release --assets DIR --arch ARCH --sbom FILE
        python3 -m forge release --assets DIR --penumbra --sbom FILE ...
@@ -76,10 +79,10 @@ class Asset:
 
     Attributes:
         option: The option of release --assets that names its source file.
-        label: What it is, as the release's page shows it before the image
-            it describes.
-        suffix: What follows umbra-X.Y.Z, and the architecture of a platform
-            image, in its name; the provenance and signature suffixes are
+        label: What the asset is, as the release's page shows it before the
+            image it describes.
+        suffix: The end of its name, after umbra-X.Y.Z and the architecture
+            of a platform image. The provenance and signature suffixes are
             those that OpenSSF Scorecard recognizes.
         errors: Returns how the text of a file breaks the kind, if it does.
     """
@@ -152,8 +155,8 @@ def signature_errors(text: str) -> list[str]:
 def provenance_errors(text: str) -> list[str]:
     """Returns why a file is not the bundle of one SLSA provenance.
 
-    The file must hold one line, a Sigstore bundle whose DSSE envelope signs
-    an in-toto statement of the SLSA provenance predicate.
+    The file must hold one line, a Sigstore bundle. The bundle's DSSE
+    envelope signs an in-toto statement of the SLSA provenance predicate.
     """
     lines = text.splitlines()
     if len(lines) != 1:
@@ -195,8 +198,8 @@ SIGNATURE = Asset(
     signature_errors,
 )
 SBOM = Asset("sbom", "SPDX SBOM", ".spdx.json", sbom_errors)
-# Every kind of asset, in the order of the release's list: a platform image
-# has each, the image index the first two.
+# Every kind of asset, in the order of the release's list. A platform image
+# has each kind, and the image index has the first two.
 ASSETS = (PROVENANCE, SIGNATURE, SBOM)
 INDEX_ASSETS = (PROVENANCE, SIGNATURE)
 
@@ -208,9 +211,11 @@ def release_files(version: str) -> list[tuple[str, str]]:
         version: The version, X.Y.Z.
 
     Returns:
-        The name and the title of each asset: those of the image index,
-        those of each platform image, those of the penumbra image, then
-        penumbra's wheel.
+        The name and the title of each asset, in this order:
+        - those of the image index;
+        - those of each platform image;
+        - those of the penumbra image;
+        - penumbra's wheel.
     """
     images: list[tuple[str | None, tuple[Asset, ...]]] = [
         (None, INDEX_ASSETS),
@@ -237,8 +242,9 @@ def provenance_subject(text: str) -> tuple[str, str]:
         text: The asset, which provenance_errors accepts.
 
     Returns:
-        The name of its in-toto statement's subject, the image's repository,
-        and the digest of the subject's manifest, sha256:<hex>.
+        Two strings: the name of its in-toto statement's subject, which is
+        the image's repository, and the digest of the subject's manifest,
+        sha256:<hex>.
 
     Raises:
         github.StepError: The statement has no single subject with a SHA-256
@@ -265,8 +271,8 @@ def changelog_notes(changelog: str, version: str) -> str:
 
     Returns:
         The lines between the section's ``## [X.Y.Z] - YYYY-MM-DD`` heading
-        and the next ``## `` heading, stripped of the blank lines around
-        them; an empty string when the section is missing or empty.
+        and the next ``## `` heading, without the blank lines around them.
+        An empty string when the section is missing or empty.
     """
     heading = f"## [{version}] - "
     body: list[str] = []
@@ -317,10 +323,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Writes the assets and the release notes of the GitHub Release.
 
     Args:
-        argv: The arguments without the program name: the directory and,
-            for a platform image, ``--arch ARCH`` and ``--sbom FILE``; when
-            publishing, ``--provenance FILE`` and ``--signature FILE``,
-            which are all that the image index has.
+        argv: The arguments without the program name:
+            - the directory;
+            - for a platform image, ``--arch ARCH`` and ``--sbom FILE``;
+            - for the penumbra image, ``--penumbra`` and ``--sbom FILE``;
+            - when publishing, ``--provenance FILE`` and ``--signature
+              FILE``, which are all that the image index has.
 
     Returns:
         The process exit status: 0 when every given file is an asset of its

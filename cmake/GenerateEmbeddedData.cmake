@@ -2,7 +2,8 @@
 # Copyright The Umbra Authors
 #
 # Writes a C++ source that embeds a binary file (script mode, run by
-# umbra_add_optix_programs in UmbraCuda.cmake):
+# umbra_add_optix_programs in UmbraCuda.cmake, and for the spectral tables by
+# src/spectrum/CMakeLists.txt):
 #
 #   cmake -DINPUT=<file>[;<file>...] -DOUTPUT=<file.cc> -DFUNCTION=<name>
 #         -DNAMESPACE=<namespace> -P GenerateEmbeddedData.cmake
@@ -39,6 +40,10 @@ file(CONFIGURE OUTPUT "${OUTPUT}" @ONLY CONTENT [[
 #include <span>
 
 namespace @NAMESPACE@ {
+
+// Declared here too, since no header does: its caller declares it itself.
+std::span<const char> @FUNCTION@();
+
 namespace {
 
 constexpr std::array<char, @size@> kData{

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a product's buffer layout is built.
+// How LayoutOf builds a product's buffer layout.
 //
-// 1. One slot per var of the product, in its order, with the var's
-//    channels and its source's fold kind, so that the first slots line up
-//    with the product's vars, from which the file's layers are written.
-// 2. If the product has a denoised var, one slot per source the
-//    denoise reads (DenoiseRole::kInput in kRenderVars) of which it has no
-//    var, in the table's order, with the source's channels and fold kind.
+// 1. LayoutOf adds one slot per var of the product, in the product's order.
+//    Each slot takes the var's channels and its source's fold kind. The
+//    first slots then line up with the product's vars. The file's layers
+//    are written from those vars.
+// 2. If the product has a denoised var, LayoutOf adds one slot per denoise
+//    input that the product has no var of. A denoise input is a source of
+//    DenoiseRole::kInput in kRenderVars. The slots follow the table's
+//    order, with each source's channels and fold kind.
 
 #include "umbra/render/buffer_layout.h"
 
@@ -25,9 +27,8 @@ bool HasVar(const RenderProduct& product, RenderVarSource source) {
   return std::ranges::contains(product.vars, source, &RenderVar::source);
 }
 
-// Whether the denoise of `product` reads the source of `var`, a row of
-// kRenderVars, and the product has no var of it, so that it needs a
-// buffer no file holds.
+// Whether `var`, a row of kRenderVars, is a denoise input that `product`
+// has no var of. Such an input needs a buffer that no file holds.
 bool IsMissingInput(const RenderProduct& product, const RenderVarTraits& var) {
   return var.denoise == DenoiseRole::kInput && !HasVar(product, var.source);
 }

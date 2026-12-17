@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The limit stencil of a point of a face's surface: the weight of each of
-// its control points, for its position and its derivatives, through
-// OpenSubdiv's Bfr layer. Subdivision surfaces and their limit surface: see
-// src/delegate/subdivision.h.
+// The limit stencil of a point of a face's surface gives the weight of each
+// control point, for the point's position and its derivatives. OpenSubdiv's
+// Bfr layer computes it. Subdivision surfaces and their limit surface are
+// explained in src/delegate/subdivision.h.
 
 #pragma once
 
@@ -26,17 +26,19 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal::subdivision {
 
-// OpenSubdiv's layers: Bfr evaluates and tessellates one face's limit
-// surface, Far holds the cage's topology, Sdc names the schemes and rules.
+// OpenSubdiv's layers. Bfr evaluates and tessellates one face's limit
+// surface. Far holds the cage's topology. Sdc names the schemes and rules.
 namespace bfr = ::OpenSubdiv::Bfr;
 namespace far = ::OpenSubdiv::Far;
 
 using far::Index;
-// The limit surface of one face of the cage, in float: its parameterization
-// and how to evaluate it from its control points.
+// The limit surface of one face of the cage, in float. It holds the face's
+// parameterization, and how to evaluate the surface from its control
+// points.
 using FaceSurface = bfr::Surface<float>;
-// A point (u, v) in a face's parameter domain: the unit square for a quad,
-// the unit triangle for a triangle, and sub-squares for an n-sided face.
+// A point (u, v) in a face's parameter domain. The domain is the unit square
+// for a quad, the unit triangle for a triangle, and sub-squares for an
+// n-sided face.
 using Uv = std::array<float, 2>;
 
 // Element `index` of `values`, checked against its bounds.
@@ -44,19 +46,22 @@ template <typename T>
 const T& ElementOf(std::span<const T> values, std::size_t index) {
   return values.subspan(index, 1).front();
 }
-// A value of a primvar: at most 16 numbers, those of a 4 × 4 matrix.
+// A value of a primvar: at most 16 numbers, as many as a 4 × 4 matrix has.
 using Value = std::array<float, 16>;
 
-// The limit stencil of a point of a face's surface: the weight of each of
-// its control points, for its position and its derivatives. With wᵢ(u, v)
-// the weights, S = Σ wᵢ Cᵢ, ∂S/∂u = Σ (∂wᵢ/∂u) Cᵢ and ∂S/∂v likewise, for
-// any data Cᵢ given per control point. Evaluated once per (u, v), it serves
-// the points at the frame, at every motion sample and every primvar given
-// per point. Its vectors are reused from face to face.
+// The limit stencil of a point of a face's surface: the weight of each
+// control point, for the point's position and its derivatives. With wᵢ(u, v)
+// the weights and Cᵢ any data given per control point,
+//
+//   S = Σ wᵢ · Cᵢ,   ∂S/∂u = Σ (∂wᵢ/∂u) · Cᵢ,   ∂S/∂v = Σ (∂wᵢ/∂v) · Cᵢ
+//
+// The stencil is evaluated once per (u, v). It then serves the points at the
+// frame, at every motion sample, and every primvar given per point. Its
+// vectors are reused from face to face.
 class Stencil {
  public:
-  // Takes the control points of `surface`: the indices, into the cage's
-  // points or a channel's values, of the points its limit depends on.
+  // Takes the control points of `surface`: the points its limit depends on.
+  // They are indices into the cage's points or a channel's values.
   void Bind(const FaceSurface& surface) {
     const auto count = static_cast<std::size_t>(surface.GetNumControlPoints());
     controls_.resize(count);
@@ -66,14 +71,14 @@ class Stencil {
     static_cast<void>(surface.GetControlPointIndices(controls_.data()));
   }
 
-  // Evaluates the stencil of the bound `surface` at `parameter`: the weights
-  // wᵢ, ∂wᵢ/∂u and ∂wᵢ/∂v at that (u, v).
+  // Evaluates the stencil of the bound `surface` at `parameter`. It finds the
+  // weights wᵢ, ∂wᵢ/∂u and ∂wᵢ/∂v at that (u, v).
   void At(const FaceSurface& surface, const Uv& parameter) {
     static_cast<void>(surface.EvaluateStencil(
         parameter.data(), position_.data(), du_.data(), dv_.data()));
   }
 
-  // The point of the limit surface over `points`, S = Σ wᵢ Cᵢ, in the
+  // The point of the limit surface over `points`, S = Σ wᵢ · Cᵢ, in the
   // points' space and units.
   [[nodiscard]] device::Float3 Position(
       std::span<const device::Float3> points) const {
@@ -83,10 +88,11 @@ class Stencil {
     };
   }
 
-  // The unit normal, from the derivatives over `points`:
-  // ∂S/∂u × ∂S/∂v normalized, on the front side for counterclockwise
-  // (u, v); a vector, since it is the zero vector where the surface is
-  // degenerate, both derivatives parallel or zero, and has no normal.
+  // The unit normal from the derivatives over `points`: ∂S/∂u × ∂S/∂v,
+  // normalized. It is on the front side for counterclockwise (u, v). Where
+  // the surface is degenerate, the derivatives are parallel or zero. There
+  // the surface has no normal, and the result is the zero vector. So the
+  // type is a vector.
   [[nodiscard]] math::Vectorf<math::Object> Normal(
       std::span<const device::Float3> points) const {
     const math::Vectorf<math::Object> cross =
@@ -96,8 +102,9 @@ class Stencil {
                : math::Normalf<math::Object>::Along(cross).AsVector();
   }
 
-  // The weighted sum of `values`, `components` numbers per control point,
-  // by the position weights: its first `components` numbers, the rest 0.
+  // The weighted sum of `values` by the position weights, `components`
+  // numbers per control point. The sum fills the first `components` numbers,
+  // and the rest are 0.
   [[nodiscard]] Value Weigh(std::span<const float> values,
                             std::uint32_t components) const {
     Value sum{};
@@ -114,9 +121,9 @@ class Stencil {
 
  private:
   // The weighted sum of the control points of `points` by `weights`, as
-  // their offsets from the origin: the position weights, which add up to 1,
-  // give the offset of the limit point; the derivatives', which add up to
-  // 0, a tangent.
+  // their offsets from the origin. The position weights add up to 1, and
+  // give the offset of the limit point. The derivatives' weights add up to
+  // 0, and give a tangent.
   [[nodiscard]] math::Vectorf<math::Object> Weigh(
       const std::vector<float>& weights,
       std::span<const device::Float3> points) const {

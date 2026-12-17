@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 #
-# The image ClusterFuzzLite builds the fuzz targets of the network parsers in
+# The image ClusterFuzzLite builds the fuzz targets of umbra's own parsers in
 # (fuzz/), with .clusterfuzzlite/build.sh, which runs python3 -m forge fuzz
 # --oss-fuzz; the fuzz workflow (.github/workflows/fuzz.yml) runs it.
 #
@@ -12,7 +12,8 @@
 # image is Ubuntu 26.04, whose C library is newer than the runner's, and a
 # private package. The targets need only Imath, mjansson/mdns and the
 # header-only OpenQMC, which forge builds from the commits of their
-# submodules, and CMake 4.2, which
+# submodules, the sources of OpenUSD's IES parser, which the targets compile
+# from its submodule, and CMake 4.2, which
 # umbra's CMakeLists.txt requires and the builder's CMake predates. forge
 # runs on the builder's Python, 3.11, so what fuzz --oss-fuzz imports keeps
 # to Python 3.11.
@@ -42,9 +43,11 @@ ENV PATH="/opt/cmake/bin:${PATH}"
 # SRC/umbra.
 COPY . "${SRC}/umbra"
 RUN git -C "${SRC}/umbra" submodule update --init --depth 1 \
-    third_party/Imath third_party/mdns third_party/openqmc; \
+    third_party/Imath third_party/mdns third_party/openqmc \
+    third_party/OpenUSD; \
   mkdir "${SRC}/deps"; \
   cp -r "${SRC}/umbra/third_party/Imath" "${SRC}/umbra/third_party/mdns" \
-    "${SRC}/umbra/third_party/openqmc" "${SRC}/deps/"
+    "${SRC}/umbra/third_party/openqmc" "${SRC}/umbra/third_party/OpenUSD" \
+    "${SRC}/deps/"
 WORKDIR ${SRC}/umbra
 COPY .clusterfuzzlite/build.sh "${SRC}/"

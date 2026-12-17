@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of a render node's heartbeats (include/umbra/remote/render_node.h):
-// every second of its clock, it tells its coordinator how many passes of
-// each product frame of the current frame its devices have finished,
-// cumulative, so that the coordinator's progress moves between two films.
-// The coordinator is scripted by the test, and the render node's stage
-// renders nothing: its one device takes the passes of the first product
-// from its feed, batch by batch, as a device's loop does.
+// Tests a render node's heartbeats (include/umbra/remote/render_node.h).
+// Every second of its clock, a render node sends its coordinator a
+// heartbeat. The heartbeat says how many passes the devices have finished
+// of each product of the current frame. The counts are cumulative. So the
+// coordinator's progress moves between two partial films.
+//
+// The test scripts the coordinator. The render node's stage renders
+// nothing. Its one device takes the passes of the first product from its
+// feed, batch by batch, as a device's loop does.
 
 #include <gtest/gtest.h>
 
@@ -31,6 +33,7 @@
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/device/batch_log.h"
+#include "umbra/device/batch_size.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/pass_counter.h"
@@ -46,14 +49,14 @@ namespace {
 using ::umbra::cluster::MessageKind;
 using ::umbra::cluster::ReceiveStatus;
 
-// The passes of the frame's one product.
+// The number of passes of the frame's one product.
 constexpr std::uint32_t kPasses = 4;
 
-// A clock that moves on by one second at each read, so that every look of
-// the heartbeat's thread finds a beat due.
+// A clock that moves on by one second at each read. So the heartbeat's
+// thread finds a beat due each time it looks.
 class SteppedClock {
  public:
-  // It, as a Clock; it outlives the Clock.
+  // Returns this clock as a Clock. This clock outlives the Clock.
   [[nodiscard]] Clock AsClock() {
     return [this] {
       return std::chrono::steady_clock::time_point(
@@ -62,13 +65,13 @@ class SteppedClock {
   }
 
  private:
-  // The reads so far: the seconds since its epoch.
+  // The number of reads so far, which is the seconds since its epoch.
   std::atomic<std::int64_t> steps_{0};
 };
 
-// A stage that renders nothing, of one product, /beauty: its device takes
-// every pass of the product from the feed its sync took, one per batch,
-// until the feed ends.
+// A stage of one product, /beauty, that renders nothing. Its device takes
+// every pass of the product from the feed that its sync took. It takes one
+// pass per batch, until the feed ends.
 class TakingStage final : public NodeStage {
  public:
   explicit TakingStage(device::ProductPasses& passes) : passes_(&passes) {}
@@ -78,7 +81,7 @@ class TakingStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
-      std::optional<double> /*time_code*/) override {
+      std::uint32_t /*number*/, std::optional<double> /*time_code*/) override {
     feed_ = passes_->FeedOf(0);
     return std::vector<std::string>{"/beauty"};
   }
@@ -95,7 +98,7 @@ class TakingStage final : public NodeStage {
     device::PassCounter counter(kPasses, *feed_);
     device::BatchLog unrecorded;
     return counter.ForEachBatch(
-        1, unrecorded,
+        device::BatchSize::Fixed(1), unrecorded,
         [](device::PassBatch) -> std::expected<void, core::Error> {
           return {};
         });
@@ -103,12 +106,12 @@ class TakingStage final : public NodeStage {
 
  private:
   device::ProductPasses* passes_;
-  // The feed of the product synced last; null before.
+  // The feed of the product synced last; null before the first sync.
   device::PassFeed* UMBRA_NULLABLE feed_ = nullptr;
 };
 
-// The next message on `connection` within a few seconds; kNone when there
-// is none, or when the connection closed.
+// Returns the next message on `connection` within 10 s. It returns kNone
+// when no message comes, or when the connection closes.
 cluster::Received Next(cluster::Connection& connection) {
   const auto until =
       std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -125,6 +128,9 @@ cluster::Received Next(cluster::Connection& connection) {
   return {};
 }
 
+// A heartbeat says the passes that the devices have finished so far. The
+// render node gets all 4 passes of its product in one block. The counts
+// it sends never fall, and the last one holds all 4 passes.
 TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   cluster::Link link{
@@ -151,9 +157,11 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
                                            .current_frame = 0})
                   .has_value());
 
-  // Joins, is accepted, and is given the frame; then every pass of its
-  // product, in one block, then the empty block that ends its feed.
-  std::vector<std::uint64_t> heard;
+  // The coordinator accepts the render node's join and announces the
+  // frame. At the first block request, the coordinator sends every pass of
+  // the product in one block. Then it sends the empty block that ends the
+  // feed.
+  std::vector<std::uint32_t> heard;
   bool joined = false;
   bool handed = false;
   while (heard.empty() || heard.back() < kPasses) {
@@ -185,7 +193,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
       const auto beat = ReadHeartbeat(received.payload);
       ASSERT_TRUE(beat.has_value()) << beat.error().message();
       EXPECT_EQ(beat->frame, 0U);
-      // Once the frame has begun, one count per product.
+      // Once the frame has begun, a heartbeat holds one count per product.
       if (!beat->finished.empty()) {
         ASSERT_EQ(beat->finished.size(), 1U);
         heard.push_back(beat->finished.front());
@@ -199,8 +207,8 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   serving.join();
   EXPECT_EQ(end, RunEnd::kRunEnded);
 
-  // Never more than the product's passes, never fewer than the beat
-  // before, and every pass once the device is done.
+  // No count is fewer than the count before. The last count holds every
+  // pass, so no count holds more than the product's passes.
   ASSERT_FALSE(heard.empty());
   EXPECT_TRUE(std::ranges::is_sorted(heard));
   EXPECT_EQ(heard.back(), kPasses);

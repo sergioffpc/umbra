@@ -1,63 +1,76 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Runs the macro benchmarks: whole renders of umbra on scenes, measured by
-the figures of its own report.
+"""Runs the macro benchmarks: whole renders of umbra on scenes.
 
-A macro case is a phase of a render of one scene as a user runs it,
-``umbra render <scene>``, from the process's start to its end: it adds no
-timer of its own and reads only the stats report every render writes, one
-stats.<frame>.json per frame in the run directory
-(docs/adr/0023-phases-are-timed-and-reported.md). So what it
-measures is what a user's render reports, the cost of starting the
-process, of OpenUSD's plugins and of the devices included.
+umbra's own report gives the figures of each render.
 
-The scenes are the generated ones of forge/bench_scenes.py, and the
-production scenes a user names in the environment variable
-UMBRA_BENCH_SCENES: paths separated by ``:``, each a USD file or a
-directory whose USD files are each a scene. Such scenes are never fetched
-nor committed: they are the user's, and their numbers stay on the user's
-machine. A generated scene renders its ``/Render/bench`` settings; a
-production one, its stage's settings and frames.
+A macro case is a phase of a render of one scene, as a user runs it with
+``umbra render <scene>``. The render runs from the process's start to its
+end. A macro case adds no timer of its own. It reads only the stats report
+that every render writes: one stats.<frame>.json per frame in the run
+directory (docs/adr/0023-phases-are-timed-and-reported.md). So a macro
+case measures what a user's render reports. That includes the cost of
+starting the process, of OpenUSD's plugins and of the devices.
 
-Each scene renders once to warm the page cache, the GPU's driver and the
-file system, a run whose figures are dropped, then 3 times (quick) or 7
-(full); smoke renders it once and keeps it. Each run renders into a run
-directory of its own under build/bench/tmp, deleted after it. Without a
-label the scene renders on the CPU devices, and with --label gpu on the
-GPUs. Without a label, ``animated`` also renders on a cluster of render
-nodes on this machine, each on a CPU set of its own (forge/bench_cluster.py),
-the devices ``cluster``.
+The scenes are of two kinds:
 
-The cases of a scene are named ``macro/<scene>/<devices>/<phase>``, a
-production scene's ``macro/external/<scene>/<devices>/<phase>``, and hold
-the seconds of the phase in each run, summed over its frames (the load is
-once per run):
+- the scenes that forge/bench_scenes.py generates;
+- the production scenes that a user names in the environment variable
+  UMBRA_BENCH_SCENES.
+
+UMBRA_BENCH_SCENES holds paths separated by ``:``. Each path is a USD file,
+or a directory whose USD files are each a scene. forge never fetches nor
+commits such scenes. They are the user's, and their numbers stay on the
+user's machine. A generated scene renders its ``/Render/bench`` settings.
+A production scene renders its stage's settings and frames.
+
+Each scene first renders once to warm the page cache, the GPU's driver and
+the file system. The figures of that run are dropped. The scene then
+renders 3 times (quick) or 7 times (full). The smoke suite renders it once
+and keeps that run. Each run renders into a run directory of its own under
+build/bench/tmp, deleted after the run.
+
+The scene renders on the CPU devices, since GPU devices compute no light.
+``animated`` also renders on a cluster of render nodes on this machine,
+each on a CPU set of its own (forge/bench_cluster.py). Its devices are
+named ``cluster``.
+
+The cases of a scene are named ``macro/<scene>/<devices>/<phase>``. The
+cases of a production scene are named
+``macro/external/<scene>/<devices>/<phase>``. A case holds the seconds of
+the phase in each run, summed over the run's frames. The load happens once
+per run. The phases:
 
 - ``load``: the slowest render node's, with the layers' bytes, the prims,
-  and the time blocked on IO, the major faults and the bytes read;
+  the time blocked on IO, the major faults and the bytes read;
 - ``sync``: each frame's slowest render node's, with its triangles and
   their rate, in millions a second;
 - ``commit``: each frame's slowest render node's, with the sync's
-  triangles committed a second, in millions, and the bytes the devices of
-  every render node hold after the last commit;
-- ``render``: from a frame's first pass handed out to its last folded;
-- ``denoise`` (only when a product denoises), on the coordinator;
+  triangles committed a second, in millions. It also gives the bytes that
+  the devices of every render node hold after the last commit.
+- ``render``: from a frame's first pass handed out to its last pass
+  folded;
+- ``denoise``: on the coordinator, only when a product denoises;
 - ``write``: with the bytes written, the time blocked on IO and the major
   faults;
 - ``frame``: the frames' whole time, with the frames and the peak RSS;
-- ``steady``, for a scene of several frames: the seconds a frame takes
-  after the first, with the devices' occupancy, the share of the time they
-  could have rendered that they did.
+- ``steady``: for a scene of several frames, the seconds a frame takes
+  after the first, with the devices' occupancy.
 
-The denoise has cases of its own, on the Cornell box and the forest:
-their ``/Render/denoise`` settings render frames 1 to 5 of a 1920 x 1080
-image (1536 x 1536 for the box) whose color the coordinator denoises on
-its CPU, rendered on the CPU without a label and on the GPU with --label
-gpu. ``macro/<scene>/<devices>/denoise/cold`` holds the
-first frame's denoise, which pays for setting the denoiser up in a new
-process; ``.../denoise/warm``, the mean of the later frames', the cost
-each further frame of a shot pays. Both hold the frames and the pixels
-denoised a second, in millions.
+The occupancy is the share of the time the devices could have rendered
+that they did render.
+
+The denoise has cases of its own, on the Cornell box and the forest. Their
+``/Render/denoise`` settings render frames 1 to 5 of a 1920 × 1080 image,
+or 1536 × 1536 for the box. The coordinator denoises the color on its CPU.
+The two cases:
+
+- ``macro/<scene>/<devices>/denoise/cold``: the first frame's denoise,
+  which pays for setting the denoiser up in a new process;
+- ``.../denoise/warm``: the mean of the later frames' denoises, the cost
+  that each further frame of a shot pays.
+
+Both hold the frames, and the pixels denoised a second, in millions.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
@@ -80,14 +93,16 @@ from forge import bench_scenes
 
 UMBRA = git.REPO_ROOT / "build" / "release" / "bin" / "umbra"
 TMP_DIR = git.REPO_ROOT / "build" / "bench" / "tmp"
-# The variable umbra requires to be 1 (Determinism in docs/architecture.md),
-# set for every umbra a benchmark runs, the cluster's render nodes included.
+# The variable that umbra requires to be 1 (Determinism in
+# docs/architecture.md). Every umbra that a benchmark runs has it set, the
+# cluster's render nodes included.
 DETERMINISTIC_PROTOTYPES = "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY"
 # The variable that names the user's production scenes.
 SCENES_VARIABLE = "UMBRA_BENCH_SCENES"
 # The extensions of a USD file.
 USD_SUFFIXES = (".usd", ".usda", ".usdc", ".usdz")
-# The runs of each suite kept, after the one dropped; smoke drops none.
+# The runs of each suite that are kept, after the one dropped. Smoke drops
+# none.
 RUNS = {"quick": 3, "full": 7, "smoke": 1}
 # The phases, in the order of a frame.
 PHASES = (
@@ -99,18 +114,20 @@ PHASES = (
     "write",
     "frame",
 )
-# The generated scenes whose denoise is measured, and the frames each run
-# renders of them: the first cold, the others warm.
+# The generated scenes whose denoise is measured, and the frames that each
+# run renders of them. The first frame is cold, the others warm.
 DENOISE_SCENES = ("cornell_box", "forest")
 DENOISE_FRAMES = 5
 # Triangles or pixels in a million.
 MILLION = 1e6
 # The case of the frames after the first.
 STEADY = "steady"
-# The devices of the renders on a cluster of render nodes on this machine, and
-# the scenes rendered so.
+# The devices of the renders on a cluster of render nodes on this machine,
+# and the scenes rendered on it.
 CLUSTER = "cluster"
 CLUSTER_SCENES = ("animated",)
+# The other devices, and how their names start.
+CPU = "cpu"
 
 # A report's frames of one run, in their order.
 Run = Sequence[Mapping[str, Any]]
@@ -127,14 +144,17 @@ def products(run: Run) -> Iterator[Mapping[str, Any]]:
 
 
 def nodes(frame: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """Returns the render nodes of a frame that sent their figures of it:
-    those with a sync, which a lost one has not."""
+    """Returns the render nodes that sent their figures of a frame.
+
+    Those render nodes have a sync. A lost render node has none.
+    """
     return [node for node in frame.get("render_nodes", []) if "sync" in node]
 
 
 def slowest(frame: Mapping[str, Any], seconds: Any) -> Mapping[str, Any]:
-    """Returns the render node of a frame whose `seconds` of it are the
-    most: the one the frame waited for.
+    """Returns the render node whose `seconds` of a frame are the most.
+
+    The frame waited for that render node.
 
     Raises:
         MacroError: No render node sent its figures of the frame.
@@ -157,19 +177,20 @@ def total(values: Iterator[float | None]) -> float | None:
 
 
 def rate(count: float, seconds: float) -> float | None:
-    """Returns millions of triangles or pixels a second; None for no
-    time."""
+    """Returns millions of triangles or pixels a second; None for no time."""
     return count / seconds / MILLION if seconds > 0 else None
 
 
-# A phase's seconds in a run and its counters, None for a counter not
-# measured; or None when no frame of the run has the phase.
+# A phase's seconds in a run, and its counters. A counter not measured is
+# None. The figures are None when no frame of the run has the phase.
 Figures = tuple[float, dict[str, Any]] | None
 
 
 def load_figures(run: Run) -> Figures:
-    """Returns the load's figures: once per render node, with the first
-    frame it rendered; the slowest of the first frame's."""
+    """Returns the load's figures: the slowest load of the first frame.
+
+    Each render node loads once, with the first frame it renders.
+    """
     loaded = [node["load"] for node in nodes(run[0]) if "load" in node]
     if not loaded:
         return None
@@ -181,8 +202,10 @@ def load_figures(run: Run) -> Figures:
 
 
 def sync_figures(run: Run) -> Figures:
-    """Returns the sync's figures, each frame's slowest render node's: its
-    triangles and their rate."""
+    """Returns the sync's figures: its triangles and their rate.
+
+    The figures are each frame's slowest render node's.
+    """
     syncs = [
         slowest(frame, lambda node: node["sync"]["seconds"])["sync"]
         for frame in run
@@ -196,9 +219,12 @@ def sync_figures(run: Run) -> Figures:
 
 
 def commit_figures(run: Run) -> Figures:
-    """Returns the commit's figures, each frame's slowest render node's: the
-    sync's triangles committed a second, and the bytes every device holds
-    after the last commit."""
+    """Returns the commit's figures.
+
+    The seconds, and the sync's triangles committed a second, are each
+    frame's slowest render node's. The figures also hold the bytes that
+    every device holds after the last commit.
+    """
     commits = [
         slowest(frame, lambda node: node["commit_seconds"]) for frame in run
     ]
@@ -216,8 +242,11 @@ def commit_figures(run: Run) -> Figures:
 
 
 def render_figures(run: Run) -> Figures:
-    """Returns the render's figures: each frame's, from its first pass
-    handed out to its last folded."""
+    """Returns the render's figures.
+
+    A frame's render runs from its first pass handed out to its last pass
+    folded.
+    """
     return sum(frame["render_seconds"] for frame in run), {}
 
 
@@ -230,8 +259,10 @@ def frame_figures(run: Run) -> Figures:
 
 
 def product_figures(phase: str, run: Run) -> Figures:
-    """Returns the figures of a phase of the products: denoise or write,
-    with the bytes and the IO of the writes."""
+    """Returns the figures of a phase of the products: denoise or write.
+
+    The write's figures hold the bytes and the IO of the writes.
+    """
     parts = [product[phase] for product in products(run) if phase in product]
     if not parts:
         return None
@@ -265,8 +296,11 @@ def phase_figures(phase: str, run: Run) -> Figures:
 def macro_case(
     name: str, seconds: Sequence[float], counters: Mapping[str, list[float]]
 ) -> dict[str, Any]:
-    """Returns a case of the results file: the seconds of each run, and the
-    median of each counter's values over the runs."""
+    """Returns a case of the results file.
+
+    The case holds the seconds of each run, and the median of each
+    counter's values over the runs.
+    """
     return {
         "name": name,
         "tier": "macro",
@@ -281,8 +315,9 @@ def macro_case(
 
 
 def fold(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
-    """Returns the cases of a scene's runs, one per phase, in the results'
-    layout.
+    """Returns the cases of a scene's runs, in the results' layout.
+
+    Each phase has one case.
 
     Args:
         prefix: The cases' name before the phase: "macro/cloud/cpu".
@@ -310,8 +345,11 @@ def fold(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
 
 
 def denoise_figures(frames: Run) -> tuple[float, float | None]:
-    """Returns the mean time a frame of `frames` took to denoise its
-    products, and the pixels it denoised a second, in millions.
+    """Returns how fast the frames of `frames` denoised their products.
+
+    Returns:
+        The mean seconds a frame took to denoise its products, and the
+        pixels denoised a second, in millions.
 
     Raises:
         MacroError: A product of these frames did not denoise.
@@ -328,18 +366,22 @@ def denoise_figures(frames: Run) -> tuple[float, float | None]:
 
 
 def fold_denoise(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
-    """Returns the denoise's cases of a scene's runs of several frames:
-    ``cold``, the first frame's, and ``warm``, the mean of the later ones'.
+    """Returns the denoise's cases of a scene's runs of several frames.
+
+    The two cases:
+
+    - ``cold``: the first frame's denoise;
+    - ``warm``: the mean of the later frames' denoises.
 
     The first denoise of a process pays for what the denoiser makes once
-    and keeps: its device, its filters, the weights of its network and, on
-    a GPU, the kernels its driver compiles and tunes. A later frame reuses
-    them, so it shows the denoise's own cost, what each frame of a shot
-    pays.
+    and keeps. That is its device, its filters and the weights of its
+    network. On a GPU, it is also the kernels that the driver compiles and
+    tunes. A later frame reuses them. So a later frame shows the denoise's
+    own cost, which each frame of a shot pays.
 
     Args:
         prefix: The cases' name before cold or warm:
-            "macro/forest/gpu/denoise".
+            "macro/forest/cpu/denoise".
         runs: The report's frames of each run kept.
 
     Raises:
@@ -367,9 +409,13 @@ def fold_denoise(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
 
 
 def device_seconds(frame: Mapping[str, Any]) -> tuple[int, float] | None:
-    """Returns the devices that rendered a frame, every render node's, and
-    the seconds they spent rendering it, summed over its products; None
-    when a render node of the frame sent no figures of it."""
+    """Returns how many devices rendered a frame, and for how long.
+
+    Returns:
+        The devices of every render node, and the seconds they spent
+        rendering the frame, summed over its products. None when a render
+        node of the frame sent no figures of it.
+    """
     if any("sync" not in node for node in frame.get("render_nodes", [])):
         return None
     devices = 0
@@ -385,7 +431,7 @@ def frame_ends(run: Run) -> list[float]:
     """Returns when each frame of a run ended, from the start of its load.
 
     An umbra that does not report the ends renders one frame after the
-    other, so its frames' times add up to them, the load left out.
+    other. Its frames' times then add up to the ends, the load left out.
     """
     if all("end_seconds" in frame for frame in run):
         return [frame["end_seconds"] for frame in run]
@@ -393,18 +439,22 @@ def frame_ends(run: Run) -> list[float]:
 
 
 def steady(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
-    """Returns the case of the steady state of a scene's runs, its frames
-    after the first, in the results' layout; none for a scene of one frame.
+    """Returns the case of the steady state of a scene's runs.
+
+    The steady state is a run's frames after the first. The case is in the
+    results' layout. A scene of one frame has no such case.
 
     The frames after the first change little and start warm, as most of a
-    shot's do. Their wall time runs from the first frame's end to the
-    last's, by the ends the report gives, which holds even where frames
-    overlap and their own times add up to more. The case holds the seconds
-    a frame of each run, and the devices' occupancy: the seconds they spent
-    rendering over the seconds they could have, each frame's devices times
-    its wall time, from the end of the frame before. 1 is a render whose
-    devices never wait; a frame's tail, its sync, its commit and its write
-    lower it.
+    shot's frames do. Their wall time runs from the first frame's end to
+    the last frame's end, by the ends that the report gives. This holds
+    even where frames overlap, and their own times add up to more.
+
+    The case holds the seconds a frame of each run, and the devices'
+    occupancy. The occupancy divides the seconds the devices spent
+    rendering by the seconds they could have rendered. A frame could have
+    used its devices times its wall time, from the end of the frame before.
+    An occupancy of 1 is a render whose devices never wait. A frame's tail,
+    its sync, its commit and its write lower it.
 
     Args:
         prefix: The case's name before ``steady``: "macro/animated/cpu".
@@ -443,8 +493,10 @@ def steady(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
 
 
 def scenes() -> list[tuple[str, pathlib.Path, list[str]]]:
-    """Returns the scenes to render: each one's name in the cases, its file
-    and the options it renders with.
+    """Returns the scenes to render.
+
+    Each scene comes with its name in the cases, its file, and the options
+    it renders with.
 
     Raises:
         MacroError: A path of UMBRA_BENCH_SCENES does not exist.
@@ -480,14 +532,12 @@ def umbra_environment() -> dict[str, str]:
     return {**os.environ, DETERMINISTIC_PROTOTYPES: "1"}
 
 
-def chosen_devices(label: str | None) -> tuple[str, str]:
-    """Returns the kind of devices a run renders on, "cpu" or "gpu", and
-    their names, as --devices takes them.
+def cpu_devices() -> str:
+    """Returns the names of the CPU devices, as --devices takes them.
 
     Raises:
-        MacroError: umbra lists none of that kind.
+        MacroError: umbra lists none.
     """
-    kind = "gpu" if label == "gpu" else "cpu"
     listing = subprocess.run(
         [str(UMBRA), "devices"],
         env=umbra_environment(),
@@ -502,11 +552,11 @@ def chosen_devices(label: str | None) -> tuple[str, str]:
     names = [
         line.split()[0]
         for line in listing.stdout.splitlines()
-        if line and not line[0].isspace() and line.startswith(kind)
+        if line and not line[0].isspace() and line.startswith(CPU)
     ]
     if not names:
-        raise MacroError(f"umbra lists no {kind} device")
-    return kind, ",".join(names)
+        raise MacroError("umbra lists no CPU device")
+    return ",".join(names)
 
 
 def shown(path: pathlib.Path) -> str:
@@ -521,10 +571,13 @@ def shown(path: pathlib.Path) -> str:
 def render(
     scene: pathlib.Path, options: Sequence[str], devices: str | None
 ) -> list[dict[str, Any]]:
-    """Renders `scene` once into a run directory of its own,
-    on `devices`, or on a cluster of render nodes on this machine for None
-    (forge/bench_cluster.py), and returns its report's frames, in their
-    order.
+    """Renders `scene` once, into a run directory of its own.
+
+    The scene renders on `devices`. For None, it renders on a cluster of
+    render nodes on this machine (forge/bench_cluster.py).
+
+    Returns:
+        The frames of the render's report, in their order.
 
     Raises:
         MacroError: umbra failed, or wrote no report.
@@ -572,13 +625,15 @@ def render(
 
 
 def read_report(run: pathlib.Path) -> list[dict[str, Any]]:
-    """Returns the frames of the stats report in the run directory `run`,
-    in the order of their time codes: each stats.<frame>.json is one frame,
-    a JSON object. A frame of the default time, whose time code is null,
-    comes first.
+    """Returns the frames of the stats report in the run directory `run`.
+
+    Each stats.<frame>.json is one frame, a JSON object. The frames come in
+    the order of their time codes. A frame of the default time, whose time
+    code is null, comes first.
 
     Raises:
-        MacroError: It holds no frame's file, or one that is not JSON.
+        MacroError: The run directory holds no frame's file, or one that is
+            not JSON.
     """
     frames = []
     for path in run.glob("stats*.json"):
@@ -591,11 +646,11 @@ def read_report(run: pathlib.Path) -> list[dict[str, Any]]:
     return sorted(frames, key=lambda frame: frame.get("frame") or 0)
 
 
-def measure(
-    suite: str, label: str | None, pattern: str | None
-) -> list[dict[str, Any]]:
-    """Renders every scene whose cases `pattern` matches and returns its
-    cases, those `pattern` matches.
+def measure(suite: str, pattern: str | None) -> list[dict[str, Any]]:
+    """Renders every scene whose cases `pattern` matches.
+
+    Returns:
+        The cases of those scenes that `pattern` matches.
 
     Raises:
         MacroError: A render failed, or a scene cannot be generated.
@@ -609,7 +664,7 @@ def measure(
         found_scenes = scenes()
     except bench_scenes.SceneError as error:
         raise MacroError(str(error)) from error
-    kind, devices = chosen_devices(label)
+    devices = cpu_devices()
 
     def kept_runs(
         path: pathlib.Path, options: Sequence[str], on: str | None
@@ -619,15 +674,14 @@ def measure(
         return [render(path, options, on) for _ in range(RUNS[suite])]
 
     renders: list[tuple[str, pathlib.Path, list[str], str | None]] = [
-        (f"macro/{name}/{kind}", path, options, devices)
+        (f"macro/{name}/{CPU}", path, options, devices)
         for name, path, options in found_scenes
     ]
-    if label is None:
-        renders += [
-            (f"macro/{name}/{CLUSTER}", path, options, None)
-            for name, path, options in found_scenes
-            if name in CLUSTER_SCENES
-        ]
+    renders += [
+        (f"macro/{name}/{CLUSTER}", path, options, None)
+        for name, path, options in found_scenes
+        if name in CLUSTER_SCENES
+    ]
     cases: list[dict[str, Any]] = []
     for prefix, path, options, on in renders:
         if not any(matches(f"{prefix}/{phase}") for phase in (*PHASES, STEADY)):
@@ -639,7 +693,7 @@ def measure(
             if matches(found["name"])
         ]
     for name in DENOISE_SCENES:
-        prefix = f"macro/{name}/{kind}/denoise"
+        prefix = f"macro/{name}/{CPU}/denoise"
         if not any(matches(f"{prefix}/{when}") for when in ("cold", "warm")):
             continue
         try:

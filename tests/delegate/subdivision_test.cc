@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the refinement of a subdivision surface (src/delegate/
-// subdivision.h) across threads. Its faces are tessellated and evaluated in
-// parallel, and the points shared along the cage's edges and at its
-// vertices are owned by the first face, in face order, that reaches them.
-// The test refines one cage on one thread and on several, and requires
-// every array of the refinement to be equal bit for bit.
+// Tests of the refinement of a subdivision surface across threads
+// (src/delegate/subdivision.h). The faces are tessellated and evaluated in
+// parallel. The first face, in face order, to reach a point shared along
+// the cage's edges or at its vertices owns that point. The test refines one
+// cage on one thread and on several. It requires every array of the
+// refinement to be equal bit for bit.
 //
-// Equality, not closeness, is the property: ADR 0021 promises that one
-// device renders the same image bit for bit, run to run, and a refinement
-// that differs by one ulp in one point, or that numbers its points in
-// another order, moves the hits of the rays that graze it, and with them
-// the image. Nor is closeness meaningful for the indices: a triangle that
-// indexes another point is a different triangle. Only identical arrays
-// show that which face owns a shared point, which face's surface it is
-// evaluated on, and where every value is written depend on the faces'
-// order alone, never on the threads.
+// The property is equality, not closeness. An image is the same from run to
+// run, except for the rounding of its means
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+// A refinement may
+// differ by one ulp in one point, or number its points in another order.
+// Either moves the hits of the rays that graze the surface. No rounding of
+// a mean accounts for that. Closeness means nothing for the indices either.
+// A triangle that indexes another point is a different triangle.
+//
+// Only identical arrays show that the faces' order alone decides these, and
+// the threads never do:
+// - which face owns a shared point;
+// - which face's surface the point is evaluated on;
+// - where every value is written.
 
 #include "subdivision.h"
 
@@ -32,6 +37,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/core/quantity.h"
 #include "umbra/device/render_data.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/values.h"
@@ -49,10 +55,10 @@ std::uint32_t PointAt(std::uint32_t column, std::uint32_t row) {
   return (row * kSide) + column;
 }
 
-// The arrays a Surface views, which outlive it: the spans of Cage,
+// The arrays a Surface views, which outlive it. The spans of Cage,
 // PointValues and FaceVaryingValues point into them.
 struct CageArrays {
-  // The point count of each face: 4 for a quad, 3 for a triangle.
+  // The point count of each face, 4 for a quad and 3 for a triangle.
   std::vector<std::uint32_t> counts;
   // The points of each face, counterclockwise seen from +y.
   std::vector<std::uint32_t> indices;
@@ -77,25 +83,27 @@ struct CageArrays {
   // Texture coordinates, two numbers per distinct value, one value per
   // point.
   std::vector<float> uvs;
-  // The value of each face-vertex: its point's.
+  // The value of each face-vertex, which is its point's.
   std::vector<std::uint32_t> uv_indices;
   // The one face-varying channel, viewing `uvs` and `uv_indices`.
   std::vector<FaceVaryingValues> face_varying;
 };
 
-// A bumpy grid of 8 × 8 cells over 1 m, half of them quads and half split
-// into two triangles each (irregular patches under Catmull-Clark), with a
-// hole, a semi-sharp crease and a sharp corner inside, its open boundary
-// all around, moving within the shutter, and a vertex, a varying and a
-// face-varying primvar.
+// A bumpy grid of 8 × 8 cells over 1 m. It has:
+// - half its cells as quads, and half split into two triangles each, which
+//   are irregular patches under Catmull-Clark;
+// - a hole, a semi-sharp crease and a sharp corner inside;
+// - an open boundary all around;
+// - points that move within the shutter;
+// - a vertex, a varying and a face-varying primvar.
 void BuildCage(CageArrays& arrays) {
   for (std::uint32_t row = 0; row < kSide; ++row) {
     for (std::uint32_t column = 0; column < kSide; ++column) {
       // Across the grid and along it, from 0 to 1.
       const auto across = static_cast<float>(column) / kCells;
       const auto along = static_cast<float>(row) / kCells;
-      // A bump, so that the faces' sizes on screen and so their rates
-      // differ.
+      // A bump makes the faces' sizes on screen differ, and so their
+      // rates.
       const float height =
           0.1F * static_cast<float>(((column * 7) + (row * 3)) % 5);
       arrays.frame.push_back(
@@ -162,9 +170,9 @@ void BuildCage(CageArrays& arrays) {
   };
 }
 
-// The surface of `arrays`, diced for a perspective camera 1 m in front of
-// and 1 m above its near edge, at 2 pixels: thousands of triangles, finer
-// near the camera.
+// The surface of `arrays`, diced at 2 pixels for a perspective camera. The
+// camera is 1 m in front of the grid's near edge and 1 m above it. The
+// result is thousands of triangles, finer near the camera.
 Surface SurfaceOf(const CageArrays& arrays) {
   return {
       .cage =
@@ -185,7 +193,7 @@ Surface SurfaceOf(const CageArrays& arrays) {
                   {
                       .projection = device::Projection::kPerspective,
                       .pixels_per_unit = 200.0,
-                      .near = 0.1,
+                      .near = core::Meters<double>(0.1),
                   },
               .viewpoint =
                   {
@@ -197,9 +205,8 @@ Surface SurfaceOf(const CageArrays& arrays) {
   };
 }
 
-// The bits of each of `values`, which compare equal only when the floats
-// are the same float, -0 and +0 apart, and a NaN equal to
-// itself.
+// The bits of each of `values`. They compare equal only when the floats are
+// the same float. −0 and +0 differ, and a NaN equals itself.
 std::vector<std::uint32_t> Bits(std::span<const float> values) {
   std::vector<std::uint32_t> bits;
   bits.reserve(values.size());
@@ -227,13 +234,15 @@ std::expected<Refinement, std::string> RefineOn(int threads,
   return arena.execute([&] { return Refine(surface); });
 }
 
+// A refinement is the same bit for bit on any number of threads. The bumpy
+// grid refines on one thread and on several, and every array matches.
 TEST(RefineTest, IsTheSameBitForBitOnAnyNumberOfThreads) {
   CageArrays arrays;
   BuildCage(arrays);
   const Surface surface = SurfaceOf(arrays);
   const auto serial = RefineOn(1, surface);
   ASSERT_TRUE(serial.has_value()) << serial.error();
-  // Enough faces that each thread gets many: a mesh that shares no point
+  // Enough faces that each thread gets many. A mesh that shares no point
   // between threads would show nothing.
   ASSERT_GT(serial->triangles.size(), 10'000U) << serial->triangles.size();
   for (const int threads : {2, 7, 16}) {

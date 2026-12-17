@@ -1,61 +1,76 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A mesh as Hydra gives it, converted into its host copy: triangulated,
-// wound one way, in meters, with its primvars at the rates devices take
-// (docs/adr/0012-umbra-is-a-hydra-renderer.md).
+// This file converts a mesh, as Hydra gives it, into its host copy. The host
+// copy is triangulated, wound one way, and in meters. Its primvars are at the
+// rates devices take (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 //
-// A polygon mesh. A UsdGeomMesh is a list of points and of faces: each face
-// a polygon of three or more points, given by its count of vertices
-// (faceVertexCounts) and the index of the point at each of its face-vertices
-// (faceVertexIndices), face after face. A face-vertex is one corner of one
-// face; a point shared by k faces is k face-vertices. Faces listed as holes
-// are not rendered.
+// A polygon mesh. A UsdGeomMesh is a list of points and a list of faces.
+// Each face is a polygon of three or more points. faceVertexCounts gives
+// each face's count of vertices. faceVertexIndices gives the point at each
+// face-vertex, face after face. A face-vertex is one corner of one face. A
+// point shared by k faces is k face-vertices. Faces listed as holes are not
+// rendered.
 //
 // Triangulation. Embree and OptiX intersect triangles, so umbra cuts every
-// face into triangles: a face of n points v₀ … vₙ₋₁ becomes the fan
-// (v₀, vᵢ, vᵢ₊₁), i = 1 … n − 2, n − 2 triangles sharing v₀. A fan covers a
-// convex polygon exactly; a concave or non-planar one only approximately,
-// its triangles possibly folding over each other. Each triangle remembers
-// its source face, the index of the face it was cut from.
+// face into triangles. A face of n points v₀ … vₙ₋₁ becomes a fan of n − 2
+// triangles that share v₀:
 //
-// Winding. The order of a triangle's points fixes which way it faces: its
-// geometric normal is Ng = (p₁ − p₀) × (p₂ − p₀), which points toward an
-// eye that sees p₀, p₁, p₂ counterclockwise (the right-hand rule). USD's
-// orientation says whether a face's points go counterclockwise
-// (rightHanded, the default) or clockwise (leftHanded) seen from its front.
-// umbra winds every triangle counterclockwise from the front, swapping vᵢ
-// and vᵢ₊₁ in a leftHanded mesh's fans, so that devices find the front by
-// the right-hand rule alone; single-sided meshes are seen from it only.
+//   (v₀, vᵢ, vᵢ₊₁),  i = 1 … n − 2
 //
-// Primvars and their rates. A primvar is a named value on the surface
-// (texture coordinates, colors, normals) with an interpolation that says
-// how many values it has and how it varies between them. umbra takes
-// UsdGeom's five as the rates devices read (see
-// include/umbra/device/primvar.h):
+// A fan covers a convex polygon exactly. It covers a concave or non-planar
+// polygon only approximately, and its triangles may fold over each other.
+// Each triangle remembers its source face, the index of the face it comes
+// from.
 //
-//   constant     one value for the whole mesh: kConstant;
-//   uniform      one per face, which each of its triangles takes: kPerFace;
-//   vertex       one per point, interpolated across each triangle by its
-//                barycentric coordinates: kPerVertex;
-//   varying      one per point too; on a polygon mesh it interpolates as
-//                vertex does: kPerVertex;
-//   faceVarying  one per face-vertex, so that values may differ on either
-//                side of an edge (a seam in the texture coordinates):
-//                kPerCorner, three indices per triangle into the values.
+// Winding. The order of a triangle's points fixes which way it faces. Its
+// geometric normal is
 //
-// An indexed primvar gives distinct values and an index per element; umbra
-// resolves the indices into elements, but for faceVarying, whose indices
-// become the per-corner indices. On a subdivision surface vertex and
-// varying differ: vertex values are smoothed as the points are, varying
-// ones vary linearly over each face (see src/delegate/subdivision.h).
+//   Ng = (p₁ − p₀) × (p₂ − p₀)
 //
-// Normals. The shading normal of a polygon mesh is its authored `normals`
-// primvar when it has a usable one. Otherwise umbra computes smooth normals,
-// per point: N(p) = normalize(Σ (p₁ − p₀) × (p₂ − p₀)) over the triangles
-// around p. The cross product's length is twice its triangle's area, so
-// larger triangles weigh more, and a fan's triangles add up to their face's
-// normal weighted by its area. A subdivision surface's normals are its limit
+// Ng points toward an eye that sees p₀, p₁, p₂ counterclockwise (the
+// right-hand rule). USD's orientation says which way a face's points go,
+// seen from its front. rightHanded, the default, is counterclockwise.
+// leftHanded is clockwise. umbra winds every triangle counterclockwise from
+// the front. It swaps vᵢ and vᵢ₊₁ in a leftHanded mesh's fans. Devices then
+// find the front by the right-hand rule alone. A single-sided mesh is seen
+// from its front only.
+//
+// Primvars and their rates. A primvar is a named value on the surface, such
+// as texture coordinates, colors or normals. Its interpolation says how many
+// values it has and how it varies between them. umbra maps UsdGeom's five
+// interpolations to the rates devices read
+// (include/umbra/device/primvar.h):
+//
+//   interpolation  values                          rate
+//   constant       one for the whole mesh          kConstant
+//   uniform        one per face, for its triangles kPerFace
+//   vertex         one per point                   kPerVertex
+//   varying        one per point                   kPerVertex
+//   faceVarying    one per face-vertex             kPerCorner
+//
+// A vertex primvar is interpolated across each triangle by its barycentric
+// coordinates. On a polygon mesh, a varying primvar interpolates as a vertex
+// primvar does. A faceVarying primvar may differ on either side of an edge,
+// as at a seam in the texture coordinates. Its rate holds three indices per
+// triangle into the values.
+//
+// An indexed primvar gives distinct values and an index per element. umbra
+// resolves the indices into elements. A faceVarying primvar is the
+// exception: its indices become the indices per corner. On a subdivision
+// surface, vertex and varying differ. Vertex values are smoothed as the
+// points are. Varying values vary linearly over each face
+// (src/delegate/subdivision.h).
+//
+// Normals. A polygon mesh's shading normal is its authored `normals` primvar,
+// when it has a usable one. Otherwise umbra computes smooth normals per
+// point, over the triangles around p:
+//
+//   N(p) = normalize(Σ (p₁ − p₀) × (p₂ − p₀))
+//
+// The cross product's length is twice its triangle's area. So larger
+// triangles weigh more. A fan's triangles add up to their face's normal,
+// weighted by its area. A subdivision surface's normals are its limit
 // surface's.
 
 #pragma once
@@ -86,38 +101,38 @@ namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
 
-// A mesh, as Hydra gives it: its topology, its points and its primvars, the
-// normals among them when authored.
+// A mesh, as Hydra gives it: its topology, its points and its primvars. The
+// primvars include the normals when they are authored.
 struct SourceMesh {
-  // The path of its prim, for messages.
+  // The path of the mesh's prim, for messages.
   std::string path;
-  // Its faces, holes, orientation and subdivision scheme.
+  // The faces, holes, orientation and subdivision scheme.
   pxr::HdMeshTopology topology;
-  // Its creases, corners and interpolation rules, for subdivision.
+  // The creases, corners and interpolation rules, for subdivision.
   pxr::PxOsdSubdivTags subdiv_tags;
-  // Its points at the frame, in the stage's units, in object space;
+  // The points at the frame, in the stage's units, in object space. They are
   // point3f[] when valid.
   pxr::VtValue points;
-  // The motion samples of its points, each as long as `points`, when they
-  // move within the shutter, in the float Hydra gives them in; none
-  // otherwise.
+  // The motion samples of the points when they move within the shutter, each
+  // as long as `points`. They are floats, as Hydra gives them. Empty when
+  // the points do not move.
   std::vector<std::vector<math::Pointf<math::Object>>> point_motion;
   // Every primvar of every interpolation, `points` and `normals` included.
   std::vector<SourcePrimvar> primvars;
-  // Whether it is seen from its back as well as its front.
+  // Whether the mesh is seen from its back as well as its front.
   host::Sidedness sidedness = host::Sidedness::kSingleSided;
 };
 
-// Whether a mesh's topology asks for subdivision: any subdivisionScheme but
-// none, and not empty. Such a mesh stands for its limit surface, and is
-// converted by RefineMesh.
+// Whether a mesh's topology asks for subdivision: a subdivisionScheme that is
+// neither none nor empty. Such a mesh stands for its limit surface.
+// RefineMesh converts it.
 [[nodiscard]] bool IsSubdivided(const pxr::HdMeshTopology& topology);
 
 // Where the normals of a mesh's host copy come from.
 enum class NormalsSource : std::uint8_t {
-  // They are its authored normals.
+  // The normals are the mesh's authored normals.
   kAuthored,
-  // They are computed from its points: they change with them.
+  // The normals are computed from the points, and change with them.
   kComputed,
 };
 
@@ -128,10 +143,10 @@ struct ConvertedMesh {
   // kComputed tells the prim to recompute normals when only the points
   // change.
   NormalsSource normals = NormalsSource::kAuthored;
-  // The longest edge of its triangles, in pixels, measured as the dicing
-  // rate is, when it is subdivided; 0 otherwise.
-  double longest_edge =
-      0.0;  // How it was refined, when it is subdivided; zeros otherwise.
+  // The longest edge of the triangles of a subdivided mesh, in pixels,
+  // measured as the dicing rate is. 0 for any other mesh.
+  double longest_edge = 0.0;
+  // How a subdivided mesh was refined. Zeros for any other mesh.
   subdivision::RefineStatistics refine{
       .faces = 0,
       .cage_triangles = 0,
@@ -142,22 +157,28 @@ struct ConvertedMesh {
 };
 
 // Converts `source` into its host copy, with its lengths scaled by
-// `meters_per_unit`: its polygons fanned into triangles, but for its holes,
-// wound counterclockwise (leftHanded ones flipped); its points one array per
-// motion sample; its numeric primvars at the rates devices take, the others
-// dropped with a debug message. Authored normals are kept unless the mesh
-// asks for subdivision; smooth ones are computed otherwise, from its points
-// at the frame. Fails with the reason the mesh is invalid: points
-// that are not point3f[], a face of fewer than three vertices, counts that
-// do not add up to its indices, an index out of range, or a primvar whose
-// size does not match its interpolation.
+// `meters_per_unit`. In the host copy:
+// - the polygons, except holes, are fanned into triangles;
+// - the triangles are wound counterclockwise, and leftHanded ones flipped;
+// - the points are one array per motion sample;
+// - numeric primvars are at the rates devices take, and the others are
+//   dropped with a debug message;
+// - authored normals are kept, unless the mesh asks for subdivision;
+// - without them, smooth normals are computed from the points at the frame.
+//
+// Fails with the reason the mesh is invalid:
+// - points that are not point3f[];
+// - a face of fewer than three vertices;
+// - counts that do not add up to the indices;
+// - an index out of range;
+// - a primvar whose size does not match its interpolation.
 [[nodiscard]] std::expected<ConvertedMesh, std::string> ConvertMesh(
     const SourceMesh& source, double meters_per_unit);
 
 // The points of a mesh, with their lengths scaled by `meters_per_unit`, one
-// array per motion sample: those of `motion`, each as long as `points`,
-// when they move within the shutter, and `points`, at the frame, otherwise.
-// Fails when `points` are not point3f[].
+// array per motion sample. When the points move within the shutter, they
+// are those of `motion`, each as long as `points`. Otherwise they are
+// `points`, at the frame. Fails when `points` are not point3f[].
 [[nodiscard]] std::expected<std::vector<host::HostBuffer<host::Float3>>,
                             std::string>
 ConvertPoints(const pxr::VtValue& points,
@@ -166,21 +187,22 @@ ConvertPoints(const pxr::VtValue& points,
 
 // A polygon mesh's topology, checked.
 struct Polygons {
-  // The vertices of each face, 3 or more, adding up to `indices`.
+  // The vertices of each face, 3 or more. They add up to the size of
+  // `indices`.
   host::HostBuffer<std::uint32_t> face_vertex_counts;
   // The point of each face-vertex.
   std::vector<std::uint32_t> indices;
 };
 
-// Checks the topology of a mesh of `point_count` points: its counts, a
-// count of face-vertices that fits the uint32 indices devices take, and
-// every face-vertex index a point.
+// Checks the topology of a mesh of `point_count` points. It checks the
+// counts, and that the count of face-vertices fits the uint32 indices
+// devices take. It checks that every face-vertex index names a point.
 [[nodiscard]] std::expected<Polygons, std::string> CheckTopology(
     const pxr::HdMeshTopology& topology, std::size_t point_count);
 
-// The faces of a mesh of `face_count` faces that are holes: those of
-// `holes` in range, in their order. Indices out of range are ignored
-// rather than failing the mesh.
+// The faces of a mesh of `face_count` faces that are holes: those of `holes`
+// in range, in their order. Indices out of range are ignored, and do not
+// fail the mesh.
 [[nodiscard]] std::vector<std::uint32_t> HolesOf(const pxr::VtIntArray& holes,
                                                  std::size_t face_count);
 

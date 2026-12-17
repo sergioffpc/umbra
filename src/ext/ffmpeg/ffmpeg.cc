@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How FFmpeg is initialized for the process.
+// How Initialize sets FFmpeg up for the process.
 //
-// 1. FFmpeg's level is set from the ffmpeg component's threshold, so that
-//    it formats no message umbra would drop, and its log callback is
-//    replaced with one that writes each message into umbra's log.
-// 2. The versions of FFmpeg and of its three libraries, their license and
-//    the options FFmpeg was configured with are logged at debug: the
-//    license and the options show what was loaded, which a user may have
-//    replaced.
+// 1. Initialize sets FFmpeg's log level from the ffmpeg component's
+//    threshold. FFmpeg then formats no message that umbra would drop.
+//    Initialize also replaces FFmpeg's log callback with one that writes
+//    each message into umbra's log.
+// 2. Initialize logs at debug the versions of FFmpeg and its three
+//    libraries, their license, and FFmpeg's configure options. A user may
+//    replace the libraries. The license and the options show which build
+//    the process loaded.
 
 #include "umbra/ext/ffmpeg/ffmpeg.h"
 
@@ -38,17 +39,17 @@ namespace {
 using ::umbra::core::LogComponent;
 using ::umbra::core::LogLevel;
 
-// The bits of an FFmpeg level that hold the level; those above hold a
+// The bits of an FFmpeg level that hold the level. The bits above hold a
 // color for FFmpeg's own terminal output.
 constexpr unsigned kLevelMask = 0xffU;
 
-// The longest line of FFmpeg's that the log keeps, in bytes, with its
-// prefix; a longer one is cut.
+// The longest line of FFmpeg's that the log keeps, in bytes, prefix
+// included. The log cuts a longer line.
 constexpr int kLineCapacity = 1024;
 
-// umbra's level for a message of FFmpeg's `level`: its errors and warnings
-// are umbra's, and its info, verbose and debug messages, details of its
-// work, are debug.
+// umbra's level for a message of FFmpeg's `level`. FFmpeg's errors and
+// warnings keep their level. Its info, verbose and debug messages detail its
+// work, and become debug. Its trace messages stay trace.
 LogLevel LevelOf(int level) {
   if (level <= AV_LOG_ERROR) {
     return LogLevel::kError;
@@ -62,8 +63,8 @@ LogLevel LevelOf(int level) {
   return LogLevel::kTrace;
 }
 
-// FFmpeg's level for the ffmpeg component's threshold: the least severe
-// messages FFmpeg formats at all.
+// FFmpeg's level for the ffmpeg component's threshold. FFmpeg formats no
+// message less severe than this level.
 int FfmpegLevel() {
   if (core::IsLogEnabled(LogComponent::kFfmpeg, LogLevel::kTrace)) {
     return AV_LOG_TRACE;
@@ -74,9 +75,10 @@ int FfmpegLevel() {
   return AV_LOG_WARNING;
 }
 
-// FFmpeg's log callback, called from any thread, libaom's included: formats
-// the message as FFmpeg would print it, after the name of the context it
-// comes from ("[libaom-av1 @ 0x…]"), and logs it without its newline.
+// FFmpeg's log callback. Any thread may call it, libaom's included. It
+// formats the message as FFmpeg would print it, after the name of the
+// context it comes from ("[libaom-av1 @ 0x…]"). Then it logs the message
+// without its trailing newlines.
 void LogFromFfmpeg(void* const context, int level, const char* const format,
                    va_list arguments) {
   const LogLevel umbra_level =
@@ -84,8 +86,8 @@ void LogFromFfmpeg(void* const context, int level, const char* const format,
   if (!core::IsLogEnabled(LogComponent::kFfmpeg, umbra_level)) {
     return;
   }
-  // Whether the next message starts a line, which FFmpeg prefixes: a
-  // message may end mid-line, and the next one on this thread continue it.
+  // Whether the next message starts a line, which FFmpeg prefixes. A
+  // message may end mid-line, and the next one on this thread continues it.
   thread_local int print_prefix = 1;
   std::array<char, kLineCapacity> line{};
   if (av_log_format_line2(context, level, format, arguments, line.data(),
@@ -101,7 +103,7 @@ void LogFromFfmpeg(void* const context, int level, const char* const format,
   }
 }
 
-// "<major>.<minor>.<micro>" of one of FFmpeg's libraries' versions.
+// The version of one of FFmpeg's libraries, as "<major>.<minor>.<micro>".
 std::string VersionOf(unsigned version) {
   return std::format("{}.{}.{}", AV_VERSION_MAJOR(version),
                      AV_VERSION_MINOR(version), AV_VERSION_MICRO(version));

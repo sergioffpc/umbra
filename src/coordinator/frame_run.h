@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// One frame of a run as its rounds go: each acts on one event among the
-// render nodes, until the frame ends. It is steps 4 to 4c of run.cc. What a
-// pass, a block, a partial film and T are, and why the fold of the partial
-// films is the image of every pass rendered, is in
-// include/umbra/coordinator/coordinator.h.
+// One frame of a run, round by round, until the frame ends. This file
+// covers steps 4 to 4c of run.cc. What a pass, a block, a partial film and
+// T are is in include/umbra/coordinator/coordinator.h. That file also says
+// why the fold of the partial films is the image of every pass rendered.
 //
-// The frame runs in rounds on the coordinator's thread, each acting on at
-// most one event among the render nodes (members.h): a render node that
-// joins, one lost, or a message of one in the run. Its passes, handed out
-// in blocks and folded from partial films, are FramePasses'
-// (frame_passes.h), and what it measures of each render node
-// FrameMeasures' (frame_measures.h). How the frame ends is FrameEnd's.
+// The frame runs in rounds on the coordinator's thread. Each round acts on
+// at most one event among the render nodes (members.h):
+// - a render node joins;
+// - a render node is lost;
+// - a render node in the run sends a message.
+// FramePasses (frame_passes.h) hands out the passes in blocks, and folds
+// them from partial films. FrameMeasures (frame_measures.h) measures each
+// render node. FrameEnd says how the frame ends.
 
 #pragma once
 
@@ -33,12 +34,12 @@
 #include "frame_passes.h"
 #include "frame_write.h"
 #include "members.h"
-#include "product_film.h"
+#include "product_frame_state.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/coordinator/cancel_confirmation.h"
 #include "umbra/coordinator/coordinator.h"
-#include "umbra/coordinator/film_fold.h"
 #include "umbra/coordinator/frame_report.h"
+#include "umbra/coordinator/product_film.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/remote/protocol.h"
@@ -50,26 +51,27 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
 
-// The figures the render nodes sent, by frame and render node, until the
-// frame's report takes them.
+// The figures that the render nodes sent, by frame and render node. The
+// book keeps them until the frame's report takes them.
 class FrameBook {
  public:
-  // Keeps `figures`, of render node `number`.
-  void Keep(std::uint32_t number, remote::RenderNodeFigures figures) {
+  // Keeps `figures` of render node `render_node`, under the frame they name.
+  void Keep(remote::RenderNodeFigures figures, std::uint32_t render_node) {
     const std::uint32_t frame = figures.frame;
-    figures_.insert_or_assign({frame, number}, std::move(figures));
+    figures_.insert_or_assign({frame, render_node}, std::move(figures));
   }
 
-  // Whether render node `number` has sent its figures of frame `frame`.
-  [[nodiscard]] bool Has(std::uint32_t frame, std::uint32_t number) const {
-    return figures_.contains({frame, number});
+  // Whether the book holds the figures of frame `frame` of render node
+  // `render_node`.
+  [[nodiscard]] bool Has(std::uint32_t frame, std::uint32_t render_node) const {
+    return figures_.contains({frame, render_node});
   }
 
-  // The figures of frame `frame` of render node `number`, which it keeps
-  // no more; none when it sent none.
+  // Takes the figures of frame `frame` of render node `render_node` out of
+  // the book. None when the render node sent none.
   [[nodiscard]] std::optional<remote::RenderNodeFigures> Take(
-      std::uint32_t frame, std::uint32_t number) {
-    const auto found = figures_.find({frame, number});
+      std::uint32_t frame, std::uint32_t render_node) {
+    const auto found = figures_.find({frame, render_node});
     if (found == figures_.end()) {
       return std::nullopt;
     }
@@ -83,20 +85,28 @@ class FrameBook {
       figures_;
 };
 
-// What the run does between two rounds of a frame's loop: reports the frame
-// before, once it is over. Fails when that frame could not be written, with
-// the write's error.
+// What the run does between two rounds of a frame's loop: it reports the
+// frame before, once that frame is over. Fails with the write's error when
+// that frame could not be written.
 using Settle = std::function<std::expected<void, core::Error>()>;
 
-// What a frame shares with its run: the two films of each product, by index,
-// reserved for the run, which of them the frame before's write still holds,
-// what sizes the blocks from frame to frame, whether render nodes may join from
-// a cluster, which the run then waits for once it has none, and whether the one
-// it counts on without a cluster may still join, what asks the run to stop, if
-// anything, and what confirms its cancel, its checkpoints, if any, where the
-// render nodes' figures go, and what the run does between two rounds.
+// What a frame shares with its run:
+// - `product_films`: the product film of each product, by index, reserved for
+// the
+//   run;
+// - `previous`: which of them the write of the frame before still holds;
+// - `pace`: what sizes the blocks, from frame to frame;
+// - `cluster`: whether render nodes may join from a cluster. With one, the
+//   run waits for a render node once it has none;
+// - `awaited`: without a cluster, whether the render node the run counts
+//   on may still join;
+// - `control`: what asks the run to stop, if anything;
+// - `confirmation`: what confirms a cancel;
+// - `checkpoints`: the run's checkpoints, if any;
+// - `book`: where the render nodes' figures go;
+// - `settle`: what the run does between two rounds.
 struct FrameShares {
-  std::vector<FilmFold>* folds;
+  std::vector<ProductFilm>* product_films;
   const FilmRelease* previous;
   Pace* pace;
   Cluster cluster;
@@ -110,38 +120,42 @@ struct FrameShares {
 
 // How a frame's hand-out ended, when it did not fail.
 enum class FrameEnd : std::uint8_t {
-  // Every product holds every pass: the frame can be written.
+  // Every product holds every pass, so the frame can be written.
   kRendered,
-  // The run was asked to suspend, and every render node has left, or is
-  // lost, its films folded.
+  // The run was asked to suspend. Every render node has left or is lost,
+  // and the films they sent are folded.
   kSuspended,
   // The run was asked to cancel.
   kCancelled,
-  // The last render node was lost, or left, without a cluster to wait on:
-  // the run fails, as FrameRun::abandoned() says.
+  // The last render node was lost, or left, and there is no cluster to wait
+  // on. The run fails, as FrameRun::abandoned() says.
   kAbandoned,
 };
 
-// One frame of the run, as the coordinator hands it out and folds it.
+// One frame of the run, as the coordinator hands out and folds its passes.
 class FrameRun {
  public:
-  // Frame `frame` of `films`, announced as `announced`, rendered by the
-  // render nodes of `members`, its products' films given from `shares`'
-  // folds as each is freed, its blocks sized by, and its rates measured
-  // into, `shares`' pace, shown on `display`, if any; all outlive it.
+  // The frame that `announced` announces, whose product frames are
+  // `product_frames`:
+  // - the render nodes of `members` render it;
+  // - each product film comes from `shares.folds` as the write of the frame
+  //   before frees it;
+  // - `shares.pace` sizes the blocks and keeps the rates;
+  // - `display`, if any, shows the films.
+  // Every argument outlives the object.
   // NOLINTNEXTLINE(readability-function-size): the frame's inputs, each its
   // own.
   FrameRun(
       const remote::FrameAnnouncement& announced UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      std::vector<std::unique_ptr<ProductFilm>>& films
+      std::vector<std::unique_ptr<ProductFrameState>>& product_frames
           UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const FrameShares& shares,
       render::Display* UMBRA_NULLABLE display UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : frame_(announced.frame),
         announced_(&announced),
         members_(&members),
-        films_(&films),
+        product_frames_(&product_frames),
         previous_(shares.previous),
         pace_(shares.pace),
         cluster_(shares.cluster),
@@ -152,19 +166,20 @@ class FrameRun {
         book_(shares.book),
         settle_(shares.settle),
         measures_(announced.frame, members, *shares.pace),
-        passes_(announced.frame, members, films, *shares.folds,
+        passes_(announced.frame, members, product_frames, *shares.product_films,
                 *shares.previous, *shares.pace, shares.control, display,
                 measures_) {}
 
-  // Hands out and folds the frame's passes until every product holds
-  // every pass, showing them meanwhile, and announcing the frame to each
-  // render node that joins, and writing the periodic checkpoint when it is
-  // due; or until the run is asked to stop, or has no render node left
-  // without a cluster.
+  // Hands out and folds the frame's passes until every product holds every
+  // pass. Meanwhile it shows the passes, and announces the frame to each
+  // render node that joins. It also writes the periodic checkpoint when it
+  // is due. The loop ends early when the run is asked to stop. It ends too
+  // when no render node is left and there is no cluster.
   [[nodiscard]] std::expected<FrameEnd, core::Error> Run();
 
-  // Why the run has no render node left, once it is abandoned
-  // (FrameEnd::kAbandoned): kUnavailable, naming the last render node.
+  // Why the run has no render node left, once the frame is abandoned
+  // (FrameEnd::kAbandoned). The code is kUnavailable, and the message names
+  // the last render node.
   [[nodiscard]] const std::optional<core::Error>& abandoned() const
       UMBRA_LIFETIMEBOUND {
     return abandoned_;
@@ -175,115 +190,130 @@ class FrameRun {
   [[nodiscard]] std::vector<RenderNodeFrame> Result();
 
  private:
-  // One round of Run: does what the run does between two rounds, starts what it
-  // can, ends the frame when it is done or stops, and acts on the next event
-  // among the render nodes. Gives how the frame ended, when it did; none while
-  // it goes on.
+  // One round of Run:
+  // 1. does what the run does between two rounds, and starts what it can;
+  // 2. ends the frame when it is done, or when the run stops;
+  // 3. acts on the next event among the render nodes.
+  // Gives how the frame ended, or none while the frame goes on.
   [[nodiscard]] std::expected<std::optional<FrameEnd>, core::Error> Round();
 
-  // Fails with kResourceExhausted, naming the frame, once every live render
-  // node has committed it with no device that fits (a fit of 0; one not
-  // known yet is none); not while one joins, which may fit it, nor while the
-  // run stops, its render nodes leaving.
+  // Fails with kResourceExhausted, naming the frame, once no device fits
+  // it. That is when every live render node has committed the frame with a
+  // fit of 0 devices. A render node whose fit is not known yet does not
+  // count as unfit. The check passes while a render node joins, since it
+  // may fit the frame. It passes too while the run stops and its render
+  // nodes leave.
   [[nodiscard]] std::expected<void, core::Error> CheckSomeDeviceFits() const;
 
-  // Begins a round: does what the run does between two rounds, moves the
-  // display and the progress lines on, and starts the films freed; fails as
-  // those do.
+  // Begins a round. Does what the run does between two rounds, and moves
+  // the display and the progress lines on. Then starts the product films
+  // that the write of the frame before freed. Fails as those steps do.
   [[nodiscard]] std::expected<void, core::Error> BeginRound();
 
-  // Acts on the next event among the render nodes, waiting a moment for
-  // one; fails as Members::Next does.
+  // Waits a moment for the next event among the render nodes, and acts on
+  // it. Fails as Members::Next does.
   [[nodiscard]] std::expected<void, core::Error> Listen();
 
-  // Acts on what the run was asked: takes the interrupts counted since
-  // the last round, which may confirm a cancel
-  // (include/umbra/coordinator/cancel_confirmation.h); a cancel ends the
-  // frame at once; a suspend, the first time, asks every render node to
-  // stop (kStop), and ends the frame once none is left, every film it sent
-  // folded. None while the frame goes on.
+  // Acts on what the run was asked:
+  // - It takes the interrupts counted since the last round. They may
+  //   confirm a cancel (include/umbra/coordinator/cancel_confirmation.h).
+  // - A cancel ends the frame at once.
+  // - A suspend asks every render node to stop (kStop), the first time
+  //   only. The frame ends once no render node is left, and every film they
+  //   sent is folded.
+  // Gives none while the frame goes on.
   [[nodiscard]] std::optional<FrameEnd> Stop();
 
-  // Starts suspending the run: no block goes out from now on, the
-  // requests that waited are dropped, and every render node is asked to
+  // Starts suspending the run. The coordinator sends no block from now on,
+  // and drops the block requests that waited. It asks every render node to
   // stop (kStop).
   void StartSuspending();
 
-  // Abandons the run when it waits for a render node that will never
-  // come: without a cluster, with none in the run and none joining it, the
-  // one it counts on is gone (RunRequest::awaited). A render node that
-  // ends before it joins closes no connection the coordinator holds, so
-  // nothing else tells it.
+  // Abandons the run when it waits for a render node that will never come.
+  // That render node is the one the run counts on (RunRequest::awaited),
+  // and it is gone. This applies only without a cluster, and with no render
+  // node in the run or joining it. A render node that ends before it joins
+  // closes no connection the coordinator holds. So nothing else tells the
+  // coordinator.
   void AbandonIfTheAwaitedIsGone();
 
-  // Writes the periodic checkpoint, when it is due, from the frame's
-  // films, read between two folds: only once the frame before is written
-  // whole, so that the checkpoint holds every frame not in its files.
+  // Writes the periodic checkpoint when it is due, from the frame's films,
+  // read between two folds. It writes only once the frame before is written
+  // whole. So the checkpoint holds every frame that is not in its files.
   void CheckpointIfDue();
 
-  // Acts on `event`: announces the frame to a render node that joined, acts
-  // on an accepted one's message, and returns the passes of one lost, or
-  // of one whose message is at fault, warning of it.
+  // Acts on `event`. Announces the frame to a render node that joined, and
+  // acts on a message of an accepted render node. Returns the passes of a
+  // render node that is lost, or whose message is at fault, and warns of
+  // it.
   void Handle(const MemberEvent& event);
 
-  // `member` is lost, as `why` says: warns of it, and has it gone.
+  // Handles `member`, lost as `why` says. Warns of the loss, and has the
+  // render node gone.
   void Lose(Member& member, std::string_view why);
 
-  // Announces the frame to `member`, which has just joined: it syncs it
-  // straight from its load.
+  // Announces the frame to `member`, which has just joined. The render node
+  // syncs the frame right after it loads the stage.
   void Announce(Member& member) const;
 
-  // Acts on one message of `member`; fails with what was wrong with it.
+  // Acts on one message of `member`. Fails with what was wrong with the
+  // message.
   [[nodiscard]] std::expected<void, Fault> Act(
       Member& member, const cluster::Received& received);
 
-  // Keeps `member`'s commit of the frame, each device's fit, and logs it;
-  // the first commit of the frame that carries its products' views gives
-  // them to the products, for their files. Fails when it does not decode.
+  // Keeps `member`'s commit of the frame, with each device's fit, and logs
+  // it. The first commit of the frame that carries the products' views
+  // gives those views to the products, for their files. Fails when the
+  // commit does not decode.
   [[nodiscard]] std::expected<void, Fault> Committed(
       Member& member, std::span<const std::byte> payload);
 
-  // Gives each product of the frame its view, from `views`, a render
-  // node's of the frame, once: every render node's sync evaluates the same
-  // cameras of the same stage. Views of another count of products are not
-  // the frame's, and are left.
+  // Gives each product of the frame its view from `views`, a render node's
+  // views of the frame. It does so once, since every render node's sync
+  // evaluates the same cameras of the same stage. Views for another number
+  // of products are not the frame's, and it ignores them.
   void View(const std::vector<remote::ProductView>& views);
 
-  // Keeps `member`'s figures of a frame, for the frame's report. Fails
-  // when they do not decode.
+  // Keeps `member`'s figures of a frame for the frame's report. Fails when
+  // the figures do not decode.
   [[nodiscard]] std::expected<void, Fault> Figures(
       const Member& member, std::span<const std::byte> payload);
 
-  // `member` leaves the run, its films sent: a warning when a failure made
-  // it leave, a line at info otherwise; the passes it held return. The
-  // figures of a clean leave are kept for the frame's report. Fails when
-  // its leave does not decode.
+  // Handles `member` leaving the run after it sent its films. A leave caused
+  // by a failure logs a warning. A clean leave logs a line at info. The
+  // passes the render node held return. The book keeps the figures that the
+  // leave carries, for the frame's report. Fails when the leave does not
+  // decode.
   [[nodiscard]] std::expected<void, Fault> Left(
       Member& member, std::span<const std::byte> payload);
 
-  // `member` is gone, lost or left, as `why` says: it is removed from the
-  // run, every pass it held of the frame returns, to be handed out again
-  // first, its film arriving, if any, is discarded, the next film waiting
-  // for its product's films is let go, and its unsent passes count no more
-  // in the progress. Without a render node left, the run waits for one
-  // with a cluster, and the frame is abandoned without; a run suspending
-  // waits for none.
+  // Handles `member`, gone as `why` says: lost, or left.
+  // 1. The coordinator removes the render node from the run.
+  // 2. Every pass it held of the frame returns, to be handed out again
+  //    first.
+  // 3. The coordinator drops the film the render node was sending, if any.
+  //    It grants the next film that waits for that product film.
+  // 4. The passes the render node had not sent leave the progress.
+  // With no render node left, a run with a cluster waits for one. Without a
+  // cluster, the frame is abandoned. A run that is suspending waits for
+  // none.
   void Gone(Member& member, std::string_view why, Loss loss);
 
   std::uint32_t frame_;
   const remote::FrameAnnouncement* announced_;
   Members* members_;
-  std::vector<std::unique_ptr<ProductFilm>>* films_;
+  std::vector<std::unique_ptr<ProductFrameState>>* product_frames_;
   const FilmRelease* previous_;
   Pace* pace_;
-  // Whether render nodes may join from a cluster, and, without one,
-  // whether the render node the run counts on may still join.
+  // Whether render nodes may join from a cluster. Without one, `awaited_`
+  // says whether the render node the run counts on may still join.
   Cluster cluster_;
   const RenderNodeAwaited* awaited_;
-  // What asks the run to stop, and its checkpoints; null for none.
+  // What asks the run to stop. Null when nothing does.
   render::RunControl* UMBRA_NULLABLE control_;
-  // What confirms a cancel, over the run's frames.
+  // What confirms a cancel, across the run's frames.
   CancelConfirmation* confirmation_;
+  // The run's checkpoints. Null when the run writes none.
   Checkpoints* UMBRA_NULLABLE checkpoints_;
   FrameBook* book_;
   const Settle* settle_;
@@ -291,15 +321,14 @@ class FrameRun {
   // node's commit of it.
   enum class Viewed : std::uint8_t { kNo, kYes };
   Viewed viewed_ = Viewed::kNo;
-  // Whether the run is suspending: every render node has been asked to
-  // stop, and no block goes out.
+  // Whether the run is suspending. Every render node has then been asked
+  // to stop, and no block goes out.
   enum class Suspending : std::uint8_t { kNo, kYes };
   Suspending suspending_ = Suspending::kNo;
-  // Why the run has no render node left, once it has none without a
-  // cluster.
+  // Why the run has no render node left, once it has none and no cluster.
   std::optional<core::Error> abandoned_;
-  // What it measures of each render node, and its passes, which measure
-  // into it.
+  // What the coordinator measures of each render node, and the frame's
+  // passes. The passes record their measures into `measures_`.
   FrameMeasures measures_;
   FramePasses passes_;
 };

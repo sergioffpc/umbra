@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests that a render end to end (include/umbra/delegate/session.h) gives
-// the same image on the GPU as on the CPU: the example Cornell box,
-// examples/cornell_box.usda, synced through Hydra into each device and
-// rendered by the placeholder integrator, unlit, as the base color of its
-// first hits (include/umbra/integrator/placeholder.h).
+// Tests that a render end to end (include/umbra/delegate/session.h) meets the
+// same surfaces on the GPU as on the CPU. The test syncs the example Cornell
+// box, examples/cornell_box.usda, through Hydra into each device. It compares
+// the albedo, the normal and the depth of what the camera rays meet first.
+// It leaves the color out: a GPU device gives its placeholder's color
+// (include/umbra/integrator/placeholder.h), and a CPU device direct light.
 //
-// The two renders share all but each device's own part: the same stage,
-// the same sync, the same single-source integrator and sampler, so the
-// same camera ray for each sample. So their films agree within the
-// integrator's test of two devices' films
-// (tests/integrator/device_agreement.h), whose reasons hold here as for the
-// device's own comparison (tests/device/gpu/module_test.cc); this one adds what
-// a stage brings, the materials, lights and camera as the render delegate syncs
-// them, which a change set made by hand leaves out.
+// The two renders share all but each device's own part: the same stage, the
+// same sync, the same single-source camera rays and sampler. So their device
+// films agree within the integrator's test of two device films
+// (tests/integrator/device_agreement.h). Its reasons hold here as for the
+// device's own comparison (tests/device/gpu/module_test.cc). This test adds
+// what a stage brings: the materials, lights and camera as the render
+// delegate syncs them. A change set made by hand leaves those out.
 //
 // A layer of the test's own renders the example smaller and with fewer
-// samples than its own settings do, 128 × 128 pixels at 4 samples each, to
-// keep within the tests' time limit on the CPU; the scene, and so what the
-// devices are compared on, is the example's.
+// samples than the example's settings: 128 × 128 pixels at 4 samples each.
+// That keeps the test within the tests' time limit on the CPU. The scene,
+// and so what the devices are compared on, is the example's.
 
 #include <gtest/gtest.h>
 
@@ -43,15 +43,16 @@ namespace {
 // The pixels of the test's render.
 constexpr std::size_t kPixels = 128 * 128;
 
-// How closely the films must agree: rounding, but for the edge pixels.
+// How closely the device films must agree: within rounding, except at the
+// edge pixels.
 constexpr integrator::testing::Agreement kAgreement =
     integrator::testing::EdgeAgreement(kPixels);
 
-// A layer over the example Cornell box, as the reference scene of
-// tests/references/cornell_box.usda is: the example's stage as a sublayer,
-// by its absolute path since the layer is written elsewhere, rendered by
-// render settings of its own at the test's resolution and samples, into
-// its color and depth.
+// A layer over the example Cornell box, built as the reference scene
+// tests/references/cornell_box.usda is. The example's stage is its
+// sublayer, by absolute path, since the layer is written elsewhere. Render
+// settings of its own render it at the test's resolution and samples, into
+// its albedo, normal and depth.
 std::string CornellBox() {
   const std::filesystem::path example =
       std::filesystem::path(UMBRA_EXAMPLES_DIR) / "cornell_box.usda";
@@ -77,12 +78,18 @@ over Scope "Render"
     def RenderProduct "devices_product"
     {{
         token productName = "cornell_box.exr"
-        rel orderedVars = [</Render/color>, </Render/depth>]
+        rel orderedVars = [</Render/albedo>, </Render/normal>,
+                           </Render/depth>]
     }}
 
-    def RenderVar "color"
+    def RenderVar "albedo"
     {{
-        uniform string sourceName = "color"
+        uniform string sourceName = "albedo"
+    }}
+
+    def RenderVar "normal"
+    {{
+        uniform string sourceName = "normal"
     }}
 
     def RenderVar "depth"
@@ -94,8 +101,8 @@ over Scope "Render"
                      example.string());
 }
 
-// The GPU renders the example's unlit base color, and its depth, as the CPU
-// does, within kAgreement.
+// The GPU and the CPU meet the same surfaces. The case: the GPU finds the
+// example's albedo, normals and depth as the CPU does, within kAgreement.
 TEST(SessionGpuTest, RendersTheCornellBoxAsTheCpuDoes) {
   const std::string usda = CornellBox();
   const auto initialized = StageRender::Initialize();
@@ -120,7 +127,7 @@ TEST(SessionGpuTest, RendersTheCornellBoxAsTheCpuDoes) {
   const auto gpu_frame = (*on_gpu)->RenderFrame();
   ASSERT_TRUE(gpu_frame.has_value()) << gpu_frame.error().message();
 
-  for (const std::string_view var : {"color", "depth"}) {
+  for (const std::string_view var : {"albedo", "normal", "depth"}) {
     const std::span<const float> expected = (*on_cpu)->Pixels(var);
     const std::span<const float> actual = (*on_gpu)->Pixels(var);
     ASSERT_FALSE(expected.empty()) << var;

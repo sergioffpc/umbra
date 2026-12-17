@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a render node measured of one frame, as it sends it to its
-// coordinator (kFigures, include/umbra/remote/protocol.h): its raw
-// figures, phase by phase and device by device, from which the coordinator
-// alone writes the frame's summary, its line of the report and the hints
-// (include/umbra/coordinator/frame_report.h)
-// (docs/adr/0023-phases-are-timed-and-reported.md).
+// What a render node measured of one frame, as it sends the figures to its
+// coordinator (kFigures, include/umbra/remote/protocol.h). The figures are
+// raw, phase by phase and device by device. From them the coordinator alone
+// writes the frame's summary, its line of the report and the hints
+// (include/umbra/coordinator/frame_report.h,
+// docs/adr/0023-phases-are-timed-and-reported.md).
 //
-// Each phase counts in the frame it belongs to. A render node syncs frame
-// N on its host while its devices render N−1, then commits N as N is
-// announced, and renders it (include/umbra/remote/render_node.h): so the
-// figures of N carry the sync of N, which ran during N−1, the commit of N
-// and the render of N, and go once N is over, as N+1 is announced or the
-// run ends; the load of the stage goes with the first frame the render
-// node renders. A render node that leaves cleanly sends the figures of the
-// frame it leaves with its leave.
+// Each phase counts in the frame it belongs to. A render node syncs frame N
+// on its host while its devices render N−1. It commits N as N is announced,
+// then renders N (include/umbra/remote/render_node.h). So the figures of N
+// carry three phases:
+//
+// - the sync of N, which ran during N−1;
+// - the commit of N;
+// - the render of N.
+//
+// The figures of N go once N is over, as N+1 is announced or the run ends.
+// The load of the stage goes with the first frame the render node renders. A
+// render node that leaves cleanly sends the figures of the frame it leaves
+// with its leave.
 //
 //   host      sync N ──────┐                        sync N+1 ──┐
 //   devices   render N−1 ──┤ commit N, render N ───────────────┤
@@ -23,13 +28,15 @@
 //                                                              N's figures
 //
 // A device's time waiting for work is the time it had no pass to render
-// while the frame was current: its feed empty, waiting for a block of the
-// coordinator's or for a product frame to end
-// (include/umbra/coordinator/coordinator.h), and, once it has left the
-// frame's last product, until the frame ends. The sync and the commit are
-// not waits, nor is a frame the device sat out. A device that waits much
-// has passes too few or too slow to come, which the cluster map shows
-// (include/umbra/coordinator/frame_report.h).
+// while the frame was current. The device waits in two cases:
+//
+// - its feed is empty, and it waits for a block from the coordinator or for
+//   a product frame to end (include/umbra/coordinator/coordinator.h);
+// - it has left the frame's last product, and waits until the frame ends.
+//
+// The sync and the commit are not waits, nor is a frame the device sat out.
+// A device that waits much gets passes too few, or too slowly. The cluster
+// map shows it (include/umbra/coordinator/frame_report.h).
 
 #pragma once
 
@@ -49,28 +56,37 @@ namespace umbra::remote {
 
 // One device's render of one product frame.
 struct DeviceProductFigures {
-  // The passes it rendered of it.
-  std::uint64_t passes = 0;
-  // Its time rendering it, from its first batch taken to its film handed
-  // over, its waits for passes included.
+  // The passes the device rendered of the product frame.
+  std::uint32_t passes = 0;
+  // The batches the device took the passes in.
+  std::uint32_t batches = 0;
+  // The time of one batch, the mean over the batches.
+  render::PhaseTime batch_time{};
+  // The device's time rendering the product frame. It runs from the first
+  // batch taken to the device film handed over, waits for passes included.
   render::PhaseTime time{};
-  // Of that time, its waits for passes of it.
+  // The part of `time` the device spent waiting for passes.
   render::PhaseTime waiting{};
+  // The samples the device dropped of the product frame as not finite
+  // (include/umbra/integrator/pixel_sums.h).
+  std::uint64_t dropped_samples = 0;
 };
 
 // One device of a render node over one frame.
 struct DeviceFigures {
-  // Its name on the render node ("cpu0", "gpu1").
+  // The device's name on the render node ("cpu0", "gpu1").
   std::string name;
-  // Whether the frame's render data fit it, or it sat the frame out.
+  // Whether the frame's render data fit the device, or the device sat the
+  // frame out.
   render::CommitFit fit = render::CommitFit::kFits;
-  // Its commit of the frame (include/umbra/device/commit_figures.h): the
-  // memory it holds, and what the commit copied and built.
+  // The device's commit of the frame (include/umbra/device/commit_figures.h):
+  // the memory it holds, and what the commit copied and built.
   device::CommitFigures commit;
-  // Its render of each product of the frame, by the product's index; empty
-  // for a device that sat the frame out.
+  // The device's render of each product of the frame, by the product's
+  // index. It is empty for a device that sat the frame out.
   std::vector<DeviceProductFigures> products;
-  // Its time waiting for work over the frame: see the file's description.
+  // The device's time waiting for work over the frame. See the file's
+  // description.
   render::PhaseTime waiting{};
 };
 
@@ -78,34 +94,35 @@ struct DeviceFigures {
 struct RenderNodeFigures {
   // The frame's number in the run.
   std::uint32_t frame = 0;
-  // The load of the stage, with the first frame the render node renders;
-  // none with every later one.
+  // The load of the stage. It comes with the first frame the render node
+  // renders, and is empty with every later one.
   std::optional<render::LoadStatistics> load;
-  // The frame's sync on its host, which ran while the frame before
+  // The frame's sync on the host, which ran while the frame before
   // rendered.
   render::SyncStatistics sync;
   // The frame's commit: the change set's build, then the slowest device's
   // commit.
   render::PhaseTime commit{};
-  // Each of its devices, in the order its join gave them.
+  // Each device of the render node, in the order its join gave them.
   std::vector<DeviceFigures> devices;
-  // The time its devices waited for passes while a film of theirs was
-  // still being sent, summed over its devices: what the network-buffer
-  // hint reads (include/umbra/render/hints.h).
+  // The time the devices waited for passes while a partial film of theirs
+  // was still going out, summed over the devices. The network-buffer hint
+  // reads it (include/umbra/render/hints.h).
   render::PhaseTime film_wait{};
-  // The largest its kernel lets the connection's send buffer grow, which
-  // carries its films; none over a transport in memory, or when its
-  // kernel's limits cannot be read.
+  // The largest size the kernel lets the connection's send buffer grow to,
+  // in bytes. The send buffer carries the partial films. It is empty over a
+  // transport in memory, or when the kernel's limits cannot be read.
   std::optional<std::uint64_t> send_buffer_ceiling;
   // The frame's time on the render node, from the start of its sync to the
-  // frame's end: the span `system` covers.
+  // frame's end. `system` covers the same span.
   render::PhaseTime time{};
-  // Its peak resident set size since it started, read as the frame ends.
+  // The render node's peak resident set size since it started, read as the
+  // frame ends.
   std::uint64_t peak_rss_bytes = 0;
-  // Its machine's state over the frame.
+  // The machine's state over the frame.
   core::SystemFigures system;
-  // The network file system the scene's file is on, as it sees it
-  // (core::NetworkFileSystemOf); empty on a local one.
+  // The network file system the scene's file is on, as the render node sees
+  // it (core::NetworkFileSystemOf). It is empty on a local file system.
   std::string scene_file_system;
 };
 

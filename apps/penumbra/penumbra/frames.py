@@ -2,17 +2,18 @@
 # Copyright The Umbra Authors
 """Time codes as umbra writes them, and the command line of a task's run.
 
-umbra names a run directory after its frames, ``<first>-<last>``, with
-``x<step>`` after them when the step is not 1 (include/umbra/resume/
-run_directory.h), each time code in fixed notation, the shortest decimal
-that reads back to the same double: ``1``, ``2.5``, ``-5``. penumbra names
-its tasks, and so their run directories, the same way, so that a task's run
-directory is the one ``umbra render`` writes into.
+umbra names a run directory after its frames: ``<first>-<last>``, then
+``x<step>`` when the step is not 1 (include/umbra/resume/run_directory.h).
+Each time code is in fixed notation, the shortest decimal that reads back
+to the same double: ``1``, ``2.5``, ``-5``. penumbra names its tasks, and
+so their run directories, the same way. A task's run directory is then the
+one ``umbra render`` writes into.
 
-Its frame files carry the frame's number, the whole part padded to four
-digits and the fraction as the shortest text gives it: ``0001``,
-``0012.5`` (include/umbra/render/outputs.h); so do the stats files,
-``stats.<frame>.json``, whose presence says the frame was written in full
+umbra's frame files carry the frame's number
+(include/umbra/render/outputs.h). The number is the whole part padded to
+four digits, then the fraction as the shortest text gives it: ``0001``,
+``0012.5``. The stats files, ``stats.<frame>.json``, carry it too. A stats
+file says that its frame was written in full
 (docs/adr/0056-a-tasks-run-directory-decides-its-state.md).
 """
 
@@ -28,8 +29,8 @@ def time_code_text(time_code: float) -> str:
         time_code: The time code.
 
     Returns:
-        Its shortest round-trip decimal in fixed notation: ``1``, ``2.5``,
-        ``0.1``; ``0`` for negative zero.
+        The time code's shortest round-trip decimal in fixed notation:
+        ``1``, ``2.5``, ``0.1``. Negative zero gives ``0``.
     """
     if time_code == 0:
         return "0"
@@ -55,31 +56,31 @@ def frames_name(first: float, last: float, step: float) -> str:
     return name
 
 
-def frame_number(frame: float) -> str:
+def frame_number(time_code: float) -> str:
     """Returns a frame's number as umbra's file names hold it.
 
     Args:
-        frame: The frame's time code.
+        time_code: The frame's time code.
 
     Returns:
         The whole part, padded to 4 digits, then the fraction as the
         shortest text gives it: ``0001``, ``0012.5``, ``-005``.
     """
-    text = time_code_text(frame)
+    text = time_code_text(time_code)
     point = text.find(".")
     fraction = "" if point < 0 else text[point:]
-    return f"{math.trunc(frame):04d}{fraction}"
+    return f"{math.trunc(time_code):04d}{fraction}"
 
 
-def stats_file(frame: float | None) -> str:
+def stats_file(time_code: float | None) -> str:
     """Returns the name of the stats file umbra writes for a frame.
 
     Args:
-        frame: The frame's time code; None for the default time.
+        time_code: The frame's time code; None for the default time.
     """
-    if frame is None:
+    if time_code is None:
         return "stats.json"
-    return f"stats.{frame_number(frame)}.json"
+    return f"stats.{frame_number(time_code)}.json"
 
 
 def render_arguments(
@@ -116,14 +117,17 @@ def render_arguments(
     return arguments
 
 
-def chunks(frames: Sequence[float], size: int) -> list[list[float]]:
+def chunks(time_codes: Sequence[float], size: int) -> list[list[float]]:
     """Splits frames, in their order, into chunks of consecutive frames.
 
     Args:
-        frames: The time codes of a job.
-        size: The frames of a chunk, above 0; the last may hold fewer.
+        time_codes: The time codes of a job.
+        size: The frames of a chunk, above 0. The last chunk may hold
+            fewer.
 
     Returns:
         The chunks, each a list of time codes.
     """
-    return [list(frames[i : i + size]) for i in range(0, len(frames), size)]
+    return [
+        list(time_codes[i : i + size]) for i in range(0, len(time_codes), size)
+    ]

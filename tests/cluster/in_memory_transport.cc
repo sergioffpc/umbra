@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the transport in memory moves bytes and opens a render node's Link; what
-// it is for is in tests/cluster/in_memory_transport.h.
+// The transport in memory moves bytes and opens a render node's Link here.
+// tests/cluster/in_memory_transport.h says what the transport is for.
 //
-// A connection is two pipes, one each way, each a queue of bytes under a
-// lock, shared by the two ends. An end writes to one pipe and reads from
-// the other:
-// 1. WriteSome appends every byte to its outgoing pipe, unless it is closed.
-// 2. ReadSome takes what its incoming pipe holds; when it holds nothing, the
-//    stream has ended if the pipe is closed, and is quiet otherwise. It
-//    never waits.
-// 3. Closing an end closes both pipes. What it had sent stays for the peer
-//    to read; what it had not read is dropped.
+// A connection is two pipes, one each way. Each pipe is a queue of bytes
+// under a lock, and the two ends share it. An end writes to one pipe and
+// reads from the other:
 //
-// Connect runs both ends' steps of the handshake in turn, in this thread,
-// each step finding what the one before it sent, the cluster token's
-// challenge, answer and verdict after the greetings.
+// 1. WriteSome appends every byte to the outgoing pipe, unless the pipe is
+//    closed.
+// 2. ReadSome takes what the incoming pipe holds. When the pipe holds
+//    nothing, the stream has ended if the pipe is closed. Otherwise the
+//    stream is quiet. ReadSome never waits.
+// 3. Closing an end closes both pipes. What the end sent stays for the peer
+//    to read. What the end has not read is dropped.
+//
+// Connect runs the steps of both ends' handshake in turn, in one thread.
+// Each step finds what the step before it sent. The greetings come first.
+// Then come the cluster token's challenge, answer and verdict.
 
 #include "in_memory_transport.h"
 
@@ -48,30 +50,30 @@ namespace {
 using core::Error;
 using core::ErrorCode;
 
-// Whether a pipe takes more bytes.
+// The state of a pipe says whether the pipe takes more bytes.
 enum class PipeState : std::uint8_t {
-  // Its writer may append to it.
+  // The writer may append to the pipe.
   kOpen,
-  // Either end closed it: nothing more is appended.
+  // Either end closed the pipe, so nothing more is appended.
   kClosed,
 };
 
-// The bytes one end has sent and the other has yet to read.
+// A pipe holds the bytes that one end has sent and the other has yet to read.
 struct Pipe {
   // Guards bytes, read and state, which both ends touch.
   std::mutex mutex;
-  // The bytes sent; the first `read` of them have been read.
+  // The bytes sent. The first `read` of them are already read.
   std::vector<std::byte> bytes UMBRA_GUARDED_BY(mutex);
-  // How many bytes of `bytes` have been read.
+  // The count of bytes of `bytes` already read.
   std::size_t read UMBRA_GUARDED_BY(mutex) = 0;
   // Whether more bytes may come.
   PipeState state UMBRA_GUARDED_BY(mutex) = PipeState::kOpen;
 };
 
-// One end of a connection in memory.
+// An in-memory connection is one end of a connection in memory.
 class InMemoryConnection final : public Connection {
  public:
-  // The end that writes to `outgoing` and reads from `incoming`.
+  // Makes the end that writes to `outgoing` and reads from `incoming`.
   InMemoryConnection(std::shared_ptr<Pipe> outgoing,
                      std::shared_ptr<Pipe> incoming)
       : outgoing_(std::move(outgoing)), incoming_(std::move(incoming)) {}
@@ -79,23 +81,26 @@ class InMemoryConnection final : public Connection {
   InMemoryConnection& operator=(const InMemoryConnection&) = delete;
   InMemoryConnection(InMemoryConnection&&) = delete;
   InMemoryConnection& operator=(InMemoryConnection&&) = delete;
-  // Closes the end, so that its peer finds the connection closed.
+  // Closes the end, so that the peer finds the connection closed.
   ~InMemoryConnection() override { ClosePipes(); }
 
  private:
-  // See Connection; it writes every byte, flushed at once.
+  // Writes every byte, flushed at once, as Connection describes. Send writes
+  // nothing once this end is closed. So a closed pipe here means that the
+  // peer closed it.
   std::expected<std::size_t, Error> WriteSome(std::span<const std::byte> bytes,
                                               Flush /*flush*/) override {
     const std::scoped_lock lock(outgoing_->mutex);
     if (outgoing_->state == PipeState::kClosed) {
       return std::unexpected(
-          Error(ErrorCode::kUnavailable, "the connection is closed"));
+          Error(ErrorCode::kPeerGone, "the connection is closed"));
     }
     outgoing_->bytes.insert(outgoing_->bytes.end(), bytes.begin(), bytes.end());
     return bytes.size();
   }
 
-  // See Connection; it never waits.
+  // Reads what the incoming pipe holds, as Connection describes. It never
+  // waits.
   std::expected<Chunk, Error> ReadSome(
       std::span<std::byte> into, std::chrono::nanoseconds /*wait*/) override {
     Pipe& pipe = *incoming_;
@@ -117,10 +122,10 @@ class InMemoryConnection final : public Connection {
     return Chunk{.stream = Stream::kBytes, .bytes = count};
   }
 
-  // See Connection.
+  // Closes both pipes, as Connection describes.
   void Shut() override { ClosePipes(); }
 
-  // Closes both pipes, dropping what this end has not read.
+  // Closes both pipes, and drops what this end has not read.
   void ClosePipes() {
     {
       const std::scoped_lock lock(outgoing_->mutex);
@@ -138,7 +143,7 @@ class InMemoryConnection final : public Connection {
   std::shared_ptr<Pipe> incoming_;
 };
 
-// The greeting of an end of `build`, for a connection of `role` and of
+// Makes the greeting of an end of `build`, for a connection of `role` and
 // `session`.
 Greeting MakeGreeting(std::uint32_t role, std::uint32_t session,
                       const Build& build) {
@@ -149,7 +154,7 @@ Greeting MakeGreeting(std::uint32_t role, std::uint32_t session,
   };
 }
 
-// The two ends of a handshake in memory: each one's greeting and cluster
+// The ends of a handshake in memory hold each end's greeting and cluster
 // token.
 struct Ends {
   // The render node's hello.
@@ -163,9 +168,13 @@ struct Ends {
 };
 
 // Runs the cluster token's exchange of `pair` from both ends, after the
-// welcome: the coordinator challenges, the render node answers, the
-// coordinator judges the answer, warning about `peer` when it refuses it,
-// and the render node checks the verdict (include/umbra/cluster/token.h).
+// welcome (include/umbra/cluster/token.h):
+//
+// 1. The coordinator challenges.
+// 2. The render node answers.
+// 3. The coordinator judges the answer. It warns about `peer` when it refuses
+//    the answer.
+// 4. The render node checks the verdict.
 std::expected<void, Error> ProveTokens(ConnectionPair& pair, const Ends& ends,
                                        const Greeting& hello,
                                        const Endpoint& peer) {
@@ -177,8 +186,8 @@ std::expected<void, Error> ProveTokens(ConnectionPair& pair, const Ends& ends,
   }
   const auto exchange = AnswerTokenChallenge(*pair.render_node, ends.hello,
                                              ends.render_node_token, kNow);
-  // The coordinator judges the answer even when the render node has given
-  // up, so that its warning says why, as over TCP.
+  // The coordinator judges the answer even when the render node gave up. So
+  // the coordinator's warning says why, as over TCP.
   if (auto judged = JudgeTokenAnswer(*pair.coordinator, *challenge, hello,
                                      ends.coordinator_token, kNow);
       !judged.has_value()) {
@@ -191,12 +200,15 @@ std::expected<void, Error> ProveTokens(ConnectionPair& pair, const Ends& ends,
                            kNow);
 }
 
-// Runs the handshake of `pair` from both ends, each step in the order the
-// two machines would take it: the render node sends its hello, the
-// coordinator answers it with its welcome, or refuses it, and the render
-// node checks the answer; then both prove their tokens (ProveTokens).
-// Gives the session id. A refusal warns about `peer`, as a coordinator over
-// TCP does.
+// Runs the handshake of `pair` from both ends and gives the session id. The
+// steps run in the order that two machines take them:
+//
+// 1. The render node sends its hello.
+// 2. The coordinator answers with its welcome, or refuses the hello.
+// 3. The render node checks the answer.
+// 4. Both ends prove their tokens (ProveTokens).
+//
+// A refusal warns about `peer`, as a coordinator over TCP does.
 std::expected<std::uint32_t, Error> Handshake(ConnectionPair& pair,
                                               const Ends& ends,
                                               const Endpoint& peer) {

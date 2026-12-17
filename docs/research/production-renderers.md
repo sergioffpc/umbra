@@ -109,7 +109,7 @@ code and the GitHub issues:
 | Feature | What it does | Manuka | RenderMan | Arnold | umbra |
 |---|---|---|---|---|---|
 | Low-discrepancy samplers | Places samples on well-stratified sequences, which converge faster than independent random samples. | — | [✓][rm-rixrng] | [✓][a-whatsnew] (dithered progressive samples, 7.3) | DONE (OpenQMC `PmjBnSampler`, #100) |
-| Sampling pattern locked across frames | Seeds the sampler by pixel and pass, not by frame, so noise does not crawl like film grain. | — | — | [✓][a-adv] (Lock Sampling Pattern) | DONE ([architecture *Determinism*][arch-det]) |
+| Sampling pattern locked across frames | Seeds the sampler by pixel and pass, not by frame, so noise does not crawl like film grain. | — | — | [✓][a-adv] (Lock Sampling Pattern) | MISSING (the frame's number in the run seeds the sampler too, [architecture *Determinism*][arch-det]) |
 | Adaptive sampling | Stops sampling a pixel once its estimated error is below a target. | [✓][M] §3.4 (image space sampling) | [✓][rm-sampling] | [✓][a-adaptive] | ISSUE #233 |
 | Per-object sampling weight | Scales the adaptive threshold for one object. | — | [✓][rm-27] (relative pixel variance) | — | MISSING (an extension of #233) |
 | Progressive rendering | Renders every pixel a sample at a time, so a noisy whole image appears first and refines. | [✓][M] §5 ("progressions") | [✓][rm-sampling] (incremental) | [✓][a-adaptive] | DONE (sample passes, [ADR 0021][adr21]) |
@@ -132,8 +132,8 @@ code and the GitHub issues:
 
 | Feature | What it does | Manuka | RenderMan | Arnold | umbra |
 |---|---|---|---|---|---|
-| Analytic area lights (rect, disk, sphere, cylinder) and distant lights | Emitters of simple shapes, sampled by their solid angle. | [✓][M] §3.4 (lights are emissive geometry) | [✓][rm-rect] | [✓][a-area] | PARTIAL (synced and intersected; lit with #102) |
-| Dome light from an environment map | Lights the scene from an HDR image at infinity. | — | [✓][rm-dome] | [✓][a-skydome] | PARTIAL (synced, with its texture formats; lit with #102) |
+| Analytic area lights (rect, disk, sphere, cylinder) and distant lights | Emitters of simple shapes, sampled by their solid angle. | [✓][M] §3.4 (lights are emissive geometry) | [✓][rm-rect] | [✓][a-area] | DONE (lit by #883 and #885) |
+| Dome light from an environment map | Lights the scene from an HDR image at infinity. | — | [✓][rm-dome] | [✓][a-skydome] | PARTIAL (a dome of one color, #885; its texture, ISSUE #952) |
 | Emissive meshes | Turns any mesh into a light source, sampled as an emitter. | [✓][M] §3.4 | [✓][rm-meshlight] | [✓][a-meshlight] | ISSUE #88 |
 | Textured and displaced emitters | Varies emission across a mesh light by a texture, and displaces it. | [✓][M] §3.4 | [✓][rm-272] (`textureColor`) | — | ISSUE #88 (textured emission not named) |
 | IES photometric profiles | Shapes a light's emission by a measured goniometric profile. | — | [✓][rm-rect] | [✓][a-photometric] | ISSUE #94 (the profile and its TILT are synced) |
@@ -320,8 +320,8 @@ repeated here.
 | Measured spectra | Names spectra embedded in the renderer: the complex index of refraction (η, k) of metals, the dispersion of catalog glasses, CIE standard illuminants (A, D, F1 to F12) as emission. | [✓][p-fmt] (named spectra), [✓][p-spectra] §4.5 | ISSUE #614 |
 | Spectral image output | Writes each pixel's radiance in wavelength bands as OpenEXR channels, beside RGB. | [✓][p-fmt] (`spectral` film), [✓][p-film] (`SpectralFilm`) | ISSUE #615 |
 | Per-pixel variance | Writes each pixel's sample variance and relative variance as channels. | [✓][p-film] (`GBufferFilm`: `Variance`, `RelativeVariance`) | ISSUE #616 |
-| Point lights | Emit from a single point, a delta distribution with no area. | [✓][p-point] §12.2 | MISSING (a SphereLight's `treatAsPoint` is not read; the sphere renders at its radius) |
-| Spotlights | A point light limited to a cone, falling off smoothly between two angles. | [✓][p-point] §12.2 | PARTIAL (a sphere or disk light with a ShapingAPI cone is synced; lit with #102; the soft falloff is RULED OUT by [ADR 0010][adr10]) |
+| Point lights | Emit from a single point, a delta distribution with no area. | [✓][p-point] §12.2 | DONE (a SphereLight with `treatAsPoint`, or of radius 0 with `normalize`, #885) |
+| Spotlights | A point light limited to a cone, falling off smoothly between two angles. | [✓][p-point] §12.2 | DONE (a point light with a ShapingAPI cone, #885; the soft falloff is RULED OUT by [ADR 0010][adr10]) |
 | Crop window and pixel bounds | Renders only a rectangle of the image. | [✓][p-fmt] (`cropwindow`, `pixelbounds`) | DONE (RenderProduct `dataWindowNDC`) |
 
 ## 17. Candidates for new issues

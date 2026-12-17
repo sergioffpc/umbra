@@ -2,9 +2,9 @@
 # Copyright The Umbra Authors
 """The agents' calls of the engine's API, internal to a release.
 
-An error the engine answers is raised as Refused, with its message; an
-engine that cannot be reached, as Unreachable, which is what fences an
-agent.
+An error that the engine answers raises Refused, with the engine's
+message. An engine that cannot be reached raises Unreachable. Unreachable
+is what fences an agent, once it lasts for F seconds.
 """
 
 import httpx
@@ -35,12 +35,15 @@ class Engine:
     """The engine, as an agent calls it."""
 
     def __init__(self, http: httpx.Client):
-        """Calls the engine through an HTTP client with its URL and token."""
+        """Makes the engine's calls over an HTTP client.
+
+        The HTTP client carries the engine's URL and the farm token.
+        """
         self._http = http
 
     @classmethod
     def connect(cls, url: str, token: str):
-        """Returns the engine at a URL, called with a token."""
+        """Returns the engine at a URL, called with the farm token."""
         return cls(
             httpx.Client(
                 base_url=url,
@@ -69,11 +72,14 @@ class Engine:
         )
 
     def report(self, report: models.Report) -> None:
-        """Reports how an invocation ended; returns once acknowledged."""
+        """Reports how an invocation ended.
+
+        The method returns once the engine acknowledges the report.
+        """
         self._call("report", report)
 
     def goodbye(self, host: str) -> None:
-        """Says the agent stops."""
+        """Tells the engine that the agent stops."""
         self._call("goodbye", models.Goodbye(host=host))
 
     def _call(self, name: str, body: pydantic.BaseModel) -> object:

@@ -1,28 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the run directory is found, classified and created.
+// How umbra finds, classifies and creates the run directory.
 //
-// 1. FramesName writes each time code with std::to_chars in fixed
-//    notation and no precision, which gives the shortest decimal that
-//    reads back to the same double (C++17's round-trip guarantee), so
-//    0.1 is "0.1", not "0.1000000000000000055511151231257827".
-//    ParseFramesName reads the name's pieces with std::from_chars, then
-//    takes the frames only when FramesName gives that name back, which
-//    rejects every other spelling of them ("01", "2.0", "x1") at once.
-// 2. RunDirectory joins the root, the scene file's stem, the settings'
-//    name and the frames' name.
-// 3. CheckFrameTokens looks for "$F" in each name: $F4 and $FF start with
-//    it, so one search finds the three tokens.
+// 1. Name the frames.
+//    a. FramesName writes each time code with std::to_chars, in fixed
+//       notation and with no precision. That gives the shortest decimal
+//       that reads back to the same double, by C++17's round-trip
+//       guarantee. So 0.1 is "0.1", and not
+//       "0.1000000000000000055511151231257827".
+//    b. ParseFramesName reads the name's pieces with std::from_chars. It
+//       takes the frames only when FramesName gives the same name back. That
+//       one test rejects every other spelling: "01", "2.0", "x1".
+// 2. RunDirectory joins the root, the scene file's stem, the settings' name
+//    and the frames' name.
+// 3. CheckFrameTokens looks for "$F" in each name. $F4 and $FF start with
+//    "$F", so one search finds all three tokens.
 // 4. ClassifyRunDirectory looks at what the directory holds: nothing, a
 //    checkpoint, or other files, whether a run's or a user's. A missing
-//    directory reads as empty; a checkpoint wins over anything beside it,
-//    the frames written before it among them.
-// 5. ClassifyRunDirectory and CompletedRuns look for the checkpoint, the
-//    one file that tells a run that has not completed. CompletedRuns lists
-//    the settings' directory and keeps the subdirectories whose names are
-//    frames' names, sorted by their frames rather than their names, since
-//    "100-148" sorts before "25-99" as text.
+//    directory reads as empty. A checkpoint wins over anything beside it,
+//    including the frames written before it.
+// 5. ClassifyRunDirectory and CompletedRuns look for the checkpoint. The
+//    checkpoint is the one file that marks a run that has not completed.
+// 6. CompletedRuns lists the settings' directory. It keeps the
+//    subdirectories whose names are frames' names. It sorts them by their
+//    frames rather than their names, since "100-148" sorts before "25-99"
+//    as text.
 
 #include "umbra/resume/run_directory.h"
 
@@ -53,8 +56,8 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The error of a run directory umbra cannot use: kUnavailable, "cannot use
-// the run directory '<directory>': <reason>".
+// The error for a run directory umbra cannot use. The error is
+// kUnavailable: "cannot use the run directory '<directory>': <reason>".
 Error CannotUse(const std::filesystem::path& directory,
                 std::string_view reason) {
   return {ErrorCode::kUnavailable,
@@ -63,9 +66,10 @@ Error CannotUse(const std::filesystem::path& directory,
 }
 
 // A time code as --frames takes it: the shortest decimal that reads back
-// to it, without an exponent; 0 for -0.
+// to it, without an exponent. -0 gives 0.
 std::string TimeCodeText(double time_code) {
-  // The longest fixed decimal of a double, 2¹⁰²⁴ and a sign, and more.
+  // Room for the longest fixed decimal of a double, 2¹⁰²⁴ with a sign, and
+  // more.
   std::array<char, 400> text{};
   const auto [end, error] = std::to_chars(text.begin(), text.end(),
                                           time_code == 0.0 ? 0.0 : time_code,
@@ -74,8 +78,9 @@ std::string TimeCodeText(double time_code) {
 }
 
 // The time code at the start of `name`, as TimeCodeText writes it: an
-// optional minus sign, then digits and dots; none when there is none. The
-// rest of `name` is left in it.
+// optional minus sign, then digits and dots. Returns none when `name` does
+// not start with one. The time code is taken off `name`, and the rest is
+// left.
 std::optional<double> TakeTimeCode(std::string_view& name) {
   std::size_t length = name.starts_with('-') ? 1 : 0;
   while (length < name.size() &&
@@ -101,8 +106,8 @@ std::optional<double> TakeTimeCode(std::string_view& name) {
 using RunOfFrames = std::pair<RunFrames, std::filesystem::path>;
 
 // The run directories of frames in `settings`, in the order of their first
-// frames, then of their last; none when it does not exist. Fails with
-// kUnavailable when it cannot be read.
+// frames, then of their last. The list is empty when `settings` does not
+// exist. Fails with kUnavailable when `settings` cannot be read.
 std::expected<std::vector<RunOfFrames>, Error> RunsOfFrames(
     const std::filesystem::path& settings) {
   std::vector<RunOfFrames> runs;
@@ -245,8 +250,8 @@ std::expected<RunDirectoryState, Error> ClassifyRunDirectory(
   if (checkpoint.type() == std::filesystem::file_type::regular) {
     return RunDirectoryState::kResumable;
   }
-  // A missing checkpoint sets `error` too; any other failure is the
-  // directory's, not a sign that it holds none.
+  // A missing checkpoint sets `error` too. Any other failure is the
+  // directory's, and not a sign that the directory holds no checkpoint.
   if (error != std::error_code() &&
       checkpoint.type() != std::filesystem::file_type::not_found) {
     return std::unexpected(CannotUse(directory, error.message()));

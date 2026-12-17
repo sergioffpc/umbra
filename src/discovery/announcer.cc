@@ -5,17 +5,19 @@
 // in include/umbra/discovery/announcer.h.
 //
 // How Start claims the name:
-//   1. Read the machine's host name, up to its first dot, for the SRV
-//      record's host.
-//   2. Encode each socket's probe, announcement and goodbye once, the
-//      instance with the socket's own address.
-//   3. Exchange messages on the caller's thread until the responder leaves
-//      probing: a conflict fails the start, naming the machine; otherwise
-//      the first announcement has gone out.
-//   4. Start the thread, which goes on exchanging until it is stopped:
-//      the second announcement, then the answers.
-// The destructor stops the thread first, and only then sends the goodbyes
-// on the sockets the thread used.
+//
+// 1. It reads the machine's host name, up to its first dot, for the SRV
+//    record's host.
+// 2. It encodes each socket's probe, announcement and goodbye once. Each
+//    encoding holds the instance with the socket's own address.
+// 3. It exchanges messages on the caller's thread until the responder leaves
+//    probing. A conflict fails the start, and names the machine. Otherwise
+//    the first announcement is out.
+// 4. It starts the thread. The thread goes on exchanging until it is stopped:
+//    first the second announcement, then the answers.
+//
+// The destructor stops the thread first. Only then does it send the goodbyes
+// on the sockets that the thread used.
 
 #include "umbra/discovery/announcer.h"
 
@@ -37,7 +39,6 @@
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/thread_setup.h"
-#include "umbra/core/version.h"
 #include "umbra/discovery/cluster.h"
 #include "umbra/discovery/responder.h"
 #include "umbra/ext/mdns/records.h"
@@ -51,8 +52,8 @@ using ::umbra::core::ErrorCode;
 using ::umbra::ext::mdns::Instance;
 using ::umbra::ext::mdns::Socket;
 
-// The instance a coordinator on `host` claims for `service`, with no
-// address: each socket gives its own.
+// The instance that a coordinator on `host` claims for `service`. It holds
+// no address, since each socket gives its own.
 Instance InstanceOf(const Service& service, std::string_view host) {
   return {
       .service_type = std::string(kServiceType),
@@ -60,18 +61,12 @@ Instance InstanceOf(const Service& service, std::string_view host) {
       .host = std::string(host),
       .port = service.port,
       .addresses = {},
-      .txt =
-          {
-              {
-                  .key = std::string(kVersionKey),
-                  .value = std::string(core::Version()),
-              },
-          },
+      .txt = TxtOfThisBuild(),
   };
 }
 
-// The messages of `instance` as `socket` sends them: with the socket's
-// interface address as the A record.
+// Encodes the messages of `instance` as `socket` sends them, with the
+// socket's interface address as the A record.
 std::expected<Announcer::Encoded, Error> EncodeFor(const Socket& socket,
                                                    Instance instance) {
   instance.addresses = {socket.address()};
@@ -129,7 +124,7 @@ Announcer::Announcer(Key /*key*/, std::vector<Socket> sockets,
       host_(std::move(host)) {}
 
 Announcer::~Announcer() {
-  // An announcer that failed to probe never announced, and has nothing to
+  // An announcer whose probing failed never announced. It has nothing to
   // withdraw.
   if (!thread_.joinable()) {
     return;
@@ -208,8 +203,8 @@ void Announcer::Run(const std::stop_token& stop, const std::string& cluster) {
   while (!stop.stop_requested()) {
     auto rivals = Exchange();
     if (!rivals.has_value()) {
-      // A failure of the network may pass: the next exchange tries again,
-      // after a pause, so that a failure that lasts does not spin.
+      // A failure of the network may pass. The next exchange tries again
+      // after a pause, so a lasting failure does not spin.
       UMBRA_LOG_DEBUG(kCluster, "mdns: {}", rivals.error().message());
       std::this_thread::sleep_for(internal::kLongestWait);
       continue;

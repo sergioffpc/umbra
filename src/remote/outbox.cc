@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node's sends interleave on its connection. What they are,
-// and why small messages go out between a film's chunks and on a thread of
-// their own, is in src/remote/outbox.h.
+// How a render node's sends interleave on its connection.
+// src/remote/outbox.h says what they are. It also says why small messages go
+// out between a film's chunks, on a thread of their own.
 //
-// 1. A post queues the message under the lock and counts it, and wakes the
-//    outbox's thread: the poster never touches the connection.
-// 2. The outbox's thread takes the messages one at a time, in order, sends
-//    each outside the lock, and counts it sent: one thread sends them all,
-//    so they leave in the order they were posted.
-// 3. Before each of a film's messages, the film's thread waits until the
-//    messages sent reach those posted by then: what was posted before goes
-//    first, and what is posted meanwhile waits for the next of the film's
-//    messages, so that a steady stream of posts cannot hold a film back.
-//    The connection serializes whole messages, so a post may go out while
-//    the film's message is sent, never in the middle of one.
-// 4. As the outbox is destroyed, its thread sends what is left, then
-//    stops.
+// 1. A post queues the message under the lock, counts it, and wakes the
+//    outbox's thread. The poster never touches the connection.
+// 2. The outbox's thread takes the messages one at a time, in order. It
+//    sends each outside the lock, and counts it sent. One thread sends them
+//    all, so they leave in the order they were posted.
+// 3. Before each of a film's messages, the film's thread waits:
+//    a. It waits until the messages sent reach those posted by then. So
+//       what was posted before goes first.
+//    b. What is posted meanwhile waits for the film's next message. So a
+//       steady stream of posts cannot hold a film back.
+//    c. The connection serializes whole messages. A post may go out while
+//       the film's message is sent, but never in the middle of one.
+// 4. As the outbox is destroyed, its thread sends what is left, then stops.
 
 #include "outbox.h"
 

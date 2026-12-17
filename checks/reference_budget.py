@@ -3,15 +3,16 @@
 """The size budget of the reference images.
 
 The reference images of the reference tests, ``tests/references/*.exr``,
-live in the repository, whose history keeps every version of each: so each
-is at most MAX_FILE_BYTES, and all of them together at most
+live in the repository. Its history keeps every version of each. So each
+image is at most MAX_FILE_BYTES, and all of them together at most
 MAX_TOTAL_BYTES (CONTRIBUTING.md, Testing policy). A reference of 64×64
-pixels, its four channels in floats, ZIP compressed, takes a few kilobytes;
-uncompressed it would take 64 KiB.
+pixels, its four channels in floats, takes a few kilobytes ZIP compressed.
+Uncompressed, it takes 64 KiB.
 
-The files checked are the references among the given files; the total
-counts every reference, of the index with --staged (the pre-commit hook)
-and of the working tree otherwise, the given files included.
+This validator checks the size of each reference among the given files. The
+total counts every reference, the given files included. With --staged, as
+in the pre-commit hook, it counts the references of the index. Otherwise it
+counts those of the working tree.
 
 Usage: python3 -m checks.reference_budget [--staged] [--json FILE] [PATH...]
 """
@@ -47,7 +48,7 @@ def errors_of(
 
     Args:
         sizes: The size in bytes of every reference image, by path.
-        checked: The references whose own size is checked; the total is
+        checked: The references whose own size is checked. The total is
             checked when there is any.
 
     Returns:
@@ -81,7 +82,7 @@ def sizes_of(paths: Iterable[str], staged: bool) -> dict[str, int]:
     """Returns the size of every reference image and of the given ones.
 
     Args:
-        paths: Files that may be references not yet tracked.
+        paths: Files that may be untracked references.
         staged: Whether the sizes are those of the index rather than those
             of the working tree.
 

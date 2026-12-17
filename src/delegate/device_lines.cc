@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the debug lines of each device are worded. See
-// src/delegate/device_lines.h for what they say.
+// The debug lines of each device are worded here.
+// src/delegate/device_lines.h says what they say.
 //
 // Sizes, times and counts follow the formats of
 // include/umbra/core/number_format.h, as every line of the log does.
@@ -22,7 +22,7 @@ std::string DeviceCommitLine(const render::DeviceCommitStatistics& commit) {
   const device::CommitFigures& figures = commit.figures;
   return std::format(
       "commit {}: {} held, {} copied in {}; {} structures kept, {} refit, {} "
-      "rebuilt in {}; top level {} instances in {}",
+      "rebuilt in {}; TLAS {} instances in {}",
       commit.name, core::FormatBytes(figures.held_bytes),
       core::FormatBytes(figures.copied_bytes),
       core::FormatDuration(figures.copy_time),
@@ -30,8 +30,8 @@ std::string DeviceCommitLine(const render::DeviceCommitStatistics& commit) {
       core::FormatCount(figures.structures_refit),
       core::FormatCount(figures.structures_rebuilt),
       core::FormatDuration(figures.structures_time),
-      core::FormatCount(figures.top_level_instances),
-      core::FormatDuration(figures.top_level_time));
+      core::FormatCount(figures.tlas_instances),
+      core::FormatDuration(figures.tlas_time));
 }
 
 }  // namespace umbra::delegate::internal

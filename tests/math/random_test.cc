@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the sequence of include/umbra/math/random.h: the same seed gives
-// the same numbers, another seed others, and every number lies within the
-// range asked for.
+// Checks the sequence of include/umbra/math/random.h. The same seed gives
+// the same numbers, and another seed gives others. Every number lies within
+// the range asked for.
 
 #include "umbra/math/random.h"
 
@@ -12,6 +12,8 @@
 namespace umbra::math {
 namespace {
 
+// The sequence is a function of its seed. Two sequences seeded with 7 give
+// the same 16 numbers.
 TEST(RandomTest, GivesTheSameNumbersForTheSameSeed) {
   Random48 first(7);
   Random48 second(7);
@@ -20,12 +22,16 @@ TEST(RandomTest, GivesTheSameNumbersForTheSameSeed) {
   }
 }
 
+// Another seed gives another sequence. Seeds 7 and 8 differ in their
+// first number.
 TEST(RandomTest, GivesOtherNumbersForAnotherSeed) {
   Random48 first(7);
   Random48 second(8);
   EXPECT_NE(first.Next(0.0, 1.0), second.Next(0.0, 1.0));
 }
 
+// Every number lies in the half-open range asked for. 1000 draws from
+// [−2, 3) all fall inside it.
 TEST(RandomTest, StaysWithinItsRange) {
   Random48 random(1);
   for (int draw = 0; draw < 1000; ++draw) {

@@ -1,22 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU uploads a prototype, builds its GAS and keeps it in step with
-// its updates. See prototype.h for what it holds, and
-// include/umbra/device/accel_update.h for the keep, refit or rebuild plan.
+// How a GPU uploads a prototype, builds its GAS, and keeps the GAS in step
+// with the prototype's updates. See prototype.h for what a GPU holds of a
+// prototype. See include/umbra/device/accel_update.h for the plan to keep,
+// refit or rebuild.
 //
-// 1. Add: upload the points of every motion key into one buffer, the
-//    triangles, primvars and materials; build the GAS (none without
-//    triangles), rigid; upload the records of its instances and their
-//    primvars, packed one value per instance in the records' order.
-// 2. Update: plan the GAS's update from what it holds and what changed.
-//    New topology uploads points and triangles and rebuilds. New points
-//    alone refit in place, or rebuild: the first time (to make it
-//    refittable), when the number of keys or points changed, and after
-//    kMaxRefits refits in a row, since each refit loosens its boxes.
+// 1. Add a prototype:
+//    a. Upload the points of every motion key into one buffer. Upload the
+//       triangles, primvars and materials.
+//    b. Build the GAS, rigid. A prototype without triangles has none.
+//    c. Upload the records of the instances, and their primvars. The
+//       primvars are packed one value per instance, in the records' order.
+// 2. Update the geometry. Plan the GAS's update from what the GPU holds
+//    and what changed:
+//    a. New topology uploads the points and triangles, and rebuilds.
+//    b. New points alone refit the GAS in place, or rebuild it. They
+//       rebuild it the first time, to make it refittable. They rebuild it
+//       when the count of keys or of points changed. They rebuild it after
+//       kMaxRefits refits in a row, since each refit loosens its boxes.
 // 3. Upload new primvars and materials, if any.
-// 4. New placements re-upload the instance records; a GAS that moved to
-//    new memory only has the records' pointers patched.
+// 4. New placements re-upload the instance records. When the GAS moved to
+//    new memory without new placements, only the records' pointers are
+//    patched.
 
 #include "prototype.h"
 
@@ -56,8 +62,8 @@ namespace {
 using ::umbra::device::ChangeFlags;
 
 // Uploads the points of every motion key, one after another, into
-// `held.points`, which is reallocated only when its size changes, so a
-// refit writes the same memory the GAS was built from.
+// `held.points`. The buffer is reallocated only when its size changes. A
+// refit thus writes the same memory the GAS was built from.
 Result<void> UploadPoints(
     std::span<const std::span<const device::Float3>> points, GpuPrototype& held,
     cudaStream_t stream) {
@@ -99,8 +105,8 @@ Result<void> UploadTopology(const device::Prototype& prototype,
       });
 }
 
-// Uploads the normals and the other primvars of `prototype`; replaces those
-// of `held` only once every upload succeeded.
+// Uploads the normals and the other primvars of `prototype`. Replaces the
+// primvars of `held` only once every upload succeeded.
 Result<void> UploadPrimvars(const device::Prototype& prototype,
                             GpuPrototype& held, cudaStream_t stream) {
   auto normals = UploadPrimvar(prototype.normals, stream);
@@ -121,7 +127,7 @@ Result<void> UploadPrimvars(const device::Prototype& prototype,
   return {};
 }
 
-// Uploads the materials of `prototype` and those of its triangles.
+// Uploads the materials of `prototype`, and the material of each triangle.
 Result<void> UploadMaterials(const device::Prototype& prototype,
                              GpuPrototype& held, cudaStream_t stream) {
   return Replace(held.materials, prototype.materials, stream).and_then([&] {
@@ -132,17 +138,19 @@ Result<void> UploadMaterials(const device::Prototype& prototype,
 
 // How a GAS is made from its prototype's arrays.
 enum class GasBuild : std::uint8_t {
-  // Anew, into memory of its own: its BVH fitted to the triangles.
+  // A build anew, into memory of its own. The BVH fits the triangles.
   kBuild,
-  // In place: the same BVH, its boxes grown or shrunk to the moved points.
+  // A refit in place. The BVH stays the same, and its boxes grow or shrink
+  // to the moved points.
   kRefit,
 };
 
-// Builds the GAS of `held`, or refits it: one triangle build input, one
-// vertex buffer per motion key, with a single SBT record and no any-hit
-// program. A refittable GAS also carries OPTIX_BUILD_FLAG_ALLOW_UPDATE.
+// Builds the GAS of `held`, or refits it. The build has one triangle build
+// input, and one vertex buffer per motion key. It has a single SBT record
+// and no any-hit program. A refittable GAS also carries
+// OPTIX_BUILD_FLAG_ALLOW_UPDATE.
 Result<void> BuildGas(GpuPrototype& held, GasBuild build, const Gpu& gpu) {
-  // The address of each motion key's points within `held.points`; OptiX
+  // The address of each motion key's points within `held.points`. OptiX
   // takes one vertex buffer per key, all with the same triangles.
   std::vector<CUdeviceptr> keys;
   keys.reserve(held.motion_keys);
@@ -181,8 +189,9 @@ Result<void> BuildGas(GpuPrototype& held, GasBuild build, const Gpu& gpu) {
       inputs, held.gas);
 }
 
-// Builds the GAS of `held`, or none for a prototype with no triangle: OptiX
-// cannot build over no primitive, and its instances then add no record.
+// Builds the GAS of `held`, or none for a prototype with no triangle. OptiX
+// cannot build over no primitive. The prototype's instances then add no
+// record.
 Result<void> BuildGasOrNone(GpuPrototype& held, const Gpu& gpu) {
   if (held.triangle_count == 0) {
     held.gas = {};
@@ -204,9 +213,10 @@ void CopyValue(std::span<const T> from, std::vector<T>& into,
   std::ranges::copy(from.first(count), std::span(into).subspan(offset).begin());
 }
 
-// The primvar named as `first` of every instance of `ordered`, one value
-// each, constant: zeros for an instance that does not give it, or gives it
-// with another number of components. Floats or integers, as `first` is.
+// Packs the primvar named as `first`, of every instance of `ordered`. Each
+// instance gives one constant value. The value is zeros for an instance
+// that does not give the primvar, or gives it with another count of
+// components. The values are floats or integers, as `first` is.
 Result<HeldPrimvar> PackPrimvar(
     const device::Primvar& first,
     std::span<const device::Instance* const> ordered, cudaStream_t stream) {
@@ -235,7 +245,7 @@ Result<HeldPrimvar> PackPrimvar(
   return UploadPrimvar(packed, stream);
 }
 
-// The first primvar of each name among those of `ordered`, which sets the
+// The first primvar of each name among those of `ordered`. It sets the
 // name's components and kind.
 std::vector<const device::Primvar*> FirstOfEachName(
     std::span<const device::Instance* const> ordered) {
@@ -252,8 +262,8 @@ std::vector<const device::Primvar*> FirstOfEachName(
   return firsts;
 }
 
-// Uploads the primvars of the instances, in the order of their records:
-// the i-th value of each is the i-th record's.
+// Uploads the primvars of the instances, in the order of their records.
+// The i-th value of each primvar is the i-th record's.
 Result<void> UploadInstancePrimvars(
     std::span<const device::Instance* const> ordered, GpuPrototype& held,
     cudaStream_t stream) {
@@ -317,9 +327,10 @@ std::string_view RebuildReason(device::AccelUpdate update) {
 }
 
 // Refits the GAS of `held` to its new points, or rebuilds it, as `update`
-// says: the first time its points change, so that it refits from then on,
-// when their number of motion keys or of points changed, and after
-// kMaxRefits refits in a row.
+// says. It rebuilds the GAS in three cases:
+// - the first time the points change, so that the GAS refits from then on;
+// - when the count of motion keys or of points changed;
+// - after kMaxRefits refits in a row.
 Result<void> RefitOrRebuild(GpuPrototype& held, device::AccelUpdate update,
                             const Gpu& gpu) {
   if (held.gas.handle == 0) {
@@ -339,8 +350,8 @@ Result<void> RefitOrRebuild(GpuPrototype& held, device::AccelUpdate update,
   });
 }
 
-// The GAS of `held`, as it was built or last refitted, before an update, as
-// PlanAccelUpdate reads it.
+// The GAS of `held` before an update, as it was built or last refitted. It
+// is in the form PlanAccelUpdate reads.
 device::HeldAccel HeldOf(const GpuPrototype& held) {
   return {
       .kind = held.deformation == Deformation::kDeforms
@@ -351,8 +362,9 @@ device::HeldAccel HeldOf(const GpuPrototype& held) {
   };
 }
 
-// Applies the geometry of `update` to `held`: rebuilds its GAS for new
-// triangles, refits it for new points.
+// Applies the geometry of `update` to `held`. Rebuilds the GAS for new
+// triangles. Refits or rebuilds it for new points, as RefitOrRebuild
+// decides.
 Result<void> UpdateGeometry(const device::UpdatedPrototype& update,
                             GpuPrototype& held, const Gpu& gpu) {
   const device::AccelUpdate plan = device::PlanAccelUpdate(

@@ -1,28 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the render settings are read through UsdRender. What they hold, and
-// how a product inherits from its settings, is in
-// include/umbra/ext/usd/render_settings.h.
+// How the render settings are read through UsdRender.
+// include/umbra/ext/usd/render_settings.h says what they hold, and how a
+// render product inherits from its render settings.
 //
-// 1. The settings prim is found at the path; it must be a RenderSettings.
-// 2. Its framing is read attribute by attribute, each with the schema's
-//    fallback when unauthored, and its camera from its first forwarded
-//    target.
-// 3. Each forwarded target of its products that is a RenderProduct gives a
-//    product: each framing attribute it authors (HasAuthoredValue, time
-//    samples included) wins, else the settings' value; its camera likewise.
-//    These are the rules of usdImaging's render settings flattening, which
-//    Hydra's render delegate is given.
+// 1. The reader finds the settings prim at the path. The prim must be a
+//    RenderSettings.
+// 2. The reader reads the settings' framing attribute by attribute. Each
+//    unauthored attribute takes the schema's fallback. The settings' camera
+//    is the first forwarded target of their camera relationship.
+// 3. Each forwarded target of the settings' products that is a
+//    RenderProduct gives a product. Each framing attribute the product
+//    authors wins, else the settings' value applies. An attribute with only
+//    time samples counts as authored (HasAuthoredValue). The product's
+//    camera follows the same rule. These are the rules of usdImaging's
+//    render settings flattening, which Hydra hands the render delegate.
 // 4. Each forwarded target of a product's orderedVars that is a RenderVar
 //    gives a var.
-// 5. The samples per pixel, of the settings and of each product, are read
-//    from the attribute the caller names, as the VtValue the prim holds at
-//    the time code: empty is unauthored.
+// 5. The reader reads the samples per pixel, of the settings and of each
+//    product, from the attribute the caller names. It reads the VtValue the
+//    prim holds at the time code. An empty VtValue means unauthored.
 //
-// Every attribute is read at the time code given, or at the default time:
+// Every attribute is read at the given time code, or at the default time.
 // UsdRender's attributes are uniform, but a stage may still author time
-// samples for them, which Hydra also reads at the frame.
+// samples for them. Hydra reads those samples at the frame too.
 
 #include "umbra/ext/usd/render_settings.h"
 
@@ -65,8 +67,8 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The path `text` names, or the empty path when it is not the absolute path
-// of a prim.
+// The path that `text` names. The empty path when `text` is not the
+// absolute path of a prim.
 pxr::SdfPath PrimPathOf(std::string_view text) {
   const std::string path(text);
   if (!pxr::SdfPath::IsValidPathString(path)) {
@@ -77,14 +79,15 @@ pxr::SdfPath PrimPathOf(std::string_view text) {
                                                         : pxr::SdfPath();
 }
 
-// Whether `prim` is a prim, on the stage, of the schema `Schema`: an
-// invalid prim, at a path the stage has none, is not.
+// Whether `prim` is a prim of the schema `Schema` on the stage. An invalid
+// prim, at a path where the stage has none, is not.
 template <typename Schema>
 bool IsA(const pxr::UsdPrim& prim) {
   return prim.IsValid() && prim.IsA<Schema>();
 }
 
-// The value of `attribute` at `time`, or `fallback` when it has none.
+// The value of `attribute` at `time`, or `fallback` when the attribute has
+// no value.
 template <typename T>
 T ValueOr(const pxr::UsdAttribute& attribute, pxr::UsdTimeCode time,
           const T& fallback) {
@@ -92,30 +95,33 @@ T ValueOr(const pxr::UsdAttribute& attribute, pxr::UsdTimeCode time,
   return attribute.Get(&value, time) ? value : fallback;
 }
 
-// The first forwarded target of `relationship`, as text; empty for none.
+// The first forwarded target of `relationship`, as a path string; empty
+// for none.
 std::string FirstTarget(const pxr::UsdRelationship& relationship) {
   pxr::SdfPathVector targets;
   relationship.GetForwardedTargets(&targets);
   return targets.empty() ? std::string() : targets.front().GetString();
 }
 
-// The forwarded targets of `relationship`.
+// The forwarded targets of `relationship`: its targets, with each target
+// that is itself a relationship replaced by that relationship's targets.
 pxr::SdfPathVector Targets(const pxr::UsdRelationship& relationship) {
   pxr::SdfPathVector targets;
   relationship.GetForwardedTargets(&targets);
   return targets;
 }
 
-// Where the framing attributes a prim does not author come from.
+// Where the framing attributes that a prim does not author come from.
 enum class Unauthored : std::uint8_t {
-  // The schema's fallback, as for the settings.
+  // The schema's fallback, as for the render settings.
   kFallback,
-  // The prim's settings, as for a product.
+  // The prim's render settings, as for a render product.
   kInherited,
 };
 
-// The framing of `base` at `time`, each attribute it does not author as
-// `unauthored` says, inherited from `inherited`.
+// The framing of `base` at `time`. Each attribute that `base` does not
+// author comes from where `unauthored` says. For kInherited, that is
+// `inherited`.
 Framing FramingOf(const pxr::UsdRenderSettingsBase& base, pxr::UsdTimeCode time,
                   const Framing& inherited, Unauthored unauthored) {
   // Whether `attribute` gives the value rather than `inherited`.
@@ -156,7 +162,8 @@ Framing FramingOf(const pxr::UsdRenderSettingsBase& base, pxr::UsdTimeCode time,
   return framing;
 }
 
-// The samples per pixel of `prim` at `time`, its attribute `name`.
+// The samples per pixel of `prim` at `time`, from its attribute `name`. An
+// int value is kValue, a value of another type kOtherType.
 AuthoredValue<std::int32_t> SamplesOf(const pxr::UsdPrim& prim,
                                       const pxr::TfToken& name,
                                       pxr::UsdTimeCode time) {
@@ -171,7 +178,7 @@ AuthoredValue<std::int32_t> SamplesOf(const pxr::UsdPrim& prim,
   return {.authored = Authored::kValue, .value = value.UncheckedGet<int>()};
 }
 
-// The var of the RenderVar `var` at `time`.
+// The var read from the RenderVar `var` at `time`.
 SettingsVar VarOf(const pxr::UsdRenderVar& var, pxr::UsdTimeCode time) {
   const pxr::UsdAttribute data_type = var.GetDataTypeAttr();
   return {
@@ -188,8 +195,9 @@ SettingsVar VarOf(const pxr::UsdRenderVar& var, pxr::UsdTimeCode time) {
   };
 }
 
-// The product of the RenderProduct `product` at `time`, which inherits
-// from `settings`, its samples per pixel the attribute `samples_name`.
+// The product read from the RenderProduct `product` at `time`. The product
+// inherits from `settings`. Its samples per pixel come from the attribute
+// `samples_name`.
 SettingsProduct ProductOf(const pxr::UsdRenderProduct& product,
                           const SettingsPrim& settings,
                           const pxr::TfToken& samples_name,

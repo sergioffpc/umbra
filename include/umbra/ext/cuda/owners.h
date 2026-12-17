@@ -2,14 +2,14 @@
 // Copyright The Umbra Authors
 //
 // Owners of what the CUDA runtime hands out: memory on a GPU, and streams.
-// Each frees what it holds when it is destroyed, so that a failure halfway
+// Each owner frees what it holds when it is destroyed. So a failure halfway
 // through a commit leaks nothing on the GPU. Part of the CUDA bridge
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 //
-// Every buffer counts itself, per GPU, as it is allocated, freed and
-// written from the host, so that a device on a GPU can say the bytes it
-// holds and those it uploaded (see include/umbra/device/commit_figures.h)
-// without walking what it holds.
+// Every buffer counts its bytes, per GPU, as it is allocated, freed and
+// written from the host. A device on a GPU then reports the bytes it holds
+// and the bytes it uploaded without walking its buffers (see
+// include/umbra/device/commit_figures.h).
 
 #pragma once
 
@@ -33,88 +33,91 @@ namespace umbra::ext::cuda {
 
 // What the DeviceBuffers of one GPU have counted since the process started.
 struct BufferCounts {
-  // The bytes they hold now: allocated, less those freed.
+  // The bytes the buffers hold now: those allocated, less those freed.
   std::uint64_t held_bytes = 0;
-  // The bytes written into them from the host, by Write and Upload.
+  // The bytes written into the buffers from the host, by Write and Upload.
   std::uint64_t uploaded_bytes = 0;
 };
 
-// The most GPUs whose buffers are counted: those of a CUDA ordinal from 0
-// to one below it. A buffer on a GPU past it is not counted.
+// The number of GPUs whose buffers are counted: those of CUDA ordinals 0 to
+// kMaxCountedGpus − 1. A buffer on a GPU of a higher ordinal is not counted.
 inline constexpr int kMaxCountedGpus = 64;
 
-// What the buffers on the GPU of CUDA ordinal `ordinal` counted; zeros for
-// an ordinal not counted. Callable from any thread.
+// What the buffers on the GPU of CUDA ordinal `ordinal` counted. Zeros for
+// an ordinal that is not counted. Any thread may call it.
 [[nodiscard]] BufferCounts CountsOf(int ordinal);
 
-// Bytes in the memory of the current GPU, freed with it: the GPU it was
-// allocated on must be current when it is freed. Empty when it holds none.
-// A free that fails is logged as a warning. It counts its bytes into those
-// of its GPU (CountsOf) while it holds them, and the bytes written into it
-// from the host.
+// Bytes in the memory of the current GPU, freed with the buffer. The GPU
+// the buffer was allocated on must be current when the buffer is freed. An
+// empty buffer holds no bytes. A free that fails is logged as a warning.
+// While the buffer holds its bytes, they count in its GPU's held bytes
+// (CountsOf). The bytes written into it from the host count too.
 class UMBRA_OWNER DeviceBuffer {
  public:
   DeviceBuffer() = default;
 
-  // `bytes` bytes on the current GPU, uninitialized; none for 0. Fails when
-  // the GPU has not that much memory free.
+  // Allocates `bytes` bytes on the current GPU, uninitialized, or none for
+  // 0. Fails when the GPU has not that much memory free.
   [[nodiscard]] static Result<DeviceBuffer> Allocate(std::size_t bytes);
 
-  // A copy of `bytes`, uploaded on `stream`: queued, so `bytes` must live
-  // until the stream has run the copy.
+  // A copy of `bytes`, uploaded on `stream`. The copy is queued, so `bytes`
+  // must live until the stream has run it.
   [[nodiscard]] static Result<DeviceBuffer> Upload(
       std::span<const std::byte> bytes, cudaStream_t stream);
 
-  // A copy of `values`, uploaded on `stream`, as Upload does.
+  // A copy of `values`, uploaded on `stream` as Upload does.
   template <typename T>
   [[nodiscard]] static Result<DeviceBuffer> UploadOf(std::span<const T> values,
                                                      cudaStream_t stream) {
     return Upload(std::as_bytes(values), stream);
   }
 
-  // Uploads `bytes` on `stream` at `offset`, within the buffer; fails,
-  // writing nothing, when they would overrun it. Queued, as Upload is.
+  // Uploads `bytes` on `stream` into the buffer at `offset`. Fails and
+  // writes nothing when the bytes would overrun the buffer. The copy is
+  // queued, as Upload's is.
   // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
   [[nodiscard]] Result<void> Write(std::span<const std::byte> bytes,
                                    std::size_t offset, cudaStream_t stream);
 
-  // Copies `source` on `stream` into the buffer at `offset`, within it,
-  // from the GPU's memory to the GPU's memory; fails, copying nothing, when
-  // it would overrun it.
+  // Copies `source` on `stream` into the buffer at `offset`, from GPU
+  // memory to GPU memory. Fails and copies nothing when `source` would
+  // overrun the buffer.
   // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
   [[nodiscard]] Result<void> CopyFrom(const DeviceBuffer& source,
                                       std::size_t offset, cudaStream_t stream);
 
-  // Its address on the GPU; 0 when it is empty.
+  // The buffer's address on the GPU; 0 when it is empty.
   [[nodiscard]] CUdeviceptr address() const { return memory_.get().address; }
-  // Its size in bytes; 0 when it is empty.
+  // The buffer's size in bytes; 0 when it is empty.
   [[nodiscard]] std::size_t size() const { return memory_.get().size; }
 
  private:
-  // The memory it holds: none when its address is 0.
+  // The memory a buffer holds; none when its address is 0.
   struct Memory {
-    // Its address on the GPU.
+    // The memory's address on the GPU.
     CUdeviceptr address = 0;
-    // Its size in bytes.
+    // The memory's size in bytes.
     std::size_t size = 0;
-    // The CUDA ordinal of the GPU it lies on, whose counts it is in.
+    // The CUDA ordinal of the GPU the memory lies on. That GPU's counts
+    // include the memory.
     int ordinal = 0;
 
     bool operator==(const Memory&) const = default;
   };
 
-  // Frees `memory`, and logs a failure.
+  // Frees `memory`, takes its bytes off its GPU's held bytes, and logs a
+  // failure.
   static void Free(Memory memory);
 
-  // Takes `memory`, which it frees.
+  // Takes ownership of `memory`, which the buffer frees.
   explicit DeviceBuffer(Memory memory) : memory_(memory) {}
 
   // The memory, freed with the buffer.
   core::HandleOwner<Memory, &DeviceBuffer::Free> memory_;
 };
 
-// Uploads `values` on `stream` in place of what `buffer` holds, into new
-// memory; `buffer` is left as it was when the upload fails.
+// Uploads `values` on `stream` into new memory, which replaces what
+// `buffer` holds. When the upload fails, `buffer` keeps what it held.
 template <typename T>
 [[nodiscard]] Result<void> Replace(DeviceBuffer& buffer,
                                    std::span<const T> values,
@@ -123,28 +126,28 @@ template <typename T>
       .transform([&](DeviceBuffer uploaded) { buffer = std::move(uploaded); });
 }
 
-// A stream of the current GPU that does not wait for the default stream,
-// destroyed with it, or by Destroy. A destroy that fails in the destructor
-// is logged as a warning.
+// A stream of the current GPU that does not wait for the default stream.
+// The stream is destroyed with its owner, or by Destroy. A destroy that
+// fails in the destructor is logged as a warning.
 class UMBRA_OWNER Stream {
  public:
   Stream() = default;
 
-  // A stream of the current GPU. `what` is formatted only when it fails.
+  // Creates a stream on the current GPU. Only a failure formats `what`.
   [[nodiscard]] static Result<Stream> Create(const core::LazyFormat& what);
 
-  // As above, with `what` formatted with `args` only when it fails.
+  // As above, and formats `what` with `args` only when it fails.
   template <typename... Args>
   [[nodiscard]] static Result<Stream> Create(std::format_string<Args...> what,
                                              const Args&... args) {
     return Create(core::LazyFormat(what.get(), std::make_format_args(args...)));
   }
 
-  // Destroys the stream now, if it holds one, and fails as the runtime
-  // does. `what` is formatted only when it fails.
+  // Destroys the stream now, if the owner holds one, and fails as the
+  // runtime does. Only a failure formats `what`.
   [[nodiscard]] Result<void> Destroy(const core::LazyFormat& what);
 
-  // As above, with `what` formatted with `args` only when it fails.
+  // As above, and formats `what` with `args` only when it fails.
   template <typename... Args>
   [[nodiscard]] Result<void> Destroy(std::format_string<Args...> what,
                                      const Args&... args) {
@@ -152,14 +155,14 @@ class UMBRA_OWNER Stream {
         core::LazyFormat(what.get(), std::make_format_args(args...)));
   }
 
-  // The stream, which it must hold.
+  // The stream, which the owner must hold.
   [[nodiscard]] cudaStream_t get() const { return stream_.get(); }
 
  private:
   // Destroys `stream`, and logs a failure.
   static void DestroyLogged(cudaStream_t stream);
 
-  // Takes `stream`, which it destroys.
+  // Takes ownership of `stream`, which the owner destroys.
   explicit Stream(cudaStream_t stream) : stream_(stream) {}
 
   // The stream, destroyed with its owner.

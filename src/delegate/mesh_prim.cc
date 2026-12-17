@@ -1,28 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a Mesh prim syncs. What its host copy holds and when: see
-// src/delegate/mesh_prim.h; the conversion itself: see src/delegate/mesh.h.
+// This file syncs a Mesh prim. What the host copy holds, and when, is in
+// src/delegate/mesh_prim.h. The conversion itself is in src/delegate/mesh.h.
 //
-// 1. Sync updates its visibility, instancer and material, then converts it
-//    whole when it is not placed yet, or updates it from its dirty bits.
-// 2. A whole conversion reads its source: topology, subdivision tags,
-//    primvars, and its points at the frame and over the shutter, from its
-//    ext computation when it is skinned. Points whose count changes within
-//    the shutter give no motion, and still its instances too.
-// 3. A polygon mesh is converted, then placed. A subdivided one is placed
-//    first, since its dicing is measured on its closest instance, then
-//    refined; the dicing is timed into the counter, with its triangles
-//    before and after, and logged at trace.
-// 4. Its displayColor, its MeshLightAPI emission and its GeomSubsets'
-//    materials are read; each triangle takes the material of its source
+// 1. Sync updates the mesh's visibility, instancer and material. It then
+//    converts the mesh whole when it is not placed yet. Otherwise it updates
+//    the mesh from its dirty bits.
+// 2. A whole conversion reads the source: topology, subdivision tags,
+//    primvars, and the points at the frame and over the shutter. A skinned
+//    mesh takes its points from its ext computation. Points whose count
+//    changes within the shutter give no motion. They still the instances
+//    too.
+// 3. A polygon mesh is converted, then placed. A subdivided mesh is placed
+//    first, since its dicing is measured on its closest instance. Then it is
+//    refined. The dicing is timed into the counter, with the triangles
+//    before and after, and logged at trace level.
+// 4. The displayColor, the MeshLightAPI emission and the GeomSubsets'
+//    materials are read. Each triangle takes the material of its source
 //    face.
-// 5. An update maps dirty bits to change flags, converts only the points
-//    when nothing else changed and their count holds, reconverts the
-//    geometry otherwise, and refines a subdivided mesh again for any change
-//    that alters its limit surface or its closest instance.
-// 6. The members its change flags do not name are freed, so that the host
-//    copy holds only what the commit hands over.
+// 5. An update maps dirty bits to change flags:
+//    a. It converts only the points when nothing else changed and their
+//       count holds.
+//    b. Otherwise it converts the geometry again.
+//    c. It refines a subdivided mesh again for any change that alters its
+//       limit surface or its closest instance.
+// 6. The members that the change flags do not name are freed. The host copy
+//    then holds only what the commit hands over.
 
 #include "mesh_prim.h"
 
@@ -85,7 +89,7 @@ namespace umbra::delegate::internal {
 namespace {
 
 // Gives `bits` kDirtyEmission when `locators` hold a mesh's light data
-// source, which MeshLightAPI authors.
+// source. MeshLightAPI authors that data source.
 void EmissionBitsOf(const pxr::HdDataSourceLocatorSet& locators,
                     pxr::HdDirtyBits* const bits) {
   if (locators.Intersects(pxr::HdLightSchema::GetDefaultLocator())) {
@@ -102,8 +106,8 @@ void EmissionLocatorsOf(pxr::HdDirtyBits bits,
   }
 }
 
-// The interpolations of the primvars a mesh takes: all of UsdGeom's but
-// instance, which is an instancer's.
+// The interpolations of the primvars a mesh takes: all of UsdGeom's except
+// instance, which belongs to an instancer.
 constexpr std::array kMeshInterpolations = {
     pxr::HdInterpolationConstant,    pxr::HdInterpolationUniform,
     pxr::HdInterpolationVarying,     pxr::HdInterpolationVertex,
@@ -111,7 +115,7 @@ constexpr std::array kMeshInterpolations = {
 };
 
 // The ext computation primvar that gives the points of the mesh at
-// `prim_id`, as usdSkelImaging gives those of a skinned mesh: none when its
+// `prim_id`, as usdSkelImaging gives those of a skinned mesh. Empty when the
 // points are a plain primvar.
 std::optional<pxr::HdExtComputationPrimvarDescriptor> ComputedPointsOf(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id) {
@@ -125,8 +129,8 @@ std::optional<pxr::HdExtComputationPrimvarDescriptor> ComputedPointsOf(
   return std::nullopt;
 }
 
-// The points of the mesh at `prim_id` at the frame: the output of `computed`
-// when they are computed.
+// The points of the mesh at `prim_id` at the frame. Computed points are the
+// output of `computed`.
 pxr::VtValue PointsAtFrame(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
     const std::optional<pxr::HdExtComputationPrimvarDescriptor>& computed) {
@@ -141,16 +145,16 @@ pxr::VtValue PointsAtFrame(
 }
 
 // The samples of the output of `computed` over `shutter`, which spans an
-// interval: one at each time its inputs are sampled at, the skinning run at
-// each.
+// interval. There is one at each time the inputs are sampled at, and the
+// skinning runs at each.
 TimedSamples<pxr::VtValue> SampleComputedPoints(
     pxr::HdSceneDelegate& delegate,
     const pxr::HdExtComputationPrimvarDescriptor& computed,
     const host::Shutter& shutter) {
   using Utils = pxr::HdExtComputationUtils;
   Utils::SampledValueStore<kMaxMotionSamples> values;
-  // Every time is computed, none dropped: more than kMaxMotionSamples are
-  // resampled down, as a plain primvar's are.
+  // Every time is computed, and none is dropped. More than kMaxMotionSamples
+  // samples are resampled down, as a plain primvar's are.
   Utils::SampleComputedPrimvarValues<kMaxMotionSamples>(
       {computed}, &delegate, static_cast<float>(shutter.open),
       static_cast<float>(shutter.close),
@@ -162,8 +166,8 @@ TimedSamples<pxr::VtValue> SampleComputedPoints(
   return FromArray(found->second);
 }
 
-// `points`, which Hydra gives in the mesh's object space, as umbra's, in
-// float and still in the stage's units.
+// `points`, which Hydra gives in the mesh's object space, as umbra's points.
+// They stay in float, and in the stage's units.
 std::vector<math::Pointf<math::Object>> PointsOf(
     const pxr::VtVec3fArray& points) {
   std::vector<math::Pointf<math::Object>> converted;
@@ -174,11 +178,11 @@ std::vector<math::Pointf<math::Object>> PointsOf(
   return converted;
 }
 
-// The motion samples of the points of the mesh at `prim_id`, whose points at
-// the frame are `frame`, over `shutter`: none when their count changes within
-// it, since points cannot be blended one for one then (kTopologyChanges).
-// They are sampled from the output of `computed` when they are computed, and
-// blended linearly between Hydra's samples.
+// The motion samples over `shutter` of the points of the mesh at `prim_id`.
+// `frame` holds the points at the frame. When the count changes within the
+// shutter, there are none (kTopologyChanges). Points cannot then be blended
+// one for one. Computed points are sampled from the output of `computed`.
+// Samples are blended linearly between Hydra's samples.
 Motion<std::vector<math::Pointf<math::Object>>> SamplePoints(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
     const std::optional<pxr::HdExtComputationPrimvarDescriptor>& computed,
@@ -206,7 +210,7 @@ Motion<std::vector<math::Pointf<math::Object>>> SamplePoints(
 }
 
 // The GeomSubsets of `topology` bound to a material: face sets with a
-// material id, their negative face indices dropped.
+// material id. Their negative face indices are dropped.
 std::vector<MaterialSubset> MaterialSubsets(
     const pxr::HdMeshTopology& topology) {
   std::vector<MaterialSubset> subsets;
@@ -316,16 +320,16 @@ void MeshPrim::Convert(pxr::HdSceneDelegate& delegate) {
 
 namespace {
 
-// The dirty bits of a mesh's placement: what changes its instances'
+// The dirty bits of a mesh's placement: what changes the instances'
 // transforms or count.
 constexpr pxr::HdDirtyBits kPlacementBits =
     pxr::HdChangeTracker::DirtyTransform |
     pxr::HdChangeTracker::DirtyInstancer |
     pxr::HdChangeTracker::DirtyInstanceIndex;
 
-// The dirty bits that have a subdivided mesh refined again: anything that
-// changes its limit surface, its primvars on it, or its closest instance,
-// whose dicing then changes.
+// The dirty bits that have a subdivided mesh refined again. They are
+// anything that changes its limit surface, its primvars on it, or its
+// closest instance. A new closest instance changes the dicing.
 constexpr pxr::HdDirtyBits kRefineBits =
     kPlacementBits | pxr::HdChangeTracker::DirtyTopology |
     pxr::HdChangeTracker::DirtySubdivTags | pxr::HdChangeTracker::DirtyPoints |
@@ -340,7 +344,7 @@ void MeshPrim::Refine(pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits) {
   if (state_ != MeshState::kConverted) {
     return;
   }
-  // New triangles: new topology, primvars and triangle materials.
+  // New triangles mean new topology, primvars and triangle materials.
   ChangeFlags flags =
       ChangeFlags::kTopology | ChangeFlags::kPrimvars | ChangeFlags::kMaterials;
   if ((bits & kPlacementBits) != 0U || points_outcome_ != outcome) {
@@ -357,7 +361,7 @@ void MeshPrim::RefineForView() {
   if (delegate_ == nullptr || !IsRefined() || instance_count_ == 0) {
     return;
   }
-  // Hydra syncs it after the tasks, which refines it.
+  // Hydra syncs the mesh after the tasks, and that sync refines it.
   const pxr::HdDirtyBits dirty =
       delegate_->GetRenderIndex().GetChangeTracker().GetRprimDirtyBits(GetId());
   if ((dirty & (kRefineBits | pxr::HdChangeTracker::DirtyVisibility)) != 0U) {
@@ -379,7 +383,7 @@ void MeshPrim::Update(pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits) {
   }
   device::ChangeFlags flags = *geometry;
   // Points whose topology changes within the shutter leave the instances
-  // without blur, and points that stop changing give it back.
+  // without blur. Points that stop changing give the blur back.
   if ((bits & kPlacementBits) != 0U || points_outcome_ != outcome) {
     Place(delegate);
     flags = flags | device::ChangeFlags::kPlacement;
@@ -437,8 +441,8 @@ std::optional<device::ChangeFlags> MeshPrim::UpdateGeometry(
   if (ConvertPointsAlone(delegate) == PointsConversion::kConverted) {
     return materials | ChangeFlags::kPoints;
   }
-  // The points changed count or motion: everything that indexes them
-  // changes too.
+  // The points changed count or motion. Everything that indexes them changes
+  // too.
   return ReconvertGeometry(delegate, dirtied | ChangeFlags::kTopology);
 }
 
@@ -501,8 +505,8 @@ void MeshPrim::ConvertGeometry(pxr::HdSceneDelegate& delegate) {
   subdivision_scheme_ = IsSubdivided(source.topology)
                             ? source.topology.GetScheme().GetString()
                             : std::string();
-  // Dicing measures a subdivided mesh on its closest instance, so it is
-  // placed before it is refined.
+  // Dicing measures a subdivided mesh on its closest instance. So the mesh
+  // is placed before it is refined.
   if (!subdivision_scheme_.empty()) {
     Place(delegate);
   }
@@ -565,8 +569,9 @@ MeshPrim::PointsConversion MeshPrim::ConvertPointsAlone(
 
 namespace {
 
-// Gives the faces of `subset` the material `index` in `face_materials`,
-// those out of range left out. A face in several subsets takes the last.
+// Gives the faces of `subset` the material `index` in `face_materials`.
+// Faces out of range are left out. A face in several subsets takes the
+// last.
 void MarkFaces(const MaterialSubset& subset, std::uint32_t index,
                std::vector<std::uint32_t>& face_materials) {
   for (const std::uint32_t face : subset.faces) {
@@ -641,7 +646,7 @@ void MeshPrim::KeepChanged() {
 }
 
 void MeshPrim::FreeHostCopy() {
-  // Its path stays: an update names its prim.
+  // The path stays, since an update names its prim.
   std::string path = std::move(mesh_.path);
   mesh_ = {};
   mesh_.path = std::move(path);
@@ -655,7 +660,7 @@ pxr::HdDirtyBits MeshPrim::_PropagateDirtyBits(pxr::HdDirtyBits bits) const {
 
 void MeshPrim::_InitRepr(const pxr::TfToken& /*repr*/,
                          pxr::HdDirtyBits* /*dirty_bits*/) {
-  // umbra draws no repr: it only syncs.
+  // umbra draws no repr. It only syncs.
 }
 
 }  // namespace umbra::delegate::internal

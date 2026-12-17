@@ -1,25 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""What a task's run directory says of the task
+"""A task's run directory decides whether the task is queued
 (docs/adr/0056-a-tasks-run-directory-decides-its-state.md).
 
 umbra decides what a run does by what its run directory holds
-(resume::ClassifyRunDirectory, which penumbra, in Python, reads the same way
-rather than calls): missing or
-empty, it starts; holding a checkpoint, it resumes; holding anything else,
-it is refused
-(docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md). A task
-can tell more, since its frames are known, and umbra writes each
-frame's ``stats.<frame>.json`` once all its products are written, whole: a
-run directory with no checkpoint and a stats file for every frame of the
-task holds a task that completed.
+(docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md). A
+missing or empty run directory starts the run. A checkpoint resumes it.
+Anything else refuses it. umbra's resume::ClassifyRunDirectory owns this
+rule. penumbra reads the directory the same way, in Python.
 
-| The run directory holds | The task |
-| --- | --- |
-| no checkpoint, and a stats file for every frame | completed: not queued |
-| a checkpoint | queued, and resumes |
-| nothing, or does not exist | queued, and starts |
-| anything else | refused, with the job |
+A task tells more, since its frames are known. umbra writes each frame's
+``stats.<frame>.json`` once every product of the frame is written whole. A
+run directory with no checkpoint and a stats file for every frame of the
+task holds a completed task.
+
+Each content of the run directory decides the task:
+
+- no checkpoint, and a stats file for every frame: completed, not queued;
+- a checkpoint: queued, and resumes;
+- nothing, or no run directory at all: queued, and starts;
+- anything else: refused, with the job.
 """
 
 from collections.abc import Sequence
@@ -33,7 +33,7 @@ CHECKPOINT = "checkpoint"
 
 
 class TaskStart(enum.StrEnum):
-    """What a task's run directory decides."""
+    """What a task's run directory decides for the task."""
 
     COMPLETED = "completed"
     RESUMES = "resumes"
@@ -41,12 +41,12 @@ class TaskStart(enum.StrEnum):
     REFUSED = "refused"
 
 
-def classify(directory: pathlib.Path, frames: Sequence[float]) -> TaskStart:
+def classify(directory: pathlib.Path, time_codes: Sequence[float]) -> TaskStart:
     """Returns what a task's run directory decides.
 
     Args:
         directory: The task's run directory.
-        frames: The time codes of the task's frames.
+        time_codes: The time codes of the task's frames.
     """
     if not directory.exists():
         return TaskStart.STARTS
@@ -57,8 +57,8 @@ def classify(directory: pathlib.Path, frames: Sequence[float]) -> TaskStart:
     if not any(directory.iterdir()):
         return TaskStart.STARTS
     if all(
-        (directory / frames_module.stats_file(frame)).is_file()
-        for frame in frames
+        (directory / frames_module.stats_file(time_code)).is_file()
+        for time_code in time_codes
     ):
         return TaskStart.COMPLETED
     return TaskStart.REFUSED
