@@ -2,10 +2,10 @@
 // Copyright The Umbra Authors
 //
 // The file in memory of fuzz/memory_exr.h, and the bridge's two functions
-// over it. The reader takes each field from the front of the bytes left, and
-// fails as a whole when one is missing; it never makes room for more pixels
-// than the bytes left hold, so that whatever the parser allocates beyond its
-// input is the parser's doing.
+// over it. The reader takes each field from the front of the bytes left. The
+// reader fails as a whole when one field is missing. It never makes room for
+// more pixels than the bytes left hold. So whatever the parser allocates
+// beyond its input is the parser's doing.
 
 #include "memory_exr.h"
 
@@ -43,7 +43,8 @@ using ext::oiio::ExrReadPart;
 static_assert(std::endian::native == std::endian::little,
               "the corpus is little-endian, as the machines umbra runs on");
 
-// The kind of an attribute's value, in the order of ExrReadAttribute's.
+// The kind of an attribute's value, in the order of ExrReadAttribute's
+// kinds.
 enum class AttributeKind : std::uint8_t { kText, kInt, kDouble, kFloats };
 
 // The one file.
@@ -52,8 +53,8 @@ std::vector<std::byte>& File() {
   return file;
 }
 
-// Reads fields from the front of a file's bytes. Once one is missing, it
-// has failed, and every field after it reads as 0 or empty.
+// Reads fields from the front of a file's bytes. Once one field is missing,
+// the reader has failed, and every later field reads as 0 or empty.
 class FieldReader {
  public:
   // Reads `bytes`, which must outlive it.
@@ -139,16 +140,16 @@ std::optional<ExrReadAttribute> ReadAttribute(FieldReader& reader) {
   return std::nullopt;
 }
 
-// The floats of a data window of `size` with `channels` channels; none for
-// a window of no pixel.
+// The floats of a data window of `size` with `channels` channels. None for a
+// window of no pixel.
 std::optional<std::size_t> FloatsOf(const std::array<std::int32_t, 2>& size,
                                     std::size_t channels) {
   const auto [width, height] = size;
   if (width < 1 || height < 1) {
     return std::nullopt;
   }
-  // Two int32 and a count of at most 255 channels: below 2^70, so the
-  // channels are divided out of the check instead of multiplied in.
+  // Two int32 and a count of at most 255 channels give a product below 2⁷⁰.
+  // So the check divides the channels out instead of multiplying them in.
   const std::size_t pixels =
       static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
   if (channels != 0 && pixels > SIZE_MAX / channels) {
@@ -239,8 +240,8 @@ void AddAttribute(const ExrAttribute& attribute, FieldWriter& writer) {
       attribute.value);
 }
 
-// Appends `part`, of one layer, to `writer`. Fails as WriteMultipartExr
-// does.
+// Appends `part`, of one layer, to `writer`. It fails where
+// WriteMultipartExr fails.
 std::expected<void, Error> AddPart(const ExrPart& part, FieldWriter& writer) {
   Require(part.layers.size() == 1, "a checkpoint's part has one layer");
   const ExrLayer& layer = part.layers.front();

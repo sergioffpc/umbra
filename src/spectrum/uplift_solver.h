@@ -1,34 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Solves for the uplift's polynomials, color by color; what they are, and the
-// table they fill, is in include/umbra/spectrum/uplift.h.
+// Solves for the uplift's polynomials, color by color.
+// include/umbra/spectrum/uplift.h says what they are, and what table they
+// fill.
 //
-// Given a color, the coefficients c are sought whose reflectance, under white
-// light, looks like it: those that make least
+// Given a color, the solver seeks the coefficients c whose reflectance looks
+// like the color under white light. They are the c that make least
 //
 //   E(c) = ‖Lab(c) − Lab(color)‖² + ε² ‖c‖²
 //
-// where Lab(c) is the CIE 1976 L*a*b* of the reflectance's color. L*a*b* is
-// XYZ bent by a cube root, so that equal distances look about equally
-// different, in the dark and in the light. Where a surface can look like the
-// color, the first term reaches 0, and the second only settles which of
-// nearly equal answers is taken: against white or black, whose polynomials
-// run away to infinity, coefficients ten times larger change nothing an eye
-// sees, and would make the table wild between its nodes. Where none can, the
-// first term picks the closest color.
+// Here Lab(c) is the CIE 1976 L*a*b* of the reflectance's color. L*a*b* is
+// XYZ bent by a cube root. So equal distances look about equally different,
+// in the dark and in the light.
 //
-// E is a sum of squares, which the Gauss-Newton method makes smaller step by
-// step: it takes the residuals r(c) as linear about c, with their Jacobian J,
-// and solves (JᵀJ) δ = −Jᵀr for the step δ. Far from the answer that step may
-// overshoot, so Levenberg and Marquardt add λ times the diagonal of JᵀJ,
-// which shortens it: λ shrinks after a step that helps and grows until one
-// does.
+// Where a surface can look like the color, the first term reaches 0. The
+// second term then only picks among nearly equal answers. Near white or
+// black, the polynomials run away to infinity. There, coefficients ten times
+// larger change nothing that an eye sees. Such coefficients would make the
+// table wild between its nodes, and the second term keeps them small. Where no
+// surface looks like the color, the first term picks the closest color.
 //
-// The answer found depends on the start, and the closest color may be reached
-// by several polynomials. So the table is solved along the brightness, each
-// node from its neighbor's answer, from a middling brightness, where every
-// polynomial is tame, toward white and toward black.
+// E is a sum of squares. The Gauss-Newton method makes such a sum smaller,
+// step by step. It takes the residuals r(c) as linear about c, with their
+// Jacobian J. It solves (JᵀJ) δ = −Jᵀr for the step δ. Far from the answer,
+// that step may overshoot. So Levenberg and Marquardt add λ times the
+// diagonal of JᵀJ, which shortens the step. λ shrinks after a step that
+// helps. It grows until a step helps.
+//
+// The answer depends on the start. Several polynomials may reach the closest
+// color. So the solver walks the table along the brightness. Each node starts
+// from its neighbor's answer. The walk starts at a middling brightness, where
+// every polynomial is tame. It goes from there toward white and toward black.
 //
 // Sources:
 // - Wenzel Jakob and Johannes Hanika, "A Low-Dimensional Function Space for
@@ -51,8 +54,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::spectrum::build {
 
-// Fills `polynomials`, the 3 · kUpliftPart of the uplift's table, for colors
-// seen by `observer` under its white.
+// Fills `polynomials`, the 3 · kUpliftPart of the uplift's table. The colors
+// are those that `observer` sees under its white.
 void SolvePolynomials(
     const std::array<ObserverSample, kObserverSamples>& observer,
     std::span<Coefficients> polynomials);

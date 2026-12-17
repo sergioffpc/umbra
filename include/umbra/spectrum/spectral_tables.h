@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The tables the spectral code reads as it renders: the response of the
-// observer and the spectrum of white, whose meaning is
-// include/umbra/spectrum/observer.h's, and the polynomials a color is
-// uplifted with, whose meaning is include/umbra/spectrum/uplift.h's.
+// The tables that the spectral code reads as it renders:
 //
-// They are plain data, the same for every scene, so each device holds a copy
-// in its own memory, made once before it renders
-// (docs/adr/0013-devices-render-from-their-own-memory.md), as it holds the
-// sampler's cache (include/umbra/sampling/sampler.h).
+// - The response of the observer and the spectrum of white.
+//   include/umbra/spectrum/observer.h says what they mean.
+// - The polynomials that uplift a color.
+//   include/umbra/spectrum/uplift.h says what they mean.
 //
-// The build computes them (src/spectrum/make_spectral_tables.cc): solving for
-// the polynomials takes seconds, too long to do each time umbra starts, and
-// they weigh a megabyte, too much to keep beside the sources. The program
-// embeds their bytes, and InitializeSpectralTables copies them out.
+// The tables are plain data, the same for every scene. So each device holds a
+// copy in its own memory, made once before it renders
+// (docs/adr/0013-devices-render-from-their-own-memory.md). The device holds
+// the sampler's cache the same way (include/umbra/sampling/sampler.h).
+//
+// The build computes the tables (src/spectrum/make_spectral_tables.cc).
+// Solving for the polynomials takes seconds, too long to repeat each time
+// umbra starts. The tables weigh a megabyte, too much to keep beside the
+// sources. The program embeds their bytes, and InitializeSpectralTables
+// copies them out.
 
 #pragma once
 
@@ -30,8 +33,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::spectrum {
 
-// The step between two wavelengths of the observer's table, and how many it
-// has, from one end of the visible range to the other.
+// The step between two wavelengths of the observer's table, and the number of
+// wavelengths. The table spans the visible range from end to end.
 inline constexpr core::Nanometers<float> kObserverStep(5.0F);
 // See kObserverStep.
 inline constexpr std::size_t kObserverSamples = 95;
@@ -39,7 +42,8 @@ static_assert(kShortestWavelength +
                   (static_cast<float>(kObserverSamples - 1) * kObserverStep) ==
               kLongestWavelength);
 
-// What the tables hold at one wavelength, linear between two of them.
+// What the tables hold at one wavelength. Values are linear between two
+// wavelengths.
 struct ObserverSample {
   // x̄, ȳ and z̄ per nanometer, each over the integral of ȳ.
   float x = 0.0F;
@@ -49,10 +53,11 @@ struct ObserverSample {
   float white = 0.0F;
 };
 
-// How many nodes the uplift's table has along each axis: what reaches the
-// error include/umbra/spectrum/uplift.h states within about a megabyte.
+// The number of nodes along each axis of the uplift's table. It reaches the
+// error that include/umbra/spectrum/uplift.h states, in about a megabyte.
 inline constexpr std::size_t kUpliftResolution = 32;
-// The polynomials of one of its three parts, one per largest channel.
+// The number of polynomials in one of the table's three parts. Each part is
+// for one largest channel.
 inline constexpr std::size_t kUpliftPart =
     kUpliftResolution * kUpliftResolution * kUpliftResolution;
 
@@ -70,9 +75,9 @@ struct SpectralTables {
 };
 static_assert(std::is_trivially_copyable_v<SpectralTables>);
 
-// Writes the tables the build computed into `tables`, in the memory of the
-// device that reads them. Host code, run once per device before it renders;
-// it neither allocates nor fails.
+// Writes the tables that the build computed into `tables`, in the memory of
+// the device that reads them. It is host code, run once per device, before
+// the device renders. It neither allocates nor fails.
 void InitializeSpectralTables(SpectralTables& tables);
 
 }  // namespace umbra::spectrum

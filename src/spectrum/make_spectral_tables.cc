@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The program the build runs to compute the spectral tables
-// (include/umbra/spectrum/spectral_tables.h): it writes the bytes of a
-// SpectralTables to the file it is given, for the build to embed.
+// The program that the build runs to compute the spectral tables
+// (include/umbra/spectrum/spectral_tables.h). It writes the bytes of a
+// SpectralTables to the file it is given. The build embeds that file.
 //
 //   umbra_make_spectral_tables <file>
 
@@ -31,7 +31,7 @@ int main(int argc, char** const argv) {
     std::println(stderr, "usage: umbra_make_spectral_tables <file>");
     return EXIT_FAILURE;
   }
-  // One, in a container, whose bytes are then a span's.
+  // One table, in a container, so its bytes form a span.
   std::vector<umbra::spectrum::SpectralTables> tables(1);
   umbra::spectrum::SpectralTables& made = tables.front();
   made.observer = umbra::spectrum::build::MakeObserver();

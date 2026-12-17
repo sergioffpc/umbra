@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the uplift (see include/umbra/spectrum/uplift.h): the spectrum of a
-// color, seen under white, gives the color back, within kUpliftError wherever
-// a surface can have the color; and a reflectance lies within [0, 1] whatever
-// color it is asked for, since a surface gives back no more light than it
-// gets.
+// Tests of the uplift (see include/umbra/spectrum/uplift.h). The tests check
+// two properties:
 //
-// A color a surface can have is made from a smooth reflectance, so that it
-// certainly has one; and the colors of Rec.709, which scenes are mostly
-// authored in, are tried as they are.
+// - The spectrum of a color, seen under white, gives the color back. It is
+//   within kUpliftError wherever a surface can have the color.
+// - A reflectance lies within [0, 1], whatever color it is asked for. A
+//   surface gives back no more light than it gets.
+//
+// The tests make a color that a surface can have from a smooth reflectance.
+// So the color certainly has a reflectance. They also try the colors of
+// Rec.709 as they are, since scenes are mostly authored in Rec.709.
 
 #include "umbra/spectrum/uplift.h"
 
@@ -35,10 +37,11 @@
 namespace umbra::spectrum {
 namespace {
 
-// The most a channel moves by, as include/umbra/spectrum/uplift.h states it.
+// The most that a channel moves by, as include/umbra/spectrum/uplift.h
+// states it.
 constexpr float kUpliftError = 0.01F;
-// How large the coefficients of a smooth reflectance are, at most, as it
-// states them.
+// The largest coefficient, in magnitude, of a smooth reflectance, as
+// include/umbra/spectrum/uplift.h states it.
 constexpr float kSmooth = 8.0F;
 
 // The spectral tables, initialized once for every test.
@@ -51,9 +54,9 @@ const SpectralTables& Tables() {
   return *tables;
 }
 
-// The color of `light`, callable as SampledSpectrum(const PathWavelengths&):
-// the mean of what paths see of it, their heroes at the middles of equal
-// parts of the visible range, one wavelength every 0.9 nm.
+// The color of `light`, the mean of what paths see of it. `light` is callable
+// as SampledSpectrum(const PathWavelengths&). The paths' heroes lie at the
+// middles of equal parts of the visible range, one wavelength every 0.9 nm.
 template <typename Light>
 device::Color ColorOf(const Light& light) {
   constexpr int kPaths = 128;
@@ -69,8 +72,8 @@ device::Color ColorOf(const Light& light) {
   return device::ToAcescg({.xyz = mean});
 }
 
-// The color of the uplift of `color` as a quantity of `kind`, under white
-// when it is not light by itself.
+// The color of the uplift of `color` as a quantity of `kind`. A quantity that
+// is not light by itself is seen under white.
 device::Color RoundTrip(const device::Color& color, SpectralKind kind) {
   return ColorOf([&](const PathWavelengths& wavelengths) {
     const SampledSpectrum spectrum = Uplift(color, kind, wavelengths, Tables());
@@ -80,7 +83,8 @@ device::Color RoundTrip(const device::Color& color, SpectralKind kind) {
   });
 }
 
-// The largest difference between a channel of `left` and of `right`.
+// The largest difference between a channel of `left` and the same channel of
+// `right`.
 float Difference(const device::Color& left, const device::Color& right) {
   float most = 0.0F;
   for (std::size_t channel = 0; channel < left.rgb.size(); ++channel) {
@@ -120,8 +124,9 @@ TEST(UpliftTest, GivesBackTheColorsOfRec709) {
 }
 
 // So does the color of every smooth reflectance that ACEScg holds, across its
-// gamut: polynomials with coefficients up to kSmooth. Those whose color has a
-// channel outside [0, 1], which a reflectance is clamped to, are passed over.
+// gamut. These are the polynomials with coefficients up to kSmooth. A
+// reflectance is clamped to [0, 1]. So the test passes over the colors with a
+// channel outside [0, 1].
 TEST(UpliftTest, GivesBackTheColorsOfSmoothReflectances) {
   integrator::testing::SeededUniforms uniforms;
   const auto coefficient = [&uniforms] {
@@ -153,8 +158,8 @@ TEST(UpliftTest, GivesBackTheColorsOfSmoothReflectances) {
   EXPECT_GT(held, 2048);
 }
 
-// A gray is the same at every wavelength, and comes back to float's rounding,
-// black and white exactly.
+// A gray is the same at every wavelength. It comes back to float's rounding.
+// Black and white come back exactly.
 TEST(UpliftTest, KeepsGraysExact) {
   const PathWavelengths wavelengths = SampleWavelengths(0.3F);
   for (const float value : {0.0F, 1e-4F, 0.18F, 0.5F, 0.73F, 0.999F, 1.0F}) {
@@ -173,8 +178,8 @@ TEST(UpliftTest, KeepsGraysExact) {
             SampledSpectrum());
 }
 
-// Whatever is authored, AP1's own primaries, colors beyond white, negative
-// ones and what is no number at all, is a reflectance.
+// Whatever is authored becomes a reflectance. That holds for AP1's own
+// primaries, colors beyond white, negative colors and NaNs.
 TEST(UpliftTest, NeverReflectsMoreThanItGets) {
   constexpr float kInfinity = std::numeric_limits<float>::infinity();
   constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
@@ -197,8 +202,8 @@ TEST(UpliftTest, NeverReflectsMoreThanItGets) {
   }
 }
 
-// An unbounded quantity and a light keep their size, above 1 as below, and a
-// light needs no white to be seen by. The error grows with the size, twice
+// An unbounded quantity and a light keep their size, above 1 as below. A light
+// needs no white to be seen by. The error grows with the size, which is twice
 // the largest channel.
 TEST(UpliftTest, ScalesUnboundedColorsAndLights) {
   for (const SpectralKind kind :

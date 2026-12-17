@@ -2,22 +2,24 @@
 // Copyright The Umbra Authors
 //
 // The fuzz target of the read of a checkpoint (resume::ReadCheckpoint,
-// include/umbra/resume/resume.h): what umbra makes of the parts of the
-// OpenEXR file a run directory holds, which outlives the build that wrote it
-// and may be anyone's. Its input is that file as fuzz/memory_exr.h lays it
-// out, behind the OpenImageIO bridge's functions. See fuzz/fuzz.h for
-// fuzzing.
+// include/umbra/resume/resume.h). It tests what umbra makes of the parts of
+// the OpenEXR file that a run directory holds. That file outlives the build
+// that wrote it, and may be anyone's. The input is the file as
+// fuzz/memory_exr.h lays it out, behind the OpenImageIO bridge's functions.
+// See fuzz/fuzz.h for fuzzing.
 //
-// On any file, ReadCheckpoint gives a checkpoint or fails with
-// kUnavailable. A checkpoint it gives whose products hold no pass beyond
-// their samples per pixel, the only ones a run resumes from, makes a round
-// trip: written by WriteCheckpoint, it reads again, and is written into the
-// same bytes. The first writing need not be the input's bytes, since the
-// parts of an input may come in any order and hold other attributes.
+// The contract. On any file, ReadCheckpoint gives a checkpoint or fails with
+// kUnavailable. A run resumes only from a checkpoint whose products hold no
+// pass beyond their samples per pixel. Such a checkpoint makes a round trip.
+// WriteCheckpoint writes it, ReadCheckpoint reads it again, and it is
+// written into the same bytes. The first writing need not equal the input's
+// bytes. The parts of an input may come in any order and hold other
+// attributes.
 //
 // 1. Read the input.
-// 2. Write what it gives, unless no checkpoint can hold it: a product whose
-//    vars do not cover its data window, or of no counts.
+// 2. Write what it gives, unless no checkpoint can hold it. No checkpoint
+//    holds a product whose vars do not cover its data window, or a product
+//    of no counts.
 // 3. Read that and write it again, and compare the two writings.
 
 #include <algorithm>
@@ -40,12 +42,12 @@ namespace {
 using core::ErrorCode;
 using resume::StoredCheckpoint;
 
-// The path the checkpoint is read from and written to, which names it in
-// errors only.
+// The path that the checkpoint is read from and written to. It names the
+// checkpoint in errors only.
 constexpr std::string_view kPath = "checkpoint";
 
-// Whether every product of `stored` holds passes of its own only, below its
-// samples per pixel: a run resumes from no other.
+// Whether every product of `stored` holds only passes below its samples per
+// pixel. A run resumes from no other checkpoint.
 bool HoldsItsOwnPasses(const StoredCheckpoint& stored) {
   return std::ranges::all_of(
       stored.frame.products, [](const render::CheckpointProduct& product) {
@@ -79,7 +81,8 @@ void RoundTrip(const StoredCheckpoint& stored) {
 }  // namespace
 }  // namespace umbra::fuzz
 
-// The entry point libFuzzer calls with each input, `size` bytes at `data`.
+// The entry point that libFuzzer calls with each input, `size` bytes at
+// `data`.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   umbra::fuzz::SetExrFile(umbra::fuzz::InputBytes(data, size));

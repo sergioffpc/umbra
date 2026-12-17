@@ -3,11 +3,15 @@
 # Copyright The Umbra Authors
 """Set up a newly created devcontainer.
 
-Runs once, as the devcontainer's postCreateCommand, from the repository root:
-installs the git hooks, enables commit and tag signing in the repository's
-local configuration, configures the debug CMake preset, installs the alias
-forge and its bash completion, installs the bash completion of the umbra
-the repository builds, and installs Claude Code with the project's plugins.
+The script runs once, as the devcontainer's postCreateCommand, from the
+repository root. It does six things:
+
+- It installs the git hooks.
+- It enables commit and tag signing in the repository's local configuration.
+- It configures the debug CMake preset.
+- It installs the alias forge and its bash completion.
+- It installs the bash completion of the umbra that the repository builds.
+- It installs Claude Code with the project's plugins.
 Every step runs even when an earlier one fails; the script fails at the end
 if any step did.
 
@@ -40,10 +44,10 @@ COMPLETION_SCRIPT = (
 BASHRC = pathlib.Path.home() / ".bashrc"
 FORGE_ALIAS = "alias forge='python3 -m forge'"
 
-# Where umbra's bash completion loader is written. umbra is not built yet
-# when the container is created, and its options change as it is developed,
-# so the loader asks the umbra being completed (build/debug/bin/umbra, or
-# any other build) for its script the first time a shell completes it.
+# Where umbra's bash completion loader is written. umbra is not built when
+# the container is created, and its options change with each build. So the
+# loader asks the umbra being completed for its script, the first time a
+# shell completes it. That umbra is build/debug/bin/umbra, or any other build.
 UMBRA_COMPLETION_LOADER = (
     pathlib.Path.home() / ".local" / "share" / "umbra" / "umbra.bash"
 )

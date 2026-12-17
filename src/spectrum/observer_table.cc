@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the observer's table is made; see observer_table.h.
+// How the observer's table is made. See observer_table.h.
 //
-// 1. Integrate ȳ, and divide the three responses by it. Every curve is linear
-//    between its samples, and so is its integral over a step the mean of its
-//    ends times the step.
-// 2. Reduce each component of daylight to XYZ. Over a step h, the integral of
-//    the product of two lines, from a to b and from c to d, is
-//    h (2ac + 2bd + ad + bc) / 6, exactly.
-// 3. Solve for the three weights whose sum of components has the XYZ of
-//    ACEScg's white, and sum the components with them.
+// 1. Integrate ȳ, and divide the three responses by the integral. Every curve
+//    is linear between its samples. So its integral over a step is the mean
+//    of its ends times the step.
+// 2. Reduce each component of daylight to XYZ. Take two lines over a step h,
+//    one from a to b and one from c to d. The integral of their product is
+//    exactly h (2ac + 2bd + ad + bc) / 6.
+// 3. Solve for the three weights that give the sum of components the XYZ of
+//    ACEScg's white. Sum the components with those weights.
 
 #include "observer_table.h"
 

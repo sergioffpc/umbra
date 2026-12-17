@@ -5,11 +5,11 @@
 // include/umbra/spectrum/blackbody.h).
 //
 // A temperature of 6500 K must leave a light as it is. Any temperature must
-// keep its luminance, which the tests integrate over the observer's table. An
-// independent source checks the shape of the spectrum: the CIE's standard
-// illuminant A is a blackbody at 2856 K, and the CIE publishes its table.
-// Scenes may hold absurd temperatures, so the tests go from 1 K to 10³⁰ K and
-// expect finite numbers.
+// keep the light's luminance. The tests integrate the luminance over the
+// observer's table. An independent source checks the shape of the spectrum.
+// The CIE's standard illuminant A is a blackbody at 2856 K, and the CIE
+// publishes its table. Scenes may hold absurd temperatures. So the tests go
+// from 1 K to 10³⁰ K, and expect finite numbers.
 
 #include "umbra/spectrum/blackbody.h"
 
@@ -27,8 +27,8 @@
 namespace umbra::spectrum {
 namespace {
 
-// The tint of `blackbody` at `wavelength`, from a path whose every wavelength
-// it is, so that the last of the visible range is reached too.
+// The tint of `blackbody` at `wavelength`. Every wavelength of the path is
+// `wavelength`, so the test reaches the last of the visible range too.
 float TintOf(const Blackbody& blackbody, core::Nanometers<float> wavelength) {
   const PathWavelengths wavelengths{
       .lanes = {wavelength, wavelength, wavelength, wavelength},
@@ -74,7 +74,7 @@ TEST(BlackbodyTest, AnyTemperatureKeepsTheLuminance) {
 }
 
 // CIE 015:2018, table 5: illuminant A is 14.7080 at 400 nm and 198.261 at
-// 700 nm, where it is 100 at 560 nm.
+// 700 nm. The table scales it to 100 at 560 nm.
 TEST(BlackbodyTest, MatchesIlluminantA) {
   const Blackbody blackbody = BlackbodyOf(2856.0F);
   const auto spectrum = [&](float nanometers) {

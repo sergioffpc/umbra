@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a device gets its copy of the spectral tables: the bytes the build
-// embedded, written over its own.
+// How a device gets its copy of the spectral tables. The bytes that the build
+// embedded are written over the device's copy.
 
 #include "umbra/spectrum/spectral_tables.h"
 
@@ -14,7 +14,7 @@
 
 namespace umbra::spectrum {
 
-// The bytes of a SpectralTables, which the build's generated source defines
+// The bytes of a SpectralTables. The build's generated source defines them
 // (src/spectrum/CMakeLists.txt).
 std::span<const char> EmbeddedSpectralTables();
 

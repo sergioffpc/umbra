@@ -1,37 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Writes the seed corpora of the fuzz targets (see fuzz/fuzz.h), one file
-// per input, into <dir>/<target>/: the messages a peer really sends and the
-// checkpoints a run writes, each written by the encoder its parser answers,
-// and IES files, those of the delegate's tests (tests/delegate/) and one of
-// each symmetry, written out here, since umbra writes none. The fuzz-seeds
-// target of fuzz/CMakeLists.txt runs it on fuzz/corpus/; run it again when an
-// encoder changes.
+// Writes the seed corpora of the fuzz targets (see fuzz/fuzz.h). Each input
+// is one file, in <dir>/<target>/. The seeds are of two kinds:
 //
-// 1. mdns_records_fuzzer: the query for kServiceType, and the probe, the
-//    announcement and the goodbye of an instance, with TXT strings and two
-//    addresses, and of one with neither.
+// - The messages that a peer really sends, and the checkpoints that a run
+//   writes. The encoder that each parser answers writes them.
+// - IES files: those of the delegate's tests (tests/delegate/), and one of
+//   each symmetry. They are written out here, since umbra writes none.
+//
+// The fuzz-seeds target of fuzz/CMakeLists.txt runs this program on
+// fuzz/corpus/. Run it again when an encoder changes.
+//
+// Each target's seeds:
+//
+// 1. mdns_records_fuzzer:
+//    - the query for kServiceType;
+//    - the probe, the announcement and the goodbye of an instance with TXT
+//      strings and two addresses;
+//    - the probe and the announcement of an instance with neither.
 // 2. cluster_connection_fuzzer: what a connection carries from its first
-//    byte, recorded through a connection in memory
-//    (fuzz/replay_connection.h): each end's greetings, the render node's
-//    followed by its answer to the token's challenge and the coordinator's
-//    by its challenge and its verdict, accepted or refused, a refusal of
-//    another build, and a control
-//    connection's hello and answer followed by the first messages of a
-//    run.
+//    byte. A connection in memory records it (fuzz/replay_connection.h). The
+//    seeds hold each end's greetings:
+//    - the render node's greeting, followed by its answer to the token's
+//      challenge;
+//    - the coordinator's greeting, followed by its challenge and its verdict,
+//      accepted or refused;
+//    - a refusal of another build;
+//    - a control connection's hello and answer, followed by the first
+//      messages of a run.
 // 3. remote_protocol_fuzzer: each message of a run, as protocol.h encodes
-//    it, behind its kind's number: the run, a join, a refusal, a frame, a
-//    commit with a product's view, a request, a block, a film's readiness
-//    and grant, its header and a chunk, a heartbeat, the figures of a
-//    frame, and a leave with them and one without.
-// 4. ies_profile_fuzzer: an IES profile of each photometric type umbra
-//    reads, and of each symmetry, and one with included TILT data.
+//    it, behind the number of its kind:
+//    - the run, a join, a refusal and a frame;
+//    - a commit with a product's view, a request and a block;
+//    - a film's readiness and grant, its header and a chunk;
+//    - a heartbeat and the figures of a frame;
+//    - a leave with those figures, and a leave without them.
+// 4. ies_profile_fuzzer: an IES profile of each photometric type that umbra
+//    reads, and of each symmetry. One more profile includes TILT data.
 // 5. ies_tilt_fuzzer: a profile of each form of the TILT line, and a TILT
 //    file.
-// 6. checkpoint_fuzzer: the checkpoint of tests/resume/, of three products,
-//    and one of a single product at the default time, as WriteCheckpoint
-//    writes them into the file in memory of fuzz/memory_exr.h.
+// 6. checkpoint_fuzzer: two checkpoints, as WriteCheckpoint writes them into
+//    the file in memory of fuzz/memory_exr.h:
+//    - the checkpoint of tests/resume/, of three products;
+//    - a checkpoint of a single product at the default time.
 //
 // Usage: umbra_fuzz_seeds DIR
 
@@ -98,7 +110,7 @@ const T& Encoded(const std::expected<T, core::Error>& encoded) {
 // Writes the mDNS messages into `dir`.
 void WriteMdnsSeeds(const std::filesystem::path& dir) {
   using ext::mdns::Instance;
-  // umbra's service type, which discovery owns, written out: the seeds link
+  // umbra's service type, written out. Discovery owns it, but the seeds link
   // only the bridge.
   constexpr std::string_view kServiceType = "_umbra._tcp.local.";
   const Instance full{
@@ -126,8 +138,8 @@ void WriteMdnsSeeds(const std::filesystem::path& dir) {
             Encoded(ext::mdns::EncodeAnnouncement(bare)));
 }
 
-// Sends `greeting` as a message of `kind`, kHello or kWelcome, framed as
-// the handshake frames it, on `connection`, which records it.
+// Sends `greeting` on `connection`, which records it. The message is of
+// `kind`, kHello or kWelcome, and framed as the handshake frames it.
 void Greet(ReplayConnection& connection, MessageKind kind,
            const Greeting& greeting) {
   Require(cluster::SendGreeting(connection, kind, greeting).has_value(),
@@ -155,8 +167,8 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
     MessageKind kind;
     Greeting greeting;
   };
-  // The token's messages, as two ends holding one send them; their bytes,
-  // not their proofs, are what the parsers read.
+  // The token's messages, as two ends that hold one token send them. The
+  // parsers read their bytes, not their proofs.
   cluster::Nonce nonce{};
   nonce.fill(std::byte{0x5a});
   cluster::Proof proof{};
@@ -215,8 +227,8 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   WriteStream(dir, "control-run", run);
 }
 
-// Writes into `dir`, as `name`, a seed of remote_protocol_fuzzer: the
-// number of `kind`, then `payload`.
+// Writes into `dir`, as `name`, a seed of remote_protocol_fuzzer. The seed
+// is the number of `kind`, then `payload`.
 void WriteMessageSeed(const std::filesystem::path& dir, std::string_view name,
                       MessageKind kind, std::span<const std::byte> payload) {
   std::vector<std::byte> seed{std::byte{static_cast<std::uint8_t>(kind)}};
@@ -224,8 +236,8 @@ void WriteMessageSeed(const std::filesystem::path& dir, std::string_view name,
   WriteSeed(dir, name, seed);
 }
 
-// Writes into `dir`, as `name`, the seed of `message`, of `kind`, as
-// remote::Send encodes it.
+// Writes into `dir`, as `name`, the seed of `message`, of `kind`.
+// remote::Send encodes the message.
 template <typename T>
 void WriteRemoteSeed(const std::filesystem::path& dir, std::string_view name,
                      MessageKind kind, const T& message) {
@@ -342,7 +354,7 @@ constexpr std::string_view kIesPhotometry =
 
 // Writes the IES profiles into `dir`.
 void WriteIesProfileSeeds(const std::filesystem::path& dir) {
-  // One horizontal angle: symmetric about its axis.
+  // One horizontal angle: the profile is symmetric about its axis.
   WriteTextSeed(dir, "axis",
                 "IESNA:LM-63-2002\n[TEST] umbra\nTILT=NONE\n"
                 "1 1000 1 3 1 1 2 0 0 0\n1 1 100\n0 45 90\n0\n100 80 50\n");
@@ -358,7 +370,7 @@ void WriteIesProfileSeeds(const std::filesystem::path& dir) {
                 "IESNA:LM-63-2002\nTILT=NONE\n"
                 "1 1000 1 2 3 1 2 0 0 0\n1 1 100\n0 90\n90 180 270\n"
                 "100 50\n90 40\n80 30\n");
-  // 0 to 270 degrees: the step to 360 is missing.
+  // 0 to 270 degrees. The step to 360 is missing.
   WriteTextSeed(dir, "full",
                 "IESNA:LM-63-2002\nTILT=NONE\n"
                 "1 1000 1 2 4 1 2 0 0 0\n1 1 100\n0 90\n0 90 180 270\n"

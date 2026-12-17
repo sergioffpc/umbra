@@ -1052,12 +1052,12 @@ description block. How to write the prose is in [Writing](#writing).
   written in Unicode: superscripts and subscripts, Greek letters, `·`, `×`,
   `≤`, `√`, `∫`, `π` (`2⁵³`, `θ ≤ π/2`, `√3`), never ASCII stand-ins
   (`2^53`, `theta <= pi/2`, `sqrt(3)`). C++ quoted in backticks stays C++.
-- **What gets documented.** Every named declaration outside a function body:
-  classes, structs, enums and each enumerator, functions and methods
-  (public, private and in anonymous namespaces), fields, type aliases,
-  constants, macros and concepts. Exempt: local variables, overrides that
-  only fulfill the base's contract (say which base when it is not obvious),
-  and special members that do nothing special (`= default`). Inside a
+- **What gets documented.** Every named declaration outside a function body
+  is documented. That covers classes, structs, enums and each enumerator.
+  It covers functions and methods: public, private and in anonymous
+  namespaces. It covers fields, type aliases, constants, macros and concepts.
+  Exempt: local variables, overrides that only fulfill the base's contract
+  (say which base when it is not obvious), and special members that do nothing special (`= default`). Inside a
   function, every step of the algorithm that is not obvious is commented.
 - **Tests, benchmarks, apps.** The same bar. A test's description says which
   property of the algorithm it checks and why that property shows the
@@ -1069,14 +1069,14 @@ description block. How to write the prose is in [Writing](#writing).
   adds at least one of: units and coordinate space (meters? world or object
   space? radiance or irradiance?), valid range and invariants, ownership and
   lifetime, physical or mathematical meaning, behavior at the edges, or why
-  it exists. An accessor's field carries the full documentation; the
-  accessor says what the field does not (whether it may change during a
-  render, whether it is cheap), or else points at the field
+  it exists. An accessor's field carries the full documentation. The
+  accessor says what the field does not: whether it may change during a
+  render, or whether it is cheap. Otherwise the accessor points at the field
   (`See code_.`).
 - **Sources are cited.** When the code implements a published method, the
-  owner file cites it at the end of the explanation, with the section or
-  equation used (`eq. 14 of Walter et al. 2007`). Where the code departs
-  from the source, it says how and why. Textbook theory (Snell's law) needs
+  owner file cites it at the end of the explanation. The citation names the
+  section or equation used (`eq. 14 of Walter et al. 2007`). Where the code
+  departs from the source, it says how and why. Textbook theory (Snell's law) needs
   no citation.
   The citations form a Sources block, the last block of the description:
   - it follows a bare `//` line, and opens with `Sources:`, or `Source:`
@@ -1101,9 +1101,9 @@ description block. How to write the prose is in [Writing](#writing).
 - **Terms.** umbra's terms follow `GLOSSARY.md` exactly, its `_Avoid:_`
   lists included, and are not redefined in code. Computer graphics terms
   (radiance, BSDF, PDF, Monte Carlo estimator, tangent space) are defined in
-  full in their owner file, and in one sentence with a pointer to the owner
-  where another file first uses them. `GLOSSARY.md` holds umbra's domain,
-  and what the acronyms of umbra's documents and code stand for.
+  full in their owner file. Another file defines such a term in one sentence
+  where it first uses it, with a pointer to the owner. `GLOSSARY.md` holds
+  umbra's domain, and what the acronyms of umbra's documents and code stand for.
 - **Names.** Code names follow `GLOSSARY.md` too, and so do test names.
   A name never uses a term of an `_Avoid:_` list. A pull request that only
   rewrites prose renames nothing. When it finds a name against the

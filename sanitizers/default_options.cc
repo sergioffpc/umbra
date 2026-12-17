@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Default runtime options of the sanitizers, linked into every executable of
-// a sanitizer build (see cmake/UmbraSanitizers.cmake). Each runtime calls its
-// hook at startup; ASAN_OPTIONS, UBSAN_OPTIONS, TSAN_OPTIONS and
-// RTSAN_OPTIONS in the environment override these defaults.
+// Default runtime options of the sanitizers. They are linked into every
+// executable of a sanitizer build (see cmake/UmbraSanitizers.cmake). Each
+// runtime calls its hook at startup. ASAN_OPTIONS, UBSAN_OPTIONS,
+// TSAN_OPTIONS and RTSAN_OPTIONS in the environment override these defaults.
 //
-// Every runtime stops at the first error and aborts, so a test that triggers
-// a report fails, and symbolizes its reports (file:line) with the toolchain's
-// llvm-symbolizer. UMBRA_LLVM_SYMBOLIZER, UMBRA_TSAN_SUPPRESSIONS and
-// UMBRA_LSAN_SUPPRESSIONS are absolute paths defined by
-// cmake/UmbraSanitizers.cmake.
+// Every runtime stops at the first error and aborts. So a test that triggers
+// a report fails. Every runtime symbolizes its reports (file:line) with the
+// toolchain's llvm-symbolizer. cmake/UmbraSanitizers.cmake defines
+// UMBRA_LLVM_SYMBOLIZER, UMBRA_TSAN_SUPPRESSIONS and UMBRA_LSAN_SUPPRESSIONS
+// as absolute paths.
 //
-// oneTBB opens tbbbind, the library that lists the NUMA nodes a CPU device's
-// arena binds to, with RTLD_DEEPBIND, which AddressSanitizer refuses: the
-// library would bind to its own copies of the functions the sanitizer
-// intercepts. TBB_ENABLE_SANITIZERS=1 makes oneTBB open it without, so it is
-// set before main, before any arena asks for the nodes, unless the
-// environment sets it already.
+// tbbbind. oneTBB opens tbbbind, the library that lists the NUMA nodes that a
+// CPU device's arena binds to. oneTBB opens it with RTLD_DEEPBIND, which
+// AddressSanitizer refuses. With that flag, the library would bind to its own
+// copies of the functions that the sanitizer intercepts.
+// TBB_ENABLE_SANITIZERS=1 makes oneTBB open tbbbind without the flag. So this
+// file sets it before main, before any arena asks for the nodes. The file
+// leaves it alone when the environment sets it already.
 
 #include <sanitizer/asan_interface.h>
 #include <sanitizer/lsan_interface.h>
@@ -31,12 +32,12 @@
   "halt_on_error=1:abort_on_error=1:symbolize=1" \
   ":external_symbolizer_path=" UMBRA_LLVM_SYMBOLIZER
 
-// The hooks are declared by the sanitizer interface headers above, which fix
-// their names.
+// The sanitizer interface headers above declare the hooks, and fix their
+// names.
 
-// AddressSanitizer and its LeakSanitizer: also detect stack use after
-// return, initialization-order bugs between translation units, and string
-// functions reading past the terminator.
+// AddressSanitizer and its LeakSanitizer. They also detect three more bugs:
+// stack use after return, initialization-order bugs between translation
+// units, and string functions that read past the terminator.
 extern "C" const char* __asan_default_options() {
   return UMBRA_SANITIZER_COMMON_OPTIONS
       ":detect_leaks=1:detect_stack_use_after_return=1"
@@ -44,7 +45,7 @@ extern "C" const char* __asan_default_options() {
       ":strict_string_checks=1";
 }
 
-// LeakSanitizer, which AddressSanitizer runs at exit: read the justified
+// LeakSanitizer, which AddressSanitizer runs at exit. It reads the justified
 // suppressions of leaks in uninstrumented libraries. LSAN_OPTIONS overrides
 // them.
 extern "C" const char* __lsan_default_options() {
@@ -56,8 +57,8 @@ extern "C" const char* __ubsan_default_options() {
   return UMBRA_SANITIZER_COMMON_OPTIONS ":print_stacktrace=1";
 }
 
-// ThreadSanitizer: report both stacks of a lock-order inversion, and read
-// the justified suppressions of uninstrumented libraries.
+// ThreadSanitizer. It reports both stacks of a lock-order inversion, and
+// reads the justified suppressions of uninstrumented libraries.
 extern "C" const char* __tsan_default_options() {
   return UMBRA_SANITIZER_COMMON_OPTIONS
       ":second_deadlock_stack=1:suppressions=" UMBRA_TSAN_SUPPRESSIONS;
@@ -66,7 +67,7 @@ extern "C" const char* __tsan_default_options() {
 // RealtimeSanitizer: its interface header does not declare its hook.
 extern "C" const char* __rtsan_default_options();
 
-// RealtimeSanitizer: the common options; it aborts at its first report.
+// RealtimeSanitizer: the common options. It aborts at its first report.
 extern "C" const char* __rtsan_default_options() {
   return UMBRA_SANITIZER_COMMON_OPTIONS;
 }

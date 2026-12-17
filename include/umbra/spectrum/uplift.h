@@ -2,75 +2,88 @@
 // Copyright The Umbra Authors
 //
 // The uplift: how a color becomes a spectrum, at the wavelengths of a path
-// (docs/adr/0007-spectral-rendering-from-acescg.md). Single-source, and never
-// allocating (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// (docs/adr/0007-spectral-rendering-from-acescg.md). The code is
+// single-source, and never allocates
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// Scenes are authored in colors, three numbers, and light is transported in
+// Scenes are authored in colors, three numbers each. Light is transported in
 // spectra. Infinitely many spectra look like one color (metamers, see
-// include/umbra/device/colorimetry.h), so one has to be chosen. It must give
-// the color back under white light; as a reflectance it must lie within
-// [0, 1] at every wavelength, or a surface would give back more light than it
-// gets; and it should be smooth, since the spectra of paints, skin and leaves
-// are. Jakob and Hanika found a family of them with three numbers, as many as
-// a color has: a parabola bent into [0, 1] by a sigmoid,
+// include/umbra/device/colorimetry.h). So the uplift has to choose one. The
+// chosen spectrum meets three conditions:
+//
+// 1. It gives the color back under white light.
+// 2. As a reflectance, it lies within [0, 1] at every wavelength. Otherwise a
+//    surface would give back more light than it gets.
+// 3. It is smooth, since the spectra of paints, skin and leaves are smooth.
+//
+// Jakob and Hanika found a family of such spectra with three numbers, as many
+// as a color has. Each is a parabola, bent into [0, 1] by a sigmoid:
 //
 //   ρ(λ) = S(c₂ t² + c₁ t + c₀),   S(x) = 1/2 + x / (2 √(1 + x²))
 //
-// where t runs from −1 to 1 over the visible range. S rises from 0 to 1
-// without reaching either, so ρ is a reflectance whatever the coefficients.
-// A parabola open upward reflects both ends of the range, a purple; one open
-// downward a band in the middle, a green; a steep line one end, a red or a
-// blue; and c₀ alone the same everywhere, a gray.
+// Here t runs from −1 to 1 over the visible range. S rises from 0 to 1, and
+// reaches neither. So ρ is a reflectance, whatever the coefficients. The
+// shapes give the hues:
 //
-// The table. No formula gives the coefficients of a color. They are solved
-// for as the build runs (src/spectrum/uplift_solver.h), over a grid of
-// colors, and read back by interpolation. The grid is divided in three by the
-// largest channel m of the color; within a part, its axes are m itself and
-// the ratios of the two other channels to it, each within [0, 1]:
+// - A parabola open upward reflects both ends of the range: a purple.
+// - A parabola open downward reflects a band in the middle: a green.
+// - A steep line reflects one end: a red or a blue.
+// - c₀ alone reflects the same everywhere: a gray.
+//
+// The table. No formula gives the coefficients of a color. The build solves
+// for them over a grid of colors (src/spectrum/uplift_solver.h).
+// ReflectanceOf reads them back by interpolation. The largest channel m of the
+// color divides the grid in three parts. Within a part, the axes are m itself
+// and the ratios of the two other channels to m, each within [0, 1]:
 //
 //   part      largest of r, g, b
 //   i         the next channel (g after r, b after g, r after b) over m
 //   j         the one after it, over m
 //   k         m
 //
-// The coefficients change fast near 0 and near 1, where a spectrum must press
-// against an end of [0, 1]. So the nodes crowd there: node n of N lies at the
-// value v of u = n / (N − 1) with
+// The coefficients change fast near 0 and near 1. There a spectrum must press
+// against an end of [0, 1]. So the nodes crowd there. Node n of N lies at the
+// value v of u = n / (N − 1), with
 //
 //   v = 2u² for u < 1/2, 1 − 2 (1 − u)² from there
 //
-// whose inverse is a square root, and the interpolation is linear in u.
+// The inverse of this map is a square root. The interpolation is linear in u.
 //
-// Grays, the most common color of all, need no table: the constant spectrum
-// is theirs exactly, S(c₀) = v for c₀ = (v − 1/2) / √(v (1 − v)).
+// Grays, the most common colors of all, need no table. The constant spectrum
+// gives a gray exactly: S(c₀) = v for c₀ = (v − 1/2) / √(v (1 − v)).
 //
-// Which colors come back. ACEScg holds colors no surface can have: its green
-// and blue primaries lie beyond the colors of single wavelengths, and a color
-// cannot be both saturated and bright, since reflecting more means
-// reflecting more wavelengths. About an eighth of the cube [0, 1]³ is such.
-// For those the table holds the reflectance that looks closest, in CIE
-// L*a*b*, whose distances follow what an eye tells apart. The color of every
-// smooth reflectance, with coefficients up to 8, comes back within 0.01 of
-// itself in each channel, 0.001 on average, and so do all those of Rec.709,
-// in which most scenes are authored. What is lost is the interpolation's: a
-// finer table loses less, and weighs more.
+// Which colors come back. ACEScg holds colors that no surface can have, for
+// two reasons:
 //
-// The kinds. A color says how bright something is too, and each kind of
-// quantity is bounded in its own way:
+// - Its green and blue primaries lie beyond the colors of single wavelengths.
+// - A color cannot be both saturated and bright. Reflecting more light means
+//   reflecting more wavelengths.
 //
-// - A reflectance lies within [0, 1]: the color is clamped to it, and
-//   uplifted as it is.
-// - An unbounded quantity, such as a medium's scattering coefficient per
-//   meter, may be any number from 0: the color is divided by twice its
-//   largest channel, uplifted, and the spectrum multiplied back. At a half,
-//   every hue AP1 gives a surface is within reach of a smooth spectrum.
-// - An illuminant, the light something emits, is an unbounded quantity times
-//   the spectrum of white (include/umbra/spectrum/observer.h), so that a lamp
-//   authored white emits daylight, and not the equal-energy spectrum no lamp
-//   has.
+// About an eighth of the cube [0, 1]³ holds such colors. For those, the table
+// holds the reflectance that looks closest in CIE L*a*b*. Distances in L*a*b*
+// follow what an eye tells apart.
 //
-// Each comes back as its color once reduced: an illuminant by itself, the two
-// others times the white.
+// Take any smooth reflectance, with coefficients up to 8. Its color comes back
+// within 0.01 in each channel, and within 0.001 on average. So does every
+// color of Rec.709, the space that most scenes are authored in. The loss comes
+// from the interpolation. A finer table loses less, and weighs more.
+//
+// The kinds. A color also says how bright something is. Each kind of quantity
+// is bounded in its own way:
+//
+// - A reflectance lies within [0, 1]. The uplift clamps the color to [0, 1],
+//   and uplifts it as it is.
+// - An unbounded quantity may be any number from 0. A medium's scattering
+//   coefficient per meter is one. The uplift divides the color by twice its
+//   largest channel, uplifts it, and multiplies the spectrum back. At a half,
+//   a smooth spectrum reaches every hue that AP1 gives a surface.
+// - An illuminant is the light that something emits. It is an unbounded
+//   quantity times the spectrum of white (include/umbra/spectrum/observer.h).
+//   So a lamp authored white emits daylight. It does not emit the
+//   equal-energy spectrum, which no lamp has.
+//
+// Each kind comes back as its color once reduced. An illuminant comes back by
+// itself. The other two come back times the white.
 //
 // Source:
 // - Wenzel Jakob and Johannes Hanika, "A Low-Dimensional Function Space for
@@ -100,9 +113,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::spectrum {
 
-// What a color measures, which decides how its spectrum is scaled.
+// What a color measures. The kind decides how the color's spectrum is
+// scaled.
 enum class SpectralKind : std::uint8_t {
-  // The fraction of light a surface reflects, within [0, 1].
+  // The fraction of light that a surface reflects, within [0, 1].
   kReflectance,
   // A quantity from 0 up, such as a medium's scattering coefficient.
   kUnbounded,
@@ -139,7 +153,8 @@ class SigmoidPolynomial {
 
 namespace uplift_internal {
 
-// Where a value lies along an axis of the table: between a node and the next.
+// Where a value lies along an axis of the table: between a node and the
+// next one.
 struct AxisPosition {
   std::size_t node;
   float fraction;
@@ -168,8 +183,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Coefficients Between(
   };
 }
 
-// The gray of `value`, within [0, 1]: a constant, exact but for its ends,
-// which the bound of c₀ reaches to float's last digit.
+// The gray of `value`, within [0, 1]: a constant spectrum. It is exact except
+// at the ends, where the bound of c₀ reaches them to float's last digit.
 UMBRA_HOST_DEVICE [[nodiscard]] inline SigmoidPolynomial GrayOf(float value)
     UMBRA_NONBLOCKING {
   // S(±10⁴) is 1 or 0 to within 3·10⁻⁹.
@@ -184,18 +199,19 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline SigmoidPolynomial GrayOf(float value)
   });
 }
 
-// `channel` within [0, 1]: a negative one, or a NaN, 0, and one above 1, 1. A
-// scene may author any number, and what comes out indexes the table.
+// `channel` clamped to [0, 1]. A negative channel or a NaN becomes 0, and a
+// channel above 1 becomes 1. A scene may author any number, and the result
+// indexes the table.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr float Clamped(float channel)
     UMBRA_NONBLOCKING {
   return channel > 0.0F ? math::Clamp(channel, 0.0F, 1.0F) : 0.0F;
 }
 
-// A color seen from its largest channel, as the table's parts are laid out.
+// A color seen from its largest channel, in the layout of the table's parts.
 struct LargestFirst {
   // The part: 0 when red is the largest, 1 green, 2 blue.
   std::size_t part;
-  // The largest channel, then the two that follow it, in turn.
+  // The largest channel, then the two channels that follow it, in turn.
   float largest;
   float next;
   float after;
@@ -219,8 +235,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr LargestFirst Ordered(
 }  // namespace uplift_internal
 
 // The smooth reflectance that looks like `color` under white light, from
-// `tables`; the closest there is when no surface looks so. `color` is linear
-// RGB in ACEScg, and is clamped to [0, 1], a NaN to 0.
+// `tables`. When no surface looks like `color`, it is the closest one.
+// `color` is linear RGB in ACEScg. It is clamped to [0, 1], and a NaN to 0.
 UMBRA_HOST_DEVICE [[nodiscard]] inline SigmoidPolynomial ReflectanceOf(
     const device::Color& color,
     const SpectralTables& tables) UMBRA_NONBLOCKING {
@@ -254,10 +270,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline SigmoidPolynomial ReflectanceOf(
       Between(along(0, 1), along(1, 1), after.fraction), largest.fraction));
 }
 
-// The spectrum of `color`, linear RGB in ACEScg, as a quantity of `kind`, at
-// `wavelengths`, from `tables`. Never negative, and at most 1 for a
-// reflectance; a negative channel, or a NaN, counts as 0. No channel of a
-// color that is no reflectance is infinite.
+// The spectrum of `color` as a quantity of `kind`, at `wavelengths`, from
+// `tables`. `color` is linear RGB in ACEScg. The spectrum is never negative,
+// and at most 1 for a reflectance. A negative channel or a NaN counts as 0. A
+// color that is not a reflectance has no infinite channel.
 UMBRA_HOST_DEVICE [[nodiscard]] inline SampledSpectrum Uplift(
     const device::Color& color, SpectralKind kind,
     const PathWavelengths& wavelengths,

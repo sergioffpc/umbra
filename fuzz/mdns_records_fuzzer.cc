@@ -2,23 +2,28 @@
 // Copyright The Umbra Authors
 //
 // The fuzz target of the mDNS records decoder of the mjansson/mdns bridge
-// (include/umbra/ext/mdns/records.h). Its input is one UDP payload from the
-// multicast group, which any machine on the link may send. See
-// fuzz/fuzz.h for fuzzing.
+// (include/umbra/ext/mdns/records.h). The input is one UDP payload from the
+// multicast group. Any machine on the link may send one. See fuzz/fuzz.h
+// for fuzzing.
 //
-// On any message, Decode gives the message or fails with kInvalidArgument;
-// a message it gives is at least a header, its kind is the header's QR bit,
-// and every TXT key it gives is printable US-ASCII without `=`. A message
-// that holds the SRV record of an instance makes a round trip: the instance it
-// describes, its TXT strings and its host's addresses, announced with the
-// encoder and decoded again, gives back the same port, host, strings and
-// addresses.
+// The contract. On any message, Decode gives the message or fails with
+// kInvalidArgument. A message that it gives meets three conditions:
+//
+// - It is at least a header.
+// - Its kind is the header's QR bit.
+// - Every TXT key that it gives is printable US-ASCII without `=`.
+//
+// The round trip. A message may hold the SRV record of an instance. Then the
+// instance makes a round trip. The instance is what the record describes,
+// with its TXT strings and its host's addresses. The encoder announces it,
+// and the decoder decodes the announcement. The result gives back the same
+// port, host, strings and addresses.
 //
 // 1. Decode the input, and check the message against the contract.
 // 2. Take the first SRV record of an instance whose target is a host of
-//    `local.`, with the strings of the instance's first TXT record and the
-//    addresses of the host's A records, as an Instance.
-// 3. Encode its announcement, decode it, and compare.
+//    `local.`. Add the strings of the instance's first TXT record and the
+//    addresses of the host's A records. Together they are an Instance.
+// 3. Encode the Instance's announcement, decode it, and compare.
 
 #include <algorithm>
 #include <cstddef>
@@ -48,11 +53,11 @@ using ext::mdns::SrvData;
 using ext::mdns::TxtData;
 using ext::mdns::TxtEntry;
 
-// umbra's service type, which discovery owns, written out: the target
+// umbra's service type, written out. Discovery owns it, but the target
 // links only the bridge.
 constexpr std::string_view kServiceType = "_umbra._tcp.local.";
-// The suffix of an instance name of umbra's service type after its label: a
-// dot, then kServiceType.
+// The suffix of an instance name of umbra's service type, after its label.
+// It is a dot, then kServiceType.
 constexpr std::string_view kInstanceSuffix = "._umbra._tcp.local.";
 // The suffix of a host name of the link, after its label.
 constexpr std::string_view kLocalSuffix = ".local.";
@@ -122,7 +127,8 @@ std::vector<Ipv4Address> AddressesOf(const Message& message,
 }
 
 // The instance of the first SRV record of `message` that names an instance
-// on a host of the link, with its TXT strings and its host's addresses.
+// on a host of the link. It comes with its TXT strings and its host's
+// addresses.
 std::optional<Instance> FirstInstance(const Message& message) {
   for (const Record& record : message.records) {
     const auto* srv = std::get_if<SrvData>(&record.data);
@@ -186,7 +192,8 @@ void RoundTrip(const Instance& instance) {
 }  // namespace
 }  // namespace umbra::fuzz
 
-// The entry point libFuzzer calls with each input, `size` bytes at `data`.
+// The entry point that libFuzzer calls with each input, `size` bytes at
+// `data`.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   const std::span<const std::byte> bytes = umbra::fuzz::InputBytes(data, size);

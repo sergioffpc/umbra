@@ -1,40 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The four wavelengths a path carries its light at, and how they are drawn
-// (docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md).
-// Single-source, and never allocating
+// The four wavelengths that a path carries its light at, and how they are
+// drawn (docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md). The
+// code is single-source, and never allocates
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// Light is a mixture of wavelengths, and what a surface or a lamp does to it
-// depends on the wavelength λ. A pixel's color is therefore an integral over
-// λ, of the light that reaches it times the response of an eye
-// (include/umbra/spectrum/observer.h), and a path tracer estimates it as it
-// estimates every other integral (include/umbra/sampling/sampler.h): it draws
-// wavelengths, and divides what each carries by the density it was drawn
-// with.
+// Light is a mixture of wavelengths. What a surface or a lamp does to light
+// depends on the wavelength λ. So a pixel's color is an integral over λ. The
+// integrand is the light that reaches the pixel, times the response of an eye
+// (include/umbra/spectrum/observer.h). A path tracer estimates this integral
+// as it estimates every other one (include/umbra/sampling/sampler.h). It
+// draws wavelengths. It divides what each wavelength carries by the density
+// that drew it.
 //
-// The visible range. Wavelengths run from 360 to 830 nm, the range the CIE
-// tabulates its observer over: outside it the response is taken as zero, so
-// light there adds nothing to a pixel.
+// The visible range. Wavelengths run from 360 to 830 nm. The CIE tabulates
+// its observer over this range. umbra takes the response outside the range as
+// zero, so light there adds nothing to a pixel.
 //
-// Four at once. One wavelength per path makes a pixel's color noisy long
-// after its brightness has settled: a path at 450 nm says nothing of the red.
-// So a path carries four. The hero wavelength is drawn uniformly over the
-// range, of width R = 470 nm,
+// Four at once. With one wavelength per path, a pixel's color stays noisy
+// long after its brightness settles. A path at 450 nm says nothing of the red.
+// So a path carries four wavelengths. The hero wavelength is drawn uniformly
+// over the range, of width R = 470 nm:
 //
 //   λ₀ = 360 nm + R u,   u uniform in [0, 1)
 //
-// and the other three follow it at a quarter of the range each, wrapping
-// past its end:
+// The other three follow the hero, a quarter of the range apart. They wrap
+// past the end of the range:
 //
 //   λₖ = 360 nm + ((λ₀ − 360 nm + k R/4) mod R),   k = 1, 2, 3
 //
-// Four points a quarter of the range apart always cover it, whatever u: one
-// in each quarter, which is why a path's color is far less noisy than with
-// four independent wavelengths. Shifted by a constant and wrapped, each λₖ is
-// itself uniform, of density 1/R per nanometer, so each is a fair sample of
-// the integral by itself, and so is the mean of the four.
+// Four points a quarter of the range apart always cover the range, whatever
+// u. Each quarter holds one point. So a path's color is far less noisy than
+// with four independent wavelengths. Each λₖ is the hero shifted by a
+// constant and wrapped. So each λₖ is uniform too, of density 1/R per
+// nanometer. Each λₖ alone is a fair sample of the integral, and so is the
+// mean of the four.
 //
 // Source:
 // - Alexander Wilkie, Sehera Nawaz, Marc Droske, Andrea Weidlich and
@@ -65,8 +66,8 @@ inline constexpr core::Nanometers<float> kLongestWavelength(830.0F);
 inline constexpr core::Nanometers<float> kVisibleRange =
     kLongestWavelength - kShortestWavelength;
 
-// The wavelengths of one path, the hero first, each within the visible
-// range, and the density each was drawn with.
+// The wavelengths of one path, the hero first, and the density that drew
+// each. Every wavelength lies within the visible range.
 struct PathWavelengths {
   std::array<core::Nanometers<float>, sampling::kPathWavelengths> lanes;
   std::array<sampling::WavelengthDensity, sampling::kPathWavelengths> densities;
@@ -84,10 +85,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr core::Nanometers<float> Wrapped(
 
 }  // namespace wavelengths_internal
 
-// The wavelengths of a path from `uniform`, in [0, 1]: the hero at that
-// fraction of the visible range, where 1, which the rounding of a uniform
-// may reach, wraps to its start, and the others a quarter of the range
-// apart after it.
+// The wavelengths of a path, drawn from `uniform` in [0, 1]. The hero lies at
+// that fraction of the visible range. The rounding of a uniform may reach 1,
+// which wraps to the start of the range. The other three follow the hero, a
+// quarter of the range apart.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr PathWavelengths SampleWavelengths(
     float uniform) UMBRA_NONBLOCKING {
   UMBRA_EXPECTS(math::IsWithinUnit(uniform),
@@ -100,7 +101,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr PathWavelengths SampleWavelengths(
   const core::Nanometers<float> second = Wrapped(hero + quarter);
   const core::Nanometers<float> third = Wrapped(second + quarter);
   const core::Nanometers<float> fourth = Wrapped(third + quarter);
-  // Uniform, each of them: 1/R per nanometer.
+  // Each wavelength is uniform, of density 1/R per nanometer.
   const sampling::WavelengthDensity density(1.0F / kVisibleRange.Value());
   return {
       .lanes = {hero, second, third, fourth},
