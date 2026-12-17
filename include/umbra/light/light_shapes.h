@@ -20,8 +20,9 @@
 // - a cylinder of radius R and length ℓ along X, without caps.
 //
 // A rect and a disk emit from their −Z side only. A sphere and a cylinder emit
-// from their whole surface. A distant light and a dome are infinitely far, and
-// a portal emits nothing. None of these has a shape that a ray meets.
+// from their whole surface. A point is a sphere shrunk to its center. A distant
+// light and a dome are infinitely far, and a portal emits nothing. None of
+// these has a shape that a ray meets.
 //
 // Rays in the light's space. A device carries the ray into the light's space
 // by the inverse of the light's transform. There the ray is o + t·d, with o
@@ -131,11 +132,17 @@ struct LightShape {
 static_assert(sizeof(LightShape) == 20);
 
 // Returns the shape that rays meet of a light with `shape`. Returns none for a
-// distant light, a dome or a portal. Host code: a device converts its lights'
+// point, a distant light, a dome or a portal. A point is a sphere treated as
+// one, or of radius 0. Host code: a device converts its lights'
 // shapes as it commits them.
 [[nodiscard]] inline std::optional<LightShape> ShapeOf(
     const device::Light::Shape& shape) {
   if (const auto* const sphere = std::get_if<device::Light::Sphere>(&shape)) {
+    // A sphere of radius 0 is a point, as one treated as a point is.
+    if (sphere->kind == device::SphereKind::kPoint ||
+        !(sphere->radius > core::Meters<double>(0.0))) {
+      return std::nullopt;
+    }
     return LightShape{
         .kind = LightShapeKind::kSphere,
         .radius = core::Meters<float>(sphere->radius),

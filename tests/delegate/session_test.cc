@@ -31,7 +31,7 @@
 // traced to its first hit (include/umbra/device/film_layout.h):
 //
 // - The color var holds the direct light the ray carries, in CIE XYZ. It
-//   is black where the ray meets nothing.
+//   is black where the ray meets nothing, unless a dome shows there.
 // - The albedo var holds the base color of what the ray meets.
 // - The depth var holds the distance along the ray, in meters.
 // - The normal var holds the geometric normal at the hit, facing the ray.
@@ -48,6 +48,8 @@
 //   that moves.
 // - Motion blur averages a moving edge over the shutter. Each pixel takes
 //   the part of the shutter for which the edge covers it.
+// - A point light, a parallel distant light, the sun and a dome each light
+//   the plane as their units say. A ray that meets nothing sees the dome.
 // - A light whose IES profile is broken warns, and renders without the
 //   profile.
 // - A dome whose texture does not resolve warns, and renders without the
@@ -362,6 +364,131 @@ TEST(SessionTest, PlaneUnderARectLightHasTheLightOfItsFormFactor) {
                               .spectral_deviation = noise,
                               .count = static_cast<double>(kSamples * kPixels),
                           }));
+}
+
+// Returns the mean luminance Y over every pixel of the render's color var.
+double MeanLuminanceOf(const StageRender& render) {
+  const std::vector<float> color = PixelsOf(render, "color");
+  constexpr std::size_t kPixels = kResolution * kResolution;
+  EXPECT_EQ(color.size(), kPixels * kColorChannels);
+  double luminance = 0.0;
+  for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
+    luminance += static_cast<double>(color.at((pixel * kColorChannels) + 1));
+  }
+  return luminance / static_cast<double>(kPixels);
+}
+
+// How far the mean luminance of `samples` samples a pixel may lie from
+// `expected`. `largest` bounds one sample's luminance. The wavelengths add
+// the spread of white light (tests/integrator/form_factors.h).
+double LuminanceTolerance(double expected, double largest, int samples) {
+  const double noise =
+      integrator::testing::NoiseOf({.rgb = {1.0F, 1.0F, 1.0F}},
+                                   spectrum::SpectralKind::kIlluminant)
+          .deviations.at(1);
+  return integrator::testing::FactorTolerance(
+      expected, {
+                    .largest = largest,
+                    .spectral_deviation = noise,
+                    .count = static_cast<double>(samples) *
+                             static_cast<double>(kResolution * kResolution),
+                });
+}
+
+// A sphere light treated as a point lights the plane as a point does. This
+// checks that the sync reads treatAsPoint, and the point's intensity.
+//
+// The sphere's radius is 10 cm and its intensity 2 nits. As a point, its
+// intensity is J = L π r² = 0.02π cd. It lies 1 m in front of the plane, on
+// the camera's axis, and no camera ray meets it. The plane faces it, so the
+// plane receives E = J / d² lux, and has the luminance ρ E / π.
+TEST(SessionTest, PlaneUnderAPointLightHasTheLightOfItsIntensity) {
+  constexpr int kSamples = 256;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples, R"(
+    def SphereLight "bulb"
+    {
+        float inputs:radius = 10
+        float inputs:intensity = 2
+        bool treatAsPoint = 1
+        double3 xformOp:translate = (0, 0, -150)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    })"));
+  ASSERT_NE(render, nullptr);
+  const double expected = static_cast<double>(kAlbedo) * 0.02;
+  EXPECT_NEAR(MeanLuminanceOf(*render), expected,
+              LuminanceTolerance(expected, expected, kSamples));
+}
+
+// A distant light of angle 0 shining down on the plane gives it its
+// intensity in lux, E = 2. The plane has the luminance ρ E / π.
+TEST(SessionTest, PlaneUnderAParallelDistantLightHasItsIlluminance) {
+  constexpr int kSamples = 256;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples, R"(
+    def DistantLight "sun"
+    {
+        float inputs:angle = 0
+        float inputs:intensity = 2
+    })"));
+  ASSERT_NE(render, nullptr);
+  const double expected =
+      static_cast<double>(kAlbedo) * 2.0 * std::numbers::inv_pi;
+  EXPECT_NEAR(MeanLuminanceOf(*render), expected,
+              LuminanceTolerance(expected, expected, kSamples));
+}
+
+// A normalized distant light of the sun's angle, 0.53°, gives a plane that
+// faces it its intensity in lux, whatever its angle. Its directions are
+// drawn over its cone, and weighed against the BSDF's.
+TEST(SessionTest, PlaneUnderTheSunHasItsIlluminance) {
+  constexpr int kSamples = 256;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples, R"(
+    def DistantLight "sun"
+    {
+        float inputs:intensity = 2
+        bool inputs:normalize = 1
+    })"));
+  ASSERT_NE(render, nullptr);
+  const double expected =
+      static_cast<double>(kAlbedo) * 2.0 * std::numbers::inv_pi;
+  EXPECT_NEAR(MeanLuminanceOf(*render), expected,
+              LuminanceTolerance(expected, 1.01 * expected, kSamples));
+}
+
+// A plane under a dome of L nits sees the dome over its whole hemisphere. It
+// receives π L lux, and has the luminance ρ L. Light drawn from the dome and
+// directions drawn by the BSDF share the estimate by multiple importance
+// sampling. One sample is at most 4 ρ L: a direction drawn from the dome,
+// straight up, of density 1/(4π) for half the weight.
+TEST(SessionTest, PlaneUnderADomeHasTheDomesLuminanceTimesItsAlbedo) {
+  constexpr int kSamples = 1024;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, -1000.0, kSamples, R"(
+    def DomeLight "sky"
+    {
+        float inputs:intensity = 0.8
+    })"));
+  ASSERT_NE(render, nullptr);
+  const double expected = static_cast<double>(kAlbedo) * 0.8;
+  EXPECT_NEAR(MeanLuminanceOf(*render), expected,
+              LuminanceTolerance(expected, 4.0 * expected, kSamples));
+}
+
+// A camera ray that meets nothing sees the dome. With no plane, every pixel
+// has the dome's luminance.
+TEST(SessionTest, AnEmptyViewShowsTheDome) {
+  constexpr int kSamples = 16;
+  const auto render =
+      Rendered(StageText(Projection::kOrthographic, std::nullopt, kSamples, R"(
+    def DomeLight "sky"
+    {
+        float inputs:intensity = 0.8
+    })"));
+  ASSERT_NE(render, nullptr);
+  EXPECT_NEAR(MeanLuminanceOf(*render), 0.8,
+              LuminanceTolerance(0.8, 0.8, kSamples));
 }
 
 // A stage that names no RenderSettings prim is refused, when the caller
@@ -1396,7 +1523,7 @@ constexpr std::string_view kEveryKindOfPrim = R"(
 //   by kind, and the mesh of no material on its displayColor.
 //
 // Every prim of the stage is valid, its IES profile, subsets and indexed
-// texture coordinates among them. So the only warnings are the three about
+// texture coordinates among them. So the only warnings are the two about
 // the lights that the devices do not sample as authored. The plane across
 // the view still shows its albedo. The rest lies out of view.
 TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
@@ -1414,17 +1541,15 @@ TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
   const std::size_t warnings = logged->CountAt(core::LogLevel::kWarning);
   logged.reset();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
-  // The devices sample only lights with an area, and spread an IES profile
-  // evenly. The log warns of this for the sun, the sky, the mesh light and
-  // the lamp.
+  // The devices sample no mesh light, and spread an IES profile evenly. The
+  // log warns of this for the mesh light and the lamp.
   for (const std::string_view expected : {
-           "2 lights light no surface",
            "1 mesh light lights no surface",
            "1 light spreads the mean of its IES profile",
        }) {
     EXPECT_TRUE(lines.contains(expected)) << expected << " in:\n" << lines;
   }
-  EXPECT_EQ(warnings, 3U) << lines;
+  EXPECT_EQ(warnings, 2U) << lines;
   for (const std::string_view expected : {
            "sync: ",
            "meshes",

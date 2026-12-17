@@ -364,4 +364,21 @@ Tlas::Build() && {
   return std::pair(std::move(scene_), std::move(placements_));
 }
 
+math::Boxf<math::World> WorldBoundsOf(RTCScene UMBRA_NULLABLE top) {
+  if (top == nullptr) {
+    return {};
+  }
+  // The bounds at the shutter's open and close. The instances move linearly
+  // between them, so the two boxes hold every time between.
+  RTCLinearBounds bounds{};
+  rtcGetSceneLinearBounds(top, &bounds);
+  math::Boxf<math::World> box = ext::embree::WorldBox(bounds.bounds0);
+  const math::Boxf<math::World> closed = ext::embree::WorldBox(bounds.bounds1);
+  if (closed.Min().x() <= closed.Max().x()) {
+    box.ExtendBy(closed.Min());
+    box.ExtendBy(closed.Max());
+  }
+  return box;
+}
+
 }  // namespace umbra::device::cpu::internal

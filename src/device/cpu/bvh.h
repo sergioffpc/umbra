@@ -30,7 +30,9 @@
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
 #include "umbra/light/light_shapes.h"
+#include "umbra/math/box.h"
 #include "umbra/math/reach.h"
+#include "umbra/math/spaces.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -134,6 +136,11 @@ class Tlas {
   // instance id i.
   std::vector<Placement> placements_;
 };
+
+// Returns the box that holds every instance of `top`, a built TLAS, over the
+// whole shutter. Returns the empty box for a null or empty TLAS.
+[[nodiscard]] math::Boxf<math::World> WorldBoundsOf(
+    RTCScene UMBRA_NULLABLE top);
 
 }  // namespace umbra::device::cpu::internal
 

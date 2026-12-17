@@ -45,6 +45,15 @@ enum class DomeTextureFormat : std::uint8_t {
   kCubeMapVerticalCross,
 };
 
+// Whether a sphere light emits from its surface or from its center.
+enum class SphereKind : std::uint8_t {
+  // From its whole surface, outward.
+  kSurface,
+  // From its center alone, as a point, with the power of the sphere of its
+  // radius (UsdLux's treatAsPoint). See include/umbra/light/emitter.h.
+  kPoint,
+};
+
 // An IES profile (IESNA LM-63), in type C photometry, with its symmetries
 // unfolded. It holds the luminous intensity a light emits in each direction,
 // as the file measures it. The samples lie on a grid of vertical and
@@ -93,6 +102,8 @@ struct Light {
   struct Sphere {
     // From its center to its surface.
     core::Meters<double> radius{0.0};
+    // Whether it emits from its surface or from its center.
+    SphereKind kind = SphereKind::kSurface;
   };
   // A rectangle in its XY plane, centered on its origin, that emits toward
   // its -Z axis. A texture may color it.
@@ -194,8 +205,8 @@ struct Light {
 // The members of a sphere light's shape, in order (see
 // include/umbra/device/members.h).
 [[nodiscard]] inline auto Members(const Light::Sphere& sphere) {
-  const auto& [radius] = sphere;
-  return std::tie(radius);
+  const auto& [radius, kind] = sphere;
+  return std::tie(radius, kind);
 }
 
 // The members of a rect light's shape, in order (see

@@ -165,17 +165,11 @@ constexpr std::array<IssueWords, 14> kIssueWords = {
     IssueWords{
         .issue = LightIssue::kNotSampled,
         .subject = {"light lights", "lights light"},
-        .predicate =
-            {
-                "no surface: only sphere, rect, disk and cylinder lights with "
-                "an area do",
-                "no surface: only sphere, rect, disk and cylinder lights with "
-                "an area do",
-            },
+        .predicate = {"no surface", "no surface"},
     },
     IssueWords{
         .issue = LightIssue::kTextureNotSampled,
-        .subject = {"rect light emits", "rect lights emit"},
+        .subject = {"light emits", "lights emit"},
         .predicate =
             {
                 "its color alone, without its texture",

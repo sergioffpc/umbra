@@ -62,8 +62,8 @@ std::vector<host::Texture> TexturesOf(const host::Light& light) {
   return {std::move(*texture)};
 }
 
-// Why the devices do not sample the light of a shape, by its kind or its
-// size. The reason is empty when the devices sample it.
+// Why the devices do not sample the light of a shape, by its size. The
+// reason is empty when the devices sample it.
 struct NotSampled {
   // The reason, or empty when the devices sample the light.
   using Reason = std::string_view;
@@ -71,8 +71,16 @@ struct NotSampled {
   // size has no reason.
   static Reason OfArea(double area) { return area > 0.0 ? "" : "no area"; }
 
+  // A sphere of radius 0 is a point. Its intensity is the sphere's, which is
+  // 0 unless the light normalizes it (include/umbra/light/emitter.h).
   Reason operator()(const host::Light::Sphere& sphere) const {
-    return OfArea(sphere.radius.Value());
+    if (sphere.kind == host::SphereKind::kPoint ||
+        normalization == host::Normalization::kNormalized) {
+      return "";
+    }
+    return sphere.radius.Value() > 0.0 ? ""
+                                       : "a sphere of radius 0 that does not "
+                                         "normalize";
   }
   Reason operator()(const host::Light::Rect& rect) const {
     return OfArea(rect.width.Value() * rect.height.Value());
@@ -84,19 +92,33 @@ struct NotSampled {
     return OfArea(cylinder.length.Value() * cylinder.radius.Value());
   }
   Reason operator()(const host::Light::Distant& /*distant*/) const {
-    return "a DistantLight";
+    return "";
   }
-  Reason operator()(const host::Light::Dome& /*dome*/) const {
-    return "a DomeLight";
-  }
+  Reason operator()(const host::Light::Dome& /*dome*/) const { return ""; }
   Reason operator()(const host::Light::Portal& /*portal*/) const { return ""; }
+
+  // Whether the light divides its emission by its size.
+  host::Normalization normalization = host::Normalization::kUnnormalized;
 };
+
+// The texture of `light`'s shape that the emitter leaves out: a rect's or a
+// dome's.
+bool HasTextureLeftOut(const host::Light& light) {
+  if (const auto* const rect = std::get_if<host::Light::Rect>(&light.shape)) {
+    return rect->texture.has_value();
+  }
+  if (const auto* const dome = std::get_if<host::Light::Dome>(&light.shape)) {
+    return dome->texture.has_value();
+  }
+  return false;
+}
 
 }  // namespace
 
 std::vector<LightNote> NotesOfSampling(const host::Light& light) {
   std::vector<LightNote> notes;
-  const std::string_view not_sampled = std::visit(NotSampled(), light.shape);
+  const std::string_view not_sampled =
+      std::visit(NotSampled{.normalization = light.normalization}, light.shape);
   if (!not_sampled.empty()) {
     notes.push_back({
         .issue = LightIssue::kNotSampled,
@@ -104,8 +126,7 @@ std::vector<LightNote> NotesOfSampling(const host::Light& light) {
     });
     return notes;
   }
-  const auto* const rect = std::get_if<host::Light::Rect>(&light.shape);
-  if (rect != nullptr && rect->texture.has_value()) {
+  if (HasTextureLeftOut(light)) {
     notes.push_back({.issue = LightIssue::kTextureNotSampled, .detail = {}});
   }
   if (light.ies_profile.has_value()) {
