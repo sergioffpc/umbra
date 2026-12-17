@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The base color of a material network. See include/umbra/material/base_color.h
-// for what it is and which shading nodes give it.
+// Computes the base color of a material network. The base color is the
+// share of the light that a matte surface of the material sends back. See
+// include/umbra/material/base_color.h for the base color and the shading
+// nodes that give it.
 //
 // How:
 //
-// 1. Take the node of the network's surface output, and, when it is
-//    MaterialX's ND_surface, the node its bsdf input connects to.
-// 2. Find that node's shader among the shading nodes, for the names and
-//    defaults of its color and weight inputs.
+// 1. Take the node of the network's surface output. When that node is
+//    MaterialX's ND_surface, take the node that its bsdf input connects to.
+// 2. Find that node's shader in the table of shading nodes. The table gives
+//    the names and defaults of its color and weight inputs.
 // 3. Read each input's value from the node's parameters, or take its
-//    default; give up on an input connected to another node.
+//    default.
+// 4. Give up on an input that connects to another node, or that holds a
+//    value of the wrong type. The base color is then the fallback
+//    material's.
+// 5. Multiply the color by the weight, channel by channel.
 
 #include "umbra/material/base_color.h"
 
@@ -30,21 +36,24 @@
 namespace umbra::material {
 namespace {
 
-// What a shading node calls its base color and its weight, and their
+// The names of a shading node's color and weight inputs, and their
 // defaults.
 struct ShadingInputs {
-  // The nodedef id.
+  // The MaterialX nodedef id of the node, such as
+  // ND_standard_surface_surfaceshader.
   std::string_view shader;
-  // The color input, and its default, gray.
+  // The name of the color input, and its default in each channel. The
+  // default is 18% gray unless the nodedef declares another.
   std::string_view color;
   float default_color = kFallbackBaseColor;
-  // The weight input; empty when the node has none.
+  // The name of the weight input, and its default. The name is empty when
+  // the node has no weight input.
   std::string_view weight;
   float default_weight = 1.0F;
 };
 
-// The shading nodes whose base color umbra reads, as the MaterialX nodedefs
-// declare them.
+// The shading nodes whose base color umbra reads. The names and defaults
+// are those that the MaterialX nodedefs declare.
 constexpr std::array kShadingNodes = {
     ShadingInputs{
         .shader = "ND_UsdPreviewSurface_surfaceshader",
@@ -90,12 +99,12 @@ constexpr std::array kShadingNodes = {
     },
 };
 
-// MaterialX's node that makes a surface shader of a BSDF, and its BSDF
-// input.
+// The id of MaterialX's node that makes a surface shader of a BSDF, and the
+// name of that node's BSDF input.
 constexpr std::string_view kSurface = "ND_surface";
 constexpr std::string_view kSurfaceBsdf = "bsdf";
 
-// The node of `material` at `index`; none when the index is out of range.
+// The node of `material` at `index`. Null when the index is out of range.
 const device::MaterialNode* UMBRA_NULLABLE
 NodeAt(const device::MaterialNetwork& material, std::uint32_t index) {
   return index < material.nodes.size()
@@ -103,8 +112,9 @@ NodeAt(const device::MaterialNetwork& material, std::uint32_t index) {
              : nullptr;
 }
 
-// The node that holds the base color of `material`: its surface, or the
-// BSDF that an ND_surface surface connects to; none when there is none.
+// The node that holds the base color of `material`. That node is the
+// surface, or the BSDF that an ND_surface surface connects to. Null when
+// the surface is out of range, or when an ND_surface connects no BSDF.
 const device::MaterialNode* UMBRA_NULLABLE
 ShadingNodeOf(const device::MaterialNetwork& material) {
   const device::MaterialNode* UMBRA_NULLABLE const surface =
@@ -119,13 +129,15 @@ ShadingNodeOf(const device::MaterialNetwork& material) {
                                             : NodeAt(material, bsdf->node);
 }
 
-// Whether `node` connects its input `input` to another node.
+// Whether `node` connects its input `input` to another node. A connected
+// input varies over the surface, so it has no single value.
 bool IsConnected(const device::MaterialNode& node, std::string_view input) {
   return std::ranges::contains(node.connections, input,
                                &device::Connection::input);
 }
 
-// The value `node` gives its input `input`; none when it gives none.
+// The value that `node` gives its input `input`. Null when the node gives
+// none.
 const device::ParameterValue* UMBRA_NULLABLE
 ValueOf(const device::MaterialNode& node, std::string_view input) {
   const auto parameter =
@@ -133,8 +145,9 @@ ValueOf(const device::MaterialNode& node, std::string_view input) {
   return parameter == node.parameters.end() ? nullptr : &parameter->value;
 }
 
-// The color `node` gives `input`, its default `fallback` in each channel
-// when it gives none; none when it is connected or not a color.
+// The color that `node` gives `input`. The color is `fallback` in each
+// channel when the node gives no value. None when the input is connected,
+// or when its value is not a color.
 std::optional<device::Color> ColorInput(const device::MaterialNode& node,
                                         std::string_view input,
                                         float fallback) {
@@ -155,8 +168,10 @@ std::optional<device::Color> ColorInput(const device::MaterialNode& node,
   return std::nullopt;
 }
 
-// The weight `node` gives `input`, `fallback` when it gives none or has no
-// weight input (`input` empty); none when it is connected or not a float.
+// The weight that `node` gives `input`. The weight is `fallback` when the
+// node gives no value, or when `input` is empty because the node has no
+// weight input. None when the input is connected, or when its value is not
+// a float.
 std::optional<float> WeightInput(const device::MaterialNode& node,
                                  std::string_view input, float fallback) {
   if (input.empty()) {
@@ -194,7 +209,7 @@ device::Color BaseColorOf(const device::MaterialNetwork& material) {
   if (!color.has_value() || !weight.has_value()) {
     return kFallbackColor;
   }
-  // Channel by channel: the weight scales the color's light.
+  // The weight scales the color's light, channel by channel.
   const std::array<float, 3>& rgb = color->rgb;
   return device::Color{
       .rgb = {rgb.at(0) * *weight, rgb.at(1) * *weight, rgb.at(2) * *weight},

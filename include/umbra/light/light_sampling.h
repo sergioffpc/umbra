@@ -2,25 +2,25 @@
 // Copyright The Umbra Authors
 //
 // One light sample: a point drawn on one of the lights, for a point of a
-// surface that the lights shine on. Single-source, on the hot path, without
-// allocating (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// surface that the lights shine on. The code is single-source and on the hot
+// path, and never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Why sample the lights. A surface shows the light that reaches it, added up
-// over every direction it arrives from (include/umbra/integrator/
-// direct_light.h). A renderer estimates that sum from a few directions drawn at
-// random. Directions drawn blindly rarely meet a small light, so the image
-// would be mostly black, with bright specks. Drawing a point on a light instead
-// gives a direction that always counts.
+// over every direction it arrives from
+// (include/umbra/integrator/direct_light.h). A renderer estimates that sum
+// from a few directions drawn at random. Directions drawn blindly rarely meet
+// a small light. The image is then mostly black, with bright specks. A point
+// drawn on a light gives a direction that reaches the light.
 //
 // One sample draws one light:
 //
-// 1. It chooses emitter i with probability Pᵢ, in proportion to the light the
-//    emitter sends out (include/umbra/light/emitter.h).
-// 2. It draws a point on that emitter, uniform over its area Aᵢ.
+// 1. The sample chooses emitter i with probability Pᵢ, in proportion to the
+//    emitter's power (include/umbra/light/emitter.h).
+// 2. The sample draws a point on that emitter, uniform over its area Aᵢ.
 //
-// The estimate divides by the density of what was drawn. A density says how
-// many samples fall in each unit of area or of solid angle
-// (include/umbra/sampling/density.h). Each step changes it:
+// The estimate divides by the density of what is drawn. A density says how
+// likely a sample is, per unit of area or of solid angle
+// (include/umbra/sampling/density.h). Each step changes the density:
 //
 //   1/Aᵢ           per square meter, in the light's own space
 //   × Pᵢ           the choice of the emitter
@@ -29,8 +29,8 @@
 //   × d² / cos θ   per steradian, seen from the surface at distance d; θ is
 //                  the angle between the light's normal and the direction
 //
-// For example, a rect of 2 m² is chosen half of the time. It faces a point 3 m
-// away. The density is 1/2 · 1/2 · 9 = 2.25 per steradian.
+// For example, an unscaled rect of 2 m² is chosen half of the time. It faces a
+// point 3 m away. The density is 1/2 · 1/2 · 9 = 2.25 per steradian.
 //
 // The density returned includes the choice, so an estimator divides by it and
 // by nothing else (docs/adr/0068-densities-are-typed-by-their-measure.md). Each
@@ -38,15 +38,19 @@
 //
 // Samples that give nothing. A point may face away from the surface, or lie
 // outside the light's cone. Its radiance is 0, and it needs no shadow ray. In
-// three cases there is no finite density either: the light is seen edge on, its
-// transform flattens it to nothing, or it touches the surface at the very point
-// shaded. The radiance is then 0 and the density infinite. The estimate is 0,
-// and never a NaN.
+// three cases the sample has no finite density either:
+//
+// - the light is seen edge on;
+// - the light's transform flattens it to nothing;
+// - the light touches the surface at the shaded point.
+//
+// SampleLight then returns a radiance of 0 and an infinite density. The
+// estimate is 0, and never a NaN.
 //
 // Sources:
 // - Peter Shirley, Changyaw Wang and Kurt Zimmerman, "Monte Carlo Techniques
 //   for Direct Lighting Calculations", ACM Transactions on Graphics 15(1),
-//   1996, doi:10.1145/226150.226151; sampling lights by area, and one light
+//   1996, doi:10.1145/226150.226151. Sampling lights by area, and one light
 //   among many by its share of the light.
 
 #pragma once
@@ -103,7 +107,7 @@ struct LightSample {
   // From the shaded point to it.
   math::Directionf<math::World> direction;
   // The radiance the light sends from it to the shaded point, if nothing
-  // stands between them. Finite, and 0 where the light sends nothing.
+  // stands between them. It is finite, and 0 where the light sends nothing.
   spectrum::SampledSpectrum radiance;
   // The density of `direction`, with the choice of the emitter included. It is
   // the same at every wavelength. It is infinite where the light has no finite
@@ -113,8 +117,9 @@ struct LightSample {
 
 namespace light_sampling_internal {
 
-// The sample of an emitter that has no finite density: no radiance, and an
-// infinite density. Nothing reads its point, its normal or its direction.
+// Returns the sample of an emitter that has no finite density. The sample has
+// no radiance and an infinite density. No caller reads its point, its normal or
+// its direction.
 UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample Nothing(
     std::uint32_t emitter) UMBRA_NONBLOCKING {
   const math::Vectorf<math::World> upward(0.0F, 0.0F, 1.0F);
@@ -136,13 +141,13 @@ struct PlacedSample {
   math::Pointf<math::World> point;
   // The normal there, of the side the light emits from.
   math::Normalf<math::World> normal;
-  // Its density as seen from the shaded point. Infinite or 0 where the light
-  // has no finite density.
+  // Its density as seen from the shaded point. It is infinite or 0 where the
+  // light has no finite density.
   sampling::SolidAngleDensity<math::World> density;
 };
 
-// Where `on_shape`, drawn with the density `drawn`, lies once `to_world` places
-// the light, as seen from `from`.
+// Returns where `on_shape` lies once `to_world` places the light, as seen from
+// `from`. `drawn` is the density of `on_shape`, with the choice included.
 UMBRA_HOST_DEVICE [[nodiscard]] inline PlacedSample PlaceSample(
     const ShapeSample& on_shape, sampling::AreaDensity<math::Light> drawn,
     const Placement& to_world,
@@ -161,9 +166,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PlacedSample PlaceSample(
 
 }  // namespace light_sampling_internal
 
-// A point drawn at `uniforms` on one of the emitters of `table`, for the point
-// `lit`, and the light it sends there at `wavelengths`. At least one emitter of
-// `table` gives light, so its running sums are not empty.
+// Returns a point drawn at `uniforms` on one of the emitters of `table`, for
+// the point `lit`. The sample holds the light that the emitter sends there at
+// `wavelengths`. At least one emitter of `table` has power, so the table's
+// running sums are not empty.
 UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample SampleLight(
     const EmitterTable& table, const LitPoint& lit,
     const spectrum::PathWavelengths& wavelengths, const LightUniforms& uniforms,
@@ -206,12 +212,13 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline LightSample SampleLight(
   };
 }
 
-// The density with which SampleLight draws, for `lit`, the point `point` of
-// the emitter `emitter` of `table`, per steradian, with the choice of the
-// emitter included. A ray from `lit` met the emitter there. This is what
-// multiple importance sampling weighs a ray that meets a light against
-// (include/umbra/sampling/mis_weight.h). 0 for an emitter that is never chosen,
-// and infinite where the light is seen edge on.
+// Returns the density per steradian with which SampleLight draws `point` of
+// the emitter `emitter` of `table`, for `lit`. The density includes the choice
+// of the emitter. A ray from `lit` met the emitter at `point`. Multiple
+// importance sampling weighs that ray against this density
+// (include/umbra/sampling/mis_weight.h). The density is 0 for an emitter that
+// is never chosen, or that its transform flattens. It is infinite where the
+// light is seen edge on.
 UMBRA_HOST_DEVICE [[nodiscard]] inline sampling::SpectralDensity<
     sampling::SolidAngleDensity<math::World>>
 DensityOf(const EmitterTable& table, const LitPoint& lit, std::uint32_t emitter,

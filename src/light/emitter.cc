@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a device makes its table of emitters from the lights it holds. What an
-// emitter is, its radiance and its power are in include/umbra/light/emitter.h.
+// How a device makes its table of emitters from the lights it holds.
+// include/umbra/light/emitter.h defines an emitter, its radiance and its power.
 //
-// How:
+// A device makes the table in three steps:
 //
 // 1. AddEmitters reads the light's shape, and makes one emitter per instance.
-//    It narrows the instance's transforms to float and measures the area they
-//    give the shape in the world.
-// 2. From the area, the light's terms and the instance's tilt factor, it
-//    computes the light the emitter gives and its power.
+//    It narrows the instance's transforms to float. It measures the area that
+//    the transforms give the shape in the world.
+// 2. From the area, the light's terms and the instance's tilt factor,
+//    AddEmitters computes the emitter's light and its power.
 // 3. FinishEmitters turns the powers of all the emitters into running sums.
 
 #include "umbra/light/emitter.h"
@@ -40,9 +40,11 @@
 namespace umbra::light {
 namespace {
 
-// The area, in m², of `shape` placed by `to_world`. It is the shape's own area
-// times the mean factor the transform grows its pieces by, taken at the
-// midpoints of a grid over the shape. 0 for a shape without an area.
+// Returns the area, in m², of `shape` placed by `to_world`. The area is the
+// shape's own area times the mean factor by which the transform grows its
+// pieces. WorldArea takes that factor at the midpoints of a grid over the
+// shape. A rect and a disk need one midpoint. The area is 0 for a shape
+// without an area.
 double WorldArea(const LightShape& shape, const Placement& to_world) {
   if (!HasArea(shape)) {
     return 0.0;
@@ -65,8 +67,8 @@ double WorldArea(const LightShape& shape, const Placement& to_world) {
          static_cast<double>(AreaOf(shape));
 }
 
-// I 2ᴱ m: what the light's intensity, exposure and IES profile multiply its
-// color by.
+// Returns I 2ᴱ m: the factor by which the light's intensity, exposure and IES
+// profile multiply its color.
 double LuminanceOf(const device::Light& light) {
   const double mean_of_profile =
       light.ies_profile.has_value() && light.ies_profile->normalization !=
@@ -77,8 +79,8 @@ double LuminanceOf(const device::Light& light) {
          std::exp2(static_cast<double>(light.exposure)) * mean_of_profile;
 }
 
-// `color` times `luminance`, as an emitter holds it: each channel within [0,
-// kBrightest], and 0 for a NaN.
+// Returns `color` times `luminance`, as an emitter holds it. Each channel lies
+// within [0, kBrightest]. A channel that is NaN or negative becomes 0.
 device::Color Scaled(const device::Color& color, double luminance) {
   const auto scaled = [luminance](float channel) {
     const double light = static_cast<double>(channel) * luminance;
@@ -90,15 +92,15 @@ device::Color Scaled(const device::Color& color, double luminance) {
   return {.rgb = {scaled(red), scaled(green), scaled(blue)}};
 }
 
-// The cosine of the half-angle `angle` of a light's cone; kNoCone for π, which
-// leaves no direction out.
+// Returns the cosine of the half-angle `angle` of a light's cone. Returns
+// kNoCone for an angle of π or more, which leaves no direction out.
 float ConeCosineOf(core::Radians<float> angle) {
   return angle < core::Radians<float>(std::numbers::pi_v<float>)
              ? math::Cos(angle)
              : kNoCone;
 }
 
-// f, the part of the light of `emitter` its cone lets through.
+// Returns f, the part of the light of `emitter` that its cone lets through.
 double ThroughCone(const Emitter& emitter) {
   const auto cosine = static_cast<double>(std::max(emitter.cone_cosine, -1.0F));
   if (emitter.shape.kind == LightShapeKind::kSphere ||
@@ -109,8 +111,8 @@ double ThroughCone(const Emitter& emitter) {
 }
 
 // Places `emitter` where `instance` is, and appends its transforms to those of
-// `arrays`. Returns its area in the world, in m², as the mean over its motion
-// samples.
+// `arrays`. Widens the emitter's reach to hold each placement. Returns its area
+// in the world, in m², as the mean over its motion samples.
 double Place(const device::LightInstance& instance, Emitter& emitter,
              EmitterArrays& arrays) {
   emitter.first_placement =
@@ -127,8 +129,9 @@ double Place(const device::LightInstance& instance, Emitter& emitter,
   return area / static_cast<double>(instance.to_world.size());
 }
 
-// Φ = π Y A f, the power of `emitter`, whose area in the world is `area` m². 0
-// when the result is not finite, as for a light whose size overflows.
+// Returns Φ = π Y A f, the power of `emitter`, whose area in the world is
+// `area` m². Returns 0 when the result is not finite, as for a light whose size
+// overflows.
 double PowerOf(const Emitter& emitter, double area) {
   const double luminance = std::max(
       0.0, static_cast<double>(std::get<1>(device::ToXyz(emitter.light).xyz)));

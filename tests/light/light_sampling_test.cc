@@ -4,22 +4,23 @@
 // Tests of one light sample, drawn among all the lights for a point (see
 // include/umbra/light/light_sampling.h).
 //
-// The density returned must be the one the direction was drawn with. That holds
-// only if the choice of the light, the light's transform and the change to a
-// solid angle are all in it. The test uses a rect that its transform stretches
-// and tilts. It computes where each direction meets the rect's plane from the
-// geometry alone. The points there must be uniform over the rect, by the
-// chi-square test of tests/integrator/chi_square.h, and the density must be the
-// area one steradian covers there.
+// The density returned must be the one the direction is drawn with. That holds
+// only if the density includes the choice of the light, the light's transform
+// and the change to a solid angle. The tests check it in these ways:
 //
-// Another test draws from two lights of different brightness, and checks that
-// the density holds the probability of each. The last ones cover a light seen
-// edge on, one its transform flattens, and one at the shaded point. Each could
-// divide by zero, and must give no light instead.
+// - A rect that its transform stretches and tilts. The test computes where
+//   each direction meets the rect's plane from the geometry alone. The points
+//   there must be uniform over the rect, by the chi-square test of
+//   tests/integrator/chi_square.h. The density must be the area that one
+//   steradian covers there.
+// - Two lights of different brightness. The density must hold the probability
+//   of each.
+// - A light seen edge on, one that its transform flattens, and one at the
+//   shaded point. Each could divide by zero, and must give no light instead.
 //
 // DensityOf gives the density of a point that a ray met on a light. For every
-// shape, stretched and tilted, beside a brighter light, it must be the density
-// SampleLight drew that point with.
+// shape, stretched and tilted, beside a brighter light, DensityOf must give the
+// density that SampleLight drew that point with.
 
 #include "umbra/light/light_sampling.h"
 
@@ -81,15 +82,15 @@ class Sampled {
     FinishEmitters(arrays_);
   }
 
-  // The sample at `uniforms`, at `time`.
+  // Returns the sample at `uniforms`, at `time`.
   [[nodiscard]] LightSample At(const LightUniforms& uniforms,
                                float time = 0.0F) const {
     return SampleLight(arrays_.View(), {.point = {}, .time = time},
                        wavelengths_, uniforms, *tables_);
   }
 
-  // The mean density with which At draws `point` of the emitter `emitter`, at
-  // the time 0.
+  // Returns the mean density with which At draws `point` of the emitter
+  // `emitter`, at the time 0.
   [[nodiscard]] float DensityAt(std::uint32_t emitter,
                                 const math::Pointf<math::World>& point) const {
     return light::DensityOf(arrays_.View(), {.point = {}, .time = 0.0F},
@@ -104,11 +105,11 @@ class Sampled {
   // The tables their colors are uplifted by.
   std::unique_ptr<spectrum::SpectralTables> tables_ =
       std::make_unique<spectrum::SpectralTables>();
-  // Those of the path.
+  // The wavelengths of the path.
   spectrum::PathWavelengths wavelengths_ = spectrum::SampleWavelengths(0.4F);
 };
 
-// The density `sample` was drawn with.
+// Returns the density that `sample` was drawn with.
 float DensityOf(const LightSample& sample) {
   return sample.density.Visit(
       [](const sampling::SpectralDensity<Density>& density) {
@@ -117,8 +118,8 @@ float DensityOf(const LightSample& sample) {
       [](sampling::Delta /*delta*/) { return 0.0F; });
 }
 
-// A rect stretched to 2 m by 0.5 m, tilted by 0.6 rad about X and raised 1.5 m,
-// so that its −Z side looks down on the origin.
+// Returns the placement of a rect stretched to 2 m by 0.5 m, tilted by 0.6 rad
+// about X and raised 1.5 m. Its −Z side looks down on the origin.
 ToWorld Tilted() {
   return ToWorld::Scaling(2.0, 0.5, 1.0) *
          math::Transformd<math::World, math::World>::EulerRotation(
@@ -127,17 +128,17 @@ ToWorld Tilted() {
          math::Transformd<math::World, math::World>::Translation(0.2, 0.3, 1.5);
 }
 
-// Where a direction from the origin meets the plane of the tilted rect, worked
-// out from the geometry.
+// Where a direction from the origin meets the plane of the tilted rect. The
+// test works it out from the geometry.
 struct PlaneHit {
   // In the rect's own axes as the world holds them, in meters from its center.
   ChartPoint on_rect;
-  // d² / |cos θ'|, with d the distance and θ' the angle to the rect's normal:
-  // how many square meters of the plane a steradian about the direction holds.
+  // How many square meters of the plane a steradian about the direction holds:
+  // d² / |cos θ'|. d is the distance and θ' the angle to the rect's normal.
   double per_steradian = 0.0;
 };
 
-// That of the direction of `sample`.
+// Returns the PlaneHit of the direction of `sample`.
 PlaneHit Meet(const LightSample& sample) {
   const std::array direction = {
       static_cast<double>(sample.direction.x()),
@@ -164,9 +165,9 @@ PlaneHit Meet(const LightSample& sample) {
       .per_steradian = distance * distance / std::abs(cosine),
   };
 }
-// The rect has an area of 1 m² in the world, and the directions meet it
-// uniformly. So their density per steradian is the area that one steradian
-// covers there, which is the density SampleLight must return.
+// SampleLight returns the density that its directions follow. The tilted rect
+// has an area of 1 m² in the world, and the directions meet it uniformly. So
+// their density per steradian is the area that one steradian covers there.
 TEST(SampleLightTest, FollowsItsDensityOverDirections) {
   const PlacedLight rect(kSquare, {Tilted()});
   const Sampled lights({&rect.light});
@@ -197,8 +198,9 @@ TEST(SampleLightTest, FollowsItsDensityOverDirections) {
   }
 }
 
-// Two lights have the same size, and one is three times as bright. So they are
-// chosen with probabilities 1/4 and 3/4, which multiply the density of a point.
+// The density includes the probability of choosing the light. Two lights have
+// the same size, and one is three times as bright. So they are chosen with
+// probabilities 1/4 and 3/4, which multiply the density of a point.
 TEST(SampleLightTest, ReturnsTheProbabilityOfTheChoiceInItsDensity) {
   const PlacedLight rect(kSquare, {Tilted()});
   PlacedLight bright(kSquare, {Tilted()});
@@ -217,7 +219,8 @@ TEST(SampleLightTest, ReturnsTheProbabilityOfTheChoiceInItsDensity) {
                   3.0F * first.radiance.Lanes().front());
 }
 
-// A light turned away gives nothing, with a density that is still its own.
+// A light turned away gives no radiance, and its density is still its own. The
+// square faces away from the origin 2 m off, so its density is 4.
 TEST(SampleLightTest, GivesNothingFromBehind) {
   const PlacedLight away(kSquare, {ToWorld::Translation(0.0, 0.0, -2.0)});
   const LightSample sample =
@@ -226,9 +229,9 @@ TEST(SampleLightTest, GivesNothingFromBehind) {
   EXPECT_FLOAT_EQ(DensityOf(sample), 4.0F);
 }
 
-// Three lights have no finite density: one in a plane with the point, one that
-// its transform shrinks to nothing at the time of the path, and one drawn at
-// the point itself. None gives a NaN.
+// A light with no finite density gives nothing, and never a NaN. The first
+// light lies in a plane with the point. The second shrinks to nothing at the
+// time of the path. The third is drawn at the point itself.
 TEST(SampleLightTest, GivesNothingWhereItHasNoDensity) {
   const PlacedLight edge_on(kSquare, {ToWorld::Translation(3.0, 0.0, 0.0)});
   const PlacedLight vanishing(kSquare, {
@@ -247,8 +250,9 @@ TEST(SampleLightTest, GivesNothingWhereItHasNoDensity) {
   }
 }
 
-// A sphere, a disk, a rect and a cylinder, each stretched, tilted and raised
-// above the origin, beside a rect three times as bright.
+// DensityOf gives the density that SampleLight drew a point with. The cases are
+// a sphere, a disk, a rect and a cylinder, each stretched, tilted and raised
+// above the origin. Each is beside a rect three times as bright.
 TEST(DensityOfTest, IsTheDensityOfTheSample) {
   const ToWorld placed =
       ToWorld::Scaling(1.5, 0.7, 1.2) *
@@ -282,9 +286,10 @@ TEST(DensityOfTest, IsTheDensityOfTheSample) {
   }
 }
 
-// A light without power is never chosen, so a ray that meets it has nothing to
-// weigh against. The other, of 1 m², is chosen always: its center is √2 m away,
-// at 45°, so its density is 2/cos 45° = 2√2.
+// DensityOf is 0 for a light without power. That light is never chosen, so a
+// ray that meets it has nothing to weigh against. The other light, of 1 m², is
+// always chosen. Its center is √2 m away, at 45°, so its density is
+// 2/cos 45° = 2√2.
 TEST(DensityOfTest, IsZeroForALightNeverChosen) {
   PlacedLight dark(kSquare, {ToWorld::Translation(0.0, 0.0, 1.0)});
   dark.light.intensity = 0.0F;

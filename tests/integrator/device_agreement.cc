@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The comparison of two device films of device_agreement.h, pixel by
-// pixel.
+// The comparison of two device films of device_agreement.h, pixel by pixel.
 
 #include "device_agreement.h"
 
@@ -17,8 +16,8 @@ namespace umbra::integrator::testing {
 namespace {
 
 // Whether `actual` agrees with `expected` within `tolerance`, relative to
-// the larger of 1 and |expected|: both or neither infinite, and then the
-// same.
+// the larger of 1 and |expected|. When either value is infinite, the two
+// must be equal.
 bool ValuesAgree(float expected, float actual, float tolerance) {
   if (std::isinf(expected) || std::isinf(actual)) {
     return expected == actual;

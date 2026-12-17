@@ -9,25 +9,29 @@
 // - the color of a light whose shape the ray meets;
 // - black where the ray meets nothing.
 //
-// It also gives that base color as the albedo, the distance to the first hit,
-// and the geometric normal there. A CPU device renders direct light instead
-// (include/umbra/integrator/direct_light.h). The code is single-source, and
-// runs on the hot path without allocating
+// It also gives that base color as the albedo, the distance to the first
+// hit, and the geometric normal there. A CPU device renders direct light
+// instead (include/umbra/integrator/direct_light.h). The code is
+// single-source, on the hot path, and does not allocate
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// The color travels as light does: each sample draws the four wavelengths of
-// a path, uplifts the base color to its spectrum at them, and reduces that to
-// the CIE XYZ the film holds
-// (docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md). A surface
-// shows its reflectance under an even light of ACEScg's white, of radiance 1
-// from every direction, and a light's shape the light it is authored with
-// (include/umbra/spectrum/uplift.h). So one sample of a color is noisy, and a
-// pixel converges to the base colors it covers, a reflectance clamped to
-// [0, 1]. The albedo, which no light carries, stays ACEScg, free of noise.
+// The color travels as light does
+// (docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md):
 //
-// It is a template over the trace of a camera ray, which a GPU device does by
-// OptiX, and a host test by a function of its own. The device takes the value
-// into its film (include/umbra/film/accumulation.h).
+// 1. Each sample draws the four wavelengths of a path.
+// 2. The sample uplifts the base color to its spectrum at those wavelengths
+//    (include/umbra/spectrum/uplift.h).
+// 3. The sample reduces that spectrum to the CIE XYZ that the film holds.
+//
+// A surface shows its reflectance under an even light of ACEScg's white. That
+// light has radiance 1 from every direction. A light's shape shows the light
+// it is authored with. So one sample of a color is noisy. A pixel converges
+// to the base colors it covers, each a reflectance clamped to [0, 1]. The
+// albedo carries no light, so it stays in ACEScg, free of noise.
+//
+// The integrator is a template over the trace of a camera ray. A GPU device
+// traces by OptiX, and a host test by a function of its own. The device takes
+// the pixel's value into its film (include/umbra/film/accumulation.h).
 
 #pragma once
 
@@ -57,15 +61,17 @@ namespace umbra::integrator {
 
 // The first hit of a camera ray, as a device's trace finds it.
 struct FirstHit {
-  // Along the ray; kNoHitDistance when it meets nothing.
+  // The distance along the ray. It is kNoHitDistance when the ray meets
+  // nothing.
   core::Meters<float> distance = kNoHitDistance;
   // The geometric normal, facing the ray: its dot product with the ray's
-  // direction is not positive. It is +Z when the ray meets nothing, since every
-  // normal has unit length.
+  // direction is not positive. It is +Z when the ray meets nothing, since
+  // every normal has unit length.
   math::Normalf<math::World> normal =
       math::Normalf<math::World>::Along({0.0F, 0.0F, 1.0F});
-  // The base color of what it meets, linear RGB in ACEScg: its material's,
-  // or a light's own color; 0 when it meets nothing.
+  // The base color of what the ray meets, linear RGB in ACEScg. It is a
+  // material's base color, or a light's own color. It is 0 when the ray meets
+  // nothing.
   device::Color base_color;
   // What that color measures: a material's reflectance, or a light's
   // illuminant.
@@ -74,8 +80,9 @@ struct FirstHit {
 
 namespace placeholder_internal {
 
-// What the observer sees of `hit` at the wavelengths `sampler` draws the path:
-// the light of a light's shape, or the white a surface reflects.
+// What the observer sees of `hit`, at the wavelengths that `sampler` draws
+// for the path. It sees the light of a light's shape, or the white light that
+// a surface reflects.
 UMBRA_HOST_DEVICE [[nodiscard]] inline device::Xyz SeenOf(
     const FirstHit& hit, const sampling::Sampler& sampler,
     const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
@@ -91,13 +98,15 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline device::Xyz SeenOf(
 
 }  // namespace placeholder_internal
 
-// The placeholder integrator's value of the pixel at `column` and `row` over
-// the passes of `sampling`, whose camera rays `trace`, callable as
-// FirstHit(const CameraRay&), finds the first hits of: the mean of the
-// batch's samples, summed in registers. Pass s of frame f draws from the
-// sampler of (column, row, frame f, index s), so a pixel gets the same
-// samples on every device, whichever renders the pass, and others at
-// another frame. An empty batch gives zeros, which UpdateMean then ignores.
+// The placeholder integrator's value of the pixel at `column` and `row`, over
+// the passes of `sampling`. The value is the mean of the batch's samples,
+// summed in registers. `trace` finds the first hit of each camera ray. It is
+// callable as FirstHit(const CameraRay&).
+//
+// Pass s of frame f draws from the sampler of (column, row, frame f, index
+// s). So a pixel gets the same samples on every device, whichever device
+// renders the pass. Another frame gives other samples. An empty batch gives
+// zeros, with an alpha of 1, and UpdateMean ignores it.
 template <typename Trace>
 UMBRA_HOST_DEVICE [[nodiscard]] inline film::PixelValue PlaceholderPixel(
     const PixelSampling& sampling, std::int32_t column, std::int32_t row,

@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the reciprocity test itself (see reciprocity.h), on BSDFs whose
-// answer is known, since umbra has none yet: the Lambertian BSDF and a
-// normalized Phong lobe are reciprocal, and pass, for one value or one per
-// wavelength; a lobe weighted by the cosine of one of its directions alone
-// is not, and fails.
+// Tests of the reciprocity test itself (see reciprocity.h). The tests run it
+// on BSDFs written here, whose answer is known:
+//
+// - The Lambertian BSDF and a normalized Phong lobe are reciprocal. They
+//   pass, with one value or one per wavelength.
+// - A lobe weighted by the cosine of one of its directions alone is not
+//   reciprocal. It fails.
 //
 // Source:
 // - Eric P. Lafortune and Yves D. Willems, "Using the Modified Phong
 //   Reflectance Model for Physically Based Rendering", Report CW 197,
-//   Department of Computer Science, KU Leuven, 1994; the normalized,
-//   reciprocal Phong lobe.
+//   Department of Computer Science, KU Leuven, 1994. It gives the
+//   normalized, reciprocal Phong lobe.
 
 #include "reciprocity.h"
 
@@ -40,23 +42,29 @@ float CosTheta(const Direction& direction) {
   return math::Cosine(direction, kNormal);
 }
 
-// Lambertian reflection of albedo 1: 1/π for two directions above the
-// surface, 0 otherwise.
+// Lambertian reflection of albedo 1. It is 1/π for two directions above
+// the surface, and 0 otherwise.
 float Lambertian(const Direction& incoming, const Direction& outgoing) {
   return CosTheta(incoming) > 0.0F && CosTheta(outgoing) > 0.0F
              ? std::numbers::inv_pi_v<float>
              : 0.0F;
 }
 
-// The normalized Phong lobe of exponent 20 around the mirror direction of
-// `incoming`, (n + 2)/(2π) cosⁿ α: symmetric in its directions, since the
-// angle α between the mirror of one and the other is the same both ways.
+// The normalized Phong lobe of exponent n = 20 around the mirror direction
+// of `incoming`:
+//
+//   (n + 2)/(2π) cosⁿ α
+//
+// Here α is the angle between the mirror of one direction and the other.
+// The angle is the same both ways, so the lobe is symmetric in its
+// directions.
 float Phong(const Direction& incoming, const Direction& outgoing) {
   constexpr float kExponent = 20.0F;
   if (CosTheta(incoming) <= 0.0F || CosTheta(outgoing) <= 0.0F) {
     return 0.0F;
   }
-  // The mirror of `incoming` about the normal, of unit length as it is.
+  // The mirror of `incoming` about the normal. It has unit length, as
+  // `incoming` has.
   const Direction mirror = Direction::FromUnit(
       math::Vectorf<math::World>(-incoming.x(), -incoming.y(), incoming.z()));
   const float alignment = math::Cosine(mirror, outgoing);
@@ -64,15 +72,21 @@ float Phong(const Direction& incoming, const Direction& outgoing) {
                                   std::fmax(alignment, 0.0F), kExponent);
 }
 
+// The test passes a reciprocal BSDF. The case is Lambertian reflection,
+// the same value for every pair of directions above the surface.
 TEST(IsReciprocalTest, PassesTheLambertianBsdf) {
   EXPECT_TRUE(IsReciprocal<math::World>(Lambertian));
 }
 
+// The test passes a reciprocal BSDF whose value varies sharply. The case is
+// the normalized Phong lobe of exponent 20.
 TEST(IsReciprocalTest, PassesAPhongLobe) {
   EXPECT_TRUE(IsReciprocal<math::World>(Phong));
 }
 
-// A value per wavelength is compared wavelength by wavelength.
+// The test compares a value per wavelength, wavelength by wavelength. The
+// case is a Lambertian BSDF scaled by a different albedo at each of four
+// wavelengths.
 TEST(IsReciprocalTest, PassesASpectralBsdf) {
   const auto spectral = [](const Direction& incoming,
                            const Direction& outgoing) {
@@ -82,8 +96,9 @@ TEST(IsReciprocalTest, PassesASpectralBsdf) {
   EXPECT_TRUE(IsReciprocal<math::World>(spectral));
 }
 
-// A Lambertian lobe weighted by cos θᵢ alone: the mistake of folding the
-// cosine of the rendering equation into the BSDF on one side only.
+// The test fails a lobe of one cosine. The case is a Lambertian lobe
+// weighted by cos θᵢ alone. It is the mistake of folding the cosine of the
+// rendering equation into the BSDF on one side only.
 TEST(IsReciprocalTest, FailsALobeOfOneCosine) {
   const auto one_sided = [](const Direction& incoming,
                             const Direction& outgoing) {
@@ -93,6 +108,7 @@ TEST(IsReciprocalTest, FailsALobeOfOneCosine) {
 }
 
 // One wavelength out of four that is not reciprocal fails the whole BSDF.
+// The fourth wavelength carries the one-sided cosine.
 TEST(IsReciprocalTest, FailsWhenOneWavelengthIsNot) {
   const auto spectral = [](const Direction& incoming,
                            const Direction& outgoing) {

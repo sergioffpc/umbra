@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the noise of a color is computed: see spectral_noise.h.
+// How NoiseOf computes the noise of a color (spectral_noise.h):
 //
-// 1. Take hero wavelengths evenly over the visible range, uplift the color at
-//    each one's four wavelengths, and light a reflectance with the white, as
+// 1. Take hero wavelengths evenly over the visible range. Uplift the color
+//    at each hero's four wavelengths. Light a reflectance with the white, as
 //    the placeholder integrator does.
-// 2. Sum the XYZ of each and its square; their means give the variance.
+// 2. Sum the XYZ of each hero, and the square of that XYZ. The variance is
+//    the mean of the squares minus the square of the mean.
 
 #include "spectral_noise.h"
 

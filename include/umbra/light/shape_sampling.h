@@ -2,17 +2,18 @@
 // Copyright The Umbra Authors
 //
 // Points drawn on the shape of a light, in the light's own space, with the
-// density they were drawn with. Single-source, on the hot path, without
-// allocating (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns
-// how umbra samples each shape of include/umbra/light/light_shapes.h.
+// density they were drawn with. The code is single-source and on the hot path,
+// and never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md). This
+// file owns how umbra samples each shape of include/umbra/light/light_shapes.h.
 //
 // The points are uniform: every square meter of the surface is as likely as any
-// other. The density is then p = 1/A per square meter, with A the area of the
-// surface. A disk of 2 m² has a density of 0.5.
+// other. The density (include/umbra/sampling/density.h) is then p = 1/A per
+// square meter, with A the area of the surface. For example, a disk of 2 m² has
+// a density of 0.5 per square meter.
 //
-// Each shape is a map of the unit square onto its surface. Equal areas of the
-// square must become equal areas of the surface. Then two uniform numbers u and
-// v become a uniform point:
+// Each shape maps the unit square onto its surface. The map must take equal
+// areas of the square to equal areas of the surface. Two uniform numbers u and
+// v then become a uniform point:
 //
 // - A rect, W by H: (u, v) ↦ ((u − ½) W, (v − ½) H). It only scales the square.
 //   A = W H.
@@ -28,12 +29,12 @@
 //   A = 2π R ℓ.
 //
 // The cost of this choice. From outside a sphere, at least half of its points
-// face away and give no light. The estimate is still right, but it is noisier
-// than one that draws only the part a surface sees.
+// face away and give no light. The estimate is still right. It is noisier than
+// one that draws only the part that a surface sees.
 //
 // Sources:
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering:
-//   From Theory to Implementation", 4th edition, MIT Press, 2023; section A.5,
+//   From Theory to Implementation", 4th edition, MIT Press, 2023. Section A.5,
 //   the maps of the disk and the sphere, and chapter 6, the shapes' areas.
 
 #pragma once
@@ -57,9 +58,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::light {
 
-// A, the area of the surface of `shape` that emits, in m² of the light's own
-// space. A rect and a disk emit from one side, a sphere and a cylinder from
-// the outside. A is 0 for a shape of no size.
+// Returns A, the area of the surface of `shape` that emits, in m² of the
+// light's own space. A rect and a disk emit from one side. A sphere and a
+// cylinder emit from the outside. A is 0 for a shape of no size.
 UMBRA_HOST_DEVICE [[nodiscard]] inline float AreaOf(const LightShape& shape)
     UMBRA_NONBLOCKING {
   constexpr float kPi = std::numbers::pi_v<float>;
@@ -104,8 +105,8 @@ UMBRA_HOST_DEVICE inline math::Normalf<math::Light> AgainstZ()
   return math::Normalf<math::Light>::Along({0.0F, 0.0F, -1.0F});
 }
 
-// The sample at `radius` from `center`, a point inside the shape, along
-// `outward`, a vector of length 1.
+// Returns the sample at `radius` from `center` along `outward`. `center` is a
+// point inside the shape, and `outward` a vector of length 1.
 UMBRA_HOST_DEVICE inline ShapeSample Outward(
     const math::Pointf<math::Light>& center,
     const math::Vectorf<math::Light>& outward,
@@ -117,9 +118,9 @@ UMBRA_HOST_DEVICE inline ShapeSample Outward(
   };
 }
 
-// The point and the normal of `shape` at `across` and `around`, which are the u
-// and v of the file's description, each within [0, 1]. SampleShape fills in the
-// density.
+// Returns the point and the normal of `shape` at `across` and `around`. They
+// are the u and v of the file's description, each within [0, 1]. SampleShape
+// fills in the density.
 UMBRA_HOST_DEVICE inline ShapeSample Mapped(const LightShape& shape,
                                             float across,
                                             float around) UMBRA_NONBLOCKING {
@@ -162,9 +163,10 @@ UMBRA_HOST_DEVICE inline ShapeSample Mapped(const LightShape& shape,
 
 }  // namespace shape_sampling_internal
 
-// The normal of `shape`, on the side it emits from, at `point`, a point of its
-// surface in the light's own space: −Z for a rect and a disk, and away from the
-// center, or from the axis, for a sphere and a cylinder.
+// Returns the normal of `shape` at `point`, on the side the shape emits from.
+// `point` lies on its surface, in the light's own space. The normal is −Z for a
+// rect and a disk. It points away from the center of a sphere, and away from
+// the axis of a cylinder.
 UMBRA_HOST_DEVICE [[nodiscard]] inline math::Normalf<math::Light> NormalAt(
     const LightShape& shape,
     const math::Pointf<math::Light>& point) UMBRA_NONBLOCKING {
@@ -183,8 +185,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline math::Normalf<math::Light> NormalAt(
   return shape_sampling_internal::AgainstZ();
 }
 
-// A point drawn uniformly over the surface of `shape` by the two numbers of
-// `uniform`. The shape has an area (HasArea).
+// Returns a point drawn uniformly over the surface of `shape` by the two
+// numbers of `uniform`. The shape has an area (HasArea).
 UMBRA_HOST_DEVICE [[nodiscard]] inline ShapeSample SampleShape(
     const LightShape& shape,
     const math::Point2f<math::UnitSquare>& uniform) UMBRA_NONBLOCKING {
