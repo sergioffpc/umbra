@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render node's search for its coordinator over the network, declared in
-// include/umbra/discovery/finder.h.
+// The render node's search for its coordinator over the network, declared
+// in include/umbra/discovery/finder.h.
 //
-// How Next searches:
-//   1. Forget the coordinator if its records expired, and send the query if
-//      one is due.
-//   2. Return the coordinator if one is ready.
-//   3. Wait for the browser's next deadline or a datagram, then hand the
-//      browser every message heard, and start again; stop once asked.
+// How Next searches, until it is asked to stop:
+//
+// 1. It forgets the coordinator if its records expired. It sends the query
+//    if one is due.
+// 2. It returns the coordinator if one is ready.
+// 3. It waits for the browser's next deadline or a datagram. Then it hands
+//    the browser every message heard, and starts again at step 1.
 
 #include "umbra/discovery/finder.h"
 

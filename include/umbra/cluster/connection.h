@@ -1,24 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// One connection between a coordinator and a render node: messages in both
-// directions, each framed by its length and its kind
-// (include/umbra/cluster/frame.h), over a stream of bytes that a subclass
-// moves, a TCP socket (include/umbra/cluster/tcp_transport.h) or, in the
-// tests, memory (tests/cluster/in_memory_transport.h). The framing, the locks
-// and the figures are written once, here, so every transport frames alike.
+// One connection between a coordinator and a render node. It carries
+// messages in both directions, each framed by its length and its kind
+// (include/umbra/cluster/frame.h). A subclass moves the stream of bytes
+// under it: a TCP socket (include/umbra/cluster/tcp_transport.h), or memory
+// in the tests (tests/cluster/in_memory_transport.h). This file writes the
+// framing, the locks and the figures once, so every transport frames alike.
 //
-// Each connection counts what crosses it, so that a slow link shows: the
-// messages and bytes sent and received, the time Send spent writing them,
-// waiting for room in the socket's buffer included, and the time Receive
-// spent reading a message from its first byte to its last. The time Receive
-// waits for a message to begin is idle, not transfer, and is not counted.
-// The counts are relaxed atomics, read at any time from any thread, and cost a
-// few additions and two reads of the clock per message. The bytes sent are
-// counted as each leaves, in the middle of a message too, so that a send that
-// blocks shows whether it still moves: one whose count stands still has a peer
-// that reads nothing. A transport with a link under it also gives the link's
-// state, as its kernel keeps it, which a run's hints read once per phase
+// Figures. Each connection counts what crosses it, so that a slow link
+// shows. It counts:
+//
+// - the messages and bytes sent and received;
+// - the time Send spends writing, waiting for room in the socket's buffer
+//   included;
+// - the time Receive spends reading a message, from its first byte to its
+//   last.
+//
+// The time Receive waits for a message to begin is idle, not transfer, and
+// is not counted. The counts are relaxed atomics. Any thread reads them at
+// any time. They cost a few additions and two reads of the clock per
+// message.
+//
+// The connection counts each byte sent as it leaves, in the middle of a
+// message too. So a blocked send shows whether it still moves. A send
+// whose count stands still has a peer that reads nothing.
+//
+// A transport with a link under it also gives the link's state, as its
+// kernel keeps it. A run's hints read that state once per phase
 // (docs/adr/0025-a-run-ends-with-measured-hints.md).
 
 #pragma once
@@ -45,72 +54,77 @@ namespace umbra::cluster {
 enum class ReceiveStatus : std::uint8_t {
   // A whole message.
   kMessage,
-  // No whole message within the time it was given; the part of one that
-  // arrived is kept for the next Receive.
+  // No whole message within the time given. The connection keeps the part
+  // that arrived for the next Receive.
   kTimedOut,
-  // The connection closed, by either end, between two messages. Nothing
-  // more arrives on it.
+  // Either end closed the connection between two messages. Nothing more
+  // arrives on it.
   kClosed,
 };
 
 // What a Receive gives: a message, viewed in place, or why there is none.
 struct Received {
-  // A message, a timeout or the end of the connection; kind and payload hold
-  // something only for kMessage.
+  // A message, a timeout or the end of the connection. Only kMessage fills
+  // kind and payload.
   ReceiveStatus status = ReceiveStatus::kTimedOut;
-  // The message's kind, when status is kMessage; kNone otherwise.
+  // The message's kind when status is kMessage, and kNone otherwise.
   MessageKind kind = MessageKind::kNone;
-  // The message's payload, when status is kMessage, in the connection's
-  // buffer: valid until the connection's next Receive.
+  // The message's payload when status is kMessage. It lives in the
+  // connection's buffer, and stays valid until the connection's next
+  // Receive.
   std::span<const std::byte> payload;
 };
 
-// What has crossed a connection since it opened, the greetings and every
-// frame's header included.
+// What has crossed a connection since it opened. The figures include the
+// greetings and every frame's header.
 struct ConnectionFigures {
-  // Messages Send wrote whole.
+  // The messages that Send wrote whole.
   std::uint64_t sent_messages = 0;
-  // Bytes Send has written, headers included, each counted as it leaves:
-  // those of a message still on its way, or of a Send that failed, among
-  // them. Over TCP, a byte leaves once the socket's buffer takes it.
+  // The bytes that Send has written, headers included. Each byte counts as
+  // it leaves. So the count includes the bytes of a message still on its
+  // way, and of a Send that failed. Over TCP, a byte leaves once the
+  // socket's buffer takes it.
   std::uint64_t sent_bytes = 0;
-  // Time spent in Send, from its first byte to its last, a Send that failed
-  // included: over TCP, mostly waiting for room in the socket's buffer once
-  // the link or the peer falls behind.
+  // The time spent in Send, from its first byte to its last, failed Sends
+  // included. Over TCP, it is mostly the wait for room in the socket's
+  // buffer, once the link or the peer falls behind.
   std::chrono::nanoseconds send_time{0};
-  // Messages Receive returned whole.
+  // The messages that Receive returned whole.
   std::uint64_t received_messages = 0;
-  // Bytes Receive read, headers included.
+  // The bytes that Receive read, headers included.
   std::uint64_t received_bytes = 0;
-  // Time spent in Receive while a message was arriving, from its first
-  // byte to its last: the transfer, without the wait for it to begin.
+  // The time spent in Receive while a message arrived, from its first byte
+  // to its last. It is the transfer, without the wait for it to begin.
   std::chrono::nanoseconds receive_time{0};
 };
 
-// The state of the link under a connection, as the kernel keeps it for its
-// socket (TCP_INFO, tcp(7)) and limits its buffers. TCP sends a stream as
-// segments and sends again a segment whose acknowledgement does not come
-// back in time; on a healthy link almost none is, so a share of segments
-// sent again is a link that drops or corrupts them, or a path whose MTU is
-// smaller than its ends believe.
+// The state of the link under a connection. The kernel keeps it for the
+// socket (TCP_INFO, tcp(7)), and limits the socket's buffers. TCP sends a
+// stream as segments. It retransmits a segment, sends it again, when the
+// segment's acknowledgement does not come back in time. A healthy link
+// retransmits almost none. A share of retransmitted segments means a link
+// that drops or corrupts them, or a path whose MTU is smaller than its ends
+// believe.
 struct LinkFigures {
-  // Segments sent since the connection opened, those sent again included.
+  // The segments sent since the connection opened, retransmissions
+  // included.
   std::uint64_t segments_sent = 0;
-  // Segments sent again.
+  // The segments sent again.
   std::uint64_t segments_retransmitted = 0;
   // The kernel's smoothed round trip.
   std::chrono::microseconds round_trip{0};
-  // The largest a connection's send buffer may grow on this machine,
-  // in bytes, under the kernel's limits (include/umbra/cluster/
-  // tcp_transport.h says which); none when they cannot be read.
+  // The largest that a connection's send buffer may grow on this machine,
+  // in bytes, under the kernel's limits. include/umbra/cluster/
+  // tcp_transport.h says which limits. None when they cannot be read.
   std::optional<std::uint64_t> send_buffer_ceiling;
-  // The largest a connection's receive buffer may grow, likewise.
+  // The largest that a connection's receive buffer may grow, in bytes, as
+  // for send_buffer_ceiling.
   std::optional<std::uint64_t> receive_buffer_ceiling;
 };
 
-// A framed connection. One thread may Send while another Receives; Sends
-// from several threads are serialized, a message at a time, and so are
-// Receives. Close may be called from any thread, at any time.
+// A framed connection. One thread may Send while another Receives. Sends
+// from several threads take turns, a message at a time, and so do
+// Receives. Any thread may call Close, at any time.
 class Connection {
  public:
   Connection(const Connection&) = delete;
@@ -119,42 +133,47 @@ class Connection {
   Connection& operator=(Connection&&) = delete;
   virtual ~Connection() = default;
 
-  // Sends a message of `kind`, its payload `payload`, whole. Fails with
-  // kInvalidArgument for a kind that is not one, or a payload beyond its
-  // MaxPayload, sending nothing; with kPeerGone when the peer closed or
-  // reset the connection, and kUnavailable when this end had closed it or it
-  // fails otherwise, after which it is closed. A Close during the Send fails
-  // it with either.
+  // Sends a message of `kind` whose payload is `payload`, whole. Fails as
+  // follows:
+  // - kInvalidArgument for a value that is not a kind, or a payload beyond
+  //   the kind's MaxPayload. Nothing is sent.
+  // - kPeerGone when the peer closed or reset the connection.
+  // - kUnavailable when this end had closed it, or it fails otherwise.
+  // After kPeerGone or kUnavailable the connection is closed. A Close
+  // during the Send fails it with either code.
   [[nodiscard]] std::expected<void, core::Error> Send(
       MessageKind kind, std::span<const std::byte> payload);
-  // Sends a message whose payload is `parts` one after the other, as one
-  // message, without copying them together; fails as Send.
+  // Sends one message whose payload is `parts`, one after the other,
+  // without copying them together. Fails as Send does.
   [[nodiscard]] std::expected<void, core::Error> SendParts(
       MessageKind kind, std::span<const std::span<const std::byte>> parts);
   // Waits at most `timeout` for the next message to be whole. A timeout of
-  // 0 only takes what has arrived; a transport in memory never waits. Fails
-  // with kPeerGone when the connection is reset or closes in the middle of a
-  // message, with kUnavailable when it fails otherwise, and with kOutOfRange
-  // for a frame that is not one; each way the connection is closed.
+  // 0 only takes what has arrived. A transport in memory never waits. Fails
+  // as follows, and closes the connection each way:
+  // - kPeerGone when the connection is reset, or closes in the middle of a
+  //   message;
+  // - kOutOfRange for a frame whose header is invalid;
+  // - kUnavailable when it fails otherwise.
   [[nodiscard]] std::expected<Received, core::Error> Receive(
       std::chrono::milliseconds timeout) UMBRA_LIFETIMEBOUND;
-  // Closes the connection: a Send or Receive blocked on it returns, and
-  // every later one finds it closed, at both ends. Never fails; calling it
-  // again does nothing.
+  // Closes the connection at both ends. A Send or Receive blocked on it
+  // returns, and every later one finds it closed. Never fails. A second
+  // call does nothing.
   void Close();
 
-  // The figures so far; cheap, from any thread.
+  // The figures so far. Cheap, and safe from any thread.
   [[nodiscard]] ConnectionFigures figures() const;
 
-  // The state of its link now, from any thread: a few system calls, so read
-  // once per phase. None for a transport with no link, as one in memory.
+  // The state of the link now, read from any thread. It costs a few system
+  // calls, so a caller reads it once per phase. None for a transport with
+  // no link, such as the one in memory.
   [[nodiscard]] virtual std::optional<LinkFigures> link() const;
 
  protected:
   Connection() = default;
 
-  // Whether the next WriteSome is the last of its message, so that a transport
-  // that gathers bytes knows when to send them.
+  // Whether the next WriteSome ends its message. A transport that gathers
+  // bytes then knows when to send them.
   enum class Flush : std::uint8_t {
     // More bytes of the message follow.
     kMore,
@@ -174,60 +193,61 @@ class Connection {
 
   // What a ReadSome gives: how many bytes it read, or why it read none.
   struct Chunk {
-    // Bytes, quiet or ended; bytes is nonzero only for kBytes.
+    // Bytes, quiet or ended. Only kBytes has a nonzero `bytes`.
     Stream stream = Stream::kQuiet;
-    // How many bytes arrived, at least 1 when stream is kBytes.
+    // How many bytes arrived: at least 1 when stream is kBytes.
     std::size_t bytes = 0;
   };
 
  private:
-  // Writes the first bytes of `bytes`, at least one, waiting for room as
-  // long as it takes, and gives how many; `bytes` is never empty. Fails
-  // with kPeerGone when the peer closed or reset the stream, with
-  // kUnavailable when it fails otherwise, and with either when Shut ends it.
+  // Writes the first bytes of `bytes`, at least one, and gives how many. It
+  // waits for room as long as it takes. `bytes` is never empty. Fails with
+  // kPeerGone when the peer closed or reset the stream, and with
+  // kUnavailable when it fails otherwise. When Shut ends the stream, it
+  // fails with either code.
   [[nodiscard]] virtual std::expected<std::size_t, core::Error> WriteSome(
       std::span<const std::byte> bytes, Flush flush) = 0;
-  // Reads what has arrived into `into`, at least one byte, waiting at most
-  // `wait` for the first. Fails with kPeerGone when the peer reset the
+  // Reads what has arrived into `into`, at least one byte. It waits at most
+  // `wait` for the first byte. Fails with kPeerGone when the peer reset the
   // stream, and with kUnavailable when it fails otherwise.
   [[nodiscard]] virtual std::expected<Chunk, core::Error> ReadSome(
       std::span<std::byte> into, std::chrono::nanoseconds wait) = 0;
-  // Closes the stream at both ends, waking a WriteSome or ReadSome blocked on
-  // it; called once, from any thread.
+  // Closes the stream at both ends, and wakes a WriteSome or ReadSome
+  // blocked on it. Close calls it once, from any thread.
   virtual void Shut() = 0;
 
-  // Writes every byte of `bytes`, one WriteSome after another, counting
-  // each as it leaves, under send_mutex_.
+  // Writes every byte of `bytes`, one WriteSome after another, under
+  // send_mutex_. It counts each byte as it leaves.
   [[nodiscard]] std::expected<void, core::Error> WriteAll(
       std::span<const std::byte> bytes, Flush flush)
       UMBRA_REQUIRES(send_mutex_);
-  // Writes a message's header and parts, under send_mutex_.
+  // Writes a message's header, then its parts, under send_mutex_.
   [[nodiscard]] std::expected<void, core::Error> WriteMessage(
       MessageKind kind, std::uint64_t length,
       std::span<const std::span<const std::byte>> parts)
       UMBRA_REQUIRES(send_mutex_);
-  // Reads into reader_ until its message is whole, the stream ends or
-  // `deadline` passes, under receive_mutex_.
+  // Reads into reader_ under receive_mutex_. It stops when the message is
+  // whole, the stream ends or `deadline` passes.
   [[nodiscard]] std::expected<Received, core::Error> ReadMessage(
       std::chrono::steady_clock::time_point deadline)
       UMBRA_REQUIRES(receive_mutex_);
 
   // The outcome of a Receive whose ReadSome found `stream`, kQuiet or
-  // kEnded, before the message was whole: a timeout, the end of the
-  // connection between two messages, or an error within one.
+  // kEnded, before the message was whole. The outcome is a timeout, the end
+  // of the connection between two messages, or an error within a message.
   [[nodiscard]] std::expected<Received, core::Error> Stopped(
       Stream stream) const UMBRA_REQUIRES(receive_mutex_);
 
-  // Serializes Sends, so that messages never interleave.
+  // Makes Sends take turns, so that messages never interleave.
   std::mutex send_mutex_;
-  // Serializes Receives, which share reader_.
+  // Makes Receives take turns, since they share reader_.
   std::mutex receive_mutex_;
-  // The message being received, and the last one returned until the next
-  // Receive.
+  // The message being received. It also holds the last message returned,
+  // until the next Receive.
   FrameReader reader_ UMBRA_GUARDED_BY(receive_mutex_);
   // Set by the first Close.
   std::atomic<bool> closed_{false};
-  // See ConnectionFigures; nanoseconds for the times.
+  // See ConnectionFigures. The times are in nanoseconds.
   std::atomic<std::uint64_t> sent_messages_{0};
   // See ConnectionFigures.
   std::atomic<std::uint64_t> sent_bytes_{0};

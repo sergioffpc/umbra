@@ -4,36 +4,37 @@
 // How a TcpConnection moves bytes over its socket, and how a socket gets
 // the options of its role.
 //
-// Every socket is nonblocking from its creation, so a call never waits in
-// the kernel where a deadline cannot reach it; a wait is always a poll.
+// Every socket is nonblocking from its creation. So a call never waits in
+// the kernel where a deadline cannot reach it. A wait is always a poll.
 //
-// WriteSome: send what the socket's buffer takes. When it is full, poll
-// until it has room, as long as it takes, then send again: a Close in
-// another thread shuts the socket down, which ends the poll, and the next
-// send fails.
-// MSG_NOSIGNAL turns a peer that closed into an error rather than a
-// SIGPIPE, which would end umbra.
+// WriteSome sends what the socket's buffer takes. When the buffer is full,
+// WriteSome polls until it has room, as long as it takes, then sends again.
+// A Close in another thread shuts the socket down. That ends the poll, and
+// the next send fails. MSG_NOSIGNAL turns a peer that closed into an error.
+// Without it, the peer would raise SIGPIPE, which ends umbra.
 //
 // ReadSome:
-// 1. Take what the socket holds, so that a large message streams in
-//    without a poll per read.
-// 2. Only when it holds nothing, poll for at most the wait, then take what
-//    arrived. A read of 0 bytes is the end of the stream.
+// 1. Take what the socket holds. A large message then streams in without a
+//    poll per read.
+// 2. Only when the socket holds nothing, poll for at most the wait. Then
+//    take what arrived. A read of 0 bytes is the end of the stream.
 //
-// The connection's buffers, each in turn:
-// 1. Read the kernel's limits: how far Linux grows the buffer by itself,
-//    the last value of net.ipv4.tcp_wmem or tcp_rmem, and how large a
-//    program may set it, net.core.wmem_max or rmem_max.
-// 2. When Linux grows it to kBufferBytes by itself, leave it: a buffer
-//    a program sets no longer grows, so setting it could only cap it.
-// 3. Otherwise set it to kBufferBytes when the program's limit allows
-//    it, and leave it to Linux when not, or when a limit cannot be read.
+// The connection sizes each of its two buffers in turn:
+// 1. Read the kernel's limits. The last value of net.ipv4.tcp_wmem or
+//    tcp_rmem says how far Linux grows the buffer by itself.
+//    net.core.wmem_max or rmem_max says how large a program may set it.
+// 2. When Linux grows the buffer to kBufferBytes by itself, leave it. A
+//    buffer that a program sets no longer grows, so setting it can only cap
+//    it.
+// 3. Otherwise, set the buffer to kBufferBytes when the program's limit
+//    allows. Leave it to Linux when the limit does not allow it, or when a
+//    limit cannot be read.
 // 4. Log the sizes the socket ends with.
 //
-// The link's state reads the socket's TCP_INFO, and the same limits again:
-// the ceiling of a connection's buffer is kBufferBytes when step 3
-// sets it, and else as far as Linux grows it by itself. Below
-// kBufferBytes, the kernel caps what umbra wants.
+// The link's figures read the socket's TCP_INFO, and the same limits again.
+// The ceiling of a buffer is kBufferBytes when step 3 sets it. Otherwise,
+// the ceiling is as far as Linux grows the buffer by itself. A ceiling below
+// kBufferBytes means the kernel caps what umbra wants.
 
 #include "tcp_connection.h"
 
@@ -73,8 +74,8 @@ namespace {
 using core::Error;
 using core::ErrorCode;
 
-// The connections a listening socket queues before it accepts them: a
-// cluster's render nodes may all connect at once.
+// The connections a listening socket queues before it accepts them. All
+// the render nodes of a cluster may connect at once.
 constexpr int kBacklog = 128;
 
 // The value of a socket option that is on.
@@ -83,12 +84,13 @@ constexpr int kOn = 1;
 // A poll that waits as long as it takes.
 constexpr int kForever = -1;
 
-// TCP keepalive, the backstop under the heartbeats
-// (include/umbra/cluster/tcp_transport.h): the seconds a connection is
-// idle before its first probe, the seconds between probes, and the probes
-// unanswered before the connection fails.
+// The seconds a connection is idle before TCP keepalive sends its first
+// probe. Keepalive is the backstop under the heartbeats
+// (include/umbra/cluster/tcp_transport.h).
 constexpr int kKeepIdleSeconds = 10;
+// The seconds between two keepalive probes.
 constexpr int kKeepIntervalSeconds = 5;
+// The keepalive probes that go unanswered before the connection fails.
 constexpr int kKeepProbes = 3;
 
 // Sets option `name` of `level` on `socket` to `value`.
@@ -100,7 +102,7 @@ std::expected<void, Error> SetOption(int socket, int level, int name,
   return {};
 }
 
-// Turns TCP keepalive on for `socket`, with its timings.
+// Turns TCP keepalive on for `socket`, with the timings above.
 std::expected<void, Error> KeepAlive(int socket) {
   return SetOption(socket, SOL_SOCKET, SO_KEEPALIVE, kOn)
       .and_then([socket] {
@@ -115,7 +117,7 @@ std::expected<void, Error> KeepAlive(int socket) {
       });
 }
 
-// `endpoint` as the socket calls take it.
+// Converts `endpoint` to the address type that the socket calls take.
 sockaddr_in ToSockaddr(const Endpoint& endpoint) {
   sockaddr_in address{};
   address.sin_family = AF_INET;
@@ -125,8 +127,8 @@ sockaddr_in ToSockaddr(const Endpoint& endpoint) {
   return address;
 }
 
-// The milliseconds poll waits for `wait`, rounded up, so that a wait of
-// less than a millisecond still waits.
+// The milliseconds poll waits for `wait`, rounded up. A wait of less than a
+// millisecond then still waits.
 int PollMilliseconds(std::chrono::nanoseconds wait) {
   const auto milliseconds =
       std::chrono::ceil<std::chrono::milliseconds>(wait).count();
@@ -134,10 +136,11 @@ int PollMilliseconds(std::chrono::nanoseconds wait) {
       milliseconds, 0, std::numeric_limits<int>::max()));
 }
 
-// Waits at most `milliseconds`, or forever for kForever, for `events` on
-// `socket`: whether something happened to it, its events or an error or
-// hang-up, or the errno of the failure. Interrupted waits are retried for
-// the whole time, so a signal may lengthen one.
+// Waits at most `milliseconds` for `events` on `socket`, or forever for
+// kForever. Returns whether something happened: one of the events, an
+// error or a hang-up. Returns the errno when the poll fails. The function
+// retries an interrupted wait for the whole time, so a signal may lengthen
+// the wait.
 std::expected<bool, int> HasEventWithin(int socket,
                                         decltype(pollfd::events) events,
                                         int milliseconds) {
@@ -153,18 +156,18 @@ std::expected<bool, int> HasEventWithin(int socket,
   }
 }
 
-// The kernel's limits on one of a socket's buffers, in bytes, from
+// The kernel's limits on one of a socket's buffers, in bytes, read from
 // /proc/sys/net.
 struct BufferLimits {
-  // The largest a program may set it to: net.core.wmem_max or rmem_max.
+  // The largest size a program may set: net.core.wmem_max or rmem_max.
   std::int64_t settable = 0;
-  // The largest Linux grows it to by itself: the last of net.ipv4.tcp_wmem's
-  // or tcp_rmem's three values.
+  // The largest size Linux grows the buffer to by itself. It is the last
+  // of the three values of net.ipv4.tcp_wmem or tcp_rmem.
   std::int64_t grown = 0;
 };
 
-// The last of the integers in /proc/sys/net/<path>; none when it cannot be
-// read, as in a sandbox without /proc/sys.
+// The last of the integers in /proc/sys/net/<path>. Returns none when the
+// file cannot be read, as in a sandbox without /proc/sys.
 std::optional<std::int64_t> LastValue(std::string_view path) {
   std::ifstream file(std::format("/proc/sys/net/{}", path));
   std::optional<std::int64_t> last;
@@ -174,8 +177,9 @@ std::optional<std::int64_t> LastValue(std::string_view path) {
   return last;
 }
 
-// The limits of the send buffer, for `settable` "core/wmem_max" and `grown`
-// "ipv4/tcp_wmem", or of the receive buffer; none when either is unreadable.
+// The limits of a buffer, read from the files `settable` and `grown`. For
+// the send buffer, these are "core/wmem_max" and "ipv4/tcp_wmem". Returns
+// none when either file is unreadable.
 std::optional<BufferLimits> ReadLimits(std::string_view settable,
                                        std::string_view grown) {
   const auto most = LastValue(settable);
@@ -186,16 +190,16 @@ std::optional<BufferLimits> ReadLimits(std::string_view settable,
   return BufferLimits{.settable = *most, .grown = *tuned};
 }
 
-// Whether a connection sets a buffer under `limits` itself: Linux
-// would not grow it to kBufferBytes by itself, and lets a program set
-// it that large.
+// Whether umbra sets a buffer itself under `limits`. It does when Linux
+// does not grow the buffer to kBufferBytes by itself, but lets a program
+// set it that large.
 bool IsSetByUmbra(const BufferLimits& limits) {
   return limits.grown < kBufferBytes && limits.settable >= kBufferBytes;
 }
 
-// The largest a connection's buffer grows under `limits`: what umbra
-// sets it to, or else as far as Linux grows it by itself; none when the
-// limits cannot be read.
+// The largest size a connection's buffer reaches under `limits`. It is
+// what umbra sets the buffer to, or else as far as Linux grows it by
+// itself. Returns none when the limits cannot be read.
 std::optional<std::uint64_t> Ceiling(std::optional<BufferLimits> limits) {
   if (!limits.has_value()) {
     return std::nullopt;
@@ -206,8 +210,7 @@ std::optional<std::uint64_t> Ceiling(std::optional<BufferLimits> limits) {
 }
 
 // Sets the buffer `option` (SO_SNDBUF or SO_RCVBUF) of `socket` to
-// kBufferBytes when Linux would not grow it that far by itself and lets
-// a program set it that large; see the file's description.
+// kBufferBytes when IsSetByUmbra holds. See the file's description.
 std::expected<void, Error> SizeBuffer(int socket, int option,
                                       std::optional<BufferLimits> limits) {
   if (!limits.has_value() || !IsSetByUmbra(*limits)) {
@@ -220,8 +223,8 @@ std::expected<void, Error> SizeBuffer(int socket, int option,
   return {};
 }
 
-// The size `socket` reports for its buffer `option`, which Linux doubles
-// for its bookkeeping; 0 when it cannot be read.
+// The size `socket` reports for its buffer `option`. Linux doubles the
+// size for its bookkeeping. Returns 0 when the size cannot be read.
 int BufferSize(int socket, int option) {
   int size = 0;
   socklen_t length = sizeof(size);
@@ -231,7 +234,7 @@ int BufferSize(int socket, int option) {
   return size;
 }
 
-// Sizes the connection's buffers; see the file's description.
+// Sizes the connection's buffers. See the file's description.
 std::expected<void, Error> SizeBuffers(int socket) {
   if (auto sized = SizeBuffer(socket, SO_SNDBUF,
                               ReadLimits("core/wmem_max", "ipv4/tcp_wmem"));
@@ -251,8 +254,8 @@ std::expected<void, Error> SizeBuffers(int socket) {
   return {};
 }
 
-// The errno of a connect of `socket` that is in progress, once it ends
-// within `timeout`: 0 when it connected.
+// Waits at most `timeout` for the connect of `socket` in progress. Returns
+// its errno, 0 when it connected, or ETIMEDOUT when the time runs out.
 int AwaitConnect(int socket, std::chrono::milliseconds timeout) {
   const auto ready = HasEventWithin(socket, POLLOUT, PollMilliseconds(timeout));
   if (!ready.has_value()) {
@@ -269,10 +272,14 @@ int AwaitConnect(int socket, std::chrono::milliseconds timeout) {
   return error;
 }
 
-// Whether a socket call that failed with `error` found its peer gone: nothing
-// listens at its address (ECONNREFUSED), or it closed or reset the connection,
-// which the first call after the reset reads as ECONNRESET and a later send as
-// EPIPE. A send that this end's own Shut interrupts reads EPIPE too (send(2)).
+// Whether a socket call that failed with `error` found its peer gone. The
+// errno says which case:
+//
+// - ECONNREFUSED: nothing listens at the peer's address;
+// - ECONNRESET: the first call after the peer closed or reset the
+//   connection;
+// - EPIPE: a later send after that, or a send that this end's own Shut
+//   interrupts (send(2)).
 bool IsPeerGone(int error) {
   return error == ECONNREFUSED || error == ECONNRESET || error == EPIPE;
 }
@@ -298,8 +305,8 @@ std::expected<int, Error> OpenSocket() {
 }
 
 std::expected<std::uint16_t, Error> Listen(int socket, const Endpoint& where) {
-  // A coordinator started again at once takes its port back, while the
-  // connections of the last one wait out TIME_WAIT.
+  // SO_REUSEADDR lets a coordinator that starts again at once take its
+  // port back. The old coordinator's connections still wait out TIME_WAIT.
   if (setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &kOn, sizeof(kOn)) != 0) {
     return std::unexpected(SocketError("setsockopt", errno));
   }

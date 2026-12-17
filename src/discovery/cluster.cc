@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The checks and descriptions of what a coordinator and its render nodes share,
-// declared in include/umbra/discovery/cluster.h.
+// The checks and descriptions of what a coordinator and its render nodes
+// share, declared in include/umbra/discovery/cluster.h.
 
 #include "umbra/discovery/cluster.h"
 
@@ -35,15 +35,15 @@ using ::umbra::discovery::internal::kMaxLabel;
 // The ASCII DEL, a control character like those below the space.
 constexpr char kDelete = '\x7f';
 
-// Whether `byte` is an ASCII control character, which RFC 6763 (section
-// 4.1.1) keeps out of instance names.
+// Whether `byte` is an ASCII control character. RFC 6763 (section 4.1.1)
+// keeps those out of instance names.
 bool IsControl(char byte) {
   return static_cast<unsigned char>(byte) < static_cast<unsigned char>(' ') ||
          byte == kDelete;
 }
 
-// Room for the longest host name POSIX allows, 255 bytes, and its NUL;
-// Linux allows 64.
+// Room for the longest host name that POSIX allows, 255 bytes, and its NUL.
+// Linux allows 64 bytes.
 constexpr std::size_t kHostNameBytes = 256;
 
 }  // namespace
@@ -91,8 +91,8 @@ std::string Describe(const Coordinator& coordinator) {
 }
 
 std::expected<std::string, Error> HostLabel() {
-  // One byte more than gethostname may fill, so that the name always ends
-  // in a NUL, even when the system cut it.
+  // The buffer has one byte more than gethostname may fill. So the name
+  // always ends in a NUL, even when the system cuts it.
   std::array<char, kHostNameBytes + 1> name{};
   if (gethostname(name.data(), name.size() - 1) != 0) {
     return std::unexpected(

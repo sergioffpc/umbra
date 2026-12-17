@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The build of this umbra, as its greetings carry it: its version and its
-// commit, as core reports them. It has a file of its own, apart from
-// transport.cc, so that the fuzz target of the handshake (fuzz/CMakeLists.txt),
-// which compiles transport.cc without core's version, links without it.
+// The build of this umbra, as its greetings carry it: the version and the
+// commit that core reports. ThisBuild has a file of its own, apart from
+// transport.cc. The fuzz target of the handshake (fuzz/CMakeLists.txt)
+// compiles transport.cc without core's version. It then links without
+// ThisBuild.
 
 #include <string>
 
