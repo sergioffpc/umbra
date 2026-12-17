@@ -22,7 +22,8 @@ is one forge command, with these exceptions:
 - pushing an image;
 - reporting a read-only token;
 - the scans of the vulnerabilities workflow, which the scanners' own
-  actions run.
+  actions run;
+- the analyses of the codeql workflow, which CodeQL's own actions run.
 
 A step that checks an image runs the forge command inside it. It uses
 `docker run` on a read-only mount of the checkout and `python3 -B`, so that
@@ -275,6 +276,20 @@ A push to `develop` or `main` runs every job over every file.
   An OSV-Scanner package ignored whole, in `[[PackageOverrides]]`, needs
   the same reason. `python3 -m forge deps --vulnerability-ignores`, a job
   of the workflow, fails on an entry without them.
+- The `codeql` workflow analyzes the workflows, the C++ and the Python
+  with CodeQL's security-extended queries. It runs on every pull request
+  into `develop` or `main`, on every push to them, and every week. Each
+  finding is a code scanning alert.
+  - It replaces CodeQL's default setup, which analyzes no pull request
+    into `main`. OpenSSF Scorecard's SAST check counts a commit as analyzed
+    only when the head of its pull request is. So the commits of a release
+    pull request count only when this workflow analyzes them.
+  - The default setup stays disabled, in Settings, Code security, CodeQL
+    analysis. Code scanning refuses the workflow's results while it is
+    enabled.
+  - It analyzes C++ without a build (`build-mode: none`), as the default
+    setup does. The workflow then needs neither the deps image nor a
+    compiler cache.
 - The deps workflow rebuilds the dependency images only when third-party,
   Docker or dependency build inputs change. It builds each image twice,
   natively, on an amd64 and on an arm64 runner, each with its own build
