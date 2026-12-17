@@ -35,9 +35,9 @@ namespace {
 // commit's nine numbers, its products' count and its waiting.
 constexpr std::uint64_t kDeviceFiguresBytes =
     std::uint64_t{8} + 1 + (std::uint64_t{9} * 8) + 8 + 8;
-// The bytes of a device's render of a product: its passes, its batches and
-// three times.
-constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{5} * 8;
+// The bytes of a device's render of a product: its passes, its batches,
+// three times and its samples dropped.
+constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{6} * 8;
 
 // A time of the figures, as its seconds.
 void PutTime(WireWriter& out, std::chrono::duration<double> time) {
@@ -228,6 +228,23 @@ core::SystemFigures GetSystem(WireReader& wire) {
   return system;
 }
 
+// Writes `device` into `out`, as GetDevice reads it.
+void PutDevice(WireWriter& out, const DeviceFigures& device) {
+  out.PutString(device.name);
+  out.Put(device.fit);
+  PutCommit(out, device.commit);
+  out.Put<std::uint64_t>(device.products.size());
+  for (const DeviceProductFigures& product : device.products) {
+    out.PutPasses(product.passes);
+    out.PutPasses(product.batches);
+    PutTime(out, product.batch_time);
+    PutTime(out, product.time);
+    PutTime(out, product.waiting);
+    out.Put(product.dropped_samples);
+  }
+  PutTime(out, device.waiting);
+}
+
 DeviceFigures GetDevice(WireReader& wire) {
   DeviceFigures device;
   device.name = wire.GetString();
@@ -242,6 +259,7 @@ DeviceFigures GetDevice(WireReader& wire) {
     rendered.batch_time = GetTime(wire);
     rendered.time = GetTime(wire);
     rendered.waiting = GetTime(wire);
+    rendered.dropped_samples = wire.Get<std::uint64_t>();
   }
   device.waiting = GetTime(wire);
   return device;
@@ -259,18 +277,7 @@ void PutFigures(WireWriter& out, const RenderNodeFigures& figures) {
   PutTime(out, figures.commit);
   out.Put<std::uint64_t>(figures.devices.size());
   for (const DeviceFigures& device : figures.devices) {
-    out.PutString(device.name);
-    out.Put(device.fit);
-    PutCommit(out, device.commit);
-    out.Put<std::uint64_t>(device.products.size());
-    for (const DeviceProductFigures& product : device.products) {
-      out.PutPasses(product.passes);
-      out.PutPasses(product.batches);
-      PutTime(out, product.batch_time);
-      PutTime(out, product.time);
-      PutTime(out, product.waiting);
-    }
-    PutTime(out, device.waiting);
+    PutDevice(out, device);
   }
   PutTime(out, figures.film_wait);
   PutOptional(out, figures.send_buffer_ceiling);

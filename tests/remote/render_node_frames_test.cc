@@ -169,7 +169,8 @@ class LoggedStage final : public NodeStage {
                                .batches = 7,
                                .batch_time = render::PhaseTime(0.25),
                                .time = render::PhaseTime(2.0),
-                               .waiting = render::PhaseTime(0.25)}};
+                               .waiting = render::PhaseTime(0.25),
+                               .dropped_samples = 0}};
     finished_ = rendering_;
     return {};
   }

@@ -74,6 +74,7 @@ DeviceProductFigures ProductFiguresOf(
       .batch_time = rendered.batch_time,
       .time = rendered.time,
       .waiting = rendered.waiting,
+      .dropped_samples = rendered.dropped_samples,
   };
 }
 

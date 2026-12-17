@@ -49,7 +49,7 @@
 // The size. The buffer must fit in the core's second cache, the L2, beside
 // the BVH nodes that the rays visit. An L2 holds 512 KiB on the smallest
 // processors umbra is built for. So the buffer takes at most 288 KiB of it,
-// a little over half. That leaves the BVH nodes 224 KiB. It holds
+// a little over half: 9/16. That leaves the BVH nodes 224 KiB. It holds
 // kPathsPerWave paths of about 280 bytes each. A path keeps its first
 // surface to the end, so that its sample is judged whole
 // (include/umbra/integrator/pixel_sums.h).

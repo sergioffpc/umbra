@@ -230,12 +230,14 @@ RenderNodeFigures SomeFigures() {
                     .batches = 5,
                     .batch_time = std::chrono::duration<double>(0.5),
                     .time = std::chrono::duration<double>(3.0),
-                    .waiting = std::chrono::duration<double>(0.125)},
+                    .waiting = std::chrono::duration<double>(0.125),
+                    .dropped_samples = 37},
                    {.passes = 4,
                     .batches = 1,
                     .batch_time = std::chrono::duration<double>(1.0),
                     .time = std::chrono::duration<double>(1.0),
-                    .waiting = {}}},
+                    .waiting = {},
+                    .dropped_samples = 0}},
       .waiting = std::chrono::duration<double>(0.375)};
   cpu.commit.held_bytes = 1'288'490'188;
   cpu.commit.tlas_time = std::chrono::duration<double>(0.004);
@@ -284,6 +286,7 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
             sent.devices.at(0).products.at(0).batch_time);
   EXPECT_EQ(cpu.products.at(0).waiting,
             sent.devices.at(0).products.at(0).waiting);
+  EXPECT_EQ(cpu.products.at(0).dropped_samples, 37U);
   EXPECT_EQ(cpu.products.at(1).time, sent.devices.at(0).products.at(1).time);
   EXPECT_EQ(cpu.waiting, sent.devices.at(0).waiting);
   EXPECT_EQ(read.devices.at(1).name, "gpu0");
