@@ -126,6 +126,8 @@ Sources (`src/delegate/`):
   - `commit_cameras.h`, `commit_textures.h`, `commit_materials.h`,
     `commit_geometry.h`, `commit_lights.h`: what a commit gives the devices
     of each kind, from the synced prims and the ledger.
+    `commit_cameras.h` also warns of a camera whose exposure scale is not
+    finite and positive, which renders at a scale of 1.
   - `commit_products.h`: the render products the render settings commit, as
     the coordinator writes them. It describes the settings prim to `render`,
     which converts it (`include/umbra/render/settings_products.h`). It
