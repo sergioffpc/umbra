@@ -568,6 +568,17 @@ class EndToEndTest : public testing::Test {
     return {std::move(ended), Contents(output)};
   }
 
+  // Runs `umbra stats <arguments>`. Returns how it ended, and its stdout.
+  std::pair<Ended, std::string> Stats(std::vector<std::string> arguments) {
+    arguments.insert(arguments.begin(), "stats");
+    const std::filesystem::path output =
+        directory_ / std::format("stats-{}.txt", renders_);
+    Umbra umbra(std::move(arguments),
+                directory_ / std::format("stats-{}.log", renders_++), output);
+    Ended ended = umbra.Wait();
+    return {std::move(ended), Contents(output)};
+  }
+
   // Starts `umbra join <options>`. Its stderr goes to a file named after
   // `name`.
   std::unique_ptr<Umbra> Join(std::string_view name,
@@ -1026,6 +1037,32 @@ TEST_F(EndToEndTest, TheRunDirectoryIsNamedAfterTheFramesAndTheStep) {
   EXPECT_TRUE(std::filesystem::exists(FrameOf("run", "1-3", 2)));
   EXPECT_TRUE(std::filesystem::exists(FrameOf("run", "1-3x2", 3)));
   EXPECT_FALSE(std::filesystem::exists(FrameOf("run", "1-3x2", 2)));
+}
+
+// A render ends with the command that shows its stats report. `umbra stats`
+// shows the run's totals with a line per frame, and one frame's render
+// node in detail.
+TEST_F(EndToEndTest, StatsShowsTheReportOfTheRunARenderNames) {
+  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
+  const Ended render = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(render.status, 0) << render.errors;
+  const std::string run = RunOf("run", "1-3").string();
+  EXPECT_TRUE(render.errors.contains(std::format("Stats: umbra stats {}", run)))
+      << render.errors;
+
+  const auto [ended, totals] = Stats({run});
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(totals.contains("Frames 1 to 3: 3 frames in ")) << totals;
+  EXPECT_TRUE(totals.contains("\nFrame 2: ")) << totals;
+
+  const auto [shown, frame] = Stats({"--frame=2", "--node=1", run});
+  ASSERT_EQ(shown.status, 0) << shown.errors;
+  EXPECT_TRUE(frame.contains("\nFrame 2: ")) << frame;
+  EXPECT_TRUE(frame.contains("\n  Device cpu0 (cpu): fits\n")) << frame;
+
+  const auto [refused, nothing] = Stats({"--node=1", run});
+  EXPECT_EQ(refused.status, 2) << refused.errors;
+  EXPECT_TRUE(nothing.empty()) << nothing;
 }
 
 // `umbra encode` refuses a frame that two runs both hold, and frames with

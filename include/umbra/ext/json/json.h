@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to nlohmann/json, which writes JSON for umbra. A tree of plain
-// umbra values goes in, and one line of compact JSON comes out. No
-// exception reaches the caller. The bridge writes JSON and never parses it.
-// This file owns umbra's JSON value.
+// The bridge to nlohmann/json, which writes and reads JSON for umbra. A tree
+// of plain umbra values goes in, and one line of compact JSON comes out. A
+// JSON text goes in, and the same tree comes out. No exception reaches the
+// caller. This file owns umbra's JSON value.
 //
 // JSON (RFC 8259) has six kinds of value:
 // - null;
@@ -39,6 +39,9 @@
 //   section 3.9 (U+FFFD Substitution of Maximal Subparts). It gives the
 //   replacement of ill-formed UTF-8.
 // - "JSON Lines", https://jsonlines.org/. It gives one JSON text per line.
+//
+// `umbra stats` reads the stats report with Parse
+// (docs/adr/0073-umbra-stats-shows-a-runs-report.md).
 
 #pragma once
 
@@ -165,6 +168,20 @@ inline Value::Value(Object members) : data_(std::move(members)) {}
 // when memory runs out.
 [[nodiscard]] std::expected<std::string, core::Error> Serialize(
     const Value& value);
+
+// Parses `text`, one JSON text, into a value. An object keeps its members in
+// the text's order. An integer of the text is unsigned when it is not
+// negative, and signed otherwise. Any other number is a double. Fails with
+// kInvalidArgument, naming the line and column at fault, when `text` is not
+// one JSON text of valid UTF-8, or nests arrays and objects more than 64
+// levels deep. Fails with kUnavailable when memory runs out.
+[[nodiscard]] std::expected<Value, core::Error> Parse(std::string_view text);
+
+// The value of the member `name` of `object`, or null when `object` is not
+// an object or has no such member. With a name given twice, the first
+// member wins, as in Serialize.
+[[nodiscard]] const Value* UMBRA_NULLABLE
+Find(const Value& object UMBRA_LIFETIMEBOUND, std::string_view name);
 
 }  // namespace umbra::ext::json
 

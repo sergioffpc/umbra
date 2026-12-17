@@ -19,6 +19,17 @@ target_include_directories(umbra_app_diagnostics PUBLIC
 target_link_libraries(umbra_app_diagnostics PUBLIC umbra::core)
 umbra_apply_settings(umbra_app_diagnostics)
 
+# How `umbra stats` reads a run's stats files and lays out their figures
+# (docs/adr/0073-umbra-stats-shows-a-runs-report.md). A library of its own,
+# so that tests/umbra/ checks the text.
+add_library(umbra_app_stats STATIC stats_files.cc stats_view.cc)
+target_include_directories(umbra_app_stats PUBLIC
+                           "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(umbra_app_stats PUBLIC umbra::core umbra::coordinator
+                                             umbra::render
+                                             umbra::ext::json)
+umbra_apply_settings(umbra_app_stats)
+
 umbra_add_executable(umbra
                      SOURCES main.cc bash_completion.cc
                              command_line.cc
@@ -27,7 +38,7 @@ umbra_add_executable(umbra
                              commands/help.cc commands/join.cc
                              commands/list_devices.cc commands/render.cc
                              commands/render_request.cc commands/run_plan.cc
-                             commands/version.cc
+                             commands/stats.cc commands/version.cc
                              cpu_check.cc crash_report.cc device_listing.cc devices.cc
                              frames.cc movies.cc node_stage.cc
                              stack_trace.cc stats_report.cc tev.cc
@@ -46,7 +57,8 @@ set_source_files_properties(cpu_check.cc PROPERTIES
                               "-march=${UMBRA_ARCH_BASELINE}"
                             COMPILE_DEFINITIONS "UMBRA_ARCH=\"${UMBRA_ARCH}\"")
 target_include_directories(umbra PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(umbra PRIVATE absl::symbolize umbra_app_diagnostics)
+target_link_libraries(umbra PRIVATE absl::symbolize umbra_app_diagnostics
+                                    umbra_app_stats)
 set_target_properties(umbra PROPERTIES
                       RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 if(UMBRA_GPU_ENABLED)

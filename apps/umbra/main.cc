@@ -10,6 +10,7 @@
 // - `umbra devices` lists the devices umbra can render on (list_devices.h);
 // - `umbra render` renders a scene on them (render.h). It is the coordinator
 //   of its own render node and of a cluster's render nodes;
+// - `umbra stats` shows the stats report of a run (stats.h);
 // - `umbra join` joins a cluster and renders for its coordinator (join.h);
 // - `umbra encode` encodes the frames of a run into movies (encode.h);
 // - `umbra version`, or `umbra --version`, shows the version (version.h);
@@ -46,8 +47,8 @@
 //    b. The thread stacks (thread_stacks.h). SIGUSR1 writes where every
 //       thread is, and umbra carries on. SIGQUIT (Ctrl-\) writes the same
 //       and ends umbra.
-// 5. Answer --help, --version, `help`, `version`, `completion` and a
-//    command's -h. These touch neither the hardware nor the libraries.
+// 5. Answer --help, --version, `help`, `version`, `completion`, `stats` and
+//    a command's -h. These touch neither the hardware nor the libraries.
 // 6. For a command that does work, check that the environment holds
 //    USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1. With it, every process of a
 //    cluster names a stage's native instance prototypes alike. Without it,
@@ -63,6 +64,7 @@
 #include <cstdlib>
 #include <expected>
 #include <format>
+#include <optional>
 #include <print>
 #include <span>
 #include <string>
@@ -76,6 +78,7 @@
 #include "commands/join.h"
 #include "commands/list_devices.h"
 #include "commands/render.h"
+#include "commands/stats.h"
 #include "commands/version.h"
 #include "crash_report.h"
 #include "log_output.h"
@@ -192,8 +195,10 @@ std::expected<void, Error> CheckDeterministicPrototypes() {
                   kDeterministicPrototypes, found)));
 }
 
-// Runs the command, or shows its help when -h is given.
-int Run(const ParsedCommand& global, const ParsedCommand& command) {
+// Runs `command` when it touches neither the hardware nor the libraries: a
+// command's -h, `help`, `completion`, `version` and `stats`. Returns none
+// for a command that does work.
+std::optional<int> RunWithoutWork(const ParsedCommand& command) {
   if (command.Count("help") > 0) {
     const auto* const spec =
         std::ranges::find(kCommands, command.name(), &CommandSpec::name);
@@ -209,6 +214,17 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
   if (command.name() == "version") {
     umbra::commands::PrintVersion(command);
     return umbra::commands::kExitSuccess;
+  }
+  if (command.name() == "stats") {
+    return umbra::commands::Stats(command);
+  }
+  return std::nullopt;
+}
+
+// Runs the command, or shows its help when -h is given.
+int Run(const ParsedCommand& global, const ParsedCommand& command) {
+  if (const auto status = RunWithoutWork(command); status.has_value()) {
+    return *status;
   }
   // A command that does work checks its environment before it touches
   // OpenUSD. Then it names oneTBB's pool threads before any starts. A render

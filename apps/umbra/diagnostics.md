@@ -168,6 +168,10 @@ is numbered as the files of a product named `$F4` are, with its fraction
 kept: `stats.0001.json`, `stats.0012.5.json`. A render of the default time
 writes `stats.json`.
 
+`umbra stats` shows a run's files for people to read (see
+[Reading a run's figures](README.md#reading-a-runs-figures)). A script reads
+the files themselves:
+
 ```sh
 umbra render scene.usda --settings=/Render/final --frames=1..24
 jq '.render_seconds' renders/scene/final/1-24/stats.*.json   # each frame's render time
