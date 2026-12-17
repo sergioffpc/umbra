@@ -14,14 +14,12 @@ line. You give it a USD stage. Umbra renders the render products that the
 stage's render settings describe, frame by frame. It writes each product as
 an OpenEXR file, with its color, albedo, normals, depth and denoised color.
 
-![The Cornell box, rendered by umbra](docs/images/cornell_box.png)
+![A scene rendered by umbra's latest release](docs/images/showcase.png)
 
-The Cornell box of [examples/cornell_box.usda](examples/cornell_box.usda),
-as umbra 0.5.0 renders it on the CPU. It shows 256 samples per pixel,
-denoised. The red and green walls tint the blocks and the floor: the light
-bounces from surface to surface. The rect light on the ceiling casts soft
-shadows. The PNG is the denoised color, through the ACES 2.0 SDR view for
-sRGB.
+This image shows what the latest release renders. Each release renders
+[examples/showcase.usda](examples/showcase.usda) again, and the scene grows
+with what the release adds. The image is the denoised color, through the
+ACES 2.0 SDR view for sRGB.
 
 Umbra renders on every NUMA node of the machine at once, or on the ones you
 choose. You can watch the frames clear up, pass by pass, in

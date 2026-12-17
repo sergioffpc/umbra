@@ -23,7 +23,13 @@ from. See
     pixel. The product holds the color, albedo, normal, depth and denoised
     color.
 
-To render it on every device, from a directory of your own:
+- `showcase.usda`: the scene of the README's image, which shows what the
+  latest release renders. Each release changes it to show what it adds.
+  Here, it is the Cornell box, with its product named `showcase.exr`.
+  `python3 -m forge release --showcase` renders it into
+  `docs/images/showcase.png`.
+
+To render the Cornell box on every device, from a directory of your own:
 
 ```sh
 umbra render <repository>/examples/cornell_box.usda
