@@ -21,9 +21,9 @@ steps:
 4. It writes its render products as OpenEXR files, denoised, with
    checkpoints to suspend and resume a run.
 
-umbra does not have an integrator that shades light yet. `color` holds the
-unlit base color of what each camera ray meets first (see the README's
-*Status*). penumbra is umbra's render farm manager. It queues jobs across
+umbra shades light on its CPU devices. A path tracer carries light from the
+lights to the camera, over any number of matte surfaces. Its GPU devices
+compute no light yet (see the README's *Status*). penumbra is umbra's render farm manager. It queues jobs across
 hosts, and runs each task of a job as a container of umbra's release image
 (see the README's *penumbra, umbra's render farm*).
 
@@ -36,11 +36,12 @@ Each release so far laid one part:
 - 0.3.0 gave umbra a render farm manager.
 - 0.4.0 laid the ground the integrator is written on. The build, rather
   than review, catches the integrator's mistakes.
+- 0.5.0 rendered light end to end on the CPU.
 
 [#100](https://github.com/sergioffpc/umbra/issues/100) maps the integrator. It is a wavefront path tracer. Its math is
 written once and compiled for the CPU and for CUDA. Each kind of device
 schedules it its own way ([ADR 0071](docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
-Its issues open the next three releases. Each later release builds on what
+Its issues open 0.5.0 and the next two releases. Each later release builds on what
 the one before it renders. Within a release, the order below is the order of
 the work.
 
@@ -115,6 +116,8 @@ The integrator's decision is recorded already ([#101](https://github.com/sergiof
    ([#733](https://github.com/sergioffpc/umbra/issues/733)).
 
 ### [0.5.0: the path tracer on the CPU](https://github.com/sergioffpc/umbra/milestone/1)
+
+**Released on 2026-12-17.**
 
 umbra shades light end to end on `cpu0`.
 

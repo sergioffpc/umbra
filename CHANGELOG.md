@@ -8,6 +8,71 @@ Before 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+### ⚠ Breaking Changes
+
+- Call the top-level acceleration structure the TLAS
+- Leave the GPU devices out of renders
+
+### Added
+
+- **coordinator:** Give each figure of the frame summary its own line
+- **coordinator:** Give each figure of the cluster map its own line
+- **render:** Give the container hints' remedies for Podman alone
+- **discovery:** Say the coordinator's build in its TXT record
+- Give the Cornell box's white surfaces colors of their own
+- **core:** Type quantities, indices, counts and fractions
+- **math:** Type angles and lengths by their unit
+- **sampling:** Type densities by their measure
+- Fuzz the IES, TILT and checkpoint parsers
+- **device:** Size each device's batches to about 100 ms
+- **device:** Leave the last passes to every device
+- **core:** State the contracts of the rendering code
+- **spectrum:** Uplift colors and reduce spectra to XYZ
+- **integrator:** Carry paths as four wavelengths
+- **render:** Tag products with their chromaticities
+- **math:** Bound how far a point rounds off its surface
+- **sampling:** Choose among weights
+- **spectrum:** Tint a light by its color temperature
+- **light:** Sample the lights that have a shape
+- **material:** Add the fallback material's BSDF
+- **integrator:** Estimate the direct light of a first hit
+- **integrator:** Sample the direct light of a surface
+- **device:** Render direct light on the CPU
+- **delegate:** Warn of the lights that no device samples
+- **material:** Sample the fallback material's BSDF
+- **sampling:** Carry the ratios of a path's densities to the hero's
+- **light:** Give the density of a point a ray met on a light
+- **integrator:** Weigh the light a path finds by MIS at each vertex
+- **integrator:** End paths by Russian roulette
+- **integrator:** Follow a path from vertex to vertex
+- **device:** Bounce the paths of a CPU device
+- **light:** Sample point, distant and dome lights
+- **film:** Apply the camera's physical exposure
+- **integrator:** Drop the samples that are not finite
+- **coordinator:** Report the samples each device drops
+
+### Fixed
+
+- **core:** Document the operators and widen the nvcc check
+- **device:** Hold a distant light's angle apart from a light's size
+- **cluster:** Size the socket buffers through std::chrono
+- **cluster:** Tell a coordinator that is gone from a silent one
+- Give samples per pixel and pass counts one width each
+- **sampling:** Draw each frame's samples by its number in the run
+- **math:** Close the gaps of the angle and length lint
+- **resume:** Refuse a product beyond a checkpoint's parts
+- **delegate:** Refuse an IES profile by its counts before reading it
+- **light:** Keep the normal of a small shape far away
+- **lint:** Quote the readability table's headers for Python before 3.12
+- **lint:** Name the readability table's headers instead of quoting them
+
+### Performance
+
+- **device:** Render a CPU device's batches in tiles
+- **integrator:** Play Russian roulette from the second bounce
+
 ## [0.4.0] - 2026-12-14
 
 ### Added
