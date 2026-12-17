@@ -107,7 +107,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline device::Xyz SeenOf(
 // Pass s of frame f draws from the sampler of (column, row, frame f, index
 // s). So a pixel gets the same samples on every device, whichever device
 // renders the pass. Another frame gives other samples. An empty batch keeps
-// no sample, and UpdateMean ignores it.
+// no sample.
 template <typename Trace>
 UMBRA_HOST_DEVICE [[nodiscard]] inline PixelSums PlaceholderPixel(
     const PixelSampling& sampling, std::int32_t column, std::int32_t row,

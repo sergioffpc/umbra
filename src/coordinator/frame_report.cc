@@ -230,6 +230,15 @@ Value DeviceProductOf(const remote::DeviceProductFigures& product) {
   };
 }
 
+// The samples `device` dropped over the frame, summed over its products.
+std::uint64_t DroppedBy(const remote::DeviceFigures& device) {
+  std::uint64_t dropped = 0;
+  for (const remote::DeviceProductFigures& product : device.products) {
+    dropped += product.dropped_samples;
+  }
+  return dropped;
+}
+
 // A device's part of the frame on a render node. It holds the device's name
 // and kind, its fit and its commit. It also holds its passes and render of
 // each product, and its time waiting for work.
@@ -238,12 +247,10 @@ Value DeviceOf(const remote::DeviceFigures& device,
   const auto found =
       std::ranges::find(joined, device.name, &remote::NodeDevice::name);
   std::uint64_t passes = 0;
-  std::uint64_t dropped = 0;
   Array products;
   products.reserve(device.products.size());
   for (const remote::DeviceProductFigures& product : device.products) {
     passes += product.passes;
-    dropped += product.dropped_samples;
     products.emplace_back(DeviceProductOf(product));
   }
   return Object{
@@ -264,7 +271,7 @@ Value DeviceOf(const remote::DeviceFigures& device,
           }),
       },
       {.name = "passes", .value = passes},
-      {.name = "dropped_samples", .value = dropped},
+      {.name = "dropped_samples", .value = DroppedBy(device)},
       {.name = "products", .value = std::move(products)},
       {.name = "waiting_seconds", .value = SecondsOf(device.waiting)},
   };
@@ -358,15 +365,6 @@ Value ProductOf(const ProductReport& product) {
   }
   members.push_back({.name = "write", .value = render::WriteOf(product.write)});
   return members;
-}
-
-// The samples `device` dropped over the frame, summed over its products.
-std::uint64_t DroppedBy(const remote::DeviceFigures& device) {
-  std::uint64_t dropped = 0;
-  for (const remote::DeviceProductFigures& product : device.products) {
-    dropped += product.dropped_samples;
-  }
-  return dropped;
 }
 
 // The name of the frame of `report` in a log line: "Frame 1001", or "Frame

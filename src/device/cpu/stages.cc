@@ -37,7 +37,6 @@
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <tuple>
 
 #include "held.h"
 #include "paths.h"
@@ -414,13 +413,13 @@ void TraceShadowRays(const RenderState& state, PathBuffer& paths)
 void GatherSamples(const RenderState& state, const Wave& wave,
                    PathBuffer& paths) [[clang::nonblocking]] {
   for (std::uint32_t path = 0; path < wave.paths(); ++path) {
-    std::ignore = At(paths.sums, path % wave.block.pixels)
-                      .Add({
-                          .seen = spectrum::ToXyz(At(paths.light, path),
-                                                  At(paths.wavelengths, path),
-                                                  TablesOf(state)),
-                          .first = At(paths.first, path),
-                      });
+    At(paths.sums, path % wave.block.pixels)
+        .Add({
+            .seen =
+                spectrum::ToXyz(At(paths.light, path),
+                                At(paths.wavelengths, path), TablesOf(state)),
+            .first = At(paths.first, path),
+        });
   }
 }
 

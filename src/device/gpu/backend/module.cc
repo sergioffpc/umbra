@@ -237,11 +237,11 @@ ModuleStatus PrepareRender(ModuleDevice* const gpu,
 ModuleStatus RenderPasses(ModuleDevice* const gpu, device::PassBatch batch,
                           std::uint32_t rendered,
                           std::uint64_t* const dropped) {
-  auto rendered_passes = gpu->RenderPasses(batch, rendered);
-  if (!rendered_passes.has_value()) {
-    return FailedStatus(rendered_passes.error());
+  const auto dropped_samples = gpu->RenderPasses(batch, rendered);
+  if (!dropped_samples.has_value()) {
+    return FailedStatus(dropped_samples.error());
   }
-  *dropped = *rendered_passes;
+  *dropped = *dropped_samples;
   return {};
 }
 

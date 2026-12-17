@@ -16,11 +16,11 @@
 // and base color count as 0.
 //
 // A sample that is not finite is dropped whole, before it reaches the sums.
-// A NaN or an infinity comes from a fault, in a shader or in the scene. Once
-// summed, it would stay in the pixel's running mean for good, and in every
-// film that folds the pixel in. So a sample with one such value in any of
-// its quantities leaves every quantity, and the count, as they were. The
-// infinite distance of a path that meets nothing is a value, and is kept.
+// A NaN or an infinity comes from a fault, in a shader or in the scene. The
+// film cannot take one in (include/umbra/film/accumulation.h). So a sample with
+// one such value in any of its quantities leaves every quantity, and the count,
+// as they were. The infinite distance of a path that meets nothing is a value,
+// and is kept.
 //
 // Dropping a sample keeps the pixel unbiased. The samples of a pixel are
 // independent, and each is an unbiased estimate of the pixel. So the mean of
@@ -76,14 +76,6 @@ struct PathSample {
   FirstSurface first;
 };
 
-// Whether a pixel's sums took a sample in.
-enum class SampleFate : std::uint8_t {
-  // Every value of the sample is finite, but for the distance of a miss.
-  kKept,
-  // The sample holds a NaN or an infinity, and leaves the sums as they were.
-  kDropped,
-};
-
 namespace pixel_sums_internal {
 
 // Whether each of `numbers` is finite.
@@ -114,10 +106,10 @@ class PixelSums {
   // Adds `sample` to the sums, unless it is not finite. A sample dropped
   // leaves every sum and the count of samples as they were, and counts as
   // dropped. See the file's description.
-  UMBRA_HOST_DEVICE SampleFate Add(const PathSample& sample) UMBRA_NONBLOCKING {
+  UMBRA_HOST_DEVICE void Add(const PathSample& sample) UMBRA_NONBLOCKING {
     if (!pixel_sums_internal::IsSummable(sample)) {
       ++dropped_;
-      return SampleFate::kDropped;
+      return;
     }
     ++samples_;
     // A sum that holds an infinite distance stays infinite whatever finite
@@ -126,12 +118,10 @@ class PixelSums {
     normal_ = normal_ + sample.first.normal;
     Add(sample.first.base_color, albedo_);
     Add(sample.seen.xyz, seen_);
-    return SampleFate::kKept;
   }
 
   // The mean over the samples kept. Alpha is always 1. When none was kept,
-  // every other value is 0, and the film's running mean takes nothing from
-  // the pixel.
+  // every other value is 0. The film weighs the mean by samples().
   UMBRA_HOST_DEVICE [[nodiscard]] film::PixelValue Mean() const
       UMBRA_NONBLOCKING {
     const float scale =

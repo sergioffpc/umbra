@@ -133,7 +133,8 @@ Public headers (`include/umbra/device/`):
 - `batch_log.h`: `BatchLog`, a device's record of the batches it renders of
   a product. It records each batch's first pass, passes and time, for the
   trace that the render pass writes after the render. It also sums their
-  counts and times, for the frame's figures.
+  counts and times, and the samples the device dropped as not finite, for
+  the frame's figures.
 - `host_film.h`: the device film in host memory, `HostFilm`, and the merge
   of device films
   (`docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md`,

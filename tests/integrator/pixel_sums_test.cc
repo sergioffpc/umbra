@@ -50,8 +50,8 @@ PathSample Miss() { return {.seen = {.xyz = {4.0F, 4.0F, 4.0F}}, .first = {}}; }
 // infinite distance, since one ray met nothing.
 TEST(PixelSumsTest, IsTheMeanOfItsSamples) {
   PixelSums sums;
-  EXPECT_EQ(sums.Add(Hit()), SampleFate::kKept);
-  EXPECT_EQ(sums.Add(Miss()), SampleFate::kKept);
+  sums.Add(Hit());
+  sums.Add(Miss());
   const film::PixelValue mean = sums.Mean();
   EXPECT_EQ(sums.samples(), 2U);
   EXPECT_EQ(sums.dropped(), 0U);
@@ -78,7 +78,7 @@ TEST(PixelSumsTest, DropsASampleWithANaNInAnyChannel) {
   PixelSums sums;
   sums.Add(Hit());
   for (const PathSample& sample : {in_light, in_normal, in_albedo, in_depth}) {
-    EXPECT_EQ(sums.Add(sample), SampleFate::kDropped);
+    sums.Add(sample);
   }
   EXPECT_EQ(sums.samples(), 1U);
   EXPECT_EQ(sums.dropped(), 4U);
@@ -103,11 +103,12 @@ TEST(PixelSumsTest, DropsInfinitiesButTheDistanceOfAMiss) {
   PathSample beyond = Hit();
   beyond.first.distance = core::Meters<float>(kInfinity);
   PixelSums sums;
-  EXPECT_EQ(sums.Add(bright), SampleFate::kDropped);
-  EXPECT_EQ(sums.Add(dark), SampleFate::kDropped);
-  EXPECT_EQ(sums.Add(behind), SampleFate::kDropped);
-  EXPECT_EQ(sums.Add(beyond), SampleFate::kKept);
+  sums.Add(bright);
+  sums.Add(dark);
+  sums.Add(behind);
+  sums.Add(beyond);
   EXPECT_EQ(sums.samples(), 1U);
+  EXPECT_EQ(sums.dropped(), 3U);
   EXPECT_EQ(sums.Mean().color.xyz, Hit().seen.xyz);
   EXPECT_EQ(sums.Mean().depth, kNoHitDistance);
 }
