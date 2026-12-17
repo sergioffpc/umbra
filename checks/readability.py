@@ -384,10 +384,11 @@ def render(files: dict[str, Tally], worst: int | None) -> str:
     if worst is not None:
         ranked = [item for item in ranked[:worst] if item[1].over(LIMIT)]
     width = max(len(name) for name in [*groups, *dict(ranked), "group"])
+    counted, mean, gap = "sentences", "mean", ""
     over, very = f">{LIMIT}", f">{VERY_LONG}"
     lines = [
         "group".ljust(width)
-        + f" {'sentences':>9} {'mean':>6} {over:>6} {'':>5} {very:>6}"
+        + f" {counted:>9} {mean:>6} {over:>6} {gap:>5} {very:>6}"
     ]
     for name in sorted(groups):
         lines.append(row(name, groups[name], width))
