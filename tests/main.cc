@@ -1,30 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Entry point of every test executable (see umbra_add_test): runs the
-// GoogleTest cases linked into it on a main thread whose floating-point
-// state is the one umbra renders with, so that a test sees the results a
-// render computes. Subnormal flushing: see
-// include/umbra/core/floating_point.h.
+// The entry point of every test executable (see umbra_add_test). It runs
+// the GoogleTest cases linked into the executable on a main thread. That
+// thread has the floating-point state umbra renders with, so a test sees the
+// results a render computes. include/umbra/core/floating_point.h explains
+// the subnormal flushing.
 //
-// A test that hangs fails with the stacks of its threads. CTest gives each
-// test a time limit (the timeout of its test preset, or the TIMEOUT that
-// umbra_add_test sets), and when a test runs past it, CTest sends the test
-// process kTimeoutSignal, waits a grace period, then kills it. The signal
-// is blocked on every thread but one, which waits for it and then has lldb
-// attach to the process and print the backtrace of every thread before the
-// process exits. So a deadlock shows where each thread is stuck, including
-// the hangs ThreadSanitizer cannot see: a condition variable waiting for a
-// notify that never comes, a join of a thread that waits for the joiner.
+// A test that hangs fails with the stacks of its threads:
 //
-// A test executable that defines property tests (umbra_add_test's FUZZTEST)
-// compiles this file with UMBRA_TEST_FUZZTEST, and main() then registers
-// each FUZZ_TEST with GoogleTest, which runs it as one of its tests. A
-// property test states what holds for every input of a domain and checks
-// it on inputs FuzzTest generates; run as a test, in its unit-test mode, it
-// checks the inputs of about a second, drawn from the seed the environment
-// gives (FUZZTEST_PRNG_SEED, which CTest sets), and a failure prints the
-// input that broke the property with that seed.
+// 1. CTest gives each test a time limit: the timeout of its test preset, or
+//    the TIMEOUT that umbra_add_test sets.
+// 2. When a test runs past its limit, CTest sends the test process
+//    kTimeoutSignal. CTest then waits a grace period, and kills the process.
+// 3. Every thread but one blocks the signal. That one thread waits for it.
+// 4. On the signal, that thread has lldb attach to the process. lldb prints
+//    the backtrace of every thread, then the process exits.
+//
+// So a deadlock shows where each thread is stuck. That includes the hangs
+// ThreadSanitizer cannot see. One is a condition variable that waits for a
+// notify that never comes. Another is a join of a thread that waits for the
+// joiner.
+//
+// A property test states what holds for every input of a domain. It checks
+// that on inputs FuzzTest generates. A test executable that defines property
+// tests (umbra_add_test's FUZZTEST) compiles this file with
+// UMBRA_TEST_FUZZTEST. main() then registers each FUZZ_TEST with GoogleTest,
+// which runs it as one of its tests.
+//
+// A property test run this way is in FuzzTest's unit-test mode. It checks
+// inputs for about a second. They come from the seed the environment gives,
+// FUZZTEST_PRNG_SEED, which CTest sets. A failure prints the input that
+// breaks the property with that seed.
 
 #include <gtest/gtest.h>
 #include <spawn.h>
@@ -48,23 +55,24 @@
 
 namespace {
 
-// The signal CTest sends a test that passes its timeout, which
-// umbra_add_test defines (cmake/UmbraModules.cmake).
+// The signal CTest sends a test that runs past its timeout. umbra_add_test
+// defines it (cmake/UmbraModules.cmake).
 constexpr int kTimeoutSignal = UMBRA_TEST_TIMEOUT_SIGNAL;
 
 // Has lldb attach to this process and print the backtrace of every thread
-// to stderr, which CTest shows with the test's output, then waits for it.
+// to stderr, then waits for lldb to end. CTest shows stderr with the test's
+// output.
 void PrintStacks() {
-  // A process may be traced only by its ancestors under the Yama security
-  // module (kernel.yama.ptrace_scope = 1, Ubuntu's default), and lldb is a
-  // child of this one: this lets any process of the user attach to it.
+  // Under the Yama security module, only a process's ancestors may trace it
+  // (kernel.yama.ptrace_scope = 1, Ubuntu's default). lldb is a child of this
+  // process. So this call lets any process of the user attach.
   prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY);
   std::vector<std::string> args = {
       "lldb",
       "--batch",
       "--no-lldbinit",
-      // Without it lldb prints the instructions where the thread stopped
-      // before the backtraces.
+      // Without this setting, lldb prints the instructions where the thread
+      // stops, before the backtraces.
       "--one-line-before-file",
       "settings set stop-disassembly-display never",
       "--attach-pid",
@@ -91,11 +99,11 @@ void PrintStacks() {
 }
 
 // Blocks kTimeoutSignal on the calling thread, and so on every thread it
-// starts from then on, and starts a thread that waits for it, prints the
-// stacks and ends the process. Called first thing in main, before any thread
-// exists, so that no other thread can take the signal. A process that a
-// test starts inherits the blocked signal too, lldb and umbra included,
-// which neither uses.
+// starts after. Then it starts a thread that waits for the signal, prints the
+// stacks and ends the process. main calls it first, before any other thread
+// exists, so that no other thread can take the signal. A process that a test
+// starts inherits the blocked signal too, lldb and umbra included. Neither
+// uses the signal.
 void PrintStacksOnTimeout() {
   sigset_t signals{};
   sigemptyset(&signals);
@@ -106,11 +114,11 @@ void PrintStacksOnTimeout() {
                  std::generic_category().message(blocked).c_str());
     return;
   }
-  // Detached: it waits for as long as the process runs, and a normal exit
-  // ends it.
+  // The thread is detached. It waits for as long as the process runs, and
+  // a normal exit ends it.
   std::thread([signals] {
-    // Every thread first, though this one computes nothing in floating
-    // point and has no crash report to run.
+    // Every thread configures itself first. This one does too, though it
+    // computes nothing in floating point and runs no crash report.
     umbra::core::ConfigureThread();
     int signal = 0;
     if (sigwait(&signals, &signal) != 0) {
@@ -119,8 +127,8 @@ void PrintStacksOnTimeout() {
     std::fprintf(stderr,
                  "\nThe test passed its timeout: the stacks of its threads\n");
     PrintStacks();
-    // Its own failure status, not the signal's default action: CTest
-    // already counts the test as timed out.
+    // The thread exits with a failure status of its own, not the signal's
+    // default action. CTest already counts the test as timed out.
     std::_Exit(EXIT_FAILURE);
   }).detach();
 }
@@ -129,8 +137,9 @@ void PrintStacksOnTimeout() {
 
 int main(int argc, char** argv) {
   PrintStacksOnTimeout();
-  // Before any test runs: a value that underflows must flush to zero here as
-  // it does in a render, or a test could pass on results a render never gets.
+  // The thread is configured before any test runs. A value that underflows
+  // must flush to zero here as it does in a render. Otherwise a test could
+  // pass on results a render never gets.
   umbra::core::ConfigureThread();
   testing::InitGoogleTest(&argc, argv);
 #ifdef UMBRA_TEST_FUZZTEST

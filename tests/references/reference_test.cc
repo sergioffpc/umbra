@@ -1,25 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The reference image tests: each reference scene of tests/references/,
-// rendered by the built umbra executable on the CPU device, matches its
-// reference within the tolerance of deterministic output
-// (reference_image.h). A reference holds every pixel of a render that a
-// review accepted, so a change that moves any pixel beyond what the
-// rounding of another architecture or preset moves it fails here, whatever
-// it changed: a pixel filter's weight, a camera ray's direction, the order
-// of two samples. The tests that check a property of a render say it is
-// right in what they check; this says that nothing else changed.
+// The reference tests. Each reference scene of tests/references/ must
+// match its reference image within the tolerance of deterministic output
+// (reference_image.h). The built umbra executable renders the scene on the
+// CPU device.
 //
-// A failure says how many pixels failed, the greatest error and where it is,
-// and writes three files under the build tree's reference-failures/ directory,
-// <scene>/rendered.exr, reference.exr and difference.exr, which tev opens side
-// by side (no difference when the two differ in channels, resolution or data
-// window, which leave no pixel to subtract); CI keeps them as an artifact of
-// the job. A pass removes the files of an earlier failure. When the change is
-// intended, the references are rewritten with
-// `python3 -m forge check --references` and reviewed in the pull request
-// (CONTRIBUTING.md, Testing policy).
+// A reference image holds every pixel of a render that review accepts. A
+// change can move a pixel further than the rounding of another architecture
+// or preset does. That change fails here, whatever it changes: a pixel
+// filter's weight, a camera ray's direction, the order of two samples. A
+// test of one property of a render says the render is right in that
+// property. A reference test says that nothing else changes.
+//
+// A failure gives the count of failing pixels, the greatest error and where
+// it is. It also writes three files under the build tree's
+// reference-failures/<scene>/ directory, which tev opens side by side:
+//
+// - rendered.exr, the render;
+// - reference.exr, the reference image;
+// - difference.exr, the difference of the two.
+//
+// There is no difference.exr when the two images differ in channels,
+// resolution or data window. Then no pixels line up to subtract. CI keeps the
+// files as an artifact of the job. A pass removes the files of an earlier
+// failure.
+//
+// When a change of the image is intended, `python3 -m forge check
+// --references` rewrites the reference images. Review then checks them in the
+// pull request (CONTRIBUTING.md, Testing policy).
 
 #include <gtest/gtest.h>
 #include <unistd.h>
@@ -34,10 +43,11 @@
 #include "reference_image.h"
 #include "reference_scene.h"
 
-// Defined when ThreadSanitizer instruments the build: OpenUSD registers its
-// plugins on oneTBB through synchronization TSan cannot see in the
-// uninstrumented OpenUSD libraries, so under it umbra runs OpenUSD's work on
-// one thread, which needs no such synchronization.
+// Defined when ThreadSanitizer instruments the build. OpenUSD registers its
+// plugins on oneTBB, through synchronization in the uninstrumented OpenUSD
+// libraries. ThreadSanitizer cannot see that synchronization. So under
+// ThreadSanitizer, umbra runs OpenUSD's work on one thread, which needs no
+// such synchronization.
 #ifdef __has_feature
 #if __has_feature(thread_sanitizer)
 #define UMBRA_REFERENCE_TEST_UNDER_TSAN
@@ -51,7 +61,8 @@ class ReferenceTest : public testing::TestWithParam<std::string> {
  protected:
   void SetUp() override {
 #ifdef UMBRA_REFERENCE_TEST_UNDER_TSAN
-    // Read by OpenUSD as its libraries load; the umbra spawned inherits it.
+    // OpenUSD reads the variable as its libraries load. The spawned umbra
+    // inherits it.
     // NOLINTNEXTLINE(concurrency-mt-unsafe): no thread of the test runs yet.
     ASSERT_EQ(setenv("PXR_WORK_THREAD_LIMIT", "1", 1), 0);
 #endif
@@ -67,8 +78,8 @@ class ReferenceTest : public testing::TestWithParam<std::string> {
     std::filesystem::remove_all(scratch_, ignored);
   }
 
-  // Writes the render, the reference and their difference under
-  // failures_, and gives where.
+  // Writes the render, the reference image and their difference under
+  // failures_, and returns that directory's path.
   [[nodiscard]] std::string KeepFailure(const std::filesystem::path& rendered,
                                         const Image& render,
                                         const Image& reference,
@@ -88,13 +99,15 @@ class ReferenceTest : public testing::TestWithParam<std::string> {
     return failures_.string();
   }
 
-  // Where the scene renders, removed after the test.
+  // The directory the scene renders into. TearDown removes it.
   std::filesystem::path scratch_;
-  // Where a failure keeps its files, in the build tree.
+  // The directory where a failure keeps its files, in the build tree.
   std::filesystem::path failures_;
 };
 
-// The scene renders as its reference, within the tolerance.
+// A reference scene renders as its reference image, within the tolerance of
+// deterministic output. The case is each scene of tests/references/, rendered
+// by umbra on the CPU device.
 TEST_P(ReferenceTest, RendersAsItsReference) {
   const std::filesystem::path reference_file = ReferenceOf(GetParam());
   ASSERT_TRUE(std::filesystem::exists(reference_file))
@@ -108,7 +121,8 @@ TEST_P(ReferenceTest, RendersAsItsReference) {
   ASSERT_TRUE(render.has_value()) << render.error();
 
   const Verdict verdict = Compare(*render, *reference, kDeterministic);
-  // Printed on a pass too, so that a log shows what the tolerance absorbed.
+  // The verdict prints on a pass too, so that a log shows what the tolerance
+  // absorbs.
   std::cout << GetParam() << ": " << Describe(verdict) << "\n";
   if (!verdict.Passed()) {
     ADD_FAILURE() << GetParam()

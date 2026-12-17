@@ -1,35 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Reading, writing and comparing reference images; the rule and the
-// reference's file are explained in reference_image.h.
+// Reads, writes and compares reference images. reference_image.h explains
+// the bound and the reference image's file.
 //
-// How a render is compared with its reference:
-//   1. Every channel of the reference must be in the render, and every
-//      channel of the render in the reference, matched by name: OpenEXR
-//      keeps a file's channels sorted by name, so their order says nothing.
-//   2. The resolutions, then the data windows, must be the same.
-//   3. Each value of each pixel is compared under the tolerance; a pixel
-//      fails when any of its values does, and differs when any is not
-//      equal. The greatest |r − e| is kept with its pixel and channel.
-// OpenImageIO's ImageBufAlgo::compare is not used: it fails a value only
-// when its error exceeds both the absolute threshold and the relative one,
-// relative to the mean of the two values, and its greatest error need not
-// be at a failing pixel; the rule here sums the two tolerances, relative to
-// the reference alone.
+// How a render is compared with its reference image:
 //
-// How a reference is written: a spec of the data window and the display
-// window, the channels with their formats, ZIP compression, and a fixed
-// date, since OpenImageIO stamps the current date on a file that has none;
-// then every pixel, as floats, which OpenImageIO stores in each channel's
-// format.
+// 1. The channels match by name. Every channel of the reference image must
+//    be in the render, and every channel of the render in the reference
+//    image. OpenEXR keeps a file's channels sorted by name, so their order
+//    says nothing.
+// 2. The resolutions must be the same, and then the data windows.
+// 3. Each value of each pixel is compared under the tolerance:
+//    a. A pixel fails when any of its values fails.
+//    b. A pixel differs when any of its values is not equal.
+//    c. The greatest |r − e| is kept, with its pixel and channel.
+//
+// The comparison does not use OpenImageIO's ImageBufAlgo::compare, for two
+// reasons:
+//
+// - It fails a value only when the error exceeds both thresholds. Its
+//   relative threshold is relative to the mean of the two values. The bound
+//   here sums the two tolerances, relative to the reference image alone.
+// - Its greatest error need not be at a failing pixel.
+//
+// How a reference image is written:
+//
+// 1. The spec holds the data window, the display window, the channels with
+//    their formats, ZIP compression, and a fixed date. OpenImageIO stamps
+//    the current date on a file that has none.
+// 2. Every pixel follows, as floats. OpenImageIO stores each channel in its
+//    own format.
 //
 // OpenImageIO reads and writes on the calling thread alone. Its own thread
 // pool hands each task to a worker through a spin lock in
-// libOpenImageIO_Util, which is not instrumented, so under the tsan preset
-// ThreadSanitizer does not see the handoff and reports the task's promise as
-// a race. A test reads or writes an image a few times, so one thread costs
-// nothing that matters.
+// libOpenImageIO_Util. That library is not instrumented. So under the tsan
+// preset, ThreadSanitizer does not see the handoff, and reports the task's
+// promise as a race. A test reads or writes an image only a few times, so
+// one thread costs nothing that matters.
 
 #include "reference_image.h"
 
@@ -52,19 +60,20 @@
 namespace umbra::references {
 namespace {
 
-// The date a reference carries: none that would change between two writes.
-// OpenImageIO writes the date of the moment into a file that has none.
+// The date a reference image carries: an empty one, so that two writes do
+// not differ. OpenImageIO writes the current date into a file that has none.
 constexpr const char* kFixedDate = "";
 
-// The index of the channel `name` among `channels`, or channels' size when
-// it is not one of them.
+// Returns the index of the channel `name` among `channels`. It returns the
+// size of `channels` when `name` is not one of them.
 std::size_t IndexOf(const std::vector<std::string>& channels,
                     const std::string& name) {
   return static_cast<std::size_t>(std::ranges::find(channels, name) -
                                   channels.begin());
 }
 
-// The first channel of `channels` that `others` lacks, or an empty string.
+// Returns the first channel of `channels` that `others` lacks, or an empty
+// string.
 std::string FirstMissing(const std::vector<std::string>& channels,
                          const std::vector<std::string>& others) {
   for (const std::string& name : channels) {
@@ -75,20 +84,21 @@ std::string FirstMissing(const std::vector<std::string>& channels,
   return {};
 }
 
-// Whether OpenImageIO took the setting that keeps its work on the calling
-// thread (see the top of this file), set once for the process.
+// Whether OpenImageIO accepts the setting that keeps its work on the
+// calling thread (see the top of this file). The setting is made once for
+// the process.
 bool IsSingleThreaded() {
   static const bool kSingleThreaded = OIIO::attribute("threads", 1);
   return kSingleThreaded;
 }
 
-// A width and height as "W×H".
+// Formats a width and height as "W×H".
 std::string SizeOf(const std::array<int, 2>& size) {
   return std::format("{}×{}", size[0], size[1]);
 }
 
-// Why `rendered` and `reference` cannot be compared pixel by pixel, or an
-// empty string when they can.
+// Says why `rendered` and `reference` cannot be compared pixel by pixel.
+// It returns an empty string when they can.
 std::string MismatchOf(const Image& rendered, const Image& reference) {
   if (const std::string missing =
           FirstMissing(reference.channels, rendered.channels);
@@ -118,8 +128,8 @@ std::string MismatchOf(const Image& rendered, const Image& reference) {
   return {};
 }
 
-// For each channel of `reference`, its column among the channels of
-// `rendered`, which has all of them.
+// Returns, for each channel of `reference`, its column among the channels
+// of `rendered`. The render must hold every channel of `reference`.
 std::vector<std::size_t> ColumnsOf(const Image& rendered,
                                    const Image& reference) {
   std::vector<std::size_t> columns;
@@ -130,9 +140,9 @@ std::vector<std::size_t> ColumnsOf(const Image& rendered,
   return columns;
 }
 
-// |r − e|, or infinity when they are not both finite and not the same
-// non-finite value: a NaN against a NaN, or an infinity against the same
-// infinity, is no difference.
+// Returns |r − e| when both values are finite. A NaN against a NaN, or an
+// infinity against the same infinity, is no difference and returns 0. Any
+// other pair with a non-finite value returns infinity.
 double ErrorOf(float rendered, float expected) {
   if (std::isfinite(rendered) && std::isfinite(expected)) {
     return std::abs(static_cast<double>(rendered) -

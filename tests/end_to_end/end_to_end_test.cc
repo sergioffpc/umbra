@@ -1,30 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// End-to-end tests of the umbra executable (apps/umbra/), each running it as
-// a user does, in processes of its own, on a small stage the test writes:
-// `umbra render` on one machine, which forks a render node of its own, and a
-// coordinator with two render nodes, `umbra join`, that find it by mDNS and
-// join it over TCP on the loopback, the same machine's.
+// End-to-end tests of the umbra executable (apps/umbra/). Each test runs
+// umbra as a user does, in processes of its own. Each renders a small stage
+// that the test writes. Two setups run:
 //
-// A pass computes the same on any CPU device and in any process, and a
-// film is a running mean weighted by its counts, so two renders of one
-// stage, however their passes were spread over render nodes, give the same
-// images up to the rounding of the films' merges. So does a render
-// suspended, its frame in progress kept in its checkpoint, then resumed.
+// - `umbra render` on one machine, which forks a render node of its own.
+// - A coordinator with two render nodes, `umbra join`. The render nodes find
+//   the coordinator by mDNS and join it over TCP on the machine's loopback.
 //
-// The signals a terminal sends go to its whole foreground process group,
-// the render node of the fork included: each run here has a process group
-// of its own, and the test signals the group, as a terminal does. The
-// render node ignores them, so that its coordinator alone decides; one that
-// did not would be lost to its coordinator, which says so.
+// Two renders of one stage give the same images, up to the rounding of the
+// films' merges. That holds however the render nodes share the passes. A
+// pass computes the same on any CPU device and in any process. A film is a
+// running mean weighted by its counts. A render that is suspended and then
+// resumed gives the same images too. Its checkpoint keeps its frame in
+// progress.
 //
-// apps/umbra glues the modules together; tests/umbra/ and tests/cpu_check/ test
-// the parts it owns beyond the glue, and these test the glue itself, the fork,
-// the signals and the command line, against the binary (CONTRIBUTING.md,
-// Testing policy).
-// Its path comes from the build, as UMBRA_EXECUTABLE, and every process
-// inherits the environment umbra requires, which CTest sets.
+// A terminal sends its signals to its whole foreground process group. That
+// group holds the render node of the fork too. So each run here has a
+// process group of its own, and the test signals the group, as a terminal
+// does. The render node ignores the signals, so its coordinator alone
+// decides. A render node that did not ignore them would be lost to its
+// coordinator, and the coordinator would say so.
+//
+// apps/umbra glues the modules together. tests/umbra/ and tests/cpu_check/
+// test the parts it owns beyond the glue. These tests check the glue
+// itself against the binary: the fork, the signals and the command line
+// (CONTRIBUTING.md, Testing policy). The build gives the binary's path as
+// UMBRA_EXECUTABLE. Every process inherits the environment that umbra
+// requires, which CTest sets.
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -64,11 +68,11 @@
 
 #include "umbra/ext/oiio/oiio.h"
 
-// Defined when ThreadSanitizer instruments the build. OpenUSD registers its
-// plugins on oneTBB through synchronization TSan cannot see in the
-// uninstrumented OpenUSD libraries, so under it every umbra here runs
-// OpenUSD's work on one thread, as tests/ext/usd/render_settings_test.cc
-// does in process.
+// Defined when ThreadSanitizer (TSan) instruments the build. OpenUSD
+// registers its plugins on oneTBB. The OpenUSD libraries are not
+// instrumented, so TSan cannot see that synchronization. Under TSan, every
+// umbra here runs OpenUSD's work on one thread.
+// tests/ext/usd/render_settings_test.cc does the same in its own process.
 #ifdef __has_feature
 #if __has_feature(thread_sanitizer)
 #define UMBRA_END_TO_END_TEST_UNDER_TSAN
@@ -84,12 +88,12 @@ constexpr std::chrono::seconds kPatience{240};
 // How often a test looks at what it waits for.
 constexpr std::chrono::milliseconds kPoll{20};
 
-// A stage of one product, of floats, so that its file holds the floats the
-// films folded: a sphere lit by a spherical lamp, seen by a perspective
-// camera, each pixel's samples different, at the sphere's edges above all,
-// so that every pass counts. The sphere moves over the frames, which the
-// product's file names, so that each frame is an image of its own.
-// `{frames}`, `{resolution}` and `{samples}` are filled in by StageOf.
+// A stage of one render product, of floats. So the product's file holds the
+// floats that the films folded. A spherical lamp lights a sphere, and a
+// perspective camera sees it. Each pixel's samples differ, above all at the
+// sphere's edges, so every pass counts. The sphere moves over the frames.
+// The product's file name holds the frame, so each frame is an image of its
+// own. StageOf fills in `{frames}`, `{resolution}` and `{samples}`.
 constexpr std::string_view kStage = R"(#usda 1.0
 (
     defaultPrim = "World"
@@ -160,7 +164,7 @@ def Scope "Render"
 )";
 
 // The stage of kStage with `frames` frames of `width` × `height` pixels,
-// of `samples` samples per pixel.
+// and `samples` samples per pixel.
 std::string StageOf(int frames, int width, int height, int samples) {
   std::string stage(kStage);
   const auto fill = [&stage](std::string_view field, const std::string& with) {
@@ -172,15 +176,15 @@ std::string StageOf(int frames, int width, int height, int samples) {
   return stage;
 }
 
-// What a process of umbra did: how it ended and what it wrote on stderr.
+// How a process of umbra ended, and what it wrote on stderr.
 struct Ended {
-  // Its exit status, or 128 plus the signal that ended it.
+  // The exit status, or 128 plus the signal that ended the process.
   int status = -1;
-  // Its stderr.
+  // What the process wrote on stderr.
   std::string errors;
 };
 
-// The contents of the file at `path`; empty when it cannot be read.
+// The contents of the file at `path`. Empty when the file cannot be read.
 std::string Contents(const std::filesystem::path& path) {
   std::ifstream file(path);
   std::stringstream contents;
@@ -188,13 +192,13 @@ std::string Contents(const std::filesystem::path& path) {
   return contents.str();
 }
 
-// A process of umbra, started with its arguments, in a process group of
-// its own, its stderr in a file, and its stdout in another when one is
-// given; killed, with its group, if the test ends before it does.
+// A process of umbra, in a process group of its own. Its stderr goes to a
+// file, and its stdout to another file when one is given. The destructor
+// kills the process and its group if the test ends first.
 class Umbra {
  public:
-  // Starts umbra with `arguments`, its stderr in `errors` and its stdout in
-  // `output`, unless it is empty.
+  // Starts umbra with `arguments`. Its stderr goes to `errors`, and its
+  // stdout to `output` unless `output` is empty.
   Umbra(std::vector<std::string> arguments, std::filesystem::path errors,
         const std::filesystem::path& output = {})
       : errors_(std::move(errors)) {
@@ -240,9 +244,9 @@ class Umbra {
   // Sends `signal` to the process's group, as a terminal does.
   void Signal(int signal) const { kill(-pid_, signal); }
 
-  // Whether the process writes `text` on its stderr within kPatience,
-  // looking again every millisecond, so that a test can signal it as soon
-  // as it has.
+  // Whether the process writes `text` on its stderr within kPatience. It
+  // looks every millisecond, so a test can signal the process as soon as
+  // the text is there.
   [[nodiscard]] bool HasWritten(std::string_view text) const {
     const auto deadline = std::chrono::steady_clock::now() + kPatience;
     while (!Contents(errors_).contains(text)) {
@@ -254,8 +258,8 @@ class Umbra {
     return true;
   }
 
-  // Waits for the process to end, at most kPatience, and gives how it did;
-  // kills it when it takes longer.
+  // Waits at most kPatience for the process to end, and returns how it
+  // ended. Kills the process when it takes longer.
   Ended Wait() {
     Ended ended;
     const auto deadline = std::chrono::steady_clock::now() + kPatience;
@@ -287,7 +291,7 @@ class Umbra {
   pid_t pid_ = -1;
 };
 
-// Waits until `path` exists, at most kPatience: whether it does.
+// Waits at most kPatience until `path` exists. Returns whether it does.
 bool AwaitFile(const std::filesystem::path& path) {
   const auto deadline = std::chrono::steady_clock::now() + kPatience;
   while (!std::filesystem::exists(path)) {
@@ -299,9 +303,9 @@ bool AwaitFile(const std::filesystem::path& path) {
   return true;
 }
 
-// The name of a network interface with IPv4 multicast, other than the
-// loopback, for mDNS: UMBRA_TEST_INTERFACE when it is set; none when the
-// machine has none.
+// The name of a network interface for mDNS: one with IPv4 multicast, other
+// than the loopback. UMBRA_TEST_INTERFACE names it when it is set. Returns
+// none when the machine has no such interface.
 std::optional<std::string> MulticastInterface() {
   // NOLINTNEXTLINE(concurrency-mt-unsafe): read before any thread.
   if (const char* given = std::getenv("UMBRA_TEST_INTERFACE")) {
@@ -325,8 +329,8 @@ std::optional<std::string> MulticastInterface() {
   return found;
 }
 
-// The floats of the var `var`, of its channels, read back from the file
-// at `file`; empty when it cannot be read.
+// The floats of every channel of the render var `var`, read back from
+// `file`. Empty when the file cannot be read.
 std::vector<float> VarOf(const std::filesystem::path& file,
                          std::string_view var) {
   const auto parts = ext::oiio::ReadMultipartExr(file.string());
@@ -352,9 +356,9 @@ std::vector<float> VarOf(const std::filesystem::path& file,
   return values;
 }
 
-// Expects the var `var` of the files `rendered` and `reference` to hold
-// the same image up to the rounding of the films' merges, and an image, not
-// one value everywhere, which any render would match.
+// Expects the render var `var` to hold the same image in `rendered` and in
+// `reference`, up to the rounding of the films' merges. Also expects a real
+// image, not one value everywhere, which any render would match.
 void ExpectSameImage(const std::filesystem::path& rendered,
                      const std::filesystem::path& reference,
                      std::string_view var) {
@@ -371,18 +375,19 @@ void ExpectSameImage(const std::filesystem::path& rendered,
   }
 }
 
-// A stand-in for tev: a TCP socket listening on the loopback, IPv4's or
-// IPv6's, which tells whether a display connected to it and began an image.
-// The kernel accepts a connection into the socket's backlog and keeps what
-// the display sent, before and after the display closes it, so the test
-// reads it once the render has ended.
+// A stand-in for tev. It is a TCP socket that listens on the IPv4 or IPv6
+// loopback. It tells whether a display connected and began an image. The
+// kernel accepts a connection into the socket's backlog. The kernel keeps
+// what the display sent, even after the display closes the connection. So
+// the test reads it once the render has ended.
 class FakeTev {
  public:
-  // Listens on the loopback of `family`, AF_INET or AF_INET6, at `port`, or
-  // at one the system chooses for 0; Listening tells whether it could.
+  // Listens on the loopback of `family`, AF_INET or AF_INET6, at `port`.
+  // A `port` of 0 lets the system choose one. Listening tells whether it
+  // could.
   FakeTev(int family, std::uint16_t port) {
-    // Close-on-exec, so that the umbra processes the test spawns do not
-    // inherit it.
+    // Close-on-exec, so the umbra processes that the test spawns do not
+    // inherit the socket.
     socket_ = socket(family, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (socket_ < 0) {
       return;
@@ -427,15 +432,15 @@ class FakeTev {
     }
   }
 
-  // Whether it listens: the loopback of its family exists and its port was
-  // free.
+  // Whether it listens. It does when the loopback of its family exists and
+  // its port was free.
   [[nodiscard]] bool Listening() const { return socket_ >= 0; }
   // The port it listens at.
   [[nodiscard]] std::uint16_t Port() const { return port_; }
 
-  // Whether a display connected since the last call and its first packet
-  // creates an image: after the packet's 4-byte size comes its type, 4 for
-  // tev's create-image packet.
+  // Whether a display connected since the last call, with a first packet
+  // that creates an image. The packet's 4-byte size comes first, then its
+  // type. Type 4 is tev's create-image packet.
   bool ReceivedAnImage() {
     pollfd pending{.fd = socket_, .events = POLLIN, .revents = 0};
     if (poll(&pending, 1, 0) != 1) {
@@ -453,18 +458,21 @@ class FakeTev {
   }
 
  private:
-  // The listening socket; -1 when it could not listen.
+  // The listening socket. -1 when it could not listen.
   int socket_ = -1;
   // The port it listens at, in host order.
   std::uint16_t port_ = 0;
 };
 
+// The fixture of every test: a fresh directory, and helpers that run umbra
+// in it.
 class EndToEndTest : public testing::Test {
  protected:
+  // Creates the test's directory, empty.
   void SetUp() override {
 #ifdef UMBRA_END_TO_END_TEST_UNDER_TSAN
-    // Read by OpenUSD as its libraries load, before it loads its plugins;
-    // every umbra spawned inherits it.
+    // OpenUSD reads this variable as its libraries load, before it loads its
+    // plugins. Every umbra that the test spawns inherits it.
     // NOLINTNEXTLINE(concurrency-mt-unsafe): no thread of the test runs yet.
     ASSERT_EQ(setenv("PXR_WORK_THREAD_LIMIT", "1", 1), 0);
 #endif
@@ -475,27 +483,28 @@ class EndToEndTest : public testing::Test {
     std::filesystem::create_directories(directory_);
   }
 
+  // Removes the test's directory, unless the test failed.
   void TearDown() override {
     if (!HasFailure()) {
       std::filesystem::remove_all(directory_);
     }
   }
 
-  // Writes `stage` as the scene, and gives its path.
+  // Writes `stage` as the scene, and returns the scene's path.
   std::filesystem::path WriteScene(const std::string& stage) {
     const std::filesystem::path scene = directory_ / "scene.usda";
     std::ofstream(scene) << stage;
     return scene;
   }
 
-  // The settings' directory of the scene under `root`, which holds its run
-  // directories and its movies.
+  // The directory of the scene's render settings under `root`. It holds
+  // their run directories and their movies.
   [[nodiscard]] std::filesystem::path SettingsOf(std::string_view root) const {
     return directory_ / root / "scene" / "final";
   }
 
-  // The run directory of the scene's frames `frames`, "1-12" or "1-3x2",
-  // under `root`.
+  // The run directory of the scene's frames `frames` under `root`, such as
+  // "1-12" or "1-3x2".
   [[nodiscard]] std::filesystem::path RunOf(std::string_view root,
                                             std::string_view frames) const {
     return SettingsOf(root) / frames;
@@ -508,8 +517,8 @@ class EndToEndTest : public testing::Test {
     return RunOf(root, frames) / std::format("beauty.{:04}.exr", frame);
   }
 
-  // `umbra encode <options> <scene>` of the runs under `root`, its stderr
-  // in a file named after `root`.
+  // Starts `umbra encode <options> <scene>` on the runs under `root`. Its
+  // stderr goes to a file named after `root`.
   std::unique_ptr<Umbra> Encode(std::string_view root,
                                 const std::filesystem::path& scene,
                                 std::vector<std::string> options = {}) {
@@ -524,8 +533,8 @@ class EndToEndTest : public testing::Test {
         directory_ / std::format("{}-encode-{}.log", root, renders_++));
   }
 
-  // `umbra render <options> <scene>`, writing under `root`, its stderr in
-  // a file named after `root`.
+  // Starts `umbra render <options> <scene>`, writing under `root`. Its
+  // stderr goes to a file named after `root`.
   std::unique_ptr<Umbra> Render(std::string_view root,
                                 const std::filesystem::path& scene,
                                 std::vector<std::string> options) {
@@ -540,8 +549,8 @@ class EndToEndTest : public testing::Test {
         directory_ / std::format("{}-{}.log", root, renders_++));
   }
 
-  // `umbra render --dry-run <options> <scene>` under `root`: how it ended,
-  // and its stdout.
+  // Runs `umbra render --dry-run <options> <scene>` under the root "run".
+  // Returns how it ended, and its stdout.
   std::pair<Ended, std::string> DryRun(const std::filesystem::path& scene,
                                        std::vector<std::string> options = {}) {
     std::vector<std::string> arguments{
@@ -559,7 +568,8 @@ class EndToEndTest : public testing::Test {
     return {std::move(ended), Contents(output)};
   }
 
-  // `umbra join <options>`, its stderr in a file named after `name`.
+  // Starts `umbra join <options>`. Its stderr goes to a file named after
+  // `name`.
   std::unique_ptr<Umbra> Join(std::string_view name,
                               std::vector<std::string> options) {
     std::vector<std::string> arguments{"join"};
@@ -568,10 +578,10 @@ class EndToEndTest : public testing::Test {
                                    directory_ / std::format("{}.log", name));
   }
 
-  // Renders `scene` on a coordinator with no render node of its own, under
-  // `root`, with `options`, and two render nodes that join its cluster on
-  // `interface`, each on cpu0; gives how the coordinator ended. The render
-  // nodes are stopped once it has.
+  // Renders `scene` under `root` with `options`, on a cluster. The
+  // coordinator has no render node of its own. Two render nodes join its
+  // cluster on `interface`, each on cpu0. The test stops them once the
+  // coordinator ends. Returns how the coordinator ended.
   Ended RenderOnACluster(std::string_view root,
                          const std::filesystem::path& scene,
                          const std::string& interface,
@@ -600,14 +610,18 @@ class EndToEndTest : public testing::Test {
     return ended;
   }
 
+  // The test's own directory, under the system's temporary directory.
   std::filesystem::path directory_;
+  // How many renders, encodes and dry runs the test started. The count
+  // gives each one's log a name of its own.
   int renders_ = 0;
 };
 
-// `umbra render` on one machine forks a render node of its own, which joins
-// its coordinator over the loopback and renders every frame; two such
-// renders give the same images. It needs no multicast, so it runs on any
-// machine, the one-machine half of the next test, which needs a cluster.
+// `umbra render` on one machine renders every frame with the render node it
+// forks. That render node joins its coordinator over the loopback. Two such
+// renders give the same images. The test needs no multicast, so it runs on
+// any machine. It is the one-machine half of
+// OneMachineAndAClusterRenderTheSameImages, which needs a cluster.
 TEST_F(EndToEndTest, OneMachineRendersWithTheRenderNodeOfItsFork) {
   const auto scene = WriteScene(StageOf(2, 24, 16, 8));
 
@@ -624,10 +638,10 @@ TEST_F(EndToEndTest, OneMachineRendersWithTheRenderNodeOfItsFork) {
   }
 }
 
-// A .usda that references an Alembic file, which OpenUSD's usdAbc plugin
-// reads as a layer, renders the archive's geometry as it moves: the quad of
-// tests/ext/usd/data/animated.abc slides and stretches over its three time
-// codes, so its frames differ.
+// A .usda that references an Alembic file renders the archive's geometry
+// as it moves. OpenUSD's usdAbc plugin reads the file as a layer. The quad
+// of tests/ext/usd/data/animated.abc slides and stretches over its three
+// time codes. So the first and last frames differ.
 TEST_F(EndToEndTest, RendersAnAlembicFileAUsdaReferences) {
   const auto scene = WriteScene(std::format(R"(#usda 1.0
 (
@@ -698,6 +712,10 @@ def Scope "Render"
   EXPECT_GT(largest_difference, 0.1F) << "the archive's quad did not move";
 }
 
+// A cluster renders the same images as one machine. The test renders the
+// stage once with `umbra render` alone. It renders it again on a coordinator
+// with two render nodes that join by mDNS. Both color and depth match, frame
+// by frame. The test skips on a machine with no multicast interface.
 TEST_F(EndToEndTest, OneMachineAndAClusterRenderTheSameImages) {
   const auto interface = MulticastInterface();
   if (!interface.has_value()) {
@@ -719,8 +737,10 @@ TEST_F(EndToEndTest, OneMachineAndAClusterRenderTheSameImages) {
   }
 }
 
-// P = 1 pass, on D = 2 devices that fit the frame: one sits idle, which the
-// hint says, when the frame took long enough to matter.
+// The too-few-passes hint fires when a frame has fewer passes than devices
+// that fit it. Here P = 1 pass meets D = 2 devices that fit the frame, so one
+// device sits idle. The hint fires only when the frame took at least 1 s. The
+// test skips when the frame was faster, or when a render node joined too late.
 TEST_F(EndToEndTest, TooFewPassesFiresOnOneSamplePerPixelOnTwoDevices) {
   const auto interface = MulticastInterface();
   if (!interface.has_value()) {
@@ -743,8 +763,8 @@ TEST_F(EndToEndTest, TooFewPassesFiresOnOneSamplePerPixelOnTwoDevices) {
   std::from_chars(std::to_address(seconds.begin()),
                   std::to_address(seconds.end()), render);
   const bool fired = stats.contains("\"too-few-passes\"");
-  // A render node that joined after the one pass was rendered took no part
-  // in the frame: on a loaded machine it can come too late.
+  // A render node that joined after the one pass rendered took no part in
+  // the frame. On a loaded machine, a render node can join that late.
   std::size_t fit = 0;
   for (std::size_t from = stats.find("\"fit\":\"fits\"");
        from != std::string::npos;
@@ -765,10 +785,10 @@ TEST_F(EndToEndTest, TooFewPassesFiresOnOneSamplePerPixelOnTwoDevices) {
       << ended.errors;
 }
 
-// A render suspended by SIGTERM keeps its frame in progress in its
-// checkpoint and exits with 75; the same command again resumes it, saying
-// so, and renders the images a render never suspended does. The render
-// node of the fork ignores the signal.
+// A suspended render resumes to the same images as a render never
+// suspended. SIGTERM suspends the render. It exits with 75 and keeps its
+// frame in progress in its checkpoint. The render node of the fork ignores
+// the signal. The same command again resumes the run and says so.
 TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
   constexpr int kFrames = 12;
   const auto scene = WriteScene(StageOf(kFrames, 24, 16, 64));
@@ -811,9 +831,9 @@ TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
   }
 }
 
-// A checkpoint of a run that has changed since, here its scene, is
-// refused: the error names what changed and says to remove the run
-// directory, and umbra keeps the checkpoint.
+// umbra refuses the checkpoint of a run that has changed since, and keeps
+// it. Here the scene changes. The error names what changed and says to
+// remove the run directory.
 TEST_F(EndToEndTest, ACheckpointOfARunThatChangedIsRefusedAndKept) {
   const auto scene = WriteScene(StageOf(12, 24, 16, 64));
   auto run = Render("run", scene, {"--devices=cpu0"});
@@ -832,8 +852,8 @@ TEST_F(EndToEndTest, ACheckpointOfARunThatChangedIsRefusedAndKept) {
   EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
 }
 
-// A checkpoint that cannot be read is refused as a usage error that says
-// to remove the run directory, and kept.
+// umbra refuses a checkpoint that it cannot read, and keeps it. The usage
+// error says to remove the run directory.
 TEST_F(EndToEndTest, ACorruptCheckpointIsRefusedAndKept) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   const std::filesystem::path directory = RunOf("run", "1-1");
@@ -850,10 +870,10 @@ TEST_F(EndToEndTest, ACorruptCheckpointIsRefusedAndKept) {
   EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
 }
 
-// A run directory that holds files and no checkpoint, a completed run's
-// or a user's, is refused before anything renders: the error names it and
-// says to remove it, and every file in it stays. Once it is removed, the
-// same command renders again.
+// umbra refuses a run directory that holds files and no checkpoint, before
+// anything renders. Here the files are a completed run's and a user's. The
+// error names the run directory and says to remove it. Every file in it
+// stays. Once the user removes it, the same command renders again.
 TEST_F(EndToEndTest, ARunDirectoryWithFilesAndNoCheckpointIsRefused) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   const Ended first = Render("run", scene, {"--devices=cpu0"})->Wait();
@@ -882,7 +902,9 @@ TEST_F(EndToEndTest, ARunDirectoryWithFilesAndNoCheckpointIsRefused) {
   EXPECT_TRUE(std::filesystem::exists(FrameOf("run", "1-1", 1)));
 }
 
-// What the run directory holds decides what a run does: no option says it.
+// What the run directory holds decides what a run does, so no option says
+// it. Each old option of that kind is an unknown option, and nothing is
+// written.
 TEST_F(EndToEndTest, TheRunDirectoryOptionsAreUnknown) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   for (const std::string_view option : {
@@ -900,9 +922,10 @@ TEST_F(EndToEndTest, TheRunDirectoryOptionsAreUnknown) {
   EXPECT_FALSE(std::filesystem::exists(SettingsOf("run")));
 }
 
-// A render cancelled by Ctrl-C, confirmed by a second within 5 s, exits
-// with 130 and leaves no checkpoint; the first only asks, off a terminal
-// in a log line. The render node of the fork ignores the signal.
+// A cancelled render exits with 130 and leaves no checkpoint. A first
+// Ctrl-C only asks for confirmation, which off a terminal is a log line. A
+// second Ctrl-C within 5 s cancels. The render node of the fork ignores the
+// signal.
 TEST_F(EndToEndTest, ACancelledRenderLeavesNoCheckpoint) {
   const auto scene = WriteScene(StageOf(12, 24, 16, 512));
   auto run = Render("run", scene, {"--devices=cpu0"});
@@ -919,12 +942,14 @@ TEST_F(EndToEndTest, ACancelledRenderLeavesNoCheckpoint) {
       << cancelled.errors;
 }
 
-// One Ctrl-C cancels nothing: a suspend that follows still suspends, and
-// says how to resume. Once it suspends, a Ctrl-C or another SIGTERM changes
-// nothing, and says that only Ctrl-\ ends umbra at once. Each signal waits
-// for the line that says the one before was taken: signals pending at once
-// are delivered lowest number first, SIGINT before SIGTERM, and two of a
-// kind are one.
+// One Ctrl-C cancels nothing, and a suspend ignores later signals. A
+// SIGTERM after one Ctrl-C still suspends, and says how to resume. Once the
+// run suspends, a Ctrl-C or another SIGTERM changes nothing. umbra then
+// says that only Ctrl-\ ends it at once.
+//
+// Each signal waits for the line that shows the one before was taken. The
+// kernel delivers signals pending together lowest number first, SIGINT
+// before SIGTERM. Two pending signals of one kind count as one.
 TEST_F(EndToEndTest, OneCtrlCCancelsNothingAndASuspendIgnoresLaterSignals) {
   const auto scene = WriteScene(StageOf(24, 24, 16, 512));
   auto run = Render("run", scene, {"--devices=cpu0"});
@@ -948,11 +973,12 @@ TEST_F(EndToEndTest, OneCtrlCCancelsNothingAndASuspendIgnoresLaterSignals) {
   EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-24") / "checkpoint"));
 }
 
-// Two tasks of a render farm, each rendering frames of their own of one
-// scene and settings under one root, as on a shared disk, run at once:
-// each writes into a run directory of its own frames, with its report of
-// one file per frame, and `umbra encode` joins their frames into one movie
-// beside them.
+// Two tasks of a render farm that share a root render and encode as one.
+// The tasks run at once, each on frames of its own of one scene and
+// settings. They share the root, as on a shared disk. Each task writes into
+// a run directory named after its frames. Its report holds one file per
+// frame. Then `umbra encode` joins their frames into one movie beside
+// them.
 TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
   const auto scene = WriteScene(StageOf(4, 24, 16, 8));
 
@@ -985,8 +1011,9 @@ TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
   EXPECT_TRUE(std::filesystem::exists(SettingsOf("farm") / "beauty.mp4"));
 }
 
-// A run without --frames renders the stage's time codes into their run
-// directory, and --step names itself after them.
+// The run directory is named after the frames and the step. A run without
+// --frames renders the stage's time codes into "1-3". A run with --step=2
+// renders frames 1 and 3 into "1-3x2".
 TEST_F(EndToEndTest, TheRunDirectoryIsNamedAfterTheFramesAndTheStep) {
   const auto scene = WriteScene(StageOf(3, 24, 16, 8));
 
@@ -1001,8 +1028,9 @@ TEST_F(EndToEndTest, TheRunDirectoryIsNamedAfterTheFramesAndTheStep) {
   EXPECT_FALSE(std::filesystem::exists(FrameOf("run", "1-3x2", 2)));
 }
 
-// `umbra encode` never makes a movie of a frame two runs both hold, nor
-// of frames with a hole: it names the frames and the run directories.
+// `umbra encode` refuses a frame that two runs both hold, and frames with
+// a hole. The error names the frames and the run directories, and no movie
+// is written.
 TEST_F(EndToEndTest, EncodeRefusesAFrameOfTwoRunsAndAFrameMissing) {
   const auto scene = WriteScene(StageOf(4, 24, 16, 8));
   for (const std::string_view frames : {"--frames=1..2", "--frames=2..3"}) {
@@ -1033,9 +1061,10 @@ TEST_F(EndToEndTest, EncodeRefusesAFrameOfTwoRunsAndAFrameMissing) {
   EXPECT_FALSE(std::filesystem::exists(SettingsOf("hole") / "beauty.mp4"));
 }
 
-// `umbra encode` never replaces a movie: with one product's movie beside
-// the run directories, it names that movie, says to delete it, and writes
-// no movie of any product; once it is deleted, it writes them all.
+// `umbra encode` never replaces a movie. Here one product's movie is
+// already beside the run directories. The error names that movie and says
+// to remove it, and no product's movie is written. Once the user removes
+// the movie, `umbra encode` writes them all.
 TEST_F(EndToEndTest, EncodeRefusesAMovieThatExistsUntilItIsDeleted) {
   std::string stage = StageOf(2, 24, 16, 8);
   const auto replace = [&stage](std::string_view text, std::string_view with) {
@@ -1073,7 +1102,8 @@ TEST_F(EndToEndTest, EncodeRefusesAMovieThatExistsUntilItIsDeleted) {
   EXPECT_GT(std::filesystem::file_size(plate), 0U);
 }
 
-// `umbra encode` takes no --overwrite: it never replaces a movie.
+// `umbra encode` takes no --overwrite, since it never replaces a movie. The
+// option is unknown, a usage error.
 TEST_F(EndToEndTest, EncodeHasNoOverwriteOption) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   const Ended ended = Encode("run", scene, {"--overwrite"})->Wait();
@@ -1082,6 +1112,9 @@ TEST_F(EndToEndTest, EncodeHasNoOverwriteOption) {
       << ended.errors;
 }
 
+// --devices=none without --cluster is a usage error. A coordinator without
+// devices renders only with render nodes that join it, so it needs a
+// cluster.
 TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   const Ended ended = Render("run", scene, {"--devices=none"})->Wait();
@@ -1092,10 +1125,11 @@ TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
       << ended.errors;
 }
 
-// --dry-run checks a render without rendering it, and prints what it
-// would render: the version of its fields, which penumbra checks, the
-// scene, the settings, their directory and the frames. It creates nothing,
-// not even the root.
+// --dry-run checks a render without rendering it, and prints what it would
+// render. The output holds the schema version of its fields, which penumbra
+// checks. It holds the scene, the settings, their directory and the frames.
+// A dry run creates nothing, not even the root. Here --frames and --step
+// pick the frames, and a device the machine lacks does not fail it.
 TEST_F(EndToEndTest, ADryRunPrintsWhatItWouldRenderAndWritesNothing) {
   const auto scene = WriteScene(StageOf(6, 24, 16, 8));
   const auto [ended, output] =
@@ -1109,7 +1143,7 @@ TEST_F(EndToEndTest, ADryRunPrintsWhatItWouldRenderAndWritesNothing) {
   EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }
 
-// Without --frames, a dry run gives the stage's range.
+// Without --frames, a dry run prints every frame of the stage's range.
 TEST_F(EndToEndTest, ADryRunWithoutFramesGivesTheStagesRange) {
   const auto scene = WriteScene(StageOf(3, 24, 16, 8));
   const auto [ended, output] = DryRun(scene);
@@ -1117,7 +1151,8 @@ TEST_F(EndToEndTest, ADryRunWithoutFramesGivesTheStagesRange) {
   EXPECT_TRUE(output.contains("\"frames\":[1.0,2.0,3.0]")) << output;
 }
 
-// A dry run refuses what a render refuses, with its message and 2.
+// A dry run refuses what a render refuses, with the same message and exit
+// status 2. Here the settings it names are not on the stage.
 TEST_F(EndToEndTest, ADryRunRefusesSettingsThatAreNotThere) {
   const auto scene = WriteScene(StageOf(3, 24, 16, 8));
   const auto [ended, output] = DryRun(scene, {"--settings=/Render/draft"});
@@ -1126,8 +1161,9 @@ TEST_F(EndToEndTest, ADryRunRefusesSettingsThatAreNotThere) {
   EXPECT_TRUE(output.empty()) << output;
 }
 
-// Over several frames, a product whose name has no frame token would write
-// each frame over the last: a dry run refuses it, as a render does.
+// A dry run over several frames refuses a product whose name has no frame
+// token, as a render does. Each frame would write over the last. The same
+// product over one frame passes, and the dry run writes nothing.
 TEST_F(EndToEndTest, ADryRunRefusesAProductWithoutAFrameTokenOverFrames) {
   std::string stage = StageOf(3, 24, 16, 8);
   const std::string_view named = "beauty.$F4.exr";
@@ -1142,8 +1178,9 @@ TEST_F(EndToEndTest, ADryRunRefusesAProductWithoutAFrameTokenOverFrames) {
   EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }
 
-// The render node of the fork would refuse it, and never join: the
-// coordinator, which would wait for it, refuses it first.
+// A device that the machine lacks, such as cpu99, is a usage error. The
+// render node of the fork would refuse it, and never join. The coordinator
+// would wait for it, so the coordinator refuses the device first.
 TEST_F(EndToEndTest, ADeviceThatIsNoneOfTheMachinesIsAUsageError) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   const Ended ended = Render("run", scene, {"--devices=cpu99"})->Wait();
@@ -1151,8 +1188,8 @@ TEST_F(EndToEndTest, ADeviceThatIsNoneOfTheMachinesIsAUsageError) {
   EXPECT_TRUE(ended.errors.contains("cpu99")) << ended.errors;
 }
 
-// The coordinator chooses each render node's film interval: the option
-// that set it is gone, unknown like any other.
+// The film interval is no option, since the coordinator chooses each render
+// node's film interval. --film-interval is unknown, a usage error.
 TEST_F(EndToEndTest, TheFilmIntervalIsNoOption) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   const Ended ended = Render("run", scene, {"--film-interval=1,30"})->Wait();
@@ -1161,8 +1198,9 @@ TEST_F(EndToEndTest, TheFilmIntervalIsNoOption) {
       << ended.errors;
 }
 
-// The render node of the fork holds its coordinator's cluster token, here
-// of UMBRA_CLUSTER_TOKEN, which it inherits: it proves it, and joins.
+// The render node of the fork holds its coordinator's cluster token. Here
+// the token comes from UMBRA_CLUSTER_TOKEN, which the render node inherits.
+// It proves the token, and joins.
 TEST_F(EndToEndTest, TheRenderNodeOfTheForkHoldsTheClusterToken) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   // NOLINTNEXTLINE(concurrency-mt-unsafe): no other thread runs here.
@@ -1175,8 +1213,9 @@ TEST_F(EndToEndTest, TheRenderNodeOfTheForkHoldsTheClusterToken) {
   EXPECT_TRUE(ended.errors.contains("joined")) << ended.errors;
 }
 
-// A token file that others than its owner may read is a usage error, which
-// says how to fix it; so is a token too short to be one.
+// A token file that others than its owner may read is a usage error. The
+// error says how to fix it. A token too short to be one is a usage error
+// too.
 TEST_F(EndToEndTest, ATokenFileOthersCanReadIsAUsageError) {
   const std::filesystem::path file = directory_ / "token";
   std::ofstream(file) << "3f6c1a9e0b7d4e2f8a5c6b1d9e0f7a3c\n";
@@ -1199,10 +1238,11 @@ TEST_F(EndToEndTest, ATokenFileOthersCanReadIsAUsageError) {
   EXPECT_TRUE(short_token.errors.contains("at least 16")) << short_token.errors;
 }
 
-// --display names the tev to stream to by a URL, tev://<host>:<port>, an
-// IPv6 host in brackets: umbra connects to it and creates its images
-// there. Its scheme is in any case, as a URL's is. The IPv6 half runs where
-// the loopback has IPv6.
+// The display streams to the tev that its URL names. --display takes a URL
+// of the form tev://<host>:<port>, with an IPv6 host in brackets. umbra
+// connects to that tev and creates its images there. The scheme may be in
+// any case, as a URL's is. The IPv6 half runs where the loopback has
+// IPv6.
 TEST_F(EndToEndTest, TheDisplayStreamsToTheTevItsUrlNames) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   FakeTev ipv4(AF_INET, 0);
@@ -1240,9 +1280,9 @@ TEST_F(EndToEndTest, TheDisplayStreamsToTheTevItsUrlNames) {
   }
 }
 
-// Without a port, --display streams to tev's own, 14158: `tev` alone on the
-// loopback, tev://<host> on the host it names. It runs where nothing else
-// listens at that port.
+// Without a port, --display streams to tev's own port, 14158. `tev` alone
+// streams to the loopback, and tev://<host> to the host it names. The test
+// runs where nothing else listens at that port.
 TEST_F(EndToEndTest, TheDisplayWithoutAPortStreamsToTevsDefaultPort) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   FakeTev ipv4(AF_INET, 14158);
@@ -1269,10 +1309,14 @@ TEST_F(EndToEndTest, TheDisplayWithoutAPortStreamsToTevsDefaultPort) {
   }
 }
 
-// A --display that is not `tev` or tev://<host>[:<port>] is a usage error
-// that names the valid form: a host after "tev:" alone, a URL with more
-// than a host and a port, a host missing or an IPv6 one out of brackets, a
-// port that is not a number from 1 to 65535, another scheme.
+// A --display that is not `tev` or tev://<host>[:<port>] is a usage error.
+// The error names the valid form. The cases:
+//
+// - a host after "tev:" alone;
+// - a URL with more than a host and a port;
+// - a host missing, or an IPv6 host out of brackets;
+// - a port that is not a number from 1 to 65535;
+// - another scheme.
 TEST_F(EndToEndTest, ADisplayThatIsNotATevUrlIsAUsageErrorNamingTheForm) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
   for (const std::string_view value : {
@@ -1305,8 +1349,9 @@ TEST_F(EndToEndTest, ADisplayThatIsNotATevUrlIsAUsageErrorNamingTheForm) {
   }
 }
 
-// umbra's command for a render node is `join`, whose help shows; any other
-// name, as `render-node`, is an unknown command: a usage error.
+// umbra's command for a render node is `join`, and its help shows. Any
+// other name, such as `render-node`, is an unknown command, a usage
+// error.
 TEST_F(EndToEndTest, RenderNodeIsAnUnknownCommand) {
   const Ended help = Umbra({"join", "--help"}, directory_ / "help.log").Wait();
   EXPECT_EQ(help.status, 0) << help.errors;

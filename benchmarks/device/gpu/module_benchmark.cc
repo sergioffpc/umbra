@@ -2,26 +2,28 @@
 // Copyright The Umbra Authors
 //
 // Benchmarks of a GPU device, which the GPU module makes (see
-// include/umbra/device/gpu/module.h).
+// include/umbra/device/gpu/module.h). Every case here needs a GPU, so none
+// runs in CI.
 //
-// BM_Render times the render of a product on the first usable GPU, over
-// the plane and the cloud (see benchmarks/device/render_throughput.h for
-// the cases and their figures). The module is loaded from beside the
-// executable, as umbra loads it, and the device renders from the GPU's own
-// memory, its film copied to the host by Render itself, so the time is
-// what umbra's render phase spends on that GPU. Its first render compiles
-// the OptiX pipeline, or loads it from the driver's cache, which the
-// cases' warm-up of 1 s takes out of the times. Without a usable GPU every
-// case is skipped, with the reason; any other failure fails it.
+// BM_Render measures the render throughput of the first usable GPU, over the
+// plane and the cloud. benchmarks/device/render_throughput.h describes the
+// cases and their figures. The module loads from beside the executable, as
+// umbra loads it. The device renders from the GPU's own memory. Render itself
+// copies the film to the host. So the time is what umbra's render phase
+// spends on that GPU.
 //
-// The build, rebuild and refit cases of benchmarks/device/commit_cases.h
-// run on the first usable GPU as BM_GpuBuild, BM_GpuRebuild and
-// BM_GpuRefit: OptiX's geometry acceleration structures (GAS), the
-// BLASes, and its instance acceleration structure (IAS), the TLAS,
-// built in the GPU's memory. A commit's time includes the upload of what
-// changed and the waits for the GPU, so it is what a render waits for.
-// Without a usable GPU they are skipped too. Every case here needs a GPU,
-// so none runs in CI.
+// The device's first render compiles the OptiX pipeline, or loads it from the
+// driver's cache. The cases' warm-up of 1 s keeps that out of the times.
+// Without a usable GPU, every case is skipped, with the reason. Any other
+// failure fails the case.
+//
+// The cases of benchmarks/device/commit_cases.h run on the first usable GPU.
+// They are BM_GpuBuild, BM_GpuRebuild, BM_GpuRefit and BM_GpuCopy. The BLASes
+// are OptiX's geometry acceleration structures (GAS). The TLAS is its
+// instance acceleration structure (IAS). The device builds them in the GPU's
+// memory. A commit's time includes the upload of what changed and the waits
+// for the GPU. So it is what a render waits for. Without a usable GPU, these
+// cases are skipped too.
 
 #include <benchmark/benchmark.h>
 
@@ -39,8 +41,9 @@
 namespace umbra::device::gpu {
 namespace {
 
-// The GPU module, or why it could not be loaded: loaded at its first use
-// and never unloaded, since the devices it made are never destroyed.
+// The GPU module, or the error that says why it could not be loaded. The
+// module loads at its first use. It is never unloaded, since the devices it
+// made are never destroyed.
 const std::expected<Module, core::Error>& LoadedModule() {
   static const auto* const module = new std::expected<Module, core::Error>(
       [] -> std::expected<Module, core::Error> {
@@ -53,10 +56,10 @@ const std::expected<Module, core::Error>& LoadedModule() {
   return *module;
 }
 
-// A device of the first usable GPU, or why there is none.
+// A device of the first usable GPU, or the error that says why there is none.
 using MadeDevice = std::expected<std::unique_ptr<Device>, core::Error>;
 
-// A new device of the first usable GPU, holding nothing.
+// Makes a new device of the first usable GPU, which holds nothing.
 MadeDevice MakeDevice() {
   const std::expected<Module, core::Error>& module = LoadedModule();
   if (!module.has_value()) {
@@ -75,7 +78,7 @@ MadeDevice MakeDevice() {
       core::Error(core::ErrorCode::kUnavailable, "no usable GPU"));
 }
 
-// A new device of the first usable GPU holding `scene`.
+// Makes a new device of the first usable GPU, which holds `scene`.
 MadeDevice MakeCommitted(RenderedScene scene) {
   MadeDevice device = MakeDevice();
   if (!device.has_value()) {
@@ -87,10 +90,10 @@ MadeDevice MakeCommitted(RenderedScene scene) {
   return device;
 }
 
-// The device of the first usable GPU holding `scene`, made and committed
-// at its first use and kept for every later case, so that the commit is
-// never timed. Never destroyed: a device torn down after main returns
-// would outlive the CUDA runtime's own teardown.
+// The device of the first usable GPU that holds `scene`. The device is made
+// and committed at its first use, and kept for every later case. So no case
+// times the commit. The device is never destroyed. A device torn down after
+// main returns would outlive the CUDA runtime's own teardown.
 const MadeDevice& CommittedDevice(RenderedScene scene) {
   if (scene == RenderedScene::kPlane) {
     static const auto* const plane =
@@ -102,11 +105,12 @@ const MadeDevice& CommittedDevice(RenderedScene scene) {
   return *cloud;
 }
 
+// Measures the render throughput of the first usable GPU over `scene`.
 void BM_Render(benchmark::State& state, RenderedScene scene) {
   const MadeDevice& device = CommittedDevice(scene);
   if (!device.has_value()) {
-    // Skipped, not failed, when no GPU can be used: such a machine has
-    // nothing to time. Any other failure fails the case.
+    // A machine without a usable GPU has nothing to time, so the case is
+    // skipped. Any other failure fails the case.
     if (device.error().code() == core::ErrorCode::kUnavailable) {
       state.SkipWithMessage(std::string(device.error().message()));
     } else {

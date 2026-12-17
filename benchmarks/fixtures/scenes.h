@@ -1,31 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The synthetic scenes the benchmarks commit and render: each a change set
-// that adds one prototype, one light and one camera to a device that holds
-// nothing (see include/umbra/device/change_set.h), with the arrays its views
-// point into. Each stands for a kind of real scene:
+// The synthetic scenes that the benchmarks commit and render. Each scene is
+// a change set (include/umbra/device/change_set.h), with the arrays its
+// views point into. The change set adds one prototype, one light and one
+// camera to a device that holds nothing. Each scene stands for a kind of
+// real scene:
+// - The plane: two triangles that fill the view. It measures a render's
+//   fixed costs, with almost no geometry to build or trace through.
+// - The cloud: triangles scattered through a cube, at random orientations.
+//   Each triangle is about the size of the gaps between them. It stands for
+//   a dense mesh, such as foliage or a scanned model. Its BVH is deep. A
+//   ray passes through several triangles' bounds before it hits one.
+// - The instanced cloud: one cloud placed many times on a grid. Each
+//   instance is turned and scaled at random. It stands for a scene of
+//   instanced assets, such as a forest or a crowd. Its TLAS holds the
+//   instances.
 //
-// - the plane, two triangles that fill the view: a render's fixed costs,
-//   with almost no geometry to build or trace through;
-// - the cloud, triangles scattered through a cube, of random orientation
-//   and about the size of the gaps between them: a dense mesh of many
-//   triangles, as foliage or a scanned model, whose BVH is deep and whose
-//   rays pass through several triangles' bounds before they hit one;
-// - the instanced cloud, one cloud placed many times on a grid, each
-//   instance turned and scaled at random: a scene of instanced assets, as a
-//   forest or a crowd, whose TLAS holds the instances.
+// The camera stands at 3 m on +Z and looks down -Z at the origin. It has a
+// 35 mm lens and a 36 × 24 mm film. It sees about 3 m across at the plane
+// z = 0. The cloud lies within [-1, 1] m on every axis and fills most of
+// the view. A rect light of 1 m² hangs 1 m behind the camera. The light
+// shines past the camera onto the scene, so every hit samples a light and
+// casts a shadow ray. Nothing has a material, so every triangle shows the
+// fallback material (include/umbra/material/base_color.h).
 //
-// The camera stands at 3 m on +Z and looks down -Z at the origin, with a
-// 35 mm lens and a 36 × 24 mm film: it sees about 3 m across at the plane,
-// z = 0, and the cloud, within [-1, 1] m on every axis, fills most of the
-// view. A rect light of 1 m² hangs 1 m behind the camera and shines past it on
-// the scene, so that every hit samples a light and casts a shadow ray. Nothing
-// has a material, so every triangle shows the fallback
-// material (see include/umbra/material/base_color.h).
-//
-// The randomness comes from math::Random48, seeded: the same seed gives the
-// same scene on every machine and build, so that two runs time the same
+// The randomness comes from a seeded math::Random48. The same seed gives
+// the same scene on every machine and build, so two runs time the same
 // work.
 
 #pragma once
@@ -48,10 +49,11 @@ namespace umbra::fixtures {
 // The seed of a scene when the case names none.
 inline constexpr std::uint64_t kDefaultSeed = 1;
 
-// A synthetic scene, owning everything its change set's views point into.
-// It cannot be copied or moved, since its change set points into its own
-// members; the functions below return it by guaranteed copy elision, so
-// `const fixtures::Scene scene = fixtures::Cloud(100'000);` builds it in place.
+// A synthetic scene. It owns everything that its change set's views point
+// into. A Scene cannot be copied or moved, since its change set points into
+// its own members. The functions below return it by guaranteed copy
+// elision. `const fixtures::Scene scene = fixtures::Cloud(100'000);` thus
+// builds the scene in place.
 class Scene {
  public:
   Scene(const Scene&) = delete;
@@ -60,25 +62,27 @@ class Scene {
   Scene& operator=(Scene&&) = delete;
   ~Scene() = default;
 
-  // What adds the scene to a device that holds nothing: prototype 0 with
-  // its instances, light 0 and camera 0, and no material or texture. Valid
-  // while the scene lives; a device reads it only during its commit.
+  // The change set that adds the scene to a device that holds nothing. It
+  // adds prototype 0 with its instances, light 0 and camera 0, and no
+  // material or texture. It is valid while the scene lives. A device reads
+  // it only during its commit.
   [[nodiscard]] const device::ChangeSet& changes() const { return changes_; }
 
-  // The prototype's points, in meters in its object space: the array a case
-  // copies to move them and commit them again as a kPoints update.
+  // The prototype's points, in meters in its object space. A case copies
+  // this array to move the points and commit them again as a kPoints
+  // update.
   [[nodiscard]] std::span<const device::Float3> points() const {
     return points_;
   }
 
-  // The triangles of the prototype, held once: what a device builds its
-  // BLAS over.
+  // The triangles of the prototype, counted once. A device builds its BLAS
+  // over them.
   [[nodiscard]] std::uint64_t prototype_triangles() const {
     return triangles_.size();
   }
 
-  // The triangles rays can meet: the prototype's, once per instance. The
-  // figure a throughput in triangles per second divides.
+  // The triangles that rays can meet: the prototype's, once per instance.
+  // A throughput in triangles per second divides this figure.
   [[nodiscard]] std::uint64_t triangles() const {
     return triangles_.size() * placements_.size();
   }
@@ -90,9 +94,9 @@ class Scene {
                          std::uint32_t triangles_per_instance,
                          std::uint64_t seed);
 
-  // The scene of a mesh of `points` and `triangles`, whose triangles are
-  // seen from `sidedness`, placed once by each of `placements`, the
-  // object-to-world transforms, with the camera.
+  // The scene of a mesh of `points` and `triangles`, with the light and the
+  // camera. `sidedness` says which sides of the triangles are seen. Each of
+  // `placements`, an object-to-world transform, places the mesh once.
   Scene(std::vector<device::Float3> points,
         std::vector<device::Triangle> triangles, device::Sidedness sidedness,
         std::vector<math::Transformd<math::Object, math::World>> placements);
@@ -101,15 +105,16 @@ class Scene {
   std::vector<device::Float3> points_;
   // The one motion sample of the points: a view of points_.
   std::array<std::span<const device::Float3>, 1> point_samples_;
-  // Indices into points_.
+  // The triangles, as indices into points_.
   std::vector<device::Triangle> triangles_;
-  // Each triangle its own source face, a triangle: i for triangle i.
+  // The source face of each triangle: i for triangle i. Each triangle is a
+  // source face of its own.
   std::vector<std::uint32_t> source_faces_;
-  // 3 for every source face.
+  // The vertex count of every source face: 3.
   std::vector<std::uint32_t> face_vertex_counts_;
   // The transform of each instance, one motion sample.
   std::vector<math::Transformd<math::Object, math::World>> placements_;
-  // One per placement, each a view of its transform.
+  // The instances, one per placement. Each views its transform.
   std::vector<device::Instance> instances_;
   // The scene's one prototype, prototype 0.
   std::array<device::Prototype, 1> prototypes_;
@@ -117,7 +122,7 @@ class Scene {
   std::array<math::Transformd<math::Light, math::World>, 1> light_to_world_;
   // The light's one instance, a view of its transform.
   std::array<device::LightInstance, 1> light_instances_;
-  // The tilt factor of that instance.
+  // The tilt factor of the light's instance.
   std::array<float, 1> light_tilt_factors_{1.0F};
   // The scene's one light, light 0.
   std::array<device::Light, 1> lights_;
@@ -125,24 +130,24 @@ class Scene {
   std::array<math::Transformd<math::Camera, math::World>, 1> camera_to_world_;
   // The scene's one camera, camera 0.
   std::array<device::Camera, 1> cameras_;
-  // Views of the members above.
+  // The change set, which views the members above.
   device::ChangeSet changes_;
 };
 
-// A 4 × 4 m square at z = 0, facing the camera, of two triangles; it fills
+// A 4 × 4 m square of two triangles at z = 0, facing the camera. It fills
 // the view.
 [[nodiscard]] Scene Plane();
 
-// `triangles` triangles scattered through the cube [-1, 1]³ m, each of
-// random orientation with an edge about the mean gap between them,
-// 2 / ∛triangles m, so that the cloud is as opaque at every size; seen from
-// both sides.
+// A cloud of `triangles` triangles scattered through the cube [-1, 1]³ m,
+// seen from both sides. Each triangle has a random orientation. Its edge is
+// about the mean gap between triangles, 2 / ∛triangles m. The cloud is thus
+// as opaque at every size.
 [[nodiscard]] Scene Cloud(std::uint32_t triangles,
                           std::uint64_t seed = kDefaultSeed);
 
-// A cloud of `triangles_per_instance` triangles placed `instances` times,
-// one instance per cell of a cubic grid over [-1, 1]³ m, each turned at
-// random and scaled to its cell.
+// A cloud of `triangles_per_instance` triangles, placed `instances` times.
+// Each instance takes one cell of a cubic grid over [-1, 1]³ m. Each
+// instance is turned at random and scaled to its cell.
 [[nodiscard]] Scene Instanced(std::uint32_t instances,
                               std::uint32_t triangles_per_instance,
                               std::uint64_t seed = kDefaultSeed);

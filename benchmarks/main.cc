@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Entry point of every benchmark executable (see umbra_add_benchmark): runs
-// the Google Benchmark cases linked into it, on a main thread whose
-// floating-point state is the one umbra renders with, so that a benchmark
-// times the arithmetic a render does. Subnormal flushing: see
-// include/umbra/core/floating_point.h.
+// The entry point of every benchmark executable (umbra_add_benchmark). It
+// runs the Google Benchmark cases linked into the executable. The main
+// thread has the floating-point state that umbra renders with, so a
+// benchmark times the arithmetic that a render does.
+// include/umbra/core/floating_point.h owns subnormal flushing.
 //
-// A number means something only beside what produced it, so the context of
-// every run, the header of its console output and the "context" object of
-// its JSON, records, beside Google Benchmark's own (the date, the host, the
-// CPUs' count and frequency, the caches, the load):
+// A number means something only beside what produced it. Each run thus
+// records its context: the header of its console output, and the "context"
+// object of its JSON. Google Benchmark records the date, the host, the CPUs'
+// count and frequency, the caches and the load. umbra adds these:
 //
 //   umbra_version     umbra's version, "MAJOR.MINOR.PATCH";
 //   umbra_commit      the commit built, "-dirty" when it had changes;
 //   umbra_build_type  the CMake build type: numbers count only from Release;
 //   umbra_arch        the architecture the build targets;
 //   integrator        the integrator the devices render with: a series
-//                     timed with one is never compared with another;
+//                     timed with one is not compared with another;
 //   cpu_model         the CPU's model name;
 //   cpu_cores         the physical cores of every NUMA node;
 //   cpu_isa           the widest vector ISA the CPU runs;
@@ -35,43 +35,49 @@
 //                     "tmpfs", "overlay"): a write that ends in fsync is
 //                     timed as much on the disk as on the CPU.
 //
-// Each is read from the build or from procfs and sysfs, never by
-// initializing CUDA, which would leave its threads in a CPU benchmark;
-// "unknown" when it cannot be read.
+// The file reads each entry from the build, or from procfs and sysfs. It
+// never initializes CUDA, which would leave CUDA's threads in a CPU
+// benchmark. An entry that cannot be read is "unknown".
 //
-// It also counts the allocations of a case. Google Benchmark runs each
-// case once more after timing it, between the Start and Stop of the
-// registered MemoryManager, and reports what that run allocated per
-// iteration ("allocs_per_iter", "max_bytes_used"): an allocation inside a
-// timed loop is one the render's hot path may make, which ADR 0003 forbids
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). The count covers every
-// thread and every caller of the C allocator, the libraries' included,
-// since this executable defines malloc and its kin, which the dynamic
-// linker binds every library's calls to; each forwards to glibc's
-// allocator under the names glibc exports for that purpose
-// (__libc_malloc, ...), and counts while a count runs. Sizes are the
-// usable sizes of the blocks, malloc_usable_size, which the frees can read
-// too, so that the bytes freed match the bytes allocated. A case counts the
-// allocations of one piece of its work with bench::AllocationCount
-// (benchmarks/micro.h), which this file defines over the same counts.
+// The executable also counts the allocations of a case. Google Benchmark
+// runs each case once more after timing it. That run lies between the
+// Start and Stop of the registered MemoryManager. Google Benchmark reports
+// what the run allocated per iteration ("allocs_per_iter",
+// "max_bytes_used"). An allocation inside a timed loop is one that the
+// render's hot path may make. ADR 0003 forbids it
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// The flags default to the micro defaults: a warm-up of 0.5 s before each
-// case is timed, 5 repetitions, and the repetitions of every case
-// interleaved in a random order, so that a drift of the machine (its
-// clock, its temperature) spreads over every case rather than landing on
-// the last. A flag given on the command line overrides its default, so
-// that `forge bench` sets them per suite.
+// The count covers every thread and every caller of the C allocator,
+// libraries included. This executable defines malloc and its kin. The
+// dynamic linker binds every library's calls to these definitions. Each
+// forwards to glibc's allocator, under the names glibc exports for that
+// purpose (__libc_malloc, ...). Each counts while a count runs. Sizes are
+// the usable sizes of the blocks, from malloc_usable_size. The frees read
+// the same sizes, so the bytes freed match the bytes allocated. A case
+// counts the allocations of one piece of its work with
+// bench::AllocationCount (benchmarks/micro.h). This file defines
+// AllocationCount over the same counts.
 //
-// `--umbra_context` runs no case: it writes the context alone to stdout,
-// as the JSON of a run with no case, so that `forge bench` files a run of
-// the macro tier, which runs none of these cases, under the same machine.
+// The flags default to the micro defaults:
+// - a warm-up of 0.5 s before each case is timed;
+// - 5 repetitions;
+// - the repetitions of every case interleaved in a random order.
 //
-// How:
+// The random order spreads a drift of the machine, such as its clock or
+// its temperature, over every case. Without it, the drift lands on the
+// last case. A flag given on the command line overrides its default, so
+// `forge bench` sets the flags per suite.
 //
+// `--umbra_context` runs no case. It writes the context alone to stdout, as
+// the JSON of a run with no case. The macro tier of `forge bench` runs
+// none of these cases. `forge bench` reads this context to file a macro run
+// under the same machine.
+//
+// main runs these steps:
 // 1. Configure the floating-point state of the thread.
 // 2. Put the default flags before the command line's.
-// 3. Add umbra's context; with --umbra_context, write it and stop.
-// 4. Register the allocation counter and run the cases the filter
+// 3. Add umbra's context. With --umbra_context, write it and stop.
+// 4. Register the allocation counter and run the cases that the filter
 //    selects.
 
 #include <benchmark/benchmark.h>
@@ -103,8 +109,8 @@
 #include "umbra/core/thread_setup.h"
 #include "umbra/core/version.h"
 
-// glibc's allocator, under the names it exports for an allocator that
-// replaces malloc and forwards to it.
+// glibc's allocator, under the names glibc exports for an allocator that
+// replaces malloc and forwards to glibc's.
 extern "C" {
 void* __libc_malloc(std::size_t size) noexcept;
 void* __libc_calloc(std::size_t count, std::size_t size) noexcept;
@@ -115,8 +121,8 @@ void __libc_free(void* pointer) noexcept;
 
 namespace {
 
-// The integrator the CPU devices render with; see
-// include/umbra/integrator/path_throughput.h.
+// The integrator that the CPU devices render with
+// (include/umbra/integrator/path_throughput.h).
 constexpr std::string_view kIntegrator = "path-tracer";
 
 // The flags a run starts from, before the command line's.
@@ -129,18 +135,18 @@ constexpr std::string_view kDefaultFlags[] = {
 // The flag that writes the context and runs no case.
 constexpr std::string_view kContextFlag = "--umbra_context";
 
-// What the allocator counted since the last Start, on every thread.
-// Constant-initialized, since the allocator runs before any static
-// constructor.
+// What the allocator counted since the last Start, on every thread. The
+// counts are constant-initialized, since the allocator runs before any
+// static constructor.
 struct AllocationCounts {
   // Whether a count runs: the allocator counts nothing outside one.
   std::atomic<bool> counting{false};
-  // The blocks allocated, a realloc that moves or grows one included.
+  // The blocks allocated. A realloc that moves or grows a block counts.
   std::atomic<std::int64_t> allocations{0};
   // The usable bytes of those blocks.
   std::atomic<std::int64_t> allocated_bytes{0};
-  // The usable bytes allocated minus those freed: negative when the count
-  // frees more blocks allocated before it than it allocates.
+  // The usable bytes allocated minus those freed. It is negative when the
+  // count frees more bytes allocated before it than it allocates.
   std::atomic<std::int64_t> live_bytes{0};
   // The most live_bytes reached.
   std::atomic<std::int64_t> peak_bytes{0};
@@ -174,8 +180,8 @@ void CountFree(void* block) {
       std::memory_order_relaxed);
 }
 
-// The MemoryManager Google Benchmark starts and stops around the run that
-// counts a case's allocations.
+// The MemoryManager that Google Benchmark starts and stops around the run
+// that counts a case's allocations.
 class AllocationCounter final : public benchmark::MemoryManager {
  public:
   void Start() override {
@@ -209,8 +215,9 @@ std::string OrUnknown(std::string text) {
   return text.empty() ? std::string("unknown") : text;
 }
 
-// The word sysfs brackets in a list of choices ("always [madvise] never"),
-// the one in force; empty when none is.
+// The word that sysfs brackets in a list of choices, such as
+// "always [madvise] never": the choice in force. It is empty when no word
+// is bracketed.
 std::string Bracketed(std::string_view choices) {
   const std::size_t open = choices.find('[');
   const std::size_t close = choices.find(']', open);
@@ -220,9 +227,9 @@ std::string Bracketed(std::string_view choices) {
   return std::string(choices.substr(open + 1, close - open - 1));
 }
 
-// The models of the NVIDIA GPUs, in PCI order, joined by ", ", from the
-// "Model:" line of each GPU's information under /proc/driver/nvidia/gpus/;
-// "none" without the driver.
+// The models of the NVIDIA GPUs, in PCI order, joined by ", ". Each model
+// comes from the "Model:" line of the GPU's information, under
+// /proc/driver/nvidia/gpus/. The result is "none" without the driver.
 std::string GpuModels() {
   std::error_code error;
   std::vector<std::filesystem::path> gpus;
@@ -252,8 +259,8 @@ std::string GpuModels() {
   return OrUnknown(models);
 }
 
-// `field` of /proc/self/mountinfo, its octal escapes ("\040" for a
-// space) decoded.
+// `field` of /proc/self/mountinfo, with its octal escapes decoded, such as
+// "\040" for a space.
 std::string Unescaped(std::string_view field) {
   std::string text;
   for (std::size_t index = 0; index < field.size(); ++index) {
@@ -273,11 +280,13 @@ std::string Unescaped(std::string_view field) {
   return text;
 }
 
-// The type of the file system that holds `directory`, made if missing:
-// that of the mount of /proc/self/mountinfo whose mount point is its
-// longest prefix. Each line of mountinfo is "<id> <parent> <device>
-// <root> <mount point> <options> [<optional>...] - <type> <source>
-// <options>"; empty when none can be read.
+// The type of the file system that holds `directory`, which it makes if
+// missing. The type is that of the mount whose mount point is the longest
+// prefix of `directory`. The mounts come from /proc/self/mountinfo. The
+// result is empty when no type can be read. Each line of mountinfo reads:
+//
+//   <id> <parent> <device> <root> <mount point> <options> [<optional>...]
+//   - <type> <source> <options>
 std::string FileSystemOf(const std::filesystem::path& directory) {
   std::error_code error;
   std::filesystem::create_directories(directory, error);
@@ -316,7 +325,8 @@ std::string FileSystemOf(const std::filesystem::path& directory) {
   return type;
 }
 
-// Adds umbra's context to every run's output (see the file's description).
+// Adds umbra's context to every run's output (the file's description lists
+// it).
 void AddUmbraContext() {
   const umbra::core::BuildInfo build = umbra::core::GetBuildInfo();
   benchmark::AddCustomContext("umbra_version",
@@ -380,10 +390,11 @@ std::int64_t AllocationCount::allocations() const {
 
 }  // namespace umbra::bench
 
-// The C allocator's entry points, which every library of the process calls
-// through this executable's definitions (see the file's description). Each
-// forwards to glibc's and counts. Exported, past the build's hidden
-// visibility, so that the dynamic linker binds the libraries' calls here.
+// The C allocator's entry points. Every library of the process calls them
+// through these definitions (the file's description tells why). Each
+// forwards to glibc's allocator and counts. Each is exported, past the
+// build's hidden visibility, so the dynamic linker binds the libraries'
+// calls here.
 extern "C" {
 
 [[gnu::visibility("default")]] void* malloc(std::size_t size) noexcept {
@@ -401,8 +412,8 @@ extern "C" {
 
 [[gnu::visibility("default")]] void* realloc(void* pointer,
                                              std::size_t size) noexcept {
-  // Counted as a free of the old block and an allocation of the new one,
-  // the same block when it grows in place.
+  // A realloc counts as a free of the old block and an allocation of the
+  // new one. The two are the same block when it grows in place.
   CountFree(pointer);
   void* block = __libc_realloc(pointer, size);
   CountAllocation(block);
@@ -429,8 +440,8 @@ extern "C" {
 [[gnu::visibility("default")]] int posix_memalign(void** pointer,
                                                   std::size_t alignment,
                                                   std::size_t size) noexcept {
-  // posix_memalign's own checks: a power of two, and a multiple of the
-  // size of a pointer.
+  // posix_memalign's own checks: the alignment is a power of two, and a
+  // multiple of the size of a pointer.
   if (alignment % sizeof(void*) != 0 || !std::has_single_bit(alignment)) {
     return EINVAL;
   }
@@ -445,8 +456,8 @@ extern "C" {
 }  // extern "C"
 
 int main(int argc, char** argv) {
-  // Before any case runs: with subnormals not flushed, a case would time
-  // microcode assists a render never pays.
+  // This runs before any case. With unflushed subnormals, a case would
+  // time microcode assists that a render never pays.
   umbra::core::ConfigureThread();
 
   // SAFETY: the C runtime passes argc arguments in argv.

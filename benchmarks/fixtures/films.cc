@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The films of the merge benchmarks; see benchmarks/fixtures/films.h.
+// The films of the merge benchmarks (benchmarks/fixtures/films.h).
 //
-// 1. FilmLayoutOf lays the count plane, w·h floats, then the vars' planes
-//    one after another, each w·h·c floats.
-// 2. Affordable reads MemAvailable from /proc/meminfo: the memory the
-//    kernel can hand out without swapping, page cache it may drop included.
-// 3. CopyRate times whole passes of a plain copy over the films with the steady
-//    clock and keeps the median pass.
+// 1. FilmLayoutOf lays out the count plane, w·h floats. The vars' planes
+//    follow one after another, each w·h·c floats for c channels.
+// 2. Affordable reads MemAvailable from /proc/meminfo. That is the memory
+//    the kernel can hand out without swapping, with the page cache it may
+//    drop.
+// 3. CopyRate times whole passes of a plain copy over the films, with the
+//    steady clock. It keeps the median pass.
 
 #include "fixtures/films.h"
 
@@ -38,9 +39,9 @@ constexpr std::array<device::FilmPlane, 4> kFourVars = {{
     {.offset = 0, .channels = 3, .source = device::VarSource::kNormal},
 }};
 
-// What CopyRate repeats its passes for, at the least.
+// The least time over which CopyRate repeats its passes.
 constexpr std::chrono::duration<double> kCopyTime{0.2};
-// The fewest passes CopyRate takes its median of.
+// The fewest passes that CopyRate takes its median of.
 constexpr std::size_t kCopyPasses = 3;
 
 }  // namespace
