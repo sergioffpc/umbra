@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The functions of the host copies that are not plain data: the number of
-// values of a primvar, and the bytes a host copy holds. The theory of host
-// copies is in src/delegate/host_copy.h.
+// The functions of the host copies that are not plain data. They give the
+// number of values of a primvar, and the bytes a host copy holds.
+// src/delegate/host_copy.h explains host copies.
 //
-// 1. A primvar counts the numbers it holds, floats or integers alike, and
-//    divides by the components of a value, guarding a primvar of none.
-// 2. The bytes of an array are its elements' (size, not capacity: what it
-//    holds, not what its allocation reserves); those of a string its
-//    characters. Each goes to the kind HostCopyStatistics names it under.
+// 1. A primvar counts the numbers it holds, floats or integers alike. It
+//    divides them by the components of a value. A primvar of no components
+//    holds no values.
+// 2. The bytes of an array are those of its elements. The size counts, not
+//    the capacity: what the array holds, not what its allocation reserves.
+//    The bytes of a string are its characters.
+// 3. Each count goes to the kind that HostCopyStatistics names it under.
 
 #include "host_copy.h"
 
@@ -42,8 +44,8 @@ std::uint64_t BytesOf(const Texture& texture) {
   return texture.file.size() + texture.color_space.size();
 }
 
-// The bytes a parameter's value of a type held inline holds outside it:
-// none.
+// The bytes that a parameter's value holds outside the Parameter, for a
+// type held inline. There are none.
 template <typename T>
 std::uint64_t HeapBytesOf(const T& /*value*/) {
   return 0;
@@ -70,8 +72,8 @@ std::uint64_t HeapBytesOf(const std::vector<std::string>& texts) {
   return bytes;
 }
 
-// The bytes `value` holds outside the Parameter: its characters, texture
-// strings or array elements.
+// The bytes `value` holds outside the Parameter: its characters, its
+// texture's strings, or its array's elements.
 std::uint64_t HeapBytesOf(const ParameterValue& value) {
   return std::visit([](const auto& held) { return HeapBytesOf(held); }, value);
 }
@@ -95,8 +97,8 @@ void AddPlacementBytes(std::span<const Placement<Space>> placements,
 std::size_t Primvar::Count() const {
   const std::size_t numbers =
       std::visit([](const auto& numbers) { return numbers.size(); }, values);
-  // A primvar converted with no components holds no values, rather than
-  // dividing by zero.
+  // A primvar converted with no components holds no values. This guards
+  // the division by zero.
   return components == 0 ? 0 : numbers / components;
 }
 

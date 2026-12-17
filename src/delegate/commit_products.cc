@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the render products of the render settings are committed. What a
-// product is, and how it frames its camera, is in
-// src/delegate/commit_products.h; the rules that convert the settings into
-// products, in include/umbra/render/settings_products.h.
+// How the render products of the render settings are committed.
+// src/delegate/commit_products.h says what a product is, and how it frames
+// its camera. include/umbra/render/settings_products.h holds the rules that
+// convert the settings into products.
 //
-// 1. The settings prim, synced, is described to the render module, which
-//    converts it into products: each file is its productName with the
-//    frame expanded, which names it in the render's lines; the coordinator
-//    writes it, on its own machine.
-// 2. The vars it left out are tallied, and so are the lpe and primvar vars
-//    it kept, which every device renders as 0.
-// 3. Each product's camera is indexed, so that the devices hold it: the
-//    settings' for their implicit product.
-// 4. The camera's transforms at the frame give the product's worldToCamera
-//    and worldToNDC and its file's pixel aspect ratio.
+// 1. Describe the synced settings prim to the render module, which
+//    converts it into products. Each product's file is its productName,
+//    with the frame expanded. The file names the product in the render's
+//    lines. The coordinator writes the file, on its own machine.
+// 2. Tally the render vars the conversion left out. Also tally the lpe and
+//    primvar vars it kept, which every device renders as 0.
+// 3. Index each product's camera, so that the devices hold it. The
+//    implicit product sees through the settings' camera.
+// 4. From the camera's transforms at the frame, give the product its
+//    worldToCamera and worldToNDC, and its file's pixel aspect ratio.
 
 #include "commit_products.h"
 
@@ -62,9 +62,11 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// "warning: usd: 3 render vars not supported (primId, first in
-// /Render/beauty); left out": the render vars of `vars`, those
-// `what`, and then `consequence`.
+// Warns of the render vars of `vars`, which are `what`, and then says
+// `consequence`. With what "not supported" and consequence "left out":
+//
+//   warning: usd: 3 render vars not supported (primId, first in
+//   /Render/beauty); left out
 void ReportVars(const Tally& vars, std::string_view what,
                 std::string_view consequence, Warnings& warnings) {
   const std::size_t count = vars.count();
@@ -78,15 +80,16 @@ void ReportVars(const Tally& vars, std::string_view what,
 }
 
 // Gives `product` its file's pixel aspect ratio and the transforms of its
-// camera, `at_frame`, at the frame. Fails with kInvalidArgument, naming
-// `owner`, when the camera's transform is singular: its determinant is 0 or
-// not finite, so that it has no inverse to be the product's worldToCamera.
+// camera at the frame, `at_frame`. Fails with kInvalidArgument, naming
+// `owner`, when the camera's transform is singular. A singular transform
+// has a determinant that is 0 or not finite. It has no inverse to be the
+// product's worldToCamera.
 std::expected<void, Error> PlaceCamera(RenderProduct& product,
                                        const host::Camera& at_frame,
                                        std::string_view owner) {
   const math::Transformd<math::Camera, math::World>& camera_to_world =
       at_frame.camera_to_world.at(0);
-  // A transform with no inverse maps the scene onto a plane or a point: no
+  // A transform with no inverse maps the scene onto a plane or a point. No
   // world-to-camera transform exists to record.
   const double determinant = math::Determinant(camera_to_world);
   if (!std::isfinite(determinant) || determinant == 0.0) {
@@ -96,8 +99,8 @@ std::expected<void, Error> PlaceCamera(RenderProduct& product,
                           "singular",
                           owner, at_frame.path)));
   }
-  // A view of the camera at the frame, its id unused, for the camera
-  // model's projection.
+  // A view of the camera at the frame, for the camera model's projection.
+  // Its id is unused.
   const device::Camera view =
       ChangeSetBuilder::CameraOf(device::CameraId{}, at_frame);
   const math::Transformd<math::World, math::Camera> world_to_camera =
@@ -106,7 +109,7 @@ std::expected<void, Error> PlaceCamera(RenderProduct& product,
   // Row vectors: world-to-camera applies first, then the projection.
   product.world_to_ndc =
       world_to_camera * camera::CameraToNdc(view, render::ImageOf(product));
-  // The aperture, conformed to the image, may squeeze the pixels: the file
+  // The aperture, conformed to the image, may squeeze the pixels. The file
   // records the pixel aspect ratio that results.
   product.file_pixel_aspect_ratio = static_cast<float>(
       device::ConformAperture(at_frame.aperture, product.resolution,

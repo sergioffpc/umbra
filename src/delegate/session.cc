@@ -1,53 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a session opens a stage and renders its frames through Hydra. The
-// sync-then-commit model each frame follows is in src/delegate/hydra.h.
+// How a session opens a stage and renders its frames through Hydra. Each
+// frame follows the sync, then commit, of src/delegate/hydra.h.
 //
-// 1. OpenSession opens the stage, through the OpenUSD bridge, as the
-//    phase "Loading stage", reads the IO it waited on and caused
-//    (include/umbra/core/io_wait.h), sums its layers' bytes on disk and
-//    finds the RenderSettings prim; Hydra is not built yet.
-// 2. The first StartFrame builds the chain of scene indices from the
-//    stage to the render index: usdImaging's at the frame's time, the
-//    scene globals naming the settings and the frame, hdsi's render
-//    settings and light linking filters, and implicit surfaces turned into
-//    meshes. It creates the render delegate, whose committer commits
-//    against the session's ledger, the render index on it, fed by the
-//    chain, and the render task. Every later frame only applies the edits
-//    made to the stage since the last, which usdImaging queued, and moves
-//    the chain to its time, which dirties what varies over time.
+// 1. OpenSession opens the stage through the OpenUSD bridge, as the phase
+//    "Loading stage". It reads the IO the load waited on and caused
+//    (include/umbra/core/io_wait.h). It sums the layers' bytes on disk and
+//    finds the RenderSettings prim. Hydra is not built yet.
+// 2. The first StartFrame builds Hydra.
+//    a. It builds the chain of scene indices from the stage to the render
+//       index (see ChainSceneIndices). The chain starts at usdImaging's, at
+//       the frame's time. It ends with the implicit surfaces turned into
+//       meshes.
+//    b. It creates the render delegate. The render delegate's committer
+//       commits against the session's ledger.
+//    c. It creates the render index on the render delegate, fed by the
+//       chain, and the render task.
+//    Every later frame applies the edits made to the stage since the last
+//    frame, which usdImaging queued. Then it moves the chain to its time,
+//    which dirties what varies over time.
 // 3. StartFrame begins the frame in progress
-//    (src/delegate/frames_in_progress.h), which owns everything of the
-//    frame from here to its write; beginning
-//    it first waits until every device has committed the frame started
-//    before, if any, and has its host copies freed, if they are not yet.
-//    Then it queues one collection of every rprim and runs HdEngine::Execute
-//    once: the prims sync, the delegate builds the change set, and the task
-//    gives the frame what the commit gave and holds it for the devices,
-//    while the frame before may still render (see
-//    src/delegate/frame_render.h). CommitFrame hands it to them, and waits
-//    until each has committed it.
-//    The sync's progress phase counts the prims' syncs and ends as the
-//    commit starts, in the committer, which then starts the commit's phase
-//    in the frame; the last device to commit ends it, on its own thread.
-//    Each keeps its time in the frame's statistics
-//    (include/umbra/render/frame_statistics.h), and the render task its
-//    products'. As the sync ends, the session reads the prims' work and
-//    dicings from the counter, and counts the triangles and bytes of the
-//    host copies the commit is about to take. A frame started while another
-//    is in progress commits with no running line, only its "done." line,
-//    since the other frame's products show theirs.
-// 4. The task's result, which carries the commit's, decides the start:
-//    failing fails it. An exception from OpenUSD during the sync is caught
-//    here and becomes an error, and every public function catches at its
-//    edge what else throws (src/delegate/edge.h), so that no exception
-//    leaves the render delegate.
+//    (src/delegate/frames_in_progress.h). The frame in progress owns
+//    everything of the frame from here to its write.
+//    a. Beginning first waits until every device has committed the frame
+//       started before, if any. It frees that frame's host copies, if they
+//       are not freed yet.
+//    b. StartFrame queues one collection of every rprim and runs
+//       HdEngine::Execute once. The prims sync, and the render delegate
+//       builds the change set. The task gives the frame what the commit
+//       gave, and holds the frame for the devices. Meanwhile the frame
+//       before may still render (see src/delegate/frame_render.h).
+//    c. CommitFrame hands the frame to the devices, and waits until each
+//       has committed it.
+//    d. The sync's progress phase counts the prims' syncs. It ends as the
+//       commit starts, in the committer. The committer then starts the
+//       commit's phase in the frame. The last device to commit ends that
+//       phase, on its own thread.
+//    e. Each phase keeps its time in the frame's statistics
+//       (include/umbra/render/frame_statistics.h). The render task keeps the
+//       products' times there.
+//    f. As the sync ends, the session reads the prims' work and dicings from
+//       the counter. It counts the triangles and bytes of the host copies
+//       the commit is about to take.
+//    g. A frame started while another is in progress commits with no
+//       running line, only its "done." line. The other frame's products
+//       show their own lines.
+// 4. The task's result carries the commit's, and decides the start: an
+//    error fails StartFrame. The session catches an exception from OpenUSD
+//    during the sync here, and turns it into an error. Every public function
+//    catches at its edge what else throws (src/delegate/edge.h). So no
+//    exception leaves the render delegate.
 // 5. FinishFrame finishes the oldest frame started, as the devices return
-//    from its products, then ends it, which destroys it; the session keeps
-//    its render settings and statistics, as those of the frame finished
-//    last. The render node, not the session, sums up its figures, and the
-//    coordinator the render's.
+//    from its products. Then it ends the frame, which destroys it. The
+//    session keeps the frame's render settings and statistics, as those of
+//    the frame finished last. The render node, not the session, sums up its
+//    own figures. The coordinator sums up the render's.
 
 #include "umbra/delegate/session.h"
 
@@ -123,8 +131,8 @@ namespace umbra::delegate {
 namespace pxr = PXR_NS;
 
 struct Session::State {
-  // The state of a session rendering on `rendering_on`, which outlive it,
-  // with its stage not open yet.
+  // The state of a session that renders on `rendering_on`, with its stage
+  // not open yet. The devices outlive the state.
   explicit State(std::span<device::Device* const> rendering_on)
       : devices(rendering_on), in_progress(rendering_on, [this] {
           if (delegate != nullptr) {
@@ -134,45 +142,46 @@ struct Session::State {
 
   // The stage, open for the whole session.
   pxr::UsdStageRefPtr stage;
-  // The scene indices from the stage to the render index, and those of
-  // them that take the time and the frame.
+  // The scene indices from the stage to the render index. stage_index and
+  // globals are those of them that take the time and the frame.
   pxr::HdSceneIndexBaseRefPtr chain;
   pxr::UsdImagingStageSceneIndexRefPtr stage_index;
   pxr::HdsiSceneGlobalsSceneIndexRefPtr globals;
   // What every commit reads besides the prims: the settings' path, the
   // scene file and the frame.
   internal::CommitInputs inputs;
-  // The devices every frame commits to and renders on; they outlive it.
+  // The devices every frame commits to and renders on. They outlive the
+  // session.
   std::span<device::Device* const> devices;
-  // Where the products' passes come from and their films go; see
-  // LoadOptions::passes. Set as the session opens.
+  // Where the products' passes come from and their films go: see
+  // LoadOptions::passes. OpenSession sets it.
   device::ProductPasses* UMBRA_NULLABLE passes = nullptr;
-  // What the prims count their syncs into: the phase of the frame syncing.
+  // What the prims count their syncs into: the phase of the frame that
+  // syncs.
   internal::SyncCounter counter;
-  // What the devices hold after the last commit, which the next commit's
-  // change set is built against.
+  // The ledger: what the devices hold after the last commit. The next
+  // commit builds its change set against it.
   internal::Ledger ledger;
   // The frames synced.
   std::size_t frames = 0;
-  // Ends the sync's phase of the frame syncing, as its commit starts, with
-  // the prims it synced; empty outside a frame's sync.
+  // Ends the sync's phase of the frame that syncs, as its commit starts,
+  // with the prims it synced. Empty outside a frame's sync.
   std::function<void(const internal::SyncedPrims&)> end_sync;
   // See Session::load_statistics.
   render::LoadStatistics load;
-  // umbra's render delegate; null until the first frame.
+  // umbra's render delegate. Null until the first frame.
   std::unique_ptr<internal::RenderDelegate> delegate;
   // Destroyed before the delegate, whose prims it destroys.
   std::unique_ptr<pxr::HdRenderIndex> index;
-  // The frames in progress, which free the delegate's host copies.
-  // Destroyed after the render task, whose devices' threads report into
-  // them, and before the render index and the delegate, whose render passes
-  // and host copies they hold.
+  // The frames in progress, which free the render delegate's host copies.
+  // They are destroyed after the render task, whose devices' threads report
+  // into them. They are destroyed before the render index and the render
+  // delegate, whose render passes and host copies they hold.
   internal::FramesInProgress in_progress;
-  // The figures of the frame finished last, which the session keeps once
-  // the frame in progress is destroyed: what the render node reports of
-  // it; see Session::statistics.
+  // The figures of the frame finished last, kept once its frame in progress
+  // is destroyed. The render node reports them. See Session::statistics.
   render::FrameStatistics ended_statistics;
-  // The settings synced() gives with no frame in progress: empty.
+  // The settings synced() gives with no frame in progress. They are empty.
   RenderSettings no_settings;
   // What runs a frame's sync, commit and tasks.
   pxr::HdEngine engine;
@@ -191,7 +200,7 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// `time_code` as OpenUSD takes it: the default time for none.
+// `time_code` as OpenUSD takes it. No time code gives the default time.
 pxr::UsdTimeCode TimeOf(std::optional<double> time_code) {
   return time_code.has_value() ? pxr::UsdTimeCode(*time_code)
                                : pxr::UsdTimeCode::Default();
@@ -213,9 +222,9 @@ std::size_t CountPrims(const pxr::UsdStageRefPtr& stage) {
   return static_cast<std::size_t>(std::distance(prims.begin(), prims.end()));
 }
 
-// Gives `load` the bytes of `layers` on disk, and how many have no file: an
-// anonymous layer, one in memory, or one whose real path is not a regular
-// file, as a layer inside a package is.
+// Gives `load` the bytes of `layers` on disk, and how many layers have no
+// file. A layer has no file when it is anonymous, in memory, or its real
+// path is not a regular file, as for a layer inside a package.
 void CountLayerBytes(const pxr::SdfLayerHandleVector& layers,
                      render::LoadStatistics& load) {
   for (const pxr::SdfLayerHandle& layer : layers) {
@@ -232,14 +241,14 @@ void CountLayerBytes(const pxr::SdfLayerHandleVector& layers,
 }
 
 // Opens the stage of the file at `path`, as the render's first phase,
-// "Loading stage", whose figures it keeps in `load`.
+// "Loading stage". It keeps the phase's figures in `load`.
 std::expected<pxr::UsdStageRefPtr, Error> LoadStage(
     std::string_view path, render::LoadStatistics& load) {
-  // The IO is read over the phase's span: the meter starts before it, and
-  // is read as it finishes.
+  // The IO is read over the phase's span. The meter starts before the phase,
+  // and is read as the phase finishes.
   const core::IoMeter meter;
-  // The number of layers is known once the stage is open: OpenUSD composes
-  // it in one call.
+  // The number of layers is known only once the stage is open. OpenUSD
+  // composes the stage in one call.
   core::ProgressPhase phase("Loading stage", "layers");
   auto stage = ext::usd::OpenStage(std::string(path));
   if (!stage.has_value()) {
@@ -283,16 +292,18 @@ pxr::HdSceneIndexBaseRefPtr ImplicitSurfacesToMeshes(
   return pxr::HdsiImplicitSurfaceSceneIndex::New(input, args);
 }
 
-// The scene indices from the stage to the render index: usdImaging's, at
-// `time`, then the scene globals, which name the settings and the frame,
-// hdsi's render settings filter, the forwarding of the dependencies the
-// scene indices before it declare, hdsi's light linking filter, and its
-// implicit surfaces, as meshes. The forwarding dirties a prim when one it
-// depends on changes: the flattened render settings, when an attribute of
-// one of their products or vars changes, by an edit or with the time, so
-// that they are synced again at each frame they change. The stage is given once
-// the chain is whole: the light linking filter learns the lights' collections
-// only as their prims are added.
+// Builds the scene indices from the stage to the render index, in order:
+// 1. usdImaging's, at `time`;
+// 2. the scene globals, which name the settings and the frame;
+// 3. hdsi's render settings filter;
+// 4. the forwarding of the dependencies the scene indices before it declare;
+// 5. hdsi's light linking filter;
+// 6. the implicit surfaces, as meshes.
+// The forwarding dirties a prim when a prim it depends on changes. So the
+// flattened render settings sync again at each frame where an attribute of
+// one of their products or vars changes, by an edit or with the time. The
+// stage is given once the chain is whole. The light linking filter learns
+// the lights' collections only as their prims are added.
 void ChainSceneIndices(Session::State& state, pxr::UsdTimeCode time) {
   const pxr::UsdImagingSceneIndices indices = pxr::UsdImagingCreateSceneIndices(
       pxr::UsdImagingCreateSceneIndicesInfo());
@@ -312,8 +323,8 @@ void ChainSceneIndices(Session::State& state, pxr::UsdTimeCode time) {
   state.stage_index->SetStage(state.stage);
 }
 
-// The name of `time` in a phase of the frame at it: "scene" for the first
-// frame, as in "Syncing scene", "frame 12" for a later one.
+// The name of `time` in a phase of the frame at that time. It is "scene" for
+// the first frame, as in "Syncing scene", and "frame 12" for a later one.
 std::string FrameName(std::size_t synced, pxr::UsdTimeCode time) {
   return synced == 0 ? std::string("scene") : TimeName(time);
 }
@@ -322,20 +333,23 @@ std::string FrameName(std::size_t synced, pxr::UsdTimeCode time) {
 
 namespace {
 
-// Builds the change set of `prims` for the devices, as the frame's phase
-// "Committing scene" or "Committing frame <frame>", once the sync's phase
-// has ended; the phase ends once every device has committed it, as the
-// frame in progress counts them, and keeps its time and the figures of each
-// device. Its line counts the devices and ends with the bytes they hold,
-// summed; each device's figures then go to the debug log, one line each.
-// While another frame is in progress, its line shows only once it is done.
+// Builds the change set of `prims` for the devices, once the sync's phase has
+// ended. The build is the frame's phase "Committing scene" or "Committing
+// frame <frame>".
+// - The phase ends once every device has committed the change set, as the
+//   frame in progress counts them. It keeps its time and each device's
+//   figures.
+// - Its line counts the devices, and ends with the bytes they hold, summed.
+//   Then each device's figures go to the debug log, one line each.
+// - While another frame is in progress, the line shows only once the phase
+//   is done.
 std::expected<internal::Committed, Error> CommitPhase(
     Session::State& state, internal::SyncedPrims& prims) {
   if (state.end_sync) {
     state.end_sync(prims);
   }
   const auto devices = static_cast<std::uint64_t>(state.devices.size());
-  // The phase ends, failed, before the error is reported.
+  // On an error, the phase ends failed before the error is reported.
   auto phase = std::make_unique<core::ProgressPhase>(
       std::format("Committing {}",
                   FrameName(state.frames, TimeOf(state.inputs.time_code))),
@@ -354,8 +368,8 @@ std::expected<internal::Committed, Error> CommitPhase(
   return committed;
 }
 
-// Builds the render index on umbra's delegate, populated from the chain at
-// `time`, whose prims count their syncs into `phase`.
+// Builds the render index on umbra's render delegate, populated from the
+// chain at `time`. The prims count their syncs into `phase`.
 std::expected<void, Error> BuildRenderIndex(Session::State& state,
                                             pxr::UsdTimeCode time,
                                             core::ProgressPhase& phase) {
@@ -392,10 +406,10 @@ std::expected<void, Error> BuildRenderIndex(Session::State& state,
 }
 
 // Moves the chain to `time`, with the edits made to the stage since the last
-// frame: usdImaging queues the stage's change notices as they come, and turns
-// them into prims added, removed and dirtied only when asked to, here, so
-// that the frame syncs the stage as it now is. Then it dirties what varies
-// over time.
+// frame. usdImaging queues the stage's change notices as they come. It turns
+// them into prims added, removed and dirtied only when asked to, here. So the
+// frame syncs the stage as it now is. Then SetTime dirties what varies over
+// time.
 void SetTime(const Session::State& state, pxr::UsdTimeCode time) {
   state.stage_index->ApplyPendingUpdates();
   state.stage_index->SetTime(time);
@@ -404,13 +418,13 @@ void SetTime(const Session::State& state, pxr::UsdTimeCode time) {
   }
 }
 
-// Runs HdEngine::Execute once: the prims that changed sync, the delegate
-// builds their change set, and the task hands it and the products to the
-// devices. Gives what the debug line says was committed.
+// Runs HdEngine::Execute once. The prims that changed sync, and the render
+// delegate builds their change set. The task hands the change set and the
+// products to the devices. Returns what the debug line says was committed.
 std::expected<std::string, Error> Execute(Session::State& state) {
-  // Hydra syncs the rprims of the collections queued, in their reprs, and
-  // empties the queue: one collection of every rprim, whose repr umbra never
-  // draws, queued again for each frame.
+  // Hydra syncs the rprims of the queued collections, in their reprs, and
+  // empties the queue. So one collection of every rprim is queued again for
+  // each frame. umbra never draws its repr.
   state.index->EnqueueCollectionToSync(pxr::HdRprimCollection(
       pxr::HdTokens->geometry, pxr::HdReprSelector(pxr::HdReprTokens->hull)));
   state.engine.Execute(state.index.get(), &state.tasks);
@@ -426,7 +440,7 @@ std::expected<std::string, Error> Execute(Session::State& state) {
   return *std::move(handed);
 }
 
-// Syncs the stage at `time_code` through Hydra, in `phase`, builds the change
+// Syncs the stage at `time_code` through Hydra, in `phase`. Builds the change
 // set of what changed, and hands it and the products to the devices.
 std::expected<std::string, Error> Sync(Session::State& state,
                                        std::optional<double> time_code,
@@ -485,7 +499,8 @@ void CountHostCopies(const internal::SyncedPrims& prims,
 }
 
 // Logs the debug lines of `sync` (src/delegate/sync_lines.h): its prims by
-// type, their work, its dicing when any mesh was diced, and its host copies.
+// type, their work, its dicing when any mesh was diced, and its host
+// copies.
 void LogSync(const render::SyncStatistics& sync) {
   UMBRA_LOG_DEBUG(kUsd, "{}", internal::SyncCountsLine(sync));
   UMBRA_LOG_DEBUG(kUsd, "{}", internal::SyncWorkLine(sync));
@@ -495,9 +510,9 @@ void LogSync(const render::SyncStatistics& sync) {
   UMBRA_LOG_DEBUG(kUsd, "{}", internal::HostCopiesLine(sync));
 }
 
-// Ends the sync's `phase`, its counting ended, as the commit of `prims`
-// starts: keeps its figures in `sync`, the frame's, with the triangles and
-// bytes on its line, and logs them.
+// Ends the sync's `phase`, whose counting has ended, as the commit of
+// `prims` starts. Keeps the phase's figures in the frame's `sync`, with the
+// triangles and bytes on its line, and logs them.
 void EndSync(const Session::State& state, render::SyncStatistics& sync,
              const internal::SyncedPrims& prims, core::ProgressPhase& phase) {
   state.counter.Read(sync);
@@ -530,7 +545,7 @@ class CountingInto {
   ~CountingInto() { counter_->End(); }
 
  private:
-  // The counter it ends; outlives it.
+  // The counter it ends. The counter outlives it.
   internal::SyncCounter* counter_;
 };
 
@@ -552,16 +567,16 @@ const RenderSettings& Session::synced() const {
 
 namespace {
 
-// Syncs the stage at `time_code`, that of the frame `state` began last, as the
-// phase "Syncing scene" or "Syncing frame <frame>", builds its change set
-// and hands it and the products to the devices. Gives what the debug line
-// says was committed.
+// Syncs the stage at `time_code`, the time of the frame `state` began last.
+// The sync is the phase "Syncing scene" or "Syncing frame <frame>". Builds
+// the change set, and hands it and the products to the devices. Returns
+// what the debug line says was committed.
 std::expected<std::string, Error> SyncPhase(Session::State& state,
                                             std::optional<double> time_code) {
   const pxr::UsdTimeCode time = TimeOf(time_code);
   std::expected<std::string, Error> committed;
-  // The phase ends, failed, before the error is reported; it ends as the
-  // commit starts.
+  // The phase ends as the commit starts. On an error, it ends failed before
+  // the error is reported.
   core::ProgressPhase phase(
       std::format("Syncing {}", FrameName(state.frames, time)), "prims");
   std::optional<CountingInto> counting(std::in_place, state.counter, phase);
@@ -573,9 +588,9 @@ std::expected<std::string, Error> SyncPhase(Session::State& state,
       EndSync(state, newest->statistics().sync, prims, phase);
     }
   };
-  // Caught here, and not only at StartFrame's edge, so that end_sync, which
-  // refers to this phase, is forgotten before the phase is destroyed,
-  // whether the sync threw or not.
+  // The sync is caught here, not only at StartFrame's edge. end_sync refers
+  // to this phase. Whether the sync threw or not, end_sync is forgotten
+  // before the phase is destroyed.
   committed =
       internal::AtEdge("Hydra", [&] { return Sync(state, time_code, phase); });
   state.end_sync = {};
@@ -673,8 +688,8 @@ std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
 
 }  // namespace
 
-// Each public function below runs its body at the delegate's edge, which
-// turns an exception into an error (src/delegate/edge.h).
+// Each public function below runs its body at the render delegate's edge.
+// The edge turns an exception into an error (src/delegate/edge.h).
 
 std::expected<void, Error> Session::StartFrame(
     std::uint32_t number, std::optional<double> time_code) {

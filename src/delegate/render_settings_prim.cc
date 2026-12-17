@@ -2,22 +2,22 @@
 // Copyright The Umbra Authors
 //
 // How a RenderSettings prim reads what it keeps from the terminal scene
-// index, where usdImaging's UsdRender schemas expose every attribute the
+// index. There, usdImaging's UsdRender schemas expose every attribute the
 // scene delegate API does not (see src/delegate/scene_index.h).
 //
-// 1. The settings' framing, from their UsdRender data source, each
-//    attribute left at UsdRender's fallback when it has no value.
-// 2. umbra:dicingRate, from their namespaced settings: a float or a double
-//    above 0 and finite, else 1 with the reason it is invalid.
+// 1. The settings' framing, from their UsdRender data source. An attribute
+//    with no value stays at UsdRender's fallback.
+// 2. umbra:dicingRate, from their namespaced settings. It is a float or a
+//    double, finite and above 0. Otherwise the rate is 1, with the reason it
+//    is invalid.
 // 3. umbra:samplesPerPixel, from their namespaced settings and from each
-//    product's, unchecked: an int, a value of another type, or none when
-//    not authored.
-// 4. Each var's description, from Hydra's flattened var, which gives its
-//    dataType with its fallback filled in: whether the dataType is
-//    authored is read from the stage, so that an unauthored color3f stays
-//    half.
-// 5. DescriptionOf gathers them with Hydra's flattened products, for the
-//    render module to convert.
+//    product's, unchecked. It is an int, a value of another type, or none
+//    when not authored.
+// 4. Each var's description, from Hydra's flattened var. Hydra gives the
+//    dataType with its fallback filled in. So whether the dataType is
+//    authored is read from the stage, and an unauthored color3f stays half.
+// 5. DescriptionOf gathers them with Hydra's flattened products, for
+//    `render` to convert.
 //
 // Every value is read at time 0 of the data source, the frame the scene
 // index is set to.
@@ -62,7 +62,7 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// A data source of a T, as UsdRender's schemas give each attribute; null
+// A data source of a T, as UsdRender's schemas give each attribute. Null
 // when the attribute has no value.
 template <typename T>
 using Handle = std::shared_ptr<pxr::HdTypedSampledDataSource<T>>;
@@ -116,8 +116,8 @@ const pxr::TfToken& SamplesPerPixelName() {
   return kName;
 }
 
-// The namespaced setting `name` of `settings`, a prim's namespacedSettings
-// in the terminal scene index, or none.
+// The namespaced setting `name` of `settings`, or none. `settings` is a
+// prim's namespacedSettings in the terminal scene index.
 pxr::HdSampledDataSourceHandle Namespaced(
     const pxr::HdContainerDataSourceHandle& settings,
     const pxr::TfToken& name) {
@@ -142,7 +142,7 @@ DicingRate ReadDicingRate(const pxr::HdContainerDataSourceHandle& prim) {
   } else if (value.IsHolding<double>()) {
     pixels = value.UncheckedGet<double>();
   }
-  // A value of another type leaves pixels at 0, so it is invalid too; the
+  // A value of another type leaves pixels at 0, so it is invalid too. The
   // negated comparison also rejects NaN.
   if (!(pixels > 0.0) || !std::isfinite(pixels)) {
     return {
@@ -172,8 +172,8 @@ device::Image FramedImage(const render::SettingsFraming& framing) {
   };
 }
 
-// umbra:samplesPerPixel, from `settings`, a prim's namespacedSettings in the
-// terminal scene index, at the frame.
+// umbra:samplesPerPixel from `settings`, at the frame. `settings` is a
+// prim's namespacedSettings in the terminal scene index.
 render::AuthoredSamples ReadSamplesPerPixel(
     const pxr::HdContainerDataSourceHandle& settings) {
   const auto source = Namespaced(settings, SamplesPerPixelName());
@@ -194,8 +194,8 @@ render::AuthoredSamples ReadSamplesPerPixel(
   };
 }
 
-// `var`, as Hydra flattened it. Whether its prim authors its dataType is
-// read from `stage`, as Hydra does not tell.
+// The description of `var`, as Hydra flattened it. Whether its prim authors
+// its dataType is read from `stage`, as Hydra does not tell.
 render::VarDescription DescriptionOf(
     const pxr::HdRenderSettings::RenderProduct::RenderVar& var,
     const pxr::UsdStage* UMBRA_NULLABLE stage) {
@@ -213,8 +213,8 @@ render::VarDescription DescriptionOf(
   };
 }
 
-// What the settings read of `product`, whose prim in the terminal scene
-// index, `prim`, authors its samples per pixel.
+// What the settings read of `product`. `prim`, the product's prim in the
+// terminal scene index, authors its samples per pixel.
 ProductAttributes ReadProductAttributes(
     const pxr::HdRenderSettings::RenderProduct& product,
     const pxr::HdContainerDataSourceHandle& prim,

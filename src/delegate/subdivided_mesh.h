@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The host copy of a mesh that asks for subdivision: its limit surface,
-// refined into triangles for the view that dices it (see
-// src/delegate/subdivision.h and src/delegate/dicing.h).
+// This file builds the host copy of a mesh that asks for subdivision. The
+// host copy is the mesh's limit surface, refined into triangles for the
+// dicing view. Subdivision is explained in src/delegate/subdivision.h, and
+// dicing in src/delegate/dicing.h.
 
 #pragma once
 
@@ -20,19 +21,24 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
 
-// Converts `source`, a mesh that asks for subdivision, into its host copy,
-// with its lengths scaled by `meters_per_unit`: its limit surface, refined
-// through OpenSubdiv into triangles whose edges look shorter than the dicing
-// rate of `view` on the closest of `instances`, with its creases, corners,
-// holes and interpolation rules (subdivision::Refine). Its points are one
-// array per motion sample; its normals, at each corner of a face's
-// tessellation, are the limit surface's, at the frame; its vertex and
-// varying primvars are refined as its points are, smoothly and linearly,
-// its face-varying ones as faceVaryingLinearInterpolation says, and its
-// uniform and constant ones kept, per source face and whole. Its authored
-// normals are ignored, and its primvars of integers but uniform and
-// constant ones dropped with a debug message. Fails as ConvertMesh does,
-// and with the reason OpenSubdiv cannot refine it.
+// Converts `source`, a mesh that asks for subdivision, into its host copy.
+// Its lengths are scaled by `meters_per_unit`. The host copy is the mesh's
+// limit surface, refined through OpenSubdiv (subdivision::Refine). The
+// triangles' edges look shorter than the dicing rate of `view`, on the
+// closest of `instances`. The refinement honors the creases, corners, holes
+// and interpolation rules. In the host copy:
+// - the points are one array per motion sample;
+// - the normals are the limit surface's, at the frame, at each corner of a
+//   face's tessellation;
+// - vertex primvars are refined smoothly, as the points are;
+// - varying primvars are refined linearly;
+// - face-varying primvars follow faceVaryingLinearInterpolation;
+// - uniform and constant primvars are kept, per source face and whole.
+//
+// Authored normals are ignored. Primvars of integers, other than uniform and
+// constant ones, are dropped with a debug message. RefineMesh fails as
+// ConvertMesh does. It fails too, with the reason, when OpenSubdiv cannot
+// refine the mesh.
 [[nodiscard]] std::expected<ConvertedMesh, std::string> RefineMesh(
     const SourceMesh& source, double meters_per_unit, const DicingView& view,
     std::span<const host::Instance> instances);

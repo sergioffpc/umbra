@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a cage is described to OpenSubdiv's Far layer, which builds the
-// topology its faces' limit surfaces are evaluated from: see
-// src/delegate/subdivision_topology.h.
+// This file describes a cage to OpenSubdiv's Far layer. Far builds the
+// topology that the faces' limit surfaces are evaluated from. The contract
+// is in src/delegate/subdivision_topology.h.
 //
-// CreateRefiner describes the cage to Far (faces, holes, creases,
-// corners, one face-varying channel per face-varying primvar) with the
-// scheme and options, and Far builds the base level of its topology.
+// CreateRefiner describes the cage to Far, with the scheme and options. The
+// description holds the faces, holes, creases and corners, and one
+// face-varying channel per face-varying primvar. Far then builds the base
+// level of the topology.
 
 #include "subdivision_topology.h"
 
@@ -34,8 +35,8 @@
 namespace umbra::delegate::internal::subdivision {
 namespace {
 
-// OpenSubdiv's Sdc layer, which names the schemes and rules (see
-// src/delegate/subdivision_stencil.h for its other layers).
+// OpenSubdiv's Sdc layer, which names the schemes and rules. The other
+// layers are listed in src/delegate/subdivision_stencil.h.
 namespace sdc = ::OpenSubdiv::Sdc;
 
 // OpenSubdiv's scheme for `scheme`.
@@ -85,7 +86,7 @@ sdc::Options::FVarLinearInterpolation FaceVaryingOf(
   return sdc::Options::FVAR_LINEAR_CORNERS_PLUS1;
 }
 
-// The rules `cage` is refined by, as OpenSubdiv takes them: its boundary,
+// The rules `cage` is refined by, as OpenSubdiv takes them: the boundary,
 // face-varying, creasing and triangle rules.
 sdc::Options OptionsOf(const Cage& cage) {
   sdc::Options options;
@@ -100,7 +101,7 @@ sdc::Options OptionsOf(const Cage& cage) {
   return options;
 }
 
-// `values` as OpenSubdiv's signed indices. CreateRefiner has checked that
+// `values` as OpenSubdiv's signed indices. CreateRefiner checks first that
 // they fit in an int.
 std::vector<int> AsInts(std::span<const std::uint32_t> values) {
   std::vector<int> ints;
@@ -112,8 +113,8 @@ std::vector<int> AsInts(std::span<const std::uint32_t> values) {
 }
 
 // The arrays a TopologyDescriptor points into, and the descriptor. The
-// descriptor holds raw pointers into the vectors, so they live together and
-// must not grow once described.
+// descriptor holds raw pointers into the vectors. So the arrays and the
+// descriptor live together, and the vectors must not grow once described.
 struct Descriptor {
   // The cage's face_vertex_counts, as ints.
   std::vector<int> counts;
@@ -158,14 +159,14 @@ void DescribeSharpness(const Cage& cage, Descriptor& arrays) {
 }
 
 // Fills `arrays` with the face-varying channels of `surface`, one per
-// FaceVaryingValues: each a topology of its own over the same faces, whose
-// face-vertices index its distinct values.
+// FaceVaryingValues. Each channel is a topology of its own over the same
+// faces. Its face-vertices index its distinct values.
 void DescribeFaceVarying(const Surface& surface, Descriptor& arrays) {
   for (const FaceVaryingValues& values : surface.face_varying) {
     arrays.value_indices.push_back(AsInts(values.indices));
   }
-  // A second pass: the channels point into `value_indices`, which no longer
-  // grows and so no longer moves.
+  // A second pass points the channels into `value_indices`. That vector no
+  // longer grows, so it no longer moves.
   for (std::size_t channel = 0; channel < arrays.value_indices.size();
        ++channel) {
     const FaceVaryingValues& values = ElementOf(surface.face_varying, channel);

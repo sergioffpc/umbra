@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the sync counter sums the work of the prims and of the dicings from
-// many threads, and hands it to the frame's statistics. Why it sums work
-// and not wall time: see src/delegate/sync_counter.h.
+// The sync counter sums the work of the prims and of the dicings from many
+// threads, and hands it to the frame's statistics.
+// src/delegate/sync_counter.h says why it sums work and not wall time.
 //
-// 1. Begin zeroes every sum, and sets the dicings' first start to the
-//    largest tick and their last end to the smallest, so that the first
-//    dicing sets both.
-// 2. SyncTally::Add and AddDicing add with relaxed atomics: no sum orders any
-//    other memory, and none is read until the prims have synced, which
-//    Hydra's own join orders before the read.
-// 3. The first start only falls and the last end only rises, each by a
-//    compare-and-swap loop.
+// 1. Begin zeroes every sum. It sets the dicings' first start to the largest
+//    tick and their last end to the smallest, so the first dicing sets both.
+// 2. SyncTally::Add and AddDicing add with relaxed atomics. No sum orders any
+//    other memory. Nothing reads a sum until the prims have synced, and
+//    Hydra's own join orders the syncs before the read.
+// 3. The first start only falls and the last end only rises. Each changes by
+//    a compare-and-swap loop.
 // 4. DicingNow reads the process's CPU time with
-//    clock_gettime(CLOCK_PROCESS_CPUTIME_ID), the sum over its threads.
+//    clock_gettime(CLOCK_PROCESS_CPUTIME_ID). That time is the sum over the
+//    process's threads.
 // 5. Read converts the ticks into seconds.
 
 #include "sync_counter.h"
@@ -50,7 +50,7 @@ void StoreMax(std::atomic<std::int64_t>& most, std::int64_t value) {
   }
 }
 
-// `ticks` of the clock, in seconds.
+// Converts `ticks` of the clock into seconds.
 render::PhaseTime SecondsOf(std::int64_t ticks) {
   return Clock::duration(ticks);
 }

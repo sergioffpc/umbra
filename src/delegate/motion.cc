@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the render delegate reads motion from Hydra and interpolates
-// transforms between motion samples. Motion blur, the polar decomposition
-// and slerp: see src/delegate/motion.h.
+// How the render delegate reads motion from Hydra and blends transforms
+// between motion samples. Motion blur, the polar decomposition and slerp
+// are in src/delegate/motion.h.
 //
-// 1. SampleTransform asks Hydra for a prim's transform over the shutter,
-//    which gives the authored samples within it and those that bracket it,
-//    and converts them from Gf to umbra's transforms.
+// 1. SampleTransform asks Hydra for a prim's transform over the shutter.
+//    Hydra gives the authored samples within the shutter and the two that
+//    bracket it. SampleTransform converts them from Gf to umbra's
+//    transforms.
 // 2. ResampleTransform reads them at the equally spaced times of the motion
-//    samples (src/delegate/motion_samples.h), blending the two samples that
-//    bracket each time by BlendTransforms.
-// 3. BlendTransforms decomposes both transforms: the linear part's singular
-//    value decomposition M₃ = U Σ Vᵀ gives the rotation R = U Vᵀ and the
-//    stretch S = M₃ Rᵀ = U Σ Uᵀ, so that M₃ = S R. It blends S and t
-//    linearly and R by shortest-arc slerp, and recomposes.
-// 4. ComposeMotion brings two motions to a common count of samples by
-//    resampling the one with fewer over a unit shutter, then multiplies
-//    them sample by sample.
+//    samples (src/delegate/motion_samples.h). BlendTransforms blends the two
+//    samples that bracket each time.
+// 3. BlendTransforms decomposes both transforms by the polar decomposition
+//    of the linear part M₃. The singular value decomposition M₃ = U Σ Vᵀ
+//    gives the rotation R = U Vᵀ and the stretch S = M₃ Rᵀ = U Σ Uᵀ. Then
+//    M₃ = S R. BlendTransforms blends S and t linearly, and R by
+//    shortest-arc slerp. It then recomposes the transform.
+// 4. ComposeMotion brings two motions to a common count of samples. It
+//    resamples the one with fewer samples over a unit shutter. It then
+//    multiplies the two sample by sample.
 
 #include "motion.h"
 
@@ -47,8 +49,8 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// `samples`, which Hydra gives, as transforms from `From` to `To`: the same
-// times, each matrix converted by TransformOf, still in the stage's units.
+// Hydra's `samples` as transforms from `From` to `To`. The times stay the
+// same. TransformOf converts each matrix, still in the stage's units.
 template <typename From, typename To>
 TimedSamples<math::Transformd<From, To>> TransformsOf(
     const TimedSamples<pxr::GfMatrix4d>& samples) {
@@ -64,8 +66,8 @@ TimedSamples<math::Transformd<From, To>> TransformsOf(
 }
 
 // `motion`'s samples placed at equally spaced times from 0 to 1, as timed
-// samples: a motion over the unit interval, which ResampleUniform reads at
-// other counts. A single sample sits at 0.
+// samples. The result is a motion over the unit interval, which
+// ResampleUniform reads at other counts. A single sample sits at 0.
 template <typename From, typename To>
 TimedSamples<math::Transformd<From, To>> Unit(
     const TransformMotion<From, To>& motion) {
@@ -81,9 +83,9 @@ TimedSamples<math::Transformd<From, To>> Unit(
 }
 
 // `motion` resampled to `count` equally spaced samples over the same
-// interval, blended by BlendTransforms; `motion` itself when it already has
-// `count`. The interval's ends stay where they are, so only the samples in
-// between are new.
+// interval, blended by BlendTransforms. A `motion` that already has `count`
+// samples comes back as it is. The interval's ends stay where they are, so
+// only the samples between them are new.
 template <typename From, typename To>
 TransformMotion<From, To> ResampleUniform(
     const TransformMotion<From, To>& motion, std::size_t count) {
@@ -107,11 +109,12 @@ math::Transformd<From, To> BlendTransforms(
       math::Decompose(start);
   const std::optional<math::Decomposition<From, To, double>> last =
       math::Decompose(end);
-  // Singular: no rotation to extract; element by element is all there is.
+  // A singular transform has no rotation to extract. The blend falls back to
+  // element by element.
   if (!first.has_value() || !last.has_value()) {
     return math::Lerp(start, end, weight);
   }
-  // The shortest arc: q and -q are the same rotation.
+  // Slerp takes the shortest arc, since q and −q are the same rotation.
   return math::Recompose<From, To, double>({
       .stretch = math::Lerp(first->stretch, last->stretch, weight),
       .rotation = math::Slerp(first->rotation, last->rotation, weight),
@@ -173,7 +176,7 @@ TimedSamples<math::Transformd<From, To>> SampleTransform(
                              static_cast<float>(shutter.close), &sampled);
     TimedSamples<math::Transformd<From, To>> samples =
         TransformsOf<From, To>(FromArray(sampled));
-    // A prim with no transform of its own gives no samples: it is still.
+    // A prim with no transform of its own gives no samples. It is still.
     if (!samples.values.empty()) {
       return samples;
     }
@@ -222,7 +225,7 @@ math::Transformd<From, To> TransformAtFrame(
   if (motion.size() == 1 || !IsMotionBlurred(shutter)) {
     return motion.front();
   }
-  // Place the samples back at their times within the shutter and read the
+  // Place the samples back at their times within the shutter. Then read the
   // motion at the frame, time 0.
   TimedSamples<math::Transformd<From, To>> samples{
       .times = {},
@@ -236,9 +239,10 @@ math::Transformd<From, To> TransformAtFrame(
   return ValueAt(samples, 0.0, BlendTransforms<From, To>);
 }
 
-// The transforms the delegate samples and blends: a camera's, an object's
-// and a light's into the world, and an instancer's, its instances' and
-// their parts within the world (see src/delegate/instancer.h).
+// The transforms the render delegate samples and blends. They are a
+// camera's, an object's and a light's into the world. They are also an
+// instancer's, its instances' and their parts' within the world (see
+// src/delegate/instancer.h).
 template math::Transformd<math::World, math::World>
 BlendTransforms<math::World, math::World>(
     const math::Transformd<math::World, math::World>& start,

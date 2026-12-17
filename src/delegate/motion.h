@@ -1,49 +1,63 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Motion within the shutter (docs/adr/0012-umbra-is-a-hydra-renderer.md):
-// the samples Hydra gives of a transform or of points, those within the
-// shutter and those that bracket it, resampled to equally spaced times over
-// the shutter, as the host copies hold them. Transforms are converted to
-// umbra's, typed by the spaces they join, as Hydra gives them
-// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
+// Motion within the shutter, as the host copies hold it
+// (docs/adr/0012-umbra-is-a-hydra-renderer.md). This file reads the samples
+// Hydra gives of a transform or of points, and resamples them to equally
+// spaced times over the shutter. It converts each transform to umbra's,
+// typed by the spaces it joins
+// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md). This
+// file owns motion blur and the blend of transforms.
 //
-// Motion blur. A real camera's sensor gathers light for as long as its
-// shutter is open, so an object that moves meanwhile smears across the
-// image. A pixel's value is then the time average of the radiance
-// (the flux a ray carries per unit projected area and solid angle, in
-// W/(m²·sr); see src/delegate/light.h) reaching it, I = (1 / (t₁ − t₀)) ∫ L(t)
-// dt over [t₀, t₁], the shutter (see
-// include/umbra/device/frame_parameters.h), with t in frames relative to
-// the frame and L the radiance the pixel would see were the stage frozen
-// at t. A renderer estimates the integral by Monte Carlo (see
-// include/umbra/sampling/sampler.h): each camera ray carries a time drawn
-// within the shutter, and traces the render data as it stands at that
-// time (see include/umbra/camera/camera_rays.h). The render data must
-// then hold every time within the shutter, not only the frame.
+// Motion blur. A real camera's sensor gathers light while its shutter is
+// open. An object that moves meanwhile smears across the image. A pixel's
+// value is then the time average of the radiance L that reaches it.
+// Radiance is the flux a ray carries per unit projected area and solid
+// angle, in W/(m²·sr) (see src/delegate/light.h). Over the shutter [t₀, t₁]
+// (include/umbra/device/frame_parameters.h), the pixel's value is
 //
-// Motion samples. USD authors values at time samples of its own choosing;
-// Hydra gives those within the shutter and those just outside that bracket
-// it. umbra turns them into motion samples: values at n equally spaced times
-// tᵢ = t₀ + i (t₁ − t₀) / (n − 1), i = 0 … n − 1, which Embree and OptiX
-// take as they are, and between which a device interpolates at a ray's time.
-// How n is chosen and how a value is read at tᵢ: see
-// src/delegate/motion_samples.h.
+//   I = (1 / (t₁ − t₀)) · ∫ L(t) dt
 //
-// Interpolating transforms. Points move along straight lines between samples,
-// so they blend linearly. A transform does not: blending two rotation matrices
-// element by element gives a matrix that is no longer a rotation, and a
-// spinning object shrinks halfway through its turn (the average of the
-// rotations by 0 and by π about z is diag(0, 0, 1), which flattens the object
-// onto the axis). umbra therefore splits each affine transform into its
-// polar decomposition, a symmetric stretch S (scale and shear, unitless), a
-// rotation R and a translation t, a length (see src/delegate/meters.h), and
-// handles a mirror and a singular transform as
-// include/umbra/math/decomposition.h, which owns the decomposition, says.
-// Between two transforms, at a weight w ∈ [0, 1] from the first, umbra
-// blends S and t linearly and R by spherical linear interpolation (slerp,
-// see include/umbra/math/rotation.h), which turns at a constant angular
-// rate along the shorter great arc between the two rotations. Blending the
+// with t in frames relative to the frame. L(t) is the radiance the pixel
+// would see if the stage were frozen at t.
+//
+// A renderer estimates the integral by Monte Carlo
+// (include/umbra/sampling/sampler.h). Each camera ray carries a time drawn
+// within the shutter. The ray traces the render data as it stands at that
+// time (include/umbra/camera/camera_rays.h). So the render data holds every
+// time within the shutter, not only the frame.
+//
+// Motion samples. USD authors values at times of its own choosing. Hydra
+// gives the times within the shutter, and the two just outside that bracket
+// it. umbra turns them into motion samples: values at n equally spaced
+// times,
+//
+//   tᵢ = t₀ + i·(t₁ − t₀) / (n − 1),   i = 0 … n − 1
+//
+// Embree and OptiX take these samples as they are. A device interpolates
+// between them at a ray's time. src/delegate/motion_samples.h says how umbra
+// chooses n and reads a value at tᵢ.
+//
+// Interpolating transforms. Points move along straight lines between
+// samples, so they blend linearly. A transform does not. Two rotation
+// matrices blended element by element give a matrix that is no longer a
+// rotation. A spinning object then shrinks halfway through its turn. For
+// example, the average of the rotations by 0 and by π about z is
+// diag(0, 0, 1), which flattens the object onto the axis.
+//
+// So umbra splits each affine transform by its polar decomposition into
+// three parts:
+//
+// - a symmetric stretch S, the scale and shear, unitless;
+// - a rotation R;
+// - a translation t, a length (see src/delegate/meters.h).
+//
+// include/umbra/math/decomposition.h owns the decomposition. It also says
+// how a mirror and a singular transform are handled. Between two
+// transforms, at a weight w ∈ [0, 1] from the first, umbra blends S and t
+// linearly. It blends R by spherical linear interpolation, slerp
+// (include/umbra/math/rotation.h). Slerp turns at a constant angular rate
+// along the shorter great arc between the two rotations. Blending the
 // stretch and the rotation apart is Shoemake and Duff's method, which
 // include/umbra/math/decomposition.h cites.
 
@@ -72,58 +86,60 @@ namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
 
-// The transform `weight` of the way from `start` to `end`, weight from 0 (at
-// `start`) to 1 (at `end`), interpolated as stretch (scale with shear),
-// rotation and translation: the stretch and translation linearly and the
-// rotation by slerp along the shortest arc, as the description above says.
-// Linear per element when either is singular. Equal transforms return
-// `start` exactly, so a still transform stays bit for bit what Hydra gave.
-// Defined for the transforms the delegate samples: an object's, a light's
-// and a camera's into the world, and an instancer's within it.
+// The transform `weight` of the way from `start` to `end`. `weight` runs
+// from 0, at `start`, to 1, at `end`. The stretch and translation blend
+// linearly, and the rotation by slerp along the shortest arc. When either
+// transform is singular, the blend is linear per element. Equal transforms
+// return `start` exactly, so a still transform stays what Hydra gave. It is
+// defined for the transforms the render delegate samples. Those are an
+// object's, a light's and a camera's into the world, and an instancer's
+// within it.
 template <typename From, typename To>
 [[nodiscard]] math::Transformd<From, To> BlendTransforms(
     const math::Transformd<From, To>& start,
     const math::Transformd<From, To>& end, double weight);
 
-// Each transform of `start` blended with that of `end` by BlendTransforms:
-// an instancer's per-instance parts (transforms, scales, rotations or
-// translations, each as a matrix) between two of Hydra's samples. Only the
-// first min(start.size(), end.size()) are blended: arrays whose sizes
-// differ have a changing count of instances, which the caller reports.
-// Defined for an instancer's parts, within the world.
+// Each transform of `start` blended with that of `end` by BlendTransforms.
+// The arrays are an instancer's per-instance parts, at two of Hydra's
+// samples. A part is a transform, scale, rotation or translation, each as a
+// matrix. Only the first min(start.size(), end.size()) are blended. Arrays
+// of different sizes mean the count of instances changes, which the caller
+// reports. It is defined for an instancer's parts, within the world.
 template <typename From, typename To>
 [[nodiscard]] std::vector<math::Transformd<From, To>> BlendTransformArrays(
     const std::vector<math::Transformd<From, To>>& start,
     const std::vector<math::Transformd<From, To>>& end, double weight);
 
-// The points `weight` of the way from `start` to `end`, linearly, in float:
-// each point moves along a straight line. `start` and `end` are as long as
-// each other; were they not, the result is as long as the shorter.
+// The points `weight` of the way from `start` to `end`, blended linearly in
+// float. Each point moves along a straight line. `start` and `end` have the
+// same length. If they did not, the result would be as long as the shorter.
 [[nodiscard]] std::vector<math::Pointf<math::Object>> BlendPoints(
     const std::vector<math::Pointf<math::Object>>& start,
     const std::vector<math::Pointf<math::Object>>& end, double weight);
 
-// A transform's motion samples, equally spaced over the shutter, the first
-// at its open and the last at its close: one, at the frame, when it does not
-// move or there is no motion blur. Never empty once sampled.
+// A transform's motion samples, equally spaced over the shutter. The first
+// is at the shutter's open and the last at its close. A transform that does
+// not move, or a frame without motion blur, has one sample, at the frame.
+// It is never empty once sampled.
 template <typename From, typename To>
 using TransformMotion = std::vector<math::Transformd<From, To>>;
 
-// `inner` placed by `outer`, sample by sample: inner · outer, since row
-// vectors apply the inner transform first. Both span the same shutter; the
-// one with fewer samples is first resampled to the count of the other by
-// BlendTransforms, so that sample i of each is at the same time. A nested
-// instancer composes its instances' motion with its parent's this way, and
-// a prim its own with its instances'. Defined for an object or a light
-// placed by its instances, and for an instancer's instances placed by
-// their parents, all into the world.
+// `inner` placed by `outer`, sample by sample: inner · outer. Row vectors
+// apply the inner transform first. Both motions span the same shutter.
+// ComposeMotion first resamples the one with fewer samples to the count of
+// the other, by BlendTransforms. Sample i of each is then at the same time.
+// A nested instancer composes its instances' motion with its parent's this
+// way. A prim composes its own motion with its instances' the same way. It
+// is defined for an object or a light placed by its instances. It is also
+// defined for an instancer's instances placed by their parents. All map
+// into the world.
 template <typename From, typename Between, typename To>
 [[nodiscard]] TransformMotion<From, To> ComposeMotion(
     const TransformMotion<From, Between>& inner,
     const TransformMotion<Between, To>& outer);
 
 // The samples of a Hydra time sample array: its first `count` times and
-// values, copied out of its fixed-capacity storage.
+// values, copied out of the array's fixed-capacity storage.
 template <typename T>
 TimedSamples<T> FromArray(
     const pxr::HdTimeSampleArray<T, kMaxMotionSamples>& sampled) {
@@ -140,18 +156,19 @@ TimedSamples<T> FromArray(
 }
 
 // The samples Hydra gives of the transform of the prim at `prim_id` over
-// `shutter`: those within it and those that bracket it, in the stage's
-// units, as transforms from `From` to `To`. `frame`, its transform at the
-// frame, alone at time 0 when the shutter spans no interval or Hydra gives
-// none.
+// `shutter`. They are the samples within the shutter and the two that
+// bracket it. They are in the stage's units, as transforms from `From` to
+// `To`. The result is `frame`, the transform at the frame, alone at time 0,
+// in two cases: the shutter spans no interval, or Hydra gives no samples.
 template <typename From, typename To>
 [[nodiscard]] TimedSamples<math::Transformd<From, To>> SampleTransform(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
     const math::Transformd<From, To>& frame, const host::Shutter& shutter);
 
-// The samples Hydra gives of the primvar `name` of the prim at `prim_id` over
-// `shutter`, which spans an interval: those within it and those that
-// bracket it, as untyped values; none when it has no such primvar.
+// The samples Hydra gives of the primvar `name` of the prim at `prim_id`
+// over `shutter`, as untyped values. `shutter` spans an interval. The
+// samples are those within it and the two that bracket it. A prim without
+// that primvar gives none.
 [[nodiscard]] TimedSamples<pxr::VtValue> SamplePrimvar(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
     const pxr::TfToken& name, const host::Shutter& shutter);
@@ -159,37 +176,38 @@ template <typename From, typename To>
 // A transform's motion samples, and what sampling did.
 template <typename From, typename To>
 struct SampledTransform {
-  // Never empty: the transform at the frame alone when it does not move.
+  // Never empty. It holds the transform at the frame alone when the
+  // transform does not move.
   TransformMotion<From, To> motion;
-  // Whether the samples had to be resampled down; reported as a warning.
+  // Whether sampling resampled the samples down. A warning reports it.
   MotionOutcome outcome = MotionOutcome::kSampled;
 };
 
-// The motion samples of a transform sampled at `samples` over `shutter`, as
-// many as CountMotionSamples gives and read between `samples` by
-// BlendTransforms: `frame`, its value at the frame, alone when there is no
-// motion blur or it does not move.
+// The motion samples of a transform sampled at `samples` over `shutter`.
+// CountMotionSamples gives their count. BlendTransforms reads each between
+// `samples`. The result is `frame`, the value at the frame, alone when there
+// is no motion blur or the transform does not move.
 template <typename From, typename To>
 [[nodiscard]] SampledTransform<From, To> ResampleTransform(
     const TimedSamples<math::Transformd<From, To>>& samples,
     const math::Transformd<From, To>& frame, const host::Shutter& shutter);
 
 // The motion samples of the transform of the prim at `prim_id` over
-// `shutter`, in the stage's units: SampleTransform, then ResampleTransform.
-// Its transform at the frame alone when there is no motion blur or it does
-// not move. Hydra gives a prim's transform as the one that places its
-// object, or its light, in the world.
+// `shutter`, in the stage's units. It runs SampleTransform, then
+// ResampleTransform. The result is the transform at the frame alone when
+// there is no motion blur or the prim does not move. Hydra gives a prim's
+// transform as the one that places its object, or its light, in the world.
 template <typename Space>
 [[nodiscard]] SampledTransform<Space, math::World> SampleTransformMotion(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
     const host::Shutter& shutter);
 
-// The transform whose motion samples, equally spaced over `shutter`, are
-// `motion`, at the frame (time 0): blended by BlendTransforms between the
-// samples that bracket it, the one at the end of the shutter nearest to the
-// frame when the shutter does not span it; the identity when there is none.
-// What needs one transform rather than its motion uses it, such as a
-// light's inclination for its tilt factor.
+// The transform at the frame, time 0, of the motion `motion`. `motion` holds
+// samples equally spaced over `shutter`. BlendTransforms blends the two
+// samples that bracket the frame. When the shutter does not span the frame,
+// the result is the sample at the nearest end. An empty `motion` gives the
+// identity. Code that needs one transform rather than a motion uses it, such
+// as a light's inclination for its tilt factor.
 template <typename From, typename To>
 [[nodiscard]] math::Transformd<From, To> TransformAtFrame(
     const TransformMotion<From, To>& motion, const host::Shutter& shutter);

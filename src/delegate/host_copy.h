@@ -1,45 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The host copies: what the prims of the render delegate convert their sync
-// into, in umbra's types, laid out for the devices, and what the commit
-// hands every device views of
+// The host copies. A host copy is what a prim of the render delegate
+// converts its sync into, in umbra's types and laid out for the devices.
+// The commit hands every device views of the host copies
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
-// A host copy is a staging buffer between Hydra and the devices. Hydra hands a
-// prim its data in OpenUSD's types and units: VtArrays of Gf vectors, lengths
-// in the stage's units, polygons of any size, colors in any color space. A
-// prim's sync converts that once, on the host, into the form every device
-// renders from: triangles wound counterclockwise, lengths in meters
-// (src/delegate/meters.h), colors in ACEScg, transforms typed by the spaces
-// they join (include/umbra/math/transform.h), for row vectors, one per motion
-// sample. Nothing of OpenUSD is left in it, so that the devices, and the GPU
+// A host copy is a staging buffer between Hydra and the devices. Hydra
+// hands a prim its data in OpenUSD's types and units:
+// - VtArrays of Gf vectors;
+// - lengths in the stage's units;
+// - polygons of any size;
+// - colors in any color space.
+//
+// A prim's sync converts that data once, on the host, into the form every
+// device renders from:
+// - triangles wound counterclockwise;
+// - lengths in meters (src/delegate/meters.h);
+// - colors in ACEScg;
+// - transforms typed by the spaces they join, for row vectors, one per
+//   motion sample (include/umbra/math/transform.h).
+//
+// Nothing of OpenUSD is left in a host copy. So the devices, and the GPU
 // module behind its ABI, never see an OpenUSD type.
 //
-// Its layout is the devices' own (include/umbra/device/render_data.h owns
-// it): each attribute of a prim is one array (its points one array of
-// Float3, not one per component), every numeric array a HostBuffer whose
-// storage starts at a multiple of device::kBufferAlignment (16 bytes). Embree
-// takes such arrays as shared buffers and OptiX as vertex and index
-// buffers, so a device copies them into its own memory with no conversion.
+// Layout. A host copy has the devices' own layout, which
+// include/umbra/device/render_data.h owns. Each attribute of a prim is one
+// array. A mesh's points, for example, are one array of Float3, not one
+// array per component. Every numeric array is a HostBuffer, whose storage
+// starts at a multiple of device::kBufferAlignment (16 bytes). Embree takes
+// such arrays as shared buffers, and OptiX as vertex and index buffers. So
+// a device copies them into its own memory with no conversion.
 //
-// Devices get views of a host copy, not a copy of it: the change set
-// (include/umbra/device/change_set.h) is spans and string_views that point into
-// the host copies, with ids and flags, and owns nothing. Each device copies
-// what a view gives into its own memory during the commit, a CPU device into
-// its NUMA node's and a GPU by upload, and from then on reads only that. A view
-// is therefore cheap to make, crosses the GPU module's ABI as plain data, and
-// cannot let a device keep or free the delegate's memory. The price is a
-// lifetime rule: a prim owns its host copy alone from its sync until every
-// device has committed the frame, when the frame in progress frees it
-// (src/delegate/frames_in_progress.h); the views are valid only until then, and
-// no device reads a host copy outside its own commit. Nothing keeps a host copy
-// beside the devices' copies once every device has made its own, so a machine
-// with one NUMA node and no GPU holds its geometry once while it renders. How
-// Hydra's sync and the delegate's commit split that work is in
-// src/delegate/hydra.h; how a host copy becomes its views is in
-// src/delegate/views.h. The bytes a host copy holds, by kind, go in the frame's
-// statistics (include/umbra/render/frame_statistics.h), counted by AddBytes as
+// Views. Devices get views of a host copy, not a copy of it. The change set
+// (include/umbra/device/change_set.h) is spans and string_views that point
+// into the host copies, with ids and flags. It owns nothing. During the
+// commit, each device copies what a view gives into its own memory. A CPU
+// device copies into its NUMA node's memory, and a GPU uploads. From then
+// on, the device reads only its own copy. So a view is cheap to make. It
+// crosses the GPU module's ABI as plain data. It cannot let a device keep
+// or free the render delegate's memory.
+//
+// Lifetime. Views have a price: a lifetime rule.
+// - A prim alone owns its host copy, from its sync until every device has
+//   committed the frame.
+// - Then the frame in progress frees the host copy
+//   (src/delegate/frames_in_progress.h).
+// - The views are valid only until then.
+// - No device reads a host copy outside its own commit.
+//
+// Nothing keeps a host copy beside the devices' copies once every device
+// has made its own. So a machine with one NUMA node and no GPU holds its
+// geometry once while it renders.
+//
+// src/delegate/hydra.h says how Hydra's sync and the render delegate's
+// commit split the work. src/delegate/views.h says how a host copy becomes
+// its views. The frame's statistics count the bytes a host copy holds, by
+// kind (include/umbra/render/frame_statistics.h). AddBytes counts them as
 // the commit starts.
 
 #pragma once
@@ -69,16 +86,17 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::delegate::internal::host {
 
 // A numeric array of a host copy, which a view points into. It needs no
-// allocator of its own: operator new aligns its storage to
-// __STDCPP_DEFAULT_NEW_ALIGNMENT__, and to its elements' own alignment when
-// that is larger, and the static_assert below holds that this is at least
-// device::kBufferAlignment.
+// allocator of its own. operator new aligns its storage to
+// __STDCPP_DEFAULT_NEW_ALIGNMENT__, or to its elements' own alignment when
+// that is larger. The static_assert below holds that this alignment is at
+// least device::kBufferAlignment.
 template <typename T>
 using HostBuffer = std::vector<T>;
 static_assert(__STDCPP_DEFAULT_NEW_ALIGNMENT__ >= device::kBufferAlignment);
 
-// The device types a host copy holds as they are: plain values with no
-// pointer into other memory, so the host copy and its view share them.
+// The device types that a host copy holds as they are. They are plain
+// values with no pointer into other memory. So the host copy and its view
+// share them.
 using device::Color;
 using device::ColorAlpha;
 using device::DomeTextureFormat;
@@ -93,41 +111,44 @@ using device::Sidedness;
 using device::Triangle;
 
 // The numbers of a primvar: floats, or integers for a primvar of integers.
-// The view splits it into two spans, one of them empty.
+// The view splits them into two spans, one of them empty.
 using Numbers = std::variant<HostBuffer<float>, HostBuffer<std::int32_t>>;
 
-// The host copy behind device::Primvar: a quantity a mesh carries over its
-// surface, given per point, per face, per corner or once for the whole
-// mesh, which a device interpolates to a hit as its rate says
-// (src/delegate/mesh.h owns the rates).
+// The host copy behind device::Primvar. A primvar is a quantity that a mesh
+// carries over its surface. It is given per point, per face, per corner, or
+// once for the whole mesh. A device interpolates it to a hit as its rate
+// says (src/delegate/mesh.h owns the rates).
 struct Primvar {
-  // Its name in the stage ("st", "displayColor"), by which materials read
-  // it and an instance's primvar of the same name replaces it.
+  // Its name in the stage, such as "st" or "displayColor". Materials read
+  // the primvar by its name. An instance's primvar of the same name
+  // replaces it.
   std::string name;
-  // How many values it has and which element of the mesh each belongs to.
+  // How many values it has, and which element of the mesh each belongs to.
   PrimvarRate rate = PrimvarRate::kConstant;
   // The components of each value: 1, 2, 3, 4, or 16 for a 4 × 4 matrix,
   // row-major.
   std::uint32_t components = 1;
   // The values, `components` numbers each, one after another.
   Numbers values;
-  // kPerCorner only: three per triangle, in the triangle's order, each the
-  // index of a value, so that corners that share a value store it once.
+  // For kPerCorner only: three indices per triangle, in the triangle's
+  // order. Each is the index of a value. So corners that share a value
+  // store it once.
   HostBuffer<std::uint32_t> indices;
 
-  // The number of values: the numbers held divided by `components`, and 0
+  // The number of values: the numbers held divided by `components`. It is 0
   // when `components` is 0.
   [[nodiscard]] std::size_t Count() const;
 };
 
-// A texture a node or a light reads, named by what identifies its texels.
-// Two readers of the same file in the same color space are one texture,
-// which the ledger holds once (src/delegate/ledger.h); hence its ordering.
+// A texture that a node or a light reads, named by what identifies its
+// texels. Two readers of the same file in the same color space read one
+// texture. The ledger holds it once (src/delegate/ledger.h), which is why
+// Texture has an ordering.
 struct Texture {
-  // The absolute path of its file; a UDIM set keeps its "<UDIM>" token.
+  // The absolute path of its file. A UDIM set keeps its "<UDIM>" token.
   std::string file;
-  // The color space of its texels, by its name in the OpenColorIO config,
-  // from which a device converts them to ACEScg as it samples them
+  // The color space of its texels, by its name in the OpenColorIO config. A
+  // device converts the texels from it to ACEScg as it samples them
   // (include/umbra/ext/ocio/ocio.h).
   std::string color_space;
 
@@ -135,10 +156,11 @@ struct Texture {
   auto operator<=>(const Texture&) const = default;
 };
 
-// The value of a parameter of a material node, as the network authored it:
-// a vector or a point of N components is an std::array of N, a 3 × 3 or 4 × 4
-// matrix one of 9 or 16, row-major. A color is in ACEScg; a texture is its
-// file, which the view replaces with the texture's id.
+// The value of a parameter of a material node, as the network authored it.
+// - A vector or a point of N components is an std::array of N.
+// - A 3 × 3 or 4 × 4 matrix is an std::array of 9 or 16, row-major.
+// - A color is in ACEScg.
+// - A texture is its file. The view replaces it with the texture's id.
 using ParameterValue =
     std::variant<bool, std::int32_t, float, std::array<float, 2>,
                  std::array<float, 3>, std::array<float, 4>,
@@ -147,21 +169,22 @@ using ParameterValue =
                  HostBuffer<float>, std::vector<std::string>>;
 
 // The value a node gives one of its inputs, when the input is not
-// connected. A material network is summarized here; see
-// src/delegate/material.h.
+// connected. src/delegate/material.h explains material networks.
 struct Parameter {
   // The input's name, as the node's MaterialX nodedef or .oso shader
   // declares it.
   std::string name;
+  // The input's value.
   ParameterValue value;
 };
 
-// An input of a node connected to the output of another node: the input
+// An input of a node connected to the output of another node. The input
 // takes that output's value instead of a parameter.
 struct Connection {
   // The input's name on the node that holds the connection.
   std::string input;
-  // An index into MaterialNetwork::nodes: the node whose output it reads.
+  // The node whose output the input reads, as an index into
+  // MaterialNetwork::nodes.
   std::size_t node = 0;
   // The output's name on that node.
   std::string output;
@@ -176,7 +199,9 @@ struct MaterialNode {
   ShaderKind kind = ShaderKind::kMaterialX;
   // The MaterialX nodedef id, or the absolute path of the .oso shader.
   std::string shader;
+  // The values of its inputs that are not connected.
   std::vector<Parameter> parameters;
+  // Its inputs that take another node's output.
   std::vector<Connection> connections;
 };
 
@@ -188,29 +213,28 @@ struct NodeOutput {
   std::string name;
 };
 
-// A material, as a network of nodes, with no shader code: the host is to
-// compile it for each kind of device at the commit
-// (docs/adr/0008-materials-cross-as-neutral-networks.md); nothing compiles
-// it yet.
+// A material, as a network of nodes, with no shader code
+// (docs/adr/0008-materials-cross-as-neutral-networks.md). No shader is
+// compiled from the network.
 struct MaterialNetwork {
   // The path of its prim, or the name of a material of umbra's.
   std::string path;
-  // Its nodes; connections and the surface refer to them by index.
+  // Its nodes. Connections and the surface refer to them by index.
   std::vector<MaterialNode> nodes;
   // The output whose closure shades the surface.
   NodeOutput surface;
 };
 
-// A placement in the world of what is defined in `Space`: of a mesh, in
-// its object space, or of a light, in its own.
+// A placement in the world of what is defined in `Space`. A mesh is defined
+// in its object space, and a light in its own.
 template <typename Space>
 struct Placement {
   // Its transform, in meters, one per motion sample, for row vectors
-  // (include/umbra/math/transform.h): more than one only when it moves
-  // within the shutter (src/delegate/motion.h).
+  // (include/umbra/math/transform.h). There is more than one only when the
+  // placement moves within the shutter (src/delegate/motion.h).
   HostBuffer<math::Transformd<Space, math::World>> to_world;
-  // Its own primvars, constant, one value each: they take the place of the
-  // mesh's of the same name. A light's has none.
+  // Its own primvars, constant, one value each. They take the place of the
+  // mesh's primvars of the same name. A light's placement has none.
   std::vector<Primvar> primvars;
 };
 
@@ -219,20 +243,20 @@ using Instance = Placement<math::Object>;
 // A placement of a light.
 using LightInstance = Placement<math::Light>;
 
-// A triangle mesh, in meters, in its object space, wound counterclockwise:
-// a mesh of any polygons, or the triangles diced from a limit surface,
-// converted as src/delegate/mesh.h says. A device holds it once, as a
+// A triangle mesh, in meters, in its object space, wound counterclockwise.
+// It comes from a mesh of any polygons, or from the triangles diced from a
+// limit surface, as src/delegate/mesh.h says. A device holds it once, as a
 // prototype, for all its instances.
 struct Mesh {
-  // The path of its prim ("/World/Car/Body").
+  // The path of its prim, such as "/World/Car/Body".
   std::string path;
-  // The positions of its points, in meters in object space, one array per
-  // motion sample, every array as long.
+  // The positions of its points, in meters in object space. There is one
+  // array per motion sample, and every array has the same length.
   std::vector<HostBuffer<Float3>> points;
   // Three indices into each array of `points` per triangle, wound
   // counterclockwise (src/delegate/mesh.h owns the winding).
   HostBuffer<Triangle> triangles;
-  // The source face of each triangle: an index into face_vertex_counts.
+  // The source face of each triangle, as an index into face_vertex_counts.
   HostBuffer<std::uint32_t> source_faces;
   // The number of vertices of each of its original polygons, holes included.
   HostBuffer<std::uint32_t> face_vertex_counts;
@@ -242,31 +266,32 @@ struct Mesh {
   std::vector<Primvar> primvars;
   // Whether the back of its triangles is seen.
   Sidedness sidedness = Sidedness::kSingleSided;
-  // Its materials, by the ids the commit assigns: its own first, then those
-  // of its GeomSubsets bound to one.
+  // Its materials, by the ids the commit assigns. Its own comes first, then
+  // those of its GeomSubsets that bind one.
   HostBuffer<device::MaterialId> materials;
-  // The material of each triangle, an index into `materials`; empty when
-  // every triangle has materials[0].
+  // The material of each triangle, as an index into `materials`. It is
+  // empty when every triangle has materials[0].
   HostBuffer<std::uint32_t> triangle_materials;
-  // The light its surface emits (UsdLux's MeshLightAPI), its color in
-  // ACEScg; none for a mesh that is not a mesh light.
+  // The light its surface emits (UsdLux's MeshLightAPI), with its color in
+  // ACEScg. It is none for a mesh that is not a mesh light.
   std::optional<Emission> emission;
 };
 
 // The change flags of a mesh's host copy given whole: every member of it,
 // and its instances. An added prototype carries them all, since a device
-// holds nothing of it yet.
+// holds nothing of it before.
 inline constexpr device::ChangeFlags kWholeMesh =
     device::ChangeFlags::kPlacement | device::ChangeFlags::kTopology |
     device::ChangeFlags::kPrimvars | device::ChangeFlags::kMaterials |
     device::ChangeFlags::kEmission;
 
 // The change flags that name each group of members of a mesh's host copy
-// and of its instances, as device::UpdatedPrototype lists them: a change
+// and of its instances, as device::UpdatedPrototype lists them. A change
 // gives a group when it has any of the group's flags. An update's view
-// points only at the groups it gives, so a device copies only what changed.
+// points only at the groups it gives. So a device copies only what
+// changed.
 struct MeshMemberFlags {
-  // Its points: new topology brings new points with it.
+  // Its points. New topology brings new points with it.
   device::ChangeFlags points =
       device::ChangeFlags::kPoints | device::ChangeFlags::kTopology;
   // Its triangles, source faces, face-vertex counts and sidedness.
@@ -283,59 +308,67 @@ struct MeshMemberFlags {
 // The one grouping of a mesh's members, which views.cc reads.
 inline constexpr MeshMemberFlags kMeshMembers{};
 
-// An IES profile, in type C photometry: the host copy behind
-// device::IesProfile, whose members say the units and ranges. See
-// src/delegate/ies_profile.h.
+// An IES profile, in type C photometry. It is the host copy behind
+// device::IesProfile, whose members say the units and ranges.
+// src/delegate/ies_profile.h explains IES profiles.
 struct IesProfile {
-  // Ascending, within 0 and π: 0 is the profile's nadir.
+  // The vertical angles, ascending, within 0 and π. The angle 0 is the
+  // profile's nadir.
   HostBuffer<core::Radians<float>> vertical_angles;
-  // Ascending, within 0 and 2π.
+  // The horizontal angles, ascending, within 0 and 2π.
   HostBuffer<core::Radians<float>> horizontal_angles;
-  // The luminous intensity, in candelas, at each angle: as many as vertical
-  // angles for each horizontal angle, one horizontal angle after another.
+  // The luminous intensity, in candelas, at each angle. For each horizontal
+  // angle, it holds one value per vertical angle. The horizontal angles
+  // follow one after another.
   HostBuffer<float> candelas;
-  // Its mean intensity, in candelas, over the sphere, or the hemisphere for
-  // a profile whose vertical angles end by about 95.7°
+  // Its mean intensity, in candelas, over the sphere. A profile whose
+  // vertical angles end by about 95.7° takes the mean over the hemisphere
   // (src/delegate/ies_profile.h).
   float power = 0.0F;
-  // kNormalized: what it gives is divided by `power`, so that it shapes the
-  // light without changing its power (shaping:ies:normalize).
+  // With kNormalized, what the profile gives is divided by `power`. So it
+  // shapes the light without changing its power (shaping:ies:normalize).
   Normalization normalization = Normalization::kUnnormalized;
-  // Its TILT data, which gives each instance of its light a tilt factor;
-  // none for TILT=NONE.
+  // Its TILT data, which gives each instance of its light a tilt factor. It
+  // is none for TILT=NONE.
   std::optional<IesTilt> tilt;
 };
 
-// A light, an emitter of one of six shapes or a portal: the host copy behind
-// device::Light, whose shapes and members say their axes and units in full
-// (include/umbra/device/light.h). How UsdLux's intensity, exposure and
-// normalize make its emission is in src/delegate/light.h; how a ray meets each
-// shape is in include/umbra/light/light_shapes.h.
+// A light: an emitter of one of six shapes, or a portal. It is the host
+// copy behind device::Light, whose shapes and members say their axes and
+// units in full (include/umbra/device/light.h). src/delegate/light.h says
+// how UsdLux's intensity, exposure and normalize make its emission.
+// include/umbra/light/light_shapes.h says how a ray meets each shape.
 struct Light {
   // A sphere around its origin.
   struct Sphere {
+    // Its radius.
     core::Meters<double> radius{0.0};
   };
   // A rectangle in its XY plane, centered on its origin, emitting toward
-  // -Z; its sides along X then Y.
+  // -Z.
   struct Rect {
+    // Its side along X.
     core::Meters<double> width{0.0};
+    // Its side along Y.
     core::Meters<double> height{0.0};
     // The texture that colors it, if any.
     std::optional<Texture> texture;
   };
   // A disk in its XY plane, centered on its origin, emitting toward -Z.
   struct Disk {
+    // Its radius.
     core::Meters<double> radius{0.0};
   };
   // A cylinder along its X axis, centered on its origin, without caps.
   struct Cylinder {
+    // Its length along X.
     core::Meters<double> length{0.0};
+    // Its radius.
     core::Meters<double> radius{0.0};
   };
-  // A light infinitely far away, shining toward -Z, by the diameter it
-  // subtends: 0 for parallel light.
+  // A light infinitely far away, shining toward -Z.
   struct Distant {
+    // The angle it subtends. It is 0 for parallel light.
     core::Radians<double> angular_diameter{0.0};
   };
   // The environment, infinitely far away.
@@ -344,52 +377,54 @@ struct Light {
     std::optional<Texture> texture;
     // How the texture maps onto the sphere of directions.
     DomeTextureFormat format = DomeTextureFormat::kAutomatic;
-    // The rotation from the dome's own frame, the frame its texture maps
-    // in, to the light's space.
+    // The rotation from the dome's own frame, which its texture maps in, to
+    // the light's space.
     math::Transformd<math::Dome, math::Light> orientation;
     // Its portals, by the ids the commit assigns.
     HostBuffer<device::LightId> portals;
   };
-  // An opening that guides the sampling of the domes that target it, and
-  // emits nothing; it holds no pointer, so the host copy shares the
+  // An opening that guides the sampling of the dome lights that target it.
+  // It emits nothing. It holds no pointer, so the host copy shares the
   // device's type.
   using Portal = device::Light::Portal;
   // What it is, with its size.
   using Shape =
       std::variant<Sphere, Rect, Disk, Cylinder, Distant, Dome, Portal>;
 
-  // The path of its prim ("/World/key").
+  // The path of its prim, such as "/World/key".
   std::string path;
+  // Its shape.
   Shape shape;
-  // Its luminance, in nits, before its color: intensity · 2ᴱ, E the exposure in
-  // stops.
+  // Its luminance, in nits, before its color, is intensity · 2ᴱ, with E the
+  // exposure in stops. This is the intensity.
   float intensity = 1.0F;
+  // The exposure E, in stops.
   float exposure = 0.0F;
-  // Whether its emission is divided by its size, its area or, for a distant
-  // light, its solid angle, so that its power does not change with it.
+  // Whether its emission is divided by its size. The size is its area, or
+  // its solid angle for a distant light. So its power does not change with
+  // its size.
   Normalization normalization = Normalization::kUnnormalized;
   // The color it emits, in ACEScg.
   Color color{.rgb = {1.0F, 1.0F, 1.0F}};
-  // The temperature, in kelvin, of the blackbody that multiplies its color;
-  // none for its color alone.
+  // The temperature, in kelvin, of the blackbody that multiplies its color.
+  // It is none for its color alone.
   std::optional<float> color_temperature;
   // The half-angle of the cone around -Z outside which it emits nothing,
-  // from 0 to π; π for no cone.
+  // from 0 to π. It is π for no cone.
   core::Radians<float> cone_angle{std::numbers::pi_v<float>};
   // The candela distribution that shapes its emission, if any.
   std::optional<IesProfile> ies_profile;
   // Its placements, without primvars.
   std::vector<LightInstance> instances;
-  // The tilt factor of each instance, which scales its emission: 1 when its
-  // IES profile has no TILT data.
+  // The tilt factor of each instance, which scales its emission. It is 1
+  // when its IES profile has no TILT data.
   HostBuffer<float> tilt_factors;
 };
 
-// A camera: the host copy behind device::Camera. The camera
-// model these members describe, pinhole or thin lens, is in
-// include/umbra/camera/camera_rays.h.
+// A camera: the host copy behind device::Camera. The members describe a
+// pinhole or thin lens camera model (include/umbra/camera/camera_rays.h).
 struct Camera {
-  // The path of its prim ("/World/cam").
+  // The path of its prim, such as "/World/cam".
   std::string path;
   // Perspective or orthographic.
   Projection projection = Projection::kPerspective;
@@ -403,29 +438,31 @@ struct Camera {
   std::array<core::Meters<double>, 2> aperture_offset{};
   // The near and far clipping distances, along -Z.
   std::array<core::Meters<double>, 2> clipping_range{};
-  // The lens's f-number; 0 for a pinhole, with no depth of field.
+  // The lens's f-number. It is 0 for a pinhole, with no depth of field.
   double f_stop = 0.0;
   // The distance in focus, along -Z.
   core::Meters<double> focus_distance{0.0};
-  // The linear scale of its physical exposure at the frame; 1 with the
-  // default exposure attributes.
+  // The linear scale of its physical exposure at the frame. It is 1 with
+  // the default exposure attributes.
   float exposure_scale = 1.0F;
 };
 
-// Adds the bytes `mesh` holds to `bytes`, by kind: its points, its
-// indices, and the values of its primvars and normals.
+// Adds the bytes `mesh` holds to `bytes`, by kind: its points, its indices,
+// and the values of its primvars and normals.
 void AddBytes(const Mesh& mesh, render::HostCopyStatistics& bytes);
 // Adds the bytes `instances` hold to `bytes`: their transforms, and the
 // values of their primvars.
 void AddBytes(std::span<const Instance> instances,
               render::HostCopyStatistics& bytes);
-// See the instances of a mesh.
+// Adds the bytes `instances` hold to `bytes`, as for the instances of a
+// mesh.
 void AddBytes(std::span<const LightInstance> instances,
               render::HostCopyStatistics& bytes);
-// Adds the bytes `light` holds to `bytes`: itself, its arrays and texture,
-// and its instances, as those of a mesh.
+// Adds the bytes `light` holds to `bytes`: the light itself, its arrays and
+// its texture, and its instances, as for those of a mesh.
 void AddBytes(const Light& light, render::HostCopyStatistics& bytes);
-// Adds the bytes `camera` holds to `bytes`: itself and its transforms.
+// Adds the bytes `camera` holds to `bytes`: the camera itself and its
+// transforms.
 void AddBytes(const Camera& camera, render::HostCopyStatistics& bytes);
 // Adds the bytes `network` holds to `bytes`: its nodes, parameters,
 // connections and strings.

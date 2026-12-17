@@ -1,38 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How every face of a cage is tessellated at its edges' rates into
-// triangles on the limit surface, watertight and the same bit for bit on
-// any number of threads (Refiner::Tessellate). How the rates are given:
-// see src/delegate/subdivision.cc.
+// Refiner::Tessellate cuts every face of a cage into triangles on the limit
+// surface, at the rates of the face's edges. The result is watertight. It is
+// the same bit for bit on any number of threads. The rates come from
+// src/delegate/subdivision.cc.
 //
 // 1. Tessellate cuts each face into triangles in its (u, v) parameters at
-//    those rates (Bfr::Tessellation), its inner rates as fine as its
-//    finest edges, in three passes:
-//    a. in parallel, each face's pattern, of which it keeps the counts:
-//       its coordinates, its triangles and the inner coordinates of each
-//       of its edges;
-//    b. serially, face by face in index order, a cheap walk that gives out
-//       the points' indices. A point at a vertex or along an edge of the
-//       cage is made once, by the first face that reaches it, and reused,
-//       walked in reverse when needed, by every other face: the surface is
+//    those rates (Bfr::Tessellation). A face's inner rates are as fine as its
+//    finest edges. Tessellate runs three passes:
+//    a. In parallel, each face builds its pattern and keeps the counts: its
+//       coordinates, its triangles, and the inner coordinates of each edge.
+//    b. Serially, a cheap walk over the faces in index order gives out the
+//       points' indices. The first face to reach a vertex or an edge of the
+//       cage makes the point there. Every other face reuses that point,
+//       walking an edge in reverse when needed. So the surface is
 //       watertight. A face's interior points are its own. The walk also
-//       places each face's corners and triangles after the previous
-//       face's, as running sums of their counts;
-//    c. in parallel, each face builds its pattern again and evaluates its
-//       points and corners, as step 2 says, and writes its triangles, each
+//       places each face's corners and triangles after the previous face's,
+//       as running sums of their counts.
+//    c. In parallel, each face builds its pattern again. It evaluates its
+//       points and corners, as step 2 says. It writes its triangles, each
 //       into the place the walk gave it, which no other face writes.
-//    The walk in face order is what makes the result the same, bit for
-//    bit, on any number of threads, run to run: which face owns a shared
-//    point, and so every index and which face's surface a shared point is
-//    evaluated on, depends on the faces' order alone, never on which
-//    thread got there first.
-// 2. Each new point is evaluated on the limit surface through its stencil,
-//    by the face that made it, at the frame and at every motion sample, and
-//    so are the primvars given per point. Each corner of each face (every
-//    tessellation coordinate of the face, shared point or not) gets its own
-//    normal and face-varying values, so that they may differ across a
-//    crease or a seam.
+//    The walk in face order makes the result the same, bit for bit, on any
+//    number of threads, from run to run. The faces' order alone decides
+//    which face owns a shared point. So it also decides every index, and
+//    which face's surface a shared point is evaluated on. Which thread gets
+//    there first never matters.
+// 2. The face that makes a new point evaluates it on the limit surface,
+//    through its stencil. It does so at the frame and at every motion
+//    sample, and evaluates the primvars given per point too. Each corner of
+//    each face gets its own normal and face-varying values. A corner is a
+//    tessellation coordinate of the face, shared point or not. So the
+//    values may differ across a crease or a seam.
 
 #include <oneapi/tbb/parallel_for.h>
 #include <opensubdiv/bfr/parameterization.h>
@@ -64,10 +63,10 @@ namespace {
 
 using far::ConstIndexArray;
 
-// Makes `values` `size` zeros. Memory a previous round touched is reused,
-// which zeroes fast; a larger array is allocated anew, at exactly `size`,
-// rather than grown, which would copy the old values only for them to be
-// overwritten, and leave room the Refinement would hold on to.
+// Fills `values` with `size` zeros. It reuses memory that a previous round
+// touched, which zeroes fast. A larger array is allocated anew, at exactly
+// `size`. Growing it would copy the old values only to overwrite them. It
+// would also leave spare room that the Refinement would hold on to.
 template <typename T>
 void Zeros(std::size_t size, std::vector<T>& values) {
   if (size > values.capacity()) {
@@ -77,8 +76,9 @@ void Zeros(std::size_t size, std::vector<T>& values) {
   values.assign(size, T{});
 }
 
-// One job per array of `arrays` that makes it zeros for `count` values of
-// the primvar of `given` at the same index, its components each.
+// One job per array of `arrays`. Each job fills its array with zeros for
+// `count` values of the primvar of `given` at the same index. Each value
+// has that primvar's components.
 template <typename Given>
 std::vector<std::function<void()>> PrimvarSizings(
     std::span<const Given> given, std::size_t count,
@@ -112,8 +112,9 @@ std::vector<int> Refiner::FaceRates(Index face,
     rates.push_back(
         static_cast<int>(edge_rates_.at(static_cast<std::size_t>(edge))));
   }
-  // Inner rates as fine as the finest edge across: the average OpenSubdiv
-  // infers would leave the inner triangles longer than the edges'.
+  // The inner rates are as fine as the finest edge across. The average that
+  // OpenSubdiv infers would leave the inner triangles longer than the
+  // edges'.
   if (surface.GetParameterization().GetType() == bfr::Parameterization::QUAD) {
     const int across_u = std::max(rates.at(0), rates.at(2));
     const int across_v = std::max(rates.at(1), rates.at(3));
@@ -128,7 +129,7 @@ std::vector<int> Refiner::FaceRates(Index face,
 bfr::Tessellation Refiner::Pattern(Index face,
                                    const FaceSurface& surface) const {
   const std::vector<int> rates = FaceRates(face, surface);
-  // Triangles only, which is what devices take.
+  // Triangles only, since devices take triangles.
   bfr::Tessellation::Options options;
   options.SetFacetSize(3);
   return {surface.GetParameterization(), static_cast<int>(rates.size()),
@@ -187,8 +188,8 @@ void Refiner::AssignPoints(Index face, FaceTessellation& tessellation,
   const ConstIndexArray edges = base_->GetFaceEdges(face);
   tessellation.boundary.clear();
   tessellation.made.clear();
-  // Bfr's boundary coordinates go corner, then that corner's edge's inner
-  // points, around the face: edge i runs from vertex i to vertex i + 1.
+  // Bfr's boundary coordinates go around the face: a corner, then the inner
+  // points of that corner's edge. Edge i runs from vertex i to vertex i + 1.
   for (const auto [vertex, edge, count] :
        std::views::zip(vertices, edges, tessellation.edge_coords)) {
     std::uint32_t& shared = vertex_points_.at(static_cast<std::size_t>(vertex));
@@ -200,7 +201,7 @@ void Refiner::AssignPoints(Index face, FaceTessellation& tessellation,
     AssignEdgePoints(edge, vertex, static_cast<std::size_t>(count),
                      tessellation, next);
   }
-  // The interior coordinates are this face's alone, and follow its
+  // The interior coordinates are this face's alone. They follow its
   // boundary's new points.
   tessellation.first_interior = next;
   next += static_cast<std::uint32_t>(tessellation.coords -
@@ -245,7 +246,7 @@ void Refiner::Reset(std::size_t points, std::size_t corners,
   out_.face_varying.resize(surface.face_varying.size());
   face_longest_.assign(faces_.size(), 0.0);
   // The arrays of a large surface run to gigabytes, which take a while to
-  // zero: each is sized on a thread of its own.
+  // zero. So each array is sized on a thread of its own.
   const std::vector<std::function<void()>> sizings =
       Sizings(points, corners, triangles);
   tbb::parallel_for(std::size_t{0}, sizings.size(),
@@ -257,8 +258,8 @@ void Refiner::AssignAll() {
                         kNoPoint);
   edge_points_.assign(static_cast<std::size_t>(base_->GetNumEdges()), {});
   // Face by face in index order, as if the faces were tessellated one after
-  // another: the first face to reach a vertex or an edge of the cage makes
-  // its points, so every index depends on the faces' order alone, never on
+  // another. The first face to reach a vertex or an edge of the cage makes
+  // its points. So every index depends on the faces' order alone, never on
   // which thread finished first.
   std::uint32_t points = 0;
   std::size_t corners = 0;
@@ -277,8 +278,8 @@ void Refiner::AssignAll() {
   Reset(points, corners, triangles);
 }
 
-// A varying or face-varying surface that fails to build on this face is
-// left invalid, and its values are zeros.
+// A varying or face-varying surface that fails to build on this face stays
+// invalid. Its values are zeros.
 void Refiner::InitSurfaces(Index face, FaceWorkspace& workspace) const {
   workspace.vertex_stencil.Bind(workspace.vertex);
   if (varying_ == Varying::kPresent &&
@@ -304,8 +305,8 @@ void Refiner::EvaluatePoint(FaceWorkspace& workspace, std::uint32_t point,
   const Cage& cage = surface_->cage;
   const Stencil& stencil = workspace.vertex_stencil;
   const device::Float3 frame = stencil.Position(cage.points);
-  // The stencil depends only on (u, v), not on where the cage's points are,
-  // so one evaluation places the point at every motion sample.
+  // The stencil depends only on (u, v), not on where the cage's points are.
+  // So one evaluation places the point at every motion sample.
   if (cage.point_motion.empty()) {
     out_.points.front().at(point) = frame;
   } else {
@@ -317,8 +318,8 @@ void Refiner::EvaluatePoint(FaceWorkspace& workspace, std::uint32_t point,
   }
   for (std::size_t index = 0; index < surface_->point_values.size(); ++index) {
     const PointValues& values = ElementOf(surface_->point_values, index);
-    // Vertex primvars follow the points' limit stencil; varying ones the
-    // linear one, and stay zeros where the face has none.
+    // Vertex primvars follow the points' limit stencil. Varying primvars
+    // follow the linear one, and stay zeros where the face has none.
     if (values.smoothness == Smoothness::kLinear && !varying) {
       continue;
     }
@@ -332,9 +333,10 @@ void Refiner::EvaluatePoint(FaceWorkspace& workspace, std::uint32_t point,
 
 void Refiner::EvaluateCorner(FaceWorkspace& workspace, std::uint32_t corner,
                              const Uv& parameter) {
-  // The normal is the limit surface's own, from the frame's cage, not an
-  // average of the triangles': it is smooth where the surface is, and
-  // differs on either side of a crease since each face evaluates its own.
+  // The normal is the limit surface's own, from the frame's cage. It is not
+  // an average of the triangles' normals. So it is smooth where the surface
+  // is. It differs on either side of a crease, since each face evaluates its
+  // own.
   const math::Vectorf<math::Object> normal =
       workspace.vertex_stencil.Normal(surface_->cage.points);
   std::ranges::copy(std::array{normal.x(), normal.y(), normal.z()},
@@ -344,7 +346,7 @@ void Refiner::EvaluateCorner(FaceWorkspace& workspace, std::uint32_t corner,
   for (std::size_t channel = 0; channel < workspace.face_varying.size();
        ++channel) {
     const FaceSurface& surface = workspace.face_varying.at(channel);
-    // Left at the zeros Reset wrote.
+    // The values stay at the zeros Reset wrote.
     if (!surface.IsValid()) {
       continue;
     }
@@ -376,9 +378,9 @@ void Refiner::WriteTriangles(Index face, const FaceTessellation& tessellation,
 
 void Refiner::EvaluateFace(Index face, FaceWorkspace& workspace,
                            const FaceTessellation& tessellation) {
-  // PatternFace built this surface and its pattern already, on whichever
-  // thread took the face then, and kept only their counts; both are built
-  // again on this one, alike, since the rates have not changed.
+  // PatternFace already built this surface and its pattern, on whichever
+  // thread took the face then. It kept only their counts. This thread builds
+  // both again, alike, since the rates are unchanged.
   if (!workspace.factory.InitVertexSurface(face, &workspace.vertex)) {
     return;
   }
@@ -388,9 +390,9 @@ void Refiner::EvaluateFace(Index face, FaceWorkspace& workspace,
   static_cast<void>(pattern.GetCoords(workspace.coords.data()));
   workspace.facets.resize(tessellation.triangles * 3);
   static_cast<void>(pattern.GetFacets(workspace.facets.data()));
-  // Only the coordinates that are new points are evaluated as points;
-  // every coordinate is a corner. `made` is increasing, so one cursor walks
-  // it alongside the boundary's coordinates.
+  // Only the coordinates that are new points are evaluated as points. Every
+  // coordinate is a corner. `made` is increasing, so one cursor walks it
+  // alongside the boundary's coordinates.
   auto made = tessellation.made.begin();
   for (std::size_t coord = 0; coord < tessellation.coords; ++coord) {
     const Uv parameter{
@@ -452,13 +454,13 @@ void Refiner::Tessellate() {
       EvaluateFace(face, workspaces_.local(), tessellation);
     }
   });
-  // In parallel, once every point is placed (a face's shared points may be
-  // another's to evaluate): the triangles' lengths on screen.
+  // In parallel, once every point is placed: the triangles' lengths on
+  // screen. A face's shared points may be another face's to evaluate.
   tbb::parallel_for(Index{0}, base_->GetNumFaces(), [&](Index face) {
     const auto index = static_cast<std::size_t>(face);
     face_longest_.at(index) = LongestEdge(faces_.at(index));
   });
-  // The longest edge of all faces: what the caller reports against the rate.
+  // The longest edge of all faces. The caller reports it against the rate.
   out_.longest_edge = std::ranges::fold_left(
       face_longest_, 0.0,
       [](double longest, double pixels) { return std::max(longest, pixels); });

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the warnings of the commits are worded and logged once. Why they are
-// tallied rather than logged per prim is in src/delegate/commit_warnings.h.
+// How the warnings of the commits are worded, and logged once.
+// src/delegate/commit_warnings.h says why they are tallied rather than
+// logged per prim.
 //
-// 1. A tally counts the prims at fault and keeps the first, with its
+// 1. A tally counts the prims at fault, and keeps the first with its
 //    detail.
-// 2. Each warning is a sentence with the count, its noun and verb in the
-//    singular or the plural, and the first prim: "first /a" when there are
-//    more.
-// 3. The ledger's set of warnings logged makes logging idempotent: a
-//    warning already in it is not logged again.
+// 2. Each warning is a sentence. It gives the count, then its noun and verb
+//    in the singular or the plural, then the first prim. The first prim
+//    reads "first /a" when there are more.
+// 3. The ledger's set of warnings logged makes logging idempotent. A
+//    warning already in the set is not logged again.
 
 #include "commit_warnings.h"
 
@@ -32,9 +33,12 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// The words of the warning about one LightIssue: "{count} {subject}
-// {predicate} ({first}{: detail})", each for one light and for more.
+// The words of the warning about one LightIssue, for one light and for
+// more. The warning reads:
+//
+//   {count} {subject} {predicate} ({first}{: detail})
 struct IssueWords {
+  // The issue these words report.
   LightIssue issue;
   // For one light, then for more.
   std::array<std::string_view, 2> subject;
@@ -42,8 +46,8 @@ struct IssueWords {
   std::array<std::string_view, 2> predicate;
 };
 
-// The words of every LightIssue a warning reports; ReportLightIssue logs
-// nothing for one missing here.
+// The words of every LightIssue that a warning reports. ReportLightIssue
+// logs nothing for an issue missing here.
 constexpr std::array<IssueWords, 14> kIssueWords = {
     IssueWords{
         .issue = LightIssue::kFilters,

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a primvar Hydra gives is read into the numbers a host copy holds:
-// its values by type, its rate from its interpolation, its indices
-// resolved into elements. See src/delegate/primvar.h.
+// How a primvar that Hydra gives becomes the numbers a host copy holds. The
+// render delegate reads the values by type, takes the rate from the
+// interpolation, and resolves the indices into elements. See
+// src/delegate/primvar.h.
 
 #include "primvar.h"
 
@@ -54,26 +55,26 @@ namespace {
 using host::HostBuffer;
 using host::Numbers;
 
-// The scalar type of a primvar element: that of its components. A scalar
-// is its own.
+// The scalar type of a primvar element, which is the type of its
+// components. A scalar is its own scalar type.
 template <typename T>
 struct ScalarOf {
   using Type = T;
 };
-// A Gf vector's: its ScalarType.
+// A Gf vector's scalar type is its ScalarType.
 template <typename T>
   requires pxr::GfIsGfVec<T>::value
 struct ScalarOf<T> {
   using Type = T::ScalarType;
 };
-// GfMatrix4d's: double.
+// GfMatrix4d's scalar type is double.
 template <>
 struct ScalarOf<pxr::GfMatrix4d> {
   using Type = double;
 };
 
-// The components of a primvar element: its dimension for a Gf vector, 16
-// for a 4 × 4 matrix, 1 for a scalar.
+// The count of components of a primvar element. It is the dimension for a
+// Gf vector, 16 for a 4 × 4 matrix, and 1 for a scalar.
 template <typename T>
 constexpr std::uint32_t ComponentsOf() {
   if constexpr (pxr::GfIsGfVec<T>::value) {
@@ -86,14 +87,14 @@ constexpr std::uint32_t ComponentsOf() {
 }
 
 // The numbers a host copy holds an element of type T in: integers for
-// integers, floats otherwise.
+// integers, and floats otherwise.
 template <typename T>
 using NumbersOf =
     std::conditional_t<std::is_same_v<typename ScalarOf<T>::Type, int>,
                        HostBuffer<std::int32_t>, HostBuffer<float>>;
 
-// Appends the components of `element` to `out`, converted to its numbers:
-// double and half narrow or widen to float.
+// Appends the components of `element` to `out`, converted to its numbers.
+// Double narrows to float, and half widens to float.
 template <typename T>
 void Append(const T& element, NumbersOf<T>& out) {
   using Number = NumbersOf<T>::value_type;
@@ -105,7 +106,7 @@ void Append(const T& element, NumbersOf<T>& out) {
   }
 }
 
-// The values of `value` when it holds a T or an array of T; none
+// The values of `value` when it holds a T or an array of T. None
 // otherwise.
 template <typename T>
 std::optional<Values> ValuesAs(const pxr::VtValue& value) {
@@ -131,8 +132,8 @@ std::optional<Values> ValuesAs(const pxr::VtValue& value) {
   };
 }
 
-// The values of the first of Ts that `value` holds, or of an array of;
-// none when it holds none of them.
+// The values of the first of Ts that `value` holds, alone or as an array.
+// None when it holds none of them.
 template <typename... Ts>
 std::optional<Values> ValuesAsAny(const pxr::VtValue& value) {
   std::optional<Values> values;
@@ -141,9 +142,10 @@ std::optional<Values> ValuesAsAny(const pxr::VtValue& value) {
   return values;
 }
 
-// The values of a numeric primvar, or none for another type: the scalar,
-// vector and 4 × 4 matrix types of float, double, half and int that USD
-// primvars take. Strings, tokens, bools and asset paths are not numbers.
+// The values of a numeric primvar, or none for another type. The numeric
+// types are the scalar, vector and 4 × 4 matrix types of float, double, half
+// and int that USD primvars take. Strings, tokens, bools and asset paths are
+// not numbers.
 std::optional<Values> NumericValues(const pxr::VtValue& value) {
   return ValuesAsAny<float, double, pxr::GfHalf, int, pxr::GfVec2f,
                      pxr::GfVec3f, pxr::GfVec4f, pxr::GfVec2d, pxr::GfVec3d,
@@ -152,9 +154,9 @@ std::optional<Values> NumericValues(const pxr::VtValue& value) {
       value);
 }
 
-// The numbers of the elements of `numbers`, `components` each, at
-// `indices`, in their order: an indexed primvar flattened. `indices` are
-// checked against the elements already.
+// The numbers of the elements of `numbers` at `indices`, in their order,
+// `components` numbers each. The result is an indexed primvar flattened.
+// The caller has already checked `indices` against the elements.
 template <typename Number>
 HostBuffer<Number> GatherNumbers(std::span<const Number> numbers,
                                  std::size_t components,
@@ -169,7 +171,7 @@ HostBuffer<Number> GatherNumbers(std::span<const Number> numbers,
   return gathered;
 }
 
-// The numbers of the elements at `indices`, in their order, whichever kind
+// The numbers of the elements at `indices`, in their order, for either kind
 // of numbers `values` holds.
 Numbers Gather(const Values& values, std::span<const std::uint32_t> indices) {
   return std::visit(
@@ -179,9 +181,10 @@ Numbers Gather(const Values& values, std::span<const std::uint32_t> indices) {
       values.numbers);
 }
 
-// The rate of an interpolation, or none for one a mesh does not take
-// (instance, which only an instancer has). Vertex and varying are the same
-// on triangles: both interpolate barycentrically from the points.
+// The rate of an interpolation. None for an interpolation a mesh does not
+// take: instance, which only an instancer has. Vertex and varying are the
+// same on triangles, since both interpolate barycentrically from the
+// points.
 std::optional<host::PrimvarRate> RateOf(pxr::HdInterpolation interpolation) {
   switch (interpolation) {
     case pxr::HdInterpolationConstant:
@@ -198,23 +201,23 @@ std::optional<host::PrimvarRate> RateOf(pxr::HdInterpolation interpolation) {
   }
 }
 
-// The message for a primvar whose count does not match its rate: "primvar
-// st has 3 values, 8 needed".
+// The message for a primvar whose count does not match its rate, such as
+// "primvar st has 3 values, 8 needed".
 std::string WrongCount(const SourcePrimvar& source, std::size_t given,
                        std::size_t needed) {
   return std::format("primvar {} has {} values, {} needed",
                      source.name.GetString(), given, needed);
 }
 
-// "{path}: primvar {name} of type {type} not supported; dropped", logged
-// for `source`, a primvar of the prim at `path` that umbra does not take.
+// Logs "{path}: primvar {name} of type {type} not supported; dropped" for
+// `source`, a primvar of the prim at `path` that umbra does not take.
 void LogDropped(const SourcePrimvar& source, std::string_view path) {
   UMBRA_LOG_DEBUG(kUsd, "{}: primvar {} of type {} not supported; dropped",
                   path, source.name.GetString(), source.value.GetTypeName());
 }
 
-// The values of `source`, a primvar of the prim at `path`; none, with a
-// debug message, when they are not numeric.
+// The values of `source`, a primvar of the prim at `path`. Values that are
+// not numeric give none, with a debug message.
 std::optional<Values> NumericValuesOf(const SourcePrimvar& source,
                                       std::string_view path) {
   std::optional<Values> values = NumericValues(source.value);
@@ -319,7 +322,7 @@ std::vector<SourcePrimvar> ReadPrimvars(
           .indices = {},
           .element_size = descriptor.elementSize,
       };
-      // Get flattens an indexed primvar; GetIndexedPrimvar keeps its
+      // Get flattens an indexed primvar. GetIndexedPrimvar keeps its
       // indices apart.
       primvar.value = descriptor.indexed && indices == PrimvarIndices::kKept
                           ? delegate.GetIndexedPrimvar(prim_id, descriptor.name,

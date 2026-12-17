@@ -1,28 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The API a render node opens: OpenSession loads a USD stage into a
-// Session, which renders it frame by frame on the render node's devices
-// through umbra's render delegate, as a Hydra renderer
+// The API a render node opens. OpenSession loads a USD stage into a
+// Session. The session renders the stage frame by frame on the render node's
+// devices, through umbra's render delegate, as a Hydra renderer
 // (docs/adr/0012-umbra-is-a-hydra-renderer.md,
 // docs/adr/0035-only-the-render-node-renders.md). Its diagnostics go to
-// umbra's log as the usd component, and no OpenUSD type leaves it, nor any
-// exception: what OpenUSD throws fails a function with kInternal
+// umbra's log as the usd component. No OpenUSD type and no exception leaves
+// it: what OpenUSD throws fails a function with kInternal
 // (src/delegate/edge.h).
 //
-// Each frame runs in two steps: Hydra syncs the stage's prims into host
-// copies, and the delegate commits them to every device, which renders from
-// its own memory (docs/adr/0013-devices-render-from-their-own-memory.md).
-// See src/delegate/hydra.h. A frame then renders each render product, an
-// image file holding render vars, one quantity per pixel each; see
-// include/umbra/render/render_vars.h. Its products' sample passes come from
-// the coordinator, and their films go back to it as partial films
-// (include/umbra/device/product_passes.h): the coordinator folds them,
-// denoises and writes the files, so the session merges, denoises and
-// writes nothing. The frames render one after another: the session syncs
-// the next frame on the host while the devices render one, and holds it
-// from them until the render node commits it, once its coordinator
-// announces it (docs/adr/0036-frames-render-one-after-another.md).
+// Each frame runs in two steps. Hydra syncs the stage's prims into host
+// copies. Then the render delegate commits the host copies to every device,
+// which renders from its own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md). See
+// src/delegate/hydra.h.
+//
+// A frame then renders each render product. A render product is an image
+// file that holds render vars, each one quantity per pixel (see
+// include/umbra/render/render_vars.h). The coordinator hands out the
+// products' sample passes. The films go back to it as partial films
+// (include/umbra/device/product_passes.h). The coordinator folds them,
+// denoises and writes the files. So the session merges, denoises and writes
+// nothing.
+//
+// The frames render one after another. The session syncs the next frame on
+// the host while the devices render one. It holds the next frame from the
+// devices until the render node commits it. The render node commits it once
+// its coordinator announces it
+// (docs/adr/0036-frames-render-one-after-another.md).
 
 #pragma once
 
@@ -48,221 +54,266 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate {
 
-// How a stage is loaded.
+// How OpenSession loads a stage.
 struct LoadOptions {
-  // The path of the RenderSettings prim to render with, or empty for the
+  // The path of the RenderSettings prim to render with. Empty selects the
   // stage's renderSettingsPrimPath.
   std::string settings;
-  // Where the products' sample passes come from, and their partial films
-  // go: the render node's, whose coordinator hands the passes out
-  // (include/umbra/device/product_passes.h). It outlives the session. The
-  // devices of a product swap and zero, and it takes their films as
-  // partial films.
+  // Where the products' sample passes come from, and where their partial
+  // films go (include/umbra/device/product_passes.h). The render node owns
+  // the passes, and its coordinator hands them out. The passes outlive the
+  // session. The devices of a product hand their films over by swap and
+  // zero, and the passes take those films as partial films.
   device::ProductPasses* passes;
 };
 
 // The time codes a stage's animation spans, both included.
 struct TimeCodes {
-  // The first, in the stage's time codes; at most end.
+  // The first time code, in the stage's time codes; at most end.
   double start = 0.0;
-  // The last.
+  // The last time code.
   double end = 0.0;
 };
 
-// A render var and a render product as authored, the render module's,
-// named here as the render plan gives them.
+// A render var and a render product as authored. `render` owns the types;
+// they are named here as the render plan gives them.
 using render::PlannedProduct;
 using render::PlannedVar;
 
-// What a stage renders, as read before it is loaded: where its files go
-// and whether its frames get files of their own.
+// What a stage renders, as read before the stage is loaded. The plan says
+// where the files go, and whether each frame gets files of its own.
 struct RenderPlan {
-  // The name of the RenderSettings prim the render uses, the last element
-  // of its path: "final" for /Render/final.
+  // The name of the RenderSettings prim the render uses: the last element of
+  // its path, "final" for /Render/final.
   std::string settings;
-  // Its path: "/Render/final".
+  // The path of the RenderSettings prim: "/Render/final".
   std::string settings_path;
   // The products of the settings, in their order. Empty for settings
-  // without products, whose implicit product's file always holds the frame.
+  // without products. Such settings have an implicit product, whose file
+  // always holds the frame.
   std::vector<PlannedProduct> products;
-  // The stage's startTimeCode and endTimeCode: the one it authors for both
-  // when it authors only one, and none when it authors neither.
+  // The stage's startTimeCode and endTimeCode. When the stage authors only
+  // one, it serves as both. When the stage authors neither, this is empty.
   std::optional<TimeCodes> time_codes;
 };
 
-// A layer of the stage, as a digest of its contents reads it: the render
-// module's, named here as the session gives it
+// A layer of the stage, as a digest of its contents reads it. `render` owns
+// the type; it is named here as the session gives it
 // (include/umbra/render/stage_identity.h).
 using render::LayerSource;
 
-// What a render node keeps alive while it renders: the stage, its render
-// index and umbra's render delegate, whose prims stay synced from frame to
-// frame, and up to two frames in progress. The render node starts a frame
-// (StartFrame), which syncs it on the host while the devices render the
-// frame before; once that one is finished (FinishFrame), it commits the
-// frame on the devices (CommitFrame), starts the next, then finishes the
-// frame, and so on.
+// What a render node keeps alive while it renders. The session holds the
+// stage, its render index and umbra's render delegate, whose prims stay
+// synced from frame to frame. It holds up to two frames in progress. The
+// render node drives it in this order:
+// 1. StartFrame syncs a frame on the host, while the devices render the
+//    frame before.
+// 2. FinishFrame finishes the frame before.
+// 3. CommitFrame commits the new frame on the devices.
+// 4. StartFrame starts the next frame, then FinishFrame finishes the new
+//    one, and so on.
 class Session {
  public:
   Session(const Session&) = delete;
   Session& operator=(const Session&) = delete;
   Session(Session&&) = delete;
   Session& operator=(Session&&) = delete;
-  // Closes the stage and destroys its render index; catches nothing, as no
-  // destructor can report an error (src/delegate/edge.h).
+  // Closes the stage and destroys its render index. The destructor catches
+  // nothing, as no destructor can report an error (src/delegate/edge.h).
   ~Session();
 
   // The figures of the frame finished last: its sync, its commit and each
-  // product's render; empty before.
+  // product's render. Empty before the first frame finishes.
   [[nodiscard]] const render::FrameStatistics& statistics() const
       UMBRA_LIFETIMEBOUND;
 
-  // The figures of loading the stage, once per session.
+  // The figures of loading the stage. A session loads its stage once.
   [[nodiscard]] const render::LoadStatistics& load_statistics() const
       UMBRA_LIFETIMEBOUND;
 
-  // Starts the stage at `time_code`, or at the default time for none, the
-  // run's frame `number`, from 0, which the devices draw its samples by
-  // (include/umbra/device/frame_parameters.h): syncs it through Hydra and holds
-  // it from the devices, which may still render the frame before, until
-  // CommitFrame hands it to them. At most two frames are in progress, from
-  // their StartFrame to their FinishFrame: with two, or with the frame started
-  // before still held, it fails with kInternal. It first waits until every
-  // device has committed the frame started before, if any.
+  // Starts the run's frame `number`, from 0, at `time_code`, or at the
+  // default time for none. The devices draw the frame's samples by its
+  // number (include/umbra/device/frame_parameters.h). StartFrame syncs the
+  // frame through Hydra. It holds the frame from the devices until
+  // CommitFrame hands it to them. Meanwhile the devices may still render the
+  // frame before.
   //
-  // Hydra syncs the stage into the host copies of the delegate's prims, as
-  // a phase of the render: "Syncing scene" for the first frame, which adds
-  // every prim, and "Syncing frame <frame>" for each later one. Then each
-  // device commits them as CommitFrame hands them, as a phase of its own,
-  // "Committing scene" or "Committing frame <frame>", which counts the
-  // devices; once every device has, they are freed. A later frame
-  // gives the devices only the prims that changed since the last, with what
-  // changed in each, and the prims removed, the stage's time-varying values
-  // and the edits made to its prims between the two frames alike. Such
-  // edits are made on the thread that calls StartFrame, between calls. The
-  // stage's metadata (its units and up axis) and the render plan OpenSession
-  // read (the settings prim, its products and their vars) stay as the
-  // session opened them. The stage, its textures and what does not change
-  // are loaded once. A frame commits the render settings, which stay on the
-  // host, their camera and their products, each named after its file, its
-  // frame expanded; settings without products render
-  // <scene-stem>.<frame>.exr, with the color. The lpe and primvar render vars
-  // are read with their expression or primvar's name, unchecked; the
-  // intrinsic ones and the raw ones umbra does not know are left out, with
-  // one warning. The cameras committed are those the settings and their
-  // products see through.
-  // The visible meshes, implicit surfaces among them, become prototypes, held
-  // once, with their instances: one for a mesh not instanced, and one for
-  // each instance of native instancing and PointInstancers, nested
-  // instancers flattened into one level, with the primvars they give per
-  // instance. Motion is sampled within the shutter of the settings' camera,
-  // none when the settings disable motion blur: the transforms of the
-  // instances and cameras, and the points of the meshes, that move get
-  // equally spaced samples over it, its two ends and one per authored time
-  // within it, at most 16. A mesh whose subdivisionScheme is catmullClark,
-  // loop or bilinear is refined through OpenSubdiv into triangles of its
-  // limit surface, with its creases, corners, holes and
-  // faceVaryingLinearInterpolation, until its edges span at most
-  // umbra:dicingRate pixels, a float from the settings, else 1, seen from
-  // the settings' camera on its instance closest to it over the shutter.
-  // It is refined again at a frame when that view, its instances or what it
-  // is refined from changed. Every Material prim is committed, from its first
-  // sync to its removal, as a neutral network of its surface, of MaterialX
-  // nodedefs (UsdPreviewSurface's nodes as MaterialX's) and .oso shaders,
-  // their colors converted into ACEScg through OpenColorIO from their color
-  // space, and their textures resolved by Ar to absolute files, a UDIM set
-  // keeping its <UDIM> token, each with its color space, and committed once
-  // for every material and light that reads it. A material that does
-  // not translate is rendered as an 18% gray diffuse; a mesh without one, as
-  // its displayColor, converted into ACEScg, when it has one. The visible
-  // UsdLux lights (sphere, rect, disk, cylinder, distant and dome lights)
-  // are committed with their shapes in meters, placed by their instances, their
-  // colors converted into ACEScg, their color temperatures kept as such, and
-  // their textures resolved as the materials' are, those with no color space
-  // sRGB when the file is and scene-linear otherwise, and their IES profiles
-  // read into candela tables, with their TILT data, included or in the file
-  // their TILT line names, which gives each instance a tilt factor at its
-  // inclination at the frame; a DomeLight_1's orientation follows its
-  // poleAxis, the stage's upAxis for "scene". A mesh light's mesh is
-  // committed with its emission, read as a light's. Lights and mesh lights
-  // are physical: their diffuse and specular multipliers, focus, cone
-  // softness, IES angle scale and shadow controls are not taken. One warning
-  // each reports the invalid meshes, dropped, the curves, points and volumes,
-  // left out, the materials that do not translate, the textures that do not
-  // resolve, rendered with their node's fallback value, the materials that
-  // connect a displacement or a volume, not rendered, the lights that link
-  // geometry (every light lights everything), the geometry and plugin lights,
-  // left out, the PortalLights no rendered dome light targets, left out, the
-  // dome lights that target a prim that is not a PortalLight, the lights'
-  // filters, ignored, their IES profiles not read, rendered without them, the
-  // TILT data of their IES profiles not read, rendered without it, their color
-  // temperatures not above 0 K, their colors that do not convert, rendered
-  // white, their textures not read, each artistic control the lights and the
-  // mesh lights author, the prims whose topology changes within the shutter,
-  // rendered without motion blur, and those resampled down to 16 samples.
+  // At most two frames are in progress, from their StartFrame to their
+  // FinishFrame. StartFrame fails with kInternal when two are, or when the
+  // frame started before is still held. It first waits until every device
+  // has committed the frame started before, if any.
   //
-  // A warning a frame logged is not logged again by a later one.
+  // The sync and the commit:
+  // - Hydra syncs the stage into the host copies of the render delegate's
+  //   prims. The sync is a phase of the render: "Syncing scene" for the first
+  //   frame, which adds every prim, and "Syncing frame <frame>" for each
+  //   later one.
+  // - Each device commits the host copies as CommitFrame hands them. The
+  //   commit is a phase of its own, "Committing scene" or "Committing frame
+  //   <frame>", which counts the devices. Once every device has committed,
+  //   the host copies are freed.
+  // - A later frame gives the devices only the prims that changed since the
+  //   last frame, with what changed in each, and the prims removed. Changes
+  //   come from the stage's time-varying values and from edits to its prims
+  //   between the two frames alike. Edits are made on the thread that calls
+  //   StartFrame, between calls.
+  // - The stage's metadata (its units and up axis) stays as the session
+  //   opened it. So does the render plan OpenSession read: the settings
+  //   prim, its products and their vars.
+  // - The stage, its textures and what does not change are loaded once.
   //
-  // Each product then renders through a render pass of its own, as a phase
-  // of the render, "Rendering <file>", which counts the sample passes
-  // rendered over its samples per pixel, each pass one sample of every
-  // pixel of its data window, the pixels whose centers lie in its
-  // dataWindowNDC, and whose line ends with the pixels: its passes come from
-  // the feed of its index among the LoadOptions' passes, every device renders
-  // them on a host thread of its own into a film of its own, and the films
-  // go as partial films, merged into render buffers of float32, one per
-  // var, those of the lpe and primvar vars left at 0. A product with a
-  // denoised var, a raw var whose sourceName is "denoised", renders its
-  // color, albedo and normal, into render buffers of their own for those it
-  // has no var of, which its partial films carry for the coordinator to
-  // denoise from. Its samples per pixel are umbra:samplesPerPixel, an int
-  // from the product, else from the settings, else 64.
+  // What a frame commits:
+  // - Render settings. They stay on the host, with their camera and their
+  //   products. Each product is named after its file, with its frame
+  //   expanded. Settings without products render <scene-stem>.<frame>.exr,
+  //   with the color.
+  // - Render vars. The lpe and primvar render vars are read with their
+  //   expression or primvar's name, unchecked. The intrinsic render vars,
+  //   and the raw ones umbra does not know, are left out with one warning.
+  // - Cameras: those the settings and their products see through.
+  // - Meshes. The visible meshes, implicit surfaces among them, become
+  //   prototypes, each held once, with their instances. A mesh not instanced
+  //   has one instance. Native instancing and PointInstancers give one
+  //   instance per instance, with the primvars they give per instance.
+  //   Nested instancers are flattened into one level.
+  // - Motion. Motion is sampled within the shutter of the settings' camera.
+  //   There is none when the settings disable motion blur. The moving
+  //   transforms of instances and cameras, and the moving points of meshes,
+  //   get equally spaced samples over the shutter. Their count is the
+  //   shutter's two ends plus one per authored time within it, at most 16.
+  // - Subdivision. A mesh whose subdivisionScheme is catmullClark, loop or
+  //   bilinear is refined through OpenSubdiv into triangles of its limit
+  //   surface. The refinement keeps its creases, corners, holes and
+  //   faceVaryingLinearInterpolation. It stops once the mesh's edges span at
+  //   most umbra:dicingRate pixels: a float from the settings, else 1. The
+  //   edges are seen from the settings' camera, on the mesh's instance
+  //   closest to the camera over the shutter. A mesh is refined again at a
+  //   frame when that view, its instances or what it is refined from
+  //   changed.
+  // - Materials. Every Material prim is committed from its first sync to its
+  //   removal. It is committed as a neutral network of its surface, of
+  //   MaterialX nodedefs and .oso shaders. UsdPreviewSurface's nodes become
+  //   MaterialX's. OpenColorIO converts the colors into ACEScg from their
+  //   color space. Ar resolves the textures to absolute files, and a UDIM set
+  //   keeps its <UDIM> token. Each texture keeps its color space. It is
+  //   committed once for every material and light that reads it.
+  // - Fallbacks. A material that does not translate renders as an 18% gray
+  //   diffuse. A mesh without a material renders as its displayColor,
+  //   converted into ACEScg, when it has one.
+  // - Lights. The visible UsdLux lights (sphere, rect, disk, cylinder,
+  //   distant and dome lights) are committed with their shapes in meters,
+  //   placed by their instances. Their colors are converted into ACEScg, and
+  //   their color temperatures kept as such. Their textures resolve as the
+  //   materials' do. A light texture with no color space is sRGB when the
+  //   file is, and scene-linear otherwise.
+  // - IES profiles. A light's IES profile is read into a candela table, with
+  //   its TILT data. The TILT data is in the profile or in the file its TILT
+  //   line names. It gives each instance a tilt factor at its inclination at
+  //   the frame.
+  // - Dome lights. A DomeLight_1's orientation follows its poleAxis. For
+  //   "scene", the poleAxis is the stage's upAxis.
+  // - Mesh lights. A mesh light's mesh is committed with its emission, read
+  //   as a light's.
+  // - Physical lights. Lights and mesh lights are physical. Their diffuse
+  //   and specular multipliers, focus, cone softness, IES angle scale and
+  //   shadow controls are not taken.
   //
-  // Fails with kNotFound when no RenderSettings prim is at the settings'
-  // path; kInvalidArgument when the settings or a product have no camera or
-  // one that is not a Camera, a product has no orderedVars or its file is
-  // not .exr, its dataWindowNDC holds no pixel or umbra:samplesPerPixel is
-  // not an int above 0, the settings' umbra:dicingRate is not a float
-  // above 0, a material reads a texture or shader, or a light a texture,
-  // inside a package (.usdz), or the passes have no feed for a product; and
-  // with a device's error, naming the device, when its commit or its render
-  // fails. The session renders no further frame then. StartFrame fails with
-  // the errors of the sync and the commit's build; FinishFrame with the
-  // others.
+  // One warning each reports:
+  // - the invalid meshes, dropped;
+  // - the curves, points and volumes, left out;
+  // - the materials that do not translate;
+  // - the textures that do not resolve, rendered with their node's fallback
+  //   value;
+  // - the materials that connect a displacement or a volume, which is not
+  //   rendered;
+  // - the lights that link geometry, as every light lights everything;
+  // - the geometry and plugin lights, left out;
+  // - the PortalLights that no rendered dome light targets, left out;
+  // - the dome lights that target a prim that is not a PortalLight;
+  // - the lights' filters, ignored;
+  // - the lights' IES profiles not read, the lights rendered without them;
+  // - the TILT data of IES profiles not read, the lights rendered without
+  //   it;
+  // - the lights' color temperatures not above 0 K;
+  // - the lights' colors that do not convert, rendered white;
+  // - the lights' textures not read;
+  // - each artistic control the lights and the mesh lights author;
+  // - the prims whose topology changes within the shutter, rendered without
+  //   motion blur;
+  // - the prims resampled down to 16 samples.
+  //
+  // A warning a frame logged is not logged again by a later frame.
+  //
+  // The render of each product:
+  // - Each product renders through a render pass of its own. The render is
+  //   a phase, "Rendering <file>". It counts the sample passes rendered over
+  //   the product's samples per pixel, and its line ends with the pixels.
+  // - A pass is one sample of every pixel of the product's data window. The
+  //   data window holds the pixels whose centers lie in the product's
+  //   dataWindowNDC.
+  // - The passes come from the feed at the product's index among the
+  //   LoadOptions' passes. Every device renders them on a host thread of its
+  //   own, into a film of its own.
+  // - The films go as partial films. They merge into render buffers of
+  //   float32, one per var. The buffers of the lpe and primvar vars stay
+  //   at 0.
+  // - A denoised var is a raw var whose sourceName is "denoised". A product
+  //   with one renders its color, albedo and normal. Those it has no var of
+  //   go into render buffers of their own. Its partial films carry them for
+  //   the coordinator to denoise from.
+  // - The samples per pixel are umbra:samplesPerPixel, an int from the
+  //   product, else from the settings, else 64.
+  //
+  // Errors:
+  // - kNotFound: no RenderSettings prim is at the settings' path.
+  // - kInvalidArgument: the settings or a product have no camera, or one
+  //   that is not a Camera. Or a product has no orderedVars, or its file is
+  //   not .exr. Or its dataWindowNDC holds no pixel. Or umbra:samplesPerPixel
+  //   is not an int above 0. Or the settings' umbra:dicingRate is not a
+  //   float above 0. Or a material reads a texture or shader, or a light a
+  //   texture, inside a package (.usdz). Or the passes have no feed for a
+  //   product.
+  // - A device's error, naming the device, when its commit or its render
+  //   fails.
+  // After an error, the session renders no further frame. StartFrame fails
+  // with the errors of the sync and of the commit's build. FinishFrame fails
+  // with the others.
   [[nodiscard]] std::expected<void, core::Error> StartFrame(
       std::uint32_t number, std::optional<double> time_code);
 
-  // Hands the frame started last to the devices, and waits until every
-  // device has committed it or sat it out; gives the commit's figures, each
-  // device's with whether the frame fit it, or none when a device failed
-  // it, as FinishFrame then reports. Call it once the frame before, if any,
-  // is finished. Fails with kInternal when no frame was started.
+  // Hands the frame started last to the devices. Waits until every device
+  // has committed the frame or sat it out. Returns the commit's figures:
+  // each device's, with whether the frame fit it. The figures are empty when
+  // a device failed the commit, which FinishFrame then reports. Call it once
+  // the frame before, if any, is finished. Fails with kInternal when no
+  // frame was started.
   [[nodiscard]] std::expected<render::CommitStatistics, core::Error>
   CommitFrame();
 
-  // Finishes the oldest frame started, on the calling thread, while the
-  // host may sync the next one: returns once every device has returned
-  // from each of its products, their last partial films taken by the
-  // passes, and ends it, which then gives statistics().
-  // Fails as StartFrame says, and with kInternal when no frame is left to
-  // finish or it was never committed.
+  // Finishes the oldest frame started, on the calling thread. Meanwhile the
+  // host may sync the next frame. FinishFrame returns once every device has
+  // returned from each of the frame's products, and the passes have taken
+  // their last partial films. Then it ends the frame, whose figures
+  // statistics() gives. Fails as StartFrame says. Also fails with kInternal
+  // when no frame is left to finish, or the frame was never committed.
   [[nodiscard]] std::expected<void, core::Error> FinishFrame();
 
-  // The render settings of the frame started last, once synced, with its
-  // products; empty before.
+  // The render settings of the frame started last, with their products,
+  // once synced. Empty before.
   [[nodiscard]] const RenderSettings& synced() const UMBRA_LIFETIMEBOUND;
 
-  // The layers of the stage, as the identity of a render node's stage
-  // digests them. Fails with kInternal when OpenUSD throws reading one.
+  // The layers of the stage, as the stage identity of a render node digests
+  // them. Fails with kInternal when OpenUSD throws reading one.
   [[nodiscard]] std::expected<std::vector<LayerSource>, core::Error> Layers()
       const;
 
-  // Its state, with OpenUSD's types: the delegate's own, defined in
-  // src/delegate/session.cc so that no OpenUSD type reaches this header.
+  // The session's state, with OpenUSD's types. It is the render delegate's
+  // own. src/delegate/session.cc defines it, so that no OpenUSD type reaches
+  // this header.
   struct State;
 
-  // Takes `state`, whose stage is open; OpenSession is the way to build
-  // one, and this is public only for std::make_unique.
+  // Takes `state`, whose stage is open. OpenSession builds sessions; this
+  // constructor is public only for std::make_unique.
   explicit Session(std::unique_ptr<State> state);
 
  private:
@@ -270,28 +321,31 @@ class Session {
   std::unique_ptr<State> state_;
 };
 
-// Reads the plan of a render of the USD file at `path` with the
-// RenderSettings prim at `settings`, or the stage's for empty, from its
-// layers, loading only the payloads that hold the settings and their
-// products, so that a caller can check where the render writes before
-// anything slow. The RenderSettings prim is chosen as OpenSession chooses
-// it. Its composition warnings are logged, as OpenSession logs them again.
+// Reads the render plan of the USD file at `path`, with the RenderSettings
+// prim at `settings`. Empty `settings` selects the stage's own. The plan is
+// read from the file's layers. Only the payloads that hold the settings and
+// their products are loaded. So a caller can check where the render writes
+// before anything slow. The RenderSettings prim is chosen as OpenSession
+// chooses it. The composition warnings are logged, and OpenSession logs
+// them again.
 //
-// Fails as OpenSession does, and with kNotFound when no RenderSettings
-// prim is at the settings' path.
+// Fails as OpenSession does. Also fails with kNotFound when no
+// RenderSettings prim is at the settings' path.
 [[nodiscard]] std::expected<RenderPlan, core::Error> ReadRenderPlan(
     std::string_view path, std::string_view settings);
 
-// Opens a session on the USD file at `path`, as the render's first phase,
-// "Loading stage", which counts the layers and whose line ends with the
-// prims: opens its stage, with every payload loaded and no
-// session layer; warnings while composing (a missing sublayer) go to the
-// log. Its frames are committed to `devices`, which must outlive the
-// session.
+// Opens a session on the USD file at `path`. Opening is the render's first
+// phase, "Loading stage". The phase counts the layers, and its line ends
+// with the prims. OpenSession opens the stage with every payload loaded and
+// no session layer. Warnings while composing, such as a missing sublayer,
+// go to the log. The session commits its frames to `devices`, which must
+// outlive it.
 //
-// Fails with kNotFound when the file does not exist, and kInvalidArgument
-// when the file cannot be read or its stage does not open or compose, there
-// are no settings, or the settings' path is not that of a prim.
+// Errors:
+// - kNotFound: the file does not exist.
+// - kInvalidArgument: the file cannot be read, or its stage does not open
+//   or compose. Or there are no settings, or the settings' path is not that
+//   of a prim.
 [[nodiscard]] std::expected<std::unique_ptr<Session>, core::Error> OpenSession(
     std::string_view path, const LoadOptions& options,
     std::span<device::Device* const> devices UMBRA_LIFETIMEBOUND);

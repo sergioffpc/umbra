@@ -1,34 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What the prims of the render delegate count and time their syncs into:
-// the phase of the frame being synced, which the progress of the render
-// shows, and the work of each type of prim and of the dicings, which the
-// frame's statistics keep (include/umbra/render/frame_statistics.h). The
-// prims live for the whole render, and each frame syncs in a phase of its
-// own; so the prims share one counter, and the session points it at each
-// frame's phase in turn. When and how the sync runs is in
-// src/delegate/hydra.h.
+// The sync counter is what the prims of the render delegate count and time
+// their syncs into. It feeds two things:
+//
+// - the phase of the frame being synced, which the render's progress shows;
+// - the work of each type of prim and of the dicings, which the frame's
+//   statistics keep (include/umbra/render/frame_statistics.h).
+//
+// The prims live for the whole render, and each frame syncs in a phase of its
+// own. So the prims share one counter, and the session points it at each
+// frame's phase in turn. src/delegate/hydra.h says when and how the sync
+// runs.
 //
 // Work, not wall time. Hydra syncs prims in parallel, so counting must be
-// safe from any thread: core::ProgressPhase is, and the times are summed
-// in atomics, relaxed, since nothing is read from them until every prim has
-// synced. Each sync costs two reads of the clock. The sum of the syncs'
-// times on many threads is time of work, which exceeds the span of the wall
-// clock they ran in by up to the number of threads; the dicings also keep
-// that span, from the first one's start to the last one's end, so that work
-// about equal to it shows they ran one at a time.
+// safe from any thread. core::ProgressPhase is. The counter sums the times in
+// relaxed atomics, because nothing reads them until every prim has synced.
+// Each sync costs two reads of the clock. The syncs' times, summed over many
+// threads, are time of work. That work exceeds the wall-clock span the syncs
+// ran in by up to the number of threads. The counter also keeps the dicings'
+// span, from the first one's start to the last one's end. Work about equal to
+// that span shows that the dicings ran one at a time.
 //
-// The CPU time of the dicings. A dicing's own time cannot show whether it
-// ran on one thread or on many: a mesh refined on 64 threads in 1 s adds
-// 1 s of work, as one refined on one thread does. So each dicing also reads
-// the CPU time the process has used, at its start and its end, and the
-// counter keeps the least of the first readings and the most of the last:
-// the CPU time the process used from the first dicing's start to the last
-// one's end. CPU time about equal to the wall time shows the dicing kept
-// one core busy; a refine that takes n threads uses about n times its wall
-// time. The process's other work in that span, the syncs of other prims,
-// counts in it too.
+// The CPU time of the dicings. A dicing's own time cannot show whether it ran
+// on one thread or on many. A mesh refined on 64 threads in 1 s adds 1 s of
+// work, as one refined on one thread does. So each dicing also reads the CPU
+// time that the process has used, at its start and at its end. The counter
+// keeps the least of the start readings and the most of the end readings.
+// Their difference is the CPU time that the process used from the first
+// dicing's start to the last one's end. CPU time about equal to the wall time
+// shows that the dicing kept one core busy. A refine on n threads uses about
+// n times its wall time. The process's other work in that span counts too,
+// such as the syncs of other prims.
 
 #pragma once
 
@@ -52,19 +55,20 @@ namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
 
-// A moment, on the wall clock and on the CPU time the process has used.
+// A moment, on the wall clock and on the CPU time that the process has used.
 struct DicingInstant {
-  // On the monotonic wall clock.
+  // The moment on the monotonic wall clock.
   std::chrono::steady_clock::time_point wall;
-  // The CPU time every thread of the process has used, since it started.
+  // The CPU time that every thread of the process has used since the process
+  // started.
   std::chrono::nanoseconds cpu{};
 };
 
-// Now, on both clocks; the CPU time 0 when it cannot be read.
+// Reads now on both clocks. The CPU time is 0 when it cannot be read.
 [[nodiscard]] DicingInstant DicingNow();
 
-// The syncs of one type of prim and their summed work, added from any
-// thread.
+// The count of syncs of one type of prim, and their summed work. Any thread
+// may add to it.
 class SyncTally {
  public:
   // Adds one sync that took `work`.
@@ -73,14 +77,14 @@ class SyncTally {
     work_.fetch_add(work.count(), std::memory_order_relaxed);
   }
 
-  // Starts again from no sync. Not to be called while prims sync.
+  // Starts again from no sync. Prims must not sync while it runs.
   void Reset() noexcept {
     syncs_.store(0, std::memory_order_relaxed);
     work_.store(0, std::memory_order_relaxed);
   }
 
-  // The syncs and their work since the last Reset. Not to be called while
-  // prims sync.
+  // The syncs and their work since the last Reset. Prims must not sync while
+  // it runs.
   [[nodiscard]] render::PrimSyncStatistics Read() const noexcept {
     return {
         .prims = syncs_.load(std::memory_order_relaxed),
@@ -92,86 +96,86 @@ class SyncTally {
  private:
   // The syncs added.
   std::atomic<std::uint64_t> syncs_{0};
-  // Their work, in ticks of the clock.
+  // The syncs' summed work, in ticks of the clock.
   std::atomic<std::int64_t> work_{0};
 };
 
 // One dicing of a mesh's limit surface, as the counter sums it.
 struct Dicing {
-  // When it started, before the limit surface's refinement.
+  // When the dicing started, before the limit surface's refinement.
   DicingInstant start;
-  // When it ended, its triangles diced.
+  // When the dicing ended, with its triangles diced.
   DicingInstant end;
-  // Its cage's triangles, each face of n corners fanned into n − 2.
+  // The triangles of the cage. A face of n corners fans into n − 2.
   std::uint64_t cage_triangles = 0;
   // The triangles it diced from the limit surface.
   std::uint64_t triangles = 0;
 };
 
-// Counts syncs into the phase it is given, and times them, from any thread;
-// counts nothing into a phase before it is given one.
+// Counts syncs into the phase it is given, and times them, from any thread.
+// It counts nothing into a phase before it is given one.
 class SyncCounter {
  public:
-  // Counts the syncs that follow into `phase`, until another is given, and
-  // starts their times and dicings from zero. Not to be called while prims
-  // sync.
+  // Counts the syncs that follow into `phase`, until another phase is given.
+  // It starts their times and dicings from zero. Prims must not sync while it
+  // runs.
   void Begin(core::ProgressPhase& phase UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
   // Counts nothing more, until another phase is given.
   void End() { phase_ = nullptr; }
 
-  // Adds `count` syncs to the phase, if one is given; safe from any thread,
-  // with Begin and End not running.
+  // Adds `count` syncs to the phase, if one is given. It is safe from any
+  // thread while Begin and End do not run.
   void Add(std::uint64_t count) {
     if (phase_ != nullptr) {
       phase_->Add(count);
     }
   }
 
-  // What the syncs of prims of `type` are added to, from any thread, as
-  // Add.
+  // The tally that the syncs of prims of `type` add to. It is safe from any
+  // thread, as Add is.
   [[nodiscard]] SyncTally& TallyOf(render::PrimType type) UMBRA_LIFETIMEBOUND {
     return types_.at(static_cast<std::size_t>(type));
   }
 
-  // Adds `dicing`; safe from any thread, as Add.
+  // Adds `dicing`. It is safe from any thread, as Add is.
   void AddDicing(const Dicing& dicing);
 
-  // Gives `sync` the syncs and work of each type of prim, and the dicings,
-  // since Begin. Not to be called while prims sync.
+  // Gives `sync` the syncs and work of each type of prim since Begin, and the
+  // dicings. Prims must not sync while it runs.
   void Read(render::SyncStatistics& sync) const;
 
  private:
-  // The phase counted into, owned by the frame being synced; null between
-  // frames.
+  // The phase counted into, which the frame being synced owns. It is null
+  // between frames.
   core::ProgressPhase* UMBRA_NULLABLE phase_ = nullptr;
-  // One per PrimType, by its value.
+  // One tally per PrimType, indexed by its value.
   std::array<SyncTally, render::kPrimTypes> types_;
   // The dicings counted since Begin.
   std::atomic<std::uint64_t> diced_{0};
-  // Their times summed, in ticks of the clock.
+  // The dicings' times summed, in ticks of the clock.
   std::atomic<std::int64_t> dicing_work_{0};
-  // Their cages' triangles, before dicing.
+  // The triangles of the dicings' cages, before dicing.
   std::atomic<std::uint64_t> cage_triangles_{0};
-  // The triangles they diced.
+  // The triangles that the dicings made.
   std::atomic<std::uint64_t> diced_triangles_{0};
-  // The earliest start, in ticks since the clock's epoch; the largest
-  // value while no dicing is counted.
+  // The earliest start, in ticks since the clock's epoch. It holds the
+  // largest value while no dicing is counted.
   std::atomic<std::int64_t> first_start_{0};
-  // The latest end, in ticks since the clock's epoch; the smallest value
-  // while no dicing is counted.
+  // The latest end, in ticks since the clock's epoch. It holds the smallest
+  // value while no dicing is counted.
   std::atomic<std::int64_t> last_end_{0};
-  // The least CPU time read at a start, in nanoseconds; the largest value
-  // while no dicing is counted.
+  // The least CPU time read at a start, in nanoseconds. It holds the largest
+  // value while no dicing is counted.
   std::atomic<std::int64_t> first_cpu_{0};
-  // The most CPU time read at an end, in nanoseconds; the smallest value
-  // while no dicing is counted.
+  // The most CPU time read at an end, in nanoseconds. It holds the smallest
+  // value while no dicing is counted.
   std::atomic<std::int64_t> last_cpu_{0};
 };
 
-// Times the sync of a prim of one type, from its construction to its end,
-// into a counter; times nothing with none, as for a fallback prim, which
-// Hydra creates outside the stage.
+// Times the sync of a prim of one type into a counter, from the timer's
+// construction to its end. With no counter it times nothing. A fallback prim
+// has no counter, because Hydra creates it outside the stage.
 class SyncTimer {
  public:
   // Starts timing a sync of a prim of `type` into `counter`.
@@ -192,16 +196,16 @@ class SyncTimer {
   }
 
  private:
-  // The counter's tally of the prim's type; null with no counter.
+  // The counter's tally of the prim's type. It is null with no counter.
   SyncTally* UMBRA_NULLABLE tally_;
   // When the sync started.
   std::chrono::steady_clock::time_point start_;
 };
 
-// Counts the sync of the prim at `prim_id` into `counter`, for a prim that is
-// not a fallback, which has none, and logs it at the trace level. Hydra
-// creates fallback prims itself, outside the stage, so they are not part of
-// the sync's progress.
+// Counts the sync of the prim at `prim_id` into `counter`, and logs it at
+// the trace level. A fallback prim has no counter, so nothing is counted.
+// Hydra creates fallback prims itself, outside the stage, so they are not
+// part of the sync's progress.
 inline void CountSync(SyncCounter* UMBRA_NULLABLE counter,
                       const pxr::SdfPath& prim_id) {
   if (counter == nullptr) {

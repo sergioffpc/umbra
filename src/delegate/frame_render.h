@@ -1,46 +1,55 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node's devices render a frame: each device, on a host thread
-// of its own that lives for the whole render, commits the frame, then
-// takes its products in order, and moves to the next product as soon as it
-// finds no pass left in its own, while the devices that hold the last
-// batches finish them. The frames come one after another
-// (docs/adr/0036-frames-render-one-after-another.md): a frame is added only
-// once the one before is finished, so no device ever holds two frames.
+// The frame pipeline: how a render node's devices render a frame. Each device
+// runs on a host thread of its own, which lives for the whole render. The
+// device commits the frame, then takes the frame's products in order. It
+// moves to the next product as soon as it finds no pass left in its own. The
+// devices that hold the last batches finish them meanwhile.
 //
-// A product's sample passes come from a counter of its own (see
-// include/umbra/device/pass_counter.h), fed by the blocks of passes the
-// coordinator hands the render node (include/umbra/device/product_passes.h),
-// and each device takes batches from it until the feed ends. The batches of
-// the last devices to return are the product's tail: if every device waited
-// for them before starting the next product, each would sit idle for up to
-// a batch. Here a device that finds the product's passes over moves on at
-// once, so the tail of one product overlaps the start of the next:
+// The frames come one after another
+// (docs/adr/0036-frames-render-one-after-another.md). The pipeline adds a
+// frame only once the frame before is finished. So no device ever holds two
+// frames.
+//
+// A product's sample passes come from a counter of its own
+// (include/umbra/device/pass_counter.h). The blocks of passes that the
+// coordinator hands the render node feed the counter
+// (include/umbra/device/product_passes.h). Each device takes batches from it
+// until the feed ends. The batches of the last devices to return are the
+// product's tail. If every device waited for the tail before it started the
+// next product, each would sit idle for up to a batch. Here a device that
+// finds the product's passes over moves on at once. So the tail of one
+// product overlaps the start of the next:
 //
 //   cpu0  ── product 0 ──┐── product 1 ──┐── product 2 …
 //   gpu0  ── product 0 ──────┐── product 1 ────┐── …
 //                            └─ every device returned:
 //                               product 0 is finished, on the host
 //
-// A render node's feed may find no pass at hand for now while the
-// coordinator still holds some of the product's passes, out with another
-// render node that may be lost: the feed then gives the device nothing
-// while another product's feed holds passes, and the device moves on, but
-// the product is not over (device::PassCounter::IsOver). Once it has gone
-// through every product, the device goes back to those it left that are
-// not over, renders the passes they are given later, and waits in the
-// first of them while no feed holds any; it leaves each as it ends. A
-// product is finished only once every device has left it for good.
+// A render node's feed may have no pass at hand for now. The coordinator may
+// still hold some of the product's passes, out with another render node that
+// may be lost. While another product's feed holds passes, the feed then gives
+// the device nothing, and the device moves on. But the product is not over
+// (device::PassCounter::IsOver). After the device has gone through every
+// product, it goes back to those it left that are not over:
 //
-// Each device renders into a device film of its own for each product, so a
-// device on product 1 writes nothing a device still on product 0 reads; the
-// device films go to the coordinator as partial films, as they render
+// - it renders the passes that they are given later;
+// - it waits in the first of them while no feed holds any;
+// - it leaves each product as the product ends.
+//
+// A product is finished only once every device has left it for good.
+//
+// Each device renders into a device film of its own for each product. So a
+// device on product 1 writes nothing that a device still on product 0 reads.
+// The device films go to the coordinator as partial films, while they render
 // and once more as the product is finished (device::PartialFilms).
 //
-// A device that fails halts the render: the counter of every product not
-// finished is stopped, each device finishes the batch it renders, and no
-// device commits a frame or starts a product it has not.
+// A device that fails halts the render:
+//
+// - the counter of every product not finished stops;
+// - each device finishes the batch it renders;
+// - no device commits a frame or starts a product that it has not already.
 
 #pragma once
 
@@ -65,40 +74,42 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::delegate::internal {
 
 // What one device's thread keeps of its render of one product, besides its
-// film: written by that thread only, and read once the product is finished.
+// film. Only that thread writes it. It is read once the product is finished.
 struct DeviceRun {
-  // The batches the device rendered, which count its passes and its waits
-  // for passes, and hold each batch when they are traced.
+  // The batches that the device rendered. The log counts the device's passes
+  // and its waits for passes. It holds each batch when batches are traced.
   device::BatchLog batches;
-  // Its time rendering the product, between two reads of the clock on its
-  // thread.
+  // The device's time rendering the product, between two reads of the clock
+  // on its thread.
   std::chrono::steady_clock::duration time{};
 };
 
 // One product of the frame, as its devices render it: what each device's
-// thread reads and writes. Everything it views outlives the render.
+// thread reads and writes. Everything that it views outlives the render.
 struct ProductRender {
   // The product's frame parameters.
   const device::FrameParameters* frame;
-  // The counter the devices take the product's passes from.
+  // The counter that the devices take the product's passes from.
   device::PassCounter* passes;
-  // One host film per device, in the devices' order, which the device
-  // hands its film to.
+  // One host film per device, in the devices' order. Each device hands its
+  // device film to its host film.
   std::span<device::HostFilm> films;
-  // One run per device, in their order.
+  // One run per device, in the devices' order.
   std::span<DeviceRun> runs;
 };
 
 // How the devices ended a product.
 enum class ProductEnd : std::uint8_t {
-  // No device started it: the frame was halted before any reached it.
+  // No device started the product. The frame was halted before any device
+  // reached it.
   kNotStarted,
-  // Every device returned from it with every pass of its feed rendered.
+  // Every device returned from the product with every pass of its feed
+  // rendered.
   kRendered,
-  // Its counter was stopped while it rendered: a device failed another
-  // product. It holds fewer passes than it was handed.
+  // The product's counter stopped while it rendered, because a device failed
+  // another product. The product holds fewer passes than it was handed.
   kStopped,
-  // A device failed rendering it.
+  // A device failed while it rendered the product.
   kFailed,
 };
 
@@ -112,87 +123,95 @@ class ProductEvents {
   ProductEvents& operator=(ProductEvents&&) = delete;
   virtual ~ProductEvents() = default;
 
-  // `device` moves to the frame: it commits the frame's change set to its
-  // render data. Called once per device, on its thread, before it starts any of
-  // the frame's products; an error halts the render, but kResourceExhausted,
-  // which has the device sit the frame out: it ran out of memory, at this
-  // commit or an earlier one (src/delegate/frames_in_progress.h). Out of the
-  // hot path: it may allocate. Commits nothing by default.
+  // Moves `device` to the frame: the device commits the frame's change set
+  // to its render data. It is called once per device, on the device's
+  // thread, before the device starts any of the frame's products. An error
+  // halts the render, except kResourceExhausted. That error means the device
+  // ran out of memory, at this commit or an earlier one. The device then
+  // sits the frame out (src/delegate/frames_in_progress.h). Commit is off the
+  // hot path, so it may allocate. By default it commits nothing.
   [[nodiscard]] virtual std::expected<void, core::Error> Commit(
       device::Device& /*device*/) {
     return {};
   }
 
-  // The `index`th product starts: called once, on the thread of the first
-  // device to reach it, before that device renders it, while every other
-  // device that reaches it waits for the call to return. Out of the hot
-  // path: it may allocate.
+  // Tells that the `index`th product starts. It is called once, on the thread
+  // of the first device to reach the product, before that device renders it.
+  // Every other device that reaches the product waits for the call to return.
+  // It is off the hot path, so it may allocate.
   virtual void Started(std::size_t index) = 0;
 
-  // The `index`th product, started, is the oldest product not finished:
-  // called on the calling thread, in the products' order, once the
-  // products before it are finished.
+  // Tells that the started `index`th product is the oldest product not
+  // finished. It is called on the calling thread, in the products' order,
+  // once the products before it are finished.
   virtual void Oldest(std::size_t index) = 0;
 
-  // Every device has returned from the `index`th product, or will never
-  // start it, which ended as `end`; the last device returned at `returned`.
-  // Called on the calling thread, once per product, in their order, while
-  // the devices render the later products.
+  // Tells that every device has returned from the `index`th product, or will
+  // never start it. The product ended as `end`. The last device returned at
+  // `returned`. It is called on the calling thread, once per product, in the
+  // products' order, while the devices render the later products.
   virtual void Finished(std::size_t index, ProductEnd end,
                         std::chrono::steady_clock::time_point returned) = 0;
 };
 
-// The frames of a render on its devices, one at a time, as each device
-// moves through them on a host thread of its own: commits a frame, renders
-// its products in order, moving to the next once the counter of its
-// product hands it no pass, then waits for the next frame. The calling
-// thread adds each frame and finishes it. A device's first error halts the
-// render, which stops the counter of every product in progress.
+// The frames of a render on its devices, one at a time. Each device moves
+// through them on a host thread of its own:
+//
+// 1. It commits a frame.
+// 2. It renders the frame's products in order. It moves to the next product
+//    once the counter of its product hands it no pass.
+// 3. It waits for the next frame.
+//
+// The calling thread adds each frame and finishes it. A device's first error
+// halts the render, which stops the counter of every product in progress.
 class FramePipeline {
  public:
-  // Starts the threads of `devices`, which wait for the first frame; they
-  // outlive it.
+  // Starts the threads of `devices`, which wait for the first frame. The
+  // devices outlive the pipeline.
   explicit FramePipeline(
       std::span<device::Device* const> devices UMBRA_LIFETIME_CAPTURE_BY_THIS);
   FramePipeline(const FramePipeline&) = delete;
   FramePipeline& operator=(const FramePipeline&) = delete;
   FramePipeline(FramePipeline&&) = delete;
   FramePipeline& operator=(FramePipeline&&) = delete;
-  // Halts the render, so that no device starts what it has not, and joins
-  // every thread once each device has left the frame added, if any; a
-  // frame not finished stays so.
+  // Halts the render, so no device starts what it has not started. It joins
+  // every thread once each device has left the frame added, if any. A frame
+  // not finished stays not finished.
   ~FramePipeline();
 
-  // Adds the next frame, `products`, which tells `events` as each device
-  // commits it and each product starts, becomes the oldest and is
-  // finished. The frame before must be finished: adding a frame while
-  // another is not ends the process, with a fatal message, as no device
-  // may hold two frames. A frame added once the render is halted renders
-  // nothing. Everything it views outlives its Finish.
+  // Adds the next frame, `products`. The frame tells `events` as each device
+  // commits it, and as each product starts, becomes the oldest, and is
+  // finished. The frame before must be finished. Adding a frame while
+  // another is not finished ends the process with a fatal message, because
+  // no device may hold two frames. A frame added once the render is halted
+  // renders nothing. Everything that the frame views outlives its Finish.
   void Add(std::span<const ProductRender> products
                UMBRA_LIFETIME_CAPTURE_BY_THIS,
            ProductEvents& events UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
-  // Waits until every device has committed the frame added, or never
-  // will: the change set it read may change from then on. Returns at once
-  // when no frame is added and not finished.
+  // Waits until every device has committed the frame added, or never will.
+  // The change set that the devices read may change from then on. It returns
+  // at once when no frame is added and not finished.
   void AwaitCommitted();
 
-  // Finishes the frame added, on the calling thread: tells its events as
-  // each product becomes the oldest and is finished, once every device has
-  // left it. Fails with the first error of a device, in the devices' order,
-  // naming it, once any has failed: the render is halted, and the frame not
-  // whole. Fails with kInternal when no frame is left to finish.
+  // Finishes the frame added, on the calling thread. It tells the frame's
+  // events as each product becomes the oldest, and as each is finished once
+  // every device has left it. It fails in two cases:
+  //
+  // - a device has failed: the render is halted, and the frame is not whole.
+  //   The error is the first device's error, in the devices' order, naming
+  //   the device;
+  // - no frame is left to finish: the error is kInternal.
   [[nodiscard]] std::expected<void, core::Error> Finish();
 
  private:
-  // What the threads share; defined in the source.
+  // What the threads share. It is defined in the source.
   class Schedule;
 
-  // See Schedule; never null.
+  // See Schedule. It is never null.
   std::unique_ptr<Schedule> schedule_;
-  // Runs every device's thread, until each has left the frame added once
-  // the pipeline is destroyed.
+  // Runs every device's thread. Once the pipeline is destroyed, it runs
+  // until each device has left the frame added.
   std::jthread rendering_;
 };
 

@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A Mesh prim, as Hydra gives it, synced: its source read from the scene
-// delegate, its points sampled over the shutter, converted into its host
-// copy with its instances (mesh.h), and updated by what Hydra marks dirty.
+// The mesh prim syncs a Mesh that Hydra gives. It reads the mesh's source
+// from the scene delegate, and samples its points over the shutter. It
+// converts the mesh into its host copy, with its instances
+// (src/delegate/mesh.h). Later syncs update what Hydra marks dirty.
 //
-// Triangulation, winding and primvar rates: see src/delegate/mesh.h.
-// A mesh whose subdivisionScheme is not none stands for its limit surface,
-// refined into triangles diced for the active camera: see
-// src/delegate/subdivision.h and src/delegate/dicing.h. Its points and
-// transform move within the shutter as motion samples: see
-// src/delegate/motion.h. Its instances are placements of it as a
-// prototype: see src/delegate/instancer.h.
+// Triangulation, winding and primvar rates are explained in
+// src/delegate/mesh.h. A mesh whose subdivisionScheme is not none stands for
+// its limit surface. It is refined into triangles diced for the active
+// camera (src/delegate/subdivision.h, src/delegate/dicing.h). The mesh's
+// points and transform move within the shutter as motion samples
+// (src/delegate/motion.h). Its instances place it as a prototype
+// (src/delegate/instancer.h).
 
 #pragma once
 
@@ -50,70 +51,89 @@ namespace pxr = PXR_NS;
 
 // What the sync of a mesh gave.
 enum class MeshState : std::uint8_t {
-  // It was not synced: its purpose is not rendered.
+  // The mesh was not synced, because its purpose is not rendered.
   kNotSynced,
-  // It is invisible.
+  // The mesh is invisible.
   kInvisible,
-  // It is converted into its host copy, with its instances.
+  // The mesh is converted into its host copy, with its instances.
   kConverted,
-  // It is invalid, and dropped.
+  // The mesh is invalid, and dropped.
   kInvalid,
 };
 
 // A GeomSubset of a mesh bound to a material.
 struct MaterialSubset {
-  // The path of the material its faces take instead of the mesh's.
+  // The path of the material the subset's faces take instead of the
+  // mesh's.
   pxr::SdfPath material;
-  // The faces it holds: indices of the mesh's original polygons.
+  // The faces the subset holds, as indices of the mesh's original polygons.
   std::vector<std::uint32_t> faces;
 };
 
-// Whether a mesh has a displayColor primvar, which decides the material of
-// a mesh with none bound: the display color material, or the fallback one.
+// Whether a mesh has a displayColor primvar. It decides the material of a
+// mesh with no material bound: the display color material, or the fallback
+// one.
 enum class DisplayColor : std::uint8_t {
-  // No displayColor: the fallback material.
+  // No displayColor. The mesh takes the fallback material.
   kAbsent,
-  // A displayColor, converted into ACEScg among its primvars.
+  // A displayColor, converted into ACEScg among the mesh's primvars.
   kPresent,
 };
 
-// The dirty bit of a mesh whose MeshLightAPI changed, which Hydra has none
-// of: the delegate maps a change of a mesh's light data source to it.
+// The dirty bit of a mesh whose MeshLightAPI changed. Hydra has no such bit.
+// The render delegate maps a change of a mesh's light data source to it.
 inline constexpr pxr::HdDirtyBits kDirtyEmission =
     pxr::HdChangeTracker::CustomBitsBegin;
 
-// Has Hydra mark a mesh kDirtyEmission when its light data source changes:
-// no dirty bit of Hydra's names it. The mapping is Hydra's, process-wide,
-// for every mesh rprim, and comes on top of Hydra's own.
+// Has Hydra mark a mesh kDirtyEmission when its light data source changes,
+// since no dirty bit of Hydra's names that change. The mapping lives in
+// Hydra, for the whole process and every mesh rprim. It adds to Hydra's own
+// mappings.
 void MapEmissionToDirtyBit();
 
-// A Mesh prim, synced into its host copy when it is visible and valid,
-// with its instances: those its instancer places, flattened, or one of its
-// own when it has no instancer. Implicit surfaces reach it as meshes. Its
-// points are the output of its ext computation primvar `points` when it has
-// one, as a skinned mesh does. Its points and its transform are sampled over
-// the shutter, and its displayColor converted into ACEScg. Its material is
-// the one bound to it, and its GeomSubsets bound to one keep theirs, each
-// triangle given the index of its material: 0 for its own, i + 1 for that of
-// its i-th subset. A mesh light's emission is read as a light's, and every
-// instance emits it. A mesh that asks for subdivision is placed first, then
-// refined for the dicing view on its closest instance (RefineMesh).
+// A Mesh prim. When it is visible and valid, it syncs into its host copy,
+// with its instances. The instances are those its instancer places,
+// flattened, or one of its own when it has no instancer. Implicit surfaces
+// reach it as meshes.
 //
-// A sync that finds it placed, visible with an instance or more, converts
-// only what Hydra marked dirty, as change flags: its transform or its
-// instancer's give kPlacement; its points kPoints, alone, or kPrimvars too
-// when its normals are computed from them; its primvars or its normals
-// kPrimvars, and kMaterials too when it gains or loses a displayColor; its
-// material kMaterials; its topology or its sidedness kTopology, with
-// kPrimvars and kMaterials; and its MeshLightAPI kEmission. A subdivided mesh
-// is refined again when its topology, its subdivision tags, its points, its
-// primvars, its placement or its sidedness are dirty, or when the delegate
-// has it refined for a new dicing view, with kTopology, kPrimvars and
-// kMaterials, and kPlacement when its placement changed. Its host copy then
-// holds only the members those flags name. Any other sync converts all of it.
+// - Points. A mesh with an ext computation primvar `points` takes its points
+//   from that computation's output, as a skinned mesh does.
+// - Motion. The points and the transform are sampled over the shutter.
+// - Color. The displayColor is converted into ACEScg.
+// - Materials. The mesh takes the material bound to it. Each GeomSubset
+//   bound to a material keeps that material. Each triangle gets the index
+//   of its material: 0 for the mesh's own, i + 1 for that of the i-th
+//   subset.
+// - Emission. A mesh light's emission is read as a Light's is, and every
+//   instance emits it.
+// - Subdivision. A mesh that asks for subdivision is placed first. Then it
+//   is refined for the dicing view, on its closest instance (RefineMesh).
+//
+// A sync may find the mesh placed and visible, with one instance or more.
+// That sync converts only what Hydra marked dirty, and records it as change
+// flags:
+//
+//   dirty                              change flags
+//   transform, or instancer's          kPlacement
+//   points                             kPoints, and kPrimvars when the
+//                                      normals are computed from them
+//   primvars or normals                kPrimvars, and kMaterials when the
+//                                      mesh gains or loses a displayColor
+//   material                           kMaterials
+//   topology or sidedness              kTopology, kPrimvars, kMaterials
+//   MeshLightAPI                       kEmission
+//
+// A subdivided mesh is refined again in two cases. One is when its
+// topology, subdivision tags, points, primvars, placement or sidedness are
+// dirty. The other is when the render delegate has it refined for a new
+// dicing view. The refinement sets kTopology, kPrimvars and kMaterials. It
+// sets kPlacement too when the placement, or the outcome of the points'
+// sampling, changed. It sets kEmission when the MeshLightAPI is dirty. The
+// host copy then holds
+// only the members those flags name. Any other sync converts all of it.
 class MeshPrim final : public pxr::HdMesh {
  public:
-  // Counts its sync into `counter`; its lengths are scaled by
+  // Counts the prim's syncs into `counter`, and scales its lengths by
   // `meters_per_unit`. `shutter` and `dicing` are chosen before it syncs.
   MeshPrim(const pxr::SdfPath& prim_id, SyncCounter& counter,
            double meters_per_unit,
@@ -125,60 +145,62 @@ class MeshPrim final : public pxr::HdMesh {
             pxr::HdRenderParam* UMBRA_NULLABLE render_param,
             pxr::HdDirtyBits* dirty_bits, const pxr::TfToken& repr) override;
 
-  // What its last sync gave.
+  // What the last sync gave.
   [[nodiscard]] MeshState state() const { return state_; }
-  // Whether it is converted, and refined from a subdivision surface.
+  // Whether the mesh is converted, and refined from a subdivision surface.
   [[nodiscard]] bool IsRefined() const {
     return state_ == MeshState::kConverted && !subdivision_scheme_.empty();
   }
-  // Why it is invalid, for the warning; stale unless state() is kInvalid.
+  // Why the mesh is invalid, for the warning. Stale unless state() is
+  // kInvalid.
   [[nodiscard]] const std::string& invalid_reason() const UMBRA_LIFETIMEBOUND {
     return invalid_reason_;
   }
-  // What sampling did with its motion, once converted: the more severe of
-  // its points' and its placement's.
+  // What sampling did with the mesh's motion, once converted. It is the more
+  // severe of the points' outcome and the placement's.
   [[nodiscard]] MotionOutcome motion_outcome() const {
     return std::max(points_outcome_, placement_outcome_);
   }
-  // What its MeshLightAPI authors that umbra does not take, as of its last
-  // reading of its emission.
+  // What the MeshLightAPI authors that umbra does not take, as of the last
+  // reading of the emission.
   [[nodiscard]] const std::vector<LightNote>& emission_notes() const
       UMBRA_LIFETIMEBOUND {
     return emission_notes_;
   }
-  // Whether its surface emits light, by its MeshLightAPI, once converted.
+  // Whether the surface emits light through its MeshLightAPI, once
+  // converted.
   [[nodiscard]] bool IsLight() const { return mesh_.emission.has_value(); }
-  // Whether it has a displayColor, once converted.
+  // Whether the mesh has a displayColor, once converted.
   [[nodiscard]] DisplayColor display_color() const { return display_color_; }
-  // What its host copy holds since it was last committed: host::kWholeMesh
-  // when a sync converted all of it, the members of its updates otherwise,
-  // and kNone when it did not sync since.
+  // What the host copy holds since it was last committed. host::kWholeMesh
+  // when a sync converted all of it. The members of its updates otherwise.
+  // kNone when the mesh did not sync since.
   [[nodiscard]] device::ChangeFlags changes() const { return changes_; }
-  // Its mesh, once converted: the host copy, whose materials the commit
-  // gives.
+  // The host copy, once converted. The commit gives its materials.
   [[nodiscard]] host::Mesh& mesh() UMBRA_LIFETIMEBOUND { return mesh_; }
-  // Its GeomSubsets bound to a material, once converted.
+  // The mesh's GeomSubsets bound to a material, once converted.
   [[nodiscard]] const std::vector<MaterialSubset>& material_subsets() const
       UMBRA_LIFETIMEBOUND {
     return material_subsets_;
   }
-  // Its instances, once placed: their object-to-world transforms in meters,
-  // one per motion sample, and their own primvars. None when its instancer
-  // places none.
+  // The mesh's instances, once placed. Each has its object-to-world
+  // transforms in meters, one per motion sample, and its own primvars.
+  // Empty when the instancer places none.
   [[nodiscard]] const std::vector<host::Instance>& instances() const
       UMBRA_LIFETIMEBOUND {
     return instances_;
   }
-  // The instances it placed when it was last placed, which its host copy no
-  // longer holds once committed.
+  // The count of instances at the last placement. The host copy no longer
+  // holds them once committed.
   [[nodiscard]] std::size_t instance_count() const { return instance_count_; }
-  // Frees its host copy, once committed.
+  // Frees the host copy, once committed.
   void FreeHostCopy();
-  // Refines it again for the dicing view, which changed, through the scene
-  // delegate it last synced from: when it is refined and placed, and Hydra
-  // will not sync it for a change that refines it anyway. Hydra syncs the
-  // rprims in parallel only after the tasks, which choose the view; meshes
-  // may refine in parallel, each its own.
+  // Refines the mesh again for a changed dicing view, through the scene
+  // delegate it last synced from. The caller calls it when the mesh is
+  // refined and placed, and Hydra will not sync it for a change that
+  // refines it anyway. Hydra syncs the rprims in parallel only after the
+  // tasks, which choose the view. Meshes may refine in parallel, each its
+  // own.
   void RefineForView();
 
  protected:
@@ -191,99 +213,103 @@ class MeshPrim final : public pxr::HdMesh {
   // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
  private:
-  // Logs its sync at trace level: with its size when converted whole.
+  // Logs the sync at trace level, with the mesh's size when converted
+  // whole.
   void LogSync() const;
-  // Logs `diced`, which took `time`, at trace level: the faces of its cage,
-  // the range of its edge rates, its rounds, its triangles and the longest
-  // edge.
+  // Logs `diced`, which took `time`, at trace level. The line gives the
+  // faces of the cage, the range of edge rates, the rounds, the triangles
+  // and the longest edge.
   void LogDiced(const ConvertedMesh& diced,
                 std::chrono::steady_clock::duration time) const;
-  // Refines `source` for the dicing view on its instances, placed first,
-  // timing the dicing into the counter and logging it.
+  // Refines `source` for the dicing view on its instances, which are placed
+  // first. Times the dicing into the counter, and logs it.
   [[nodiscard]] std::expected<ConvertedMesh, std::string> Dice(
       const SourceMesh& source) const;
-  // Converts all of it.
+  // Converts the whole mesh.
   void Convert(pxr::HdSceneDelegate& delegate);
   // Converts what `bits` mark dirty, once placed.
   void Update(pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits);
-  // Refines it again, placed again, once placed: `bits` tell what else
-  // changed.
+  // Places the mesh again and refines it again, once placed. `bits` tell
+  // what else changed.
   void Refine(pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits);
-  // The members of the host copy that `bits` dirty: kPrimvars with
-  // kPoints when its normals are computed.
+  // The members of the host copy that `bits` dirty. kPoints brings kPrimvars
+  // with it when the normals are computed.
   [[nodiscard]] device::ChangeFlags DirtiedOf(pxr::HdDirtyBits bits) const;
-  // Converts its geometry again, `dirtied` dirty, and gives what changed:
-  // none when it no longer converts.
+  // Converts the geometry again, with `dirtied` dirty, and returns what
+  // changed. Empty when the mesh no longer converts.
   std::optional<device::ChangeFlags> ReconvertGeometry(
       pxr::HdSceneDelegate& delegate, device::ChangeFlags dirtied);
-  // The flags of an update of what `bits` mark dirty, but its placement,
-  // the members they name converted: its points alone when only they
-  // changed and keep their count, all its geometry otherwise. None when it
-  // turns out invalid.
+  // Converts what `bits` mark dirty, except the placement, and returns the
+  // update's flags. When only the points changed, and keep their count, it
+  // converts the points alone. Otherwise it converts all the geometry.
+  // Empty when the mesh turns out invalid.
   std::optional<device::ChangeFlags> UpdateGeometry(
       pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits);
-  // What converting its points alone gave.
+  // What converting the points alone gave.
   enum class PointsConversion : std::uint8_t {
-    // The host copy's points are replaced; nothing else changed.
+    // The host copy's points are replaced. Nothing else changed.
     kConverted,
-    // Their count, or the outcome of their sampling, changed: all of it
-    // must be converted.
+    // The points' count, or the outcome of their sampling, changed. The
+    // whole mesh must be converted.
     kWholeNeeded,
   };
 
-  // Converts its geometry, its primvars and the materials of its triangles:
-  // it is then converted, or invalid. A subdivided mesh is placed first.
+  // Converts the geometry, the primvars and the materials of the triangles.
+  // The mesh is then converted, or invalid. A subdivided mesh is placed
+  // first.
   void ConvertGeometry(pxr::HdSceneDelegate& delegate);
-  // The mesh as the scene delegate gives it, its points sampled over the
-  // shutter; records whether they move.
+  // The mesh as the scene delegate gives it, with its points sampled over the
+  // shutter. Records whether the points move.
   SourceMesh ReadSource(pxr::HdSceneDelegate& delegate);
   // Converts the display color into the mesh's primvars and records
   // whether it has one.
   void ReadDisplayColor(pxr::HdSceneDelegate& delegate);
-  // Converts its points alone.
+  // Converts the points alone.
   PointsConversion ConvertPointsAlone(pxr::HdSceneDelegate& delegate);
-  // Gives each triangle of its host copy the index of its material, from
-  // its subsets.
+  // Gives each triangle of the host copy the index of its material, from the
+  // subsets.
   void AssignTriangleMaterials();
-  // Its instances, from its transform and its instancer's, over the shutter.
+  // Places the instances, from the mesh's transform and its instancer's,
+  // over the shutter.
   void Place(pxr::HdSceneDelegate& delegate);
-  // Frees the members of its host copy that its changes do not name.
+  // Frees the members of the host copy that the changes do not name.
   void KeepChanged();
-  // Reads its emission into its host copy, and its notes.
+  // Reads the emission into the host copy, and its notes.
   void ReadEmission(pxr::HdSceneDelegate& delegate);
 
-  // Where its syncs are counted; the delegate's, which outlives it.
+  // Where the syncs are counted. The render delegate owns it, and it
+  // outlives the prim.
   SyncCounter* counter_;
-  // The stage's meters per unit, fixed for its life. See
+  // The stage's meters per unit, fixed for the prim's life. See
   // src/delegate/meters.h.
   double meters_per_unit_;
-  // The delegate's shutter, chosen before the rprims sync; it changes
+  // The render delegate's shutter, chosen before the rprims sync. It changes
   // between frames.
   const host::Shutter* shutter_;
-  // The delegate's dicing view, chosen in the render task's sync.
+  // The render delegate's dicing view, chosen in the render task's sync.
   const DicingView* dicing_;
-  // The scene delegate of its last sync.
+  // The scene delegate of the last sync.
   pxr::HdSceneDelegate* UMBRA_NULLABLE delegate_ = nullptr;
   // See state().
   MeshState state_ = MeshState::kNotSynced;
-  // What sampling its points did; kTopologyChanges also stills its
+  // What sampling the points did. kTopologyChanges also stills the
   // instances.
   MotionOutcome points_outcome_ = MotionOutcome::kSampled;
-  // What sampling its instances' transforms did.
+  // What sampling the instances' transforms did.
   MotionOutcome placement_outcome_ = MotionOutcome::kSampled;
-  // Whether its normals follow its points, so that a change of points also
-  // changes its primvars.
+  // Whether the normals follow the points. If so, a change of points also
+  // changes the primvars.
   NormalsSource normals_ = NormalsSource::kAuthored;
   // See display_color().
   DisplayColor display_color_ = DisplayColor::kAbsent;
-  // The points of its host copy at its last conversion: refined points
-  // when subdivided. A change of count needs a whole conversion.
+  // The count of the host copy's points at the last conversion, refined
+  // points when subdivided. A change of count needs a whole conversion.
   std::size_t point_count_ = 0;
   // See instance_count().
   std::size_t instance_count_ = 0;
   // See changes().
   device::ChangeFlags changes_ = device::ChangeFlags::kNone;
-  // The subdivisionScheme it asks for, once synced: empty for none.
+  // The subdivisionScheme the mesh asks for, once synced. Empty for none.
   std::string subdivision_scheme_;
   // See invalid_reason().
   std::string invalid_reason_;
