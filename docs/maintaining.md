@@ -347,7 +347,12 @@ To cut a release:
    [CHANGELOG.md](../CHANGELOG.md), right below `## [Unreleased]`, in
    [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format. Edit the
    entries if they need it.
-5. Open a pull request into `main`. CI checks it:
+5. Run `python3 -m forge audit --repeatable` on the branch. It builds the
+   release binaries twice, cold, and checks that both installs are the same,
+   bit for bit. CI does not run it, since it takes two cold release builds.
+   A difference names the files that differ: find what the build put into
+   them, such as a date or a path, and fix it before the release.
+6. Open a pull request into `main`. CI checks it:
    1. The CI `release` job checks that the branch version equals the CMake
       project version and git-cliff's bumped version. It checks that
       `vX.Y.Z` is not tagged yet, and that the changelog has a dated
@@ -373,10 +378,10 @@ To cut a release:
       in it.
    7. `python3 -m forge release --penumbra-sbom` writes the penumbra
       image's SBOM. The assets keep it with the wheel.
-6. Once CI passes, merge the pull request with **Create a merge commit**.
+7. Once CI passes, merge the pull request with **Create a merge commit**.
    Then create the signed annotated tag `vX.Y.Z` on that merge commit of
    `main` (`git tag -s`), and push the tag.
-7. Fast-forward the branch to `main` (`git merge --ff-only origin/main`),
+8. Fast-forward the branch to `main` (`git merge --ff-only origin/main`),
    so that it holds the merge commit of `main`. Push it again: GitHub
    deleted it when it merged the pull request. Open a pull request from it
    into `develop`, and merge it with **Create a merge commit** too.

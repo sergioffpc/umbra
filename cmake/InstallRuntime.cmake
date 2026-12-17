@@ -192,8 +192,11 @@ endforeach()
 # archive, share/source/FFmpeg.tar.gz, of the source the libraries were built
 # from, as the dependency prefix keeps it in src/FFmpeg/, patched, and of the
 # script that configured it, src/config/FFmpeg.cmake, which holds every
-# option of the build. Gzip, which every system reads.
+# option of the build. Gzip, which every system reads. gzip -n compresses it,
+# with no time in its header, so that two installs write the same bytes
+# (python3 -m forge audit --repeatable); CMake's own gzip writes the time.
 set(source_dir "${CMAKE_INSTALL_PREFIX}/share/source")
+find_program(UMBRA_GZIP gzip REQUIRED)
 foreach(component IN ITEMS FFmpeg)
   if(NOT component IN_LIST components)
     continue()
@@ -214,8 +217,11 @@ foreach(component IN ITEMS FFmpeg)
   set(archive "${source_dir}/${component}.tar.gz")
   message(STATUS "Installing: ${archive}")
   file(MAKE_DIRECTORY "${source_dir}")
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E tar czf "${archive}"
+  set(tar "${source_dir}/${component}.tar")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${tar}"
                           "${component}" "config/${component}.cmake"
                   WORKING_DIRECTORY "${sources}"
+                  COMMAND_ERROR_IS_FATAL ANY)
+  execute_process(COMMAND "${UMBRA_GZIP}" -n -f "${tar}"
                   COMMAND_ERROR_IS_FATAL ANY)
 endforeach()

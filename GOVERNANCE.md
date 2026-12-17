@@ -84,6 +84,9 @@ requests. Anyone who reports a vulnerability privately, per
 ## Continuity
 
 umbra has one maintainer, so its bus factor is 1. No one else holds the
-rights to merge, release or answer a vulnerability report. The code, its
+rights to merge, release or answer a vulnerability report. The
+maintainer's GitHub account names a successor, through GitHub's successor
+setting. If the maintainer can no longer act, the successor may ask GitHub
+to transfer umbra's repository to them, or to archive it. The code, its
 history, its issues and its documents are public under the Apache-2.0
 license. Anyone may fork umbra and continue it.

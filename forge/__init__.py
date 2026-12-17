@@ -59,6 +59,10 @@ The vulnerabilities workflow calls these:
 - ``vulnerability_ignores``: the vulnerabilities that its scans ignore;
 - ``release_sbom``: the SBOM of the latest release's image.
 
+The maintainer runs this one by hand, before a release:
+
+- ``repeatable``: two installed trees of the release build, bit for bit.
+
 ``github`` writes the annotations and step outputs of GitHub Actions. It
 also reads the event and runs gh.
 

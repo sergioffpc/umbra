@@ -1127,6 +1127,61 @@ def audit(options: Options) -> list[Step]:
     ]
 
 
+# The build trees of audit --repeatable, each at its own path, and the
+# targets that the release image builds and installs (docker/umbra.Dockerfile).
+REPEATABLE_DIR = BUILD_DIR / "repeatable"
+REPEATABLE_TREES = ("first", "second")
+REPEATABLE_TARGETS = ("umbra", "umbra_device_gpu_backend")
+
+
+def repeatable(options: Options) -> list[Step]:
+    """Returns the steps that build the release preset twice and compare.
+
+    Each build configures a new tree, without ccache, which would hand the
+    second build the first one's objects. Each installs into its own tree,
+    and forge.repeatable compares the two. The install takes an absolute
+    prefix: the install scripts run some commands from other directories.
+    """
+    root = relative(REPEATABLE_DIR)
+    steps: list[Step] = [Program(["rm", "-rf", root])]
+    for tree in REPEATABLE_TREES:
+        steps += [
+            Program(
+                [
+                    "cmake",
+                    "--preset",
+                    Preset.RELEASE,
+                    "-B",
+                    f"{root}/{tree}",
+                    "-DCMAKE_CXX_COMPILER_LAUNCHER=",
+                    "-DCMAKE_CUDA_COMPILER_LAUNCHER=",
+                    *options.configure_flags(),
+                ]
+            ),
+            Program(
+                [
+                    "cmake",
+                    "--build",
+                    f"{root}/{tree}",
+                    "--target",
+                    *REPEATABLE_TARGETS,
+                    *options.build_flags(),
+                ]
+            ),
+            Program(
+                [
+                    "cmake",
+                    "--install",
+                    f"{root}/{tree}",
+                    "--prefix",
+                    str(REPEATABLE_DIR / f"{tree}-install"),
+                ]
+            ),
+        ]
+    installs = [f"{root}/{tree}-install" for tree in REPEATABLE_TREES]
+    return [*steps, Call("forge.repeatable", installs)]
+
+
 def no_gcc_runtime(options: Options) -> list[Step]:
     """Returns the step that checks ELF files for a GCC runtime."""
     return [Call("forge.no_gcc_runtime", options.no_gcc_runtime)]
@@ -2147,6 +2202,23 @@ AUDIT = Command(
                 " arm64, which does not build it; no ELF file needs a GCC"
                 " runtime; none needs the CUDA driver unless it is a module"
                 " loaded at run time."
+            ),
+        ),
+        Flavor(
+            "Check that the release build is repeatable: two builds of the"
+            " same sources install the same bytes.",
+            repeatable,
+            "--repeatable",
+            flag=switch(
+                "--repeatable", "", "build the release preset twice and compare"
+            ),
+            details=(
+                "Builds umbra and the GPU module of the release preset twice,"
+                " without ccache, in build/repeatable/first and"
+                " build/repeatable/second, installs each next to its tree and"
+                " compares the two installed trees path by path. It takes"
+                " two cold release builds, and CI does not run it: the"
+                " maintainer runs it before a release."
             ),
         ),
         Flavor(
