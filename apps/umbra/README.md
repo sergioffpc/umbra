@@ -172,10 +172,11 @@ What umbra renders:
   warning:
   - umbra spreads the light of an IES profile evenly over the light's
     directions;
-  - umbra leaves out a rect light's texture.
+  - umbra leaves out the texture of a rect light or a dome light.
 
-  Some lights light nothing, with a warning: distant and dome lights,
-  emissive meshes (MeshLightAPI) and lights without an area. umbra ignores
+  A sphere light with `treatAsPoint`, or of radius 0 with `normalize`, is a
+  point light. Some lights light nothing, with a warning: emissive meshes
+  (MeshLightAPI), and the other lights without an area. umbra ignores
   these controls, with a warning: light filters, light linking, shadow
   controls, `diffuse` and `specular`, `shaping:focus`,
   `shaping:cone:softness` and `shaping:ies:angleScale`.

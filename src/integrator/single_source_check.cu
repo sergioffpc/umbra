@@ -253,6 +253,8 @@ __global__ void CallSpectrum(const spectrum::SpectralTables* tables,
 // - the length of the shadow ray;
 // - what a camera sees of the first emitter;
 // - the density of a point on that emitter;
+// - what a ray that leaves the scene upward sees of the first infinite
+//   emitter, and its density;
 // - the ray along which the path goes on.
 __global__ void CallDirectLight(const light::EmitterTable* lights,
                                 const math::Pointf<math::World>* shaded,
@@ -296,13 +298,22 @@ __global__ void CallDirectLight(const light::EmitterTable* lights,
       light::DensityOf(*lights, {.point = *shaded, .time = 0.5F}, 0,
                        *shaded + direct.shadow_ray.direction)
           .Mean();
+  float sky = 0.0F;
+  if (!lights->infinite.empty()) {
+    const std::uint32_t infinite = lights->infinite.front();
+    sky = std::get<0>(light::InfiniteEmissionOf(*lights, infinite,
+                                                {.direction = up, .time = 0.5F},
+                                                wavelengths, *tables)
+                          .Lanes()) +
+          light::DensityToward(*lights, infinite, 0.5F, up).Mean().Value();
+  }
   const std::optional<Continuation> next =
       ContinuePath(vertex, bsdf, DrawBounceUniforms(NextVertex(sampler)), 0);
   const float onward =
       next.has_value() ? next->origin.z() + next->direction.z() : 0.0F;
   out[threadIdx.x] = math::Length(direct.shadow_ray.direction) +
                      std::get<0>((direct.light + seen).Lanes()) + met.Value() +
-                     onward;
+                     sky + onward;
 }
 
 }  // namespace umbra::integrator

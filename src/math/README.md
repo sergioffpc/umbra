@@ -35,6 +35,7 @@ Public headers (`include/umbra/math/`):
     divided by. A construction checked in debug builds makes one too.
   - The cosine is taken between directions and normals only.
   - `IsUnitLength` owns how near to 1 the length of a unit vector is.
+  - `AboutAxis` turns a direction drawn about +Z to an axis.
 - `ray.h`: `RayParameter`, how far along a ray a point lies, in lengths of
   the ray's direction. `DistanceAlong` and `ParameterAt` convert between it
   and meters, for a ray whose direction is a `Direction`.

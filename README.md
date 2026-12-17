@@ -54,8 +54,10 @@ bounces from surface to surface:
 - **Light goes from a light to the camera by way of any number of surfaces.**
   The floor lights a ceiling above its lamp. A path ends where it meets a
   light, or at random once it carries little light.
-- **Sphere, rect, disk and cylinder lights light the scene.** Distant lights,
-  dome lights and mesh lights light nothing, and Umbra warns of them.
+- **Sphere, rect, disk, cylinder, distant and dome lights light the scene.**
+  A sphere light with `treatAsPoint` is a point light, and a cone makes it a
+  spot. A dome emits its color alone, without its texture. Mesh lights light
+  nothing. Umbra warns of both.
 - **Every surface is matte**, in the base color of its material. That is the
   diffuse color of a UsdPreviewSurface, or the base color of a standard or
   OpenPBR surface. A base color that is textured renders as 18% gray. So does

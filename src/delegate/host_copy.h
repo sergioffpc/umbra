@@ -108,6 +108,7 @@ using device::Projection;
 using device::ShaderKind;
 using device::Shutter;
 using device::Sidedness;
+using device::SphereKind;
 using device::Triangle;
 
 // The numbers of a primvar: floats, or integers for a primvar of integers.
@@ -343,6 +344,8 @@ struct Light {
   struct Sphere {
     // Its radius.
     core::Meters<double> radius{0.0};
+    // Whether it emits from its surface or from its center.
+    SphereKind kind = SphereKind::kSurface;
   };
   // A rectangle in its XY plane, centered on its origin, emitting toward
   // -Z.

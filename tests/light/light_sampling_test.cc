@@ -21,6 +21,14 @@
 // DensityOf gives the density of a point that a ray met on a light. For every
 // shape, stretched and tilted, beside a brighter light, DensityOf must give the
 // density that SampleLight drew that point with.
+//
+// The other kinds draw in their own way:
+//
+// - A point and a parallel distant light are deltas. Each sample holds the
+//   illuminance that arrives, over the probability of the choice. A spot
+//   lights only within its cone.
+// - A dome and a distant light of angle above 0 draw directions.
+//   DensityToward must give the density each was drawn with.
 
 #include "umbra/light/light_sampling.h"
 
@@ -74,12 +82,24 @@ const device::Light::Shape kSquare = device::Light::Rect{
 // Lights, and what samples them for a point at the origin.
 class Sampled {
  public:
-  explicit Sampled(std::initializer_list<const device::Light*> lights) {
+  // `scene` is the sphere around the scene, for the infinite emitters.
+  explicit Sampled(std::initializer_list<const device::Light*> lights,
+                   const SceneSphere& scene = {}) {
     spectrum::InitializeSpectralTables(*tables_);
     for (const device::Light* const light : lights) {
       AddEmitters(*light, arrays_);
     }
-    FinishEmitters(arrays_);
+    FinishEmitters(arrays_, scene);
+  }
+
+  // Returns the light of white at the path's wavelengths, the first of them.
+  [[nodiscard]] float White() const {
+    return spectrum::WhiteAt(wavelengths_, *tables_).Lanes().front();
+  }
+
+  // Returns the table of the emitters.
+  [[nodiscard]] EmitterTable Table() const UMBRA_LIFETIMEBOUND {
+    return arrays_.View();
   }
 
   // Returns the sample at `uniforms`, at `time`.
@@ -298,6 +318,99 @@ TEST(DensityOfTest, IsZeroForALightNeverChosen) {
   EXPECT_EQ(sampled.DensityAt(0, {0.0F, 0.0F, 1.0F}), 0.0F);
   EXPECT_FLOAT_EQ(sampled.DensityAt(1, {1.0F, 0.0F, 1.0F}),
                   2.0F * std::numbers::sqrt2_v<float>);
+}
+
+// A normalized sphere light of radius 0 and intensity 4 is a point of
+// J = 1 cd. Two such points are each chosen half of the time. The one 2 m
+// above the origin is a delta, toward +Z. It gives J / d² = 1/4 lux, which
+// the sample holds divided by the choice's 1/2.
+TEST(SampleLightTest, DrawsAPointAsADelta) {
+  PlacedLight above(device::Light::Sphere{.radius = Meters(0.0)},
+                    {ToWorld::Translation(0.0, 0.0, 2.0)});
+  above.light.intensity = 4.0F;
+  above.light.normalization = device::Normalization::kNormalized;
+  PlacedLight below(device::Light::Sphere{.radius = Meters(0.0)},
+                    {ToWorld::Translation(0.0, 0.0, -2.0)});
+  below.light.intensity = 4.0F;
+  below.light.normalization = device::Normalization::kNormalized;
+  const Sampled lights({&above.light, &below.light});
+  const LightSample sample = lights.At({.choice = 0.2F, .point = {0.3F, 0.6F}});
+  EXPECT_EQ(sample.emitter, 0U);
+  EXPECT_TRUE(sample.density.Visit(
+      [](const sampling::SpectralDensity<Density>& /*density*/) {
+        return false;
+      },
+      [](sampling::Delta /*delta*/) { return true; }));
+  EXPECT_EQ(sample.point, math::Pointf<math::World>(0.0F, 0.0F, 2.0F));
+  EXPECT_EQ(sample.direction,
+            math::Directionf<math::World>::FromUnit({0.0F, 0.0F, 1.0F}));
+  EXPECT_FLOAT_EQ(math::Cosine(sample.normal, sample.direction), -1.0F);
+  EXPECT_FLOAT_EQ(sample.radiance.Lanes().front(), 0.5F * lights.White());
+}
+
+// A spot is a point with a cone. The cone of 30° about −Z holds the origin
+// for a spot above it, and not for one below it.
+TEST(SampleLightTest, LightsOnlyWithinASpotsCone) {
+  for (const double height : {2.0, -2.0}) {
+    PlacedLight spot(device::Light::Sphere{.radius = Meters(0.0)},
+                     {ToWorld::Translation(0.0, 0.0, height)});
+    spot.light.normalization = device::Normalization::kNormalized;
+    spot.light.cone_angle = core::Radians<float>(std::numbers::pi_v<float> / 6);
+    const LightSample sample =
+        Sampled({&spot.light}).At({.choice = 0.5F, .point = {0.5F, 0.5F}});
+    EXPECT_EQ(sample.radiance == spectrum::SampledSpectrum(), height < 0.0);
+  }
+}
+
+// A distant light of angle 0 is a delta toward its +Z. Its sample holds its
+// illuminance, of 2 lux, and its shadow ray ends beyond the scene: 7 m away
+// for a sphere of 2 m whose center is 1 m from the point.
+TEST(SampleLightTest, DrawsAParallelDistantLightAsADelta) {
+  PlacedLight sun(
+      device::Light::Distant{},
+      {ToWorld() * math::Transformd<math::World, math::World>::EulerRotation(
+                       core::Radians<double>(std::numbers::pi / 2.0),
+                       core::Radians<double>(0.0),
+                       core::Radians<double>(0.0))});
+  sun.light.intensity = 2.0F;
+  const Sampled lights({&sun.light}, {.center = {1.0F, 0.0F, 0.0F},
+                                      .radius = core::Meters<float>(2.0F)});
+  const LightSample sample = lights.At({.choice = 0.5F, .point = {0.5F, 0.5F}});
+  EXPECT_NEAR(sample.direction.y(), -1.0F, 1e-6F);
+  EXPECT_NEAR(sample.point.y(), -7.0F, 1e-5F);
+  EXPECT_TRUE(std::isinf(1.0F / DensityOf(sample)));
+  EXPECT_FLOAT_EQ(sample.radiance.Lanes().front(), 2.0F * lights.White());
+}
+
+// A dome and a distant light of 60° draw directions, with the choice in the
+// density. DensityToward gives the same density to a ray that leaves the
+// scene along each direction. The dome, of the same luminance and a larger
+// solid angle, has the more power.
+TEST(DensityTowardTest, IsTheDensityOfTheSample) {
+  PlacedLight sun(
+      device::Light::Distant{.angular_diameter =
+                                 core::Radians<double>(std::numbers::pi / 3.0)},
+      {ToWorld()});
+  const PlacedLight sky(device::Light::Dome{}, {ToWorld()});
+  const Sampled lights({&sun.light, &sky.light},
+                       {.center = {}, .radius = core::Meters<float>(1.0F)});
+  integrator::testing::SeededUniforms uniforms;
+  for (int draw = 0; draw < 200; ++draw) {
+    const LightSample sample =
+        lights.At({.choice = uniforms.Next(), .point = uniforms.NextPair()});
+    const float density = DensityOf(sample);
+    ASSERT_GT(density, 0.0F);
+    EXPECT_NE(sample.radiance, spectrum::SampledSpectrum());
+    float total = 0.0F;
+    for (const std::uint32_t emitter : lights.Table().infinite) {
+      if (emitter == sample.emitter) {
+        total = DensityToward(lights.Table(), emitter, 0.0F, sample.direction)
+                    .Mean()
+                    .Value();
+      }
+    }
+    EXPECT_NEAR(total, density, 1e-5F * density);
+  }
 }
 
 }  // namespace

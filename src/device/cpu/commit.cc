@@ -23,8 +23,9 @@
 //    parallel on the arena. Then it builds the BVH of each light's shape.
 // 6. It rebuilds the TLAS from the instances of every prototype and shaped
 //    light. Each placement holds the prototype's materials, or the light's
-//    emitter. The emitters are made anew too, with the probability of
-//    choosing each (include/umbra/light/emitter.h).
+//    emitter. The emitters of every light are made anew too. The TLAS's box
+//    gives the sphere around the scene, and with it the probability of
+//    choosing each emitter (include/umbra/light/emitter.h).
 // 7. It fills two tables by id (device::ValuesById). One holds the base
 //    color of every material network held, which
 //    include/umbra/material/base_color.h resolves. The other holds every
@@ -386,14 +387,17 @@ void PlacePrototypes(
       });
 }
 
-// Places in `top` every instance of every light of `lights` that has a
-// shape. It makes an emitter of each instance, in the same order. So a hit
-// on an instance names its emitter.
+// Makes an emitter of each instance of every light of `lights`. Places in
+// `top` every instance of every light that has a shape, in the order of its
+// emitters. So a hit on an instance names its emitter. The emitters are not
+// finished until the TLAS gives the scene's size.
 light::EmitterArrays PlaceLights(
     const device::IdTable<LightRecord, device::LightId>& lights, Tlas& top) {
   light::EmitterArrays emitters;
   lights.ForEach([&](device::LightId prim, const LightRecord& record) {
     if (!record.shape.has_value()) {
+      // A point, a distant light or a dome: an emitter that no ray meets.
+      light::AddEmitters(record.copy.view, emitters);
       return;
     }
     Placement placement{
@@ -411,7 +415,6 @@ light::EmitterArrays PlaceLights(
       ++placement.emitter;
     }
   });
-  light::FinishEmitters(emitters);
   return emitters;
 }
 
@@ -445,6 +448,8 @@ Status RebuildTlas(Held& held, RTCDevice device) {
   }
   held.top = std::move(built->first);
   held.placements = std::move(built->second);
+  light::FinishEmitters(emitters,
+                        light::SphereAround(WorldBoundsOf(held.top.get())));
   held.emitters = std::move(emitters);
   return {};
 }

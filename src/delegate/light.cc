@@ -298,6 +298,9 @@ class Reader {
   // Reads a dome's shape: its texture, the texture's format, and the
   // rotation from dome space to light space.
   host::Light::Dome Dome();
+  // Reads a sphere's shape: its radius, and whether it is treated as a
+  // point.
+  [[nodiscard]] host::Light::Sphere Sphere() const;
   // Reads the light's IES profile. Returns none when the light has no
   // profile or it is not read.
   std::optional<host::IesProfile> IesProfile();
@@ -319,11 +322,21 @@ class Reader {
   std::optional<Error> fatal_;
 };
 
+host::Light::Sphere Reader::Sphere() const {
+  // UsdLux's treatAsPoint is not one of Hydra's light tokens.
+  static const pxr::TfToken kTreatAsPoint("treatAsPoint");
+  return {
+      .radius = Length(pxr::HdLightTokens->radius, 0.5F),
+      .kind = params_->Flag(kTreatAsPoint) == true ? host::SphereKind::kPoint
+                                                   : host::SphereKind::kSurface,
+  };
+}
+
 std::optional<host::Light::Shape> Reader::Shape(const pxr::TfToken& type) {
   const pxr::HdPrimTypeTokens_StaticTokenType& types = *pxr::HdPrimTypeTokens;
   const pxr::HdLightTokens_StaticTokenType& tokens = *pxr::HdLightTokens;
   if (type == types.sphereLight) {
-    return host::Light::Sphere{.radius = Length(tokens.radius, 0.5F)};
+    return Sphere();
   }
   if (type == types.rectLight) {
     return host::Light::Rect{

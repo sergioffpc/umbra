@@ -161,7 +161,10 @@ device::Light::Shape ChangeSetBuilder::ShapeOf(
   return std::visit(
       [&]<typename T>(const T& held) -> device::Light::Shape {
         if constexpr (std::is_same_v<T, host::Light::Sphere>) {
-          return device::Light::Sphere{.radius = held.radius};
+          return device::Light::Sphere{
+              .radius = held.radius,
+              .kind = held.kind,
+          };
         } else if constexpr (std::is_same_v<T, host::Light::Rect>) {
           return device::Light::Rect{
               .width = held.width,

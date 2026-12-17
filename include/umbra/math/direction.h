@@ -45,12 +45,24 @@
 // to NaN. So a function that returns a direction or a normal it computed
 // states a contract: the result has unit length, as IsUnitLength checks
 // (see CONTRIBUTING.md, "Contracts").
+//
+// Turning +Z to an axis. A sampling routine often draws a direction about
+// +Z, then turns +Z to a normal or to the axis of a cone. AboutAxis does
+// that turn with the two axes across of Duff et al. They need no square
+// root, and hold for any axis.
+//
+// Sources:
+// - Tom Duff, James Burgess, Per Christensen, Christophe Hery, Andrew Kensler,
+//   Max Liani and Ryusuke Villemin, "Building an Orthonormal Basis,
+//   Revisited", Journal of Computer Graphics Techniques 6(1), 2017: the two
+//   directions across an axis.
 
 #pragma once
 
 #include <Imath/ImathMath.h>
 #include <Imath/ImathVec.h>
 
+#include <cmath>
 #include <limits>
 
 #include "umbra/core/quantity.h"
@@ -261,6 +273,26 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Cosine(const Left<Space, T>& left,
                                                    const Right<Space, T>& right)
     UMBRA_NONBLOCKING {
   return imath_internal::ToImath(left).dot(imath_internal::ToImath(right));
+}
+
+// The direction of `local` once +Z turns to `axis`. `axis` and `local` are
+// vectors of unit length, and `local` is given about +Z. The file's
+// description says how the turn is built.
+template <typename Space>
+UMBRA_HOST_DEVICE [[nodiscard]] inline Directionf<Space> AboutAxis(
+    const Vectorf<Space>& axis, const Vectorf<Space>& local) UMBRA_NONBLOCKING {
+  const float sign = std::copysign(1.0F, axis.z());
+  const float inverse = -1.0F / (sign + axis.z());
+  const float shared = axis.x() * axis.y() * inverse;
+  const Vectorf<Space> across(1.0F + (sign * axis.x() * axis.x() * inverse),
+                              sign * shared, -sign * axis.x());
+  const Vectorf<Space> along(shared, sign + (axis.y() * axis.y() * inverse),
+                             -axis.y());
+  // The sum is normalized again, since rounding leaves it a few ulps off
+  // unit length.
+  return Normalized((local.x() * across) + (local.y() * along) +
+                    (local.z() * axis))
+      .direction;
 }
 
 static_assert(values_internal::kLaysOutAs<Directionf<World>, Imath::V3f>);

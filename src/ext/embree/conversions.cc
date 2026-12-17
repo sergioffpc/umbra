@@ -38,6 +38,13 @@ RTCBounds EmbreeBounds(const math::Boxf<math::Light>& bounds) {
   };
 }
 
+math::Boxf<math::World> WorldBox(const RTCBounds& bounds) {
+  return {
+      {bounds.lower_x, bounds.lower_y, bounds.lower_z},
+      {bounds.upper_x, bounds.upper_y, bounds.upper_z},
+  };
+}
+
 std::span<const int> Lanes(const int* valid, unsigned int count)
     [[clang::nonblocking]] {
   // SAFETY: Embree passes a valid mask of one int per ray of the packet.

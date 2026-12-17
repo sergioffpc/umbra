@@ -50,15 +50,12 @@
 // hemisphere seen from above. So points spread evenly over the disk lift to
 // directions spread as cos θ. With u and v two uniform numbers in [0, 1],
 // the point has radius r = √u and angle φ = 2π v. It lifts to
-// (r cos φ, r sin φ, √(1 − u)) about the normal.
+// (r cos φ, r sin φ, √(1 − u)) about the normal. math::AboutAxis turns it
+// there.
 //
 // Sources:
 // - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering",
 //   4th edition, MIT Press, 2023, section A.5.3: Malley's method.
-// - Tom Duff, James Burgess, Per Christensen, Christophe Hery, Andrew Kensler,
-//   Max Liani and Ryusuke Villemin, "Building an Orthonormal Basis,
-//   Revisited", Journal of Computer Graphics Techniques 6(1), 2017: the two
-//   directions across the normal.
 
 #pragma once
 
@@ -84,32 +81,6 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::material {
-
-namespace lambert_internal {
-
-// The direction of `local` once +Z turns to `normal`. `local` is a vector of
-// unit length, given about +Z. The two other axes are those of Duff et al.
-// They need no square root and hold for any normal.
-template <typename Space>
-UMBRA_HOST_DEVICE [[nodiscard]] inline math::Directionf<Space> AboutNormal(
-    const math::Vectorf<Space>& normal,
-    const math::Vectorf<Space>& local) UMBRA_NONBLOCKING {
-  const float sign = std::copysign(1.0F, normal.z());
-  const float inverse = -1.0F / (sign + normal.z());
-  const float shared = normal.x() * normal.y() * inverse;
-  const math::Vectorf<Space> across(
-      1.0F + (sign * normal.x() * normal.x() * inverse), sign * shared,
-      -sign * normal.x());
-  const math::Vectorf<Space> along(
-      shared, sign + (normal.y() * normal.y() * inverse), -normal.y());
-  // The sum is normalized again, since rounding leaves it a few ulps off
-  // unit length.
-  return math::Normalized((local.x() * across) + (local.y() * along) +
-                          (local.z() * normal))
-      .direction;
-}
-
-}  // namespace lambert_internal
 
 // Lambert's BSDF about the normal of one surface point, in the coordinate
 // space `Space`.
@@ -173,7 +144,7 @@ class Lambert {
     const float radius = std::sqrt(uniform.x());
     const core::Radians<float> angle(2.0F * std::numbers::pi_v<float> *
                                      uniform.y());
-    const math::Directionf<Space> incoming = lambert_internal::AboutNormal(
+    const math::Directionf<Space> incoming = math::AboutAxis(
         normal, math::Vectorf<Space>(radius * math::Cos(angle),
                                      radius * math::Sin(angle),
                                      std::sqrt(1.0F - uniform.x())));

@@ -229,12 +229,11 @@ enum class LightIssue : std::uint8_t {
   // The light's texture is not read. The texture does not resolve, or its
   // color space is unknown.
   kTextureNotRead,
-  // The light lights no surface. No device samples a light of its kind, or
-  // the light has no area to sample (docs/adr/
-  // 0011-a-wavefront-path-tracer-with-single-source-stages.md).
+  // The light lights no surface. No device samples a mesh light, or a light
+  // of no size (include/umbra/light/emitter.h).
   kNotSampled,
-  // The light's texture is read, but the emitter leaves it out. A rect
-  // emits its color evenly (include/umbra/light/emitter.h).
+  // The light's texture is read, but the emitter leaves it out. A rect or a
+  // dome emits its color evenly (include/umbra/light/emitter.h).
   kTextureNotSampled,
   // The emitter leaves out the directions of the IES profile, and spreads
   // the profile's mean evenly (include/umbra/light/emitter.h).

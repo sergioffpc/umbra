@@ -5,6 +5,7 @@ umbra_add_test(
   umbra_light_tests
   SOURCES
   emitter_test.cc
+  infinite_lights_test.cc
   light_sampling_test.cc
   light_shapes_test.cc
   shape_sampling_test.cc

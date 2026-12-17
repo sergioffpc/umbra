@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The table of emitters that a device samples. An emitter here is one instance
-// of a light with a shape: a sphere, a rect, a disk or a cylinder. The table
-// holds each emitter's light and the probability of choosing it. This file owns
-// the radiance of a light, and its power.
+// The table of emitters that a device samples. An emitter is one instance of a
+// light. The table holds each emitter's light and the probability of choosing
+// it. This file owns the light that each kind of emitter sends, and its power.
 //
 // Host code makes the table. A device runs that code at each commit, and keeps
 // the table in its own memory
@@ -12,8 +11,21 @@
 // the table and allocates nothing
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
+// Four kinds of emitter. Each lights the scene in its own way:
+//
+// - A shape: a sphere, a rect, a disk or a cylinder. Rays meet it, and see its
+//   radiance.
+// - A point: a sphere light that UsdLux's treatAsPoint, or a radius of 0,
+//   shrinks to its center. No ray meets it.
+// - A distant light, infinitely far toward the light's +Z. It fills a small
+//   cone of directions, or one direction alone when its angle is 0.
+// - A dome: the environment, infinitely far in every direction.
+//
+// A distant light and a dome are the infinite emitters. A ray that leaves the
+// scene sees them (include/umbra/light/infinite_lights.h).
+//
 // Radiance is how bright a light looks from one direction. UsdLux states it in
-// nits, and src/delegate/light.h explains its terms. An emitter sends this
+// nits, and src/delegate/light.h explains its terms. A shape sends this
 // radiance along the direction ω:
 //
 //   L(λ, ω) = I · 2ᴱ · τ · m / s · C(λ) · K(λ)   on its side, in its cone
@@ -27,26 +39,41 @@
 //   (include/umbra/device/light.h).
 // - m is the mean of the light's IES profile. An IES profile is a measured
 //   table of how a lamp spreads its light.
-// - s is the light's area in the world when the light normalizes its power.
-//   Otherwise s is 1.
+// - s is the light's size when the light normalizes its power. Otherwise s is
+//   1. A shape's size is its area in the world.
 // - C is the spectrum of the light's color (include/umbra/spectrum/uplift.h).
 // - K is the tint of the light's color temperature
 //   (include/umbra/spectrum/blackbody.h).
 //
 // So a white light of intensity 1 gives a Y of 1 to a pixel that sees it.
 //
+// The other kinds keep the same terms, and differ in what they send:
+//
+// - A dome sends the radiance L = I · 2ᴱ · τ · m · C · K from every direction.
+//   A dome ignores normalize, as UsdLux says.
+// - A distant light of half-angle θ > 0 sends a radiance L from each direction
+//   of its cone. Its size s is π sin²θ up to 90°, and (2 − sin²θ) π beyond.
+//   A surface that faces the light then receives I · 2ᴱ lux when normalized.
+// - A distant light of angle 0 sends an illuminance, in lux: I · 2ᴱ · τ · m · C
+//   · K on a surface that faces it. Its s is 1, normalized or not.
+// - A point sends an intensity, in candelas: the intensity of the sphere it
+//   stands for, J = L · π r², with r its radius in the world. Normalized, the
+//   sphere's L is divided by 4π r², so J = I · 2ᴱ · τ · m / 4, whatever r is.
+//
 // The side. A sphere and a cylinder emit outward. A rect and a disk emit toward
 // the light's own −Z. The light's transform carries that side along, whether
-// the transform mirrors or not.
+// the transform mirrors or not. A point emits on every side.
 //
-// The cone. A cone limits the light to the directions near −Z. The cone's angle
-// is measured in the world, so scaling a light does not open its cone.
+// The cone. A cone limits the light of a shape or a point to the directions
+// near −Z. The cone's angle is measured in the world, so scaling a light does
+// not open its cone. A point with a cone is a spot light. A distant light and a
+// dome have no cone.
 //
 // What an emitter leaves out. No emitter shapes its light by the directions of
 // its IES profile. The emitter spreads the profile's mean evenly, so the light
 // keeps its power. m is 1 for a normalized profile. Otherwise m is the mean
-// intensity in candelas. A rect does not read its texture either: it emits its
-// color everywhere. The render delegate warns of both
+// intensity in candelas. A rect and a dome do not read their texture either:
+// they emit their color everywhere. The render delegate warns of both
 // (src/delegate/commit_lights.h).
 //
 // Power. A shaded point is lit by one light at a time, chosen at random. The
@@ -55,7 +82,7 @@
 // it costs time. The share of the light sent out is close, and one number per
 // light holds it. That number is the power, Φ, in lumens. It is the light's
 // radiance added up over its surface and over the directions, ∫∫ L cos θ dω dA.
-// An emitter's power is
+// A shape's power is
 //
 //   Φ = π · Y · A · f
 //
@@ -66,9 +93,20 @@
 // - For a rect or a disk, f = sin² θ_c for a cone of half-angle θ_c up to 90°.
 //   f is 1 beyond 90°.
 // - For a sphere, f = (1 − cos θ_c) / 2, the cone's share of all directions. A
-//   cylinder uses the same f, as an approximation.
+//   cylinder and a point use the same f, the cylinder as an approximation.
 //
 // For example, a rect of 2 m² and 1 nit, without a cone, sends out 2π lumens.
+//
+// A point of intensity Y sends Φ = 4π · Y · f. An infinite emitter sends
+// infinite power, since it covers an infinite area. What reaches the scene is
+// finite: the light that crosses the disk of the sphere around the scene, of
+// radius R. So an infinite emitter counts this power:
+//
+// - a distant light: Φ = π R² · E, where E is the illuminance it gives a
+//   surface that faces it. E is π Y sin²θ up to 90°, and π Y beyond. It is Y
+//   for an angle of 0.
+// - a dome: Φ = 4π R² · π Y. Each piece of the scene's sphere receives π Y
+//   lux from the dome, and the sphere's area is 4π R².
 //
 // The power only sets how often a light is chosen. Any probability above 0
 // gives the same image in the end. A better probability gives less noise.
@@ -76,7 +114,8 @@
 // An emitter without power has the probability 0, and is never chosen. Its
 // color may be black, its intensity 0, its area 0 or its cone closed. Rays
 // still meet its shape, and see black. When no emitter has power, the table has
-// nothing to choose.
+// nothing to choose. A scene with nothing in it has R = 0. Its infinite
+// emitters have no power, and no surface to light either.
 //
 // Area in the world. A transform that scales evenly scales the area by one
 // factor. A transform that stretches a sphere makes an ellipsoid, whose area
@@ -87,6 +126,12 @@
 // true area. A rect and a disk have one normal, so one point gives their exact
 // area. A light that changes size while the shutter is open takes the mean of
 // its areas at its motion samples.
+//
+// Sources:
+// - Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering",
+//   4th edition, MIT Press, 2023, sections 12.4 and 12.5: the power of a
+//   distant light and of an infinite area light, from the scene's bounding
+//   sphere.
 
 #pragma once
 
@@ -95,11 +140,13 @@
 #include <span>
 #include <vector>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/single_source.h"
 #include "umbra/device/color.h"
 #include "umbra/device/light.h"
 #include "umbra/light/light_shapes.h"
+#include "umbra/math/box.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/reach.h"
 #include "umbra/math/scalar.h"
@@ -129,17 +176,39 @@ inline constexpr float kBrightest = 1e20F;
 // cosine, so no direction falls outside.
 inline constexpr float kNoCone = -2.0F;
 
-// One instance of a light with a shape, as the hot path reads it.
+// The kinds of emitter (see the file's description).
+enum class EmitterKind : std::uint8_t {
+  // A sphere, a rect, a disk or a cylinder, which rays meet.
+  kShape,
+  // A point, which no ray meets.
+  kPoint,
+  // A distant light, infinitely far.
+  kDistant,
+  // A dome, infinitely far all around.
+  kDome,
+};
+
+// One instance of a light, as the hot path reads it.
 struct Emitter {
-  // Its shape, in its own space.
+  // Its kind.
+  EmitterKind kind = EmitterKind::kShape;
+  // Its shape, in its own space. A point's is a sphere of radius 0, at its
+  // center. A distant light and a dome do not read it.
   LightShape shape;
-  // Its color times I 2ᴱ τ m / s, linear in ACEScg. Each channel lies within
-  // [0, kBrightest]. It is black for a light that emits nothing.
+  // Its color times its terms, linear in ACEScg. It is a radiance, in nits,
+  // for a shape, a dome or a distant light of angle above 0. It is an
+  // intensity, in candelas, for a point. It is an illuminance, in lux, for a
+  // distant light of angle 0. Each channel lies within [0, kBrightest]. It is
+  // black for a light that emits nothing.
   device::Color light;
   // The tint of its color temperature.
   spectrum::Blackbody blackbody;
   // The cosine of its cone's half-angle; kNoCone for none.
   float cone_cosine = kNoCone;
+  // 1 − cos θ, for a distant light of half-angle θ. It is 0 for a distant light
+  // of angle 0, and for every other kind. The difference is kept rather than
+  // the cosine, which rounds to 1 for the sun.
+  float spread = 0.0F;
   // Where its placements start in the table's placements. It has one placement
   // per motion sample, and the samples are equally spaced over the shutter.
   std::uint32_t first_placement = 0;
@@ -150,12 +219,30 @@ struct Emitter {
   math::Reach reach;
 };
 
+// Whether `emitter` is a delta: a light that one direction alone reaches from
+// a shaded point (include/umbra/sampling/sampled_density.h). A point is one,
+// and so is a distant light of angle 0.
+UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsDelta(const Emitter& emitter)
+    UMBRA_NONBLOCKING {
+  return emitter.kind == EmitterKind::kPoint ||
+         (emitter.kind == EmitterKind::kDistant && emitter.spread == 0.0F);
+}
+
 // Where an emitter is at one time: the transform of its space to the world.
 using Placement = math::Transformf<math::Light, math::World>;
 
+// The sphere that holds every surface of the scene, over the whole shutter.
+// An infinite emitter's power and its shadow rays depend on it.
+struct SceneSphere {
+  // Its center, in the world.
+  math::Pointf<math::World> center;
+  // R, its radius. It is 0 for a scene with no surface.
+  core::Meters<float> radius{0.0F};
+};
+
 // The emitters of a scene: a view of the arrays that a device holds.
 struct EmitterTable {
-  // Every instance of every light with a shape.
+  // Every instance of every light that emits.
   std::span<const Emitter> emitters;
   // The placements of every emitter, one emitter's after another's.
   std::span<const Placement> placements;
@@ -163,6 +250,11 @@ struct EmitterTable {
   // (include/umbra/sampling/discrete_choice.h). It is empty when no emitter
   // has power.
   std::span<const float> cumulative;
+  // The emitters that a ray which leaves the scene may see, by their indices:
+  // the domes, and the distant lights of angle above 0.
+  std::span<const std::uint32_t> infinite;
+  // The sphere around the scene.
+  SceneSphere scene;
 };
 
 // The arrays an EmitterTable views, filled light by light.
@@ -171,10 +263,15 @@ struct EmitterArrays {
   std::vector<Emitter> emitters;
   // See EmitterTable.
   std::vector<Placement> placements;
-  // The power of each emitter, Φ, in lumens.
+  // The power of each emitter, Φ, in lumens. An infinite emitter's is that of
+  // a scene of radius 1 m until FinishEmitters scales it by R².
   std::vector<double> powers;
   // See EmitterTable.
   std::vector<float> cumulative;
+  // See EmitterTable.
+  std::vector<std::uint32_t> infinite;
+  // See EmitterTable.
+  SceneSphere scene;
 
   // Returns the view of every array.
   [[nodiscard]] EmitterTable View() const UMBRA_LIFETIMEBOUND {
@@ -182,17 +279,24 @@ struct EmitterArrays {
         .emitters = emitters,
         .placements = placements,
         .cumulative = cumulative,
+        .infinite = infinite,
+        .scene = scene,
     };
   }
 };
 
+// Returns the sphere around `box`, which holds every surface of a scene. The
+// sphere has radius 0 at the origin for the empty box. Host code.
+[[nodiscard]] SceneSphere SphereAround(const math::Boxf<math::World>& box);
+
 // Adds to `arrays` one emitter for each instance of `light`, in their order.
-// Adds none when `light` has no shape that rays meet. Host code.
+// Adds none for a portal, which emits nothing. Host code.
 void AddEmitters(const device::Light& light, EmitterArrays& arrays);
 
-// Computes how likely each emitter of `arrays` is to be chosen, in proportion
-// to its power. Host code calls it once every light is added.
-void FinishEmitters(EmitterArrays& arrays);
+// Scales the power of the infinite emitters of `arrays` to `scene`. Then
+// computes how likely each emitter is to be chosen, in proportion to its
+// power. Host code calls it once every light is added.
+void FinishEmitters(EmitterArrays& arrays, const SceneSphere& scene);
 
 // Returns the emitter of `table` at `index`. The index is below the number of
 // emitters.
@@ -244,29 +348,46 @@ struct Departure {
   math::Directionf<math::World> toward;
 };
 
-// Returns L(λ, ω) of the file's description at `wavelengths`. It is the
-// radiance that `emitter`, placed by `to_world`, sends from a point as
-// `departure` says. It is in nits per unit of the spectrum of white.
-UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum RadianceOf(
-    const Emitter& emitter, const Placement& to_world,
-    const Departure& departure, const spectrum::PathWavelengths& wavelengths,
+// Returns the light of `emitter` at `wavelengths`, whatever its kind: its
+// color and its terms, times C(λ) K(λ) of the file's description. It is in
+// the emitter's unit per unit of the spectrum of white.
+UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum SpectrumOf(
+    const Emitter& emitter, const spectrum::PathWavelengths& wavelengths,
     const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
-  if (!(math::Cosine(departure.normal, departure.toward) > 0.0F)) {
-    return {};
-  }
-  if (emitter.cone_cosine > kNoCone) {
-    const math::Normalization<math::World, float> axis = math::Normalized(
-        to_world(math::Vectorf<math::Light>(0.0F, 0.0F, -1.0F)));
-    if (!(math::Cosine(axis.direction, departure.toward) >=
-          emitter.cone_cosine)) {
-      return {};
-    }
-  }
   const spectrum::SampledSpectrum color = spectrum::Uplift(
       emitter.light, spectrum::SpectralKind::kIlluminant, wavelengths, tables);
   return emitter.blackbody.temperature == spectrum::kWhiteTemperature
              ? color
              : color * spectrum::TintAt(emitter.blackbody, wavelengths);
+}
+
+// Whether `toward` lies within the cone of `emitter`, placed by `to_world`.
+// Every direction does for an emitter without a cone.
+UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsInCone(
+    const Emitter& emitter, const Placement& to_world,
+    const math::Directionf<math::World>& toward) UMBRA_NONBLOCKING {
+  if (!(emitter.cone_cosine > kNoCone)) {
+    return true;
+  }
+  const math::Normalization<math::World, float> axis =
+      math::Normalized(to_world(math::Vectorf<math::Light>(0.0F, 0.0F, -1.0F)));
+  return math::Cosine(axis.direction, toward) >= emitter.cone_cosine;
+}
+
+// Returns L(λ, ω) of the file's description at `wavelengths`. It is the
+// radiance that `emitter`, a shape placed by `to_world`, sends from a point as
+// `departure` says. It is in nits per unit of the spectrum of white. For a
+// point, whose departure's normal is its direction, it is the intensity sent
+// that way, in candelas.
+UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum RadianceOf(
+    const Emitter& emitter, const Placement& to_world,
+    const Departure& departure, const spectrum::PathWavelengths& wavelengths,
+    const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
+  if (!(math::Cosine(departure.normal, departure.toward) > 0.0F) ||
+      !IsInCone(emitter, to_world, departure.toward)) {
+    return {};
+  }
+  return SpectrumOf(emitter, wavelengths, tables);
 }
 
 // A point of an emitter that a ray met.

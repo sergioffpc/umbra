@@ -14,9 +14,10 @@
 // 3. A wave starts its paths at the camera. Its path i is the sample of
 //    pixel i modulo the block's pixels.
 // 4. The wave then bounces. It intersects the rays of the paths still going,
-//    shades what they met, and traces the shadow rays. A path that goes on
-//    queues itself for the next bounce. The wave bounces until no path goes
-//    on.
+//    shades what they met, and traces the shadow rays. A ray that meets
+//    nothing adds the light of the domes and distant lights, and its path
+//    ends. A path that goes on queues itself for the next bounce. The wave
+//    bounces until no path goes on.
 // 5. The wave adds each path's light to its pixel's sums. After the last
 //    wave, each pixel's mean goes into the device film.
 //
@@ -180,10 +181,51 @@ void AddFirstHit(const RenderState& state, const Ray& ray,
               hit->normal, BaseColorOf(state.held, *hit));
 }
 
+// The weight of `path`: its throughput, and the ratios its scattering
+// leaves.
+integrator::PathWeight WeightOf(const PathBuffer& paths, std::uint32_t path)
+    [[clang::nonblocking]] {
+  return {
+      .throughput = At(paths.throughputs, path),
+      .ratios = integrator::RatiosAfter(At(paths.scatterings, path)),
+  };
+}
+
+// The light that the infinite emitters send back along the ray of `path`,
+// which left the scene after `bounces` bounces. A camera's ray sees the light
+// whole. A ray that a BSDF drew weighs it against next event estimation from
+// the vertex the ray left.
+spectrum::SampledSpectrum LightOfEscape(const RenderState& state,
+                                        const PathBuffer& paths,
+                                        std::uint32_t path,
+                                        std::uint32_t bounces)
+    [[clang::nonblocking]] {
+  const light::EmitterTable table = state.held.emitters.View();
+  const Ray& ray = At(paths.rays, path);
+  const light::Escape escape{.direction = DirectionOf(ray), .time = ray.time};
+  spectrum::SampledSpectrum light;
+  for (const std::uint32_t emitter : table.infinite) {
+    const spectrum::SampledSpectrum radiance = light::InfiniteEmissionOf(
+        table, emitter, escape, At(paths.wavelengths, path), TablesOf(state));
+    if (integrator::IsBlack(radiance)) {
+      continue;
+    }
+    const sampling::SpectralDensity<integrator::DirectionDensity> density =
+        bounces == 0
+            ? sampling::SpectralDensity(integrator::DirectionDensity())
+            : light::DensityToward(table, emitter, ray.time, escape.direction);
+    light = light + integrator::LightMet(WeightOf(paths, path),
+                                         At(paths.scatterings, path), radiance,
+                                         density);
+  }
+  return light;
+}
+
 // Stage 2: traces the ray of each path that goes on, after `bounces`
 // bounces. Queues what each ray meets, in the place of the paths that go
-// on. A camera ray, of no bounce, also adds its hit's distance, normal and
-// base color to its pixel's sums.
+// on. A ray that meets nothing leaves the scene, and adds the light of the
+// infinite emitters it sees to its path. A camera ray, of no bounce, also
+// adds its hit's distance, normal and base color to its pixel's sums.
 void IntersectPaths(const RenderState& state, const Wave& wave,
                     PathBuffer& paths, std::uint32_t bounces)
     [[clang::nonblocking]] {
@@ -199,6 +241,9 @@ void IntersectPaths(const RenderState& state, const Wave& wave,
     }
     if (hit.has_value()) {
       Push(paths.hits, path, *hit);
+    } else {
+      spectrum::SampledSpectrum& light = At(paths.light, path);
+      light = light + LightOfEscape(state, paths, path, bounces);
     }
   }
 }
@@ -252,16 +297,6 @@ enum class PathFate : std::uint8_t {
   // The path goes on, along the ray it holds.
   kGoesOn,
 };
-
-// The weight of `path`: its throughput, and the ratios its scattering
-// leaves.
-integrator::PathWeight WeightOf(const PathBuffer& paths, std::uint32_t path)
-    [[clang::nonblocking]] {
-  return {
-      .throughput = At(paths.throughputs, path),
-      .ratios = integrator::RatiosAfter(At(paths.scatterings, path)),
-  };
-}
 
 // What the emitter that the ray of `path` met at `hit` adds to the path's
 // light, after `bounces` bounces. A camera's ray sees the light whole. A ray

@@ -14,6 +14,8 @@
 // - A moving light follows its motion samples over the shutter.
 // - A light is chosen in proportion to its power. A light that emits nothing,
 //   or has no area, is never chosen.
+// - A point holds its sphere's intensity, and a distant light and a dome their
+//   own units. Each kind has its power, an infinite one from the scene's size.
 
 #include "umbra/light/emitter.h"
 
@@ -21,14 +23,17 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <initializer_list>
 #include <memory>
 #include <numbers>
+#include <vector>
 
 #include "placed_light.h"
 #include "umbra/core/quantity.h"
 #include "umbra/device/emission.h"
 #include "umbra/device/light.h"
+#include "umbra/math/box.h"
 #include "umbra/math/direction.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
@@ -66,7 +71,7 @@ EmitterArrays ArraysOf(std::initializer_list<const device::Light*> lights) {
   for (const device::Light* const light : lights) {
     AddEmitters(*light, arrays);
   }
-  FinishEmitters(arrays);
+  FinishEmitters(arrays, {});
   return arrays;
 }
 
@@ -245,14 +250,119 @@ TEST(EmitterTest, IsNeverChosenWithoutLightOrArea) {
   EXPECT_TRUE(none.cumulative.empty());
 }
 
-// Only a light with a shape that rays meet adds an emitter. A distant light
-// and a dome add none.
-TEST(EmitterTest, HoldsOnlyLightsWithAShape) {
-  const PlacedLight sun(device::Light::Distant{}, {ToWorld()});
+// Every light but a portal adds an emitter per instance. The infinite ones a
+// ray may see are listed apart: the dome, and the distant light of angle
+// above 0. A distant light of angle 0 is not, since no ray meets its one
+// direction.
+TEST(EmitterTest, ListsTheInfiniteEmittersThatRaysSee) {
+  const PlacedLight parallel(device::Light::Distant{}, {ToWorld()});
+  const PlacedLight sun(
+      device::Light::Distant{.angular_diameter = core::Radians<double>(0.01)},
+      {ToWorld()});
   const PlacedLight sky(device::Light::Dome{}, {ToWorld()});
+  const PlacedLight window(device::Light::Portal{}, {ToWorld()});
   const PlacedLight sphere(kSphere, {ToWorld()});
-  EXPECT_EQ(ArraysOf({&sun.light, &sky.light, &sphere.light}).emitters.size(),
-            1U);
+  const EmitterArrays arrays = ArraysOf(
+      {&parallel.light, &sun.light, &sky.light, &window.light, &sphere.light});
+  ASSERT_EQ(arrays.emitters.size(), 4U);
+  EXPECT_EQ(arrays.emitters.at(0).kind, EmitterKind::kDistant);
+  EXPECT_EQ(arrays.emitters.at(2).kind, EmitterKind::kDome);
+  EXPECT_EQ(arrays.emitters.at(3).kind, EmitterKind::kShape);
+  EXPECT_EQ(arrays.infinite, (std::vector<std::uint32_t>{1, 2}));
+}
+
+// A sphere treated as a point, or of radius 0, is a point. Its intensity is
+// the sphere's, J = L π r², with r its radius in the world: a sphere of
+// 0.5 m scaled twice has r = 1 m. Normalized, J = L / 4 whatever r is. A
+// sphere of radius 0 that is not normalized emits nothing.
+TEST(EmitterTest, GivesAPointTheIntensityOfItsSphere) {
+  PlacedLight bulb(device::Light::Sphere{.radius = Meters(0.5),
+                                         .kind = device::SphereKind::kPoint},
+                   {ToWorld::Scaling(2.0, 2.0, 2.0)});
+  bulb.light.intensity = 3.0F;
+  EXPECT_EQ(ArraysOf({&bulb.light}).emitters.at(0).kind, EmitterKind::kPoint);
+  EXPECT_NEAR(LuminanceOf(bulb.light), 3.0 * kPi, 1e-5);
+  bulb.light.normalization = device::Normalization::kNormalized;
+  EXPECT_FLOAT_EQ(LuminanceOf(bulb.light), 0.75F);
+
+  PlacedLight tiny(device::Light::Sphere{.radius = Meters(0.0)}, {ToWorld()});
+  tiny.light.intensity = 3.0F;
+  EXPECT_EQ(ArraysOf({&tiny.light}).emitters.at(0).kind, EmitterKind::kPoint);
+  EXPECT_EQ(LuminanceOf(tiny.light), 0.0F);
+  tiny.light.normalization = device::Normalization::kNormalized;
+  EXPECT_FLOAT_EQ(LuminanceOf(tiny.light), 0.75F);
+}
+
+// A distant light of angle 0 holds its illuminance, normalized or not. A
+// distant light of half-angle 30° holds its radiance. Normalized, it divides
+// by π sin² 30° = π/4, so a surface facing it receives its intensity in lux.
+// A dome ignores normalize.
+TEST(EmitterTest, NormalizesAnInfiniteLightByItsSolidAngle) {
+  PlacedLight parallel(device::Light::Distant{}, {ToWorld()});
+  parallel.light.intensity = 2.0F;
+  EXPECT_FLOAT_EQ(LuminanceOf(parallel.light), 2.0F);
+  parallel.light.normalization = device::Normalization::kNormalized;
+  EXPECT_FLOAT_EQ(LuminanceOf(parallel.light), 2.0F);
+
+  PlacedLight wide(device::Light::Distant{.angular_diameter =
+                                              core::Radians<double>(kPi / 3.0)},
+                   {ToWorld()});
+  wide.light.intensity = 2.0F;
+  EXPECT_FLOAT_EQ(LuminanceOf(wide.light), 2.0F);
+  wide.light.normalization = device::Normalization::kNormalized;
+  EXPECT_NEAR(LuminanceOf(wide.light), 8.0 / kPi, 1e-5);
+
+  PlacedLight sky(device::Light::Dome{}, {ToWorld()});
+  sky.light.normalization = device::Normalization::kNormalized;
+  EXPECT_FLOAT_EQ(LuminanceOf(sky.light), 1.0F);
+}
+
+// The power of each kind, for a scene of radius R = 2 m:
+//
+// - a point of J = 1: 4π, and π within a cone of 60°, which lets through
+//   (1 − cos 60°) / 2 = 1/4;
+// - a distant light of 2 lux at angle 0: π R² · 2 = 8π;
+// - a distant light of 2 nits within 30°: π R² · π · 2 sin² 30° = 2π²;
+// - a dome of 1 nit: 4π R² · π = 16π².
+TEST(EmitterTest, CountsThePowerOfEachKind) {
+  PlacedLight bulb(device::Light::Sphere{.radius = Meters(0.0)}, {ToWorld()});
+  bulb.light.intensity = 4.0F;
+  bulb.light.normalization = device::Normalization::kNormalized;
+  PlacedLight spot(device::Light::Sphere{.radius = Meters(0.0)}, {ToWorld()});
+  spot.light.intensity = 4.0F;
+  spot.light.normalization = device::Normalization::kNormalized;
+  spot.light.cone_angle = core::Radians<float>(std::numbers::pi_v<float> / 3);
+  PlacedLight parallel(device::Light::Distant{}, {ToWorld()});
+  parallel.light.intensity = 2.0F;
+  PlacedLight wide(device::Light::Distant{.angular_diameter =
+                                              core::Radians<double>(kPi / 3.0)},
+                   {ToWorld()});
+  wide.light.intensity = 2.0F;
+  const PlacedLight sky(device::Light::Dome{}, {ToWorld()});
+  EmitterArrays arrays;
+  for (const device::Light* const light :
+       std::initializer_list<const device::Light*>{&bulb.light, &spot.light,
+                                                   &parallel.light, &wide.light,
+                                                   &sky.light}) {
+    AddEmitters(*light, arrays);
+  }
+  FinishEmitters(arrays, {.center = {}, .radius = core::Meters<float>(2.0F)});
+  EXPECT_NEAR(arrays.powers.at(0), 4.0 * kPi, 1e-4);
+  EXPECT_NEAR(arrays.powers.at(1), kPi, 1e-4);
+  EXPECT_NEAR(arrays.powers.at(2), 8.0 * kPi, 1e-4);
+  EXPECT_NEAR(arrays.powers.at(3), 2.0 * kPi * kPi, 1e-4);
+  EXPECT_NEAR(arrays.powers.at(4), 16.0 * kPi * kPi, 1e-4);
+}
+
+// The sphere around a box has the box's center, and half its diagonal for
+// radius. The box from (−1, 0, 0) to (3, 2, 4) has a diagonal of 6 m. The
+// empty box gives a sphere of radius 0.
+TEST(EmitterTest, PutsASphereAroundTheScene) {
+  const SceneSphere sphere =
+      SphereAround({{-1.0F, 0.0F, 0.0F}, {3.0F, 2.0F, 4.0F}});
+  EXPECT_EQ(sphere.center, math::Pointf<math::World>(1.0F, 1.0F, 2.0F));
+  EXPECT_FLOAT_EQ(sphere.radius.Value(), 3.0F);
+  EXPECT_EQ(SphereAround({}).radius.Value(), 0.0F);
 }
 
 }  // namespace

@@ -128,7 +128,7 @@ double MeanLight(std::initializer_list<const device::Light*> lights,
   for (const device::Light* const light : lights) {
     light::AddEmitters(*light, arrays);
   }
-  light::FinishEmitters(arrays);
+  light::FinishEmitters(arrays, {});
   const spectrum::PathWavelengths wavelengths =
       spectrum::SampleWavelengths(0.4F);
   const LightAlone bsdf(material::Lambert<math::World>(

@@ -56,6 +56,10 @@ template <typename From, typename To>
 // fields are 0.
 [[nodiscard]] RTCBounds EmbreeBounds(const math::Boxf<math::Light>& bounds);
 
+// The box that Embree's `bounds` of a scene of instances hold, in the world.
+// Embree gives an empty scene a box whose min corner lies above its max.
+[[nodiscard]] math::Boxf<math::World> WorldBox(const RTCBounds& bounds);
+
 // Sets the range `ray` is traced over: tnear to `t_min` and tfar to `t_max`.
 // Both ends are included.
 inline void SetRange(RTCRay& ray, math::RayParameter<float> t_min,
