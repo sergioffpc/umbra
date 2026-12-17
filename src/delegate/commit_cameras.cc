@@ -12,6 +12,8 @@
 //    shutter changed. Otherwise it stays as the devices hold it.
 // 4. Once every product has indexed its camera, the commit removes the
 //    held cameras that none indexed, and frees their ids.
+// 5. The commit warns of the cameras indexed whose exposure scale is
+//    ignored. The ledger logs each warning once a render.
 
 #include "commit_cameras.h"
 
@@ -19,8 +21,10 @@
 
 #include <expected>
 #include <format>
+#include <string>
 #include <string_view>
 
+#include "commit_warnings.h"
 #include "hydra.h"
 #include "ledger.h"
 #include "motion_samples.h"
@@ -67,6 +71,11 @@ std::expected<device::CameraId, Error> Cameras::Index(const pxr::SdfPath& path,
     changes_->UpdateCamera(camera_id, camera.camera());
   }
   motion_->Add(path, camera.motion_outcome());
+  if (const auto fault = camera.ExposureFault(); fault.has_value()) {
+    exposure_faults_.push_back(
+        std::format("camera {}: {}; rendered at an exposure scale of 1",
+                    path.GetString(), *fault));
+  }
   seen_.emplace(path, camera_id);
   return camera_id;
 }
@@ -75,6 +84,12 @@ void Cameras::RemoveUnseen() {
   ledger_->cameras.RemoveMissing(seen_, [this](const HeldCamera& held) {
     changes_->RemoveCamera(held.id);
   });
+}
+
+void Cameras::Report(Warnings& warnings) const {
+  for (const std::string& fault : exposure_faults_) {
+    warnings.Warn(fault);
+  }
 }
 
 }  // namespace umbra::delegate::internal

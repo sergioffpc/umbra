@@ -10,6 +10,8 @@
 //
 // A depth may be infinite. A debug build aborts on any other value that is
 // not finite.
+//
+// A camera's exposure scales the color, and no other value.
 
 #include "umbra/film/accumulation.h"
 
@@ -173,6 +175,25 @@ TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
                    .normal = {}},
                   {.before = 9, .batch = 3}, 0, layout, film);
   EXPECT_EQ(film, (std::vector<float>{4.0F, 1.0F}));
+}
+
+// A camera's exposure scales the light, and nothing else. An exposure of 4
+// takes a color of (1, 2, 3) to (4, 8, 12). The alpha, the albedo, the
+// depth and the normal describe the scene, and stay as they are.
+TEST(ExposedTest, ScalesTheColorAlone) {
+  const PixelValue value{
+      .color = {.xyz = {1.0F, 2.0F, 3.0F}},
+      .alpha = 0.5F,
+      .albedo = {0.1F, 0.2F, 0.3F},
+      .depth = core::Meters<float>(7.0F),
+      .normal = {0.0F, 0.6F, 0.8F},
+  };
+  const PixelValue exposed = Exposed(value, 4.0F);
+  EXPECT_EQ(exposed.color.xyz, (std::array{4.0F, 8.0F, 12.0F}));
+  EXPECT_EQ(exposed.alpha, 0.5F);
+  EXPECT_EQ(exposed.albedo, value.albedo);
+  EXPECT_EQ(exposed.depth, core::Meters<float>(7.0F));
+  EXPECT_EQ(exposed.normal, value.normal);
 }
 
 }  // namespace

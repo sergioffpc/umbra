@@ -491,6 +491,72 @@ TEST(SessionTest, AnEmptyViewShowsTheDome) {
               LuminanceTolerance(0.8, 0.8, kSamples));
 }
 
+// The stage of a plane under a dome, seen by a camera whose own
+// `attributes` are added, such as its exposure.
+std::string DomeStageSeenWith(std::string_view attributes) {
+  std::string stage = StageText(Projection::kOrthographic, -1000.0, 16, R"(
+    def DomeLight "sky"
+    {
+        float inputs:intensity = 0.8
+    })");
+  const std::string_view clipping = "float2 clippingRange = (1, 100000)";
+  const std::size_t at = stage.find(clipping);
+  EXPECT_NE(at, std::string::npos);
+  stage.insert(at + clipping.size(), std::format("\n        {}", attributes));
+  return stage;
+}
+
+// Expects each of `exposed` to be `scale` times the same float of `plain`,
+// up to the rounding of the product.
+void ExpectScaled(std::span<const float> exposed, std::span<const float> plain,
+                  float scale) {
+  ASSERT_EQ(exposed.size(), plain.size());
+  for (std::size_t index = 0; index < plain.size(); ++index) {
+    EXPECT_FLOAT_EQ(exposed[index], scale * plain[index]) << index;
+  }
+}
+
+// A camera's physical exposure scales the light that reaches the film. An
+// exposure of 1 stop doubles every pixel's light, sample for sample. The
+// alpha, the albedo, the depth and the normal hold no light, and stay as
+// they are.
+TEST(SessionTest, TheCamerasExposureScalesTheLightAndNothingElse) {
+  const auto plain = Rendered(DomeStageSeenWith(""));
+  const auto exposed = Rendered(DomeStageSeenWith("float exposure = 1"));
+  ASSERT_NE(plain, nullptr);
+  ASSERT_NE(exposed, nullptr);
+  const std::vector<float> color = PixelsOf(*plain, "color");
+  const std::vector<float> exposed_color = PixelsOf(*exposed, "color");
+  ASSERT_EQ(exposed_color.size(), color.size());
+  for (std::size_t index = 0; index < color.size(); ++index) {
+    const float scale = index % kColorChannels == 3 ? 1.0F : 2.0F;
+    EXPECT_FLOAT_EQ(exposed_color.at(index), scale * color.at(index)) << index;
+  }
+  EXPECT_GT(color.at(1), 0.0F);
+  for (const std::string_view var : {"albedo", "normal", "depth"}) {
+    ExpectScaled(exposed->Pixels(var), plain->Pixels(var), 1.0F);
+  }
+}
+
+// An exposure f-stop of 0 makes the exposure scale infinite. The camera
+// renders at a scale of 1, with one warning that names the camera and the
+// attribute.
+TEST(SessionTest, AnExposureFStopOfZeroWarnsAndRendersUnexposed) {
+  const auto plain = Rendered(DomeStageSeenWith(""));
+  ASSERT_NE(plain, nullptr);
+  auto render =
+      StageRender::Open(DomeStageSeenWith("float exposure:fStop = 0"));
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  const core::testing::LogCapture logged;
+  const auto frame = (*render)->RenderFrame();
+  const std::string lines = logged.Text();
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  EXPECT_EQ(logged.CountAt(core::LogLevel::kWarning), 1U) << lines;
+  EXPECT_TRUE(lines.contains("/World/camera")) << lines;
+  EXPECT_TRUE(lines.contains("exposure:fStop")) << lines;
+  ExpectScaled((*render)->Pixels("color"), plain->Pixels("color"), 1.0F);
+}
+
 // A stage that names no RenderSettings prim is refused, when the caller
 // gives none either. The error uses the render's wording, which says how to
 // name one.

@@ -121,6 +121,26 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
   return {};
 }
 
+// `value` as a camera of exposure scale `exposure_scale` records it. The
+// exposure scales the light that reaches the film, and nothing else. So it
+// scales the color, the one quantity of a PixelValue that holds light. The
+// alpha, the albedo, the depth and the normal describe the scene, and stay
+// as they are. Every var of light then scales alike, so light vars that
+// split the color still sum to it.
+//
+// The scale is finite and positive. The render delegate gives 1 for a
+// camera whose exposure is not (src/delegate/camera_prim.h).
+UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue Exposed(
+    PixelValue value, float exposure_scale) UMBRA_NONBLOCKING {
+  UMBRA_EXPECTS(math::IsFinite(exposure_scale) && exposure_scale > 0.0F,
+                "the render delegate gives a camera of an invalid exposure a "
+                "scale of 1");
+  for (float& channel : value.color.xyz) {
+    channel *= exposure_scale;
+  }
+  return value;
+}
+
 namespace accumulation_internal {
 
 // Whether every one of `numbers` is finite.

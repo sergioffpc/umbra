@@ -16,7 +16,8 @@
 //    b. Shift the aperture by the aperture offset.
 //    c. For a perspective camera, divide the aperture by the focal length.
 //       That moves the film to the plane z = −1.
-// 2. Copy the clipping range and the motion blur switch.
+// 2. Copy the clipping range, the motion blur switch and the exposure
+//    scale.
 // 3. Compute the frame's time within the shutter, −open / (close − open),
 //    clamped to the shutter.
 // 4. Give the model a lens of radius F / (2N) and the focus distance. That
@@ -245,6 +246,7 @@ CameraModel MakeCameraModel(const device::Camera& camera,
       .far = core::Meters<float>(camera.clipping_range.at(1)),
       .motion_blur = frame.motion_blur,
       .frame_time = FrameTime(frame.shutter),
+      .exposure_scale = camera.exposure_scale,
   };
   SetLens(camera, frame.depth_of_field, model);
   const std::span<const math::Transformd<math::Camera, math::World>>

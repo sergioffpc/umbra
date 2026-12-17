@@ -238,7 +238,9 @@ extern "C" __global__ void __raygen__placeholder() {
     return umbra::device::gpu::backend::TraceRay(ray);
   };
   umbra::film::AccumulatePixel(
-      umbra::integrator::PlaceholderPixel(sampling, column, row, trace),
+      umbra::film::Exposed(
+          umbra::integrator::PlaceholderPixel(sampling, column, row, trace),
+          params.camera.exposure_scale),
       {.before = params.rendered, .batch = params.passes.size()},
       umbra::device::PixelIndex(params.window, column, row), params.layout,
       {reinterpret_cast<float*>(params.film), params.layout.floats});

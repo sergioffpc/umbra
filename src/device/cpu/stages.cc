@@ -19,7 +19,8 @@
 //    ends. A path that goes on queues itself for the next bounce. The wave
 //    bounces until no path goes on.
 // 5. The wave adds each path's light to its pixel's sums. After the last
-//    wave, each pixel's mean goes into the device film.
+//    wave, each pixel's mean, exposed by the camera, goes into the device
+//    film.
 //
 // A path that ends keeps its slot, and its light, until the wave gathers it.
 // The next wave starts every slot anew. A pixel adds its samples in the order
@@ -444,7 +445,9 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
   for (std::uint32_t index = 0; index < block.pixels; ++index) {
     const Pixel pixel = PixelOf(block, index);
     film::AccumulatePixel(
-        At(paths.sums, index).MeanOver(inputs.passes.size()), inputs.counts,
+        film::Exposed(At(paths.sums, index).MeanOver(inputs.passes.size()),
+                      inputs.camera.exposure_scale),
+        inputs.counts,
         device::PixelIndex(inputs.window, pixel.column, pixel.row),
         inputs.layout, film);
   }

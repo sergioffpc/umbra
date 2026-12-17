@@ -120,7 +120,8 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
   const device::PixelWindow window{
       .x_min = 0, .y_min = 0, .x_end = 32, .y_end = 1};
   film::AccumulatePixel(
-      PlaceholderPixel(sampling, column, 0, trace),
+      film::Exposed(PlaceholderPixel(sampling, column, 0, trace),
+                    model->exposure_scale),
       {.before = 1, .batch = sampling.passes.size()},
       device::PixelIndex(window, column, 0), *layout,
       {out, device::PixelIndex(window, window.x_end - 1, 0) + 1});

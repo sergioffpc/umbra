@@ -20,6 +20,7 @@ Public headers (`include/umbra/film/`):
 - `accumulation.h`: `PixelValue`, the mean of a batch of a pixel's samples.
   A `PixelValue` holds one value per quantity a render var holds, with its
   light in CIE XYZ. `ChannelsOf` returns the channels that a `PixelValue`
-  gives one var, as `PixelChannels`. `AccumulatePixel` takes a `PixelValue`
-  into each plane of the film by the running mean, weighted by the pixel's
-  own count.
+  gives one var, as `PixelChannels`. `Exposed` scales the light of a
+  `PixelValue` by the camera's exposure. `AccumulatePixel` takes a
+  `PixelValue` into each plane of the film by the running mean, weighted by
+  the pixel's own count.

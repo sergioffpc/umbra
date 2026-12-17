@@ -13,7 +13,8 @@
 //    equally spaced times over it (see src/delegate/motion_samples.h).
 // 3. Converted scales every length into meters, the translations of the
 //    transforms among them. The f-number and the exposure scale have no
-//    unit, and stay as they are.
+//    unit, and stay as they are. An exposure scale that is not finite and
+//    positive becomes 1 (ExposureFault).
 
 #include "camera_prim.h"
 
@@ -25,7 +26,11 @@
 #include <pxr/usd/sdf/path.h>
 
 #include <array>
+#include <cmath>
+#include <format>
+#include <optional>
 #include <span>
+#include <string>
 
 #include "gf.h"
 #include "host_copy.h"
@@ -50,7 +55,15 @@ void CameraPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
                       pxr::HdRenderParam* UMBRA_NULLABLE render_param,
                       pxr::HdDirtyBits* dirty_bits) {
   const SyncTimer timer(counter_, render::PrimType::kCamera);
+  // HdCamera::Sync clears the bits.
+  const pxr::HdDirtyBits bits = *dirty_bits;
   pxr::HdCamera::Sync(scene_delegate, render_param, dirty_bits);
+  if ((bits & pxr::HdCamera::DirtyParams) != 0U && !GetId().IsEmpty()) {
+    exposure_f_stop_ =
+        scene_delegate
+            ->GetCameraParamValue(GetId(), pxr::HdCameraTokens->exposureFStop)
+            .GetWithDefault<float>(1.0F);
+  }
   const host::Shutter shutter{
       .open = GetShutterOpen(),
       .close = GetShutterClose(),
@@ -65,6 +78,20 @@ void CameraPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
 
 math::Transformd<math::Camera, math::World> CameraPrim::CameraToWorld() const {
   return TransformOf<math::Camera, math::World>(GetTransform());
+}
+
+std::optional<std::string> CameraPrim::ExposureFault() const {
+  if (exposure_f_stop_ == 0.0F) {
+    return "exposure:fStop is 0";
+  }
+  const float scale = GetLinearExposureScale();
+  if (std::isfinite(scale) && scale > 0.0F) {
+    return std::nullopt;
+  }
+  return std::format(
+      "exposure, exposure:time, exposure:iso, exposure:fStop and "
+      "exposure:responsivity give a scale of {}",
+      scale);
 }
 
 host::Camera CameraPrim::Converted(
@@ -98,7 +125,8 @@ host::Camera CameraPrim::Converted(
       .clipping_range = {meters(clipping.GetMin()), meters(clipping.GetMax())},
       .f_stop = static_cast<double>(GetFStop()),
       .focus_distance = meters(GetFocusDistance()),
-      .exposure_scale = GetLinearExposureScale(),
+      .exposure_scale =
+          ExposureFault().has_value() ? 1.0F : GetLinearExposureScale(),
   };
 }
 
