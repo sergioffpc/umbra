@@ -14,6 +14,13 @@ line. You give it a USD stage. Umbra renders the render products that the
 stage's render settings describe, frame by frame. It writes each product as
 an OpenEXR file, with its color, albedo, normals, depth and denoised color.
 
+![A scene rendered by umbra's latest release](docs/images/showcase.png)
+
+This image shows what the latest release renders. Each release renders
+[examples/showcase.usda](examples/showcase.usda) again, and the scene grows
+with what the release adds. The image is the denoised color, through the
+ACES 2.0 SDR view for sRGB.
+
 Umbra renders on every NUMA node of the machine at once, or on the ones you
 choose. You can watch the frames clear up, pass by pass, in
 [tev](https://github.com/Tom94/tev). Umbra's lights behave as real lights

@@ -1432,6 +1432,64 @@ def sbom(options: Options) -> list[Step]:
     return [Call("forge.sbom", [options.sbom, "--output", options.output])]
 
 
+# The README's showcase image: the denoised color of the showcase scene's
+# product, rendered by the release preset into its own run directory root,
+# through OCIO's ACES 2.0 SDR view for an sRGB display.
+SHOWCASE_SCENE = "examples/showcase.usda"
+SHOWCASE_ROOT = BUILD_DIR / "showcase"
+SHOWCASE_PRODUCT = "showcase/final/default/showcase.exr"
+SHOWCASE_IMAGE = "docs/images/showcase.png"
+SHOWCASE_VIEW = ("sRGB - Display", "ACES 2.0 - SDR 100 nits (Rec.709)")
+
+
+def showcase(options: Options) -> list[Step]:
+    """Returns the steps that render the README's showcase image.
+
+    The release preset builds umbra, which renders the showcase scene into
+    build/showcase. oiiotool then takes the product's denoised color, from
+    ACEScg to sRGB, into an 8-bit PNG.
+    """
+    umbra = BUILD_DIR / Preset.RELEASE / "bin" / "umbra"
+    root = relative(SHOWCASE_ROOT)
+    return [
+        Program(
+            ["cmake", "--preset", Preset.RELEASE, *options.configure_flags()]
+        ),
+        Program(
+            [
+                "cmake",
+                "--build",
+                "--preset",
+                Preset.RELEASE,
+                "--target",
+                "umbra",
+                *options.build_flags(),
+            ]
+        ),
+        Program(["rm", "-rf", root]),
+        Program(
+            [relative(umbra), "render", f"--root={root}", SHOWCASE_SCENE],
+            UMBRA_ENV,
+        ),
+        Program(
+            [
+                "oiiotool",
+                f"{root}/{SHOWCASE_PRODUCT}",
+                "--ch",
+                "R=denoised.R,G=denoised.G,B=denoised.B",
+                "--iscolorspace",
+                "ACEScg",
+                "--ociodisplay",
+                *SHOWCASE_VIEW,
+                "-d",
+                "uint8",
+                "-o",
+                SHOWCASE_IMAGE,
+            ]
+        ),
+    ]
+
+
 def release_branch(options: Options) -> list[Step]:
     """Returns the step that checks a release or hotfix branch."""
     branch = [] if options.branch is None else ["--branch", options.branch]
@@ -2751,6 +2809,22 @@ RELEASE = Command(
     "release",
     "Check and publish a release.",
     (
+        Flavor(
+            "Render the README's showcase image, docs/images/showcase.png,"
+            " from examples/showcase.usda.",
+            showcase,
+            "--showcase",
+            flag=switch(
+                "--showcase", "", "render the showcase scene into its image"
+            ),
+            details=(
+                "Builds umbra with the release preset and renders the scene"
+                " into build/showcase on every device of the machine. The"
+                " image is the denoised color of its product, converted from"
+                " ACEScg to sRGB through OCIO's ACES 2.0 SDR view."
+            ),
+            args=(VERBOSE,),
+        ),
         Flavor(
             "Check the version, changelog and tags of a release or hotfix"
             " branch.",
