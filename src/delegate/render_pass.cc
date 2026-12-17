@@ -177,6 +177,7 @@ std::vector<render::DeviceRenderStatistics> DevicesOf(
         .batch_time = MeanBatchTime(run.batches),
         .time = run.time,
         .waiting = run.batches.waited(),
+        .dropped_samples = run.batches.dropped(),
     });
     passes.push_back(counted.back().passes);
   }

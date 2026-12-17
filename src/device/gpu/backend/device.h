@@ -99,8 +99,9 @@ class ModuleDevice {
 
   // Renders the passes of `batch` in one launch, and waits for the launch.
   // The samples go into the device film of the product prepared. That device
-  // film already holds `rendered` passes.
-  [[nodiscard]] backend::Result<void> RenderPasses(
+  // film already holds `rendered` passes. Gives the samples dropped as not
+  // finite.
+  [[nodiscard]] backend::Result<std::uint64_t> RenderPasses(
       const device::PassBatch& batch, std::uint32_t rendered);
 
   // Copies the device film of the product prepared into `film`, in host

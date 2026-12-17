@@ -48,6 +48,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "paths.h"
@@ -185,6 +186,17 @@ void PreparePaths(RenderState& state, std::string_view name) {
   LogNode(name, "paths", state.paths.front().get());
 }
 
+// The samples that the threads of `state` dropped since the last call. Each
+// thread's count starts again from 0. Runs between two batches, when no
+// thread renders.
+std::uint64_t TakeDropped(const RenderState& state) {
+  std::uint64_t dropped = 0;
+  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
+    dropped += std::exchange(paths->dropped, 0);
+  }
+  return dropped;
+}
+
 }  // namespace
 
 std::unique_ptr<RenderState> MakeRenderState(std::string_view name,
@@ -234,6 +246,7 @@ std::expected<void, core::Error> RenderBatches(
         tbb::parallel_for(tiles, [&read, film](const TileRange& range) {
           RenderTiles(read, PathsOfThisThread(read), film, range);
         });
+        passes.log->Dropped(TakeDropped(state));
         return hand_off.AfterBatch(batch, copy);
       },
       [&] { return hand_off.BeforeWait(copy); });

@@ -211,6 +211,16 @@ struct FrameReport {
 // The summary line of `report`. See the file description.
 [[nodiscard]] std::string SummaryLine(const FrameReport& report);
 
+// The warning of the samples that the devices of `report` dropped as not
+// finite: their total, and the device that dropped the most. Empty when they
+// dropped none. A sample dropped comes from a fault in a shader or the
+// scene, which no setting of the run tunes. So it is a warning, not a hint:
+//
+//   Frame 1001: 37 samples dropped as NaN or infinite (most on render node 2
+//   (render-02) cpu1)
+[[nodiscard]] std::optional<std::string> DroppedSamplesWarning(
+    const FrameReport& report);
+
 // The entry of `node` in `render_nodes` of the report's object. It holds
 // every raw figure of the render node, device by device, and what the
 // coordinator measured. A lost render node's entry holds `lost: true` and

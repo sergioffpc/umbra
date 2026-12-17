@@ -15,9 +15,10 @@
 //
 // A device accumulates a pixel in three steps:
 //
-// 1. The integrator renders the pixel over a batch of m sample passes. It
-//    sums the pixel's m samples in registers.
-// 2. The integrator hands their mean over as a PixelValue. A PixelValue
+// 1. The integrator renders the pixel over a batch of sample passes. It
+//    sums the pixel's samples in registers. It drops a sample that is not
+//    finite, and keeps the other m (include/umbra/integrator/pixel_sums.h).
+// 2. The integrator hands the mean of the m over as a PixelValue. A PixelValue
 //    holds one value per quantity a render var can hold
 //    (include/umbra/device/image.h).
 // 3. AccumulatePixel takes the PixelValue into every plane of the film at
@@ -27,9 +28,9 @@
 //    (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
 //
 // A NaN, once taken in, stays in a pixel's mean for good. So does an
-// infinity, except the depth of a ray that meets nothing. So AccumulatePixel
-// expects finite values, apart from such a depth. A PixelValue itself may
-// hold any value, so a sample can be judged before the film takes it in.
+// infinity, except the depth of a ray that meets nothing. So the integrator
+// drops such a sample before it sums it, and AccumulatePixel expects finite
+// values, apart from such a depth.
 
 #pragma once
 
@@ -121,6 +122,26 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
   return {};
 }
 
+// `value` as a camera of exposure scale `exposure_scale` records it. The
+// exposure scales the light that reaches the film, and nothing else. So it
+// scales the color, the one quantity of a PixelValue that holds light. The
+// alpha, the albedo, the depth and the normal describe the scene, and stay
+// as they are. Every var of light then scales alike, so light vars that
+// split the color still sum to it.
+//
+// The scale is finite and positive. The render delegate gives 1 for a
+// camera whose exposure is not (src/delegate/camera_prim.h).
+UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue Exposed(
+    PixelValue value, float exposure_scale) UMBRA_NONBLOCKING {
+  UMBRA_EXPECTS(math::IsFinite(exposure_scale) && exposure_scale > 0.0F,
+                "the render delegate gives a camera of an invalid exposure a "
+                "scale of 1");
+  for (float& channel : value.color.xyz) {
+    channel *= exposure_scale;
+  }
+  return value;
+}
+
 namespace accumulation_internal {
 
 // Whether every one of `numbers` is finite.
@@ -158,6 +179,15 @@ UMBRA_HOST_DEVICE inline void UpdatePixel(
   }
 }
 
+// The weights of a pixel's update, from its `own` counts. A pixel of no
+// sample at all takes the value whole, as one of 1 would.
+UMBRA_HOST_DEVICE [[nodiscard]] inline device::PassCounts WeightsOf(
+    const device::PassCounts& own) UMBRA_NONBLOCKING {
+  return own.before + own.batch == 0
+             ? device::PassCounts{.before = 0, .batch = 1}
+             : own;
+}
+
 }  // namespace accumulation_internal
 
 // Takes `value`, the mean of a batch, into each plane of `layout` in
@@ -170,9 +200,11 @@ UMBRA_HOST_DEVICE inline void UpdatePixel(
 // in its second.
 //
 // `counts.before` is the passes that the whole film holds before the batch.
-// `counts.batch` is the batch's passes, m. The pixel's own n is its count, or 0
-// when the film holds no pass. The pixel's count becomes n + m, at most
-// kMostSamplesCounted.
+// `counts.batch` is m, the batch's samples of the pixel that the integrator
+// kept. The pixel's own n is its count, or 0 when the film holds no pass.
+// The pixel's count becomes n + m, at most kMostSamplesCounted. A pixel of
+// n + m = 0 takes the value, the zeros of no sample, so that it holds nothing
+// of an earlier product.
 //
 // Preconditions:
 // - `value` is finite, except a depth of +∞;
@@ -215,7 +247,7 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
     // Every plane that a device renders holds means. PlanFilm refuses a
     // plane of ranked entries.
     accumulation_internal::UpdatePixel(
-        ChannelsOf(value, plane.source), own,
+        ChannelsOf(value, plane.source), accumulation_internal::WeightsOf(own),
         film.subspan(plane.offset + (pixel * plane.channels), plane.channels));
   }
   count = static_cast<float>(own.before + own.batch);

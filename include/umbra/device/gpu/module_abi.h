@@ -218,9 +218,10 @@ struct ModuleApi {
   // window, into the device film of the prepared product. The device film
   // holds a running mean over the `rendered` passes. Each pixel folds its
   // mean of the batch into that running mean. The call waits for the
-  // launch.
+  // launch. It writes into *dropped the samples the launch dropped as not
+  // finite (include/umbra/integrator/pixel_sums.h).
   ModuleStatus (*render_passes)(ModuleDevice* gpu, device::PassBatch batch,
-                                std::uint32_t rendered);
+                                std::uint32_t rendered, std::uint64_t* dropped);
 
   // Copies the device film of the prepared product into `film`, in host
   // memory, plane after plane. `film` holds at least as many floats as the

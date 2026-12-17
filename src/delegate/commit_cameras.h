@@ -11,6 +11,9 @@
 // shutter changes, even though nothing on the camera did. The devices build
 // their camera model from the host copy
 // (include/umbra/camera/camera_rays.h).
+//
+// A camera whose exposure scale is ignored has a warning of its own, which
+// names it. A render has few cameras, so one line each stays readable.
 
 #pragma once
 
@@ -20,7 +23,9 @@
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "commit_warnings.h"
 #include "hydra.h"
@@ -69,6 +74,12 @@ class Cameras {
   // calls it once the settings and every product have indexed theirs.
   void RemoveUnseen();
 
+  // Warns of each camera indexed whose exposure scale is ignored:
+  //
+  //   warning: usd: camera /World/camera: exposure:fStop is 0; rendered at
+  //   an exposure scale of 1
+  void Report(Warnings& warnings) const;
+
   // The camera at `path`, which Index gave an id, with its host copy as
   // placed for this commit.
   [[nodiscard]] const CameraPrim& Prim(const pxr::SdfPath& path) const
@@ -91,6 +102,8 @@ class Cameras {
   // The cameras this commit sees through, with their ids. A camera that
   // several products share is placed and committed once.
   std::map<pxr::SdfPath, device::CameraId> seen_;
+  // The warning of each camera indexed whose exposure scale is ignored.
+  std::vector<std::string> exposure_faults_;
 };
 
 }  // namespace umbra::delegate::internal

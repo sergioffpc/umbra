@@ -70,10 +70,10 @@ over all of them before the next. Each stage finds in the cache the code and dat
 <table>
 <tr><th>Stage</th><th>Reads</th><th>Writes</th></tr>
 <tr><td>1 camera</td><td>camera, sampler</td><td>each path's ray and wavelengths</td></tr>
-<tr><td>2 intersect</td><td>rays, BVHs</td><td>hits; depth, normal and albedo of the camera rays</td></tr>
+<tr><td>2 intersect</td><td>rays, BVHs</td><td>hits; the first surface of each camera ray</td></tr>
 <tr><td>3 shade</td><td>hits, throughput, materials, lights</td><td>light from the lights it meets; shadow rays; the next ray and β</td></tr>
 <tr><td>4 shadow</td><td>shadow rays, BVHs</td><td>the light of the shadow rays nothing blocks</td></tr>
-<tr><td>5 gather</td><td>light, wavelengths</td><td>each pixel's sums</td></tr>
+<tr><td>5 gather</td><td>light, wavelengths, first surfaces</td><td>each pixel's sums; the samples dropped</td></tr>
 </table>
 <p>
 Stages 2 to 4 repeat once per bounce, until no path continues. A path that ends keeps its slot, with its
@@ -93,8 +93,8 @@ needs, in order, which is how the cache best loads memory. It is a <em>structure
 <p>The size, worked out:</p>
 <ol class="flow">
 <li>The L2 cache holds 512 KiB on the smallest processors umbra compiles for.</li>
-<li>The buffer takes half, <code>kMostPathBytes</code> = 256 KiB. The other half is for the BVH nodes the rays visit.</li>
-<li>A path takes about 250 bytes. 256 KiB / 250 B ≈ 1000, so <code>kPathsPerWave</code> = 1024.</li>
+<li>The buffer takes a little over half, 9/16 of it: <code>kMostPathBytes</code> = 288 KiB. The rest, 224 KiB, is for the BVH nodes the rays visit.</li>
+<li>A path takes about 280 bytes. 288 KiB / 280 B ≈ 1050, so <code>kPathsPerWave</code> = 1024.</li>
 <li>A thread renders a block of 16 × 16 = 256 pixels at a time. 1024 / 256 = 4 sample passes per <em>wave</em>,
 one filling of the buffer.</li>
 </ol>
@@ -158,7 +158,7 @@ left. Batches shrink, and the devices finish nearly together.</li>
 <button>About 2000 paths</button>
 <button>About 500 paths</button>
 </div>
-<div class="why">Half the L2 is 512 KiB. 512 KiB / 250 B ≈ 2000 paths.</div>
+<div class="why">9/16 of the L2 is 576 KiB. 576 KiB / 280 B ≈ 2100 paths.</div>
 </div>
 
 <div class="q" data-correct="0">
@@ -213,7 +213,7 @@ left. Batches shrink, and the devices finish nearly together.</li>
 <div class="answer">
 <p>Following one path at a time makes each core run all the code in turns, and each piece pushes the others out of the cache. With
 a thousand paths, each stage runs over all of them with its code and data in the cache. The paths sit in a buffer of arrays,
-which takes half the smallest L2: 256 KiB at about 250 bytes per path gives 1024.</p>
+which takes a little over half the smallest L2: 288 KiB at about 280 bytes per path gives 1024.</p>
 </div>
 </div>
 

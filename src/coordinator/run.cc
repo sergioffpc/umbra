@@ -130,6 +130,15 @@ using ::umbra::core::ErrorCode;
 // number from 1.
 constexpr std::uint32_t kCheckpointNode = 0;
 
+// Logs the summary of the frame of `report`, then the warning of the
+// samples its devices dropped, if they dropped any.
+void LogReport(const FrameReport& report) {
+  UMBRA_LOG_INFO(kCluster, "{}", SummaryLine(report));
+  if (const auto dropped = DroppedSamplesWarning(report)) {
+    UMBRA_LOG_WARNING(kCluster, "{}", *dropped);
+  }
+}
+
 }  // namespace
 
 std::expected<RunFigures, Error> Run::Render() {
@@ -389,7 +398,7 @@ std::expected<void, Error> Run::SettleReport(Force force) {
   report.system = pending.meter.Read();
   report.hints = ReportHints(report);
   pending_.reset();
-  UMBRA_LOG_INFO(kCluster, "{}", SummaryLine(report));
+  LogReport(report);
   if (request_->frame_ended) {
     request_->frame_ended(report);
   }

@@ -6,10 +6,13 @@
 // things hold:
 // - each plane takes the channels its var holds, and 0 beyond them;
 // - a later batch enters by the running mean, weighted by the pixel's own
-//   count, not by the passes of the whole film.
+//   count, not by the passes of the whole film;
+// - a batch counts the samples the pixel kept, which may be none.
 //
 // A depth may be infinite. A debug build aborts on any other value that is
 // not finite.
+//
+// A camera's exposure scales the color, and no other value.
 
 #include "umbra/film/accumulation.h"
 
@@ -173,6 +176,45 @@ TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
                    .normal = {}},
                   {.before = 9, .batch = 3}, 0, layout, film);
   EXPECT_EQ(film, (std::vector<float>{4.0F, 1.0F}));
+}
+
+// A pixel that kept none of its batch's samples counts none. In a film that
+// holds passes, it keeps what it holds. In a film that holds none, it takes
+// the zeros of no sample, so that nothing of an earlier product is left.
+TEST(AccumulatePixelTest, TakesNothingFromAPixelThatKeptNoSample) {
+  const std::array vars = {VarOf(device::VarSource::kDepth, 1)};
+  const device::FilmLayout layout =
+      Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+  const PixelValue none{.color = {},
+                        .alpha = 1.0F,
+                        .albedo = {},
+                        .depth = core::Meters<float>(0.0F),
+                        .normal = {}};
+  std::vector<float> held = {2.0F, 4.0F};
+  AccumulatePixel(none, {.before = 2, .batch = 0}, 0, layout, held);
+  EXPECT_EQ(held, (std::vector<float>{2.0F, 4.0F}));
+  std::vector<float> stale = {2.0F, 4.0F};
+  AccumulatePixel(none, {.before = 0, .batch = 0}, 0, layout, stale);
+  EXPECT_EQ(stale, (std::vector<float>{0.0F, 0.0F}));
+}
+
+// A camera's exposure scales the light, and nothing else. An exposure of 4
+// takes a color of (1, 2, 3) to (4, 8, 12). The alpha, the albedo, the
+// depth and the normal describe the scene, and stay as they are.
+TEST(ExposedTest, ScalesTheColorAlone) {
+  const PixelValue value{
+      .color = {.xyz = {1.0F, 2.0F, 3.0F}},
+      .alpha = 0.5F,
+      .albedo = {0.1F, 0.2F, 0.3F},
+      .depth = core::Meters<float>(7.0F),
+      .normal = {0.0F, 0.6F, 0.8F},
+  };
+  const PixelValue exposed = Exposed(value, 4.0F);
+  EXPECT_EQ(exposed.color.xyz, (std::array{4.0F, 8.0F, 12.0F}));
+  EXPECT_EQ(exposed.alpha, 0.5F);
+  EXPECT_EQ(exposed.albedo, value.albedo);
+  EXPECT_EQ(exposed.depth, core::Meters<float>(7.0F));
+  EXPECT_EQ(exposed.normal, value.normal);
 }
 
 }  // namespace

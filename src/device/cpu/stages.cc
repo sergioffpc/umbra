@@ -18,8 +18,12 @@
 //    nothing adds the light of the domes and distant lights, and its path
 //    ends. A path that goes on queues itself for the next bounce. The wave
 //    bounces until no path goes on.
-// 5. The wave adds each path's light to its pixel's sums. After the last
-//    wave, each pixel's mean goes into the device film.
+// 5. The wave adds each path's sample to its pixel's sums: its light, and
+//    what its camera ray met first. The sums drop a sample that is not
+//    finite (include/umbra/integrator/pixel_sums.h). After the last wave,
+//    each pixel's mean, exposed by the camera, goes into the device film,
+//    weighed by the samples the pixel kept. The thread counts the samples
+//    dropped.
 //
 // A path that ends keeps its slot, and its light, until the wave gathers it.
 // The next wave starts every slot anew. A pixel adds its samples in the order
@@ -154,6 +158,7 @@ void StartPaths(const RenderState& state, const Wave& wave, PathBuffer& paths)
     };
     At(paths.wavelengths, path) = integrator::DrawWavelengths(sampler);
     At(paths.light, path) = {};
+    At(paths.first, path) = {};
     At(paths.throughputs, path) = spectrum::SampledSpectrum(1.0F);
     At(paths.scatterings, path) = {};
     At(paths.hits.paths, path) = static_cast<PathNumber>(path);
@@ -168,17 +173,16 @@ math::Directionf<math::World> DirectionOf(const Ray& ray)
   return math::Directionf<math::World>::FromUnit(ray.direction);
 }
 
-// Adds what the camera ray `ray` met, `hit` or nothing, to `sums`: the
-// hit's distance, normal and base color.
-void AddFirstHit(const RenderState& state, const Ray& ray,
-                 const std::optional<Hit>& hit, integrator::PixelSums& sums)
+// The first surface that the camera ray `ray` met at `hit`: its distance,
+// normal and base color.
+integrator::FirstSurface FirstSurfaceOf(const RenderState& state,
+                                        const Ray& ray, const Hit& hit)
     [[clang::nonblocking]] {
-  if (!hit.has_value()) {
-    sums.AddMiss();
-    return;
-  }
-  sums.AddHit(math::DistanceAlong(DirectionOf(ray), hit->parameter),
-              hit->normal, BaseColorOf(state.held, *hit));
+  return {
+      .distance = math::DistanceAlong(DirectionOf(ray), hit.parameter),
+      .normal = hit.normal.AsVector(),
+      .base_color = BaseColorOf(state.held, hit).rgb,
+  };
 }
 
 // The weight of `path`: its throughput, and the ratios its scattering
@@ -224,11 +228,10 @@ spectrum::SampledSpectrum LightOfEscape(const RenderState& state,
 // Stage 2: traces the ray of each path that goes on, after `bounces`
 // bounces. Queues what each ray meets, in the place of the paths that go
 // on. A ray that meets nothing leaves the scene, and adds the light of the
-// infinite emitters it sees to its path. A camera ray, of no bounce, also
-// adds its hit's distance, normal and base color to its pixel's sums.
-void IntersectPaths(const RenderState& state, const Wave& wave,
-                    PathBuffer& paths, std::uint32_t bounces)
-    [[clang::nonblocking]] {
+// infinite emitters it sees to its path. A camera ray, of no bounce, that
+// meets a surface also keeps the surface as its path's first.
+void IntersectPaths(const RenderState& state, PathBuffer& paths,
+                    std::uint32_t bounces) [[clang::nonblocking]] {
   const std::uint32_t going = paths.hits.size;
   paths.hits.size = 0;
   for (std::uint32_t entry = 0; entry < going; ++entry) {
@@ -236,8 +239,8 @@ void IntersectPaths(const RenderState& state, const Wave& wave,
     const Ray& ray = At(paths.rays, path);
     const std::optional<Hit> hit =
         Intersect(state.held.top.get(), state.held.placements, ray);
-    if (bounces == 0) {
-      AddFirstHit(state, ray, hit, At(paths.sums, path % wave.block.pixels));
+    if (bounces == 0 && hit.has_value()) {
+      At(paths.first, path) = FirstSurfaceOf(state, ray, *hit);
     }
     if (hit.has_value()) {
       Push(paths.hits, path, *hit);
@@ -405,20 +408,42 @@ void TraceShadowRays(const RenderState& state, PathBuffer& paths)
   }
 }
 
-// Stage 5: adds the light of each path of `wave`, as the observer sees it,
-// to its pixel's sums.
-void GatherLight(const RenderState& state, const Wave& wave, PathBuffer& paths)
-    [[clang::nonblocking]] {
+// Stage 5: adds the sample of each path of `wave` to its pixel's sums: its
+// light, as the observer sees it, and its first surface.
+void GatherSamples(const RenderState& state, const Wave& wave,
+                   PathBuffer& paths) [[clang::nonblocking]] {
   for (std::uint32_t path = 0; path < wave.paths(); ++path) {
     At(paths.sums, path % wave.block.pixels)
-        .AddLight(spectrum::ToXyz(At(paths.light, path),
-                                  At(paths.wavelengths, path),
-                                  TablesOf(state)));
+        .Add({
+            .seen =
+                spectrum::ToXyz(At(paths.light, path),
+                                At(paths.wavelengths, path), TablesOf(state)),
+            .first = At(paths.first, path),
+        });
+  }
+}
+
+// Takes the mean of each pixel of `block` into `film`, weighed by the
+// samples it kept. Counts the samples the pixels dropped.
+void AccumulateBlock(const RenderState& state, PathBuffer& paths,
+                     const Block& block, std::span<float> film)
+    [[clang::nonblocking]] {
+  const BatchInputs& inputs = state.inputs;
+  for (std::uint32_t index = 0; index < block.pixels; ++index) {
+    const Pixel pixel = PixelOf(block, index);
+    const integrator::PixelSums& sums = At(paths.sums, index);
+    paths.dropped += sums.dropped();
+    film::AccumulatePixel(
+        film::Exposed(sums.Mean(), inputs.camera.exposure_scale),
+        {.before = inputs.counts.before, .batch = sums.samples()},
+        device::PixelIndex(inputs.window, pixel.column, pixel.row),
+        inputs.layout, film);
   }
 }
 
 // Renders the batch's passes over the pixels of `block`, wave after wave.
-// Takes the mean of each pixel into `film`.
+// Takes the mean of each pixel into `film`, and counts the samples
+// dropped.
 void RenderBlock(const RenderState& state, PathBuffer& paths,
                  const Block& block, std::span<float> film)
     [[clang::nonblocking]] {
@@ -435,19 +460,13 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
     };
     StartPaths(state, wave, paths);
     for (std::uint32_t bounces = 0; paths.hits.size > 0; ++bounces) {
-      IntersectPaths(state, wave, paths, bounces);
+      IntersectPaths(state, paths, bounces);
       ShadeHits(state, paths, bounces);
       TraceShadowRays(state, paths);
     }
-    GatherLight(state, wave, paths);
+    GatherSamples(state, wave, paths);
   }
-  for (std::uint32_t index = 0; index < block.pixels; ++index) {
-    const Pixel pixel = PixelOf(block, index);
-    film::AccumulatePixel(
-        At(paths.sums, index).MeanOver(inputs.passes.size()), inputs.counts,
-        device::PixelIndex(inputs.window, pixel.column, pixel.row),
-        inputs.layout, film);
-  }
+  AccumulateBlock(state, paths, block, film);
 }
 
 }  // namespace

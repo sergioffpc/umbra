@@ -230,6 +230,15 @@ Value DeviceProductOf(const remote::DeviceProductFigures& product) {
   };
 }
 
+// The samples `device` dropped over the frame, summed over its products.
+std::uint64_t DroppedBy(const remote::DeviceFigures& device) {
+  std::uint64_t dropped = 0;
+  for (const remote::DeviceProductFigures& product : device.products) {
+    dropped += product.dropped_samples;
+  }
+  return dropped;
+}
+
 // A device's part of the frame on a render node. It holds the device's name
 // and kind, its fit and its commit. It also holds its passes and render of
 // each product, and its time waiting for work.
@@ -262,6 +271,7 @@ Value DeviceOf(const remote::DeviceFigures& device,
           }),
       },
       {.name = "passes", .value = passes},
+      {.name = "dropped_samples", .value = DroppedBy(device)},
       {.name = "products", .value = std::move(products)},
       {.name = "waiting_seconds", .value = SecondsOf(device.waiting)},
   };
@@ -357,6 +367,14 @@ Value ProductOf(const ProductReport& product) {
   return members;
 }
 
+// The name of the frame of `report` in a log line: "Frame 1001", or "Frame
+// default" for the stage's default time.
+std::string FrameNameOf(const FrameReport& report) {
+  return report.time_code.has_value()
+             ? std::format("Frame {}", *report.time_code)
+             : std::string("Frame default");
+}
+
 // A render node that sent its figures of the frame, and those figures.
 struct Sent {
   // The render node, owned by the frame's report.
@@ -375,6 +393,29 @@ std::vector<Sent> SentOf(const std::vector<RenderNodeFrame>& nodes) {
   }
   return sent;
 }
+
+// The samples the devices of a frame dropped, and the device that dropped
+// the most.
+struct Drops {
+  // The samples dropped, every device's summed.
+  std::uint64_t total = 0;
+  // The most samples one device dropped.
+  std::uint64_t most = 0;
+  // That device, as "render node 2 (render-02) cpu1".
+  std::string where;
+
+  // Adds the devices of the render node of `sent`.
+  void Add(const Sent& sent) {
+    for (const remote::DeviceFigures& device : sent.figures->devices) {
+      const std::uint64_t dropped = DroppedBy(device);
+      total += dropped;
+      if (dropped > most) {
+        most = dropped;
+        where = std::format("{} {}", sent.node->Name(), device.name);
+      }
+    }
+  }
+};
 
 // The summary line of the render node of `sent` whose figures `measure`
 // reads largest, as "\n  <what>: <value>, <render node>". `format` writes
@@ -494,10 +535,8 @@ std::string SummaryLine(const FrameReport& report) {
   };
   return std::format(
       "{}: {} {} on {} {}{} in {}{}{}{}\n  coordinator's peak RSS: {}{}",
-      report.time_code.has_value() ? std::format("Frame {}", *report.time_code)
-                                   : std::string("Frame default"),
-      core::FormatCount(passes), core::Plural(passes, "pass", "passes"),
-      core::FormatCount(nodes),
+      FrameNameOf(report), core::FormatCount(passes),
+      core::Plural(passes, "pass", "passes"), core::FormatCount(nodes),
       core::Plural(nodes, "render node", "render nodes"),
       devices > 0 ? std::format(", {} {}", core::FormatCount(devices),
                                 core::Plural(devices, "device", "devices"))
@@ -518,6 +557,20 @@ std::string SummaryLine(const FrameReport& report) {
           },
           [](std::uint64_t bytes) { return core::FormatBytes(bytes); }),
       core::FormatBytes(report.peak_rss_bytes), LostOf(report.render_nodes));
+}
+
+std::optional<std::string> DroppedSamplesWarning(const FrameReport& report) {
+  Drops drops;
+  for (const Sent& one : SentOf(report.render_nodes)) {
+    drops.Add(one);
+  }
+  if (drops.total == 0) {
+    return std::nullopt;
+  }
+  return std::format("{}: {} {} dropped as NaN or infinite (most on {})",
+                     FrameNameOf(report), core::FormatCount(drops.total),
+                     core::Plural(drops.total, "sample", "samples"),
+                     drops.where);
 }
 
 Value RenderNodeOf(const RenderNodeFrame& node) {

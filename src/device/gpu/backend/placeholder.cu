@@ -237,9 +237,16 @@ extern "C" __global__ void __raygen__placeholder() {
   const auto trace = [](const umbra::camera::CameraRay& ray) {
     return umbra::device::gpu::backend::TraceRay(ray);
   };
+  const umbra::integrator::PixelSums sums =
+      umbra::integrator::PlaceholderPixel(sampling, column, row, trace);
+  // A sample is dropped only after a fault, so the atomic is rare.
+  if (sums.dropped() > 0) {
+    atomicAdd(reinterpret_cast<unsigned long long*>(params.dropped),
+              static_cast<unsigned long long>(sums.dropped()));
+  }
   umbra::film::AccumulatePixel(
-      umbra::integrator::PlaceholderPixel(sampling, column, row, trace),
-      {.before = params.rendered, .batch = params.passes.size()},
+      umbra::film::Exposed(sums.Mean(), params.camera.exposure_scale),
+      {.before = params.rendered, .batch = sums.samples()},
       umbra::device::PixelIndex(params.window, column, row), params.layout,
       {reinterpret_cast<float*>(params.film), params.layout.floats});
 }

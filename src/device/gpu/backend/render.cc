@@ -5,7 +5,8 @@
 // renderer keeps.
 //
 // 1. At the first render, make the pipeline. Upload the sampler's cache,
-//    computed on the host, and the spectral tables.
+//    computed on the host, and the spectral tables. Allocate the count of
+//    the samples dropped.
 // 2. Prepare a product:
 //    a. Lay out the device film for the product's vars.
 //    b. Grow the device film and the parameters' buffer when they are too
@@ -13,9 +14,9 @@
 //    c. Fill the launch's parameters for the product.
 // 3. Render a batch:
 //    a. Write the parameters, with the batch's passes and the passes the
-//       device film holds.
-//    b. Launch one thread per pixel of the data window, and wait for the
-//       launch.
+//       device film holds. Zero the count of the samples dropped.
+//    b. Launch one thread per pixel of the data window.
+//    c. Copy the count back, and wait for the launch and the copy.
 // 4. Copy the device film. Copy each plane's rows into host memory, at the
 //    same offsets, then wait for the copies.
 
@@ -117,6 +118,23 @@ Result<void> CopyPlane(const device::FilmPlane& plane,
       stream, "cannot copy a film's plane into host memory");
 }
 
+// Copies `count`, a count in the GPU's memory, into `into` on `stream`.
+Result<void> CopyCount(const DeviceBuffer& count,
+                       std::array<std::uint64_t, 1>& into,
+                       cudaStream_t stream) {
+  return ext::cuda::Copy2DAsync(
+      {
+          .to = into.data(),
+          .to_pitch = sizeof(into),
+          .from = ext::cuda::PointerOf(count.address()),
+          .from_pitch = sizeof(into),
+          .row_bytes = sizeof(into),
+          .rows = 1,
+          .kind = cudaMemcpyDeviceToHost,
+      },
+      stream, "cannot copy the count of the samples dropped");
+}
+
 }  // namespace
 
 Result<void> Renderer::Initialize(OptixDeviceContext context,
@@ -141,6 +159,13 @@ Result<void> Renderer::Initialize(OptixDeviceContext context,
       return std::unexpected(uploaded.error());
     }
     spectral_tables_ = *std::move(uploaded);
+  }
+  if (dropped_.size() == 0) {
+    auto allocated = DeviceBuffer::Allocate(sizeof(std::uint64_t));
+    if (!allocated.has_value()) {
+      return std::unexpected(allocated.error());
+    }
+    dropped_ = *std::move(allocated);
   }
   return {};
 }
@@ -178,33 +203,42 @@ Result<void> Renderer::Prepare(const device::FrameParameters& frame,
             .frame = frame.number,
             .passes = {},
             .rendered = 0,
+            .dropped = dropped_.address(),
         };
       });
 }
 
-Result<void> Renderer::RenderPasses(const device::PassBatch& batch,
-                                    std::uint32_t rendered,
-                                    cudaStream_t stream) {
+Result<std::uint64_t> Renderer::RenderPasses(const device::PassBatch& batch,
+                                             std::uint32_t rendered,
+                                             cudaStream_t stream) {
   if (!pipeline_.has_value()) {
     return std::unexpected(
         std::string("cannot render passes: no product is prepared"));
   }
   const device::PixelWindow& window = launch_.window;
   if (batch.IsEmpty() || window.IsEmpty()) {
-    return {};
+    return 0;
   }
   launch_.passes = batch;
   launch_.rendered = rendered;
   const std::array params = {launch_};
+  // The stream runs the writes and the copy in order. Both arrays live until
+  // it has run them.
+  std::array<std::uint64_t, 1> dropped{};
   return params_.Write(std::as_bytes(std::span(params)), 0, stream)
+      .and_then([&] {
+        return dropped_.Write(std::as_bytes(std::span(dropped)), 0, stream);
+      })
       .and_then([&] {
         return pipeline_->Launch(
             params_.address(), static_cast<std::uint32_t>(window.width()),
             static_cast<std::uint32_t>(window.height()), 1, stream);
       })
+      .and_then([&] { return CopyCount(dropped_, dropped, stream); })
       .and_then([&] {
         return ext::cuda::Synchronize(stream, "cannot render the passes");
-      });
+      })
+      .transform([&] { return dropped.front(); });
 }
 
 Result<void> Renderer::CopyFilm(std::span<float> film,

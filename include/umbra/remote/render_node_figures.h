@@ -67,6 +67,9 @@ struct DeviceProductFigures {
   render::PhaseTime time{};
   // The part of `time` the device spent waiting for passes.
   render::PhaseTime waiting{};
+  // The samples the device dropped of the product frame as not finite
+  // (include/umbra/integrator/pixel_sums.h).
+  std::uint64_t dropped_samples = 0;
 };
 
 // One device of a render node over one frame.

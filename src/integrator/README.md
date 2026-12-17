@@ -44,11 +44,13 @@ Public headers (`include/umbra/integrator/`):
   Russian roulette, and moves the new ray's origin off the surface.
   `DrawBounceUniforms` draws the bounce's numbers. `NextVertex` gives the
   sampler of the next vertex.
-- `pixel_sums.h`: `PixelSums` adds up the samples of one pixel. It gives their
-  mean, the value that the film takes.
+- `pixel_sums.h`: `PixelSums` adds up the samples of one pixel, each a
+  `PathSample`. It drops a sample that is not finite, whole, and counts it.
+  It gives the mean of the samples kept, the value that the film takes, and
+  their count.
 - `placeholder.h`: what a GPU device renders. `FirstHit` is what a camera ray
-  meets first. `PlaceholderPixel` is the value of a pixel over a batch. It is
-  a template over the trace.
+  meets first. `PlaceholderPixel` gives the sums of a pixel over a batch. It
+  is a template over the trace.
 
 `single_source_check.cu` calls the single-source functions of every rendering
 module from kernels. So nvcc compiles them whenever the GPU module builds.

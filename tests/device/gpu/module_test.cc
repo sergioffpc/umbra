@@ -529,14 +529,17 @@ std::vector<float> PlaceholderColor(const Buffers& films,
                   films.albedo.at(first + 2),
               },
       };
-      const film::PixelValue value = integrator::PlaceholderPixel(
-          sampling, column, row, [&](const camera::CameraRay& /*ray*/) {
-            return integrator::FirstHit{
-                .distance = core::Meters<float>(1.0F),
-                .base_color = base_color,
-                .kind = KindOf(base_color),
-            };
-          });
+      const film::PixelValue value =
+          integrator::PlaceholderPixel(
+              sampling, column, row,
+              [&](const camera::CameraRay& /*ray*/) {
+                return integrator::FirstHit{
+                    .distance = core::Meters<float>(1.0F),
+                    .base_color = base_color,
+                    .kind = KindOf(base_color),
+                };
+              })
+              .Mean();
       std::ranges::copy(value.color.xyz, std::back_inserter(color));
     }
   }

@@ -67,7 +67,8 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                       .batches = 4,
                       .batch_time = PhaseTime(7.25),
                       .time = PhaseTime(30.0),
-                      .waiting = PhaseTime(1.0)}},
+                      .waiting = PhaseTime(1.0),
+                      .dropped_samples = 0}},
         .waiting = PhaseTime(1.5),
     });
   }
@@ -211,7 +212,8 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
   EXPECT_NE(line->find(R"({"name":"cpu1","kind":"cpu","fit":"fits",)"),
             std::string::npos)
       << *line;
-  EXPECT_NE(line->find(R"("passes":16,"products":[{"passes":16,"batches":4,)"
+  EXPECT_NE(line->find(R"("passes":16,"dropped_samples":0,)"
+                       R"("products":[{"passes":16,"batches":4,)"
                        R"("batch_seconds":7.25,"seconds":30)"),
             std::string::npos)
       << *line;
@@ -221,6 +223,37 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
             std::string::npos)
       << *line;
   EXPECT_EQ(line->find("hints"), std::string::npos) << *line;
+}
+
+// Each device's entry holds the samples it dropped over the frame, summed
+// over the products. A frame that dropped samples warns once: the total,
+// and the device that dropped the most. A frame that dropped none does not.
+TEST(FrameReportTest, ADroppedSampleIsCountedPerDeviceAndWarned) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)),
+                    NodeOf(2, "render-02", 2, 16, PhaseTime(3.0))});
+  EXPECT_FALSE(DroppedSamplesWarning(report).has_value());
+  remote::RenderNodeFigures& second = *report.render_nodes.at(1).figures;
+  second.devices.at(0).products.front().dropped_samples = 5;
+  second.devices.at(1).products.front().dropped_samples = 30;
+  report.render_nodes.at(0)
+      .figures->devices.at(1)
+      .products.front()
+      .dropped_samples = 2;
+  EXPECT_EQ(DroppedSamplesWarning(report),
+            "Frame 1001: 37 samples dropped as NaN or infinite (most on "
+            "render node 2 (render-02) cpu1)");
+  const auto line = ext::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"({"name":"cpu1","kind":"cpu","fit":"fits",)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("passes":16,"dropped_samples":30,"products")"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("passes":16,"dropped_samples":0,"products")"),
+            std::string::npos)
+      << *line;
 }
 
 // A render node whose T is held at the longest fires film-interval. In a

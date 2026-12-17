@@ -29,9 +29,12 @@
 //
 // with E the exposure in stops and F the exposure f-stop. The scale is 1
 // with the defaults. The exposure f-stop is not the lens's, so a pinhole is
-// still exposed (see include/umbra/device/camera.h). The devices receive
-// the scale but do not apply it. A pixel holds the light in nits,
-// unexposed.
+// still exposed (see include/umbra/device/camera.h). The film scales the
+// light of every sample by it (include/umbra/film/accumulation.h).
+//
+// A scale that is not finite and positive is ignored: the camera renders at
+// a scale of 1, with a warning. An exposure f-stop of 0 gives such a scale,
+// and so does a negative ISO. One bad camera thus never ends a long render.
 
 #pragma once
 
@@ -43,7 +46,9 @@
 #include <pxr/usd/sdf/path.h>
 
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string>
 
 #include "host_copy.h"
 #include "motion_samples.h"
@@ -94,6 +99,10 @@ class CameraPrim final : public pxr::HdCamera {
   }
   // What resampling did with its motion, once placed.
   [[nodiscard]] MotionOutcome motion_outcome() const { return motion_outcome_; }
+  // Why its exposure scale is ignored, such as "exposure:fStop is 0". It is
+  // empty when the scale is finite and positive, and the camera renders at
+  // that scale.
+  [[nodiscard]] std::optional<std::string> ExposureFault() const;
   // Whether it synced since its host copy was last committed.
   [[nodiscard]] bool IsChanged() const { return changed_ == Changed::kYes; }
   // Frees its host copy, once committed.
@@ -120,6 +129,9 @@ class CameraPrim final : public pxr::HdCamera {
   double meters_per_unit_;
   // See Changed.
   Changed changed_ = Changed::kNo;
+  // Its exposure:fStop, which names the fault of an infinite exposure scale.
+  // HdCamera reads it, but does not give it.
+  float exposure_f_stop_ = 1.0F;
   // The samples of its transform over its own shutter, in the stage's units.
   // It holds the transform at the frame alone when that shutter spans no
   // interval.

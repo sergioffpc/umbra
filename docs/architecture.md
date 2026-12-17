@@ -424,7 +424,10 @@ wavefront stages. Stages 2 to 4 run once per bounce, until no path goes on:
    of its light the surface sends on. Draw the direction the path goes on
    along, unless Russian roulette ends it.
 4. *Shadow*: drop that light where something stands between the two.
-5. *Gather*: add each path's light to its pixel.
+5. *Gather*: add each path's sample to its pixel: its light, and what its
+   camera ray met first. A sample with a NaN or an infinity is dropped
+   whole, and counted. The pixel's mean, scaled by the camera's exposure,
+   goes into the film, weighed by the samples the pixel kept.
 
 A GPU device computes no light. It takes each path whole, and shows the base
 color of its first hit. The two kinds must not share a frame, so a render
@@ -791,7 +794,8 @@ million paths.
   - the sync of N, which ran while N−1 rendered, and the commit and render
     of N;
   - each device's fit, commit, passes, batches and render time per product
-    frame;
+    frame, and the samples it dropped as not finite
+    (`include/umbra/integrator/pixel_sums.h`);
   - each device's time waiting for work. That time sums its waits for a
     block or a product's end, which `device::BatchLog` counts around the
     feed's waits. It adds the time from its frame's finish to its end;
@@ -812,6 +816,7 @@ million paths.
   frame's write has ended. And every render node still in the run has sent
   its figures. The report holds:
   - the summary line, at info;
+  - a warning of the samples the devices dropped, when they dropped any;
   - the hints: `HintsOf` once for the coordinator and once per render node
     on that render node's figures, the network rules once per connection,
     and `too-few-passes` once;

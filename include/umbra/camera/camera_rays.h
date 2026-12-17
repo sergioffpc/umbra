@@ -132,7 +132,8 @@
 // Exposure. The camera's exposure (Camera::exposure_scale) scales the
 // radiance a pixel receives, not the pixel's rays. Radiance is the flux a
 // ray carries per unit projected area and solid angle, in W/(m²·sr)
-// (src/delegate/light.h). The camera model does not hold the exposure.
+// (src/delegate/light.h). The camera model holds the scale for the film,
+// which applies it (include/umbra/film/accumulation.h).
 //
 // Sources:
 // - Peter Shirley and Kenneth Chiu, "A Low Distortion Map Between Disk and
@@ -217,10 +218,13 @@ struct CameraModel {
   // When the frame is, from 0 when the shutter opens to 1 when it closes.
   // Every ray is cast at this time without motion blur.
   float frame_time = 0.0F;
+  // The linear scale of the camera's physical exposure, finite and positive.
+  // The film scales the light of every sample by it. The rays ignore it.
+  float exposure_scale = 1.0F;
 };
 // A GPU program reads the model's bytes as the host writes them, so the
 // size is fixed.
-static_assert(sizeof(CameraModel) == 1080);
+static_assert(sizeof(CameraModel) == 1084);
 
 // The projection of `camera` from camera space to NDC, with the aperture
 // conformed to `image`. NDC follows OpenEXR's worldToNDC. Once divided by

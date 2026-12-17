@@ -70,10 +70,10 @@ sobre todos eles antes da seguinte. Cada stage encontra na cache o código e os 
 <table>
 <tr><th>Stage</th><th>Lê</th><th>Escreve</th></tr>
 <tr><td>1 camera</td><td>câmara, sampler</td><td>ray e comprimentos de onda de cada path</td></tr>
-<tr><td>2 intersect</td><td>rays, BVHs</td><td>hits; depth, normal e albedo dos rays da câmara</td></tr>
+<tr><td>2 intersect</td><td>rays, BVHs</td><td>hits; a primeira superfície de cada ray da câmara</td></tr>
 <tr><td>3 shade</td><td>hits, throughput, materiais, luzes</td><td>luz das luzes encontradas; shadow rays; o ray e o β seguintes</td></tr>
 <tr><td>4 shadow</td><td>shadow rays, BVHs</td><td>a luz dos shadow rays que nada bloqueia</td></tr>
-<tr><td>5 gather</td><td>luz, comprimentos de onda</td><td>as somas de cada pixel</td></tr>
+<tr><td>5 gather</td><td>luz, comprimentos de onda, primeiras superfícies</td><td>as somas de cada pixel; as amostras largadas</td></tr>
 </table>
 <p>
 As stages 2 a 4 repetem-se uma vez por ressalto, até nenhum path continuar. Um path que acaba guarda o seu lugar, com a sua
@@ -93,8 +93,8 @@ precisa, por ordem, que é como a cache melhor carrega a memória. É uma <em>st
 <p>A conta do tamanho:</p>
 <ol class="flow">
 <li>A cache L2 tem 512 KiB nos processadores mais pequenos para que o umbra compila.</li>
-<li>O buffer fica com metade, <code>kMostPathBytes</code> = 256 KiB. A outra metade é para os nós da BVH que os rays visitam.</li>
-<li>Um path ocupa cerca de 250 bytes. 256 KiB / 250 B ≈ 1000, por isso <code>kPathsPerWave</code> = 1024.</li>
+<li>O buffer fica com pouco mais de metade, 9/16: <code>kMostPathBytes</code> = 288 KiB. O resto, 224 KiB, é para os nós da BVH que os rays visitam.</li>
+<li>Um path ocupa cerca de 280 bytes. 288 KiB / 280 B ≈ 1050, por isso <code>kPathsPerWave</code> = 1024.</li>
 <li>Uma thread renderiza um bloco de 16 × 16 = 256 pixels de cada vez. 1024 / 256 = 4 sample passes por <em>wave</em>,
 uma enchida do buffer.</li>
 </ol>
@@ -158,7 +158,7 @@ faltam. Os batches encolhem, e os devices acabam quase juntos.</li>
 <button>Cerca de 2000 paths</button>
 <button>Cerca de 500 paths</button>
 </div>
-<div class="why">Metade da L2 são 512 KiB. 512 KiB / 250 B ≈ 2000 paths.</div>
+<div class="why">9/16 da L2 são 576 KiB. 576 KiB / 280 B ≈ 2100 paths.</div>
 </div>
 
 <div class="q" data-correct="0">
@@ -213,7 +213,7 @@ faltam. Os batches encolhem, e os devices acabam quase juntos.</li>
 <div class="answer">
 <p>Seguir um path de cada vez obriga cada core a correr todo o código por turnos, e cada peça tira as outras da cache. Com
 mil paths, cada stage corre sobre todos com o seu código e os seus dados na cache. Os paths ficam num buffer de arrays,
-que ocupa metade da L2 mais pequena: 256 KiB a cerca de 250 bytes por path dá 1024.</p>
+que ocupa pouco mais de metade da L2 mais pequena: 288 KiB a cerca de 280 bytes por path dá 1024.</p>
 </div>
 </div>
 

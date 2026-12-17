@@ -17,8 +17,9 @@
 //       and umbra's own materials are made on demand.
 //    c. Remove the materials that no prototype reads any more. This waits
 //       until every mesh is committed.
-// 4. Report the warnings of the content. Then fail on the first fatal
-//    error, a material's before a light's. Warn of light linking last.
+// 4. Report the warnings of the cameras and the content. Then fail on the
+//    first fatal error, a material's before a light's. Warn of light
+//    linking last.
 // 5. Build the change set as views of the host copies. The change set is
 //    kept with the committer whose arrays it views.
 //    a. Check the change set, when the ledger has a change set check
@@ -221,6 +222,7 @@ std::expected<void, Error> FrameCommit::CommitContent() {
     geometry.Add(*prim);
   }
   TallyInstancers();
+  cameras_.Report(warnings_);
   lights.Report(warnings_);
   geometry.Report(warnings_);
   materials_.Report(warnings_);

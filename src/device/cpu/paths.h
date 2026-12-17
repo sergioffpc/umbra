@@ -17,14 +17,15 @@
 //   stage        reads                          writes
 //   1 camera     camera, sampler's cache        sampler, ray, wavelengths;
 //                                               paths going on
-//   2 intersect  paths going on, ray, BVHs      hits; depth, normal, albedo
-//                                               sums of the camera rays
+//   2 intersect  paths going on, ray, BVHs      hits; first surfaces of
+//                                               the camera rays
 //   3 shade      hits, throughput, scattering,  light of lights met; shadow
 //                emitters, materials            rays; next ray, throughput,
 //                                               scattering and sampler;
 //                                               paths going on
 //   4 shadow     shadow rays, BVHs              light of the rays not blocked
-//   5 gather     light, wavelengths             light sums
+//   5 gather     light, wavelengths, first      pixel sums; samples
+//                surfaces                       dropped
 //
 // Stages 2 to 4 run once per bounce, until no path goes on. A path ends
 // when it meets nothing, or meets a light. A path ends too when Russian
@@ -47,8 +48,11 @@
 //
 // The size. The buffer must fit in the core's second cache, the L2, beside
 // the BVH nodes that the rays visit. An L2 holds 512 KiB on the smallest
-// processors umbra is built for. So the buffer takes at most half of that.
-// It holds kPathsPerWave paths of about 250 bytes each.
+// processors umbra is built for. So the buffer takes at most 288 KiB of it,
+// a little over half: 9/16. That leaves the BVH nodes 224 KiB. It holds
+// kPathsPerWave paths of about 280 bytes each. A path keeps its first
+// surface to the end, so that its sample is judged whole
+// (include/umbra/integrator/pixel_sums.h).
 //
 // A thread renders a block of pixels at a time, at most kPixelsPerBlock of
 // them. A wave is one filling of the buffer: every pixel of the block, over
@@ -86,8 +90,8 @@ inline constexpr std::uint32_t kPathsPerWave = 1024;
 // A thread renders a larger tile one block after another.
 inline constexpr std::uint32_t kPixelsPerBlock = 256;
 
-// The most bytes a buffer takes: half of the smallest L2.
-inline constexpr std::size_t kMostPathBytes = std::size_t{256} * 1024;
+// The most bytes a buffer takes: a little over half of the smallest L2.
+inline constexpr std::size_t kMostPathBytes = std::size_t{288} * 1024;
 
 // The number of a path in its wave, below kPathsPerWave.
 using PathNumber = std::uint16_t;
@@ -124,6 +128,10 @@ struct PathBuffer {
   std::array<spectrum::PathWavelengths, kPathsPerWave> wavelengths{};
   // The light each path has gathered.
   std::array<spectrum::SampledSpectrum, kPathsPerWave> light{};
+  // What each path's camera ray met first, which stage 5 sums with the
+  // path's light. A path's sample is judged whole there, so stage 2 keeps it
+  // until then.
+  std::array<integrator::FirstSurface, kPathsPerWave> first{};
   // What each path carries to the end of its ray, β.
   std::array<spectrum::SampledSpectrum, kPathsPerWave> throughputs{};
   // How each path's ray was drawn, for the light the ray may meet. The
@@ -137,6 +145,9 @@ struct PathBuffer {
   PathQueue<PendingLight> pending;
   // The sums of each pixel of the block, over the batch.
   std::array<integrator::PixelSums, kPixelsPerBlock> sums{};
+  // The samples the thread dropped as not finite since the device last
+  // read the count. Each thread counts its own, so no count is shared.
+  std::uint64_t dropped = 0;
 };
 
 static_assert(sizeof(PathBuffer) <= kMostPathBytes,

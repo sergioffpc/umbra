@@ -93,6 +93,8 @@ fold of films, the choice of T and the cluster map. A run through
     each sent, and the writes of the frame's products.
   - It gives the frame's summary line, and its hints, each naming the render
     node it is about.
+  - It gives the warning of the samples the devices dropped as not finite,
+    with their total and the device that dropped the most.
   - It gives the frame's line of the report. `render_nodes` holds every
     render node's raw figures. A lost render node has only what the
     coordinator measured.
