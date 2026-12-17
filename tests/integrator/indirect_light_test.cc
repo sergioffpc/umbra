@@ -134,7 +134,7 @@ class MixedLambert {
     const float height = even ? 1.0F - first : std::sqrt(1.0F - first);
     const float radius = std::sqrt(std::fmax(0.0F, 1.0F - (height * height)));
     const float angle = 2.0F * kPi * uniform.y();
-    const Direction incoming = material::lambert_internal::AboutNormal(
+    const Direction incoming = math::AboutAxis(
         side * normal().AsVector(),
         Vector(radius * std::cos(angle), radius * std::sin(angle), height));
     const Densities density = Density(incoming, outgoing);

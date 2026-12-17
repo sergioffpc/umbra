@@ -18,6 +18,7 @@
 // - The cosine is the cosine of the angle.
 // - A value of unit length is told from the zero and the NaN that a
 //   normalization may give.
+// - AboutAxis turns +Z to the axis, and keeps right angles and lengths.
 // - The checked construction aborts on a vector not of unit length in a
 //   debug build. It checks nothing in Release.
 
@@ -173,6 +174,27 @@ TEST(DirectionTest, TellsAValueOfUnitLength) {
 
 // The checked construction checks nothing in Release. A vector of length 2
 // comes through as it is.
+// AboutAxis turns +Z to the axis, and keeps a vector's length and its angle
+// to the axis. The axes tried point up, down and along each other axis, so
+// both branches of the sign are taken. A vector at 60° from +Z lands at 60°
+// from each axis.
+TEST(DirectionTest, TurnsZToAnAxis) {
+  const Vectorf<World> slanted(0.75F, 0.0F, 0.5F);
+  const Vectorf<World> local = (1.0F / std::sqrt(0.8125F)) * slanted;
+  for (const Vectorf<World>& axis : {
+           Vectorf<World>(0.0F, 0.0F, 1.0F),
+           Vectorf<World>(0.0F, 0.0F, -1.0F),
+           Vectorf<World>(1.0F, 0.0F, 0.0F),
+           Normalized(Vectorf<World>(-0.3F, 0.8F, -0.5F)).direction.AsVector(),
+       }) {
+    const Directionf<World> turned = AboutAxis(axis, local);
+    const Directionf<World> up = AboutAxis(axis, {0.0F, 0.0F, 1.0F});
+    EXPECT_TRUE(IsUnitLength(turned));
+    EXPECT_NEAR(Dot(up.AsVector(), axis), 1.0F, 1e-6F);
+    EXPECT_NEAR(Dot(turned.AsVector(), axis), local.z(), 1e-6F);
+  }
+}
+
 TEST(DirectionTest, ChecksNothingInRelease) {
   const WorldDirection unchecked = WorldDirection::FromUnit({0.0F, 0.0F, 2.0F});
   EXPECT_EQ(unchecked.AsVector(), WorldVector(0.0F, 0.0F, 2.0F));

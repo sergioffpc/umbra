@@ -116,7 +116,7 @@ TEST(LambertTest, LetsNoLightThrough) {
 //
 // - the normal +Z, with ωₒ above it;
 // - the normal −Z, with ωₒ below it, which takes the other branch of the
-//   axes across the normal in AboutNormal.
+//   axes across the normal in math::AboutAxis.
 //
 // The chart is (cos θ, φ) about the side of ωₒ. There, a density per
 // steradian is also a density per unit of the chart's area.
