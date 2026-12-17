@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the observer (see include/umbra/spectrum/observer.h): a spectrum's
-// X, Y and Z are the mean of what paths see of it, over heroes spread evenly
-// across the visible range. Light of 1 at every wavelength gives the
-// equal-energy white the CIE scaled its curves for, and umbra's white gives
-// ACEScg's.
+// Tests of the observer (see include/umbra/spectrum/observer.h). A spectrum's
+// X, Y and Z are the mean of what paths see of it. The paths' heroes spread
+// evenly across the visible range. Light of 1 at every wavelength gives the
+// equal-energy white, which the CIE scaled its curves for. umbra's white gives
+// ACEScg's white.
 
 #include "umbra/spectrum/observer.h"
 
@@ -32,9 +32,9 @@ std::unique_ptr<const SpectralTables> Tables() {
   return tables;
 }
 
-// The mean of what `paths` paths see of `light`, callable as
-// SampledSpectrum(const PathWavelengths&), their heroes at the middles of as
-// many equal parts of the visible range.
+// The mean of what `paths` paths see of `light`. `light` is callable as
+// SampledSpectrum(const PathWavelengths&). The paths' heroes lie at the
+// middles of `paths` equal parts of the visible range.
 template <typename Light>
 std::array<double, 3> Seen(const SpectralTables& tables, const Light& light,
                            int paths) {
@@ -50,11 +50,12 @@ std::array<double, 3> Seen(const SpectralTables& tables, const Light& light,
   return mean;
 }
 
-// Enough paths that the midpoints' mean is the integral to about 10⁻⁶: their
-// four wavelengths sample the curves, linear over 5 nm, every 0.03 nm.
+// Enough paths that the midpoints' mean is the integral to about 10⁻⁶. The
+// curves are linear over 5 nm, and the paths' wavelengths sample them every
+// 0.03 nm.
 constexpr int kPaths = 4096;
 
-// The CIE scaled its curves to one area, to five digits of it.
+// The CIE scaled its curves to one area, to five digits.
 TEST(ObserverTest, SeesAConstantSpectrumAsTheEqualEnergyWhite) {
   const std::unique_ptr<const SpectralTables> tables = Tables();
   const std::array<double, 3> seen = Seen(
@@ -78,8 +79,8 @@ TEST(ObserverTest, SeesWhiteAsTheWhiteOfAcescg) {
   }
 }
 
-// Daylight has no dark wavelength, so no surface is hidden by the light it is
-// seen under.
+// Daylight has no dark wavelength. So the light that a surface is seen under
+// hides no surface.
 TEST(ObserverTest, HasAWhiteWithEveryWavelength) {
   const std::unique_ptr<const SpectralTables> tables = Tables();
   for (const ObserverSample& sample : tables->observer) {
@@ -88,8 +89,9 @@ TEST(ObserverTest, HasAWhiteWithEveryWavelength) {
   }
 }
 
-// The eye sees least at the ends of the range and most of Y at 555 nm, where
-// the CIE places its peak; between two samples the response is their mean.
+// The eye sees least at the ends of the range. It sees most of Y at 555 nm,
+// where the CIE places the peak. Midway between two samples, the response is
+// their mean.
 TEST(ObserverTest, PeaksInGreen) {
   const std::unique_ptr<const SpectralTables> tables = Tables();
   const float peak = ObserverAt(core::Nanometers<float>(555.0F), *tables).y;

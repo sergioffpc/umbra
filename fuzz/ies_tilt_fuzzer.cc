@@ -2,16 +2,22 @@
 // Copyright The Umbra Authors
 //
 // The fuzz target of the two parsers of an IES profile's TILT data
-// (src/delegate/ies_tilt.h): of the TILT line of a profile, with the data it
-// includes, and of a TILT file. Its input is the text of either file, which
-// comes with a scene's assets, from anyone. See fuzz/fuzz.h for fuzzing.
+// (src/delegate/ies_tilt.h). One parser reads the TILT line of a profile,
+// with the data that it includes. The other reads a TILT file. The input is
+// the text of either file. Such a file comes with a scene's assets, from
+// anyone. See fuzz/fuzz.h for fuzzing.
 //
-// On any text, each parser gives what it reads or fails with why. The TILT
-// data either gives is a table the tilt factor can be looked up in: its
-// geometry is 1, 2 or 3, its angles strictly ascend within 0 and 180
-// degrees, with a factor, finite and not negative, for each, and the tilt
-// factor at each of its angles is that angle's. The name of a TILT file is
-// one line, not empty, with no white space around it.
+// The contract. On any text, each parser gives what it reads, or fails and
+// says why. The TILT data that either parser gives is a table to look the
+// tilt factor up in:
+//
+// - Its geometry is 1, 2 or 3.
+// - Its angles strictly ascend within 0 and 180 degrees.
+// - Each angle has a factor, finite and not negative.
+// - The tilt factor at each of its angles is that angle's factor.
+//
+// The name of a TILT file is one line, not empty, with no white space around
+// it.
 //
 // 1. Parse the input as a profile, and check what its TILT line says.
 // 2. Parse the same input as a TILT file, and check its data.
@@ -58,7 +64,7 @@ void CheckTilt(const IesTilt& tilt) {
   }
 }
 
-// Checks `line`, what the TILT line of an input says.
+// Checks `line`, which is what the TILT line of an input says.
 void CheckLine(const IesTiltLine& line) {
   if (const auto* const tilt = std::get_if<IesTilt>(&line)) {
     CheckTilt(*tilt);
@@ -74,7 +80,8 @@ void CheckLine(const IesTiltLine& line) {
 }  // namespace
 }  // namespace umbra::fuzz
 
-// The entry point libFuzzer calls with each input, `size` bytes at `data`.
+// The entry point that libFuzzer calls with each input, `size` bytes at
+// `data`.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   const std::string_view text = umbra::fuzz::InputText(data, size);

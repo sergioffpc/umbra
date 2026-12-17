@@ -28,4 +28,10 @@ Closes #
 - [ ] Every unsafe region and NOLINT is justified (`// SAFETY:` comment, named check with a reason)
 - [ ] Breaking changes are marked with `!` or a `BREAKING CHANGE:` footer
 - [ ] Every reference image changed (`tests/references/*.exr`) is named here by its path, with why, and the old image, the new one and their difference attached as PNG
-- [ ] Documentation is updated where needed: `docs/architecture.md` for modules, flows, boundaries or deployment; the README, `apps/umbra/README.md`, `apps/umbra/diagnostics.md` or `apps/penumbra/README.md` for what users see; `CONTRIBUTING.md` for how umbra is developed; `docs/maintaining.md` for CI, the dependencies and releases; module READMEs; the index of `CLAUDE.md` for a new ADR
+- [ ] Documentation is updated where needed:
+  - `docs/architecture.md` for modules, flows, boundaries or deployment
+  - the README, `apps/umbra/README.md`, `apps/umbra/diagnostics.md` or `apps/penumbra/README.md` for what users see
+  - `CONTRIBUTING.md` for how umbra is developed
+  - `docs/maintaining.md` for CI, the dependencies and releases
+  - the module READMEs
+  - the index of `CLAUDE.md` for a new ADR

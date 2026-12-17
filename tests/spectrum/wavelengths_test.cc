@@ -2,9 +2,10 @@
 // Copyright The Umbra Authors
 //
 // Tests of the wavelengths of a path (see
-// include/umbra/spectrum/wavelengths.h): each lies within the visible range,
-// the four a quarter of it apart, and each is distributed as the density it
-// comes with says, which is what makes dividing by that density right.
+// include/umbra/spectrum/wavelengths.h). Each wavelength lies within the
+// visible range. The four lie a quarter of the range apart. Each is
+// distributed as its density says. That is what makes dividing by the density
+// right.
 
 #include "umbra/spectrum/wavelengths.h"
 
@@ -24,7 +25,7 @@ namespace {
 // Evenly spaced uniforms over [0, 1], both ends included.
 constexpr int kSteps = 4096;
 
-// The `step`-th of them.
+// The `step`-th uniform.
 float UniformAt(int step) {
   return static_cast<float>(step) / static_cast<float>(kSteps);
 }
@@ -39,8 +40,8 @@ TEST(SampleWavelengthsTest, StaysWithinTheVisibleRange) {
   }
 }
 
-// Sorted, the four are a quarter of the range apart, to the rounding of
-// float at 830 nm, whatever the hero: one in each quarter.
+// Sorted, the four lie a quarter of the range apart, whatever the hero. The
+// spacing holds to float's rounding at 830 nm. Each quarter holds one.
 TEST(SampleWavelengthsTest, SpreadsTheFourAQuarterOfTheRangeApart) {
   constexpr float kRounding = 1e-3F;
   for (int step = 0; step <= kSteps; ++step) {
@@ -59,10 +60,10 @@ TEST(SampleWavelengthsTest, LeadsWithTheHeroAtItsFractionOfTheRange) {
   EXPECT_FLOAT_EQ(SampleWavelengths(0.5F).lanes.front().Value(), 595.0F);
 }
 
-// Each lane's share of evenly spaced uniforms that falls within an interval
-// of the range is the integral of its density over it. An interval [a, b)
-// holds the share of kSteps steps to one step at each of its ends, and to
-// two more where the wrap cuts it.
+// Take evenly spaced uniforms. A lane's share that falls within an interval
+// of the range equals the integral of its density over the interval. An
+// interval [a, b) holds that share of kSteps steps, to one step at each end.
+// Where the wrap cuts the interval, two more steps may differ.
 TEST(SampleWavelengthsTest, FollowsItsDensity) {
   constexpr int kBins = 10;
   constexpr float kTolerance = 4.0F / static_cast<float>(kSteps);

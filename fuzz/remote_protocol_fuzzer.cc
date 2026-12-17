@@ -1,27 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The fuzz target of the decoders of the messages a coordinator and a
+// The fuzz target of the decoders of the messages that a coordinator and a
 // render node exchange once their greetings are done
-// (include/umbra/remote/protocol.h). Its input is one message's payload
-// from a peer nobody vouches for: in a cluster without a token any machine
-// on the network may join as a render node, and a render node reads
+// (include/umbra/remote/protocol.h). The input is one message's payload,
+// from a peer that nobody vouches for. In a cluster without a token, any
+// machine on the network may join as a render node. A render node reads
 // whatever answers at its coordinator's address. See fuzz/fuzz.h for
 // fuzzing.
 //
-// The input's first byte is a MessageKind's number, which picks the decoder
-// of that kind among every Read* of the protocol, and the rest is the
-// payload it reads (fuzz/seeds.cc writes the seeds so). An input whose
-// first byte is of no kind a decoder reads is skipped, and so is a payload
-// longer than its kind's MaxPayload, since the framing refuses it before
-// any decoder sees it (include/umbra/cluster/message.h). On any payload:
-// - a decoder gives a message or fails with kInvalidArgument;
-// - a message it gives, of a kind the protocol has an encoder for, makes a
-//   round trip: encoded, it decodes again, and encodes into the same bytes.
-//   The first encoding need not be the payload's bytes, since a decoder
-//   merges the pass ranges a payload lists apart, so the check is that the
-//   encoding is stable, not that it gives the input back;
-// - a film chunk's bytes are whole floats, the payload's last bytes.
+// The input. Its first byte is a MessageKind's number. That number picks the
+// decoder of its kind, among every Read* of the protocol. The rest of the
+// input is the payload that the decoder reads. fuzz/seeds.cc writes the
+// seeds this way. The target skips two kinds of input:
+//
+// - an input whose first byte is of no kind that a decoder reads;
+// - a payload longer than its kind's MaxPayload. The framing refuses such a
+//   payload before any decoder sees it (include/umbra/cluster/message.h).
+//
+// The contract, on any payload:
+//
+// - A decoder gives a message or fails with kInvalidArgument.
+// - A message of a kind that the protocol has an encoder for makes a round
+//   trip. Encoded, it decodes again, and encodes into the same bytes.
+// - The first encoding need not equal the payload's bytes. A decoder merges
+//   the pass ranges that a payload lists apart. So the check is that the
+//   encoding is stable, not that it gives the input back.
+// - A film chunk's bytes are whole floats, the payload's last bytes.
 //
 // 1. Pick the decoder of the first byte's kind, and decode the rest.
 // 2. Check its answer, and the round trip of the message it gives.
@@ -47,19 +52,19 @@ namespace {
 using cluster::MessageKind;
 using core::ErrorCode;
 
-// A decoder of the protocol: the payload of a message of its kind to the
-// message, or an error.
+// A decoder of the protocol. It takes the payload of a message of its kind
+// to the message, or to an error.
 template <typename T>
 using Reader = std::expected<T, core::Error> (*)(std::span<const std::byte>);
 
-// A message the protocol has an encoder for, remote::Send.
+// A message that the protocol has an encoder for, remote::Send.
 template <typename T>
 concept Encodable =
     requires(cluster::Connection& connection, const T& message) {
       remote::Send(connection, message);
     };
 
-// The payload remote::Send gives `message`, which must send.
+// The payload that remote::Send gives `message`. The send must succeed.
 template <Encodable T>
 std::vector<std::byte> Encode(const T& message) {
   ReplayConnection connection;
@@ -69,8 +74,8 @@ std::vector<std::byte> Encode(const T& message) {
   return {payload.begin(), payload.end()};
 }
 
-// Checks `kRead`, the decoder of messages T, on `payload`, as the contract
-// above says.
+// Checks `kRead`, the decoder of messages T, on `payload`. The contract
+// above says what holds.
 template <typename T, Reader<T> kRead>
 void Check(std::span<const std::byte> payload) {
   const std::expected<T, core::Error> decoded = kRead(payload);
@@ -88,7 +93,7 @@ void Check(std::span<const std::byte> payload) {
   }
 }
 
-// Checks ReadFilmChunk on `payload`: a chunk is whole floats, the payload's
+// Checks ReadFilmChunk on `payload`. A chunk is whole floats, the payload's
 // last bytes.
 void CheckChunk(std::span<const std::byte> payload) {
   const auto chunk = remote::ReadFilmChunk(payload);
@@ -105,7 +110,7 @@ void CheckChunk(std::span<const std::byte> payload) {
       "a film chunk's bytes are its payload's last bytes");
 }
 
-// A decoder to fuzz: the kind of message it reads, and how to check it.
+// A decoder to fuzz: the kind of message that it reads, and how to check it.
 struct Decoder {
   MessageKind kind;
   void (*check)(std::span<const std::byte>);
@@ -140,7 +145,8 @@ constexpr std::array kDecoders = {
 }  // namespace
 }  // namespace umbra::fuzz
 
-// The entry point libFuzzer calls with each input, `size` bytes at `data`.
+// The entry point that libFuzzer calls with each input, `size` bytes at
+// `data`.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   const std::span<const std::byte> input = umbra::fuzz::InputBytes(data, size);

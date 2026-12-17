@@ -2,15 +2,19 @@
 // Copyright The Umbra Authors
 //
 // The fuzz target of the parse of an IES profile's photometry
-// (src/delegate/ies_photometry.h), through OpenUSD's pxrIES. Its input is
-// the text of an IES file, which comes with a scene's assets, from anyone.
-// See fuzz/fuzz.h for fuzzing.
+// (src/delegate/ies_photometry.h), through OpenUSD's pxrIES. The input is
+// the text of an IES file. Such a file comes with a scene's assets, from
+// anyone. See fuzz/fuzz.h for fuzzing.
 //
-// On any text, ParseIesPhotometry gives a profile or fails with why; a
-// profile it gives is what a light's lookup by angle needs: its angles
-// ascend within their ranges, it has one candela, finite and not negative,
-// for each pair of angles, its power is above 0, and it holds no TILT data,
-// which another parser reads.
+// The contract. On any text, ParseIesPhotometry gives a profile, or fails
+// and says why. A profile that it gives is what a light's lookup by angle
+// needs:
+//
+// - Its angles ascend within their ranges.
+// - It has one candela value for each pair of angles, finite and not
+//   negative.
+// - Its power is above 0.
+// - It holds no TILT data. Another parser reads that.
 
 #include <algorithm>
 #include <cmath>
@@ -32,7 +36,7 @@ namespace {
 using core::Radians;
 using delegate::internal::host::IesProfile;
 
-// How far outside its range an angle may be, as the parser allows.
+// How far outside its range an angle may be. The parser allows this much.
 constexpr Radians<float> kTolerance(1e-4F);
 
 // Whether `angles` hold one angle or more, ascending within 0 and `limit`.
@@ -67,7 +71,8 @@ void CheckProfile(const IesProfile& profile) {
 }  // namespace
 }  // namespace umbra::fuzz
 
-// The entry point libFuzzer calls with each input, `size` bytes at `data`.
+// The entry point that libFuzzer calls with each input, `size` bytes at
+// `data`.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   const std::string text(umbra::fuzz::InputText(data, size));

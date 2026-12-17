@@ -6,9 +6,9 @@ disable-model-invocation: true
 
 # Architecture review
 
-Review the architecture of umbra as a whole: a Hydra render delegate and path
-tracer in C++23 that renders on several devices at once (CPU, GPU, and remote
-workers over TCP).
+Review the architecture of umbra as a whole. umbra is a Hydra render delegate
+and path tracer in C++23. It renders on several devices at once: CPU NUMA
+nodes, GPUs, and the devices of remote render nodes over TCP.
 
 The only file you write is the report. Do not edit any other file, commit,
 open issues or run CI. Your deliverable is one report, described at the end.
@@ -47,12 +47,12 @@ Find the work in flight: the open issues and pull requests
 ## Questions to answer
 
 1. **Module boundaries.** Does each module have one reason to change? Does
-   any dependency run the wrong way, for example `device` reaching into
-   `delegate`, a bridge in `ext` holding umbra's logic, or a call to a
-   third-party library that lets an exception, an error or an allocation
-   past umbra's rules, against the ADRs that decide them? Are there shallow
-   modules whose interface is nearly as complex as what they hide, or concepts
-   split across modules that belong together?
+   any dependency run the wrong way, against the ADRs that decide them? For
+   example: `device` reaching into `delegate`; a bridge in `ext` holding
+   umbra's logic; a call to a third-party library that lets an exception, an
+   error or an allocation past umbra's rules. Are there shallow modules, whose
+   interface is nearly as complex as what they hide? Are there concepts split
+   across modules that belong together?
 2. **Documents against code.** Where do `docs/architecture.md` or an ADR
    describe something the code no longer does, or the code do something no
    document records? Name ADRs that contradict each other, or that a later
@@ -121,14 +121,15 @@ date reviewed and the documents it was checked against. Use this structure:
    documents alone.
 
 Mark each finding as *verified* or *suspected*. A verified finding is one
-where you read the code that shows it; a suspected finding is inferred from a
-document or a pattern, or rests on a subagent's account you have not read the
-code for. Prefer fewer verified findings to many speculative ones.
+where you read the code that shows it. A suspected finding is inferred from a
+document or a pattern. A finding that rests on a subagent's account is also
+suspected, until you read the code for it. Prefer fewer verified findings to
+many speculative ones.
 
 Once your own findings are written, read the review you are replacing
-(`git show HEAD:docs/reviews/architecture-review.md`) and say, in each
-finding it also made, that the finding stands since the review of that
-commit. Reading it only now keeps this review's findings your own.
+(`git show HEAD:docs/reviews/architecture-review.md`). For each finding that
+it also made, say that the finding stands since the review of that commit.
+Reading it only now keeps this review's findings your own.
 
 The report is done when:
 

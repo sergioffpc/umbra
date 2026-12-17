@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Three linear equations in three unknowns, which making the spectral tables
-// solves twice over: for the daylight of a given white, and for each step
-// toward a color's polynomial. They are numbers of color, with no coordinate
-// space, so none of umbra::math's types holds them.
+// Three linear equations in three unknowns. Making the spectral tables solves
+// them for two things: the daylight of a given white, and each step toward a
+// color's polynomial. They are numbers of color, with no coordinate space. So
+// none of umbra::math's types holds them.
 
 #pragma once
 
@@ -52,10 +52,11 @@ using Matrix = std::array<Triple, 3>;
   };
 }
 
-// The x of `matrix` x = `value`, whose determinant is not 0. With rows r₀, r₁
-// and r₂, x = (v₀ r₁×r₂ + v₁ r₂×r₀ + v₂ r₀×r₁) / (r₀ · r₁×r₂): each cross
-// product is perpendicular to two of the rows, so each row of the product
-// keeps one term.
+// The x of `matrix` x = `value`. The determinant of `matrix` is not 0. Each
+// cross product of two rows is perpendicular to both. So each row of the
+// product keeps one term. With rows r₀, r₁ and r₂:
+//
+//   x = (v₀ r₁×r₂ + v₁ r₂×r₀ + v₂ r₀×r₁) / (r₀ · r₁×r₂)
 [[nodiscard]] constexpr Triple Solve(const Matrix& matrix,
                                      const Triple& value) {
   const Triple first = Perpendicular(std::get<1>(matrix), std::get<2>(matrix));

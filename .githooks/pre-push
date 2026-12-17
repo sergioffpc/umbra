@@ -22,11 +22,11 @@ gives it (forge/changes.py):
   passed them already. The tree, not the patch: a rebase that keeps the
   patch changes the tree that is built.
 
-A build and test that pass on a working tree with nothing changed, staged
-or untracked record the tree of HEAD in CHECKED_TREES, in the repository's
-common git directory, which every worktree shares. Each check skipped is
-printed, with why. The build needs the devcontainer toolchain: the
-devcontainer is the only supported environment.
+A build and test may pass on a clean working tree: nothing changed, staged
+or untracked. They then record the tree of HEAD in CHECKED_TREES. That file
+is in the repository's common git directory, which every worktree shares.
+Each check skipped is printed, with why. The build needs the devcontainer
+toolchain: the devcontainer is the only supported environment.
 
 Usage (run by git): .githooks/pre-push REMOTE URL < REFS
 """

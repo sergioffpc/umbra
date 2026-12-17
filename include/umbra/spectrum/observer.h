@@ -1,49 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the light of a path becomes a color: the reduction of four wavelengths
-// to CIE XYZ through the standard observer, and the spectrum of the light
-// that looks white. Single-source, and never allocating
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). What X, Y and Z are, and
-// ACEScg, is include/umbra/device/colorimetry.h's.
+// How the light of a path becomes a color. This file reduces four
+// wavelengths to CIE XYZ through the standard observer. It also gives the
+// spectrum of the light that looks white. The code is single-source, and
+// never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// include/umbra/device/colorimetry.h owns what X, Y, Z and ACEScg are.
 //
-// The reduction. A spectrum L(λ) looks like
+// The reduction. The eye sees a spectrum L(λ) as three numbers. Each is the
+// spectrum weighted by one response curve, over the visible range:
 //
 //   X = (1/k) ∫ L(λ) x̄(λ) dλ,   k = ∫ ȳ(λ) dλ
 //
-// and Y and Z alike, with the responses x̄, ȳ and z̄ of the CIE 1931 2°
-// standard observer, over the visible range. Divided by k, light of 1 at
-// every wavelength has Y = 1, so that Y keeps the unit of L. It has X and Z
-// of 1 too, very nearly, since the CIE scaled its curves to the same area:
-// this is the equal-energy white. A path knows L at four wavelengths λₖ,
-// each drawn with a density p(λₖ), and the mean of four estimates of the
-// integral is one (include/umbra/sampling/sampler.h):
+// Y and Z are alike. The responses x̄, ȳ and z̄ are those of the CIE 1931 2°
+// standard observer. Dividing by k makes light of 1 at every wavelength have
+// Y = 1. So Y keeps the unit of L. Such light has X and Z of very nearly 1
+// too, since the CIE scaled its curves to the same area. This light is the
+// equal-energy white.
+//
+// A path knows L at four wavelengths λₖ. A density p(λₖ) drew each of them.
+// The mean of four estimates of the integral is an estimate too
+// (include/umbra/sampling/sampler.h):
 //
 //   X ≈ (1/4) Σₖ L(λₖ) x̄(λₖ) / (k p(λₖ))
 //
-// The film adds these up; a single sample is a color far from the right one,
-// and their mean converges to it.
+// The film adds these samples up. A single sample is a color far from the
+// right one. The mean of the samples converges to the right color.
 //
-// White. The equal-energy white is not ACEScg's, and a surface has no color
-// in the dark: what is seen is its reflectance times the light that falls on
-// it. The RGB color authored for a surface says how it looks under the white
-// of its color space, so a reflectance of 1 must reach the film as ACEScg's
-// (1, 1, 1), and does when the light that falls on it has that white's XYZ.
-// Many spectra do. umbra takes the one nature shows: daylight, whose spectrum
-// Judd, MacAdam and Wyszecki found to be, at any hour and under any sky, very
-// nearly a mean S₀(λ) and two corrections,
+// White. The equal-energy white is not ACEScg's white. A surface has no color
+// in the dark. What the eye sees is the surface's reflectance times the light
+// that falls on it. The RGB color authored for a surface says how it looks
+// under the white of its color space. So a reflectance of 1 must reach the
+// film as ACEScg's (1, 1, 1). It does when the light that falls on the
+// surface has the XYZ of that white.
+//
+// Many spectra have that XYZ. umbra takes the one that nature shows:
+// daylight. Judd, MacAdam and Wyszecki found that daylight, at any hour and
+// under any sky, is very nearly a mean S₀(λ) and two corrections:
 //
 //   W(λ) ∝ S₀(λ) + M₁ S₁(λ) + M₂ S₂(λ)
 //
-// the first toward blue or yellow, the second toward pink or green. M₁ and
-// M₂ are the two that give W the chromaticity of ACEScg's white, solved
-// against these very tables rather than taken from the CIE's rounded
-// formula, so that white is white to float's rounding. W is then scaled to
-// a luminance of 1.
+// The first correction shifts toward blue or yellow. The second shifts toward
+// pink or green. M₁ and M₂ give W the chromaticity of ACEScg's white. They
+// are solved against these very tables, not taken from the CIE's rounded
+// formula. So white is white to float's rounding. W is then scaled to a
+// luminance of 1.
 //
-// The tables. The curves are the CIE's, every 5 nm, linear between: so their
-// products' integrals, the k above and the solution for W, are exact, and
-// what a path samples converges to just those.
+// The tables. The curves are the CIE's, every 5 nm, linear in between. So
+// the integrals of their products are exact: the k above, and the solution
+// for W. What a path samples converges to exactly those values.
 //
 // Sources:
 // - Commission Internationale de l'Éclairage, "Colorimetry", CIE 015:2018,
@@ -75,8 +80,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::spectrum {
 
-// The observer's response and the white at `wavelength`, within the visible
-// range, from `tables`: linear between the two samples about it.
+// The observer's response and the white at `wavelength`, from `tables`. The
+// wavelength lies within the visible range. The values are linear between the
+// two samples around it.
 UMBRA_HOST_DEVICE [[nodiscard]] inline ObserverSample ObserverAt(
     core::Nanometers<float> wavelength,
     const SpectralTables& tables) UMBRA_NONBLOCKING {
@@ -116,9 +122,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline SampledSpectrum WhiteAt(
   });
 }
 
-// What the observer sees of `radiance`, a path's light at its `wavelengths`,
-// finite and not negative: one sample of its X, Y and Z, whose mean over
-// paths is the light's. None is negative.
+// What the observer sees of `radiance`, a path's light at its
+// `wavelengths`. The radiance is finite and not negative. The result is one
+// sample of the light's X, Y and Z. Its mean over paths is the light's X, Y
+// and Z. None of the three is negative.
 UMBRA_HOST_DEVICE [[nodiscard]] inline device::Xyz ToXyz(
     const SampledSpectrum& radiance, const PathWavelengths& wavelengths,
     const SpectralTables& tables) UMBRA_NONBLOCKING {

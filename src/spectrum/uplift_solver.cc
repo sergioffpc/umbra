@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the uplift's polynomials are solved; see uplift_solver.h.
+// How the uplift's polynomials are solved. See uplift_solver.h.
 //
-// 1. Weigh the wavelengths: at the observer's samples and halfway between
-//    them, what a reflectance of 1 there adds to the color in XYZ under
-//    white, by Simpson's rule, which integrates the product of the response
-//    and the white exactly.
-// 2. For each part of the table and each pair of ratios, solve the nodes from
-//    a fifth of the way along the brightness axis up to white, each from the
-//    last, then from there down to black.
-// 3. Each solve repeats damped Gauss-Newton steps until the error no longer
-//    falls by a millionth.
+// 1. Weigh the wavelengths. The wavelengths are the observer's samples and
+//    those halfway between. A wavelength's weight is what a reflectance of 1
+//    there adds to the color in XYZ, under white. Simpson's rule computes the
+//    weights. It integrates the product of the response and the white
+//    exactly.
+// 2. Take each part of the table and each pair of ratios. Solve the nodes
+//    from a fifth of the way along the brightness axis up to white. Each node
+//    starts from the last. Then solve from there down to black.
+// 3. Each solve repeats damped Gauss-Newton steps. It stops when the error no
+//    longer falls by a millionth.
 
 #include "uplift_solver.h"
 
@@ -28,12 +29,12 @@
 namespace umbra::spectrum::build {
 namespace {
 
-// The wavelengths a reflectance is summed at: the observer's and those
-// halfway between.
+// The number of wavelengths that a reflectance is summed at: the observer's,
+// and those halfway between.
 constexpr std::size_t kSums = (2 * kObserverSamples) - 1;
 
-// What a reflectance of 1 at one wavelength adds to X, Y and Z under white,
-// and where the wavelength lies, from −1 to 1.
+// What a reflectance of 1 at one wavelength adds to X, Y and Z under white.
+// It also holds where the wavelength lies, from −1 to 1.
 struct Weight {
   double across = 0.0;
   Triple xyz{};
@@ -48,7 +49,8 @@ Weights WeightsOf(
   for (std::size_t index = 0; index < kSums; ++index) {
     const ObserverSample& before = observer.at(index / 2);
     const ObserverSample& after = observer.at((index + 1) / 2);
-    // Simpson's 1, 4, 2, 4, … 4, 1, over six, of a step.
+    // Simpson's rule weighs the samples 1, 4, 2, 4, … 4, 1, times a sixth of
+    // a step.
     const double inner = index % 2 == 1 ? 4.0 : 2.0;
     const double share = index == 0 || index + 1 == kSums ? 1.0 : inner;
     const auto middle = [](float left, float right) {
@@ -70,16 +72,16 @@ Weights WeightsOf(
   return weights;
 }
 
-// A color in XYZ, and how it changes with each coefficient: row by channel,
-// column by coefficient.
+// A color in XYZ, and how it changes with each coefficient. The Jacobian has a
+// row per channel and a column per coefficient.
 struct Reduced {
   Triple xyz{};
   Matrix change{};
 };
 
 // Adds to `reduced` what the reflectance of `coefficients` sends the observer
-// at the wavelength of `weight`, and how it changes with each of them. The
-// sigmoid's slope is S'(x) = 1 / (2 (1 + x²)^(3/2)).
+// at the wavelength of `weight`. It also adds how that changes with each
+// coefficient. The sigmoid's slope is S'(x) = 1 / (2 (1 + x²)^(3/2)).
 void AddWavelength(const Weight& weight, const Triple& coefficients,
                    Reduced& reduced) {
   const Triple powers = {weight.across * weight.across, weight.across, 1.0};
@@ -96,8 +98,8 @@ void AddWavelength(const Weight& weight, const Triple& coefficients,
   }
 }
 
-// The color under white of the reflectance of `coefficients`, and its
-// Jacobian.
+// The color under white of the reflectance of `coefficients`, and the
+// color's Jacobian.
 Reduced Reduce(const Weights& weights, const Triple& coefficients) {
   Reduced reduced;
   for (const Weight& weight : weights) {
@@ -106,14 +108,14 @@ Reduced Reduce(const Weights& weights, const Triple& coefficients) {
   return reduced;
 }
 
-// The cube root of L*a*b*, and the line that takes its place near 0, where
-// its slope would be infinite; and the slope.
+// The cube root of L*a*b*, and its slope. Near 0 the root's slope would be
+// infinite, so a line takes its place there.
 struct Bent {
   double value;
   double slope;
 };
 
-// `ratio`, a channel over the white's, bent.
+// `ratio`, a channel over the white's channel, bent.
 Bent Bend(double ratio) {
   constexpr double kDelta = 6.0 / 29.0;
   if (ratio > kDelta * kDelta * kDelta) {
@@ -124,9 +126,10 @@ Bent Bend(double ratio) {
   return {.value = (kSlope * ratio) + (4.0 / 29.0), .slope = kSlope};
 }
 
-// `color` in L*a*b*, and its Jacobian carried through: L* = 116 f(Y) − 16,
-// a* = 500 (f(X) − f(Y)) and b* = 200 (f(Y) − f(Z)), each channel over the
-// white's.
+// `color` in L*a*b*, with its Jacobian carried through. Each channel is
+// divided by the white's channel:
+//
+//   L* = 116 f(Y) − 16,   a* = 500 (f(X) − f(Y)),   b* = 200 (f(Y) − f(Z))
 Reduced ToLab(const Reduced& color) {
   std::array<Bent, 3> bent{};
   Matrix change{};
@@ -178,15 +181,15 @@ double ErrorOf(const Triple& lab, const Triple& target,
   return error;
 }
 
-// The normal equations of one step: JᵀJ and −Jᵀr, the pull's residuals ε c
-// among them.
+// The normal equations of one step: JᵀJ and −Jᵀr. The pull's residuals ε c
+// are among them.
 struct NormalEquations {
   Matrix squares{};
   Triple descent{};
 };
 
-// Adds to `equations` a residual still `short_by` of its target, which changes
-// as `change` with the coefficients.
+// Adds to `equations` a residual that is still `short_by` of its target. The
+// residual changes as `change` with the coefficients.
 void AddResidual(double short_by, const Triple& change,
                  NormalEquations& equations) {
   for (std::size_t row = 0; row < change.size(); ++row) {
@@ -198,7 +201,8 @@ void AddResidual(double short_by, const Triple& change,
   }
 }
 
-// Those at `coefficients`, whose color is `lab`, toward `target`.
+// The normal equations at `coefficients`, whose color is `lab`, toward
+// `target`.
 NormalEquations EquationsOf(const Reduced& lab, const Triple& target,
                             const Triple& coefficients) {
   NormalEquations equations;
@@ -227,7 +231,7 @@ struct Answer {
   double error = 0.0;
 };
 
-// The answer `coefficients` are, for `target` in L*a*b*.
+// The answer that `coefficients` give, for `target` in L*a*b*.
 Answer AnswerOf(const Weights& weights, const Triple& target,
                 const Triple& coefficients) {
   Answer answer{
@@ -238,8 +242,8 @@ Answer AnswerOf(const Weights& weights, const Triple& target,
   return answer;
 }
 
-// The coefficients whose reflectance looks most like `color`, in XYZ, sought
-// from `start`.
+// The coefficients whose reflectance looks most like `color`, in XYZ. The
+// search starts from `start`.
 Triple SolveColor(const Weights& weights, const Triple& color,
                   const Triple& start) {
   constexpr int kMostSteps = 200;
@@ -270,7 +274,7 @@ Triple SolveColor(const Weights& weights, const Triple& color,
   return answer.coefficients;
 }
 
-// The value of node `node` of an axis: the inverse of what
+// The value of node `node` of an axis. It inverts the map that
 // include/umbra/spectrum/uplift.h reads the axis by.
 double ValueAt(std::size_t node) {
   const double along =
@@ -279,17 +283,18 @@ double ValueAt(std::size_t node) {
                      : 1.0 - (2.0 * (1.0 - along) * (1.0 - along));
 }
 
-// A column of the table: the colors of one part and one pair of ratios, over
+// A column of the table: the colors of one part and one pair of ratios, at
 // every brightness.
 struct Column {
-  // The largest channel, and the nodes of the ratios of the two after it.
+  // The largest channel, and the nodes of the ratios of the two channels
+  // after it.
   std::size_t part;
   std::size_t next;
   std::size_t after;
 };
 
-// The color at node `layer` of `column`, in XYZ. Black, whose ratios no
-// spectrum tells, is taken as the darkest color the ratios have.
+// The color at node `layer` of `column`, in XYZ. No spectrum tells the ratios
+// of black. So black is taken as the darkest color that has the ratios.
 Triple ColorAt(const Column& column, std::size_t layer) {
   constexpr double kDarkest = 1e-5;
   const double largest = std::fmax(ValueAt(layer), kDarkest);

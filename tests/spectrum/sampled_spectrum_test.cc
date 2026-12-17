@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // Tests of a path's sampled spectrum (see
-// include/umbra/spectrum/sampled_spectrum.h): its arithmetic is each
-// wavelength's own, and nothing but another of its kind multiplies it.
+// include/umbra/spectrum/sampled_spectrum.h). Its arithmetic works wavelength
+// by wavelength. Only another sampled spectrum multiplies it.
 
 #include "umbra/spectrum/sampled_spectrum.h"
 
@@ -16,8 +16,8 @@
 namespace umbra::spectrum {
 namespace {
 
-// A number does not become a spectrum unseen, nor does a color, whose
-// channels are no wavelengths.
+// A number does not become a spectrum unseen. Nor does a color, whose
+// channels are not wavelengths.
 static_assert(!std::is_convertible_v<float, SampledSpectrum>);
 static_assert(!std::is_constructible_v<SampledSpectrum, device::Color>);
 

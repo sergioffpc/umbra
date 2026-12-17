@@ -2,23 +2,28 @@
 // Copyright The Umbra Authors
 //
 // A quantity of light at the four wavelengths of a path
-// (include/umbra/spectrum/wavelengths.h): what a path's throughput, the
-// fraction of light its bounces let through, and its radiance, the flux a ray
-// carries per unit projected area and solid angle (see
-// src/delegate/light.h), are held in. Single-source, and never allocating
+// (include/umbra/spectrum/wavelengths.h). A path holds two such quantities:
+//
+// - Its throughput: the fraction of light that its bounces let through.
+// - Its radiance: the flux that a ray carries per unit projected area and
+//   solid angle (see src/delegate/light.h).
+//
+// The code is single-source, and never allocates
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// A spectrum has infinitely many values, one per wavelength; a path knows
-// four, each at a wavelength it drew. That is enough, because light of one
-// wavelength stays at that wavelength as it meets a surface: what a surface
-// reflects of it is its spectrum times the surface's reflectance, wavelength
-// by wavelength. So two sampled spectra of one path multiply and add lane by
-// lane, and neither does with a color, whose three numbers are integrals over
-// all wavelengths: the product of two colors is only an approximation of the
-// color of two spectra's product.
+// A spectrum has infinitely many values, one per wavelength. A path knows
+// four of them, each at a wavelength that the path drew. Four are enough,
+// because light of one wavelength stays at that wavelength when it meets a
+// surface. The surface reflects the light's spectrum times the surface's
+// reflectance, wavelength by wavelength. So two sampled spectra of one path
+// multiply and add lane by lane.
 //
-// The four numbers mean nothing without the wavelengths they were taken at,
-// which the path holds once, beside them.
+// A color does not work this way. Its three numbers are integrals over all
+// wavelengths. The product of two colors only approximates the color of the
+// product of two spectra.
+//
+// The four numbers mean nothing without the wavelengths they were taken at.
+// The path holds those wavelengths once, beside the spectra.
 
 #pragma once
 
@@ -33,8 +38,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::spectrum {
 
-// A value at each of a path's four wavelengths, in their order; 0 at each by
-// default.
+// A value at each of a path's four wavelengths, in their order. Each value is
+// 0 by default.
 class SampledSpectrum {
  public:
   constexpr SampledSpectrum() = default;
@@ -52,7 +57,7 @@ class SampledSpectrum {
   UMBRA_HOST_DEVICE constexpr explicit SampledSpectrum(
       const std::array<float, sampling::kPathWavelengths>& lanes)
       : lanes_(lanes) {
-    // Laid out as its floats, so that a SIMD register loads the four.
+    // The layout is the four floats, so a SIMD register loads them at once.
     static_assert(sizeof(SampledSpectrum) ==
                   sampling::kPathWavelengths * sizeof(float));
     static_assert(std::is_trivially_copyable_v<SampledSpectrum>);

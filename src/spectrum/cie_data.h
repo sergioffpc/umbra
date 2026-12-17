@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The curves the spectral tables are computed from, as the CIE publishes them,
-// from 360 to 830 nm every 5 nm: the color-matching functions of the 1931 2°
-// standard observer, and the three components of daylight. What they are and
-// how they are used is include/umbra/spectrum/observer.h's. Only the build's
-// own program reads them (make_spectral_tables.cc).
+// The curves that the spectral tables are computed from, as the CIE publishes
+// them. They run from 360 to 830 nm, every 5 nm:
 //
-// The numbers are taken from pbrt-v4, src/pbrt/util/spectrum.cpp, every fifth
-// of its 1 nm observer:
+// - the color-matching functions of the 1931 2° standard observer;
+// - the three components of daylight.
+//
+// include/umbra/spectrum/observer.h owns what they are and how they are used.
+// Only the build's own program reads them (make_spectral_tables.cc).
+//
+// The numbers come from pbrt-v4, src/pbrt/util/spectrum.cpp. They are every
+// fifth sample of its 1 nm observer:
 //
 //   pbrt is Copyright(c) 1998-2020 Matt Pharr, Wenzel Jakob, and Greg
 //   Humphreys. The pbrt source code is licensed under the Apache License,
@@ -66,7 +69,7 @@ inline constexpr Curve kObserverX = {
     0.000002522525, 0.000001776509, 0.000001251141,
 };
 
-// ȳ(λ), the second, which is also the luminous efficiency of light.
+// ȳ(λ), the second. It is also the luminous efficiency of light.
 inline constexpr Curve kObserverY = {
     0.000003917,  0.000006965,  0.00001239,    0.00002202,    0.000039,
     0.000064,     0.00012,      0.000217,      0.000396,      0.00064,
@@ -126,7 +129,7 @@ inline constexpr Curve kDaylightMean = {
     53.3,  56.1,   58.9,  60.4,   61.9,
 };
 
-// S₁(λ), its first correction, between blue and yellow.
+// S₁(λ), the first correction of daylight, between blue and yellow.
 inline constexpr Curve kDaylightBlueYellow = {
     38.0,  40.2,   42.4,  40.45, 38.5,  36.75, 35.0,  39.2,   43.4,  44.85,
     46.3,  45.1,   43.9,  40.5,  37.1,  36.9,  36.7,  36.3,   35.9,  34.25,
@@ -140,7 +143,7 @@ inline constexpr Curve kDaylightBlueYellow = {
     -8.3,  -8.8,   -9.3,  -9.55, -9.8,
 };
 
-// S₂(λ), its second correction, between pink and green.
+// S₂(λ), the second correction of daylight, between pink and green.
 inline constexpr Curve kDaylightPinkGreen = {
     5.3,  5.7,   6.1,  4.55,  3.0,  2.1,   1.2,  0.05,  -1.1, -0.8, -0.5, -0.6,
     -0.7, -0.95, -1.2, -1.9,  -2.6, -2.75, -2.9, -2.85, -2.8, -2.7, -2.6, -2.6,
