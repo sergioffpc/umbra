@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A directory of a test's own, in which the tests of the module resume write
-// run directories and checkpoints: created empty under GoogleTest's
-// temporary directory, and removed, with all it holds, when the test ends.
+// A directory of a test's own. The tests of the module resume write run
+// directories and checkpoints into it. The directory starts empty, under
+// GoogleTest's temporary directory. It is removed, with all it holds, when
+// the test ends.
 
 #pragma once
 
@@ -21,11 +22,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::resume {
 
-// The scratch directory of one test, which removes it when destroyed.
+// The scratch directory of one test. The object removes the directory when
+// destroyed.
 class ScratchDirectory {
  public:
-  // Creates it, empty, named after the process and a count, so that tests
-  // that run at once in other processes never share one.
+  // Creates the directory, empty. The name holds the process and a count,
+  // so tests that run at once in other processes never share a directory.
   ScratchDirectory() {
     static std::atomic<int> count = 0;
     path_ = std::filesystem::path(::testing::TempDir()) /
@@ -39,7 +41,7 @@ class ScratchDirectory {
   ScratchDirectory& operator=(const ScratchDirectory&) = delete;
   ScratchDirectory(ScratchDirectory&&) = delete;
   ScratchDirectory& operator=(ScratchDirectory&&) = delete;
-  // Removes it, with all it holds, as the test ends.
+  // Removes the directory, with all it holds, as the test ends.
   ~ScratchDirectory() {
     std::error_code error;
     std::filesystem::remove_all(path_, error);
@@ -49,7 +51,7 @@ class ScratchDirectory {
   [[nodiscard]] const std::filesystem::path& path() const { return path_; }
 
  private:
-  // Where it is: an absolute path under GoogleTest's temporary directory.
+  // The directory's absolute path, under GoogleTest's temporary directory.
   std::filesystem::path path_;
 };
 

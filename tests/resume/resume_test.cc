@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the check that a resumed run is the run its checkpoint belongs
-// to, include/umbra/resume/resume.h. A film whose samples came from two
-// versions of a scene is an image of neither, so the check is right when
-// the run as it was is accepted, and when each part of the identity that
-// changes alone (umbra's version, the commit, the scene, the render
-// settings prim, a layer's contents, a layer gone or added, a texture's
-// size or time) refuses the resume with an error that names it. Where the
-// resumed run starts is right when it is the checkpoint's frame among the
-// frames to render, and refused when the frame in progress is not among
-// them.
+// Tests of the check that a resumed run is the run of its checkpoint
+// (include/umbra/resume/resume.h). A film with samples from two versions of
+// a scene is an image of neither. So the check is right when it accepts the
+// run as it was. It must also refuse the resume when any one part of the
+// identity changes alone, with an error that names the part. The parts are
+// umbra's version, the commit, the scene, the render settings prim, a
+// layer's contents, a layer gone or added, and a texture's size or time.
+//
+// The resumed run starts at the checkpoint's frame among the frames to
+// render. The tests check that start, and the refusal when the frame in
+// progress is not among the frames.
 
 #include "umbra/resume/resume.h"
 
@@ -57,7 +58,7 @@ CheckpointIdentity RunIdentity() {
 }
 
 // The size and modification time of the file at `path`, as a checkpoint
-// stamps it.
+// stamps a file.
 render::FileStamp StampOf(const std::filesystem::path& path) {
   struct stat status{};
   EXPECT_EQ(stat(path.c_str(), &status), 0) << path;
@@ -71,8 +72,8 @@ render::FileStamp StampOf(const std::filesystem::path& path) {
   };
 }
 
-// A checkpoint of the run `identity`, whose frame in progress is at
-// `time_code`, the devices holding `files`.
+// A checkpoint of the run `identity`. Its frame in progress is at
+// `time_code`, and the devices hold `files`.
 StoredCheckpoint CheckpointOf(const CheckpointIdentity& identity,
                               std::optional<double> time_code,
                               const std::vector<render::FileStamp>& files) {
@@ -82,8 +83,8 @@ StoredCheckpoint CheckpointOf(const CheckpointIdentity& identity,
   };
 }
 
-// Expects the resume of `stored` as the run `now` to be refused, naming
-// `what`.
+// Expects CheckSameRun to refuse the resume of `stored` as the run `now`.
+// The error must name `what`.
 void ExpectRefused(const StoredCheckpoint& stored,
                    const CheckpointIdentity& now, std::string_view what) {
   const auto same = CheckSameRun(stored, now);
@@ -92,6 +93,7 @@ void ExpectRefused(const StoredCheckpoint& stored,
   EXPECT_TRUE(same.error().message().contains(what)) << same.error().message();
 }
 
+// The check accepts the run as it was, with its texture untouched.
 TEST(CheckSameRunTest, AcceptsTheRunAsItWas) {
   const ScratchDirectory scratch;
   const std::filesystem::path texture = scratch.path() / "wood.exr";
@@ -104,6 +106,8 @@ TEST(CheckSameRunTest, AcceptsTheRunAsItWas) {
   EXPECT_TRUE(same.has_value()) << same.error().message();
 }
 
+// The check refuses another version of umbra, and says what it was and
+// is.
 TEST(CheckSameRunTest, RefusesAnotherVersionOfUmbra) {
   CheckpointIdentity now = RunIdentity();
   now.umbra = "1.5.0";
@@ -113,6 +117,7 @@ TEST(CheckSameRunTest, RefusesAnotherVersionOfUmbra) {
                 "this one has 1.5.0");
 }
 
+// The check refuses another commit of the same version.
 TEST(CheckSameRunTest, RefusesAnotherCommit) {
   CheckpointIdentity now = RunIdentity();
   now.commit = "a3d21a9";
@@ -121,6 +126,7 @@ TEST(CheckSameRunTest, RefusesAnotherCommit) {
                 "the commit umbra was built from changed");
 }
 
+// The check refuses another scene.
 TEST(CheckSameRunTest, RefusesAnotherScene) {
   CheckpointIdentity now = RunIdentity();
   now.scene = "/shots/shot020.usda";
@@ -129,6 +135,7 @@ TEST(CheckSameRunTest, RefusesAnotherScene) {
                 "the scene changed");
 }
 
+// The check refuses another render settings prim.
 TEST(CheckSameRunTest, RefusesOtherRenderSettings) {
   CheckpointIdentity now = RunIdentity();
   now.settings = "/Render/preview";
@@ -137,6 +144,7 @@ TEST(CheckSameRunTest, RefusesOtherRenderSettings) {
                 "the render settings changed");
 }
 
+// The check refuses a layer whose digest changed, and names the layer.
 TEST(CheckSameRunTest, RefusesALayerWhoseContentsChanged) {
   CheckpointIdentity now = RunIdentity();
   now.layers.at(1).sha1 = "84983e441c3bd26ebaae4aa1f95129e5e54670f1";
@@ -145,6 +153,7 @@ TEST(CheckSameRunTest, RefusesALayerWhoseContentsChanged) {
                 "the layer /shots/lights.usda changed");
 }
 
+// The check refuses a stage that lost a layer, and names the layer.
 TEST(CheckSameRunTest, RefusesALayerNoLongerInTheStage) {
   CheckpointIdentity now = RunIdentity();
   now.layers.pop_back();
@@ -153,6 +162,7 @@ TEST(CheckSameRunTest, RefusesALayerNoLongerInTheStage) {
                 "the layer /shots/lights.usda is no longer in the stage");
 }
 
+// The check refuses a stage that gained a layer, and names the layer.
 TEST(CheckSameRunTest, RefusesALayerTheStageDidNotHave) {
   CheckpointIdentity now = RunIdentity();
   now.layers.push_back({.identifier = "/shots/fx.usda", .sha1 = "0"});
@@ -161,6 +171,8 @@ TEST(CheckSameRunTest, RefusesALayerTheStageDidNotHave) {
                 "the stage has a layer it did not have: /shots/fx.usda");
 }
 
+// The check refuses a texture whose size changed. The case keeps the
+// modification time, so only the size differs.
 TEST(CheckSameRunTest, RefusesATextureOfAnotherSize) {
   const ScratchDirectory scratch;
   const std::filesystem::path texture = scratch.path() / "wood.exr";
@@ -169,20 +181,22 @@ TEST(CheckSameRunTest, RefusesATextureOfAnotherSize) {
       CheckpointOf(RunIdentity(), {1001.0}, {StampOf(texture)});
   const auto modified = std::filesystem::last_write_time(texture);
   std::ofstream(texture, std::ios::app) << ", and more";
-  // Only the size tells.
+  // The time stays, so only the size tells.
   std::filesystem::last_write_time(texture, modified);
 
   ExpectRefused(stored, RunIdentity(),
                 std::format("the texture {} changed", texture.string()));
 }
 
+// The check refuses a texture whose modification time changed. The case
+// keeps the size, so only the time differs.
 TEST(CheckSameRunTest, RefusesATextureModifiedSince) {
   const ScratchDirectory scratch;
   const std::filesystem::path texture = scratch.path() / "wood.exr";
   std::ofstream(texture) << "the texture's texels";
   const StoredCheckpoint stored =
       CheckpointOf(RunIdentity(), {1001.0}, {StampOf(texture)});
-  // Rewritten with as many bytes: only the time tells.
+  // The file keeps its bytes, so only the time tells.
   std::filesystem::last_write_time(
       texture,
       std::filesystem::last_write_time(texture) + std::chrono::seconds(1));
@@ -191,6 +205,7 @@ TEST(CheckSameRunTest, RefusesATextureModifiedSince) {
                 std::format("the texture {} changed", texture.string()));
 }
 
+// The check refuses a texture that is gone from the disk.
 TEST(CheckSameRunTest, RefusesATextureGoneSince) {
   const ScratchDirectory scratch;
   const std::filesystem::path texture = scratch.path() / "wood.exr";
@@ -203,14 +218,17 @@ TEST(CheckSameRunTest, RefusesATextureGoneSince) {
                 std::format("the texture {} changed", texture.string()));
 }
 
-// The time codes of the frames 1001 to 1010, one apart, as FirstFrameToRender
-// reads them.
+// The time codes of the frames 1001 to 1010, one apart, as
+// FirstFrameToRender reads them.
 std::optional<double> TenFrames(std::uint64_t index) {
   return 1001.0 + static_cast<double>(index);
 }
-// The count of TenFrames' frames: any index from it on is past the last.
+// The count of TenFrames' frames. Any index from this count on is past the
+// last frame.
 constexpr std::uint64_t kTenFrames = 10;
 
+// The resumed run starts at the index of the frame in progress: 1004 is
+// index 3 of 1001 to 1010.
 TEST(FirstFrameToRenderTest, StartsAtTheFrameInProgress) {
   const auto first = FirstFrameToRender(
       CheckpointOf(RunIdentity(), {1004.0}, {}), kTenFrames, TenFrames);
@@ -219,6 +237,7 @@ TEST(FirstFrameToRenderTest, StartsAtTheFrameInProgress) {
   EXPECT_EQ(*first, 3U);
 }
 
+// The search reaches the last frame: 1010 is index 9.
 TEST(FirstFrameToRenderTest, TakesTheLastFrame) {
   const auto first = FirstFrameToRender(
       CheckpointOf(RunIdentity(), {1010.0}, {}), kTenFrames, TenFrames);
@@ -227,6 +246,7 @@ TEST(FirstFrameToRenderTest, TakesTheLastFrame) {
   EXPECT_EQ(*first, 9U);
 }
 
+// A run of the default time alone starts at its one frame, index 0.
 TEST(FirstFrameToRenderTest, TakesTheDefaultTime) {
   const auto first =
       FirstFrameToRender(CheckpointOf(RunIdentity(), {std::nullopt}, {}), 1,
@@ -236,8 +256,11 @@ TEST(FirstFrameToRenderTest, TakesTheDefaultTime) {
   EXPECT_EQ(*first, 0U);
 }
 
+// The search refuses a frame in progress outside the frames to render,
+// after --frames changed.
 TEST(FirstFrameToRenderTest, RefusesAFrameNotAmongTheFramesToRender) {
-  // --frames=1001..1010 after a run of 1001..1020 suspended at 1012.
+  // The run of 1001..1020 suspended at 1012, and resumes with
+  // --frames=1001..1010.
   const auto first = FirstFrameToRender(
       CheckpointOf(RunIdentity(), {1012.0}, {}), kTenFrames, TenFrames);
 
@@ -248,8 +271,10 @@ TEST(FirstFrameToRenderTest, RefusesAFrameNotAmongTheFramesToRender) {
       << first.error().message();
 }
 
+// The search refuses a frame in progress that a new step skips.
 TEST(FirstFrameToRenderTest, RefusesAFrameAStepChangedSkips) {
-  // --step=2 after a run of step 1 suspended at 1004: 1001, 1003, 1005, ...
+  // The run of step 1 suspended at 1004, and resumes with --step=2. The
+  // frames are 1001, 1003, 1005 and so on.
   const auto first = FirstFrameToRender(
       CheckpointOf(RunIdentity(), {1004.0}, {}), kTenFrames,
       [](std::uint64_t index) {

@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The checks of a sequence of frames and its two passes, as
-// include/umbra/movie/encode.h explains them.
+// The checks of a sequence of frames, and the two passes that encode it.
+// include/umbra/movie/encode.h explains both.
 //
-// How a sequence is read:
-//   1. Read every file's header, and check it against the first file's:
-//      frame and rate present, the same rate, display window and pixel
-//      aspect ratio, and an even width and height.
-//   2. Check that every file has the layer.
-//   3. Sort the files by time code; the spacing is the least gap between two
-//      frames. Every frame must lie a whole number of spacings after the
-//      first; the whole numbers no file has are the missing frames.
-//   4. The rate is framesPerSecond over the spacing, both exact fractions,
-//      the spacing's found among the convergents of its continued fraction.
+// How ReadSequence reads a sequence:
+// 1. Read every file's header. Check that it has a frame and a rate, and an
+//    even width and height. Check that it shares the first file's rate,
+//    display window and pixel aspect ratio.
+// 2. Check that every file has the layer.
+// 3. Sort the files by time code. The spacing is the least gap between two
+//    frames. Every frame must lie a whole number of spacings after the
+//    first. The whole numbers that no file has are the missing frames.
+// 4. The rate is framesPerSecond over the spacing, both exact fractions.
+//    The spacing's fraction is a convergent of its continued fraction.
 //
-// How the movie is encoded:
-//   1. Check that OpenColorIO's config has the display and its view.
-//   2. Measure: each frame is read, placed in its display window, converted
-//      to the display's PQ signal, and its light levels measured.
-//   3. Encode: each frame is converted again, into Y′CbCr 4:2:0, and
-//      appended to the movie, opened with the levels of step 2.
-//   4. Finish the movie, which renames it over its file.
+// How Encode encodes the movie:
+// 1. Check that OpenColorIO's config has the display and its view.
+// 2. Measure. Read each frame and place it in its display window. Convert
+//    it to the display's PQ signal, and measure its light levels.
+// 3. Encode. Open the movie with the levels of step 2. Convert each frame
+//    again, into Y′CbCr 4:2:0, and append it to the movie.
+// 4. Finish the movie, which renames it over its file.
 
 #include "umbra/movie/encode.h"
 
@@ -60,21 +60,23 @@ using ::umbra::ext::ffmpeg::Rational;
 using ::umbra::ext::oiio::ExrHeader;
 using ::umbra::ext::oiio::ExrRational;
 
-// The greatest denominator of a ratio read from a float: a pixel aspect
-// ratio or the time codes between two frames. Authored values are short
-// decimals, and a denominator of 1000 holds them exactly.
+// The greatest denominator of a ratio read from a float. The float is a
+// pixel aspect ratio, or the time codes between two frames. Authored values
+// are short decimals, and a denominator of 1000 holds them exactly.
 constexpr std::int64_t kMaxDenominator = 1000;
 
-// How far, relative to it, a float may lie from the ratio taken for it, or
-// a frame from its place in the sequence: far above the rounding of
-// time codes to nanoframes, far below any spacing a render uses.
+// The relative distance a float may lie from the ratio taken for it. A
+// frame may lie as far from its place in the sequence. The tolerance is far
+// above the rounding of time codes to nanoframes. It is far below any
+// spacing a render uses.
 constexpr double kTolerance = 1e-6;
 
-// The most missing frames an error lists; it counts the others.
+// The most missing frames an error lists. The error counts the rest.
 constexpr std::size_t kMissingListed = 20;
 
-// The mastering display of kView: P3's primaries, red, green and blue, and
-// D65's white, as CIE 1931 xy, from 0.0001 to 1000 cd/m².
+// The mastering display of kView. It has P3's red, green and blue
+// primaries and D65's white, as CIE 1931 xy. Its luminance runs from 0.0001
+// to 1000 cd/m².
 const ext::ffmpeg::MasteringDisplay kMasteringDisplay{
     .primaries =
         {
@@ -94,14 +96,17 @@ std::string FrameText(double time_code) { return std::format("{}", time_code); }
 struct Fraction {
   // Above 0 once a ratio is found.
   std::int64_t numerator = 0;
-  // Above 0, but for the convergent 1/0 a continued fraction starts from.
+  // Above 0, except in the convergent 1/0 that a continued fraction starts
+  // from.
   std::int64_t denominator = 1;
 };
 
-// The last convergent of the continued fraction of `value`, above 0, whose
-// denominator is at most kMaxDenominator: each convergent h/k follows from
-// the two before it and the next term a of the fraction, as
-// (a·h₁ + h₂) / (a·k₁ + k₂), from 1/0 and 0/1.
+// The last convergent of the continued fraction of `value` whose
+// denominator is at most kMaxDenominator. `value` is above 0. Each
+// convergent h/k follows from the two before it, h₁/k₁ and h₂/k₂, and the
+// next term a of the fraction. The first two are 1/0 and 0/1:
+//
+//   h/k = (a·h₁ + h₂) / (a·k₁ + k₂)
 Fraction LastConvergent(double value) {
   Fraction current{.numerator = 1, .denominator = 0};
   Fraction previous{.numerator = 0, .denominator = 1};
@@ -132,9 +137,9 @@ Fraction LastConvergent(double value) {
   return current;
 }
 
-// The closest ratio to `value`, above 0, with a denominator of at most
-// kMaxDenominator: none when it lies further than kTolerance, relative,
-// from `value`.
+// The closest ratio to `value` with a denominator of at most
+// kMaxDenominator. `value` is above 0. RatioOf gives none when that ratio
+// lies further than kTolerance, relative, from `value`.
 std::optional<Fraction> RatioOf(double value) {
   const Fraction ratio = LastConvergent(value);
   if (ratio.denominator == 0 || ratio.numerator <= 0) {
@@ -148,8 +153,8 @@ std::optional<Fraction> RatioOf(double value) {
   return ratio;
 }
 
-// `fraction`, both terms above 0, reduced, if its terms then fit a
-// Rational.
+// `fraction` reduced, when its reduced terms fit a Rational. Both terms of
+// `fraction` are above 0.
 std::optional<Rational> Reduced(Fraction fraction) {
   const std::int64_t divisor =
       std::gcd(fraction.numerator, fraction.denominator);
@@ -170,7 +175,7 @@ Error Refused(std::string_view file, std::string_view what) {
   return {ErrorCode::kInvalidArgument, std::format("'{}' {}", file, what)};
 }
 
-// A file of the sequence, its header and the attributes that place it.
+// A file of the sequence, with its header and the attributes that place it.
 struct Frame {
   // Its path.
   std::string file;
@@ -182,8 +187,8 @@ struct Frame {
   ExrRational rate;
 };
 
-// Checks that `frame` is of a sequence like `first`'s: the same rate,
-// display window and pixel aspect ratio.
+// Checks that `frame` shares the rate, display window and pixel aspect
+// ratio of `first`.
 std::expected<void, Error> CheckLike(const Frame& frame, const Frame& first) {
   if (static_cast<std::int64_t>(frame.rate.numerator) *
           first.rate.denominator !=
@@ -216,7 +221,7 @@ std::expected<void, Error> CheckLike(const Frame& frame, const Frame& first) {
 }
 
 // Checks that the display window of `frame`, the movie's picture, has an
-// even width and height, as 4:2:0 needs.
+// even width and height. 4:2:0 needs both even.
 std::expected<void, Error> CheckEven(const Frame& frame) {
   const std::array<std::int32_t, 2> size = frame.header.display_size;
   if (size.at(0) <= 0 || size.at(1) <= 0 || size.at(0) % 2 != 0 ||
@@ -229,8 +234,8 @@ std::expected<void, Error> CheckEven(const Frame& frame) {
   return {};
 }
 
-// The frame of `file`, whose header is `header`. Fails when it has no frame
-// or no rate.
+// The frame of `file`, whose header is `header`. Fails when the header has
+// no frame or no rate.
 std::expected<Frame, Error> FrameOf(const std::string& file, ExrHeader header) {
   if (!header.time_code.has_value()) {
     return std::unexpected(
@@ -253,8 +258,8 @@ std::expected<Frame, Error> FrameOf(const std::string& file, ExrHeader header) {
   };
 }
 
-// The frames of `files`, with their headers, in the order given; each
-// checked by CheckEven, and against the first by CheckLike.
+// The frames of `files`, with their headers, in the order given. CheckEven
+// checks each frame, and CheckLike checks it against the first.
 std::expected<std::vector<Frame>, Error> ReadFrames(
     std::span<const std::string> files) {
   std::vector<Frame> frames;
@@ -293,9 +298,9 @@ std::expected<void, Error> CheckLayer(std::span<const Frame> frames,
   return {};
 }
 
-// The usage error that lists the frames missing from `steps`, the sorted
-// numbers of spacings after `first` of the frames there are, the frames from
-// `first` to `last`, `spacing` apart; none when none is missing.
+// The usage error that lists the missing frames, or none when no frame is
+// missing. The frames run from `first` to `last`, `spacing` apart. `steps`
+// holds, sorted, how many spacings after `first` each present frame lies.
 std::optional<Error> MissingFrames(std::span<const std::size_t> steps,
                                    double first, double last, double spacing) {
   std::string list;
@@ -326,9 +331,9 @@ std::optional<Error> MissingFrames(std::span<const std::size_t> steps,
                   count == 1 ? "frame" : "frames", list));
 }
 
-// Checks that `frames`, sorted by time code, lie `spacing` apart from the first
-// to the last, with none missing. Fails when a frame lies off that grid, or
-// listing the frames missing.
+// Checks that `frames`, sorted by time code, lie `spacing` apart from the
+// first to the last, with none missing. Fails when a frame lies off that
+// grid, or lists the missing frames.
 std::expected<void, Error> CheckSpacing(std::span<const Frame> frames,
                                         double spacing) {
   const double first = frames.front().time_code;
@@ -355,9 +360,9 @@ std::expected<void, Error> CheckSpacing(std::span<const Frame> frames,
   return {};
 }
 
-// The time codes between two frames of `frames`, sorted by time code: the least
-// gap between two of them, or 1 for a single frame. Fails when two files
-// hold the same frame.
+// The time codes between two frames of `frames`, sorted by time code. The
+// spacing is the least gap between two frames, or 1 for a single frame.
+// Fails when two files hold the same frame.
 std::expected<double, Error> SpacingOf(std::span<const Frame> frames) {
   if (frames.size() == 1) {
     return 1.0;
@@ -377,9 +382,10 @@ std::expected<double, Error> SpacingOf(std::span<const Frame> frames) {
   return spacing;
 }
 
-// The pictures per second of frames `spacing` time codes apart at `rate`
-// time codes per second: rate / (p / q) = rate·q / p, for the ratio p/q of
-// the spacing.
+// The pictures per second of frames `spacing` time codes apart, at `rate`
+// time codes per second. With p/q the ratio of the spacing:
+//
+//   rate / (p / q) = rate·q / p
 std::expected<Rational, Error> FrameRateOf(ExrRational rate, double spacing) {
   const auto ratio = RatioOf(spacing);
   std::optional<Rational> reduced;
@@ -401,8 +407,8 @@ std::expected<Rational, Error> FrameRateOf(ExrRational rate, double spacing) {
   return *reduced;
 }
 
-// The sample aspect ratio of the movie of `frame`: its pixel aspect ratio,
-// as an exact fraction.
+// The sample aspect ratio of the movie of `frame`. It is the frame's pixel
+// aspect ratio, as an exact fraction.
 std::expected<Rational, Error> SampleAspectRatioOf(const Frame& frame) {
   const float aspect = frame.header.pixel_aspect_ratio;
   const auto ratio = RatioOf(static_cast<double>(aspect));
@@ -417,7 +423,8 @@ std::expected<Rational, Error> SampleAspectRatioOf(const Frame& frame) {
   return *reduced;
 }
 
-// The pixels of a picture of a sequence, to be converted in place.
+// The pixels of a picture of a sequence, which LoadPicture converts in
+// place.
 using Pixels = std::vector<std::array<float, 3>>;
 
 // Copies `source`, RGB triples, into `target`, one pixel per triple.
@@ -434,8 +441,8 @@ void CopyRow(std::span<const float> source,
 }
 
 // Places `rgb`, the pixels of the data window of `header`, into `pixels`,
-// the display window of `sequence`, black where the data window does not
-// reach.
+// the display window of `sequence`. The pixels the data window does not
+// reach are black.
 void PlaceInWindow(const Sequence& sequence, const ExrHeader& header,
                    std::span<const float> rgb, Pixels& pixels) {
   std::ranges::fill(pixels, std::array{0.0F, 0.0F, 0.0F});
@@ -466,8 +473,8 @@ void PlaceInWindow(const Sequence& sequence, const ExrHeader& header,
   }
 }
 
-// Reads `file`, a frame of `sequence`, into `pixels`, its display window,
-// and converts them to the PQ signal of kDisplay through kView.
+// Reads `file`, a frame of `sequence`, into `pixels`, its display window.
+// Converts the pixels to the PQ signal of kDisplay through kView.
 std::expected<void, Error> LoadPicture(const Sequence& sequence,
                                        const std::string& file,
                                        Pixels& pixels) {
@@ -489,9 +496,9 @@ std::size_t PixelCount(const Sequence& sequence) {
          static_cast<std::size_t>(sequence.size.at(1));
 }
 
-// The first pass: the light levels of every picture of `sequence`, read
-// into `pixels`, as the phase "Measuring <file>", whose time is added to
-// `time`.
+// The first pass, which measures the light levels of every picture of
+// `sequence`. Measure reads each picture into `pixels`. It runs as the
+// phase "Measuring <file>", and adds the phase's time to `time`.
 std::expected<ext::ffmpeg::ContentLightLevel, Error> Measure(
     const Sequence& sequence, std::string_view file, Pixels& pixels,
     std::chrono::duration<double>& time) {
@@ -510,7 +517,7 @@ std::expected<ext::ffmpeg::ContentLightLevel, Error> Measure(
   return levels.Measured();
 }
 
-// The threads libaom encodes on: every hardware thread.
+// The threads libaom encodes on, one per hardware thread.
 std::int32_t EncoderThreads() {
   return static_cast<std::int32_t>(
       std::max(1U, std::thread::hardware_concurrency()));
@@ -537,9 +544,10 @@ ext::ffmpeg::MovieSpec MovieSpecOf(const Sequence& sequence,
   };
 }
 
-// The second pass: every picture of `sequence`, read into `pixels`, encoded
-// into the movie `file` with the levels `light_level`, as the phase
-// "Encoding <file>", whose time is added to `time`.
+// The second pass, which encodes every picture of `sequence` into the movie
+// `file`. The movie carries the levels `light_level`. EncodePictures reads
+// each picture into `pixels`. It runs as the phase "Encoding <file>", and
+// adds the phase's time to `time`.
 std::expected<ext::ffmpeg::MovieWritten, Error> EncodePictures(
     const Sequence& sequence, std::string_view file,
     ext::ffmpeg::ContentLightLevel light_level, Pixels& pixels,
@@ -577,7 +585,8 @@ std::expected<ext::ffmpeg::MovieWritten, Error> EncodePictures(
   return written;
 }
 
-// The sequence of `frames`, sorted by time code and checked, showing `layer`.
+// The sequence of `frames`, sorted by time code, that shows `layer`.
+// SequenceOf checks the spacing, the rate and the pixel aspect ratio.
 std::expected<Sequence, Error> SequenceOf(std::vector<Frame> frames,
                                           std::string layer) {
   const auto spacing = SpacingOf(frames);

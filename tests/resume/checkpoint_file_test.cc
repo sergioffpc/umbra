@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the checkpoint's file, include/umbra/resume/checkpoint_file.h,
-// and of its reading back, include/umbra/resume/resume.h. A resumed run is
-// the run that stopped only when it gets back exactly what was written: a
-// checkpoint of a frame in progress, whose products have resolutions, data
-// windows and ranges of passes of their own, one of them not started,
-// is read back equal, field by field and mean by mean, with the run's
-// identity. A file that is no checkpoint, truncated, of another program, or
-// not OpenEXR at all, is refused with an error, and never read as one.
+// Tests of the checkpoint's file (include/umbra/resume/checkpoint_file.h)
+// and of reading it back (include/umbra/resume/resume.h). A resumed run is
+// the run that stopped only when it gets back exactly what was written. So
+// the tests write a checkpoint of a frame in progress, and read it back. Its
+// products each have their own resolution, data window and ranges of
+// passes, and one product is not started. The file must read back equal,
+// field by field and mean by mean, with the run's identity.
+//
+// A file that is not a checkpoint must be refused with an error, and never
+// read as one. The cases are a truncated file, another program's OpenEXR
+// file, and a file that is not OpenEXR at all.
 
 #include "umbra/resume/checkpoint_file.h"
 
@@ -41,9 +44,9 @@ namespace {
 
 using ::umbra::core::ErrorCode;
 
-// A var of `channels` values per pixel over a data window of `pixels`
-// pixels, whose means differ from pixel to pixel and from var to var, so
-// that a part read into the wrong var or the wrong order shows.
+// A var of `channels` values per pixel, over a data window of `pixels`
+// pixels. The means differ from pixel to pixel and from var to var. So a
+// part read into the wrong var, or in the wrong order, shows.
 render::CheckpointVar VarOf(std::string name, std::uint32_t channels,
                             std::size_t pixels, float offset) {
   render::CheckpointVar var{
@@ -58,7 +61,7 @@ render::CheckpointVar VarOf(std::string name, std::uint32_t channels,
   return var;
 }
 
-// The pixels of a data window of `size`.
+// The count of pixels of a data window of `size`.
 std::size_t PixelsOf(const std::array<std::int32_t, 2>& size) {
   return static_cast<std::size_t>(size.at(0)) *
          static_cast<std::size_t>(size.at(1));
@@ -81,10 +84,12 @@ CheckpointIdentity RunIdentity() {
   };
 }
 
-// A frame in progress, 1001, of three products of resolutions of their
-// own: the first with passes that have a gap, as a crash's periodic
-// checkpoint leaves them, the second over a data window inside its image,
-// and the third not started.
+// The frame in progress 1001, of three products, each with its own
+// resolution:
+// 1. beauty, whose passes have a gap, as a crash's periodic checkpoint
+//    leaves them;
+// 2. depth, over a data window inside its image;
+// 3. a third product that has not started.
 render::CheckpointFrame AFrame() {
   const std::vector<render::FileStamp> files = {
       {.path = "/textures/wood.exr",
@@ -159,7 +164,8 @@ void ExpectSameFrame(const render::CheckpointFrame& read,
       EXPECT_EQ(got.vars.at(var).name, want.vars.at(var).name);
       EXPECT_EQ(got.vars.at(var).channels, want.vars.at(var).channels);
       EXPECT_EQ(got.vars.at(var).value, want.vars.at(var).value);
-      // float32 in the file, as in memory: the means come back exactly.
+      // The file holds float32, as memory does, so the means come back
+      // exactly.
       EXPECT_EQ(got.vars.at(var).means, want.vars.at(var).means);
     }
   }
@@ -180,6 +186,8 @@ void ExpectSameIdentity(const CheckpointIdentity& read,
   }
 }
 
+// A checkpoint reads back exactly as written: the run's identity, and the
+// frame in progress of AFrame, mean by mean.
 TEST(CheckpointFileTest, ReadsBackTheFrameInProgressAsWritten) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
@@ -196,6 +204,7 @@ TEST(CheckpointFileTest, ReadsBackTheFrameInProgressAsWritten) {
   ExpectSameFrame(stored->frame, frame);
 }
 
+// A checkpoint of the default time reads back with no time code.
 TEST(CheckpointFileTest, ReadsBackTheDefaultTime) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
@@ -209,6 +218,8 @@ TEST(CheckpointFileTest, ReadsBackTheDefaultTime) {
   ExpectSameFrame(stored->frame, frame);
 }
 
+// A new checkpoint replaces the last one whole. The case writes a second
+// checkpoint with fewer products and more passes, and reads only it back.
 TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
@@ -224,6 +235,7 @@ TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
   ExpectSameFrame(stored->frame, frame);
 }
 
+// A frame with no var has nothing to keep, so writing it fails.
 TEST(CheckpointFileTest, RefusesAFrameWithNoVar) {
   const ScratchDirectory scratch;
   const render::CheckpointFrame frame{
@@ -236,6 +248,7 @@ TEST(CheckpointFileTest, RefusesAFrameWithNoVar) {
   EXPECT_EQ(written.error().code(), ErrorCode::kInternal);
 }
 
+// Reading a checkpoint that does not exist fails with kNotFound.
 TEST(CheckpointFileTest, ReadingNoFileFailsAsNotFound) {
   const ScratchDirectory scratch;
 
@@ -245,12 +258,13 @@ TEST(CheckpointFileTest, ReadingNoFileFailsAsNotFound) {
   EXPECT_EQ(stored.error().code(), ErrorCode::kNotFound);
 }
 
+// A truncated checkpoint is refused, wherever the cut falls.
 TEST(CheckpointFileTest, RefusesATruncatedFile) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), AFrame()).has_value());
-  // Cut where a crash of a copy, or a full disk, would: past the headers,
-  // within the pixels, and within the headers.
+  // The cuts fall where a crash of a copy, or a full disk, would: past the
+  // headers, within the pixels, and within the headers.
   const std::uintmax_t bytes = std::filesystem::file_size(path);
   for (const std::uintmax_t kept :
        {bytes - 16, bytes / 2, std::uintmax_t{40}}) {
@@ -262,6 +276,7 @@ TEST(CheckpointFileTest, RefusesATruncatedFile) {
   }
 }
 
+// A text file is not a checkpoint, and is refused.
 TEST(CheckpointFileTest, RefusesAFileThatIsNotOpenExr) {
   const ScratchDirectory scratch;
   const std::filesystem::path path = scratch.path() / "checkpoint";
@@ -273,6 +288,7 @@ TEST(CheckpointFileTest, RefusesAFileThatIsNotOpenExr) {
   EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
 }
 
+// Another program's OpenEXR file lacks the run's identity, and is refused.
 TEST(CheckpointFileTest, RefusesAnOpenExrFileOfAnotherProgram) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
@@ -305,9 +321,9 @@ TEST(CheckpointFileTest, RefusesAnOpenExrFileOfAnotherProgram) {
       << stored.error().message();
 }
 
-// A checkpoint holds one frame in progress: a file whose parts are of two
-// frames, as no umbra since frames render one after another writes, is
-// refused rather than read as one frame of both frames' vars.
+// A checkpoint holds one frame in progress. umbra never writes a file whose
+// parts are of two frames. Such a file is refused, rather than read as one
+// frame with both frames' vars.
 TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
@@ -364,8 +380,8 @@ TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
       << stored.error().message();
 }
 
-// Writes, at `path`, a checkpoint of one part, of the product `product`,
-// whose textures are `files`, as its header gives them.
+// Writes a checkpoint of one part at `path`. The part is of the product
+// `product`. Its header gives the textures as the text `files`.
 void WriteOnePart(const std::string& path, std::int32_t product,
                   std::string_view files) {
   const std::array<std::string_view, 1> channels = {"R"};
@@ -398,8 +414,8 @@ void WriteOnePart(const std::string& path, std::int32_t product,
   ASSERT_TRUE(ext::oiio::WriteMultipartExr(path, parts).has_value());
 }
 
-// A file holds no more products than parts, so a product's index beyond
-// them is refused rather than made room for: the memory of two billion
+// A file holds no more products than parts. So a product's index beyond
+// the parts is refused, rather than given room. The memory of two billion
 // products is more than any machine has.
 TEST(CheckpointFileTest, RefusesAProductBeyondItsParts) {
   const ScratchDirectory scratch;
@@ -419,6 +435,8 @@ TEST(CheckpointFileTest, RefusesAProductBeyondItsParts) {
   }
 }
 
+// A texture line must give the size, the time and the path. Lines that
+// lack the size and time, or the time alone, are refused.
 TEST(CheckpointFileTest, RefusesATextureWithoutItsSizeAndTime) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
@@ -433,6 +451,8 @@ TEST(CheckpointFileTest, RefusesATextureWithoutItsSizeAndTime) {
   }
 }
 
+// RemoveCheckpoint removes the checkpoint and its temporary file, and keeps
+// the frames beside them.
 TEST(CheckpointFileTest, RemovesTheCheckpointAndItsTemporaryFile) {
   const ScratchDirectory scratch;
   const std::filesystem::path path = scratch.path() / "checkpoint";
@@ -445,11 +465,13 @@ TEST(CheckpointFileTest, RemovesTheCheckpointAndItsTemporaryFile) {
   EXPECT_FALSE(std::filesystem::exists(path));
   EXPECT_FALSE(std::filesystem::exists(path.string() + ".tmp"));
   EXPECT_TRUE(std::filesystem::exists(scratch.path() / "beauty.1001.exr"));
-  // A run with no checkpoint on disk, such as one that ends before its
-  // first, removes none.
+  // Removing a checkpoint that is not on disk succeeds. A run that ends
+  // before its first checkpoint does that.
   EXPECT_TRUE(RemoveCheckpoint(path.string()).has_value());
 }
 
+// Every spelling of a scene's path gives one canonical path. The cases are
+// a path with ".." and a path through a symlink.
 TEST(CheckpointFileTest, GivesEverySpellingOfASceneOnePath) {
   const ScratchDirectory scratch;
   std::filesystem::create_directories(scratch.path() / "shots");
