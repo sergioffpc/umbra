@@ -39,7 +39,7 @@
 #include "umbra/coordinator/coordinator.h"
 #include "umbra/core/error.h"
 #include "umbra/device/colorimetry.h"
-#include "umbra/device/device.h"
+#include "umbra/device/device_kind.h"
 #include "umbra/device/image.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/remote/protocol.h"

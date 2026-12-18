@@ -23,7 +23,7 @@
 #include <vector>
 
 #include "umbra/core/file_system.h"
-#include "umbra/device/device.h"
+#include "umbra/device/device_kind.h"
 #include "umbra/ext/json/json.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"

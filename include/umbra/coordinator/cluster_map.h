@@ -70,7 +70,7 @@
 
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/device.h"
+#include "umbra/device/device_kind.h"
 #include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN

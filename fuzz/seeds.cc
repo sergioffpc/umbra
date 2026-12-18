@@ -69,7 +69,7 @@
 #include "replay_connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
-#include "umbra/device/device.h"
+#include "umbra/device/device_kind.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/ext/mdns/records.h"

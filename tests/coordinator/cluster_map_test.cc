@@ -40,7 +40,7 @@
 #include "umbra/cluster/message.h"
 #include "umbra/coordinator/coordinator.h"
 #include "umbra/coordinator/frame_report.h"
-#include "umbra/device/device.h"
+#include "umbra/device/device_kind.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/frame_statistics.h"

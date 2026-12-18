@@ -43,7 +43,7 @@
 #include "umbra/core/plural.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
-#include "umbra/device/device.h"
+#include "umbra/device/device_kind.h"
 #include "umbra/ext/json/json.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"

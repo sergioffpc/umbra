@@ -29,7 +29,7 @@
 #include "umbra/core/file_system.h"
 #include "umbra/core/live_devices.h"
 #include "umbra/core/quantity.h"
-#include "umbra/device/device.h"
+#include "umbra/device/device_kind.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"

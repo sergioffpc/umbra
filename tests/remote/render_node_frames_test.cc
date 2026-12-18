@@ -39,7 +39,7 @@
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/device/commit_figures.h"
-#include "umbra/device/device.h"
+#include "umbra/device/device_kind.h"
 #include "umbra/device/product_passes.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node.h"
