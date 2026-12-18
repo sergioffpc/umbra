@@ -11,7 +11,7 @@
 //    was mounted over the other.
 // 2. The kept line's type and source give the kind, checked in this order:
 //    a network file system, then FUSE and virtiofs, then a memory file
-//    system or overlay, then a source under /dev. Any other is an other
+//    system, overlay or zfs, then a source under /dev. Any other is an other
 //    mount.
 // 3. FileSystemOf() makes the path absolute and resolves its symbolic
 //    links, as far as the path exists, then parses /proc/self/mountinfo.
@@ -22,13 +22,13 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
-#include <fstream>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+
+#include "cgroup.h"
 
 namespace umbra::core {
 namespace {
@@ -60,12 +60,14 @@ constexpr std::array<NetworkType, 12> kNetworkTypes{
     },
 };
 
-// The file systems that count as a local disk with no block device: those
-// in memory, and overlay, which stacks directories of other file systems.
-constexpr std::array<std::string_view, 3> kLocalTypes{
+// The file systems that count as a local disk though their source is not
+// under /dev: those in memory; overlay, which stacks directories of other
+// file systems; and zfs, whose source names a pool's dataset.
+constexpr std::array<std::string_view, 4> kLocalTypes{
     "tmpfs",
     "ramfs",
     "overlay",
+    "zfs",
 };
 
 // The fields of a mountinfo line that the kind reads.
@@ -172,14 +174,6 @@ FileSystem FileSystemOfMount(const Mount& mount) {
   };
 }
 
-// Returns the whole file at `path`, or empty when it cannot be read.
-std::string FileText(const std::string& path) {
-  const std::ifstream file(path);
-  std::ostringstream text;
-  text << file.rdbuf();
-  return std::move(text).str();
-}
-
 }  // namespace
 
 FileSystem ParseFileSystem(std::string_view text, std::string_view real_path) {
@@ -205,7 +199,9 @@ FileSystem FileSystemOf(const std::string& path) {
   if (error) {
     return {};
   }
-  return ParseFileSystem(FileText("/proc/self/mountinfo"), real.native());
+  return ParseFileSystem(
+      internal::FileText("/proc/self/mountinfo").value_or(std::string()),
+      real.native());
 }
 
 }  // namespace umbra::core

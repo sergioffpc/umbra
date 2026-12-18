@@ -36,7 +36,8 @@ constexpr std::string_view kMountInfo =
     "463 618 0:73 / /mnt/remote rw - fuse.sshfs user@host:/scenes rw\n"
     "464 618 0:74 / /mnt/odd rw - fuse.unknown odd rw\n"
     "465 618 8:17 / /mnt/usb rw - fuseblk /dev/sdb1 rw\n"
-    "466 618 0:75 / /mnt/my\\040scenes rw - nfs fileserver:/my rw\n";
+    "466 618 0:75 / /mnt/my\\040scenes rw - nfs fileserver:/my rw\n"
+    "467 618 0:76 / /tank rw - zfs tank/scenes rw\n";
 
 // Expects the file at `path` to be on a mount of `kind` and `type`.
 void ExpectFileSystem(std::string_view path, FileSystemKind kind,
@@ -52,6 +53,7 @@ TEST(ParseFileSystemTest, DisksAndMemoryFileSystemsAreLocalDisks) {
                    "xfs");
   ExpectFileSystem("/dev/shm/scene.usd", FileSystemKind::kLocalDisk, "tmpfs");
   ExpectFileSystem("/scene.usd", FileSystemKind::kLocalDisk, "overlay");
+  ExpectFileSystem("/tank/scene.usd", FileSystemKind::kLocalDisk, "zfs");
 }
 
 // The hints name NFS and SMB by their family, whatever their version.

@@ -544,7 +544,7 @@ file that does not exist yet, as a product before its write, is on its
 directory's mount.
 
 - A local disk: a file system on a block device, such as `ext4` or `xfs`.
-  `tmpfs`, `ramfs` and `overlay` count as local disks too. Its reads and
+  `tmpfs`, `ramfs`, `overlay` and `zfs` count as local disks too. Its reads and
   writes count in `read_bytes` and `written_bytes`.
 - A network mount: `nfs` and `nfs4`, named `nfs`; `cifs` and `smb3`, named
   `smb`; `ceph`, `lustre` and `9p`; and the FUSE file systems that reach a

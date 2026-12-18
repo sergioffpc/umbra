@@ -8,7 +8,7 @@
 // - A local disk: a file system on a block device, such as ext4 or xfs.
 //   Its reads and writes reach the block layer, which getrusage counts
 //   (include/umbra/core/io_wait.h). A memory file system, tmpfs or ramfs,
-//   and overlay, a container's root, count as local disks too.
+//   overlay, a container's root, and zfs count as local disks too.
 // - A network mount: NFS, SMB, Ceph, Lustre or 9p, or a FUSE file system
 //   that reaches a server, such as sshfs or s3fs. It runs at the speed of
 //   the link, and of a server other machines share.
@@ -58,9 +58,9 @@ enum class FileSystemKind : std::uint8_t {
 struct FileSystem {
   // What kind of file system it is.
   FileSystemKind kind = FileSystemKind::kLocalDisk;
-  // The mount's type, as mountinfo gives it ("xfs", "virtiofs",
-  // "fuse.sshfs"). NFS of any version is "nfs", and SMB "smb". It is empty
-  // when the mount is unknown.
+  // The mount's type, as the hints name it. NFS of any version is "nfs",
+  // and SMB "smb". Any other type is mountinfo's ("xfs", "virtiofs",
+  // "fuse.sshfs"). It is empty when the mount is unknown.
   std::string type;
 };
 
