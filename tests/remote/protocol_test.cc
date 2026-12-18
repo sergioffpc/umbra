@@ -26,6 +26,8 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
@@ -178,13 +180,44 @@ TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
 TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   ASSERT_TRUE(
-      Send(*pair.render_node, NodeHeartbeat{.frame = 3, .finished = {12, 0, 5}})
+      Send(*pair.render_node,
+           NodeHeartbeat{.frame = 3, .finished = {12, 0, 5}, .devices = {}})
           .has_value());
   const auto beat =
       ReadHeartbeat(Next(*pair.coordinator, MessageKind::kHeartbeat));
   ASSERT_TRUE(beat.has_value()) << beat.error().message();
   EXPECT_EQ(beat->frame, 3U);
   EXPECT_EQ(beat->finished, (std::vector<std::uint32_t>{12, 0, 5}));
+}
+
+// A heartbeat carries each device's live figures, each figure present or
+// absent. A device with every figure and one with none read back as sent.
+TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  const core::LiveFigures every{
+      .waited = std::chrono::nanoseconds(1'500'000'000),
+      .memory_used = core::Bytes(3'000'000'000),
+      .memory_total = core::Bytes(24'000'000'000),
+      .slowdown = core::Slowdown::kPower,
+  };
+  const core::LiveFigures none{};
+  ASSERT_TRUE(
+      Send(*pair.render_node,
+           NodeHeartbeat{.frame = 1, .finished = {4}, .devices = {every, none}})
+          .has_value());
+  const auto beat =
+      ReadHeartbeat(Next(*pair.coordinator, MessageKind::kHeartbeat));
+  ASSERT_TRUE(beat.has_value()) << beat.error().message();
+  ASSERT_EQ(beat->devices.size(), 2U);
+  EXPECT_EQ(beat->devices.at(0).waited, every.waited);
+  EXPECT_EQ(beat->devices.at(0).memory_used, every.memory_used);
+  EXPECT_EQ(beat->devices.at(0).memory_total, every.memory_total);
+  EXPECT_EQ(beat->devices.at(0).slowdown, every.slowdown);
+  EXPECT_EQ(beat->devices.at(1).waited, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).memory_used, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).memory_total, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).slowdown, std::nullopt);
+  EXPECT_EQ(beat->finished, (std::vector<std::uint32_t>{4}));
 }
 
 // A leave carries its reason and the error's message. A render node that

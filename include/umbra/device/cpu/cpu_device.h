@@ -25,6 +25,7 @@
 #include <string_view>
 
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/change_set.h"
@@ -227,6 +228,11 @@ class CpuDevice final : public device::Device {
   // The device's arena, its copies of the prims and its BVHs. The source
   // defines it, so that this header names no Embree or oneTBB type.
   struct State;
+
+ protected:
+  // The NUMA node's memory, and "thermal" when its cores slowed down from
+  // heat since the last read (include/umbra/core/node_figures.h).
+  [[nodiscard]] core::LiveFigures HardwareFigures() const override;
 
  private:
   // The device's state. It is never null: the constructor makes it.

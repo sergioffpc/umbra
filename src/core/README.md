@@ -50,9 +50,9 @@ Public headers (`include/umbra/core/`):
     The bytes read and written over the machine's network mounts come from
     `network_mounts.h`.
   - `network_mounts.h`: the bytes each NFS and SMB mount of the machine
-    moved, parsed from `/proc/self/mountstats` and `/proc/fs/cifs/Stats`.
-    A network file system never reaches the block layer `getrusage`
-    counts.
+    moved, parsed from `/proc/self/mountstats` and `/proc/fs/cifs/Stats`,
+    and the time the NFS servers took on reads and writes. A network file
+    system never reaches the block layer `getrusage` counts.
   - `system_figures.h`: the state of the system that a run's hints read,
     over a frame (`docs/adr/0025-a-run-ends-with-measured-hints.md`). It
     holds:
@@ -63,8 +63,22 @@ Public headers (`include/umbra/core/`):
     - the CPUs umbra may run on;
     - whether a file is on a network mount.
 
+  - `machine_sample.h`: the machine's counters that the live progress
+    samples every 100 ms: the bytes of the disks and of the network mounts,
+    and the time blocked on each. The app adds umbra's connections to the
+    network. The network mounts come from `network_mounts.h`. It also
+    samples the cgroup's CPU time, quota and pressure,
+    and its memory, limit and pressure
+    (`docs/adr/0074-the-progress-shows-the-machines-io.md`). Its parsers
+    take each file's text, so that tests give them fixtures.
+
     `src/core/cgroup.h` finds and parses the cgroup's files once, for
-    `system_figures.h` and `io_wait.h`.
+    `system_figures.h`, `io_wait.h` and `machine_sample.h`.
+  - `live_devices.h`: the board of the render devices' live figures: the
+    time each waited for passes, its memory and its slowdown. Render nodes
+    and the coordinator post to it, and the app's progress draws it.
+  - `node_figures.h`: a NUMA node's live figures for its CPU device: its
+    memory, from the node's meminfo, and its cores' thermal throttling.
   - `cpu_topology.h`: the CPUs of each NUMA node, read from sysfs. It
     gives the model, the cores, the threads, the memory and the caches.
     It groups the cores by their cache sizes. It also gives the CPU's

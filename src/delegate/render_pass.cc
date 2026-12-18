@@ -201,17 +201,21 @@ std::vector<render::DeviceRenderStatistics> DevicesOf(
   return counted;
 }
 
-// One run for each of `devices` devices rendering a product of `passes`
-// passes. The runs are made before any device renders. When batches are
-// recorded, each log is sized for one batch per pass, the most a device can
-// render. Otherwise it is sized for none. Each device allocates its log's
-// records itself, in its own memory, as its render starts.
-std::vector<DeviceRun> RunsOf(std::size_t devices, std::uint32_t passes) {
-  std::vector<DeviceRun> runs(devices);
-  if (ShouldRecordBatches()) {
-    for (DeviceRun& run : runs) {
+// One run for each of `devices` rendering a product of `passes` passes. The
+// runs are made before any device renders. When batches are recorded, each
+// log is sized for one batch per pass, the most a device can render.
+// Otherwise it is sized for none. Each device allocates its log's records
+// itself, in its own memory, as its render starts. Each log adds its waits
+// to its device's clock, for the live progress.
+std::vector<DeviceRun> RunsOf(std::span<device::Device* const> devices,
+                              std::uint32_t passes) {
+  std::vector<DeviceRun> runs(devices.size());
+  for (std::size_t index = 0; index < runs.size(); ++index) {
+    DeviceRun& run = runs.at(index);
+    if (ShouldRecordBatches()) {
       run.batches = device::BatchLog(passes);
     }
+    run.batches.CountWaitsIn(devices.subspan(index).front()->waits());
   }
   return runs;
 }
@@ -358,7 +362,7 @@ struct RenderPass::Prepared {
         index(source.index),
         rendered(RenderedVarsOf(bindings)),
         films(pass.devices_.size()),
-        runs(RunsOf(pass.devices_.size(), passes.count())),
+        runs(RunsOf(pass.devices_, passes.count())),
         render{
             .frame = &frame,
             .passes = &passes,

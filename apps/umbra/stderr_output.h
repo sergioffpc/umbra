@@ -6,10 +6,14 @@
 // the current phase stays on the last line. A diagnostic clears the
 // progress line, writes its own lines, and draws the progress line again
 // below them. All of that is one write, so the two never interleave. A
-// suffix may end the progress line, whichever phase draws it.
+// suffix may end the progress line, whichever phase draws it. Lines may
+// follow the progress line, such as the machine's IO line: they are drawn,
+// cleared and ended with it.
 
 #pragma once
 
+#include <span>
+#include <string>
 #include <string_view>
 
 #include "umbra/core/safety.h"
@@ -30,11 +34,13 @@ void WriteAll(int output, std::string_view text);
 void WriteAboveProgressLine(std::string_view text);
 
 // Shows `line` as the progress line on the terminal, in place of the one
-// shown. The line is cut to the terminal's width.
-void DrawProgressLine(std::string_view line);
+// shown, and `below` under it, one line each. Each line is cut to the
+// terminal's width.
+void DrawProgressLine(std::string_view line,
+                      std::span<const std::string> below = {});
 
 // Replaces the progress line with `line`, which stays, and ends it. The
-// next output starts on a new line.
+// lines drawn below it are erased. The next output starts on a new line.
 void EndProgressLine(std::string_view line);
 
 // Ends every progress line drawn from this call on with " | " and `suffix`.

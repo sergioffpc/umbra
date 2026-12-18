@@ -39,7 +39,10 @@
 // 2. Parse the command line against the global options and the commands'
 //    tables (program.h). A malformed command line is a usage error.
 // 3. Configure diagnostics and progress from -q and UMBRA_LOG. Every later
-//    message is filtered, the libraries' messages included.
+//    message is filtered, the libraries' messages included. On a terminal,
+//    the progress shows the machine's counters under a phase's line: core
+//    samples the machine, and the cluster module sums the process's
+//    connections (docs/adr/0074-the-progress-shows-the-machines-io.md).
 // 4. Install the diagnostic signals:
 //    a. The crash report (crash_report.h). A fatal signal in any command
 //       writes the signal and the stack to stderr. Then the signal ends
@@ -60,6 +63,7 @@
 //    before anything starts a thread (render.h).
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <expected>
@@ -85,8 +89,12 @@
 #include "program.h"
 #include "progress_output.h"
 #include "thread_stacks.h"
+#include "umbra/cluster/connection.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/log.h"
+#include "umbra/core/machine_sample.h"
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/thread_setup.h"
 
@@ -128,6 +136,28 @@ bool HasTraceThreshold(const LogSettings& settings) {
   return false;
 }
 
+// Reads the machine's counters for the lines under a phase's line. The
+// connections' counters are the sums over this process's connections: to its
+// render nodes, the forked one included, or to its coordinator. The render
+// devices are those on the board: every render node's for the coordinator,
+// and its own for a render node.
+umbra::core::MachineSample ReadMachine() {
+  // The sampler finds its files at the first read, on the progress's
+  // thread.
+  static const umbra::core::MachineSampler kSampler;
+  umbra::core::MachineSample sample = kSampler.Sample();
+  const umbra::cluster::ProcessLinkFigures link =
+      umbra::cluster::ReadProcessLinkFigures();
+  sample.cluster_link = {
+      .in = umbra::core::Bytes(link.received_bytes),
+      .out = umbra::core::Bytes(link.sent_bytes),
+      .blocked = std::chrono::duration_cast<std::chrono::microseconds>(
+          link.send_stalled),
+  };
+  sample.devices = umbra::core::ReadLiveDevices();
+  return sample;
+}
+
 // Configures diagnostics and progress from the global options.
 std::expected<void, Error> ConfigureLogging(const ParsedCommand& global) {
   const auto settings = LoggingSettings(global);
@@ -140,7 +170,8 @@ std::expected<void, Error> ConfigureLogging(const ParsedCommand& global) {
   }
   umbra::diagnostics::ConfigureProgress(
       global.Count("quiet") > 0 ? umbra::diagnostics::ProgressDisplay::kHidden
-                                : umbra::diagnostics::ProgressDisplay::kShown);
+                                : umbra::diagnostics::ProgressDisplay::kShown,
+      &ReadMachine);
   if (HasTraceThreshold(*settings) && !umbra::core::IsTraceCompiled()) {
     UMBRA_LOG_WARNING(kCore,
                       "trace messages exist in debug builds only; this is a "

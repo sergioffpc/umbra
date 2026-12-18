@@ -89,7 +89,38 @@ umbra render scene.usda
 A run writes its render products into its run directory. Each product takes
 the name the stage's render settings give it (see
 [Preparing a scene](#preparing-a-scene)). On stderr, the run shows the
-devices it renders on and the progress of each phase.
+devices it renders on and the progress of each phase. On a terminal, a line
+under the phase's line shows the CPU and the memory: how busy umbra keeps
+the CPUs it may use, how long a quota held it back or it waited for a CPU,
+and the share of its memory limit it holds. A line below it shows the
+machine's IO: the rates read and written, ↓ in and ↑ out, of its `disk` and
+its `network`, and the share of the last second spent waiting on each,
+`N% blocked`:
+
+```text
+Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
+```
+
+The figures are the machine's and its cgroup's, not umbra's alone. So a
+disk that another process keeps busy shows too. [The machine's IO under a
+phase](diagnostics.md#the-machines-io-under-a-phase) says what each figure
+means.
+
+Under a render phase, a line for each device of the run follows: the share
+of the last second it waited for passes, its memory in use, and why its
+clocks slow down, if they do. `umbra render` shows the devices of every
+render node, remote ones included:
+
+```text
+  render-01 cpu1   3% waiting, ram 62%, throttled: thermal
+  render-02 gpu0  48% waiting, vram 29%
+```
+
+[The render devices under a render
+phase](diagnostics.md#the-render-devices-under-a-render-phase) says what
+each figure means.
 
 The repository's reference scene is the Cornell box. It renders a 512×512
 image into `renders/cornell_box/final/default/cornell_box.exr`. The image

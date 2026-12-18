@@ -29,7 +29,8 @@
 //   is free to fold it                   ──────►
 //                                        ◄──────  kFilmHeader, kFilmChunk...
 //                                        ◄──────  kHeartbeat, every second:
-//                                                 the passes finished
+//                                                 the passes finished, and
+//                                                 each device's live figures
 //   kHeartbeat, every second             ──────►
 //   kFrame: the next frame               ──────►
 //                                        ◄──────  kFigures: the frame
@@ -84,6 +85,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -95,6 +97,7 @@
 
 #include "umbra/cluster/connection.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
@@ -158,6 +161,35 @@ struct NodeDevice {
   // The device's memory, in bytes; 0 when unknown.
   std::uint64_t memory_bytes = 0;
 };
+
+// `figures` as the board holds them for `device`
+// (include/umbra/core/live_devices.h): by the device's name, with its
+// memory named for its kind.
+[[nodiscard]] inline core::NamedFigures NamedFiguresOf(
+    const NodeDevice& device, const core::LiveFigures& figures) {
+  return {
+      .device = device.name,
+      .memory = device.kind == device::DeviceKind::kGpu
+                    ? core::DeviceMemory::kVram
+                    : core::DeviceMemory::kRam,
+      .figures = figures,
+  };
+}
+
+// `figures` of `devices`, in order, as the board holds them. Extra figures
+// or devices are left out.
+[[nodiscard]] inline std::vector<core::NamedFigures> NamedFiguresOf(
+    std::span<const NodeDevice> devices,
+    std::span<const core::LiveFigures> figures) {
+  std::vector<core::NamedFigures> named;
+  const std::size_t count = std::min(figures.size(), devices.size());
+  named.reserve(count);
+  for (std::size_t index = 0; index < count; ++index) {
+    named.push_back(NamedFiguresOf(devices.subspan(index).front(),
+                                   figures.subspan(index).front()));
+  }
+  return named;
+}
 
 // kJoin: the render node, once it has opened the stage.
 struct NodeJoin {
@@ -265,8 +297,9 @@ struct FilmGrant {
   ProductFrame product;
 };
 
-// kHeartbeat from a render node. It says that the render node is there, and
-// how far its devices are with the current frame. The coordinator's
+// kHeartbeat from a render node. It says that the render node is there, how
+// far its devices are with the current frame, and what each device says of
+// itself. The coordinator's
 // progress counts these passes between two films
 // (include/umbra/coordinator/product_progress.h). The coordinator's own
 // heartbeat carries nothing.
@@ -276,6 +309,12 @@ struct NodeHeartbeat {
   // For each product of the frame, by its index, the passes the devices
   // have finished so far, sent in a film or not. Each count only grows.
   std::vector<std::uint32_t> finished;
+  // Each device's live figures, in the order of the render node's devices
+  // (kJoin), as the live progress shows them
+  // (include/umbra/core/live_devices.h). Each figure may be absent. On the
+  // wire, a device is 4 optionals: the time waited in nanoseconds, the
+  // memory in use and in all in bytes, and the slowdown as a byte.
+  std::vector<core::LiveFigures> devices;
 };
 
 // kFilmHeader: the head of a partial film.

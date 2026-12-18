@@ -69,6 +69,7 @@
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/log.h"
 #include "umbra/core/plural.h"
 #include "umbra/core/safety.h"
@@ -402,6 +403,7 @@ void Members::Remove(Member& member) {
   }
   member.state = Member::State::kGone;
   member.link.control->Close();
+  core::ForgetLiveDevices(member.figures.number);
 }
 
 void Members::Beat(const std::stop_token& stop) {

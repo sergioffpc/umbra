@@ -47,6 +47,10 @@ namespace umbra::core::internal {
 // no such line, as on a system with only cgroup v1.
 [[nodiscard]] std::string CgroupDirectory();
 
+// Returns the text of the file at `path`, whole. It returns none when `path`
+// is empty or the file cannot be read.
+[[nodiscard]] std::optional<std::string> FileText(const std::string& path);
+
 // Returns the total of the `some` line of the PSI file at `path`, in µs. It
 // returns none when `path` is empty, or the file cannot be read or has no
 // such line. The root cgroup has no PSI files. A kernel booted with psi=0
@@ -58,6 +62,10 @@ namespace umbra::core::internal {
 // when `path` is empty, or the file cannot be read or has no such key.
 [[nodiscard]] std::optional<std::uint64_t> KeyedValue(const std::string& path,
                                                       std::string_view key);
+
+// Returns the CPUs umbra may run on, its affinity (sched_getaffinity), or 0
+// when they cannot be read. A container's --cpuset-cpus narrows them.
+[[nodiscard]] std::uint64_t AffinityCpus();
 
 // Returns the first line of the file at `path`, without its newline. It
 // returns none when `path` is empty or the file cannot be read.

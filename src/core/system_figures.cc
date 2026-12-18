@@ -22,7 +22,6 @@
 
 #include "umbra/core/system_figures.h"
 
-#include <sched.h>
 #include <sys/resource.h>
 #include <sys/statfs.h>
 
@@ -34,6 +33,8 @@
 #include <string_view>
 
 #include "cgroup.h"
+#include "umbra/core/machine_sample.h"
+#include "umbra/core/quantity.h"
 
 namespace umbra::core {
 namespace {
@@ -66,43 +67,15 @@ std::string FileOf(const std::string& directory, std::string_view name) {
 // Returns the memory limit in memory.max, in bytes. It returns none for
 // "max" or when the file cannot be read.
 std::optional<std::uint64_t> MemoryLimit(const std::string& directory) {
-  const auto line = internal::FirstLine(FileOf(directory, "memory.max"));
-  if (!line.has_value()) {
-    return std::nullopt;
-  }
-  return internal::LeadingNumber(*line);
+  const std::optional<Bytes> limit =
+      internal::FileText(FileOf(directory, "memory.max"))
+          .and_then(ParseMemoryMax);
+  return limit.has_value() ? std::optional(limit->Value()) : std::nullopt;
 }
 
-// Returns the CPU limit in cpu.max, in CPUs. It returns none for "max" or
-// when the file cannot be read.
+// Returns the cgroup's CPU limit, in CPUs, or none without one.
 std::optional<double> CpuLimit(const std::string& directory) {
-  const auto line = internal::FirstLine(FileOf(directory, "cpu.max"));
-  if (!line.has_value()) {
-    return std::nullopt;
-  }
-  const std::string_view text(*line);
-  const auto quota = internal::LeadingNumber(text);
-  const auto space = text.find(' ');
-  if (!quota.has_value() || space == std::string_view::npos) {
-    return std::nullopt;
-  }
-  const auto period = internal::LeadingNumber(text.substr(space + 1));
-  if (!period.has_value() || *period == 0) {
-    return std::nullopt;
-  }
-  return static_cast<double>(*quota) / static_cast<double>(*period);
-}
-
-// Returns the CPUs umbra may run on, or 0 when its affinity cannot be
-// read.
-std::uint64_t AffinityCpus() {
-  // Value-initialization clears every CPU, as CPU_ZERO would.
-  cpu_set_t set{};
-  if (sched_getaffinity(0, sizeof(set), &set) != 0) {
-    return 0;
-  }
-  const int count = CPU_COUNT(&set);
-  return count < 0 ? 0 : static_cast<std::uint64_t>(count);
+  return internal::FileText(FileOf(directory, "cpu.max")).and_then(ParseCpuMax);
 }
 
 // A network file system: its statfs magic number, and its name.
@@ -142,7 +115,7 @@ SystemFigures SystemMeter::Read() const {
       .cpu_limit = CpuLimit(directory_),
       .throttled = std::chrono::microseconds(
           Growth(start_.throttled_us, end.throttled_us)),
-      .cpus = AffinityCpus(),
+      .cpus = internal::AffinityCpus(),
   };
   if (start_.memory_stalled_us.has_value() &&
       end.memory_stalled_us.has_value()) {

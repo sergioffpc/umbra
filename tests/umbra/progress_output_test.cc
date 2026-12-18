@@ -7,7 +7,9 @@
 //   core measured (docs/adr/0023-phases-are-timed-and-reported.md);
 // - one phase shows its line at a time;
 // - a phase finished after its work ended shows when the work ended;
-// - a notice ends the line drawn on a terminal, and is one line elsewhere.
+// - a notice ends the line drawn on a terminal, and is one line elsewhere;
+// - the machine's lines follow the phase's line on a terminal only, and
+//   the phase's last line erases them.
 //
 // The phases write to file descriptor 2. Each test points that descriptor
 // at its own file in memory for its duration (stderr_capture.h), and reads
@@ -26,6 +28,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
@@ -33,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <string>
 #include <system_error>
@@ -40,7 +44,10 @@
 
 #include "log_output.h"
 #include "stderr_capture.h"
+#include "umbra/core/live_devices.h"
+#include "umbra/core/machine_sample.h"
 #include "umbra/core/progress.h"
+#include "umbra/core/quantity.h"
 
 namespace umbra::umbra {
 namespace {
@@ -390,6 +397,125 @@ TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
   }
   ConfigureProgress(ProgressDisplay::kHidden);
   EXPECT_FALSE(terminal.drawn().contains("Ctrl-C")) << terminal.drawn();
+}
+
+// A machine whose disk reads 10 MB at each sample, taken every 100 ms. Its
+// cgroup holds half of its memory.
+core::MachineSample BusyDisk() {
+  static std::atomic<std::uint64_t> read{0};
+  core::MachineSample sample{.time = Clock::now(),
+                             .disk = {},
+                             .network_mounts = {},
+                             .cluster_link = {},
+                             .cpu = {},
+                             .memory = {},
+                             .devices = {}};
+  sample.disk = {
+      .in = core::Bytes(read.fetch_add(10'000'000) + 10'000'000),
+      .out = core::Bytes(0),
+      .blocked = std::nullopt,
+  };
+  sample.memory = {
+      .held = core::Bytes(500),
+      .limit = core::Bytes(1000),
+      .stalled = std::nullopt,
+  };
+  return sample;
+}
+
+// On a terminal, the CPU and memory line, then the IO line, follow the
+// phase's line while the phase runs. The phase's last line erases them:
+// the end clears down to the screen's end, after the cursor moves up to the
+// phase's line. The terminal writes each newline as a return and a
+// newline.
+TEST(ProgressOnATerminalTest, TheMachinesLinesFollowThePhasesLineUntilItsEnd) {
+  StderrTerminal terminal(120);
+  if (!terminal.IsOpen()) {
+    GTEST_SKIP() << "no pseudo-terminal";
+  }
+  ConfigureProgress(ProgressDisplay::kShown, &BusyDisk);
+  {
+    ProgressPhase phase("Loading stage", "layers", 4);
+    phase.Add(1);
+    EXPECT_TRUE(terminal.HasDrawnWithin(
+        "Loading stage:  25% (1/4 layers)\x1b[K\r\n  ram 50%\x1b[K\r\n  "
+        "disk ↓",
+        kLineDeadline))
+        << terminal.drawn();
+    phase.Add(3);
+    terminal.Forget();
+    static_cast<void>(phase.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+  EXPECT_TRUE(terminal.HasDrawnWithin(
+      "\r\x1b[2ALoading stage: 100% (4/4 layers)", kLineDeadline))
+      << terminal.drawn();
+  EXPECT_TRUE(terminal.drawn().contains("done.\x1b[J\r\n")) << terminal.drawn();
+}
+
+// A machine with one render device, heard every 100 ms, that waits all the
+// time.
+core::MachineSample WaitingDevice() {
+  static std::atomic<std::int64_t> waited{0};
+  core::MachineSample sample = BusyDisk();
+  sample.devices = {{
+      .node = "render-01",
+      .node_number = 1,
+      .named = {.device = "cpu0",
+                .memory = core::DeviceMemory::kRam,
+                .figures = {.waited = std::chrono::nanoseconds(
+                                waited.fetch_add(100'000'000) + 100'000'000),
+                            .memory_used = std::nullopt,
+                            .memory_total = std::nullopt,
+                            .slowdown = std::nullopt}},
+      .heard = sample.time,
+      .before = std::nullopt,
+  }};
+  return sample;
+}
+
+// Only a render phase draws the render devices' lines, after the machine's.
+TEST(ProgressOnATerminalTest, ARenderPhaseDrawsTheDevicesLines) {
+  StderrTerminal terminal(120);
+  if (!terminal.IsOpen()) {
+    GTEST_SKIP() << "no pseudo-terminal";
+  }
+  ConfigureProgress(ProgressDisplay::kShown, &WaitingDevice);
+  {
+    ProgressPhase loading("Loading stage", "layers", 4);
+    loading.Add(1);
+    EXPECT_TRUE(terminal.HasDrawnWithin("disk ↓", kLineDeadline))
+        << terminal.drawn();
+    EXPECT_FALSE(terminal.drawn().contains("render-01")) << terminal.drawn();
+    loading.Add(3);
+    static_cast<void>(loading.Finish());
+  }
+  {
+    ProgressPhase rendering("Rendering cornell_box.exr", "spp", 4);
+    rendering.Add(1);
+    EXPECT_TRUE(
+        terminal.HasDrawnWithin("\r\n  render-01 cpu0\x1b[K", kLineDeadline))
+        << terminal.drawn();
+    rendering.Add(3);
+    static_cast<void>(rendering.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+}
+
+// Off a terminal, a phase writes no machine line, whatever the machine
+// reads.
+TEST(ProgressOffATerminalTest, WritesNoMachineLine) {
+  const StderrCapture capture;
+  ConfigureProgress(ProgressDisplay::kShown, &BusyDisk);
+  {
+    ProgressPhase phase("Loading stage", "layers", 4);
+    std::this_thread::sleep_for(milliseconds{350});
+    phase.Add(4);
+    static_cast<void>(phase.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+  EXPECT_FALSE(capture.Text().contains("disk")) << capture.Text();
+  EXPECT_FALSE(capture.Text().contains("ram")) << capture.Text();
 }
 
 }  // namespace

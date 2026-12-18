@@ -9,6 +9,9 @@ umbra_add_module(core
     error.cc
     floating_point.cc
     io_wait.cc
+    live_devices.cc
+    machine_sample.cc
+    node_figures.cc
     log.cc
     memory_policy.cc
     network_mounts.cc

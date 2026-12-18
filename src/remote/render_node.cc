@@ -78,9 +78,10 @@
 //    since, if anything, goes the same way, as the product frame's last
 //    partial film.
 // 7. Beat. Every kHeartbeatInterval of the clock, a thread of its own posts
-//    a heartbeat through the Outbox. The heartbeat holds the frame, and the
+//    a heartbeat through the Outbox. The heartbeat holds the frame, the
 //    passes the devices of each feed have rendered so far
-//    (PassFeed::Rendered).
+//    (PassFeed::Rendered), and each device's live figures. The same figures
+//    go on the process's board, for the render node's own progress.
 // 8. Send the figures. Once a frame is finished, the frame's thread waits
 //    for the next announcement. Then it posts the frame's figures
 //    (kFigures):
@@ -280,7 +281,12 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
   }
   // Beats while the run is served. The beat stops before the feeds and the
   // outbox it reads are destroyed.
-  const std::jthread beating(Beat, std::ref(outbox), std::cref(feeds),
+  const BeatSources sources{
+      .feeds = &feeds,
+      .stage = stage->get(),
+      .node = &node,
+  };
+  const std::jthread beating(Beat, std::ref(outbox), std::cref(sources),
                              std::cref(clock));
   return FrameService(connection, outbox, *run, node, **stage, feeds, silence,
                       std::move(leave))

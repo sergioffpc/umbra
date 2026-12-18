@@ -20,7 +20,12 @@
 // 5. A suffix. While a suffix is set, it ends every line drawn, after " | ".
 //    The line is cut first, so the suffix shows whole on a terminal wide
 //    enough for it. Setting a suffix draws the line shown again at once.
-// 6. Another process's line. On a terminal, a diagnostic still returns to
+// 6. Lines below. Lines may follow the progress line, each cut to the
+//    terminal's width. The cursor then rests at the end of the last one. A
+//    redraw, a diagnostic or an end first moves the cursor up to the
+//    progress line. A diagnostic and an end clear down to the screen's end,
+//    and a redraw with fewer lines below clears what the older ones left.
+// 7. Another process's line. On a terminal, a diagnostic still returns to
 //    the start of the line and clears it, even when this process shows no
 //    progress line:
 //    a. Another process on the same terminal may show its progress line
@@ -43,8 +48,10 @@
 #include <format>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "umbra/core/safety.h"
 
@@ -56,6 +63,16 @@ constexpr std::string_view kReturn = "\r";
 // Clears from the cursor to the end of the line. It is the ANSI escape
 // sequence Erase in Line, ESC [ K.
 constexpr std::string_view kClearToEnd = "\x1b[K";
+// Clears from the cursor to the end of the screen. It is the ANSI escape
+// sequence Erase in Display, ESC [ J.
+constexpr std::string_view kClearBelow = "\x1b[J";
+
+// Moves the cursor to the start of the line, `lines` lines up. It is a
+// return, then the ANSI escape sequence Cursor Up, ESC [ n A.
+std::string ReturnUp(std::size_t lines) {
+  return lines == 0 ? std::string(kReturn)
+                    : std::format("{}\x1b[{}A", kReturn, lines);
+}
 
 // Whether `byte` continues a UTF-8 sequence, as 0b10xxxxxx. The other
 // bytes start a code point: an ASCII byte, or the lead byte of a multi-byte
@@ -147,26 +164,33 @@ class ProgressLine {
       WriteAll(STDERR_FILENO, text);
       return;
     }
-    std::string output;
-    output.append(kReturn).append(kClearToEnd).append(text).append(line_);
+    std::string output = ReturnUp(below_.size());
+    output.append(below_.empty() ? kClearToEnd : kClearBelow).append(text);
+    output.append(Block());
     WriteAll(STDERR_FILENO, output);
   }
 
   // See DrawProgressLine. The clear after the line erases the tail of a
   // longer line drawn before.
-  void Draw(std::string_view line) UMBRA_EXCLUDES(mutex_) {
+  void Draw(std::string_view line, std::span<const std::string> below)
+      UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
     base_ = line;
+    below_base_.assign(below.begin(), below.end());
     Redraw();
   }
 
   // See EndProgressLine.
   void End(std::string_view line) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
+    std::string output = ReturnUp(below_.size());
+    output.append(line)
+        .append(below_.empty() ? kClearToEnd : kClearBelow)
+        .append("\n");
     base_.clear();
     line_.clear();
-    std::string output;
-    output.append(kReturn).append(line).append(kClearToEnd).append("\n");
+    below_base_.clear();
+    below_.clear();
     WriteAll(STDERR_FILENO, output);
   }
 
@@ -180,12 +204,35 @@ class ProgressLine {
   }
 
  private:
-  // Draws the phase's line, with the suffix, in place of the one shown.
+  // Draws the phase's line, with the suffix, and the lines below it, in
+  // place of those shown.
   void Redraw() UMBRA_REQUIRES(mutex_) {
+    std::string output = ReturnUp(below_.size());
+    const std::size_t shown_below = below_.size();
     line_ = FitTerminal(base_, suffix_);
-    std::string output;
-    output.append(kReturn).append(line_).append(kClearToEnd);
+    below_.clear();
+    for (const std::string& below : below_base_) {
+      below_.push_back(FitTerminal(below, {}));
+    }
+    output.append(Block());
+    if (below_.size() < shown_below) {
+      output.append(kClearBelow);
+    }
     WriteAll(STDERR_FILENO, output);
+  }
+
+  // The progress line and the lines below it, as shown, each followed by a
+  // clear of what an older, longer line left. Empty when no line is shown.
+  [[nodiscard]] std::string Block() const UMBRA_REQUIRES(mutex_) {
+    if (line_.empty()) {
+      return {};
+    }
+    std::string block = line_;
+    block.append(kClearToEnd);
+    for (const std::string& below : below_) {
+      block.append("\n").append(below).append(kClearToEnd);
+    }
+    return block;
   }
 
   // Held for every write, so writes from different threads never
@@ -199,6 +246,11 @@ class ProgressLine {
   // The progress line shown, with its suffix, already cut to the
   // terminal's width. It is empty when no line is shown.
   std::string line_ UMBRA_GUARDED_BY(mutex_);
+  // The lines below the progress line, as the phase gave them.
+  std::vector<std::string> below_base_ UMBRA_GUARDED_BY(mutex_);
+  // The lines below the progress line, as shown: cut to the terminal's
+  // width.
+  std::vector<std::string> below_ UMBRA_GUARDED_BY(mutex_);
 };
 
 // The process's one ProgressLine, made on first use.
@@ -226,7 +278,10 @@ void WriteAll(int output, std::string_view text) {
 
 void WriteAboveProgressLine(std::string_view text) { Shown().Write(text); }
 
-void DrawProgressLine(std::string_view line) { Shown().Draw(line); }
+void DrawProgressLine(std::string_view line,
+                      std::span<const std::string> below) {
+  Shown().Draw(line, below);
+}
 
 void EndProgressLine(std::string_view line) { Shown().End(line); }
 

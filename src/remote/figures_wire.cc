@@ -48,26 +48,6 @@ std::chrono::duration<double> GetTime(WireReader& wire) {
   return std::chrono::duration<double>(wire.Get<double>());
 }
 
-// An optional value of a number type: a byte, 1 when the optional holds a
-// value, then the value.
-template <typename T>
-void PutOptional(WireWriter& out, const std::optional<T>& value) {
-  out.Put<std::uint8_t>(value.has_value() ? 1 : 0);
-  if (value.has_value()) {
-    out.Put(*value);
-  }
-}
-
-template <typename T>
-std::optional<T> GetOptional(WireReader& wire) {
-  const auto has = wire.Get<std::uint8_t>();
-  if (has > 1) {
-    wire.Fail();
-    return std::nullopt;
-  }
-  return has == 1 ? std::optional(wire.Get<T>()) : std::nullopt;
-}
-
 // An optional time.
 void PutOptionalTime(WireWriter& out,
                      const std::optional<std::chrono::duration<double>>& time) {

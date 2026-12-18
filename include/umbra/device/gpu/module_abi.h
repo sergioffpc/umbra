@@ -34,6 +34,7 @@
 #include <span>
 #include <string_view>
 
+#include "umbra/core/live_devices.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
@@ -164,6 +165,24 @@ inline std::span<const GpuDescription> DescribedGpus(
                       kMaxGpus));
 }
 
+// Whether the module read a figure of ModuleLiveFigures.
+enum class FigureRead : std::uint8_t { kUnread, kRead };
+
+// A GPU's live figures, as the module reads them from NVML
+// (include/umbra/core/live_devices.h). NVML may be missing, or not know a
+// figure: each says whether it was read.
+struct ModuleLiveFigures {
+  // Whether the memory figures were read.
+  FigureRead memory_state = FigureRead::kUnread;
+  // The VRAM in use and the VRAM there is, in bytes.
+  std::uint64_t memory_used = 0;
+  std::uint64_t memory_total = 0;
+  // Whether the slowdown was read.
+  FigureRead slowdown_state = FigureRead::kUnread;
+  // Why the GPU's clocks are slowed down, or kNone.
+  core::Slowdown slowdown = core::Slowdown::kNone;
+};
+
 // A device the module created on a GPU, which only the module reads.
 class ModuleDevice;
 
@@ -234,6 +253,10 @@ struct ModuleApi {
   // only what the device counted.
   void (*commit_figures)(const ModuleDevice* gpu,
                          device::CommitFigures* figures);
+
+  // Writes into *figures the VRAM and the slowdown of `gpu`, as NVML says
+  // them now. Any thread calls it, even while the device renders.
+  void (*live_figures)(const ModuleDevice* gpu, ModuleLiveFigures* figures);
 };
 
 // The type of the module's entry point. It returns the module's table, or

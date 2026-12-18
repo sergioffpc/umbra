@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
 #include "umbra/device/product_passes.h"
@@ -47,9 +48,11 @@ namespace {
 // The stage that a render node opens, over its session.
 class SessionStage final : public remote::NodeStage {
  public:
-  // Takes `session`, opened with the service's ProductPasses.
-  explicit SessionStage(std::unique_ptr<delegate::Session> session)
-      : session_(std::move(session)) {}
+  // Takes `session`, opened with the service's ProductPasses on `devices`,
+  // which outlive the stage.
+  SessionStage(std::unique_ptr<delegate::Session> session,
+               std::span<device::Device* const> devices)
+      : session_(std::move(session)), devices_(devices) {}
 
   [[nodiscard]] std::expected<render::StageIdentity, core::Error> Identity()
       const override {
@@ -113,9 +116,19 @@ class SessionStage final : public remote::NodeStage {
     return session_->load_statistics();
   }
 
+  [[nodiscard]] std::vector<core::LiveFigures> LiveFigures() const override {
+    std::vector<core::LiveFigures> figures;
+    for (const device::Device* const device : devices_) {
+      figures.push_back(device->live());
+    }
+    return figures;
+  }
+
  private:
   // The session the stage runs on. Never null.
   std::unique_ptr<delegate::Session> session_;
+  // The devices the session renders on.
+  std::span<device::Device* const> devices_;
 };
 
 }  // namespace
@@ -128,7 +141,7 @@ std::expected<std::unique_ptr<remote::NodeStage>, core::Error> OpenNodeStage(
   if (!session.has_value()) {
     return std::unexpected(session.error());
   }
-  return std::make_unique<SessionStage>(std::move(*session));
+  return std::make_unique<SessionStage>(std::move(*session), devices);
 }
 
 }  // namespace umbra

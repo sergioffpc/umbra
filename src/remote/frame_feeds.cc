@@ -140,7 +140,7 @@ std::chrono::steady_clock::duration FrameFeeds::film_wait() const {
 
 NodeHeartbeat FrameFeeds::Heartbeat() const {
   const std::scoped_lock lock(mutex_);
-  NodeHeartbeat heartbeat{.frame = frame_, .finished = {}};
+  NodeHeartbeat heartbeat{.frame = frame_, .finished = {}, .devices = {}};
   for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
     heartbeat.finished.push_back(feed->finished());
   }

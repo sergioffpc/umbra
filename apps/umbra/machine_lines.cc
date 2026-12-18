@@ -1,0 +1,553 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The machine's lines under a phase's line. What they show is in
+// apps/umbra/machine_lines.h.
+//
+// For the CPU and memory line:
+// 1. Divide the growth of each time counter, from the window's oldest
+//    sample to its newest, by the time between them: by that time times
+//    the CPUs umbra may use, for busy.
+// 2. Divide the memory held by its limit, in the newest sample.
+// 3. Write each share whose counters both samples hold, capped at 100%.
+//
+// For each resource of the IO line:
+// 1. Take the growth of its sources' counters from the window's oldest
+//    sample to its newest. The disk has one source. The network has two,
+//    the mounts and umbra's connections: their bytes add up, and the
+//    larger of their shares blocked stands for both.
+// 2. Skip the resource unless its bytes grew from the phase's first sample
+//    to the newest.
+// 3. Divide the bytes by the time between the window's samples. Write the
+//    rates that are not zero, after their arrows. Two rates of the same
+//    unit share it: "↓150.0 ↑30.0 MB/s".
+// 4. Add the share of the time blocked, when a source holds it in both
+//    samples.
+
+#include "machine_lines.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <compare>
+#include <cstddef>
+#include <format>
+#include <functional>
+#include <iterator>
+#include <numeric>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "umbra/core/live_devices.h"
+#include "umbra/core/machine_sample.h"
+#include "umbra/core/number_format.h"
+#include "umbra/core/quantity.h"
+
+namespace umbra::diagnostics {
+namespace {
+
+using core::IoCounters;
+using core::MachineSample;
+
+// The span of the rates: the last second.
+constexpr std::chrono::seconds kWindow{1};
+// The percentage of the whole wall time.
+constexpr double kPercent = 100.0;
+// What separates two resources on a line.
+constexpr std::string_view kSeparator = " · ";
+
+// What crossed a resource between two samples.
+struct Flow {
+  // What came in.
+  core::Bytes in{0};
+  // What went out.
+  core::Bytes out{0};
+  // The share of the time spent blocked, from 0 to 1 or more. None when no
+  // source holds it.
+  std::optional<double> blocked;
+};
+
+// The growth of a counter from `older` to `newer`. It is 0 when either
+// lacks the counter, or when the counter fell.
+core::Bytes Growth(const std::optional<core::Bytes>& older,
+                   const std::optional<core::Bytes>& newer) {
+  if (!older.has_value() || !newer.has_value() || *newer < *older) {
+    return core::Bytes(0);
+  }
+  return *newer - *older;
+}
+
+// What crossed a source whose counters are `older` and `newer`, `span`
+// apart.
+Flow FlowOf(const IoCounters& older, const IoCounters& newer,
+            std::chrono::duration<double> span) {
+  Flow flow{
+      .in = Growth(older.in, newer.in),
+      .out = Growth(older.out, newer.out),
+      .blocked = std::nullopt,
+  };
+  if (older.blocked.has_value() && newer.blocked.has_value()) {
+    const std::chrono::duration<double> blocked =
+        std::max(*newer.blocked - *older.blocked, std::chrono::microseconds(0));
+    flow.blocked = blocked / span;
+  }
+  return flow;
+}
+
+// The flow of two sources of one resource: their bytes add up, and the
+// larger share blocked stands for both, since the two may overlap.
+Flow Combined(const Flow& first, const Flow& second) {
+  Flow flow{
+      .in = first.in + second.in,
+      .out = first.out + second.out,
+      .blocked = first.blocked.has_value() ? first.blocked : second.blocked,
+  };
+  if (first.blocked.has_value() && second.blocked.has_value()) {
+    flow.blocked = std::max(*first.blocked, *second.blocked);
+  }
+  return flow;
+}
+
+// The disk's flow between `older` and `newer`.
+Flow DiskFlow(const MachineSample& older, const MachineSample& newer,
+              std::chrono::duration<double> span) {
+  return FlowOf(older.disk, newer.disk, span);
+}
+
+// The network's flow between `older` and `newer`: the mounts and umbra's
+// connections.
+Flow NetworkFlow(const MachineSample& older, const MachineSample& newer,
+                 std::chrono::duration<double> span) {
+  return Combined(FlowOf(older.network_mounts, newer.network_mounts, span),
+                  FlowOf(older.cluster_link, newer.cluster_link, span));
+}
+
+// One IO resource of the line: its name and how its flow is read.
+struct Resource {
+  // The name the user reads.
+  std::string_view name;
+  // Reads the resource's flow between two samples.
+  Flow (*flow)(const MachineSample&, const MachineSample&,
+               std::chrono::duration<double>);
+};
+
+// The IO resources, in the order the line shows them.
+constexpr std::array kResources = {
+    Resource{.name = "disk", .flow = &DiskFlow},
+    Resource{.name = "network", .flow = &NetworkFlow},
+};
+
+// A rate split into its number and its unit: "150.0" and "MB/s".
+std::pair<std::string, std::string> SplitRate(double per_second) {
+  const std::string rate = core::FormatRate(per_second, "B");
+  const std::size_t space = rate.find(' ');
+  if (space == std::string::npos) {
+    return {rate, {}};
+  }
+  return {rate.substr(0, space), rate.substr(space + 1)};
+}
+
+// The rates in and out, in bytes per second, each left out when it is
+// zero: "↓150.0 ↑30.0 MB/s", "↓1.1 GB/s ↑4.0 MB/s", "0.0 B/s".
+std::string Rates(double inward, double outward) {
+  const auto [in_number, in_unit] = SplitRate(inward);
+  const auto [out_number, out_unit] = SplitRate(outward);
+  if (inward > 0.0 && outward > 0.0) {
+    return in_unit == out_unit
+               ? std::format("↓{} ↑{} {}", in_number, out_number, out_unit)
+               : std::format("↓{} {} ↑{} {}", in_number, in_unit, out_number,
+                             out_unit);
+  }
+  if (inward > 0.0) {
+    return std::format("↓{} {}", in_number, in_unit);
+  }
+  if (outward > 0.0) {
+    return std::format("↑{} {}", out_number, out_unit);
+  }
+  return core::FormatRate(0.0, "B");
+}
+
+// The text of a resource named `name` whose flow over `span` is `flow`:
+// its rates, and its share blocked when a source holds it.
+std::string ResourceText(std::string_view name, const Flow& flow,
+                         std::chrono::duration<double> span) {
+  std::string text =
+      std::format("{} {}", name,
+                  Rates(static_cast<double>(flow.in.Value()) / span.count(),
+                        static_cast<double>(flow.out.Value()) / span.count()));
+  if (flow.blocked.has_value()) {
+    const double percent =
+        std::min(kPercent, std::round(kPercent * *flow.blocked));
+    text += std::format(", {:.0f}% blocked", percent);
+  }
+  return text;
+}
+
+// The share of `span` that a time counter grew by from `older` to
+// `newer`, as a percentage of `span` times `cpus`. None when either sample
+// lacks the counter, or the window holds one sample.
+std::optional<double> TimeShare(
+    const std::optional<std::chrono::microseconds>& older,
+    const std::optional<std::chrono::microseconds>& newer,
+    std::chrono::duration<double> span, double cpus) {
+  if (!older.has_value() || !newer.has_value() || span.count() <= 0.0 ||
+      cpus <= 0.0) {
+    return std::nullopt;
+  }
+  const std::chrono::duration<double> grown =
+      std::max(*newer - *older, std::chrono::microseconds(0));
+  return std::min(kPercent, std::round(kPercent * (grown / span) / cpus));
+}
+
+// Adds "<share>% <word>" to `parts` when there is a share.
+void AddShare(std::vector<std::string>& parts, std::optional<double> share,
+              std::string_view word) {
+  if (share.has_value()) {
+    parts.push_back(std::format("{:.0f}% {}", *share, word));
+  }
+}
+
+// `parts` joined by commas: "94% busy, 12% throttled".
+std::string Joined(std::span<const std::string> parts) {
+  std::string text;
+  for (const std::string& part : parts) {
+    text += text.empty() ? part : ", " + part;
+  }
+  return text;
+}
+
+// `name`, then `parts` joined by commas: "cpu 94% busy, 12% throttled".
+// Empty without parts.
+std::string JoinedAfter(std::string_view name,
+                        std::span<const std::string> parts) {
+  return parts.empty() ? std::string()
+                       : std::format("{} {}", name, Joined(parts));
+}
+
+// The CPU's part of the line, between `older` and `newer`.
+std::string CpuText(const core::CpuCounters& older,
+                    const core::CpuCounters& newer,
+                    std::chrono::duration<double> span) {
+  std::vector<std::string> parts;
+  if (newer.cpus.has_value()) {
+    AddShare(parts, TimeShare(older.usage, newer.usage, span, *newer.cpus),
+             "busy");
+  }
+  AddShare(parts, TimeShare(older.throttled, newer.throttled, span, 1.0),
+           "throttled");
+  AddShare(parts, TimeShare(older.pressure, newer.pressure, span, 1.0),
+           "pressure");
+  return JoinedAfter("cpu", parts);
+}
+
+// The memory's part of the line, between `older` and `newer`: its share of
+// its limit now, then the share of the time stalled.
+std::string MemoryText(const core::MemoryCounters& older,
+                       const core::MemoryCounters& newer,
+                       std::chrono::duration<double> span) {
+  std::vector<std::string> parts;
+  if (newer.held.has_value() && newer.limit.has_value() &&
+      newer.limit->Value() > 0) {
+    const double held = kPercent * static_cast<double>(newer.held->Value()) /
+                        static_cast<double>(newer.limit->Value());
+    parts.push_back(
+        std::format("{:.0f}%", std::min(kPercent, std::round(held))));
+  }
+  AddShare(parts, TimeShare(older.stalled, newer.stalled, span, 1.0),
+           "stalled");
+  return JoinedAfter("ram", parts);
+}
+
+// The digits that `text` begins with, maybe none.
+std::string_view LeadingDigits(std::string_view text) {
+  return text.substr(
+      0, std::min(text.size(), text.find_first_not_of("0123456789")));
+}
+
+// A number's digits without its leading zeros.
+std::string_view WithoutLeadingZeros(std::string_view digits) {
+  return digits.substr(std::min(digits.size(), digits.find_first_not_of('0')));
+}
+
+// Compares the next part of `first` and `second`, and takes it off both:
+// a number, by value, when both begin with one, or else one character.
+std::strong_ordering CompareNextPart(std::string_view& first,
+                                     std::string_view& second) {
+  const std::string_view first_digits = LeadingDigits(first);
+  const std::string_view second_digits = LeadingDigits(second);
+  if (!first_digits.empty() && !second_digits.empty()) {
+    first.remove_prefix(first_digits.size());
+    second.remove_prefix(second_digits.size());
+    const std::string_view first_value = WithoutLeadingZeros(first_digits);
+    const std::string_view second_value = WithoutLeadingZeros(second_digits);
+    if (first_value.size() != second_value.size()) {
+      return first_value.size() <=> second_value.size();
+    }
+    return first_value <=> second_value;
+  }
+  const char first_character = first.front();
+  const char second_character = second.front();
+  first.remove_prefix(1);
+  second.remove_prefix(1);
+  return first_character <=> second_character;
+}
+
+// Whether `first` goes before `second` in natural order, and by their
+// characters when natural order holds them equal: "render-01" and
+// "render-1".
+bool IsNameBefore(std::string_view name, std::string_view other) {
+  const bool is_before = IsNaturallyBefore(name, other);
+  const bool is_after = IsNaturallyBefore(other, name);
+  return is_before || is_after ? is_before : name < other;
+}
+
+// Whether `first` goes before `second` on the device lines: by render
+// node's name, then number, then by device name.
+bool IsShownBefore(const core::LiveDevice& first,
+                   const core::LiveDevice& second) {
+  if (first.node != second.node) {
+    return IsNameBefore(first.node, second.node);
+  }
+  if (first.node_number != second.node_number) {
+    return first.node_number < second.node_number;
+  }
+  return IsNameBefore(first.named.device, second.named.device);
+}
+
+// How the device lines name the render node of `device`: its host name,
+// and its number too when another render node on `board` has that name.
+std::string NodeLabel(const core::LiveDevice& device,
+                      std::span<const core::LiveDevice> board) {
+  const bool has_twin =
+      std::ranges::any_of(board, [&device](const core::LiveDevice& other) {
+        return other.node == device.node &&
+               other.node_number != device.node_number;
+      });
+  return has_twin ? std::format("{}#{}", device.node, device.node_number)
+                  : device.node;
+}
+
+// The share of the time between `device`'s last two heartbeats that it
+// waited, as a percentage. None at its first heartbeat, or when either
+// heartbeat lacks its time waited.
+std::optional<double> WaitingShare(const core::LiveDevice& device) {
+  if (!device.before.has_value() || !device.before->waited.has_value() ||
+      !device.named.figures.waited.has_value() ||
+      device.heard <= device.before->heard) {
+    return std::nullopt;
+  }
+  const std::chrono::duration<double> waited =
+      std::max(*device.named.figures.waited - *device.before->waited,
+               std::chrono::nanoseconds(0));
+  const std::chrono::duration<double> span =
+      device.heard - device.before->heard;
+  return std::min(kPercent, std::round(kPercent * (waited / span)));
+}
+
+// "ram N%" or "vram N%", or empty without both memory figures.
+std::string MemoryShare(const core::NamedFigures& named) {
+  const core::LiveFigures& figures = named.figures;
+  if (!figures.memory_used.has_value() || !figures.memory_total.has_value() ||
+      figures.memory_total->Value() == 0) {
+    return {};
+  }
+  const double share = kPercent *
+                       static_cast<double>(figures.memory_used->Value()) /
+                       static_cast<double>(figures.memory_total->Value());
+  return std::format("{} {:.0f}%",
+                     named.memory == core::DeviceMemory::kVram ? "vram" : "ram",
+                     std::round(share));
+}
+
+// "throttled: thermal" or "throttled: power", or empty when the clocks are
+// not slowed down, or nothing says.
+std::string_view ThrottledText(std::optional<core::Slowdown> slowdown) {
+  switch (slowdown.value_or(core::Slowdown::kNone)) {
+    case core::Slowdown::kThermal:
+      return "throttled: thermal";
+    case core::Slowdown::kPower:
+      return "throttled: power";
+    case core::Slowdown::kNone:
+      break;
+  }
+  return {};
+}
+
+// One device's line, before its label is padded.
+struct DeviceRow {
+  // The render node's label and the device's name.
+  std::string label;
+  // The share waited, when there is one.
+  std::optional<double> waiting;
+  // The figures after the label, joined by commas.
+  std::string figures;
+};
+
+// The row of `device`, among the devices of `board`.
+DeviceRow RowOf(const core::LiveDevice& device,
+                std::span<const core::LiveDevice> board) {
+  DeviceRow row{
+      .label =
+          std::format("{} {}", NodeLabel(device, board), device.named.device),
+      .waiting = WaitingShare(device),
+      .figures = {},
+  };
+  std::vector<std::string> parts;
+  if (row.waiting.has_value()) {
+    parts.push_back(std::format("{:>3.0f}% waiting", *row.waiting));
+  }
+  for (std::string part : {
+           MemoryShare(device.named),
+           std::string(ThrottledText(device.named.figures.slowdown)),
+       }) {
+    if (!part.empty()) {
+      parts.push_back(std::move(part));
+    }
+  }
+  row.figures = Joined(parts);
+  return row;
+}
+
+// The rows of the devices of `board`, in the order the lines show them.
+std::vector<DeviceRow> SortedRows(std::span<const core::LiveDevice> board) {
+  std::vector<const core::LiveDevice*> devices;
+  devices.reserve(board.size());
+  for (const core::LiveDevice& device : board) {
+    devices.push_back(&device);
+  }
+  std::ranges::sort(devices, [](const auto* first, const auto* second) {
+    return IsShownBefore(*first, *second);
+  });
+  std::vector<DeviceRow> rows;
+  rows.reserve(devices.size());
+  for (const core::LiveDevice* const device : devices) {
+    rows.push_back(RowOf(*device, board));
+  }
+  return rows;
+}
+
+// The rows past kMostDeviceLines: the 7 that waited most stay, in their
+// order. Gives the line that counts the rest.
+std::string KeepThoseThatWaitedMost(std::vector<DeviceRow>& rows) {
+  constexpr std::size_t kKept = kMostDeviceLines - 1;
+  std::vector<std::size_t> by_wait(rows.size());
+  std::ranges::iota(by_wait, std::size_t{0});
+  std::ranges::stable_sort(
+      by_wait, std::ranges::greater(),
+      [&rows](std::size_t row) { return rows.at(row).waiting.value_or(-1.0); });
+  std::vector<bool> kept(rows.size());
+  std::optional<double> most_left;
+  for (std::size_t rank = 0; rank < by_wait.size(); ++rank) {
+    const std::size_t row = by_wait.at(rank);
+    if (rank < kKept) {
+      kept.at(row) = true;
+    } else if (const std::optional<double> waiting = rows.at(row).waiting;
+               waiting.has_value()) {
+      most_left = std::max(most_left.value_or(0.0), *waiting);
+    }
+  }
+  std::vector<DeviceRow> shown;
+  for (std::size_t row = 0; row < rows.size(); ++row) {
+    if (kept.at(row)) {
+      shown.push_back(std::move(rows.at(row)));
+    }
+  }
+  const std::size_t left = rows.size() - shown.size();
+  rows = std::move(shown);
+  return most_left.has_value()
+             ? std::format("… {} more devices, at most {:.0f}% waiting", left,
+                           *most_left)
+             : std::format("… {} more devices", left);
+}
+
+}  // namespace
+
+SampleWindow::SampleWindow(const MachineSample& first)
+    : first_(first), samples_{first} {}
+
+void SampleWindow::Add(const MachineSample& sample) {
+  samples_.push_back(sample);
+  // The second sample replaces the oldest while it is a second older than
+  // the newest too.
+  while (samples_.size() > 2 &&
+         std::next(samples_.begin())->time <= sample.time - kWindow) {
+    samples_.pop_front();
+  }
+}
+
+std::string CpuMemoryLine(const SampleWindow& window) {
+  const MachineSample& older = window.oldest();
+  const MachineSample& newer = window.newest();
+  const std::chrono::duration<double> span = newer.time - older.time;
+  std::string line = CpuText(older.cpu, newer.cpu, span);
+  const std::string memory = MemoryText(older.memory, newer.memory, span);
+  if (!line.empty() && !memory.empty()) {
+    line += kSeparator;
+  }
+  return line + memory;
+}
+
+std::string IoLine(const SampleWindow& window) {
+  const MachineSample& older = window.oldest();
+  const MachineSample& newer = window.newest();
+  const std::chrono::duration<double> span = newer.time - older.time;
+  if (span.count() <= 0.0) {
+    return {};
+  }
+  const std::chrono::duration<double> phase = newer.time - window.first().time;
+  std::string line;
+  for (const Resource& resource : kResources) {
+    const Flow since_begin = resource.flow(window.first(), newer, phase);
+    if (since_begin.in == core::Bytes(0) && since_begin.out == core::Bytes(0)) {
+      continue;
+    }
+    if (!line.empty()) {
+      line += kSeparator;
+    }
+    line +=
+        ResourceText(resource.name, resource.flow(older, newer, span), span);
+  }
+  return line;
+}
+
+bool IsNaturallyBefore(std::string_view first, std::string_view second) {
+  while (!first.empty() && !second.empty()) {
+    if (const std::strong_ordering order = CompareNextPart(first, second);
+        order != std::strong_ordering::equal) {
+      return order == std::strong_ordering::less;
+    }
+  }
+  return first.empty() && !second.empty();
+}
+
+std::vector<std::string> DeviceLines(const SampleWindow& window) {
+  std::vector<DeviceRow> rows = SortedRows(window.newest().devices);
+  if (rows.empty()) {
+    return {};
+  }
+  const std::string rest = rows.size() > kMostDeviceLines
+                               ? KeepThoseThatWaitedMost(rows)
+                               : std::string();
+  const std::size_t width =
+      std::ranges::max(rows, {}, [](const DeviceRow& row) {
+        return row.label.size();
+      }).label.size();
+  std::vector<std::string> lines;
+  lines.reserve(rows.size() + 1);
+  for (const DeviceRow& row : rows) {
+    lines.push_back(row.figures.empty() ? row.label
+                                        : std::format("{:<{}} {}", row.label,
+                                                      width, row.figures));
+  }
+  if (!rest.empty()) {
+    lines.push_back(rest);
+  }
+  return lines;
+}
+
+}  // namespace umbra::diagnostics

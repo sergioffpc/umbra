@@ -13,7 +13,9 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace umbra::core {
@@ -157,6 +159,49 @@ TEST(NetworkGrowthTest, GivesZeroForACounterThatFell) {
 // Without a source, or without a network mount, there is no figure.
 TEST(NetworkGrowthTest, IsNoneWithoutAMount) {
   EXPECT_EQ(NetworkGrowth({}, {}), std::nullopt);
+}
+
+// /proc/self/mountstats with a local mount, an NFS mount, a virtiofs mount
+// and a second NFS mount. Only the NFS mounts have statistics.
+constexpr std::string_view kRequests =
+    "device /dev/vda4 mounted on /workspaces with fstype xfs\n"
+    "device server:/export mounted on /mnt/a with fstype nfs4 statvers=1.1\n"
+    "\topts:\trw,vers=4.2,rsize=1048576\n"
+    "\tage:\t12\n"
+    "\tbytes:\t100 200 300 400 1000 2000 0 0\n"
+    "\tRPC iostats version: 1.1  p/v: 100003/4 (nfs)\n"
+    "\tper-op statistics\n"
+    "\t        NULL: 0 0 0 0 0 0 0 0\n"
+    "\t        READ: 10 10 0 1600 1001600 3 120 150 0\n"
+    "\t       WRITE: 5 5 0 2600 600 1 30 40 0\n"
+    "\t      COMMIT: 1 1 0 100 100 0 9 9 0\n"
+    "\n"
+    "device tag mounted on /workspaces/umbra with fstype virtiofs\n"
+    "device server:/b mounted on /mnt/b with fstype nfs statvers=1.1\n"
+    "\tbytes:\t0 0 0 0 5 7 0 0\n"
+    "\tper-op statistics\n"
+    "\t        READ: 1 1 0 0 0 0 0 2\n"
+    "\t       WRITE: 1 1 0 0 0 0 0 3\n";
+
+TEST(ParseNfsExecuteTimeTest, SumsTheExecuteTimeOfReadsAndWrites) {
+  EXPECT_EQ(ParseNfsExecuteTime(kRequests),
+            std::chrono::milliseconds(150 + 40 + 2 + 3));
+}
+
+TEST(ParseNfsExecuteTimeTest, IsNoneWithoutAnNfsMount) {
+  EXPECT_FALSE(
+      ParseNfsExecuteTime("device /dev/vda4 mounted on / with fstype xfs\n"
+                          "device tag mounted on /w with fstype virtiofs\n")
+          .has_value());
+}
+
+TEST(ParseNfsExecuteTimeTest, CountsAnExportMountedTwiceOnce) {
+  const std::string twice =
+      "device server:/b mounted on /mnt/b with fstype nfs statvers=1.1\n"
+      "\t        READ: 1 1 0 0 0 0 0 2\n"
+      "device server:/b mounted on /mnt/c with fstype nfs statvers=1.1\n"
+      "\t        READ: 1 1 0 0 0 0 0 2\n";
+  EXPECT_EQ(ParseNfsExecuteTime(twice), std::chrono::milliseconds(2));
 }
 
 }  // namespace

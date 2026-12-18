@@ -21,6 +21,15 @@
 // One phase shows its line at a time. Core begins a phase that runs beside
 // it only once its line may show.
 //
+// On a terminal, the machine's lines follow the phase's line, when the app
+// gives a reader of the machine's counters (apps/umbra/machine_lines.h):
+//
+//   Rendering a.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+//     disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s, 60% blocked
+//
+// They are redrawn with the phase's line, and erased when the phase writes
+// its last line. Off a terminal, and with progress hidden, they never show.
+//
 // A notice is a message of core's (core::SetProgressNotice), such as the
 // countdown of a cancel. On a terminal, it ends the line drawn in place,
 // after " | ", whichever phase draws the line. Log lines then cannot scroll
@@ -31,6 +40,7 @@
 
 #include <cstdint>
 
+#include "umbra/core/machine_sample.h"
 #include "umbra/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -47,11 +57,18 @@ enum class ProgressDisplay : std::uint8_t {
   kShown,
 };
 
+// Reads the machine's counters now, for the lines under a phase's line.
+// The timer thread of the phase shown calls it every 100 ms.
+using MachineReader = core::MachineSample (*)();
+
 // Installs the sink that shows the progress of core's phases, as `display`
 // asks. The line is drawn in place when stderr is a terminal, and at every
-// 10% elsewhere. Call it at startup, before a phase begins. Until then
-// nothing is shown, not even a notice.
-void ConfigureProgress(ProgressDisplay display);
+// 10% elsewhere. On a terminal, `machine` gives the counters of the lines
+// under the phase's line. Without it, no such line shows. Call it at
+// startup, before a phase begins. Until then nothing is shown, not even a
+// notice.
+void ConfigureProgress(ProgressDisplay display,
+                       MachineReader UMBRA_NULLABLE machine = nullptr);
 
 }  // namespace umbra::diagnostics
 

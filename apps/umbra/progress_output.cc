@@ -10,7 +10,9 @@
 //    sink. When progress is hidden, the sink shows only notices.
 // 2. When core begins a phase, the sink starts the phase's timer thread.
 //    Every 100 ms the thread shows the line:
-//    a. On a terminal, it redraws the line in place.
+//    a. On a terminal, it reads the machine's counters into the phase's
+//       window of samples, and redraws the line in place, with the
+//       machine's lines below it.
 //    b. Elsewhere, it writes a line when the work reaches a further tenth of
 //       the total, below 100%.
 // 3. When core ends the phase, finished or failed, the sink stops the timer
@@ -35,15 +37,19 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
+#include "machine_lines.h"
 #include "stderr_output.h"
 #include "umbra/core/log.h"
+#include "umbra/core/machine_sample.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
@@ -63,6 +69,9 @@ constexpr std::chrono::milliseconds kInterval{100};
 constexpr std::uint64_t kPercent = 100;
 // The lines that a phase writes off a terminal: one at every 10%.
 constexpr std::uint64_t kStepsPerPhase = 10;
+// How the name of a phase that renders a product begins: "Rendering
+// cornell_box.exr".
+constexpr std::string_view kRenderPhase = "Rendering ";
 
 // Where phases are shown.
 enum class Output : std::uint8_t {
@@ -148,10 +157,12 @@ std::string FinishedLine(const ProgressPhase& phase,
 // thread, which runs from the construction to Stop.
 class ShownPhase {
  public:
-  // Starts showing `phase`'s line on `output`. The phase must outlive this
-  // object until Stop.
-  ShownPhase(const ProgressPhase& phase UMBRA_LIFETIMEBOUND, Output output)
-      : phase_(phase), output_(output) {
+  // Starts showing `phase`'s line on `output`. On a terminal, `machine`
+  // reads the counters of the lines below it, if given. The phase must
+  // outlive this object until Stop.
+  ShownPhase(const ProgressPhase& phase UMBRA_LIFETIMEBOUND, Output output,
+             MachineReader UMBRA_NULLABLE machine)
+      : phase_(phase), output_(output), machine_(machine) {
     timer_ = std::jthread([this](const std::stop_token& stop) { Run(stop); });
   }
   ShownPhase(const ShownPhase&) = delete;
@@ -187,7 +198,7 @@ class ShownPhase {
   // writes the line when the work reaches a further 10%.
   void Show() {
     if (output_ == Output::kTerminal) {
-      DrawProgressLine(RunningLine(phase_, phase_.rate()));
+      DrawProgressLine(RunningLine(phase_, phase_.rate()), MachineLines());
       return;
     }
     const std::uint64_t total = phase_.Total();
@@ -202,10 +213,42 @@ class ShownPhase {
     }
   }
 
+  // Reads the machine's counters into the window, and returns the lines
+  // that show them. There are none without a reader. A render phase shows
+  // the render devices' lines too.
+  std::vector<std::string> MachineLines() {
+    if (machine_ == nullptr) {
+      return {};
+    }
+    const core::MachineSample sample = machine_();
+    if (!window_.has_value()) {
+      window_.emplace(sample);
+    } else {
+      window_->Add(sample);
+    }
+    std::vector<std::string> lines;
+    for (std::string line : {CpuMemoryLine(*window_), IoLine(*window_)}) {
+      if (!line.empty()) {
+        lines.push_back("  " + std::move(line));
+      }
+    }
+    if (phase_.name().starts_with(kRenderPhase)) {
+      for (const std::string& line : DeviceLines(*window_)) {
+        lines.push_back("  " + line);
+      }
+    }
+    return lines;
+  }
+
   // The phase shown. Core keeps it alive until core ends it.
   const ProgressPhase& phase_;
   // Where the phase's line goes.
   Output output_;
+  // Reads the machine's counters, or null for no machine's lines.
+  MachineReader UMBRA_NULLABLE machine_;
+  // The machine's samples since the phase began. Only the timer thread
+  // touches it.
+  std::optional<SampleWindow> window_;
   // The tenths of the total written off a terminal. Only the timer thread
   // touches it.
   std::uint64_t written_tenths_ = 0;
@@ -217,9 +260,11 @@ class ShownPhase {
 // thread, and the notice on their line.
 class StderrProgress final : public core::ProgressSink {
  public:
-  // Shows phases on `output` from this call on.
-  void SetOutput(Output output) {
+  // Shows phases on `output` from this call on, with the machine's lines
+  // that `machine` reads.
+  void SetOutput(Output output, MachineReader UMBRA_NULLABLE machine) {
     output_.store(output, std::memory_order_relaxed);
+    machine_.store(machine, std::memory_order_relaxed);
   }
 
   // Whether the line is drawn in place, on a terminal.
@@ -232,7 +277,8 @@ class StderrProgress final : public core::ProgressSink {
       return;
     }
     auto shown = std::make_unique<ShownPhase>(
-        phase, output_.load(std::memory_order_relaxed));
+        phase, output_.load(std::memory_order_relaxed),
+        machine_.load(std::memory_order_relaxed));
     const std::scoped_lock lock(mutex_);
     shown_.insert_or_assign(&phase, std::move(shown));
   }
@@ -291,6 +337,8 @@ class StderrProgress final : public core::ProgressSink {
 
   // Where phases are shown, from ConfigureProgress.
   std::atomic<Output> output_{Output::kLines};
+  // Reads the machine's counters, from ConfigureProgress. Null for none.
+  std::atomic<MachineReader UMBRA_NULLABLE> machine_{nullptr};
   // Guards shown_ and notice_.
   std::mutex mutex_;
   // The phases shown, by address. A phase never moves, and core ends it
@@ -310,13 +358,15 @@ StderrProgress& Sink() {
 
 }  // namespace
 
-void ConfigureProgress(ProgressDisplay display) {
+void ConfigureProgress(ProgressDisplay display,
+                       MachineReader UMBRA_NULLABLE machine) {
   StderrProgress& sink = Sink();
   if (display == ProgressDisplay::kHidden) {
-    sink.SetOutput(Output::kHidden);
+    sink.SetOutput(Output::kHidden, nullptr);
   } else {
-    sink.SetOutput(isatty(STDERR_FILENO) == 1 ? Output::kTerminal
-                                              : Output::kLines);
+    sink.SetOutput(
+        isatty(STDERR_FILENO) == 1 ? Output::kTerminal : Output::kLines,
+        machine);
   }
   core::SetProgressSink(&sink);
 }

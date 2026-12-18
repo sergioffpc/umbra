@@ -24,6 +24,7 @@
 #include <span>
 #include <vector>
 
+#include "umbra/core/live_devices.h"
 #include "umbra/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -100,7 +101,29 @@ class BatchLog {
 
   // Adds `wait` to the time the device waited for passes while its feed was
   // empty (PassFeed::TakeOrIdle).
-  void Waited(std::chrono::steady_clock::duration wait) { waited_ += wait; }
+  // The wait ends on the device's WaitClock too, when CountWaitsIn gave
+  // one.
+  void Waited(std::chrono::steady_clock::duration wait) {
+    waited_ += wait;
+    if (clock_ != nullptr) {
+      clock_->Ended(wait);
+    }
+  }
+
+  // Says that the device began to wait for passes at `start`. The device's
+  // WaitClock, when CountWaitsIn gave one, counts the wait as it goes,
+  // until Waited ends it.
+  void WaitBegan(std::chrono::steady_clock::time_point start) {
+    if (clock_ != nullptr) {
+      clock_->Began(start);
+    }
+  }
+
+  // Adds each wait from now on to `clock` too, which outlives the log. The
+  // live progress reads the device's waits from it while it renders.
+  void CountWaitsIn(core::WaitClock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS) {
+    clock_ = &clock;
+  }
 
   // Adds `samples` to the samples the device dropped as not finite.
   void Dropped(std::uint64_t samples) [[clang::nonblocking]] {
@@ -148,6 +171,8 @@ class BatchLog {
   std::chrono::steady_clock::duration waited_{};
   // See dropped().
   std::uint64_t dropped_ = 0;
+  // The device's clock of waits, or null for none.
+  core::WaitClock* UMBRA_NULLABLE clock_ = nullptr;
 };
 
 }  // namespace umbra::device

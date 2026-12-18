@@ -43,6 +43,8 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
+#include "umbra/core/quantity.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film_layout.h"
 #include "umbra/device/frame_parameters.h"
@@ -82,6 +84,8 @@ constexpr std::uint64_t kCommitBytes = 1 + 8;
 constexpr std::uint64_t kViewBytes = (2 * 16 * 8) + 4;
 // A count of passes.
 constexpr std::uint64_t kCountBytes = 8;
+// The fewest bytes of a device's live figures: 4 absent optionals.
+constexpr std::uint64_t kLiveFiguresBytes = 4;
 
 // Sends `payload` as a message of `kind` on `connection`.
 std::expected<void, Error> SendWritten(cluster::Connection& connection,
@@ -156,6 +160,42 @@ std::expected<T, Error> Whole(const WireReader& wire, T value,
         std::format("a malformed {} message", cluster::MessageKindName(kind))));
   }
   return value;
+}
+
+// A device's live figures: 4 optionals, of the time waited in
+// nanoseconds, the memory in use and in all, and the slowdown's byte.
+void PutLiveFigures(WireWriter& out, const core::LiveFigures& figures) {
+  PutOptional(out, figures.waited.transform([](std::chrono::nanoseconds time) {
+    return std::int64_t{time.count()};
+  }));
+  for (const std::optional<core::Bytes>& memory :
+       {figures.memory_used, figures.memory_total}) {
+    PutOptional(out, memory.transform([](core::Bytes bytes) {
+      return std::uint64_t{bytes.Value()};
+    }));
+  }
+  PutOptional(out, figures.slowdown.transform([](core::Slowdown slowdown) {
+    return std::to_underlying(slowdown);
+  }));
+}
+
+// The live figures PutLiveFigures wrote. A slowdown past kPower fails the
+// read.
+core::LiveFigures GetLiveFigures(WireReader& wire) {
+  core::LiveFigures figures;
+  figures.waited = GetOptional<std::int64_t>(wire).transform(
+      [](std::int64_t count) { return std::chrono::nanoseconds(count); });
+  const auto bytes = [](std::uint64_t count) { return core::Bytes(count); };
+  figures.memory_used = GetOptional<std::uint64_t>(wire).transform(bytes);
+  figures.memory_total = GetOptional<std::uint64_t>(wire).transform(bytes);
+  const std::optional<std::uint8_t> slowdown = GetOptional<std::uint8_t>(wire);
+  if (slowdown.has_value() &&
+      *slowdown > std::to_underlying(core::Slowdown::kPower)) {
+    wire.Fail();
+  } else if (slowdown.has_value()) {
+    figures.slowdown = static_cast<core::Slowdown>(*slowdown);
+  }
+  return figures;
 }
 
 }  // namespace
@@ -288,6 +328,10 @@ std::expected<void, Error> Send(cluster::Connection& connection,
   out.Put<std::uint64_t>(heartbeat.finished.size());
   for (const std::uint32_t finished : heartbeat.finished) {
     out.PutPasses(finished);
+  }
+  out.Put<std::uint64_t>(heartbeat.devices.size());
+  for (const core::LiveFigures& device : heartbeat.devices) {
+    PutLiveFigures(out, device);
   }
   return SendWritten(connection, MessageKind::kHeartbeat, out);
 }
@@ -513,6 +557,10 @@ std::expected<NodeHeartbeat, Error> ReadHeartbeat(
   for (std::uint64_t index = 0; index < products && !wire.HasFailed();
        ++index) {
     heartbeat.finished.push_back(wire.GetPasses());
+  }
+  const std::uint64_t devices = wire.GetCount(kLiveFiguresBytes);
+  for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
+    heartbeat.devices.push_back(GetLiveFigures(wire));
   }
   return Whole(wire, std::move(heartbeat), MessageKind::kHeartbeat);
 }

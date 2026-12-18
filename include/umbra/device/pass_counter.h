@@ -319,7 +319,7 @@ class PassCounter {
     using Result = std::invoke_result_t<const Render&, PassBatch>;
     log.Allocate();
     const Taking taking(devices_);
-    IdleCall<Result, Idle> waiting(idle);
+    IdleCall<Result, Idle> waiting(idle, log);
     for (PassBatch batch = NextTimed(size.Next(Shared()), waiting, log);
          !batch.IsEmpty();
          batch = NextTimed(size.Next(Shared()), waiting, log)) {
@@ -382,7 +382,9 @@ class PassCounter {
   template <typename Result, typename Idle>
   class IdleCall final : public FeedIdle {
    public:
-    explicit IdleCall(const Idle& idle) : idle_(idle) {}
+    // Tells `log` when each wait begins. `log` outlives the call.
+    IdleCall(const Idle& idle, BatchLog& log UMBRA_LIFETIME_CAPTURE_BY_THIS)
+        : idle_(idle), log_(&log) {}
 
     void BeforeWait() override {
       if (result_.has_value()) {
@@ -392,6 +394,7 @@ class PassCounter {
       // device's work, not a wait.
       if (!wait_start_.has_value()) {
         wait_start_ = std::chrono::steady_clock::now();
+        log_->WaitBegan(*wait_start_);
       }
     }
 
@@ -413,6 +416,8 @@ class PassCounter {
 
    private:
     Idle idle_;
+    // The device's log, which hears when each wait begins.
+    BatchLog* log_;
     Result result_;
     // When the feed began to wait, since the last TakeWait. None when the
     // feed has not waited.
