@@ -28,8 +28,9 @@
 //       ...
 //
 // A run of several frames shows the run's totals by phase, its slowest
-// frame and its largest peak memory. One line per frame follows, then the
-// hints of every frame, each once.
+// frame, its largest peak memory, and its IO summed
+// (apps/umbra/stats_io.h). One line per frame follows, then the hints of
+// every frame, each once.
 //
 // The text reads only the fields it shows. A field that is absent or null
 // leaves out its line, or its part of a line. So a lost render node shows
@@ -71,7 +72,9 @@ namespace umbra::stats {
 // `frames`, the reports as they were read, in order, and `totals`. The
 // totals are the `frames` counted, and their `seconds`, `render_seconds`,
 // `denoise_seconds` and `write_seconds` summed. They also give the largest
-// `peak_rss_bytes` of the coordinator.
+// `peak_rss_bytes` of the coordinator, and the IO summed, named as
+// IoFiguresOf names it (apps/umbra/stats_io.h). An IO figure no frame
+// holds is left out.
 [[nodiscard]] ext::json::Value JoinedReport(std::span<const FrameFile> frames);
 
 }  // namespace umbra::stats

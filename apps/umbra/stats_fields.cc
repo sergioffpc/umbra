@@ -136,6 +136,17 @@ std::string BytesPart(std::optional<std::uint64_t> bytes,
                        : std::format("{} {}", core::FormatBytes(*bytes), label);
 }
 
+std::string BytesRatePart(std::optional<std::uint64_t> bytes,
+                          std::optional<double> seconds,
+                          std::string_view label) {
+  if (!bytes.has_value() || !seconds.has_value() || *seconds <= 0.0) {
+    return {};
+  }
+  const std::string rate =
+      core::FormatRate(static_cast<double>(*bytes) / *seconds, "B");
+  return label.empty() ? rate : std::format("{} {}", rate, label);
+}
+
 ProductTimes ProductTimesOf(const Value& report) {
   ProductTimes times;
   for (const Value& product : Elements(report, "products")) {

@@ -25,6 +25,7 @@
 
 #include "stats_fields.h"
 #include "stats_files.h"
+#include "stats_io.h"
 #include "umbra/core/error.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/safety.h"
@@ -74,28 +75,10 @@ void AddFrameTimes(Lines& lines, const Value& report) {
       }));
 }
 
-// The count of the member `name` of `object`, or none when it is absent or
-// zero.
-std::optional<std::uint64_t> NonZeroCount(const Value& object,
-                                          std::string_view name) {
-  const std::optional<std::uint64_t> count = Count(object, name);
-  return count.value_or(0) > 0 ? count : std::nullopt;
-}
-
 // The IO of a load or a write: its time blocked on IO, its page faults
-// that read the disk, and the bytes it read and wrote. Then the bytes the
-// machine's network mounts moved, when there were any.
-std::string IoLine(const Value& phase) {
-  return Joined({
-      DurationPart(Number(phase, "blocked_seconds"), "blocked"),
-      CountPart(Count(phase, "major_faults"), "major fault", "major faults"),
-      BytesPart(Count(phase, "read_bytes"), "read"),
-      BytesPart(Count(phase, "written_bytes"), "written"),
-      BytesPart(NonZeroCount(phase, "network_read_bytes"),
-                "read from network mounts"),
-      BytesPart(NonZeroCount(phase, "network_written_bytes"),
-                "written to network mounts"),
-  });
+// that read the disk, the bytes it moved, and its throughput.
+std::string PhaseIoLine(const Value& phase) {
+  return IoLine(PhaseIoOf(phase), Count(phase, "major_faults"));
 }
 
 // Adds the write of a product: its time, its file, and its IO.
@@ -108,7 +91,7 @@ void AddWrite(Lines& lines, const Value& write) {
                 CountPart(Count(write, "channels"), "channel", "channels"),
                 std::string(Text(write, "compression")),
             }));
-  lines.Add(1, "write IO", IoLine(write));
+  lines.Add(1, "write IO", PhaseIoLine(write));
 }
 
 // Adds a product: its pixels, its render, its denoise and its write.
@@ -148,8 +131,10 @@ std::string RenderNodeHeading(const Value& node) {
 }
 
 // Adds what the coordinator measured of a render node: its passes, and its
-// partial films. A lost render node has these alone.
-void AddRenderNodeFilms(Lines& lines, const Value& node) {
+// partial films, sent over the render's `render_seconds`. A lost render
+// node has these alone.
+void AddRenderNodeFilms(Lines& lines, const Value& node,
+                        std::optional<double> render_seconds) {
   const std::optional<double> rate = Number(node, "rate");
   lines.Add(
       1, "passes",
@@ -165,6 +150,7 @@ void AddRenderNodeFilms(Lines& lines, const Value& node) {
             Joined({
                 CountPart(Count(node, "films"), "film", "films"),
                 BytesPart(Count(node, "received_bytes"), "received"),
+                BytesRatePart(Count(node, "received_bytes"), render_seconds),
                 DurationPart(Number(node, "film_interval_seconds"), "every"),
                 DurationPart(Number(node, "film_seconds"), "cost"),
             }));
@@ -183,7 +169,7 @@ void AddLoad(Lines& lines, const Value& load) {
                                 "fileless layer", "fileless layers")
                     : std::string(),
             }));
-  lines.Add(1, "load IO", IoLine(load));
+  lines.Add(1, "load IO", PhaseIoLine(load));
 }
 
 // Adds the dicing of a render node's subdivided meshes, when it diced any.
@@ -341,10 +327,10 @@ void AddRenderNodeWork(Lines& lines, const Value& node) {
   }
 }
 
-// Adds a render node and its devices.
-void AddRenderNode(Lines& lines, const Value& node) {
+// Adds a render node of the frame that `report` reports, and its devices.
+void AddRenderNode(Lines& lines, const Value& report, const Value& node) {
   lines.Add(0, RenderNodeHeading(node));
-  AddRenderNodeFilms(lines, node);
+  AddRenderNodeFilms(lines, node, Number(report, "render_seconds"));
   if (Find(node, "lost") == nullptr) {
     AddRenderNodeWork(lines, node);
   }
@@ -417,6 +403,8 @@ struct Totals {
   const Value* UMBRA_NULLABLE slowest = nullptr;
   // See slowest.
   const Value* UMBRA_NULLABLE largest = nullptr;
+  // The IO of the frames, summed.
+  FrameIo io;
 };
 
 // Sums the times of `frames`, and finds their slowest and largest.
@@ -432,6 +420,7 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
     totals.products.denoise += times.denoise;
     totals.products.denoised += times.denoised;
     totals.products.write += times.write;
+    Accumulate(totals.io, FrameIoOf(report));
     if (totals.slowest == nullptr ||
         seconds > Number(*totals.slowest, "seconds").value_or(0.0)) {
       totals.slowest = &report;
@@ -443,6 +432,18 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
     }
   }
   return totals;
+}
+
+// Adds the run's IO: its loads', its writes', and its films' over the
+// render's time.
+void AddTotalIo(Lines& lines, const Totals& totals) {
+  lines.Add(1, "load IO", IoLine(totals.io.load, std::nullopt));
+  lines.Add(1, "write IO", IoLine(totals.io.write, std::nullopt));
+  lines.Add(1, "films",
+            Joined({
+                BytesPart(totals.io.received_bytes, "received"),
+                BytesRatePart(totals.io.received_bytes, totals.render),
+            }));
 }
 
 // A phase's total time, its share of the run, and its mean a frame.
@@ -479,6 +480,7 @@ void AddTotals(Lines& lines, std::span<const FrameFile> frames) {
                           BytesPart(Count(*totals.largest, "peak_rss_bytes")),
                           FrameName(*totals.largest)));
   }
+  AddTotalIo(lines, totals);
 }
 
 }  // namespace
@@ -494,7 +496,7 @@ std::expected<std::string, Error> FrameText(const Value& report,
     }
     lines.Add(0, std::format("Frame {}: {}", FrameName(report),
                              DurationPart(Number(report, "seconds"))));
-    AddRenderNode(lines, **chosen);
+    AddRenderNode(lines, report, **chosen);
     return lines.Take();
   }
   AddFrameTimes(lines, report);
@@ -502,7 +504,7 @@ std::expected<std::string, Error> FrameText(const Value& report,
     AddProduct(lines, product);
   }
   for (const Value& render_node : Elements(report, "render_nodes")) {
-    AddRenderNode(lines, render_node);
+    AddRenderNode(lines, report, render_node);
   }
   const std::array<const Value*, 1> reports = {&report};
   AddHints(lines, reports);
@@ -540,20 +542,20 @@ Value JoinedReport(std::span<const FrameFile> frames) {
       totals.largest == nullptr
           ? Value()
           : Value(Count(*totals.largest, "peak_rss_bytes").value_or(0));
+  Object sums{
+      {.name = "frames", .value = totals.frames},
+      {.name = "seconds", .value = totals.seconds},
+      {.name = "render_seconds", .value = totals.render},
+      {.name = "denoise_seconds", .value = totals.products.denoise},
+      {.name = "write_seconds", .value = totals.products.write},
+      {.name = "peak_rss_bytes", .value = peak},
+  };
+  for (ext::json::Member& member : IoMembers(totals.io)) {
+    sums.push_back(std::move(member));
+  }
   return Object{
       {.name = "frames", .value = std::move(reports)},
-      {
-          .name = "totals",
-          .value =
-              Object{
-                  {.name = "frames", .value = totals.frames},
-                  {.name = "seconds", .value = totals.seconds},
-                  {.name = "render_seconds", .value = totals.render},
-                  {.name = "denoise_seconds", .value = totals.products.denoise},
-                  {.name = "write_seconds", .value = totals.products.write},
-                  {.name = "peak_rss_bytes", .value = peak},
-              },
-      },
+      {.name = "totals", .value = std::move(sums)},
   };
 }
 
