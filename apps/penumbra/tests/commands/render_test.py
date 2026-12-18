@@ -42,6 +42,9 @@ class RecordingLocalPodman(render_module.LocalPodman):
 class LocalPodmanTest(unittest.TestCase):
 
     def test_the_dry_run_takes_the_hosts_network_and_name(self):
+        """The dry-run runs umbra as a task does: its container shares the
+        host's network and name.
+        """
         podman = RecordingLocalPodman()
         podman.dry_run("umbra@sha256:00", ["render", "--dry-run"], [])
         self.assertIn("--network=host", podman.arguments[0])

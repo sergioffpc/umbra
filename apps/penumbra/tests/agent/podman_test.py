@@ -27,10 +27,15 @@ class RunTest(unittest.TestCase):
         return podman.arguments[0]
 
     def test_the_container_runs_on_the_hosts_network(self):
+        """An invocation reaches the cluster: its container is on the host's
+        network.
+        """
         self.assertIn("--network=host", self.run_invocation())
 
     def test_the_container_takes_the_hosts_name(self):
-        # umbra names a render node after its host name.
+        """An invocation's render node takes the machine's name: its container
+        shares the host's UTS namespace.
+        """
         self.assertIn("--uts=host", self.run_invocation())
 
 

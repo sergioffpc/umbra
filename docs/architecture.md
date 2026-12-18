@@ -1729,7 +1729,8 @@ agent (penumbra/agent/agent.py)          podman                     engine
     runs none, not fenced, no mount
       missing: take ─────────────────────────────────────────────────► an assignment
         pull the job's image by digest ► pull (failed: a host fault) ► report the fault
-        start it ────────────────────► run -d --network=host --uts=host --device nvidia.com/gpu=all
+        start it ────────────────────► run -d --network=host --uts=host
+                                         --device nvidia.com/gpu=all
                                          -v <mount>:<mount> --label ... <image> render ...
   SIGTERM: stop the invocation (75), report it, goodbye ────────────► the host offline
 ```
