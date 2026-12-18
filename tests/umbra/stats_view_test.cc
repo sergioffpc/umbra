@@ -205,10 +205,14 @@ TEST(StatsViewTest, TheIoLinesShowTheBytesOfNetworkMounts) {
 }
 
 TEST(StatsViewTest, TheIoLinesLeaveOutNullOrZeroNetworkBytes) {
-  const std::string report =
+  std::string report =
       Replaced(Report("null", 9.34), kLoadIo,
                R"("read_bytes":0,"written_bytes":0,"network_read_bytes":0,)"
                R"("network_written_bytes":0})");
+  report = Replaced(
+      report, kWriteIo,
+      R"("read_bytes":0,"written_bytes":1875968,"network_read_bytes":null,)"
+      R"("network_written_bytes":null})");
   const auto text = FrameText(Parsed(report), std::nullopt);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(HasLine(*text,

@@ -26,8 +26,10 @@
 //
 // Each counter belongs to the mount's superblock, not to a process. So the
 // bytes are the whole machine's: another process reading the same mount
-// adds to them. The same export mounted twice shares one superblock, so a
-// mount is named by its export, and counts once.
+// adds to them. mountstats lists only the mounts of umbra's mount
+// namespace, a container's own in a container. The same NFS export mounted
+// twice shares one superblock by default, so an export counts once. An SMB
+// share used by several sessions lists each session's counters, which add.
 //
 // Any other file system, FUSE and virtiofs among them, has no such counter.
 // Then no mount is read, and the bytes are absent.
@@ -38,13 +40,13 @@
 
 #pragma once
 
-#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
 
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -54,9 +56,9 @@ namespace umbra::core {
 // The bytes a network mount moved: since it was mounted, or over a span.
 struct MountBytes {
   // The bytes read from the server.
-  std::uint64_t read = 0;
+  Bytes read;
   // The bytes written to the server.
-  std::uint64_t written = 0;
+  Bytes written;
 
   friend bool operator==(const MountBytes&, const MountBytes&) = default;
 };
@@ -69,7 +71,8 @@ using NetworkMountBytes = std::map<std::string, MountBytes, std::less<>>;
 // /proc/self/mountstats text. Other mounts are left out.
 [[nodiscard]] NetworkMountBytes ParseNfsMountStats(std::string_view text);
 
-// Returns the bytes of each share of a /proc/fs/cifs/Stats text.
+// Returns the bytes of each share of a /proc/fs/cifs/Stats text, summed
+// over the share's sessions.
 [[nodiscard]] NetworkMountBytes ParseCifsStats(std::string_view text);
 
 // Returns the bytes of the machine's NFS and SMB mounts now. A file that

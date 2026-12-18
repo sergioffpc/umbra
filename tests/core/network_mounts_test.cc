@@ -64,10 +64,10 @@ constexpr std::string_view kCifsStats =
 TEST(ParseNfsMountStatsTest, ReadsTheServerBytesOfEachNfsMount) {
   const NetworkMountBytes mounts = ParseNfsMountStats(kMountStats);
   ASSERT_EQ(mounts.size(), 2U);
-  EXPECT_EQ(mounts.at("fileserver:/scenes").read, 5000U);
-  EXPECT_EQ(mounts.at("fileserver:/scenes").written, 600U);
-  EXPECT_EQ(mounts.at("fileserver:/textures").read, 70000U);
-  EXPECT_EQ(mounts.at("fileserver:/textures").written, 8U);
+  EXPECT_EQ(mounts.at("fileserver:/scenes").read.Value(), 5000U);
+  EXPECT_EQ(mounts.at("fileserver:/scenes").written.Value(), 600U);
+  EXPECT_EQ(mounts.at("fileserver:/textures").read.Value(), 70000U);
+  EXPECT_EQ(mounts.at("fileserver:/textures").written.Value(), 8U);
 }
 
 TEST(ParseNfsMountStatsTest, HasNoMountWithoutAnNfsMount) {
@@ -86,16 +86,28 @@ TEST(ParseNfsMountStatsTest, CountsAnExportMountedTwiceOnce) {
       "device fileserver:/scenes mounted on /b with fstype nfs4 statvers=1.1\n"
       "\tbytes:\t0 0 0 0 300 4 0 0\n");
   ASSERT_EQ(mounts.size(), 1U);
-  EXPECT_EQ(mounts.at("fileserver:/scenes").read, 300U);
+  EXPECT_EQ(mounts.at("fileserver:/scenes").read.Value(), 300U);
 }
 
 TEST(ParseCifsStatsTest, ReadsTheBytesOfEachShare) {
   const NetworkMountBytes shares = ParseCifsStats(kCifsStats);
   ASSERT_EQ(shares.size(), 2U);
-  EXPECT_EQ(shares.at("\\\\fileserver\\scenes").read, 104857600U);
-  EXPECT_EQ(shares.at("\\\\fileserver\\scenes").written, 0U);
-  EXPECT_EQ(shares.at("\\\\fileserver\\renders").read, 512U);
-  EXPECT_EQ(shares.at("\\\\fileserver\\renders").written, 4194304U);
+  EXPECT_EQ(shares.at("\\\\fileserver\\scenes").read.Value(), 104857600U);
+  EXPECT_EQ(shares.at("\\\\fileserver\\scenes").written.Value(), 0U);
+  EXPECT_EQ(shares.at("\\\\fileserver\\renders").read.Value(), 512U);
+  EXPECT_EQ(shares.at("\\\\fileserver\\renders").written.Value(), 4194304U);
+}
+
+// Each session of a share counts its own bytes, so they add up.
+TEST(ParseCifsStatsTest, SumsTheSessionsOfAShare) {
+  const NetworkMountBytes shares = ParseCifsStats(
+      "1) \\\\fileserver\\scenes\n"
+      "Bytes read: 100  Bytes written: 1\n"
+      "2) \\\\fileserver\\scenes\n"
+      "Bytes read: 20  Bytes written: 3\n");
+  ASSERT_EQ(shares.size(), 1U);
+  EXPECT_EQ(shares.at("\\\\fileserver\\scenes").read.Value(), 120U);
+  EXPECT_EQ(shares.at("\\\\fileserver\\scenes").written.Value(), 4U);
 }
 
 TEST(ParseCifsStatsTest, HasNoShareWithoutOne) {
@@ -105,35 +117,41 @@ TEST(ParseCifsStatsTest, HasNoShareWithoutOne) {
 
 // Each mount gives its own growth, and the growths add up.
 TEST(NetworkGrowthTest, SumsTheGrowthOfEveryMount) {
-  const NetworkMountBytes start{{"a:/x", {.read = 100, .written = 10}},
-                                {"\\\\b\\y", {.read = 0, .written = 0}}};
-  const NetworkMountBytes end{{"a:/x", {.read = 400, .written = 10}},
-                              {"\\\\b\\y", {.read = 50, .written = 7}}};
+  const NetworkMountBytes start{
+      {"a:/x", {.read = Bytes(100), .written = Bytes(10)}},
+      {"\\\\b\\y", {.read = Bytes(0), .written = Bytes(0)}}};
+  const NetworkMountBytes end{
+      {"a:/x", {.read = Bytes(400), .written = Bytes(10)}},
+      {"\\\\b\\y", {.read = Bytes(50), .written = Bytes(7)}}};
   const std::optional<MountBytes> growth = NetworkGrowth(start, end);
   ASSERT_TRUE(growth.has_value());
-  EXPECT_EQ(growth->read, 350U);
-  EXPECT_EQ(growth->written, 7U);
+  EXPECT_EQ(growth->read.Value(), 350U);
+  EXPECT_EQ(growth->written.Value(), 7U);
 }
 
 // A mount gone by the end gives 0. A mount new at the end moved all its
 // bytes since the start.
-TEST(NetworkGrowthTest, GivesZeroForAVanishedMount) {
-  const NetworkMountBytes start{{"a:/x", {.read = 100, .written = 10}}};
-  const NetworkMountBytes end{{"c:/z", {.read = 30, .written = 2}}};
+TEST(NetworkGrowthTest, GivesZeroForAVanishedMountAndAllOfANewOne) {
+  const NetworkMountBytes start{
+      {"a:/x", {.read = Bytes(100), .written = Bytes(10)}}};
+  const NetworkMountBytes end{
+      {"c:/z", {.read = Bytes(30), .written = Bytes(2)}}};
   const std::optional<MountBytes> growth = NetworkGrowth(start, end);
   ASSERT_TRUE(growth.has_value());
-  EXPECT_EQ(growth->read, 30U);
-  EXPECT_EQ(growth->written, 2U);
+  EXPECT_EQ(growth->read.Value(), 30U);
+  EXPECT_EQ(growth->written.Value(), 2U);
 }
 
 // A counter that fell is a misread or a remount, and gives 0.
 TEST(NetworkGrowthTest, GivesZeroForACounterThatFell) {
-  const NetworkMountBytes start{{"a:/x", {.read = 100, .written = 10}}};
-  const NetworkMountBytes end{{"a:/x", {.read = 40, .written = 12}}};
+  const NetworkMountBytes start{
+      {"a:/x", {.read = Bytes(100), .written = Bytes(10)}}};
+  const NetworkMountBytes end{
+      {"a:/x", {.read = Bytes(40), .written = Bytes(12)}}};
   const std::optional<MountBytes> growth = NetworkGrowth(start, end);
   ASSERT_TRUE(growth.has_value());
-  EXPECT_EQ(growth->read, 0U);
-  EXPECT_EQ(growth->written, 2U);
+  EXPECT_EQ(growth->read.Value(), 0U);
+  EXPECT_EQ(growth->written.Value(), 2U);
 }
 
 // Without a source, or without a network mount, there is no figure.

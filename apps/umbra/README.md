@@ -508,8 +508,8 @@ Render node 1 (render-01)
 The frame's time comes first, split by phase. Then come each product, each
 render node and each of its devices, and last the frame's hints. A lost
 render node shows only what the coordinator measured of it. A line whose
-figures the file lacks is left out. On a machine with NFS or SMB mounts,
-the `load IO` and `write IO` lines end with the bytes those mounts moved:
+figures the file lacks is left out. NFS and SMB mounts that moved bytes
+end the `load IO` and `write IO` lines:
 `1.2 GiB read from network mounts, 4.0 MiB written to network mounts`. [Reporting a render's
 figures](diagnostics.md#reporting-a-renders-figures) says what each figure
 means.

@@ -8,8 +8,9 @@
 //    or a share opens it. The bytes line that follows fills it.
 // 2. A mount line of another file system closes the mount open before it.
 //    So the bytes of a local mount never land on an NFS mount.
-// 3. The first block of an export wins. A later block of the same export
-//    holds the same counters.
+// 3. The first block of an NFS export wins. A later block of the same
+//    export most often holds the same counters. The blocks of an SMB share
+//    are its sessions, each counted apart, so they add up.
 
 #include "umbra/core/network_mounts.h"
 
@@ -23,6 +24,7 @@
 #include <utility>
 
 #include "cgroup.h"
+#include "umbra/core/quantity.h"
 
 namespace umbra::core {
 namespace {
@@ -94,7 +96,7 @@ std::optional<MountBytes> ServerBytes(std::string_view counters) {
   if (!read.has_value() || !written.has_value()) {
     return std::nullopt;
   }
-  return MountBytes{.read = *read, .written = *written};
+  return MountBytes{.read = Bytes(*read), .written = Bytes(*written)};
 }
 
 // Returns the share a cifs Stats line opens, "\\server\share", or empty.
@@ -124,7 +126,10 @@ std::optional<MountBytes> CifsBytes(std::string_view line) {
   if (!read_bytes.has_value() || !written_bytes.has_value()) {
     return std::nullopt;
   }
-  return MountBytes{.read = *read_bytes, .written = *written_bytes};
+  return MountBytes{
+      .read = Bytes(*read_bytes),
+      .written = Bytes(*written_bytes),
+  };
 }
 
 // Returns the whole file at `path`, or empty when it cannot be read.
@@ -136,48 +141,50 @@ std::string FileText(const std::string& path) {
 }
 
 // Returns `end` − `start`, or 0 when the counter fell.
-std::uint64_t Growth(std::uint64_t start, std::uint64_t end) {
-  return end >= start ? end - start : 0;
+Bytes Growth(Bytes start, Bytes end) {
+  return end >= start ? end - start : Bytes();
 }
 
 }  // namespace
 
 NetworkMountBytes ParseNfsMountStats(std::string_view text) {
   NetworkMountBytes mounts;
-  std::string_view open;
+  std::string_view current;
   while (!text.empty()) {
     const std::string_view line = TakeLine(text);
     if (line.starts_with(kDevicePrefix)) {
-      open = NfsExport(line);
+      current = NfsExport(line);
       continue;
     }
     const std::string_view trimmed = TrimmedFront(line);
-    if (open.empty() || !trimmed.starts_with(kBytesPrefix)) {
+    if (current.empty() || !trimmed.starts_with(kBytesPrefix)) {
       continue;
     }
     if (const auto bytes = ServerBytes(trimmed.substr(kBytesPrefix.size()))) {
-      mounts.emplace(std::string(open), *bytes);
+      mounts.emplace(std::string(current), *bytes);
     }
-    open = {};
+    current = {};
   }
   return mounts;
 }
 
 NetworkMountBytes ParseCifsStats(std::string_view text) {
   NetworkMountBytes shares;
-  std::string_view open;
+  std::string_view current;
   while (!text.empty()) {
     const std::string_view line = TakeLine(text);
     if (const std::string_view share = CifsShare(line); !share.empty()) {
-      open = share;
+      current = share;
       continue;
     }
     const std::optional<MountBytes> bytes = CifsBytes(line);
-    if (open.empty() || !bytes.has_value()) {
+    if (current.empty() || !bytes.has_value()) {
       continue;
     }
-    shares.emplace(std::string(open), *bytes);
-    open = {};
+    MountBytes& share = shares[std::string(current)];
+    share.read += bytes->read;
+    share.written += bytes->written;
+    current = {};
   }
   return shares;
 }

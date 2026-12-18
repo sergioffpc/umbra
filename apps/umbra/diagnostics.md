@@ -346,11 +346,13 @@ Yet its `read_bytes` stays near 0. `network_read_bytes` and
   `nfs4` mount. Reads the page cache served do not count.
 - For SMB, umbra reads `/proc/fs/cifs/Stats`, when the kernel has the
   `cifs` module. It sums the `Bytes read` and `Bytes written` of each
-  share, which SMB 2 and later print.
+  share.
 
 The kernel counts these bytes per mount, not per process. So they are the
 whole machine's: another process reading the same mount in the same span
-counts too. umbra sums every NFS and SMB mount, not only the scene's.
+counts too. umbra sums every NFS and SMB mount it sees, not only the
+scene's. In a container, it sees the container's NFS mounts and every SMB
+share of the machine. It ignores SMB 1, whose shares print no such line.
 A mount that goes away during the phase counts 0. Any other file system,
 FUSE or virtiofs among them, has no such counter. On a machine with no NFS
 or SMB mount, both figures are `null`.

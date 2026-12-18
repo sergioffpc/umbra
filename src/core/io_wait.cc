@@ -89,8 +89,8 @@ IoFigures IoMeter::Read() const {
       .network_written_bytes = std::nullopt,
   };
   if (const auto network = NetworkGrowth(start_.network, end.network)) {
-    figures.network_read_bytes = network->read;
-    figures.network_written_bytes = network->written;
+    figures.network_read_bytes = network->read.Value();
+    figures.network_written_bytes = network->written.Value();
   }
   if (start_.stalled_us.has_value() && end.stalled_us.has_value()) {
     figures.blocked =
