@@ -490,6 +490,11 @@ A change that reaches no test runs none, and says so. A narrowed run is
 the fast loop while writing, never the gate: the git hooks and CI run
 every test.
 
+`check` runs the tests in parallel, one per CPU that the process may use.
+forge passes that count to ctest, so the hooks, CI and every preset run
+the same way. A bare `ctest --preset debug` runs one test at a time; add
+`-j` to run them in parallel.
+
 `python3 -m forge help` lists the commands, each with its flavors. So do
 `--help` and no command at all. The list marks `(CI)` the flavors only CI
 runs. `python3 -m forge help <command>` (or `<command> --help`) says what
@@ -1507,6 +1512,18 @@ and the same step, plain:
   - This works wherever the tests run, locally or in CI, with
     `forge check` or `ctest`, in every preset. The stacks are in the job's
     log under the failed test.
+- Tests run in parallel, each in a process of its own. A test shares no
+  file, port or device with a test that runs beside it.
+  - A test writes its files under a directory whose name holds its
+    process ID, so that tests running at once never meet.
+  - A test listens on a port that the system picks, never a fixed one.
+  - Tests that share something else, such as a file or a device, lock it:
+    `umbra_add_test(... RESOURCE_LOCK <name>)`. Tests that lock the same
+    name run one at a time. The `gpu` tests lock `gpu`.
+  - Tests that must run alone, such as those that time the machine, take
+    `umbra_add_test(... RUN_SERIAL)`. ctest then runs nothing beside them.
+  - Either applies to every test of the executable, and comes with a
+    comment saying why.
 
 #### Benchmarks
 
