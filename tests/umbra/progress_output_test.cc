@@ -7,7 +7,9 @@
 //   core measured (docs/adr/0023-phases-are-timed-and-reported.md);
 // - one phase shows its line at a time;
 // - a phase finished after its work ended shows when the work ended;
-// - a notice ends the line drawn on a terminal, and is one line elsewhere.
+// - a notice ends the line drawn on a terminal, and is one line elsewhere;
+// - the machine's IO line follows the phase's line on a terminal only, and
+//   the phase's last line erases it.
 //
 // The phases write to file descriptor 2. Each test points that descriptor
 // at its own file in memory for its duration (stderr_capture.h), and reads
@@ -26,6 +28,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
@@ -33,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <string>
 #include <system_error>
@@ -40,7 +44,9 @@
 
 #include "log_output.h"
 #include "stderr_capture.h"
+#include "umbra/core/machine_sample.h"
 #include "umbra/core/progress.h"
+#include "umbra/core/quantity.h"
 
 namespace umbra::umbra {
 namespace {
@@ -390,6 +396,63 @@ TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
   }
   ConfigureProgress(ProgressDisplay::kHidden);
   EXPECT_FALSE(terminal.drawn().contains("Ctrl-C")) << terminal.drawn();
+}
+
+// A machine whose disk reads 10 MB at each sample, taken every 100 ms.
+core::MachineSample BusyDisk() {
+  static std::atomic<std::uint64_t> read{0};
+  core::MachineSample sample{.time = Clock::now(),
+                             .block_io = {},
+                             .network_mounts = {},
+                             .cluster_link = {}};
+  sample.block_io = {
+      .in = core::Bytes(read.fetch_add(10'000'000) + 10'000'000),
+      .out = core::Bytes(0),
+      .blocked = std::nullopt,
+  };
+  return sample;
+}
+
+// On a terminal, the IO line follows the phase's line while the phase runs.
+// The phase's last line erases it: the end clears down to the screen's end,
+// after the cursor moves up to the phase's line. The terminal writes each
+// newline as a return and a newline.
+TEST(ProgressOnATerminalTest, TheIoLineFollowsThePhasesLineUntilItsEnd) {
+  StderrTerminal terminal(120);
+  if (!terminal.IsOpen()) {
+    GTEST_SKIP() << "no pseudo-terminal";
+  }
+  ConfigureProgress(ProgressDisplay::kShown, &BusyDisk);
+  {
+    ProgressPhase phase("Loading stage", "layers", 4);
+    phase.Add(1);
+    EXPECT_TRUE(terminal.HasDrawnWithin(
+        "Loading stage:  25% (1/4 layers)\x1b[K\r\n  block IO ↓",
+        kLineDeadline))
+        << terminal.drawn();
+    phase.Add(3);
+    terminal.Forget();
+    static_cast<void>(phase.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+  EXPECT_TRUE(terminal.HasDrawnWithin(
+      "\r\x1b[1ALoading stage: 100% (4/4 layers)", kLineDeadline))
+      << terminal.drawn();
+  EXPECT_TRUE(terminal.drawn().contains("done.\x1b[J\r\n")) << terminal.drawn();
+}
+
+// Off a terminal, a phase writes no IO line, whatever the machine reads.
+TEST(ProgressOffATerminalTest, WritesNoIoLine) {
+  const StderrCapture capture;
+  ConfigureProgress(ProgressDisplay::kShown, &BusyDisk);
+  {
+    ProgressPhase phase("Loading stage", "layers", 4);
+    std::this_thread::sleep_for(milliseconds{350});
+    phase.Add(4);
+    static_cast<void>(phase.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+  EXPECT_FALSE(capture.Text().contains("block IO")) << capture.Text();
 }
 
 }  // namespace

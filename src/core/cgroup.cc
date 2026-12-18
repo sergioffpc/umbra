@@ -7,15 +7,18 @@
 #include "cgroup.h"
 
 #include <charconv>
-#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+
+#include "umbra/core/machine_sample.h"
 
 namespace umbra::core::internal {
 namespace {
@@ -26,9 +29,6 @@ constexpr std::string_view kCgroupRoot = "/sys/fs/cgroup";
 // The prefix of the cgroup v2 line of /proc/self/cgroup: hierarchy 0, no
 // controllers.
 constexpr std::string_view kUnifiedPrefix = "0::";
-
-// The field of a PSI line that holds its total, in µs.
-constexpr std::string_view kTotalField = "total=";
 
 }  // namespace
 
@@ -63,24 +63,25 @@ std::string CgroupDirectory() {
   return {};
 }
 
-std::optional<std::uint64_t> PsiSomeTotal(const std::string& path) {
+std::optional<std::string> FileText(const std::string& path) {
   if (path.empty()) {
     return std::nullopt;
   }
-  std::ifstream file(path);
-  std::string line;
-  while (std::getline(file, line)) {
-    if (!line.starts_with("some ")) {
-      continue;
-    }
-    const std::size_t total = line.find(kTotalField);
-    if (total == std::string::npos) {
-      return std::nullopt;
-    }
-    return LeadingNumber(
-        std::string_view(line).substr(total + kTotalField.size()));
+  const std::ifstream file(path);
+  if (!file) {
+    return std::nullopt;
   }
-  return std::nullopt;
+  std::ostringstream text;
+  text << file.rdbuf();
+  if (file.bad()) {
+    return std::nullopt;
+  }
+  return std::move(text).str();
+}
+
+std::optional<std::uint64_t> PsiSomeTotal(const std::string& path) {
+  const std::optional<std::string> text = FileText(path);
+  return text.has_value() ? ParsePsiSomeTotal(*text) : std::nullopt;
 }
 
 std::optional<std::uint64_t> KeyedValue(const std::string& path,

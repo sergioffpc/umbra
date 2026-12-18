@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// This file samples the counters of the machine that the live progress
+// shows under a phase's line
+// (docs/adr/0074-the-progress-shows-the-machines-io.md). A bottleneck shows
+// as a resource whose work waits: a disk that is busy, a network mount
+// that is slow. A throughput alone does not show it. The time spent
+// waiting does.
+//
+// A sample holds cumulative counters, read at one instant. The progress
+// keeps the samples of the last second, and shows the growth between the
+// first and the last as rates and shares of the wall time. Every counter
+// is the machine's, or its cgroup's, not umbra's alone. So a bottleneck
+// that another process causes shows too.
+//
+// The IO resources:
+//
+// - Block IO: the machine's local disks. /proc/diskstats counts the sectors
+//   each block device read and wrote, 512 bytes each. Only whole devices
+//   count, the ones /sys/block lists that are not virtual. A partition's
+//   sectors count in its disk too. A loop or device-mapper device reads
+//   and writes through a disk that counts its sectors already. The time
+//   blocked is the `some` total of the cgroup's io.pressure (PSI): the wall
+//   time during which a task of the cgroup waited for IO.
+// - Network mounts: the network file systems.
+//   - NFS. /proc/self/mountstats gives, for each NFS mount, the bytes read
+//     from and written to the server, and the time the server took on each
+//     READ and WRITE: their execute time, summed over the requests. Requests
+//     overlap, so the time may exceed the wall time.
+//   - SMB. /proc/fs/cifs/Stats gives the bytes of each share, when the
+//     kernel has the cifs module. SMB has no time waited.
+//   - Other network file systems have no counters, and count for nothing.
+// - The cluster link: the bytes over umbra's own connections, and the time
+//   a send waited for room in a socket's buffer. The cluster module counts
+//   them (include/umbra/cluster/connection.h). The app adds them to the
+//   sample, since core depends on no other module.
+//
+// A counter whose source is missing is absent, never 0: a machine without
+// cgroup v2 or PSI, without NFS, or without the cifs module.
+//
+// Each parser takes the text of its file, so that a test gives it a
+// fixture. A sample reads a few small files. So it belongs on the
+// progress's own thread, never on a device's thread or the render's hot
+// path (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+//   const core::MachineSampler sampler;
+//   const core::MachineSample sample = sampler.Sample();
+
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "umbra/core/quantity.h"
+#include "umbra/core/safety.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::core {
+
+// The bytes read and written by block devices, since the machine booted.
+struct BlockBytes {
+  // What the devices read.
+  Bytes read{0};
+  // What the devices wrote.
+  Bytes written{0};
+};
+
+// Sums the sectors read and written by the devices `whole_devices` names,
+// in `text`, the text of /proc/diskstats. A line too short to hold them is
+// skipped.
+[[nodiscard]] BlockBytes ParseDiskstats(
+    std::string_view text, std::span<const std::string> whole_devices);
+
+// Returns the total of the `some` line in `text`, the text of a PSI file,
+// in µs. It returns none without such a line.
+[[nodiscard]] std::optional<std::uint64_t> ParsePsiSomeTotal(
+    std::string_view text);
+
+// The counters of the machine's NFS mounts, summed over the mounts.
+struct NfsCounters {
+  // The NFS mounts found.
+  std::uint64_t mounts = 0;
+  // What the mounts read from their servers.
+  Bytes read{0};
+  // What the mounts wrote to their servers.
+  Bytes written{0};
+  // The time the servers took on the READ and WRITE requests, summed.
+  std::chrono::milliseconds execute_time{0};
+};
+
+// Sums the counters of the NFS mounts in `text`, the text of
+// /proc/self/mountstats. Every other mount is ignored.
+[[nodiscard]] NfsCounters ParseMountstats(std::string_view text);
+
+// The counters of the machine's SMB shares, summed over the shares.
+struct SmbCounters {
+  // The shares found.
+  std::uint64_t shares = 0;
+  // What the shares read.
+  Bytes read{0};
+  // What the shares wrote.
+  Bytes written{0};
+};
+
+// Sums the bytes of the shares in `text`, the text of /proc/fs/cifs/Stats.
+[[nodiscard]] SmbCounters ParseCifsStats(std::string_view text);
+
+// The cumulative counters of one IO resource. In is what the machine reads
+// or receives. Out is what it writes or sends. Each is absent when its
+// source is.
+struct IoCounters {
+  // What came in.
+  std::optional<Bytes> in;
+  // What went out.
+  std::optional<Bytes> out;
+  // The time spent waiting on the resource.
+  std::optional<std::chrono::microseconds> blocked;
+};
+
+// The machine's counters at one instant.
+struct MachineSample {
+  // When the counters were read, on the steady clock.
+  std::chrono::steady_clock::time_point time;
+  // The local block devices.
+  IoCounters block_io;
+  // The network file systems.
+  IoCounters network_mounts;
+  // umbra's connections, as the app adds them.
+  IoCounters cluster_link;
+};
+
+// Reads the machine's counters. It finds the files once, at construction:
+// the cgroup's directory and the whole block devices.
+class MachineSampler {
+ public:
+  // Finds the files to read.
+  MachineSampler();
+
+  // Reads the counters now. The cluster link is left absent.
+  [[nodiscard]] MachineSample Sample() const;
+
+ private:
+  // The io.pressure file of umbra's cgroup v2, or empty without one.
+  std::string io_pressure_path_;
+  // The names of the whole block devices that are not virtual.
+  std::vector<std::string> whole_devices_;
+};
+
+}  // namespace umbra::core
+
+UMBRA_ASSUME_NONNULL_END

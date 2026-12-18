@@ -44,6 +44,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "diagnostics_capture.h"
 #include "umbra/cluster/connection.h"
@@ -607,6 +608,81 @@ TEST(TcpTransportTest, ProvesTheClusterToken) {
     FAIL() << "the render node's connections were not accepted";
   }
   EXPECT_EQ((*accepted)->session, link->session);
+}
+
+// Gives the Link of a render node joined to a listener on the loopback, and
+// the coordinator's Link of it. The Links are none when the join fails.
+std::pair<std::optional<Link>, std::optional<Link>> JoinedPair(
+    TcpListener& listener) {
+  auto render_node = Dial(listener.port());
+  auto accepted = listener.Accept(kStep);
+  if (!IsReadyInTime(render_node)) {
+    return {};
+  }
+  auto link = render_node.get();
+  if (!link.has_value() || !accepted.has_value() || !accepted->has_value()) {
+    return {};
+  }
+  return {std::move(*link), std::move(**accepted)};
+}
+
+// The process sums the bytes of its connections both ways. The
+// coordinator's end of a connection counts what the render node sent as
+// received, so a forked render node's traffic and a remote one's both
+// count.
+TEST(TcpTransportTest, TheProcessSumsTheBytesOfItsConnections) {
+  const auto listener = OpenListener();
+  ASSERT_NE(listener, nullptr);
+  auto [render_node, coordinator] = JoinedPair(*listener);
+  ASSERT_TRUE(render_node.has_value() && coordinator.has_value());
+  const ProcessLinkFigures before = ReadProcessLinkFigures();
+  const std::uint64_t sent_before = render_node->control->figures().sent_bytes;
+
+  ExpectCarried(*render_node->control, *coordinator->control,
+                MessageKind::kJoin);
+
+  // A frame's header and its 5 bytes of payload, sent by one end and
+  // received by the other, both of this process.
+  const ProcessLinkFigures after = ReadProcessLinkFigures();
+  const std::uint64_t message_bytes =
+      render_node->control->figures().sent_bytes - sent_before;
+  EXPECT_GT(message_bytes, 5U);
+  EXPECT_EQ(after.sent_bytes - before.sent_bytes, message_bytes);
+  EXPECT_EQ(after.received_bytes - before.received_bytes, message_bytes);
+}
+
+// A send to a peer that reads nothing stalls once the socket's buffers
+// fill. The stall counts while it lasts, in the connection's figures and in
+// the process's.
+TEST(TcpTransportTest, AStalledSendCountsItsStallWhileItLasts) {
+  const auto listener = OpenListener();
+  ASSERT_NE(listener, nullptr);
+  auto [render_node, coordinator] = JoinedPair(*listener);
+  ASSERT_TRUE(render_node.has_value() && coordinator.has_value());
+  const ProcessLinkFigures before = ReadProcessLinkFigures();
+  Connection& sender = *render_node->control;
+
+  // 64 messages of 1 MiB fill the socket's buffers many times over.
+  constexpr int kMessages = 64;
+  std::jthread sending([&sender] {
+    const std::vector<std::byte> payload(kSmallPayloadBytes);
+    for (int message = 0; message < kMessages; ++message) {
+      if (!sender.Send(MessageKind::kFilmChunk, payload).has_value()) {
+        return;
+      }
+    }
+  });
+  const Clock::time_point deadline = Clock::now() + kStep;
+  while (Clock::now() < deadline &&
+         sender.figures().send_stalled < std::chrono::milliseconds(300)) {
+    std::this_thread::sleep_for(kPoll);
+  }
+
+  EXPECT_GE(sender.figures().send_stalled, std::chrono::milliseconds(300));
+  EXPECT_GE(ReadProcessLinkFigures().send_stalled - before.send_stalled,
+            std::chrono::milliseconds(300));
+  EXPECT_LT(sender.figures().sent_messages, std::uint64_t{kMessages});
+  sender.Close();
 }
 
 }  // namespace

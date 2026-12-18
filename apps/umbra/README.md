@@ -89,7 +89,20 @@ umbra render scene.usda
 A run writes its render products into its run directory. Each product takes
 the name the stage's render settings give it (see
 [Preparing a scene](#preparing-a-scene)). On stderr, the run shows the
-devices it renders on and the progress of each phase.
+devices it renders on and the progress of each phase. On a terminal, a line
+under the phase's line shows the machine's IO: the rates read and written,
+↓ in and ↑ out, of its disks, its network mounts and the cluster's link,
+and the share of the last second spent waiting on each, `N% blocked`:
+
+```text
+Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  block IO ↓150.0 ↑30.0 MB/s, 35% blocked · cluster link ↓1.1 GB/s ↑4.0 MB/s, 2% blocked
+```
+
+The figures are the machine's, so a disk that another process keeps busy
+shows too. [The machine's IO under a
+phase](diagnostics.md#the-machines-io-under-a-phase) says what each figure
+means.
 
 The repository's reference scene is the Cornell box. It renders a 512×512
 image into `renders/cornell_box/final/default/cornell_box.exr`. The image

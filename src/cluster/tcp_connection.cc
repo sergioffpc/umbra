@@ -9,6 +9,8 @@
 //
 // WriteSome sends what the socket's buffer takes. When the buffer is full,
 // WriteSome polls until it has room, as long as it takes, then sends again.
+// It polls a slice of kStallSlice at a time, and counts each slice's wait
+// as a stall. So a stall shows in the figures while it lasts.
 // A Close in another thread shuts the socket down. That ends the poll, and
 // the next send fails. MSG_NOSIGNAL turns a peer that closed into an error.
 // Without it, the peer would raise SIGPIPE, which ends umbra.
@@ -81,8 +83,9 @@ constexpr int kBacklog = 128;
 // The value of a socket option that is on.
 constexpr int kOn = 1;
 
-// A poll that waits as long as it takes.
-constexpr int kForever = -1;
+// The longest a send waits for room in one poll, before it counts the wait
+// as a stall and polls again.
+constexpr int kStallSliceMs = 100;
 
 // The seconds a connection is idle before TCP keepalive sends its first
 // probe. Keepalive is the backstop under the heartbeats
@@ -136,11 +139,10 @@ int PollMilliseconds(std::chrono::nanoseconds wait) {
       milliseconds, 0, std::numeric_limits<int>::max()));
 }
 
-// Waits at most `milliseconds` for `events` on `socket`, or forever for
-// kForever. Returns whether something happened: one of the events, an
-// error or a hang-up. Returns the errno when the poll fails. The function
-// retries an interrupted wait for the whole time, so a signal may lengthen
-// the wait.
+// Waits at most `milliseconds` for `events` on `socket`. Returns whether
+// something happened: one of the events, an error or a hang-up. Returns the
+// errno when the poll fails. The function retries an interrupted wait for the
+// whole time, so a signal may lengthen the wait.
 std::expected<bool, int> HasEventWithin(int socket,
                                         decltype(pollfd::events) events,
                                         int milliseconds) {
@@ -449,8 +451,10 @@ std::expected<std::size_t, Error> TcpConnection::WriteSome(
     if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
       return std::unexpected(SocketError("send", errno));
     }
-    if (const auto room = HasEventWithin(socket_, POLLOUT, kForever);
-        !room.has_value()) {
+    const auto stall_start = std::chrono::steady_clock::now();
+    const auto room = HasEventWithin(socket_, POLLOUT, kStallSliceMs);
+    CountStall(std::chrono::steady_clock::now() - stall_start);
+    if (!room.has_value()) {
       return std::unexpected(SocketError("poll", room.error()));
     }
   }
