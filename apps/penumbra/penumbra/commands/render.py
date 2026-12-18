@@ -132,6 +132,7 @@ class LocalPodman:
             "run",
             "--rm",
             "--network=host",
+            "--uts=host",
             "--user=0:0",
             *(f"--volume={mount}:{mount}" for mount in mounts),
             image,
