@@ -200,6 +200,8 @@ void PutSystem(WireWriter& out, const core::SystemFigures& system) {
   PutOptional(out, system.cpu_limit);
   PutTime(out, system.throttled);
   out.Put(system.cpus);
+  PutOptionalTime(out, system.cpu_pressure);
+  PutOptionalTime(out, system.cpu_usage);
 }
 
 core::SystemFigures GetSystem(WireReader& wire) {
@@ -211,6 +213,8 @@ core::SystemFigures GetSystem(WireReader& wire) {
   system.cpu_limit = GetOptional<double>(wire);
   system.throttled = GetTime(wire);
   system.cpus = wire.Get<std::uint64_t>();
+  system.cpu_pressure = GetOptionalTime(wire);
+  system.cpu_usage = GetOptionalTime(wire);
   return system;
 }
 

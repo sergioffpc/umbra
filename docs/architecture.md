@@ -812,16 +812,19 @@ million paths.
 
   The coordinator keeps the figures by frame and render node. It measures
   each render node over the frame itself. It measures the passes and films
-  folded, the bytes received and its rate. It also notes the passes that
-  returned, and whether the render node was lost or left. It reports the frame
+  folded, the bytes received and its rate. It counts the time each device
+  ran slowed down, by heat or by its power cap, from the live figures of
+  the render node's heartbeats. It also notes the passes that returned,
+  and whether the render node was lost or left. It reports the frame
   (`include/umbra/coordinator/frame_report.h`) once two things hold. The
   frame's write has ended. And every render node still in the run has sent
   its figures. The report holds:
   - the summary line, at info;
   - a warning of the samples the devices dropped, when they dropped any;
-  - the hints: `HintsOf` once for the coordinator and once per render node
-    on that render node's figures, the network rules once per connection,
-    and `too-few-passes` once;
+  - the hints: `HintsOf` once for the coordinator, with its checkpoints,
+    and once per render node on that render node's figures,
+    `device-throttled` once per device, the network rules once per
+    connection, and `too-few-passes` once;
   - the request's `frame_ended`, which writes the frame's
     `stats.<frame>.json`.
 
@@ -1058,7 +1061,10 @@ reads it as the frame ends. It holds these figures:
 - the major faults;
 - the cgroup's memory and CPU limits;
 - the times umbra reached those limits, and the time they throttled umbra;
-- the CPUs umbra may run on.
+- the CPUs umbra may run on;
+- the cgroup's CPU and memory pressure, and the CPU time it used. These
+  are the figures the live progress shows while a phase runs
+  ([0074](adr/0074-the-progress-shows-the-machines-io.md)).
 
 Each figure comes from a file of umbra's cgroup v2 or from a system call,
 never on a device's thread.
@@ -1081,7 +1087,11 @@ node. Two kinds of rule read more than these figures:
   (`include/umbra/core/file_system.h`): a local disk, a network mount or
   an other mount, from the type of its mount in `/proc/self/mountinfo`.
   The render node reads the scene's, and sends its kind and type with its
-  figures. The coordinator reads each product's.
+  figures. The coordinator reads each product's, and the checkpoint's.
+- `device-throttled` sets each device's render time against the time its
+  render node's heartbeats said it was slowed down.
+- `checkpoint-io` reads the IO of each checkpoint the coordinator wrote
+  since the frame before was reported, as `write-io` reads a product's.
 
 The frame's line of the report carries what fired, under `hints`. Each
 finding is logged once. umbra never changes the system, and runs none of

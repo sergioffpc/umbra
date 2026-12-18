@@ -102,7 +102,8 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
 - **As the IO line.** A terminal only, nothing with `--quiet`, figures over
   the last second, redrawn every 100 ms. A figure without a source is left
   out: no quota gives no `throttled`, no PSI no `pressure` or `stalled`.
-  The report and the hints do not change.
+  The report and the hints take the pressure figures per frame (see *The
+  hints the live figures feed*).
 
 `core`'s sampler reads the cgroup's files with the parsers the report's
 system figures use, and the app computes the shares from the same window
@@ -156,7 +157,72 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
 - **Limit.** At most 8 lines. Past 8 devices, the 7 that waited most show,
   in the same order, then `… K more devices, at most P% waiting`.
 - **As the other lines.** A terminal only, nothing with `--quiet`, a figure
-  without a source left out. The report and the hints do not change.
+  without a source left out. The report and the hints take the slowdowns
+  per frame (see *The hints the live figures feed*).
+
+## The hints the live figures feed
+
+The live lines go when the phase ends. A run off a terminal, or with
+`--quiet`, never shows them. So each bottleneck the lines show that no hint
+covered gains a hint at the end of the run
+(docs/adr/0025-a-run-ends-with-measured-hints.md). Hints are drawn from
+what the report measured, so each figure reaches the stats report first,
+per frame. The new fields keep the report's `schema` at 3.
+
+Four rules join `cpu-limit`, `memory-limit`, `load-io`, `write-io`,
+`network-buffer`, `film-interval` and `too-few-passes`. Each fires only
+when a figure of the render and a figure of the system agree:
+
+- **`cpu-pressure`**: `cpu.pressure`'s `some` was 10% of the frame or more,
+  and the cgroup used under 90% of the CPUs it may use. `cpu-limit` does
+  not fire. The remedy names the processes that take the CPUs:
+  `top -o %CPU`, or umbra alone on the machine.
+- **`memory-stall`**: `memory.pressure`'s `some` was 10% of the frame or
+  more, with 1,000 major page faults or more. The cgroup did not reach its
+  memory limit, so `memory-limit` does not fire. The remedy names the
+  processes that hold the memory, `ps -eo rss,comm --sort=-rss`, and the
+  swap, `si` and `so` in `vmstat 1`.
+- **`device-throttled`**: a device was slowed down 10% of its render time
+  or more. The hint names the device, its render node and the reason,
+  `thermal` or `power`. The remedy is the machine's cooling, or the GPU's
+  power limit.
+- **`checkpoint-io`**: writing a checkpoint was blocked on IO half its time
+  or more, under the same conditions as `write-io`, with its remedies.
+
+The figures:
+
+- **Per frame**, the `some` totals of the cgroup's `cpu.pressure` and
+  `memory.pressure`, and the CPU time its threads ran, as seconds. They
+  come from the files the CPU and memory line reads, summed over the frame
+  by `core`'s `SystemMeter`. They are the machine's, as the line's are,
+  for the coordinator and for each render node.
+- **Per device**, the seconds it was slowed down, and the reason that
+  slowed it longest. The coordinator counts them from the heartbeat that
+  carries the device line's figures. Each heartbeat that says a device is
+  slowed down counts the time since the heartbeat before. The report
+  records them per render node and device. The heartbeat does not change.
+  A render node's figures of a frame (`kFigures`) carry its two new CPU
+  figures (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+- **Per checkpoint written**, its time, its bytes and its IO, as each
+  product's write has them, from an `IoMeter` around the write.
+
+A figure without a source is null, and its hint does not apply.
+
+Two bottlenecks the lines show get no hint:
+
+- **A device that waits.** `waiting_seconds` alone names no cause. The
+  causes umbra knows have their hints already: `network-buffer`,
+  `film-interval` and `too-few-passes`.
+- **The machine's IO while a frame renders.** The checkpoint's IO has
+  `checkpoint-io`, and the swap shows in `memory-stall`. A CPU device reads
+  the tiles of its textures as it renders
+  (docs/adr/0013-devices-render-from-their-own-memory.md). That IO counts
+  in no figure of the report, so no hint covers it.
+
+`cpu-pressure` needs the CPU time umbra used. When umbra keeps every CPU
+it may use busy, its own threads outnumber the CPUs and explain the
+pressure. The margin of 10% keeps the rule quiet for a frame whose CPUs
+are all but busy.
 
 ## The bottleneck's mark
 
@@ -198,9 +264,7 @@ Here `[...]` stands for the reverse video.
   column, and never splits one. A line cut within a mark ends with a reset
   of every style.
 - **As the lines it marks.** A terminal only, nothing with `--quiet`. The
-  report and the hints do not change: the live figures are not in the
-  report, and hints are drawn from the report
-  (docs/adr/0025-a-run-ends-with-measured-hints.md).
+  mark reaches neither the report nor the hints.
 
 ## Considered options
 
@@ -209,8 +273,9 @@ Here `[...]` stands for the reverse video.
 - **Throughput alone.** A rate does not say whether the resource is
   saturated. The time waited does.
 - **The figures in the stats report.** The report tells after the run. The
-  line tells while the phase runs, when a person can still act. Recording
-  the figures in the report is a decision of its own.
+  line tells while the phase runs, when a person can still act. The report
+  records, per frame, the figures the hints read (see *The hints the live
+  figures feed*). The rates of the IO line stay out of it.
 - **Remote render nodes' machine figures on the coordinator's terminal.**
   The protocol would carry them in every heartbeat. Each render node's
   terminal shows its own machine already. The devices' figures are
@@ -266,3 +331,7 @@ Here `[...]` stands for the reverse video.
   while the render runs.
 - `apps/umbra/README.md` and `apps/umbra/diagnostics.md` describe the lines
   and the mark.
+- The run ends with a hint for a CPU taken by other processes, a machine
+  short of memory, a device slowed down and a slow checkpoint, whether or
+  not a terminal showed the lines. `apps/umbra/diagnostics.md` describes
+  each new field of the report, and the four rules.

@@ -18,6 +18,10 @@
 // - The memory pressure, memory.pressure's `some` total. It is the wall
 //   time during which a task of the cgroup waited for memory. Reclaim and
 //   faults on reclaimed pages count.
+// - The CPU pressure, cpu.pressure's `some` total. It is the wall time
+//   during which a task of the cgroup was ready to run and had no CPU.
+// - The CPU time the cgroup's threads ran: cpu.stat's `usage_usec`. Over
+//   the frame's time, it is the CPUs umbra used.
 // - The CPU limit, cpu.max, as "quota period". The cgroup may run for
 //   `quota` µs of CPU time in each `period` µs of wall time. So it has
 //   quota / period CPUs. "max" is no limit. Once the quota of a period is
@@ -25,6 +29,11 @@
 //   `throttled_usec` of cpu.stat counts that wait.
 // - The CPUs umbra may run on, its affinity (sched_getaffinity). A
 //   container's --cpuset-cpus narrows it, and --cpus does not.
+//
+// The live progress reads the same files
+// (include/umbra/core/machine_sample.h). In a container, they are the
+// container's. Outside one, the cgroup is the user's session, so other
+// processes of the session count too.
 //
 // The file system a file is on is in include/umbra/core/file_system.h.
 //
@@ -71,6 +80,12 @@ struct SystemFigures {
   std::chrono::duration<double> throttled{0};
   // The CPUs umbra may run on, or 0 when they cannot be read.
   std::uint64_t cpus = 0;
+  // The wall time during which a task of umbra's cgroup was ready to run
+  // and had no CPU. None when the cgroup's PSI cannot be read.
+  std::optional<std::chrono::duration<double>> cpu_pressure;
+  // The CPU time the threads of umbra's cgroup ran, on every CPU. None when
+  // the cgroup's cpu.stat cannot be read.
+  std::optional<std::chrono::duration<double>> cpu_usage;
 };
 
 // The counters of the system, read as a frame starts. Read() gives their
@@ -95,6 +110,10 @@ class SystemMeter {
     std::uint64_t memory_limit_reached = 0;
     // The `throttled_usec` of cpu.stat.
     std::uint64_t throttled_us = 0;
+    // The `some` total of cpu.pressure, in µs. None without PSI.
+    std::optional<std::uint64_t> cpu_pressure_us;
+    // The `usage_usec` of cpu.stat. None without the file.
+    std::optional<std::uint64_t> cpu_usage_us;
   };
 
   // Reads the counters now, from the files of the cgroup at `directory`.

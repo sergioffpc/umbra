@@ -8,10 +8,11 @@
 // - they make the render node's entry in the frame's report
 //   (RenderNodeFrame, include/umbra/coordinator/frame_report.h).
 //
-// The coordinator measures three things of each render node:
+// The coordinator measures four things of each render node:
 // - its rate on each product, from its films folded whole;
 // - the cost of its films to the coordinator, from which T is chosen;
-// - what crossed its connection.
+// - what crossed its connection;
+// - the time each of its devices ran slowed down, from its heartbeats.
 //
 // A render node's measures run from the frame's start, or from its join,
 // until it goes or the frame ends. frame_run.h runs the frame's rounds, and
@@ -19,9 +20,11 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,6 +34,7 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/coordinator/film_interval.h"
 #include "umbra/coordinator/frame_report.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/safety.h"
 #include "umbra/remote/liveness.h"
 
@@ -89,6 +93,9 @@ class FrameMeasures {
     double film_seconds = 0.0;
     double fold_seconds = 0.0;
     std::uint64_t films_timed = 0;
+    // When the render node's heartbeat before was heard, or when its
+    // measures started.
+    std::chrono::steady_clock::time_point heard;
     // Whether the render node is still measured. Once it is gone: whether
     // it was lost or left, and why.
     Open open = Open::kYes;
@@ -137,6 +144,12 @@ class FrameMeasures {
   // cost to the render node's film costs and to the frame's measures of it.
   // Then chooses T again.
   void Cost(Member& member, const ProductFrameState& product_frame);
+
+  // Counts the slowdowns that a heartbeat of `member` of the frame says.
+  // `devices` holds the live figures of its devices, in their order at the
+  // join. A device slowed down counts the time since the heartbeat before,
+  // for its reason. The first heartbeat counts from the measures' start.
+  void Heard(const Member& member, std::span<const core::LiveFigures> devices);
 
   // Chooses T again for each render node in the run whose films have a
   // cost (include/umbra/coordinator/film_interval.h). The choice counts the

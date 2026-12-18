@@ -25,7 +25,9 @@
 //
 // Each write is a phase (docs/adr/0023-phases-are-timed-and-reported.md). A
 // periodic write logs no line. It logs a warning when it takes more than 5%
-// of the interval.
+// of the interval. Each write also measures its IO, as a product's write
+// does (include/umbra/core/io_wait.h). The frame's report takes the writes
+// that ended since the report before, for the checkpoint-io hint.
 
 #pragma once
 
@@ -35,6 +37,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/core/progress.h"
@@ -98,6 +101,11 @@ class Checkpoints {
   // periodic checkpoint being written.
   [[nodiscard]] render::CheckpointStatistics Statistics();
 
+  // The writes that ended since the last call, in the order they ended. A
+  // periodic checkpoint still being written is not waited for. It comes at
+  // the next call.
+  [[nodiscard]] std::vector<render::CheckpointWriteStatistics> TakeWrites();
+
  private:
   // Writes `frame` in a phase, with the line `line`. Counts the write into
   // the figures.
@@ -123,6 +131,9 @@ class Checkpoints {
   std::mutex mutex_;
   // See Statistics.
   render::CheckpointStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
+  // See TakeWrites.
+  std::vector<render::CheckpointWriteStatistics> writes_
+      UMBRA_GUARDED_BY(mutex_);
   // The thread that writes the periodic checkpoint. It is declared last, so
   // that it is joined before the members it uses are destroyed.
   std::jthread writer_;

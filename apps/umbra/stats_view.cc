@@ -353,6 +353,7 @@ std::string HintText(const Value& hint) {
   return render::HintLine({
       .rule = std::string(Text(hint, "rule")),
       .render_node = std::string(Text(hint, "render_node")),
+      .device = std::string(Text(hint, "device")),
       .figures = {},
       .finding = std::string(Text(hint, "finding")),
       .remedy = std::string(Text(hint, "remedy")),

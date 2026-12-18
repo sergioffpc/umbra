@@ -10,7 +10,8 @@
 //    b. a new thread writes the frame handed over;
 //    c. the next checkpoint is due an interval after the hand-over.
 // 2. A write is a phase. Its time and the bytes of the file add to the
-//    figures. A periodic write slower than 5% of the interval logs a warning.
+//    figures. It is kept too with its IO, until the frame's report takes
+//    it. A periodic write slower than 5% of the interval logs a warning.
 // 3. A checkpoint written at once, and the checkpoint's removal, wait for
 //    the periodic write first. So no write overwrites another.
 
@@ -22,8 +23,10 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "umbra/core/error.h"
+#include "umbra/core/io_wait.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/progress.h"
@@ -86,6 +89,11 @@ render::CheckpointStatistics Checkpoints::Statistics() {
   return statistics_;
 }
 
+std::vector<render::CheckpointWriteStatistics> Checkpoints::TakeWrites() {
+  const std::scoped_lock lock(mutex_);
+  return std::exchange(writes_, {});
+}
+
 void Checkpoints::AwaitWrite() {
   if (writer_.joinable()) {
     writer_.join();
@@ -97,10 +105,12 @@ std::expected<void, Error> Checkpoints::Write(
   // The phase ends as failed before the error is reported.
   core::ProgressPhase phase("Writing checkpoint", "files", 1,
                             core::ProgressRate::kHidden, line);
+  const core::IoMeter meter;
   const auto written = resume::WriteCheckpoint(path_, identity_, frame);
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }
+  const core::IoFigures io_figures = meter.Read();
   phase.Add(1);
   const render::PhaseTime time = phase.Finish({
       {.value = written->bytes, .noun = "", .unit = core::SizeUnit::kBytes},
@@ -110,6 +120,8 @@ std::expected<void, Error> Checkpoints::Write(
     statistics_.time += time;
     ++statistics_.written;
     statistics_.bytes += written->bytes;
+    writes_.push_back(
+        {.time = time, .bytes = written->bytes, .io = io_figures});
   }
   UMBRA_LOG_DEBUG(kCluster, "checkpoint: {}, {}",
                   core::FormatBytes(written->bytes),

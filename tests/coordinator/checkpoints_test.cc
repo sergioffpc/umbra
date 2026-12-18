@@ -36,6 +36,7 @@
 #include "stage_render.h"
 #include "umbra/cluster/message.h"
 #include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/render/checkpoint.h"
@@ -106,7 +107,8 @@ PassRanges PassesIn(const std::filesystem::path& path) {
 
 // A checkpoint interval writes what has folded, and sends no render node a
 // message. The interval is 2 s, and the clock moves on 3 s. The checkpoint
-// holds pass 0, the one pass folded. A completed run then deletes it.
+// holds pass 0, the one pass folded. A completed run then deletes it. The
+// frame's report holds the checkpoint's write.
 TEST_F(CheckpointsTest,
        AnIntervalWritesWhatIsFoldedWithNoMessageToARenderNode) {
   auto stage = StageRender::Open(scripted::StageOf(8));
@@ -145,6 +147,12 @@ TEST_F(CheckpointsTest,
   EXPECT_EQ(figures->stopped, render::RunStop::kNone);
   EXPECT_GE(figures->checkpoints.written, 1U);
   EXPECT_FALSE(std::filesystem::exists(checkpoint));
+  // The frame's report holds each checkpoint written while it rendered,
+  // with its bytes, for the checkpoint-io hint.
+  ASSERT_EQ(figures->frames.size(), 1U);
+  const FrameReport& report = figures->frames.front();
+  ASSERT_EQ(report.checkpoints.size(), figures->checkpoints.written);
+  EXPECT_GT(report.checkpoints.front().bytes, 0U);
 }
 
 // A run writes its checkpoint every kCheckpointInterval, unless its

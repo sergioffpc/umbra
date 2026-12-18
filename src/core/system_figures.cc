@@ -9,8 +9,10 @@
 //    - getrusage's major faults;
 //    - the `some` total of memory.pressure;
 //    - the `max` count of memory.events;
-//    - the `throttled_usec` of cpu.stat.
-//    A file the meter cannot read counts 0, or none for the PSI.
+//    - the `throttled_usec` and `usage_usec` of cpu.stat;
+//    - the `some` total of cpu.pressure.
+//    A file the meter cannot read counts 0, or none for the PSI and the
+//    usage.
 // 2. Read() takes a second sample and subtracts. Then it reads the limits
 //    as they are:
 //    - memory.max, a number of bytes or "max";
@@ -52,6 +54,16 @@ std::uint64_t MajorFaults() {
   return faults < 0 ? 0 : static_cast<std::uint64_t>(faults);
 }
 
+// Returns the growth from `start` to `end` as a duration, from counts of
+// µs. None when either is.
+std::optional<std::chrono::duration<double>> GrowthOf(
+    std::optional<std::uint64_t> start, std::optional<std::uint64_t> end) {
+  if (!start.has_value() || !end.has_value()) {
+    return std::nullopt;
+  }
+  return std::chrono::microseconds(Growth(*start, *end));
+}
+
 // Returns the path of file `name` of the cgroup at `directory`. It returns
 // empty when the directory is unknown.
 std::string FileOf(const std::string& directory, std::string_view name) {
@@ -90,12 +102,11 @@ SystemFigures SystemMeter::Read() const {
       .throttled = std::chrono::microseconds(
           Growth(start_.throttled_us, end.throttled_us)),
       .cpus = internal::AffinityCpus(),
+      .cpu_pressure = GrowthOf(start_.cpu_pressure_us, end.cpu_pressure_us),
+      .cpu_usage = GrowthOf(start_.cpu_usage_us, end.cpu_usage_us),
   };
-  if (start_.memory_stalled_us.has_value() &&
-      end.memory_stalled_us.has_value()) {
-    figures.memory_stalled = std::chrono::microseconds(
-        Growth(*start_.memory_stalled_us, *end.memory_stalled_us));
-  }
+  figures.memory_stalled =
+      GrowthOf(start_.memory_stalled_us, end.memory_stalled_us);
   return figures;
 }
 
@@ -110,6 +121,10 @@ SystemMeter::Sample SystemMeter::Take(const std::string& directory) {
       .throttled_us =
           internal::KeyedValue(FileOf(directory, "cpu.stat"), "throttled_usec")
               .value_or(0),
+      .cpu_pressure_us =
+          internal::PsiSomeTotal(FileOf(directory, "cpu.pressure")),
+      .cpu_usage_us =
+          internal::KeyedValue(FileOf(directory, "cpu.stat"), "usage_usec"),
   };
 }
 

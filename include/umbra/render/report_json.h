@@ -86,9 +86,14 @@ template <typename Item, typename ValueOf>
 // and channels, and how its pixels are compressed. Then the write's IO.
 [[nodiscard]] ext::json::Value WriteOf(const WriteStatistics& write);
 
-// Returns a hint that the frame fired: its rule, and the render node it is
-// about when there is one. Then the figures it read, its finding and its
-// remedy.
+// Returns a checkpoint's write: its time and the file's bytes on disk, then
+// the write's IO, as WriteOf gives a product's.
+[[nodiscard]] ext::json::Value CheckpointOf(
+    const CheckpointWriteStatistics& checkpoint);
+
+// Returns a hint that the frame fired: its rule, and the render node and
+// device it is about when there are any. Then the figures it read, its finding
+// and its remedy.
 [[nodiscard]] ext::json::Value HintOf(const Hint& hint);
 
 }  // namespace umbra::render

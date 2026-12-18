@@ -44,9 +44,12 @@
 //   DenoiseStatistics    pixels, device               the coordinator's, per
 //                                                     product it denoises
 //   CheckpointStatistics written, bytes               the coordinator's, per
-//                                                     frame
+//                                                     run
+//   CheckpointWriteStatistics  bytes, IO              the coordinator's, per
+//                                                     checkpoint written
 //
-// The load and the writes read and write files, so they also keep their IO:
+// The load, the writes and the checkpoints read and write files, so they
+// also keep their IO:
 // the time they spent blocked on it, and the IO umbra caused meanwhile
 // (include/umbra/core/io_wait.h).
 
@@ -383,8 +386,7 @@ struct WriteStatistics {
   core::IoFigures io;
 };
 
-// The checkpoints written while a frame rendered, from the end of the frame
-// before to the end of this one, summed.
+// The checkpoints written over a run, summed.
 struct CheckpointStatistics {
   // The checkpoints' time, summed. Each checkpoint is copied from the
   // product films, written, flushed and renamed into place.
@@ -393,6 +395,17 @@ struct CheckpointStatistics {
   std::uint64_t written = 0;
   // The bytes of the files written, as they lie on disk, summed.
   std::uint64_t bytes = 0;
+};
+
+// The write of one checkpoint: copied from the product films, written,
+// flushed and renamed into place.
+struct CheckpointWriteStatistics {
+  // The write's time.
+  PhaseTime time{};
+  // The bytes of the file written, as it lies on disk.
+  std::uint64_t bytes = 0;
+  // The IO over the write's time, as for a product's write.
+  core::IoFigures io;
 };
 
 // The phases of one render product of a frame.

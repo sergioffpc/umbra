@@ -13,6 +13,9 @@
 // 3. Taking the measures. A render node's measures run from the frame's
 //    start, or its join, until it goes or the frame ends. They range from
 //    the bytes its connection received to the passes it returned.
+// 4. Hearing a heartbeat. Each device whose live figures say why its
+//    clocks slow down counts the time since the heartbeat before, for that
+//    reason. A device whose figures cannot say has no slowdowns.
 
 #include "frame_measures.h"
 
@@ -21,8 +24,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,11 +38,35 @@
 #include "umbra/coordinator/coordinator.h"
 #include "umbra/coordinator/film_interval.h"
 #include "umbra/coordinator/frame_report.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/log.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/remote/protocol.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::coordinator {
+namespace {
+
+// Counts `since` into the slowdowns of `device` in `measures`, for
+// `slowdown`. A device not slowed down gets an entry of no time, which says
+// that its figures can tell.
+void CountSlowdown(NodeMeasures& measures, const std::string& device,
+                   core::Slowdown slowdown, render::PhaseTime since) {
+  auto found =
+      std::ranges::find(measures.slowdowns, device, &DeviceSlowdowns::device);
+  if (found == measures.slowdowns.end()) {
+    measures.slowdowns.push_back(
+        {.device = device, .thermal = {}, .power = {}});
+    found = std::prev(measures.slowdowns.end());
+  }
+  if (slowdown == core::Slowdown::kThermal) {
+    found->thermal += since;
+  } else if (slowdown == core::Slowdown::kPower) {
+    found->power += since;
+  }
+}
+
+}  // namespace
 
 std::vector<RenderNodeFrame> FrameMeasures::Result() {
   std::vector<RenderNodeFrame> nodes;
@@ -86,6 +115,7 @@ void FrameMeasures::StartTaking(const Member& member) {
                           .film_seconds = 0.0,
                           .fold_seconds = 0.0,
                           .films_timed = 0,
+                          .heard = (*pace_->clock)(),
                           .open = Open::kYes,
                           .loss = Loss::kLost,
                           .gone = {},
@@ -134,6 +164,24 @@ std::optional<std::uint32_t> FrameMeasures::FitOf(const Member& member) const {
 FrameMeasures::Taking& FrameMeasures::TakingOf(const Member& member) {
   StartTaking(member);
   return taking_.at(member.figures.number);
+}
+
+void FrameMeasures::Heard(const Member& member,
+                          std::span<const core::LiveFigures> devices) {
+  Taking& taking = TakingOf(member);
+  const auto now = (*pace_->clock)();
+  const render::PhaseTime since = now - taking.heard;
+  taking.heard = now;
+  const std::size_t count =
+      std::min(devices.size(), member.figures.devices.size());
+  for (std::size_t index = 0; index < count; ++index) {
+    const std::optional<core::Slowdown> slowdown =
+        devices.subspan(index).front().slowdown;
+    if (slowdown.has_value()) {
+      CountSlowdown(taking.measures, member.figures.devices.at(index).name,
+                    *slowdown, since);
+    }
+  }
 }
 
 void FrameMeasures::CountInterval(Taking& taking,

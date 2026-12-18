@@ -16,6 +16,7 @@ umbra_add_test(
   coordinator_test.cc
   display_test.cc
   film_interval_test.cc
+  frame_measures_test.cc
   frame_report_test.cc
   losses_test.cc
   pass_ledger_test.cc

@@ -290,6 +290,7 @@ RenderNodeFigures SomeFigures() {
   figures.system.memory_limit = 8ULL << 30U;
   figures.system.cpu_limit = 2.5;
   figures.system.cpus = 32;
+  figures.system.cpu_pressure = std::chrono::milliseconds(4500);
   figures.scene_file_system = {.kind = core::FileSystemKind::kOtherMount,
                                .type = "virtiofs"};
   return figures;
@@ -339,6 +340,8 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(read.system.memory_limit, 8ULL << 30U);
   EXPECT_EQ(read.system.cpu_limit, 2.5);
   EXPECT_EQ(read.system.cpus, 32U);
+  EXPECT_EQ(read.system.cpu_pressure, sent.system.cpu_pressure);
+  EXPECT_FALSE(read.system.cpu_usage.has_value());
   EXPECT_EQ(read.scene_file_system.kind, core::FileSystemKind::kOtherMount);
   EXPECT_EQ(read.scene_file_system.type, "virtiofs");
 }

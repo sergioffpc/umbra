@@ -10,15 +10,28 @@
 //    So the limit was below what the frame needed: the peak RSS and the
 //    files it read, together. The remedy raises the limit to 1.5 times the
 //    larger of the limit and the peak RSS, rounded up to whole GiB.
-// 2. cpu-limit. The cgroup's quota (cpu.max) is below the CPUs umbra may
+// 2. memory-stall. A task of the cgroup waited for memory
+//    (memory.pressure) for a share of the frame. umbra's threads read
+//    pages back from the disk (major faults). The cgroup never reached its
+//    limit. So the machine, not the container, ran short of memory.
+// 3. cpu-limit. The cgroup's quota (cpu.max) is below the CPUs umbra may
 //    run on. The cgroup's throttled time (cpu.stat) is a share of the
 //    frame's time. The remedy is a quota of every CPU umbra runs on.
-// 3. load-io and write-io. The cgroup was stalled on IO (io.pressure) for
-//    a share of the phase. Meanwhile umbra itself read, wrote or faulted
-//    pages in (getrusage), or the phase's file is on a network mount or an
-//    other mount (core::FileSystemOf). No counter holds the bytes of an
-//    other mount, so its blocked share alone fires the hint.
-// 4. network-buffer. A render node's devices waited for passes, while a
+// 4. cpu-pressure. A thread of the cgroup was ready and had no CPU
+//    (cpu.pressure) for a share of the frame. Meanwhile the cgroup ran on
+//    fewer CPUs than it may use (cpu.stat's usage). Those are the lesser
+//    of the quota and the affinity. So other processes held the rest.
+// 5. load-io, write-io and checkpoint-io. The cgroup was stalled on IO
+//    (io.pressure) for a share of the phase. Meanwhile umbra itself read,
+//    wrote or faulted pages in (getrusage), or the phase's file is on a
+//    network mount or an other mount (core::FileSystemOf). No counter
+//    holds the bytes of an other mount, so its blocked share alone fires
+//    the hint.
+// 6. device-throttled. Each heartbeat of a render node says whether each
+//    device was slowed down. The coordinator counts the time between
+//    heartbeats that said so, by reason. The hint names the reason of the
+//    longer time.
+// 7. network-buffer. A render node's devices waited for passes, while a
 //    film of theirs was still being sent, for a share of their render time.
 //    A kernel caps the connection's buffer below the size umbra wants.
 //    a. The coordinator receives one film at a time per product frame. A
@@ -28,13 +41,13 @@
 //       unacknowledged. So a buffer below the link's bandwidth-delay
 //       product caps the rate at buffer / round trip
 //       (include/umbra/cluster/tcp_transport.h).
-// 5. retransmissions. The share of the TCP segments sent to a render node
+// 8. retransmissions. The share of the TCP segments sent to a render node
 //    over the frame that were sent again.
-// 6. too-few-passes. With P passes and D devices that fit, D − P devices
+// 9. too-few-passes. With P passes and D devices that fit, D − P devices
 //    get no pass. Each pass waits on one device alone. So fewer devices, on
 //    fewer render nodes, render the frame as fast. The remedy counts the
 //    render nodes that suffice, those of the most devices first.
-// 7. film-interval. N render nodes, each costing the coordinator C per
+// 10. film-interval. N render nodes, each costing the coordinator C per
 //    film interval T, take N·C/T of the coordinator's time. Keeping that
 //    within the budget f needs T = N·C/f, which was beyond the longest, L.
 //    The finding says where most of a film's time went: to receiving it,
@@ -61,6 +74,7 @@
 
 #include "umbra/core/file_system.h"
 #include "umbra/core/io_wait.h"
+#include "umbra/core/machine_sample.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/plural.h"
 #include "umbra/core/system_figures.h"
@@ -79,6 +93,16 @@ constexpr std::uint64_t kMajorFaults = 1000;
 
 // The share of the frame from which a CPU limit's throttling is a hint.
 constexpr double kThrottledShare = 0.1;
+
+// The share of the frame from which CPU or memory pressure is a hint.
+constexpr double kPressureShare = 0.1;
+
+// The share of the CPUs umbra may use below which its cgroup left CPUs to
+// other processes.
+constexpr double kBusyShare = 0.9;
+
+// The share of a device's render from which its slowdown is a hint.
+constexpr double kSlowedShare = 0.1;
 
 // The share of a phase blocked on IO from which the phase is a hint.
 constexpr double kBlockedShare = 0.5;
@@ -121,6 +145,15 @@ std::string ContainerRemedy(std::string_view why, std::string_view option,
   return std::format("{}\npodman run {}={} ...", why, option, value);
 }
 
+// Whether the cpu-limit rule fires for a frame that took `time`, over
+// which the system was `system`.
+bool IsCpuLimited(PhaseTime time, const core::SystemFigures& system) {
+  return system.cpu_limit.has_value() && system.cpus > 0 &&
+         *system.cpu_limit < static_cast<double>(system.cpus) &&
+         time >= kShortestPhase &&
+         system.throttled.count() >= kThrottledShare * time.count();
+}
+
 // Returns the finding of the memory-limit hint. `peak_rss_bytes` is the
 // frame's peak RSS. `system` is the system over the frame, which has a
 // memory limit.
@@ -157,6 +190,7 @@ std::optional<Hint> MemoryLimitHint(std::uint64_t peak_rss_bytes,
   Hint hint{
       .rule = "memory-limit",
       .render_node = {},
+      .device = {},
       .figures =
           {
               CountFigure("major_faults", system.major_faults),
@@ -181,15 +215,13 @@ std::optional<Hint> MemoryLimitHint(std::uint64_t peak_rss_bytes,
 // system was `system`. None when the rule does not fire.
 std::optional<Hint> CpuLimitHint(PhaseTime time,
                                  const core::SystemFigures& system) {
-  if (!system.cpu_limit.has_value() || system.cpus == 0 ||
-      *system.cpu_limit >= static_cast<double>(system.cpus) ||
-      time < kShortestPhase ||
-      system.throttled.count() < kThrottledShare * time.count()) {
+  if (!system.cpu_limit.has_value() || !IsCpuLimited(time, system)) {
     return std::nullopt;
   }
   return Hint{
       .rule = "cpu-limit",
       .render_node = {},
+      .device = {},
       .figures =
           {
               SecondsFigure("throttled_seconds", system.throttled),
@@ -206,6 +238,81 @@ std::optional<Hint> CpuLimitHint(PhaseTime time,
           system.cpus),
       .remedy = ContainerRemedy("Give the container the CPUs umbra runs on:",
                                 "--cpus", std::to_string(system.cpus)),
+  };
+}
+
+// Returns the cpu-pressure hint of a frame that took `time`, over which the
+// system was `system`. None when the rule does not fire.
+std::optional<Hint> CpuPressureHint(PhaseTime time,
+                                    const core::SystemFigures& system) {
+  if (!system.cpu_pressure.has_value() || !system.cpu_usage.has_value() ||
+      system.cpus == 0 || time < kShortestPhase ||
+      system.cpu_pressure->count() < kPressureShare * time.count() ||
+      IsCpuLimited(time, system)) {
+    return std::nullopt;
+  }
+  const double usable = core::UsableCpus(system.cpu_limit, system.cpus);
+  const double used = system.cpu_usage->count() / time.count();
+  if (used >= kBusyShare * usable) {
+    return std::nullopt;
+  }
+  return Hint{
+      .rule = "cpu-pressure",
+      .render_node = {},
+      .device = {},
+      .figures =
+          {
+              SecondsFigure("cpu_pressure_seconds", *system.cpu_pressure),
+              SecondsFigure("cpu_usage_seconds", *system.cpu_usage),
+              SecondsFigure("frame_seconds", time),
+              {.name = "cpus", .value = usable},
+          },
+      .finding = std::format(
+          "umbra's threads waited for a CPU {} of the frame's {} ({}%), "
+          "while umbra used {:.1f} of the {:g} CPUs it may run on: other "
+          "processes took the rest.",
+          core::FormatDuration(*system.cpu_pressure),
+          core::FormatDuration(time),
+          PercentOf(ShareOf(system.cpu_pressure->count(), time.count())), used,
+          usable),
+      .remedy =
+          "Find the processes that take the CPUs, or render with umbra "
+          "alone on the machine:\ntop -o %CPU",
+  };
+}
+
+// Returns the memory-stall hint of a frame that took `time`, over which the
+// system was `system`. None when the rule does not fire.
+std::optional<Hint> MemoryStallHint(PhaseTime time,
+                                    const core::SystemFigures& system) {
+  if (!system.memory_stalled.has_value() || time < kShortestPhase ||
+      system.memory_stalled->count() < kPressureShare * time.count() ||
+      system.major_faults < kMajorFaults || system.memory_limit_reached > 0) {
+    return std::nullopt;
+  }
+  return Hint{
+      .rule = "memory-stall",
+      .render_node = {},
+      .device = {},
+      .figures =
+          {
+              SecondsFigure("memory_stalled_seconds", *system.memory_stalled),
+              SecondsFigure("frame_seconds", time),
+              CountFigure("major_faults", system.major_faults),
+              CountFigure("memory_limit_reached", system.memory_limit_reached),
+          },
+      .finding = std::format(
+          "{} major page faults in the frame, and umbra waited for memory {} "
+          "of the frame's {} ({}%), with no memory limit reached: the "
+          "machine's memory is short.",
+          core::FormatCount(system.major_faults),
+          core::FormatDuration(*system.memory_stalled),
+          core::FormatDuration(time),
+          PercentOf(ShareOf(system.memory_stalled->count(), time.count()))),
+      .remedy =
+          "Find the processes that hold the memory, and whether the "
+          "machine swaps (columns si and so):\nps -eo rss,comm "
+          "--sort=-rss\nvmstat 1",
   };
 }
 
@@ -297,6 +404,7 @@ std::optional<Hint> IoHint(const IoPhase& phase) {
   return Hint{
       .rule = std::string(phase.rule),
       .render_node = {},
+      .device = {},
       .figures =
           {
               SecondsFigure("blocked_seconds", *phase.io.blocked),
@@ -331,6 +439,7 @@ std::optional<Hint> NetworkBufferHint(const NodeLink& link) {
   return Hint{
       .rule = "network-buffer",
       .render_node = link.render_node,
+      .device = {},
       .figures =
           {
               SecondsFigure("film_wait_seconds", link.film_wait),
@@ -370,6 +479,7 @@ std::optional<Hint> RetransmissionsHint(const NodeLink& link) {
   return Hint{
       .rule = "retransmissions",
       .render_node = link.render_node,
+      .device = {},
       .figures =
           {
               CountFigure("segments_sent", link.segments_sent),
@@ -481,14 +591,36 @@ void AddIoHints(const FrameStatistics& frame, const HintContext& context,
   }
 }
 
+// Appends the checkpoint-io hint of `context`'s checkpoints to `hints`:
+// that of the first checkpoint that fires it. A frame writes each finding
+// once.
+void AddCheckpointHint(const HintContext& context, std::vector<Hint>& hints) {
+  for (const CheckpointWriteStatistics& checkpoint : context.checkpoints) {
+    if (auto hint = IoHint({
+            .rule = "checkpoint-io",
+            .name = "writing the checkpoint",
+            .direction = IoDirection::kWrite,
+            .time = checkpoint.time,
+            .io = checkpoint.io,
+            .file_system = context.checkpoint_file_system,
+        })) {
+      hints.push_back(*std::move(hint));
+      return;
+    }
+  }
+}
+
 }  // namespace
 
 std::vector<Hint> HintsOf(const FrameStatistics& frame,
                           const HintContext& context) {
   std::vector<Hint> hints;
   Add(hints, MemoryLimitHint(frame.peak_rss_bytes, context.system));
+  Add(hints, MemoryStallHint(frame.time, context.system));
   Add(hints, CpuLimitHint(frame.time, context.system));
+  Add(hints, CpuPressureHint(frame.time, context.system));
   AddIoHints(frame, context, hints);
+  AddCheckpointHint(context, hints);
   return hints;
 }
 
@@ -507,6 +639,7 @@ std::optional<Hint> TooFewPassesHint(const PassSpread& spread) {
   return Hint{
       .rule = "too-few-passes",
       .render_node = {},
+      .device = {},
       .figures =
           {
               CountFigure("passes", spread.passes),
@@ -534,6 +667,7 @@ std::optional<Hint> FilmIntervalHint(const FilmBudget& budget) {
   return Hint{
       .rule = "film-interval",
       .render_node = budget.render_node,
+      .device = {},
       .figures =
           {
               SecondsFigure("film_seconds", budget.film),
@@ -556,8 +690,51 @@ std::optional<Hint> FilmIntervalHint(const FilmBudget& budget) {
   };
 }
 
+std::optional<Hint> DeviceThrottledHint(const DeviceThrottle& throttle) {
+  const PhaseTime slowed = throttle.thermal + throttle.power;
+  if (throttle.rendering < kShortestPhase ||
+      slowed.count() < kSlowedShare * throttle.rendering.count()) {
+    return std::nullopt;
+  }
+  const std::string_view reason =
+      ThrottleReasonOf(throttle.thermal, throttle.power);
+  const bool power = reason == "power";
+  return Hint{
+      .rule = "device-throttled",
+      .render_node = throttle.render_node,
+      .device = throttle.device,
+      .figures =
+          {
+              SecondsFigure("throttled_seconds", slowed),
+              SecondsFigure("thermal_seconds", throttle.thermal),
+              SecondsFigure("power_seconds", throttle.power),
+              SecondsFigure("render_seconds", throttle.rendering),
+          },
+      .finding = std::format(
+          "{} of {} ran slowed down {} of its {} of render ({}%), most of it "
+          "{}.",
+          throttle.device, throttle.render_node, core::FormatDuration(slowed),
+          core::FormatDuration(throttle.rendering),
+          PercentOf(ShareOf(slowed.count(), throttle.rendering.count())),
+          power ? "at its power cap" : "too hot"),
+      .remedy = power ? "Check the GPU's power limit, and raise it up to its "
+                        "maximum:\nnvidia-smi -q -d POWER\nnvidia-smi -pl "
+                        "<watts>"
+                      : "Check the machine's cooling, and the device's "
+                        "temperature:\nsensors\nnvidia-smi -q -d TEMPERATURE",
+  };
+}
+
+std::string_view ThrottleReasonOf(PhaseTime thermal, PhaseTime power) {
+  if (thermal + power <= PhaseTime{}) {
+    return {};
+  }
+  return power > thermal ? "power" : "thermal";
+}
+
 bool IsSameFinding(const Hint& hint, const Hint& other) {
-  return hint.rule == other.rule && hint.render_node == other.render_node;
+  return hint.rule == other.rule && hint.render_node == other.render_node &&
+         hint.device == other.device;
 }
 
 std::string HintLine(const Hint& hint) {

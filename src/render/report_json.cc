@@ -76,6 +76,33 @@ Value HostCopiesOf(const HostCopyStatistics& bytes) {
   };
 }
 
+// Returns the members of the IO of a phase that reads or writes a file: its
+// time blocked, its major faults, its block bytes and its network bytes.
+Object IoMembersOf(const core::IoFigures& figures) {
+  return Object{
+      {.name = "blocked_seconds", .value = BlockedOf(figures)},
+      {.name = "major_faults", .value = figures.major_faults},
+      {.name = "read_bytes", .value = figures.read_bytes},
+      {.name = "written_bytes", .value = figures.written_bytes},
+      {
+          .name = "network_read_bytes",
+          .value = CountOrNull(figures.network_read_bytes),
+      },
+      {
+          .name = "network_written_bytes",
+          .value = CountOrNull(figures.network_written_bytes),
+      },
+  };
+}
+
+// Returns `members`, then the members of `figures` (IoMembersOf).
+Object WithIo(Object members, const core::IoFigures& figures) {
+  for (ext::json::Member& member : IoMembersOf(figures)) {
+    members.push_back(std::move(member));
+  }
+  return members;
+}
+
 // Returns a figure that a hint read. A whole value becomes an integer, as
 // bytes and counts are. Any other value stays a number, as most seconds
 // and shares are.
@@ -119,25 +146,14 @@ Value TimeCodeOf(std::optional<double> time_code) {
 }
 
 Value LoadOf(const LoadStatistics& load) {
-  return Object{
+  Object members{
       {.name = "seconds", .value = SecondsOf(load.time)},
       {.name = "layers", .value = load.layers},
       {.name = "prims", .value = load.prims},
       {.name = "layer_bytes", .value = load.layer_bytes},
       {.name = "fileless_layers", .value = load.fileless_layers},
-      {.name = "blocked_seconds", .value = BlockedOf(load.io)},
-      {.name = "major_faults", .value = load.io.major_faults},
-      {.name = "read_bytes", .value = load.io.read_bytes},
-      {.name = "written_bytes", .value = load.io.written_bytes},
-      {
-          .name = "network_read_bytes",
-          .value = CountOrNull(load.io.network_read_bytes),
-      },
-      {
-          .name = "network_written_bytes",
-          .value = CountOrNull(load.io.network_written_bytes),
-      },
   };
+  return WithIo(std::move(members), load.io);
 }
 
 Value SyncOf(const SyncStatistics& sync) {
@@ -180,25 +196,22 @@ Value DenoiseOf(const DenoiseStatistics& denoise) {
 }
 
 Value WriteOf(const WriteStatistics& write) {
-  return Object{
+  Object members{
       {.name = "seconds", .value = SecondsOf(write.time)},
       {.name = "bytes", .value = write.bytes},
       {.name = "vars", .value = write.vars},
       {.name = "channels", .value = write.channels},
       {.name = "compression", .value = write.compression},
-      {.name = "blocked_seconds", .value = BlockedOf(write.io)},
-      {.name = "major_faults", .value = write.io.major_faults},
-      {.name = "read_bytes", .value = write.io.read_bytes},
-      {.name = "written_bytes", .value = write.io.written_bytes},
-      {
-          .name = "network_read_bytes",
-          .value = CountOrNull(write.io.network_read_bytes),
-      },
-      {
-          .name = "network_written_bytes",
-          .value = CountOrNull(write.io.network_written_bytes),
-      },
   };
+  return WithIo(std::move(members), write.io);
+}
+
+Value CheckpointOf(const CheckpointWriteStatistics& checkpoint) {
+  Object members{
+      {.name = "seconds", .value = SecondsOf(checkpoint.time)},
+      {.name = "bytes", .value = checkpoint.bytes},
+  };
+  return WithIo(std::move(members), checkpoint.io);
 }
 
 Value HintOf(const Hint& hint) {
@@ -211,6 +224,9 @@ Value HintOf(const Hint& hint) {
   Object members{{.name = "rule", .value = hint.rule}};
   if (!hint.render_node.empty()) {
     members.push_back({.name = "render_node", .value = hint.render_node});
+  }
+  if (!hint.device.empty()) {
+    members.push_back({.name = "device", .value = hint.device});
   }
   members.push_back({.name = "figures", .value = std::move(figures)});
   members.push_back({.name = "finding", .value = hint.finding});
