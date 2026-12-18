@@ -66,6 +66,48 @@ stalls of the process's connections. The app keeps each phase's samples of
 the last second, and computes and draws the line
 (`apps/umbra/machine_lines.h`).
 
+## CPU and memory
+
+A render slowed by a CPU quota, by contention for the CPUs or by memory
+reclaim shows only after the run too, in the `cpu-limit` and `memory-limit`
+hints and in the report's `system` figures. The CPU's use alone tells
+nothing, since a CPU device keeps it at 100% by design. The signals are
+throttling, pressure and headroom.
+
+So a line of its own, between the phase's line and the IO line, shows the
+CPU and the memory of umbra's cgroup:
+
+```text
+Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
+```
+
+- **cpu.**
+  - `N% busy`: the growth of `usage_usec` of the cgroup's `cpu.stat`, over
+    the CPUs umbra may use: the lesser of the quota of `cpu.max` and the
+    CPUs of the process's affinity. 100% means umbra uses all it may.
+  - `throttled`: the growth of `cpu.stat`'s `throttled_usec`, the time the
+    quota held the cgroup.
+  - `pressure`: the growth of `cpu.pressure`'s `some` total, the time a
+    thread was ready to run and had no CPU.
+- **ram.**
+  - `ram N%`: `anon` plus `shmem` of the cgroup's `memory.stat`, the memory
+    only swap or the OOM killer frees, over `memory.max`. Without a limit,
+    it is over `MemTotal` of `/proc/meminfo`. With a limit, the share is of
+    the container's limit, not of the machine's RAM. The sizes show in the
+    devices umbra lists as it starts.
+  - `stalled`: the growth of `memory.pressure`'s `some` total.
+- **One word for each resource's wait.** The IO line keeps `blocked`.
+- **As the IO line.** A terminal only, nothing with `--quiet`, figures over
+  the last second, redrawn every 100 ms. A figure without a source is left
+  out: no quota gives no `throttled`, no PSI no `pressure` or `stalled`.
+  The report and the hints do not change.
+
+`core`'s sampler reads the cgroup's files with the parsers the report's
+system figures use, and the app computes the shares from the same window
+of samples as the IO line.
+
 ## Considered options
 
 - **umbra's own IO only, from `getrusage`.** A disk another process keeps
@@ -84,6 +126,14 @@ the last second, and computes and draws the line
 - **The sum of the network's two shares blocked.** The mounts and the link
   may wait at once. Their sum would count that time twice, and could pass
   100% with neither saturated.
+- **The CPU's use alone.** A CPU device runs the CPUs at 100% by design, so
+  a busy CPU says nothing. The time throttled and the pressure say whether
+  umbra wanted more than it had.
+- **The memory in GiB, used of total.** The sizes are fixed for a run, and
+  the devices listed at the start show them. A share reads at a glance.
+- **The cgroup's `memory.current` as the memory used.** It counts the page
+  cache, which the kernel drops as needed. A cgroup near its limit from
+  cache alone is healthy.
 - **A line for each disk, or for each mount.** A wide machine
   would fill the terminal. The resource that waits is what the line must
   show. `iostat` and `nfsiostat` break it down.

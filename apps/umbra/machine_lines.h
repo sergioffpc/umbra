@@ -3,10 +3,24 @@
 //
 // The lines under a phase's line that show the machine's resources, on a
 // terminal (docs/adr/0074-the-progress-shows-the-machines-io.md). They show
-// whether the disk or the network holds the phase back:
+// whether the CPU, the memory, the disk or the network holds the phase
+// back:
 //
 //   Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+//     cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
 //     disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s, 60% blocked
+//
+// The CPU and memory line shows umbra's cgroup, over the last second:
+// - "N% busy": the CPU time the cgroup ran, over the CPUs umbra may use. A
+//   CPU device keeps them near 100% by design, so busy alone is no
+//   bottleneck;
+// - "N% throttled": the time the cgroup's CPU quota held it;
+// - "N% pressure": the time a thread was ready to run and had no CPU;
+// - "ram N%": the memory only swap or the OOM killer frees, over the
+//   cgroup's limit, or over the machine's memory without one. It is the
+//   only figure of now, not of the last second;
+// - "N% stalled": the time a task waited for memory.
+// A figure without its source is left out, and a resource without any.
 //
 // The IO line lists each resource that had traffic since the phase began,
 // in a fixed order: the disk, then the network. The network sums the
@@ -65,6 +79,10 @@ class SampleWindow {
   // The samples of the window, oldest first. It is never empty.
   std::deque<core::MachineSample> samples_;
 };
+
+// The CPU and memory line of `window`: the CPU's shares and the memory's,
+// separated by " · ". It is empty without a figure.
+[[nodiscard]] std::string CpuMemoryLine(const SampleWindow& window);
 
 // The IO line of `window`: its resources, separated by " · ". It is empty
 // when no resource had traffic, or while the window holds one sample.

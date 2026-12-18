@@ -223,8 +223,10 @@ class ShownPhase {
       window_->Add(sample);
     }
     std::vector<std::string> lines;
-    if (std::string line = IoLine(*window_); !line.empty()) {
-      lines.push_back("  " + std::move(line));
+    for (std::string line : {CpuMemoryLine(*window_), IoLine(*window_)}) {
+      if (!line.empty()) {
+        lines.push_back("  " + std::move(line));
+      }
     }
     return lines;
   }

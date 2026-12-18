@@ -4,6 +4,13 @@
 // The machine's lines under a phase's line. What they show is in
 // apps/umbra/machine_lines.h.
 //
+// For the CPU and memory line:
+// 1. Divide the growth of each time counter, from the window's oldest
+//    sample to its newest, by the time between them: by that time times
+//    the CPUs umbra may use, for busy.
+// 2. Divide the memory held by its limit, in the newest sample.
+// 3. Write each share whose counters both samples hold, capped at 100%.
+//
 // For each resource of the IO line:
 // 1. Take the growth of its sources' counters from the window's oldest
 //    sample to its newest. The disk has one source. The network has two,
@@ -27,9 +34,11 @@
 #include <format>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "umbra/core/machine_sample.h"
 #include "umbra/core/number_format.h"
@@ -175,6 +184,79 @@ std::string ResourceText(std::string_view name, const Flow& flow,
   return text;
 }
 
+// The share of `span` that a time counter grew by from `older` to
+// `newer`, as a percentage of `span` times `cpus`. None when either sample
+// lacks the counter, or the window holds one sample.
+std::optional<double> TimeShare(
+    const std::optional<std::chrono::microseconds>& older,
+    const std::optional<std::chrono::microseconds>& newer,
+    std::chrono::duration<double> span, double cpus) {
+  if (!older.has_value() || !newer.has_value() || span.count() <= 0.0 ||
+      cpus <= 0.0) {
+    return std::nullopt;
+  }
+  const std::chrono::duration<double> grown =
+      std::max(*newer - *older, std::chrono::microseconds(0));
+  return std::min(kPercent, std::round(kPercent * (grown / span) / cpus));
+}
+
+// Adds "<share>% <word>" to `parts` when there is a share.
+void AddShare(std::vector<std::string>& parts, std::optional<double> share,
+              std::string_view word) {
+  if (share.has_value()) {
+    parts.push_back(std::format("{:.0f}% {}", *share, word));
+  }
+}
+
+// `name`, then `parts` joined by commas: "cpu 94% busy, 12% throttled".
+// Empty without parts.
+std::string JoinedAfter(std::string_view name,
+                        std::span<const std::string> parts) {
+  if (parts.empty()) {
+    return {};
+  }
+  std::string text(name);
+  for (std::size_t part = 0; part < parts.size(); ++part) {
+    text += std::format("{}{}", part == 0 ? " " : ", ",
+                        parts.subspan(part).front());
+  }
+  return text;
+}
+
+// The CPU's part of the line, between `older` and `newer`.
+std::string CpuText(const core::CpuCounters& older,
+                    const core::CpuCounters& newer,
+                    std::chrono::duration<double> span) {
+  std::vector<std::string> parts;
+  if (newer.cpus.has_value()) {
+    AddShare(parts, TimeShare(older.usage, newer.usage, span, *newer.cpus),
+             "busy");
+  }
+  AddShare(parts, TimeShare(older.throttled, newer.throttled, span, 1.0),
+           "throttled");
+  AddShare(parts, TimeShare(older.pressure, newer.pressure, span, 1.0),
+           "pressure");
+  return JoinedAfter("cpu", parts);
+}
+
+// The memory's part of the line, between `older` and `newer`: its share of
+// its limit now, then the share of the time stalled.
+std::string MemoryText(const core::MemoryCounters& older,
+                       const core::MemoryCounters& newer,
+                       std::chrono::duration<double> span) {
+  std::vector<std::string> parts;
+  if (newer.held.has_value() && newer.limit.has_value() &&
+      newer.limit->Value() > 0) {
+    const double held = kPercent * static_cast<double>(newer.held->Value()) /
+                        static_cast<double>(newer.limit->Value());
+    parts.push_back(
+        std::format("{:.0f}%", std::min(kPercent, std::round(held))));
+  }
+  AddShare(parts, TimeShare(older.stalled, newer.stalled, span, 1.0),
+           "stalled");
+  return JoinedAfter("ram", parts);
+}
+
 }  // namespace
 
 SampleWindow::SampleWindow(const MachineSample& first)
@@ -188,6 +270,18 @@ void SampleWindow::Add(const MachineSample& sample) {
          std::next(samples_.begin())->time <= sample.time - kWindow) {
     samples_.pop_front();
   }
+}
+
+std::string CpuMemoryLine(const SampleWindow& window) {
+  const MachineSample& older = window.oldest();
+  const MachineSample& newer = window.newest();
+  const std::chrono::duration<double> span = newer.time - older.time;
+  std::string line = CpuText(older.cpu, newer.cpu, span);
+  const std::string memory = MemoryText(older.memory, newer.memory, span);
+  if (!line.empty() && !memory.empty()) {
+    line += kSeparator;
+  }
+  return line + memory;
 }
 
 std::string IoLine(const SampleWindow& window) {

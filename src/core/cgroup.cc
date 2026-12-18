@@ -6,6 +6,8 @@
 
 #include "cgroup.h"
 
+#include <sched.h>
+
 #include <charconv>
 #include <chrono>
 #include <cstdint>
@@ -97,16 +99,25 @@ std::optional<std::uint64_t> KeyedValue(const std::string& path,
   if (path.empty()) {
     return std::nullopt;
   }
+  // Line by line, so that the read stops at the key.
   std::ifstream file(path);
   std::string line;
   while (std::getline(file, line)) {
-    const std::string_view text(line);
-    if (text.size() > key.size() && text.starts_with(key) &&
-        text.substr(key.size()).starts_with(' ')) {
-      return LeadingNumber(text.substr(key.size() + 1));
+    if (const auto value = ParseKeyedValue(line, key); value.has_value()) {
+      return value;
     }
   }
   return std::nullopt;
+}
+
+std::uint64_t AffinityCpus() {
+  // Value-initialization clears every CPU, as CPU_ZERO would.
+  cpu_set_t set{};
+  if (sched_getaffinity(0, sizeof(set), &set) != 0) {
+    return 0;
+  }
+  const int count = CPU_COUNT(&set);
+  return count < 0 ? 0 : static_cast<std::uint64_t>(count);
 }
 
 std::optional<std::string> FirstLine(const std::string& path) {

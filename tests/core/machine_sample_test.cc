@@ -9,7 +9,10 @@
 // - a PSI file gives the total of its `some` line;
 // - /proc/self/mountstats sums the NFS mounts' bytes and their READ and
 //   WRITE execute times, and ignores every other mount;
-// - /proc/fs/cifs/Stats sums the bytes of every SMB share.
+// - /proc/fs/cifs/Stats sums the bytes of every SMB share;
+// - the cgroup's cpu.stat, cpu.max, memory.max and memory.stat, and
+//   /proc/meminfo, give the CPU and memory figures, and a quota above the
+//   CPUs of the affinity leaves them as they are.
 
 #include "umbra/core/machine_sample.h"
 
@@ -18,8 +21,11 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
+
+#include "umbra/core/quantity.h"
 
 namespace umbra::core {
 namespace {
@@ -139,6 +145,66 @@ TEST(ParseCifsStats, SumsTheBytesOfEveryShare) {
 
 TEST(ParseCifsStats, FindsNoShareInAnEmptyFile) {
   EXPECT_EQ(ParseCifsStats("").shares, 0U);
+}
+
+// cpu.stat of a cgroup v2 with a CPU quota.
+constexpr std::string_view kCpuStat =
+    "usage_usec 29708577073\n"
+    "user_usec 25895918027\n"
+    "system_usec 3812659046\n"
+    "nr_periods 12\n"
+    "nr_throttled 3\n"
+    "throttled_usec 4500\n";
+
+TEST(ParseKeyedValue, GivesTheValueOfAKey) {
+  EXPECT_EQ(ParseKeyedValue(kCpuStat, "usage_usec"), 29708577073U);
+  EXPECT_EQ(ParseKeyedValue(kCpuStat, "throttled_usec"), 4500U);
+}
+
+TEST(ParseKeyedValue, GivesNoneForAMissingKeyOrAKeyThatOnlyStartsOne) {
+  EXPECT_FALSE(ParseKeyedValue(kCpuStat, "burst_usec").has_value());
+  EXPECT_FALSE(ParseKeyedValue(kCpuStat, "usage").has_value());
+}
+
+TEST(ParseCpuMax, GivesTheQuotaInCpus) {
+  EXPECT_EQ(ParseCpuMax("250000 100000\n"), 2.5);
+}
+
+TEST(ParseCpuMax, GivesNoneWithoutAQuota) {
+  EXPECT_FALSE(ParseCpuMax("max 100000\n").has_value());
+  EXPECT_FALSE(ParseCpuMax("").has_value());
+}
+
+TEST(UsableCpus, IsTheLesserOfTheQuotaAndTheAffinity) {
+  EXPECT_EQ(UsableCpus(std::nullopt, 12), 12.0);
+  EXPECT_EQ(UsableCpus(2.5, 12), 2.5);
+  EXPECT_EQ(UsableCpus(16.0, 12), 12.0);
+}
+
+TEST(ParseMemoryMax, GivesTheLimit) {
+  EXPECT_EQ(ParseMemoryMax("8589934592\n"), Bytes(8589934592));
+}
+
+TEST(ParseMemoryMax, GivesNoneWithoutALimit) {
+  EXPECT_FALSE(ParseMemoryMax("max\n").has_value());
+}
+
+TEST(ParseMemTotal, GivesTheMachinesMemory) {
+  EXPECT_EQ(ParseMemTotal("MemTotal:       32768000 kB\n"
+                          "MemFree:         1000000 kB\n"),
+            Bytes(std::uint64_t{32768000} * 1024));
+  EXPECT_FALSE(ParseMemTotal("MemFree: 1 kB\n").has_value());
+}
+
+// memory.stat of a cgroup: the memory that only swap or the OOM killer
+// frees is its anonymous memory and its shared memory.
+TEST(ParseHeldMemory, AddsTheAnonymousAndTheSharedMemory) {
+  EXPECT_EQ(ParseHeldMemory("anon 1000\n"
+                            "file 50000\n"
+                            "kernel 7\n"
+                            "shmem 24\n"),
+            Bytes(1024));
+  EXPECT_FALSE(ParseHeldMemory("file 1\n").has_value());
 }
 
 }  // namespace
