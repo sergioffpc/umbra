@@ -138,8 +138,8 @@ _Avoid:_ stage alone, which is the USD stage; kernel, which is a GPU's
 
 **Path queue**:
 A path queue holds the paths waiting for a wavefront stage, each with its
-state. A path's state is its ray, throughput, wavelengths and bounce. Path
-queues live in the device's own memory, and are allocated outside the hot
+state. A path's state is its ray, path throughput, wavelengths and bounce.
+Path queues live in the device's own memory, and are allocated outside the hot
 path. On a GPU, path queues have a fixed capacity, and the whole device shares
 them. On a CPU, each thread has a buffer of its own, which holds a tile's
 paths
@@ -157,13 +157,14 @@ Indirect light reaches a surface by way of other surfaces. A path follows it
 by going on from each surface, in a direction that the surface's BSDF draws
 (include/umbra/integrator/indirect_light.h).
 
-**Throughput**:
-Throughput, β, is the weight that a path carries from the camera to its
+**Path throughput**:
+Path throughput, β, is the weight that a path carries from the camera to its
 current vertex. It says how much of the light found at the vertex reaches the
-camera. The throughput β is the product, over the path's vertices, of
+camera. The path throughput β is the product, over the path's vertices, of
 f |cos θ| over the hero's density, per wavelength. The light that a path finds
 is multiplied by β
 (include/umbra/integrator/path_throughput.h).
+_Avoid:_ throughput alone, which is also a rate of work or of data
 
 **Hero ratios**:
 Hero ratios compare a path's densities at each wavelength with the hero's.
@@ -175,8 +176,8 @@ include/umbra/sampling/hero_ratios.h).
 
 **Russian roulette**:
 Russian roulette ends a path at random. The chance that a path goes on follows
-the light it may still carry. A path that goes on divides its throughput by
-that chance. The estimate keeps its mean, with no fixed number of bounces
+the light it may still carry. A path that goes on divides its path throughput
+by that chance. The estimate keeps its mean, with no fixed number of bounces
 (include/umbra/integrator/path_throughput.h).
 
 **Shadow ray**:
