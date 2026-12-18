@@ -200,6 +200,9 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
       .memory_used = core::Bytes(3'000'000'000),
       .memory_total = core::Bytes(24'000'000'000),
       .slowdown = core::Slowdown::kPower,
+      .busy = 0.88,
+      .throttled = 0.09,
+      .others = 0.15,
   };
   const core::LiveFigures none{};
   ASSERT_TRUE(
@@ -214,11 +217,33 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
   EXPECT_EQ(beat->devices.at(0).memory_used, every.memory_used);
   EXPECT_EQ(beat->devices.at(0).memory_total, every.memory_total);
   EXPECT_EQ(beat->devices.at(0).slowdown, every.slowdown);
+  EXPECT_EQ(beat->devices.at(0).busy, every.busy);
+  EXPECT_EQ(beat->devices.at(0).throttled, every.throttled);
+  EXPECT_EQ(beat->devices.at(0).others, every.others);
   EXPECT_EQ(beat->devices.at(1).waited, std::nullopt);
   EXPECT_EQ(beat->devices.at(1).memory_used, std::nullopt);
   EXPECT_EQ(beat->devices.at(1).memory_total, std::nullopt);
   EXPECT_EQ(beat->devices.at(1).slowdown, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).busy, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).throttled, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).others, std::nullopt);
   EXPECT_EQ(beat->finished, (std::vector<std::uint32_t>{4}));
+}
+
+// A share outside 0 to 1 is no share: a heartbeat that carries one is
+// malformed.
+TEST(ProtocolTest, AHeartbeatWithAShareOutOfRangeIsMalformed) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  core::LiveFigures figures{};
+  figures.busy = 1.5;
+  ASSERT_TRUE(
+      Send(*pair.render_node,
+           NodeHeartbeat{.frame = 1, .finished = {}, .devices = {figures}})
+          .has_value());
+  const auto beat =
+      ReadHeartbeat(Next(*pair.coordinator, MessageKind::kHeartbeat));
+
+  EXPECT_FALSE(beat.has_value());
 }
 
 // A leave carries its reason and the error's message. A render node that

@@ -183,6 +183,9 @@ struct MachineSample {
   // The render devices on the board, as the app adds them
   // (include/umbra/core/live_devices.h).
   std::vector<LiveDevice> devices;
+  // The machine's host name, as its render nodes name it on the board, as
+  // the app adds it. The board's devices of this host are the machine's.
+  std::string host;
 };
 
 // Reads the machine's counters. It finds the files once, at construction:

@@ -30,7 +30,10 @@ NamedFigures Cpu(const char* device, nanoseconds waited) {
           .figures = {.waited = waited,
                       .memory_used = std::nullopt,
                       .memory_total = std::nullopt,
-                      .slowdown = std::nullopt}};
+                      .slowdown = std::nullopt,
+                      .busy = std::nullopt,
+                      .throttled = std::nullopt,
+                      .others = std::nullopt}};
 }
 
 // The devices of render node `number` on the board.

@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <unistd.h>
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -22,6 +24,7 @@
 #include "accel.h"
 #include "held.h"
 #include "light.h"
+#include "nvml.h"
 #include "prototype.h"
 #include "render.h"
 #include "support.h"
@@ -84,6 +87,11 @@ class ModuleDevice {
 
   // The GPU's CUDA ordinal.
   [[nodiscard]] int ordinal() const { return ordinal_; }
+
+  // What reads the GPU's live figures from NVML, for this process.
+  [[nodiscard]] const backend::NvmlMeter& meter() const UMBRA_LIFETIMEBOUND {
+    return meter_;
+  }
 
   // The figures of the last commit. A commit that failed has the figures
   // of the work it did before it failed.
@@ -196,6 +204,8 @@ class ModuleDevice {
   backend::BuildTally tally_;
   // See last_commit().
   device::CommitFigures last_commit_;
+  // See meter().
+  backend::NvmlMeter meter_{static_cast<unsigned int>(getpid())};
 };
 
 }  // namespace umbra::device::gpu

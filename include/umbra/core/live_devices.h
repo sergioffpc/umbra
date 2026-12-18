@@ -17,9 +17,11 @@
 // - Its memory in use and its total: the NUMA node's RAM for a CPU device,
 //   the VRAM for a GPU device.
 // - Why its clocks are slowed down, if they are.
-//
-// A GPU's occupancy is no figure. It is near 100% by design, and counts a
-// small kernel as busy.
+// - A GPU's load over the last second: the share of the time a kernel ran,
+//   the share it ran slowed by its power or thermal limit, and the share
+//   that other processes took. The machine's GPU line shows their means
+//   over the machine's GPUs. The device lines leave them out: a GPU busy
+//   near 100% is the design, and says nothing of one device.
 //
 // The board holds the figures last heard of every render node's devices.
 // A render node posts its own at each heartbeat. The coordinator posts each
@@ -74,6 +76,12 @@ struct LiveFigures {
   std::optional<Bytes> memory_total;
   // Why its clocks are slowed down, or kNone.
   std::optional<Slowdown> slowdown;
+  // A GPU's shares of the last second, each from 0 to 1: the time a kernel
+  // ran, the time it ran slowed by its power or thermal limit, and the time
+  // other processes than umbra took.
+  std::optional<double> busy;
+  std::optional<double> throttled;
+  std::optional<double> others;
 };
 
 // The time a device waited for passes, summed over every product it

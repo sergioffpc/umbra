@@ -97,6 +97,7 @@
 #include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/thread_setup.h"
+#include "umbra/discovery/cluster.h"
 
 namespace {
 
@@ -140,11 +141,14 @@ bool HasTraceThreshold(const LogSettings& settings) {
 // connections' counters are the sums over this process's connections: to its
 // render nodes, the forked one included, or to its coordinator. The render
 // devices are those on the board: every render node's for the coordinator,
-// and its own for a render node.
+// and its own for a render node. The host is the name a render node of this
+// machine takes, which picks the machine's GPU devices among them.
 umbra::core::MachineSample ReadMachine() {
   // The sampler finds its files at the first read, on the progress's
   // thread.
   static const umbra::core::MachineSampler kSampler;
+  static const std::string kHost =
+      umbra::discovery::HostLabel().value_or(std::string());
   umbra::core::MachineSample sample = kSampler.Sample();
   const umbra::cluster::ProcessLinkFigures link =
       umbra::cluster::ReadProcessLinkFigures();
@@ -155,6 +159,7 @@ umbra::core::MachineSample ReadMachine() {
           link.send_stalled),
   };
   sample.devices = umbra::core::ReadLiveDevices();
+  sample.host = kHost;
   return sample;
 }
 

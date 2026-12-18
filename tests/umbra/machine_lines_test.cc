@@ -12,6 +12,8 @@
 //   source;
 // - a resource left out until it has had traffic since the phase began;
 // - the window of the last second, over a ring of samples;
+// - the GPU line: the means over the machine's GPUs, the VRAM summed, and
+//   the GPUs of other machines and the CPU devices left out;
 // - the device lines: their order, their names, the figures each leaves out,
 //   and the limit of 8 lines.
 // - the figures of waiting marked in reverse video, and the others never.
@@ -66,6 +68,13 @@ std::string CpuMemoryLine(const SampleWindow& window) {
   return diagnostics::CpuMemoryLine(window, marks);
 }
 
+// The GPU line of `window`, drawn once.
+std::string GpuLine(const SampleWindow& window) {
+  FigureMarks marks;
+  marks.BeginRedraw();
+  return diagnostics::GpuLine(window, marks);
+}
+
 // The device lines of `window`, drawn once.
 std::vector<std::string> DeviceLines(const SampleWindow& window) {
   FigureMarks marks;
@@ -90,7 +99,8 @@ MachineSample At(milliseconds after) {
           .cluster_link = {},
           .cpu = {},
           .memory = {},
-          .devices = {}};
+          .devices = {},
+          .host = {}};
 }
 
 TEST(IoLine, ShowsEachResourceWithItsRatesAndItsShareBlocked) {
@@ -354,7 +364,10 @@ LiveDevice Device(std::string_view node, std::uint32_t number,
                     .figures = {.waited = waited,
                                 .memory_used = std::nullopt,
                                 .memory_total = std::nullopt,
-                                .slowdown = std::nullopt}},
+                                .slowdown = std::nullopt,
+                                .busy = std::nullopt,
+                                .throttled = std::nullopt,
+                                .others = std::nullopt}},
           .heard = kStart + heard,
           .before = std::nullopt};
 }
@@ -520,6 +533,98 @@ TEST(DeviceLines, KeepsApartRenderNodesNaturalOrderHoldsEqual) {
                                      "render-1 cpu0    0% waiting",
                                      "render-1 cpu1    0% waiting",
                                  }));
+}
+
+// GPU `device` of render node 1 on `node`, busy, throttled and taken by
+// others for the shares given, with `used` of 100 bytes of VRAM in use.
+LiveDevice Gpu(std::string_view node, std::string_view device,
+               std::optional<double> busy, std::optional<double> throttled,
+               std::optional<double> others, std::uint64_t used) {
+  LiveDevice gpu = Device(node, 1, device, milliseconds(1000), milliseconds(0));
+  gpu.named.figures.busy = busy;
+  gpu.named.figures.throttled = throttled;
+  gpu.named.figures.others = others;
+  gpu.named.figures.memory_used = core::Bytes(used);
+  gpu.named.figures.memory_total = core::Bytes(100);
+  return gpu;
+}
+
+// A window whose one sample, of host `host`, holds `devices`.
+SampleWindow HostWindow(std::string_view host,
+                        std::vector<LiveDevice> devices) {
+  MachineSample sample = At(milliseconds(1000));
+  sample.devices = std::move(devices);
+  sample.host = std::string(host);
+  return SampleWindow(sample);
+}
+
+// The shares are the means over the machine's GPUs, and the VRAM is the
+// memory used over the total, both summed. The GPUs of another machine and
+// the CPU devices count for nothing.
+TEST(GpuLine, ShowsTheMeansOverTheMachinesGpus) {
+  const SampleWindow window = HostWindow(
+      "render-01",
+      {Gpu("render-01", "gpu0", 0.90, 0.0, 0.10, 60),
+       Gpu("render-01", "gpu1", 0.86, 0.18, 0.20, 100),
+       Gpu("render-02", "gpu0", 0.0, 1.0, 1.0, 0),
+       Device("render-01", 1, "cpu0", milliseconds(1000), milliseconds(0))});
+
+  EXPECT_EQ(GpuLine(window),
+            "gpu 88% busy, 9% throttled, 15% others · vram 80%");
+}
+
+// A share no GPU holds is left out. One that some GPUs hold is their mean.
+TEST(GpuLine, LeavesOutTheSharesNoGpuHolds) {
+  const SampleWindow window = HostWindow(
+      "render-01",
+      {Gpu("render-01", "gpu0", 0.5, std::nullopt, 0.2, 10),
+       Gpu("render-01", "gpu1", 0.5, std::nullopt, std::nullopt, 40)});
+
+  EXPECT_EQ(GpuLine(window), "gpu 50% busy, 20% others · vram 25%");
+}
+
+// Without NVML, a GPU has no figure, and the line has none either.
+TEST(GpuLine, IsEmptyWithoutAGpuOrItsFigures) {
+  LiveDevice silent =
+      Device("render-01", 1, "gpu0", milliseconds(1000), milliseconds(0));
+  EXPECT_EQ(GpuLine(HostWindow("render-01", {silent})), "");
+  EXPECT_EQ(GpuLine(HostWindow(
+                "render-01", {Device("render-01", 1, "cpu0", milliseconds(1000),
+                                     milliseconds(0)),
+                              Gpu("render-02", "gpu0", 0.5, 0.5, 0.5, 50)})),
+            "");
+}
+
+// The shares throttled and taken by others over 25% are marked, each on
+// its own. The share busy and the VRAM are never marked, however high.
+TEST(GpuLine, MarksTheFiguresOfWaitingThatHoldTheRenderBack) {
+  const SampleWindow window =
+      HostWindow("render-01", {Gpu("render-01", "gpu0", 1.0, 0.25, 0.40, 99)});
+
+  EXPECT_EQ(GpuLine(window), "gpu 100% busy, " + Marked("25% throttled") +
+                                 ", " + Marked("40% others") + " · vram 99%");
+}
+
+// A GPU figure keeps its mark from one redraw to the next until it falls
+// below 15%, and the share throttled and the others' keep their own.
+TEST(GpuLine, KeepsTheMarkOfEachShareUntilItFallsBelow15Percent) {
+  FigureMarks marks;
+  const auto redrawn = [&marks](double throttled, double others) {
+    marks.BeginRedraw();
+    return diagnostics::GpuLine(
+        HostWindow("render-01", {Gpu("render-01", "gpu0", std::nullopt,
+                                     throttled, others, 0)}),
+        marks);
+  };
+
+  EXPECT_EQ(redrawn(0.30, 0.20),
+            "gpu " + Marked("30% throttled") + ", 20% others · vram 0%");
+  EXPECT_EQ(redrawn(0.20, 0.10),
+            "gpu " + Marked("20% throttled") + ", 10% others · vram 0%");
+  EXPECT_EQ(redrawn(0.10, 0.30),
+            "gpu 10% throttled, " + Marked("30% others") + " · vram 0%");
+  EXPECT_EQ(redrawn(0.20, 0.16),
+            "gpu 20% throttled, " + Marked("16% others") + " · vram 0%");
 }
 
 TEST(IsNaturallyBefore, ComparesTheNumbersInNamesByValue) {

@@ -84,8 +84,8 @@ constexpr std::uint64_t kCommitBytes = 1 + 8;
 constexpr std::uint64_t kViewBytes = (2 * 16 * 8) + 4;
 // A count of passes.
 constexpr std::uint64_t kCountBytes = 8;
-// The fewest bytes of a device's live figures: 4 absent optionals.
-constexpr std::uint64_t kLiveFiguresBytes = 4;
+// The fewest bytes of a device's live figures: 7 absent optionals.
+constexpr std::uint64_t kLiveFiguresBytes = 7;
 
 // Sends `payload` as a message of `kind` on `connection`.
 std::expected<void, Error> SendWritten(cluster::Connection& connection,
@@ -162,8 +162,9 @@ std::expected<T, Error> Whole(const WireReader& wire, T value,
   return value;
 }
 
-// A device's live figures: 4 optionals, of the time waited in
-// nanoseconds, the memory in use and in all, and the slowdown's byte.
+// A device's live figures: 7 optionals, of the time waited in
+// nanoseconds, the memory in use and in all, the slowdown's byte, and the
+// shares busy, throttled and taken by others, as doubles.
 void PutLiveFigures(WireWriter& out, const core::LiveFigures& figures) {
   PutOptional(out, figures.waited.transform([](std::chrono::nanoseconds time) {
     return std::int64_t{time.count()};
@@ -177,6 +178,22 @@ void PutLiveFigures(WireWriter& out, const core::LiveFigures& figures) {
   PutOptional(out, figures.slowdown.transform([](core::Slowdown slowdown) {
     return std::to_underlying(slowdown);
   }));
+  for (const std::optional<double>& share :
+       {figures.busy, figures.throttled, figures.others}) {
+    PutOptional(out, share);
+  }
+}
+
+// A share of a device's time that PutLiveFigures wrote. A share outside 0
+// to 1, NaN included, fails the read.
+std::optional<double> GetShare(WireReader& wire) {
+  const std::optional<double> share = GetOptional<double>(wire);
+  if (share.has_value() &&
+      (std::isnan(*share) || *share < 0.0 || *share > 1.0)) {
+    wire.Fail();
+    return std::nullopt;
+  }
+  return share;
 }
 
 // The live figures PutLiveFigures wrote. A slowdown past kPower fails the
@@ -195,6 +212,9 @@ core::LiveFigures GetLiveFigures(WireReader& wire) {
   } else if (slowdown.has_value()) {
     figures.slowdown = static_cast<core::Slowdown>(*slowdown);
   }
+  figures.busy = GetShare(wire);
+  figures.throttled = GetShare(wire);
+  figures.others = GetShare(wire);
   return figures;
 }
 

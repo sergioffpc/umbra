@@ -49,7 +49,10 @@ core::LiveFigures SlowedBy(std::optional<core::Slowdown> slowdown) {
   return {.waited = std::nullopt,
           .memory_used = std::nullopt,
           .memory_total = std::nullopt,
-          .slowdown = slowdown};
+          .slowdown = slowdown,
+          .busy = std::nullopt,
+          .throttled = std::nullopt,
+          .others = std::nullopt};
 }
 
 // A device slowed down counts, for its reason, the time since the

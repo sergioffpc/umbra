@@ -160,6 +160,12 @@ GpuDevice DeviceOf(const GpuDescription& gpu) {
   };
 }
 
+// The share `read` gives, or none when the module could not read it.
+std::optional<double> ShareOf(const ModuleShare& read) {
+  return read.state == FigureRead::kRead ? std::optional(read.share)
+                                         : std::nullopt;
+}
+
 // The figures `read` gives, each absent when the module could not read it.
 core::LiveFigures LiveFiguresOf(const ModuleLiveFigures& read) {
   const bool has_memory = read.memory_state == FigureRead::kRead;
@@ -172,6 +178,9 @@ core::LiveFigures LiveFiguresOf(const ModuleLiveFigures& read) {
       .slowdown = read.slowdown_state == FigureRead::kRead
                       ? std::optional(read.slowdown)
                       : std::nullopt,
+      .busy = ShareOf(read.busy),
+      .throttled = ShareOf(read.throttled),
+      .others = ShareOf(read.others),
   };
 }
 
@@ -252,7 +261,7 @@ class ModuleBackedDevice final : public device::Device {
   }
 
  protected:
-  // The GPU's VRAM and slowdown, as the module reads them from NVML.
+  // The GPU's VRAM, slowdown and load, as the module reads them from NVML.
   [[nodiscard]] core::LiveFigures HardwareFigures() const override {
     ModuleLiveFigures read;
     api_->live_figures(held_, &read);

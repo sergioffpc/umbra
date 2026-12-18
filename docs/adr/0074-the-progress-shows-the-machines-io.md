@@ -109,6 +109,52 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
 system figures use, and the app computes the shares from the same window
 of samples as the IO line.
 
+### GPUs
+
+The device lines below give each GPU's waiting and the reason its clocks
+slow down. Nothing says how much of the GPUs' time a limit lost, or
+whether another process takes them. So, on a machine with at least one GPU
+device, a line of its own comes under the CPU and memory line and above
+the IO line:
+
+```text
+Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+  gpu 88% busy, 9% throttled, 15% others · vram 80%
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
+```
+
+- **Figures**, each through NVML, over about the last second:
+  - `N% busy`: the share of the time a kernel ran, `utilization.gpu` of
+    `nvmlDeviceGetUtilizationRates`.
+  - `throttled`: the share of the time the GPU ran slowed by its power or
+    thermal limit, from the growth of `nvmlDeviceGetViolationStatus`'s
+    counters between two heartbeats. The two limits may hold at once, so
+    the larger growth counts, as the network's two shares blocked.
+  - `others`: the share of the GPU's time taken by processes other than
+    umbra's, from `nvmlDeviceGetProcessUtilization`. It is left out when
+    umbra's process is not among the GPU's compute processes: NVML then
+    names the processes from another PID namespace, as in a container, and
+    cannot tell them apart.
+  - `vram N%`: the memory used over the total. The sizes show in the
+    devices umbra lists as it starts.
+- **Several GPUs.** `busy`, `throttled` and `others` are the means over
+  the machine's GPUs, as `cpu N%` is over its CPUs. The VRAM is the memory
+  used over the total, both summed. A single GPU in trouble shows in its
+  device line.
+- **Source and transport.** NVML stays inside `libumbra-gpu.so`. The
+  render node on the machine reads the figures with each device's, and its
+  heartbeat carries them. The board keeps them as it keeps the device
+  lines' figures. `umbra render` shows the GPUs of its own machine's render
+  node, the one it forks: the board's GPU devices of the machine's host
+  name. `umbra join` shows its own.
+- **The mark.** `throttled` and `others` are figures of waiting, and the
+  bottleneck's mark below marks them as it marks the CPU line's. `busy`
+  and the VRAM are never marked.
+- **As the other lines.** A terminal only, nothing with `--quiet`. A
+  figure without a source is left out. Without a GPU device, or without
+  NVML, there is no line. The report and the hints leave its figures out.
+
 ## Render devices
 
 A render that waits on one device, or on one render node, shows only after
@@ -200,7 +246,8 @@ The figures:
   slowed it longest. The coordinator counts them from the heartbeat that
   carries the device line's figures. Each heartbeat that says a device is
   slowed down counts the time since the heartbeat before. The report
-  records them per render node and device. The heartbeat does not change.
+  records them per render node and device. These hints need nothing more
+  from the heartbeat.
   A render node's figures of a frame (`kFigures`) carry its two new CPU
   figures (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 - **Per checkpoint written**, its time, its bytes and its IO, as each
@@ -247,9 +294,11 @@ Here `[...]` stands for the reverse video.
 - **Only the figure.** The figure is marked, never the whole line, so the
   line still says which resource it is.
 - **Only figures of waiting.** `blocked`, `throttled`, `pressure`,
-  `stalled`, a device's `waiting`, the largest `waiting` of the devices not
-  shown, and `throttled: <reason>`. The CPU's use, a throughput and the
-  memory used are never marked: a high value is normal for them.
+  `stalled`, the GPU line's `throttled` and `others`, a device's
+  `waiting`, the largest `waiting` of the devices not shown, and
+  `throttled: <reason>`. The CPU's and the GPUs' use, a throughput, the
+  memory used and the VRAM used are never marked: a high value is normal
+  for them.
 - **Hysteresis, one pair for every figure.** A share is marked once it
   reaches 25% of the last second, and unmarked once it falls below 15%. The
   mark thus does not flicker at each redraw. A figure left out at a redraw
@@ -281,8 +330,10 @@ Here `[...]` stands for the reverse video.
   terminal shows its own machine already. The devices' figures are
   different: they say which device holds the run back, which only the
   coordinator sees across render nodes. So the heartbeat carries those.
-- **A GPU's occupancy.** It is near 100% by design, and counts a small
-  kernel as busy. The time waited says whether the GPU lacks work.
+- **A GPU's occupancy in its device line.** It is near 100% by design,
+  and counts a small kernel as busy. The time waited says whether the GPU
+  lacks work. The GPU line shows it for the machine, beside the time a
+  limit or another process took, which say why a busy GPU renders slowly.
 - **Devices ordered by their wait.** The lines would jump at each redraw,
   and a device would be hard to follow. The wait chooses only which
   devices show past the limit.
@@ -326,7 +377,8 @@ Here `[...]` stands for the reverse video.
   render node that `umbra render` forks writes only its warnings there.
 - Each heartbeat grows by a few bytes for each device.
 - The GPU module reads NVML once a second for each GPU, on the render
-  node's heartbeat thread.
+  node's heartbeat thread. Its per-process figures allocate there, off the
+  render's hot path.
 - The figure that holds the render back stands out, in reverse video,
   while the render runs.
 - `apps/umbra/README.md` and `apps/umbra/diagnostics.md` describe the lines

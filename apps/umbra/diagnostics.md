@@ -203,6 +203,54 @@ and without the cgroup's pressure stall information there is no `pressure`
 and no `stalled`. Without cgroup v2, the line is not drawn. Off a terminal,
 and with `-q`, it never shows.
 
+### The GPUs under a phase
+
+On a terminal, on a machine with GPU devices, a line under the CPU and
+memory line shows the machine's GPUs. It tells whether the GPUs hold the
+phase back, and whether another process takes them:
+
+```text
+Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+  gpu 88% busy, 9% throttled, 15% others · vram 80%
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked
+```
+
+The render node on the machine reads each figure from the driver's NVML
+(`libnvidia-ml.so.1`), over about the last second:
+
+- `N% busy`: the share of the time a kernel ran on the GPU, NVML's
+  `utilization.gpu`. A GPU that renders stays near 100%, so a busy GPU is
+  no bottleneck by itself.
+- `N% throttled`: the share of the time the GPU ran slowed by its power or
+  thermal limit, from NVML's violation counters. The two limits may hold at
+  once, so the larger of the two counts.
+- `N% others`: the share of the GPU's time that processes other than
+  umbra's took, from NVML's per-process utilization. Another render, a
+  training job or a desktop on the same GPU raises it.
+- `vram N%`: the VRAM in use over the VRAM there is, of every process. The
+  sizes show in the devices umbra lists as it starts.
+
+With several GPUs, `busy`, `throttled` and `others` are the means over the
+GPUs, as `cpu N%` is over the CPUs. The VRAM sums the memory in use and the
+memory there is. A single GPU in trouble shows in its device line, under a
+render phase.
+
+A figure without its source is left out. Without a GPU device, or without
+NVML, the line is not drawn. `others` is left out when NVML cannot tell
+umbra's process from the others. In a container, NVML names the processes
+by the host's process IDs, and umbra's is not among them. A GPU whose
+driver does not count a figure leaves it out too.
+
+`throttled` and `others` say that something holds the GPUs back, and
+[the bottleneck's mark](#the-bottlenecks-mark) marks them. `busy` and the
+VRAM are never marked.
+
+`umbra render` shows the GPUs of the render node it starts, those of its
+own machine. `umbra join` shows its own. The line refreshes every 100 ms,
+from the figures of the render node's last heartbeat, sent every second.
+Off a terminal, and with `-q`, it never shows.
+
 ### The machine's IO under a phase
 
 On a terminal, a second line under a running phase's line shows the
@@ -267,6 +315,7 @@ line for each device of the run, below the machine's lines:
 ```text
 Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
   cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+  gpu 88% busy, 9% throttled, 15% others · vram 80%
   disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
   render-01 cpu1   3% waiting, ram 62%, throttled: thermal
   render-02 gpu0  48% waiting, vram 29%
@@ -320,9 +369,10 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
 ```
 
 - **Which figures.** Only the figures of waiting: `blocked`, `throttled`,
-  `pressure`, `stalled`, a device's `waiting`, and `throttled: <reason>`.
-  The CPU's `busy`, a throughput and the memory used are never marked,
-  since a high value is normal for them.
+  `pressure`, `stalled`, the GPU line's `throttled` and `others`, a
+  device's `waiting`, and `throttled: <reason>`. The CPU's and the GPUs'
+  `busy`, a throughput, the memory used and the VRAM used are never
+  marked, since a high value is normal for them.
 - **When.** A share is marked once it reaches 25% of the last second, and
   unmarked once it falls below 15%. Between the two it keeps its mark, so
   the mark does not flicker at each redraw. `throttled: <reason>` is marked

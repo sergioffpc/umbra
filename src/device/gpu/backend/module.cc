@@ -22,11 +22,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -259,8 +261,17 @@ void LastCommit(const ModuleDevice* const gpu,
   *figures = gpu->last_commit();
 }
 
-// Reads the VRAM and the slowdown of `gpu` from NVML. The figures are
-// unread without NVML, or without the GPU's PCI address.
+// The share `read`, as the ABI carries it.
+ModuleShare ModuleShareOf(std::optional<double> read) {
+  return {
+      .state = read.has_value() ? FigureRead::kRead : FigureRead::kUnread,
+      .share = read.value_or(0.0),
+  };
+}
+
+// Reads the VRAM, the slowdown and the load of `gpu` from NVML, through
+// the device's meter. The figures are unread without NVML, or without the
+// GPU's PCI address.
 void LiveFigures(const ModuleDevice* const gpu,
                  ModuleLiveFigures* const figures) {
   decltype(GpuDescription::pci_bus_id) bus_id{};
@@ -269,7 +280,12 @@ void LiveFigures(const ModuleDevice* const gpu,
     *figures = {};
     return;
   }
-  const core::LiveFigures read = ReadLiveFigures(LoadedNvml(), TextOf(bus_id));
+  const core::LiveFigures read =
+      gpu->meter().Read(LoadedNvml(), TextOf(bus_id),
+                        {
+                            .steady = std::chrono::steady_clock::now(),
+                            .wall = std::chrono::system_clock::now(),
+                        });
   *figures = {
       .memory_state = read.memory_used.has_value() ? FigureRead::kRead
                                                    : FigureRead::kUnread,
@@ -278,6 +294,9 @@ void LiveFigures(const ModuleDevice* const gpu,
       .slowdown_state =
           read.slowdown.has_value() ? FigureRead::kRead : FigureRead::kUnread,
       .slowdown = read.slowdown.value_or(core::Slowdown::kNone),
+      .busy = ModuleShareOf(read.busy),
+      .throttled = ModuleShareOf(read.throttled),
+      .others = ModuleShareOf(read.others),
   };
 }
 

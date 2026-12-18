@@ -168,6 +168,14 @@ inline std::span<const GpuDescription> DescribedGpus(
 // Whether the module read a figure of ModuleLiveFigures.
 enum class FigureRead : std::uint8_t { kUnread, kRead };
 
+// A share of a GPU's time, from 0 to 1, and whether the module read it.
+struct ModuleShare {
+  // Whether the share was read.
+  FigureRead state = FigureRead::kUnread;
+  // The share.
+  double share = 0.0;
+};
+
 // A GPU's live figures, as the module reads them from NVML
 // (include/umbra/core/live_devices.h). NVML may be missing, or not know a
 // figure: each says whether it was read.
@@ -181,6 +189,11 @@ struct ModuleLiveFigures {
   FigureRead slowdown_state = FigureRead::kUnread;
   // Why the GPU's clocks are slowed down, or kNone.
   core::Slowdown slowdown = core::Slowdown::kNone;
+  // The shares of the time a kernel ran, the GPU ran throttled, and other
+  // processes took (core::LiveFigures).
+  ModuleShare busy;
+  ModuleShare throttled;
+  ModuleShare others;
 };
 
 // A device the module created on a GPU, which only the module reads.
@@ -254,8 +267,9 @@ struct ModuleApi {
   void (*commit_figures)(const ModuleDevice* gpu,
                          device::CommitFigures* figures);
 
-  // Writes into *figures the VRAM and the slowdown of `gpu`, as NVML says
-  // them now. Any thread calls it, even while the device renders.
+  // Writes into *figures the VRAM, the slowdown and the load of `gpu`, as
+  // NVML says them now. Any thread calls it, even while the device renders.
+  // The share throttled spans the time since the call before.
   void (*live_figures)(const ModuleDevice* gpu, ModuleLiveFigures* figures);
 };
 

@@ -250,6 +250,7 @@ MachineSample MachineSampler::Sample() const {
       .cpu = {},
       .memory = {},
       .devices = {},
+      .host = {},
   };
   if (const auto diskstats = internal::FileText("/proc/diskstats");
       diskstats.has_value()) {
