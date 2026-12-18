@@ -35,20 +35,13 @@ nothing about them. The render delegate calls OpenSubdiv and reads the
 stage through OpenUSD. The devices call oneTBB and OpenQMC. Each does so
 within the rules.
 
-Two requests follow from reading `ext` as a strict layer. umbra declines
-both:
+One request follows from reading `ext` as a strict layer. umbra declines
+it:
 
 - **A check of each module's third-party includes against an allow-list.**
   The check would enforce a boundary that umbra does not have. Every new
   direct call would become an entry to maintain.
-- **Moving conversions out of a bridge because they use a module's types.**
-  A conversion between a dependency's types and umbra's has to know both.
-  The Embree bridge converts matrices, bounds, rays and hits to and from
-  the types of `device`, and computes nothing. That is what a bridge holds,
-  so the bridge depends on `device`.
 
 ## Prior requests
 
 - #439: "Check each module's third-party includes against an allow-list"
-- #440: "Move the light-shape conversion out of the Embree bridge into the
-  CPU device"

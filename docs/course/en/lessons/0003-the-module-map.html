@@ -172,12 +172,12 @@ For a contributor, this answers two questions: where does this code go, and what
 <div class="q" data-correct="3">
 <div class="prompt"><code>light</code> now uses <code>ext::embree</code> directly. What happens?</div>
 <div class="opts">
-<button>It passes, because <code>ext::embree</code> already depends on <code>light</code>.</button>
+<button>It passes, because <code>ext::embree</code> depends only on <code>math</code>.</button>
 <button>It passes, as long as only the CPU device uses that code.</button>
 <button>It fails only because <code>ext::embree</code> is not in <code>device</code>.</button>
-<button>It fails: a cycle, and rendering reaching a bridge.</button>
+<button>It fails: single-source rendering code reaches a bridge.</button>
 </div>
-<div class="why"><code>ext::embree</code> already depends on <code>light</code>, so the reverse closes a cycle. And single-source code cannot reach bridges, because nvcc compiles it too.</div>
+<div class="why">Single-source code cannot reach bridges, because nvcc compiles it too (ADR 0066). <code>ext::embree</code> itself reaches no rendering module.</div>
 </div>
 
 <h2>Recall · explain in your own words</h2>

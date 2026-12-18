@@ -63,12 +63,15 @@ The Embree bridge, `umbra::ext::embree`, has five parts:
   the log.
 - `owners.h` owns Embree's scenes and geometries.
 - `errors.h` turns a failed build into a `core::Error`.
-- `conversions.h` converts between Embree's types and umbra's.
+- `conversions.h` converts between Embree's types and math's: matrices,
+  boxes, the range of t a ray is traced over, and a packet's lanes.
 - `nonblocking.h` declares again, as nonblocking, the functions that the CPU
   device's hot path calls.
 
 The CPU device, `umbra::device::cpu` (`src/device/cpu/`), builds its BVHs
-with these parts. It traces its rays through Embree's API.
+with these parts. It traces its rays through Embree's API. It converts the
+rays and the hits of the light shapes itself (`src/device/cpu/bvh.cc`). The
+bridge depends on `core` and `math` alone, and names no rendering module.
 
 The CUDA and OptiX bridges, `umbra::ext::cuda` and `umbra::ext::optix`, are
 linked only into the GPU module (`src/device/gpu/backend/`). The GPU module

@@ -172,12 +172,12 @@ Para um contribuidor, isto responde a duas perguntas: onde ponho este código, e
 <div class="q" data-correct="3">
 <div class="prompt">O <code>light</code> passa a usar <code>ext::embree</code> diretamente. O que acontece?</div>
 <div class="opts">
-<button>Passa, porque o <code>ext::embree</code> já depende do <code>light</code>.</button>
+<button>Passa, porque o <code>ext::embree</code> só depende do <code>math</code>.</button>
 <button>Passa, desde que só o CPU device use esse código.</button>
 <button>Falha só porque o <code>ext::embree</code> não está no <code>device</code>.</button>
-<button>Falha: um ciclo, e rendering a alcançar uma bridge.</button>
+<button>Falha: código de rendering single-source alcança uma bridge.</button>
 </div>
-<div class="why">O <code>ext::embree</code> já depende do <code>light</code>: o inverso fecha um ciclo. E o código single-source não pode alcançar bridges, porque o nvcc também o compila.</div>
+<div class="why">O código single-source não pode alcançar bridges, porque o nvcc também o compila (ADR 0066). O próprio <code>ext::embree</code> não alcança nenhum módulo de rendering.</div>
 </div>
 
 <h2>Recordar · explica por palavras tuas</h2>

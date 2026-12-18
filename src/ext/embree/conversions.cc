@@ -12,16 +12,12 @@
 #include "umbra/ext/embree/conversions.h"
 
 #include <embree4/rtcore_common.h>
-#include <embree4/rtcore_geometry.h>
-#include <embree4/rtcore_ray.h>
 
 #include <span>
 
 #include "umbra/core/safety.h"
-#include "umbra/light/light_shapes.h"
 #include "umbra/math/box.h"
 #include "umbra/math/spaces.h"
-#include "umbra/math/values.h"
 
 namespace umbra::ext::embree {
 
@@ -51,22 +47,6 @@ std::span<const int> Lanes(const int* valid, unsigned int count)
   UMBRA_UNSAFE_BUFFER_BEGIN
   return {valid, count};
   UMBRA_UNSAFE_BUFFER_END
-}
-
-RTCHit HitOf(const light::ShapeHit& shape_hit,
-             const RTCIntersectFunctionNArguments& args)
-    [[clang::nonblocking]] {
-  RTCHit hit{};
-  const math::Vectorf<math::Light> normal = shape_hit.normal.AsVector();
-  hit.Ng_x = normal.x();
-  hit.Ng_y = normal.y();
-  hit.Ng_z = normal.z();
-  hit.primID = args.primID;
-  hit.geomID = args.geomID;
-  // The instance the ray is in, from Embree's instancing stack. The stack is
-  // one level deep in the CPU device's two-level BVH.
-  hit.instID[0] = args.context->instID[0];
-  return hit;
 }
 
 }  // namespace umbra::ext::embree
