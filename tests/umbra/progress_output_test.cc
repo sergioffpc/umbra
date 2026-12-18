@@ -44,6 +44,7 @@
 
 #include "log_output.h"
 #include "stderr_capture.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/machine_sample.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/quantity.h"
@@ -407,7 +408,8 @@ core::MachineSample BusyDisk() {
                              .network_mounts = {},
                              .cluster_link = {},
                              .cpu = {},
-                             .memory = {}};
+                             .memory = {},
+                             .devices = {}};
   sample.disk = {
       .in = core::Bytes(read.fetch_add(10'000'000) + 10'000'000),
       .out = core::Bytes(0),
@@ -449,6 +451,55 @@ TEST(ProgressOnATerminalTest, TheMachinesLinesFollowThePhasesLineUntilItsEnd) {
       "\r\x1b[2ALoading stage: 100% (4/4 layers)", kLineDeadline))
       << terminal.drawn();
   EXPECT_TRUE(terminal.drawn().contains("done.\x1b[J\r\n")) << terminal.drawn();
+}
+
+// A machine with one render device, heard every 100 ms, that waits all the
+// time.
+core::MachineSample WaitingDevice() {
+  static std::atomic<std::int64_t> waited{0};
+  core::MachineSample sample = BusyDisk();
+  sample.devices = {{
+      .node = "render-01",
+      .node_number = 1,
+      .named = {.device = "cpu0",
+                .memory = core::DeviceMemory::kRam,
+                .figures = {.waited = std::chrono::nanoseconds(
+                                waited.fetch_add(100'000'000) + 100'000'000),
+                            .memory_used = std::nullopt,
+                            .memory_total = std::nullopt,
+                            .slowdown = std::nullopt}},
+      .heard = sample.time,
+      .before = std::nullopt,
+  }};
+  return sample;
+}
+
+// Only a render phase draws the render devices' lines, after the machine's.
+TEST(ProgressOnATerminalTest, ARenderPhaseDrawsTheDevicesLines) {
+  StderrTerminal terminal(120);
+  if (!terminal.IsOpen()) {
+    GTEST_SKIP() << "no pseudo-terminal";
+  }
+  ConfigureProgress(ProgressDisplay::kShown, &WaitingDevice);
+  {
+    ProgressPhase loading("Loading stage", "layers", 4);
+    loading.Add(1);
+    EXPECT_TRUE(terminal.HasDrawnWithin("disk ↓", kLineDeadline))
+        << terminal.drawn();
+    EXPECT_FALSE(terminal.drawn().contains("render-01")) << terminal.drawn();
+    loading.Add(3);
+    static_cast<void>(loading.Finish());
+  }
+  {
+    ProgressPhase rendering("Rendering cornell_box.exr", "spp", 4);
+    rendering.Add(1);
+    EXPECT_TRUE(
+        terminal.HasDrawnWithin("\r\n  render-01 cpu0\x1b[K", kLineDeadline))
+        << terminal.drawn();
+    rendering.Add(3);
+    static_cast<void>(rendering.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
 }
 
 // Off a terminal, a phase writes no machine line, whatever the machine

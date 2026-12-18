@@ -30,9 +30,12 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <format>
+#include <functional>
 #include <iterator>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <string>
@@ -40,6 +43,7 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/core/live_devices.h"
 #include "umbra/core/machine_sample.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/quantity.h"
@@ -208,19 +212,21 @@ void AddShare(std::vector<std::string>& parts, std::optional<double> share,
   }
 }
 
+// `parts` joined by commas: "94% busy, 12% throttled".
+std::string Joined(std::span<const std::string> parts) {
+  std::string text;
+  for (const std::string& part : parts) {
+    text += text.empty() ? part : ", " + part;
+  }
+  return text;
+}
+
 // `name`, then `parts` joined by commas: "cpu 94% busy, 12% throttled".
 // Empty without parts.
 std::string JoinedAfter(std::string_view name,
                         std::span<const std::string> parts) {
-  if (parts.empty()) {
-    return {};
-  }
-  std::string text(name);
-  for (std::size_t part = 0; part < parts.size(); ++part) {
-    text += std::format("{}{}", part == 0 ? " " : ", ",
-                        parts.subspan(part).front());
-  }
-  return text;
+  return parts.empty() ? std::string()
+                       : std::format("{} {}", name, Joined(parts));
 }
 
 // The CPU's part of the line, between `older` and `newer`.
@@ -255,6 +261,189 @@ std::string MemoryText(const core::MemoryCounters& older,
   AddShare(parts, TimeShare(older.stalled, newer.stalled, span, 1.0),
            "stalled");
   return JoinedAfter("ram", parts);
+}
+
+// The digits that `text` begins with, maybe none.
+std::string_view LeadingDigits(std::string_view text) {
+  return text.substr(
+      0, std::min(text.size(), text.find_first_not_of("0123456789")));
+}
+
+// A number's digits without its leading zeros.
+std::string_view WithoutLeadingZeros(std::string_view digits) {
+  return digits.substr(std::min(digits.size(), digits.find_first_not_of('0')));
+}
+
+// Compares the next part of `first` and `second`, and takes it off both:
+// a number, by value, when both begin with one, or else one character.
+std::strong_ordering CompareNextPart(std::string_view& first,
+                                     std::string_view& second) {
+  const std::string_view first_digits = LeadingDigits(first);
+  const std::string_view second_digits = LeadingDigits(second);
+  if (!first_digits.empty() && !second_digits.empty()) {
+    first.remove_prefix(first_digits.size());
+    second.remove_prefix(second_digits.size());
+    const std::string_view first_value = WithoutLeadingZeros(first_digits);
+    const std::string_view second_value = WithoutLeadingZeros(second_digits);
+    if (first_value.size() != second_value.size()) {
+      return first_value.size() <=> second_value.size();
+    }
+    return first_value <=> second_value;
+  }
+  const char first_character = first.front();
+  const char second_character = second.front();
+  first.remove_prefix(1);
+  second.remove_prefix(1);
+  return first_character <=> second_character;
+}
+
+// Whether `first` goes before `second` in natural order, and by their
+// characters when natural order holds them equal: "render-01" and
+// "render-1".
+bool IsNameBefore(std::string_view first, std::string_view second) {
+  if (IsNaturallyBefore(first, second) || IsNaturallyBefore(second, first)) {
+    return IsNaturallyBefore(first, second);
+  }
+  return first < second;
+}
+
+// Whether `first` goes before `second` on the device lines: by render
+// node's name, then number, then by device name.
+bool IsShownBefore(const core::LiveDevice& first,
+                   const core::LiveDevice& second) {
+  if (first.node != second.node) {
+    return IsNameBefore(first.node, second.node);
+  }
+  if (first.node_number != second.node_number) {
+    return first.node_number < second.node_number;
+  }
+  return IsNameBefore(first.named.device, second.named.device);
+}
+
+// How the device lines name the render node of `device`: its host name,
+// and its number too when another render node on `board` has that name.
+std::string NodeLabel(const core::LiveDevice& device,
+                      std::span<const core::LiveDevice> board) {
+  const bool has_twin =
+      std::ranges::any_of(board, [&device](const core::LiveDevice& other) {
+        return other.node == device.node &&
+               other.node_number != device.node_number;
+      });
+  return has_twin ? std::format("{}#{}", device.node, device.node_number)
+                  : device.node;
+}
+
+// The share of the time between `device`'s last two heartbeats that it
+// waited, as a percentage. None at its first heartbeat, or when either
+// heartbeat lacks its time waited.
+std::optional<double> WaitingShare(const core::LiveDevice& device) {
+  if (!device.before.has_value() || !device.before->waited.has_value() ||
+      !device.named.figures.waited.has_value() ||
+      device.heard <= device.before->heard) {
+    return std::nullopt;
+  }
+  const std::chrono::duration<double> waited =
+      std::max(*device.named.figures.waited - *device.before->waited,
+               std::chrono::nanoseconds(0));
+  const std::chrono::duration<double> span =
+      device.heard - device.before->heard;
+  return std::min(kPercent, std::round(kPercent * (waited / span)));
+}
+
+// "ram N%" or "vram N%", or empty without both memory figures.
+std::string MemoryShare(const core::NamedFigures& named) {
+  const core::LiveFigures& figures = named.figures;
+  if (!figures.memory_used.has_value() || !figures.memory_total.has_value() ||
+      figures.memory_total->Value() == 0) {
+    return {};
+  }
+  const double share = kPercent *
+                       static_cast<double>(figures.memory_used->Value()) /
+                       static_cast<double>(figures.memory_total->Value());
+  return std::format("{} {:.0f}%",
+                     named.memory == core::DeviceMemory::kVram ? "vram" : "ram",
+                     std::round(share));
+}
+
+// "throttled: thermal" or "throttled: power", or empty when the clocks are
+// not slowed down, or nothing says.
+std::string_view ThrottledText(std::optional<core::Slowdown> slowdown) {
+  switch (slowdown.value_or(core::Slowdown::kNone)) {
+    case core::Slowdown::kThermal:
+      return "throttled: thermal";
+    case core::Slowdown::kPower:
+      return "throttled: power";
+    case core::Slowdown::kNone:
+      break;
+  }
+  return {};
+}
+
+// One device's line, before its label is padded.
+struct DeviceRow {
+  // The render node's label and the device's name.
+  std::string label;
+  // The share waited, when there is one.
+  std::optional<double> waiting;
+  // The figures after the label, joined by commas.
+  std::string figures;
+};
+
+// The row of `device`, among the devices of `board`.
+DeviceRow RowOf(const core::LiveDevice& device,
+                std::span<const core::LiveDevice> board) {
+  DeviceRow row{
+      .label =
+          std::format("{} {}", NodeLabel(device, board), device.named.device),
+      .waiting = WaitingShare(device),
+      .figures = {},
+  };
+  std::vector<std::string> parts;
+  if (row.waiting.has_value()) {
+    parts.push_back(std::format("{:>3.0f}% waiting", *row.waiting));
+  }
+  for (std::string part :
+       {MemoryShare(device.named),
+        std::string(ThrottledText(device.named.figures.slowdown))}) {
+    if (!part.empty()) {
+      parts.push_back(std::move(part));
+    }
+  }
+  row.figures = Joined(parts);
+  return row;
+}
+
+// The rows past kMostDeviceLines: the 7 that waited most stay, in their
+// order. Gives the line that counts the rest.
+std::string KeepThoseThatWaitedMost(std::vector<DeviceRow>& rows) {
+  constexpr std::size_t kKept = kMostDeviceLines - 1;
+  std::vector<std::size_t> by_wait(rows.size());
+  std::iota(by_wait.begin(), by_wait.end(), std::size_t{0});
+  std::ranges::stable_sort(
+      by_wait, std::ranges::greater(),
+      [&rows](std::size_t row) { return rows.at(row).waiting.value_or(-1.0); });
+  std::vector<bool> kept(rows.size());
+  std::optional<double> most_left;
+  for (std::size_t rank = 0; rank < by_wait.size(); ++rank) {
+    const std::size_t row = by_wait.at(rank);
+    if (rank < kKept) {
+      kept.at(row) = true;
+    } else if (rows.at(row).waiting.has_value()) {
+      most_left = std::max(most_left.value_or(0.0), *rows.at(row).waiting);
+    }
+  }
+  std::vector<DeviceRow> shown;
+  for (std::size_t row = 0; row < rows.size(); ++row) {
+    if (kept.at(row)) {
+      shown.push_back(std::move(rows.at(row)));
+    }
+  }
+  const std::size_t left = rows.size() - shown.size();
+  rows = std::move(shown);
+  return most_left.has_value()
+             ? std::format("… {} more devices, at most {:.0f}% waiting", left,
+                           *most_left)
+             : std::format("… {} more devices", left);
 }
 
 }  // namespace
@@ -305,6 +494,51 @@ std::string IoLine(const SampleWindow& window) {
         ResourceText(resource.name, resource.flow(older, newer, span), span);
   }
   return line;
+}
+
+bool IsNaturallyBefore(std::string_view first, std::string_view second) {
+  while (!first.empty() && !second.empty()) {
+    if (const std::strong_ordering order = CompareNextPart(first, second);
+        order != std::strong_ordering::equal) {
+      return order == std::strong_ordering::less;
+    }
+  }
+  return first.empty() && !second.empty();
+}
+
+std::vector<std::string> DeviceLines(const SampleWindow& window) {
+  const std::vector<core::LiveDevice>& board = window.newest().devices;
+  std::vector<const core::LiveDevice*> devices;
+  for (const core::LiveDevice& device : board) {
+    devices.push_back(&device);
+  }
+  std::ranges::sort(devices, [](const auto* first, const auto* second) {
+    return IsShownBefore(*first, *second);
+  });
+  if (devices.empty()) {
+    return {};
+  }
+  std::vector<DeviceRow> rows;
+  for (const core::LiveDevice* const device : devices) {
+    rows.push_back(RowOf(*device, board));
+  }
+  const std::string rest = rows.size() > kMostDeviceLines
+                               ? KeepThoseThatWaitedMost(rows)
+                               : std::string();
+  const std::size_t width =
+      std::ranges::max(rows, {}, [](const DeviceRow& row) {
+        return row.label.size();
+      }).label.size();
+  std::vector<std::string> lines;
+  for (const DeviceRow& row : rows) {
+    lines.push_back(row.figures.empty() ? row.label
+                                        : std::format("{:<{}} {}", row.label,
+                                                      width, row.figures));
+  }
+  if (!rest.empty()) {
+    lines.push_back(rest);
+  }
+  return lines;
 }
 
 }  // namespace umbra::diagnostics

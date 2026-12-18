@@ -24,6 +24,9 @@
 // those bytes equal what writing member by member gives. That is its numbers
 // one after another, with no padding.
 //
+// Optionals. An optional is a byte, then the value when the byte is 1. The
+// byte is 0 for an optional with no value.
+//
 // Strings and arrays. A string is its length in bytes, a 64-bit count, then
 // its bytes. An array is its count of elements, then its elements one after
 // another. A reader checks every count against the bytes left before it
@@ -45,6 +48,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -268,6 +272,26 @@ class WireReader {
   // See HasFailed.
   State state_ = State::kReading;
 };
+
+// An optional value of a number type: a byte, 1 when the optional holds a
+// value, then the value.
+template <typename T>
+void PutOptional(WireWriter& out, const std::optional<T>& value) {
+  out.Put<std::uint8_t>(value.has_value() ? 1 : 0);
+  if (value.has_value()) {
+    out.Put(*value);
+  }
+}
+
+template <typename T>
+std::optional<T> GetOptional(WireReader& wire) {
+  const auto has = wire.Get<std::uint8_t>();
+  if (has > 1) {
+    wire.Fail();
+    return std::nullopt;
+  }
+  return has == 1 ? std::optional(wire.Get<T>()) : std::nullopt;
+}
 
 }  // namespace umbra::remote::internal
 

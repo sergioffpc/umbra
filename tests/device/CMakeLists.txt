@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 
-# The light record of the GPU's programs is made by host code that needs no
-# GPU: its test builds those sources itself, so that it runs where the GPU
-# module is not built.
+# The light record of the GPU's programs, and the GPU's NVML figures, are made
+# by host code that needs no GPU: their tests build those sources themselves,
+# so that they run where the GPU module is not built.
 umbra_add_test(
   umbra_device_tests
   SOURCES
@@ -20,10 +20,12 @@ umbra_add_test(
   embree_memory_test.cc
   film_layout_test.cc
   gpu/light_record_test.cc
+  gpu/nvml_test.cc
   id_fault_test.cc
   id_table_test.cc
   image_test.cc
   "${PROJECT_SOURCE_DIR}/src/device/gpu/backend/light_record.cc"
+  "${PROJECT_SOURCE_DIR}/src/device/gpu/backend/nvml.cc"
   "${PROJECT_SOURCE_DIR}/src/device/gpu/backend/rows.cc"
   DEPENDS
   device

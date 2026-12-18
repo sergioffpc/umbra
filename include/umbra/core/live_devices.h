@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// What each render device says of itself while it renders, as the live
+// progress shows it under a render phase
+// (docs/adr/0074-the-progress-shows-the-machines-io.md). A device that
+// waits for passes, or one whose clocks slow down from heat or a power cap,
+// shows nothing else while the render runs.
+//
+// The figures, each absent when the device cannot read it:
+//
+// - The time the device waited for passes, summed over every product it
+//   rendered. A render node's device waits for the coordinator's blocks.
+//   The share of the last second it waited is the growth of this sum over
+//   that second.
+// - Its memory in use and its total: the NUMA node's RAM for a CPU device,
+//   the VRAM for a GPU device.
+// - Why its clocks are slowed down, if they are.
+//
+// A GPU's occupancy is no figure. It is near 100% by design, and counts a
+// small kernel as busy.
+//
+// The board holds the figures last heard of every render node's devices.
+// A render node posts its own at each heartbeat. The coordinator posts each
+// render node's as the heartbeat arrives, and forgets a render node that is
+// gone. The app reads the board to draw the device lines. Core only holds
+// the figures; the app presents them (docs/adr/0061-core-reports-
+// diagnostics-the-app-presents-them.md).
+
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "umbra/core/quantity.h"
+#include "umbra/core/safety.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::core {
+
+// Why a device's clocks are slowed down.
+enum class Slowdown : std::uint8_t {
+  // They are not.
+  kNone,
+  // The device is too hot.
+  kThermal,
+  // The device reached its power cap, or a power brake holds it.
+  kPower,
+};
+
+// What a device's memory figures count.
+enum class DeviceMemory : std::uint8_t {
+  // The RAM of a CPU device's NUMA node.
+  kRam,
+  // A GPU's own memory.
+  kVram,
+};
+
+// A device's figures at one instant.
+struct LiveFigures {
+  // The time the device waited for passes, since it was made.
+  std::optional<std::chrono::nanoseconds> waited;
+  // The memory in use, and the memory there is.
+  std::optional<Bytes> memory_used;
+  std::optional<Bytes> memory_total;
+  // Why its clocks are slowed down, or kNone.
+  std::optional<Slowdown> slowdown;
+};
+
+// The time a device waited for passes, summed over every product it
+// rendered. The device's thread adds to it after each wait. Any thread
+// reads it at any time: the adds and the read are relaxed atomics.
+class WaitClock {
+ public:
+  // Adds `wait`.
+  void Add(std::chrono::steady_clock::duration wait) {
+    nanoseconds_.fetch_add(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(wait).count(),
+        std::memory_order_relaxed);
+  }
+
+  // The time added so far.
+  [[nodiscard]] std::chrono::nanoseconds Total() const {
+    return std::chrono::nanoseconds(
+        nanoseconds_.load(std::memory_order_relaxed));
+  }
+
+ private:
+  // The sum, in nanoseconds.
+  std::atomic<std::int64_t> nanoseconds_{0};
+};
+
+// One device of a render node, with what it measures of itself.
+struct NamedFigures {
+  // The device's name on its render node: "cpu0", "gpu1".
+  std::string device;
+  // What its memory figures count.
+  DeviceMemory memory = DeviceMemory::kRam;
+  // Its figures.
+  LiveFigures figures;
+};
+
+// A device's time waited, as one heartbeat heard it.
+struct HeardWait {
+  // The time waited, when the device measures it.
+  std::optional<std::chrono::nanoseconds> waited;
+  // When the heartbeat was heard.
+  std::chrono::steady_clock::time_point heard;
+};
+
+// One device on the board.
+struct LiveDevice {
+  // The render node's host name, and its number in the run. A render node
+  // that posts its own devices has number 0.
+  std::string node;
+  std::uint32_t node_number = 0;
+  // The device and its figures.
+  NamedFigures named;
+  // When the figures were heard.
+  std::chrono::steady_clock::time_point heard;
+  // The device's wait at the heartbeat before, which the share waited
+  // measures from. None at the render node's first heartbeat.
+  std::optional<HeardWait> before;
+};
+
+// Puts `devices` on the board as the devices of render node `node_number`,
+// on host `node`, heard at `heard`. They replace the render node's devices
+// heard before, and keep each device's wait of then as its `before`.
+void PostLiveDevices(std::uint32_t node_number, std::string_view node,
+                     std::span<const NamedFigures> devices,
+                     std::chrono::steady_clock::time_point heard);
+
+// Takes the devices of render node `node_number` off the board.
+void ForgetLiveDevices(std::uint32_t node_number);
+
+// Every device on the board, in no set order.
+[[nodiscard]] std::vector<LiveDevice> ReadLiveDevices();
+
+}  // namespace umbra::core
+
+UMBRA_ASSUME_NONNULL_END

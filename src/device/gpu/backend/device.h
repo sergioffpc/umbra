@@ -82,6 +82,9 @@ class ModuleDevice {
   // - its GAS builds and refits.
   [[nodiscard]] backend::Result<void> Commit(const device::ChangeSet& changes);
 
+  // The GPU's CUDA ordinal.
+  [[nodiscard]] int ordinal() const { return ordinal_; }
+
   // The figures of the last commit. A commit that failed has the figures
   // of the work it did before it failed.
   [[nodiscard]] const device::CommitFigures& last_commit() const

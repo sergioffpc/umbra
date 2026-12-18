@@ -32,6 +32,7 @@
 #include <utility>
 
 #include "device.h"
+#include "nvml.h"
 #include "support.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
@@ -256,6 +257,28 @@ void LastCommit(const ModuleDevice* const gpu,
   *figures = gpu->last_commit();
 }
 
+// Reads the VRAM and the slowdown of `gpu` from NVML. The figures are
+// unread without NVML, or without the GPU's PCI address.
+void LiveFigures(const ModuleDevice* const gpu,
+                 ModuleLiveFigures* const figures) {
+  decltype(GpuDescription::pci_bus_id) bus_id{};
+  if (!ext::cuda::PciBusId(gpu->ordinal(), bus_id, "cannot read its bus id")
+           .has_value()) {
+    *figures = {};
+    return;
+  }
+  const core::LiveFigures read = ReadLiveFigures(LoadedNvml(), TextOf(bus_id));
+  *figures = {
+      .memory_state = read.memory_used.has_value() ? FigureRead::kRead
+                                                   : FigureRead::kUnread,
+      .memory_used = read.memory_used.value_or(core::Bytes(0)).Value(),
+      .memory_total = read.memory_total.value_or(core::Bytes(0)).Value(),
+      .slowdown_state =
+          read.slowdown.has_value() ? FigureRead::kRead : FigureRead::kUnread,
+      .slowdown = read.slowdown.value_or(core::Slowdown::kNone),
+  };
+}
+
 // The module's table, which umbra_gpu_module hands the loader. It holds the
 // ABI version, which the loader checks before any call, and the entries.
 constexpr ModuleApi kApi{
@@ -269,6 +292,7 @@ constexpr ModuleApi kApi{
     .render_passes = RenderPasses,
     .copy_film = CopyFilm,
     .commit_figures = LastCommit,
+    .live_figures = LiveFigures,
 };
 
 }  // namespace

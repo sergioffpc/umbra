@@ -38,8 +38,11 @@
 
 #pragma once
 
+#include <cstddef>
 #include <deque>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "umbra/core/machine_sample.h"
 #include "umbra/core/safety.h"
@@ -87,6 +90,36 @@ class SampleWindow {
 // The IO line of `window`: its resources, separated by " · ". It is empty
 // when no resource had traffic, or while the window holds one sample.
 [[nodiscard]] std::string IoLine(const SampleWindow& window);
+
+// The most device lines drawn. Past it, the devices that waited most fill
+// all but the last line, which counts the rest.
+inline constexpr std::size_t kMostDeviceLines = 8;
+
+// The lines of the render devices on the board, one each, in the window's
+// newest sample:
+//
+//   render-01 cpu1   3% waiting, ram 62%, throttled: thermal
+//   render-02 gpu0  48% waiting, vram 29%
+//
+// The render nodes go by name in natural order, then by number. Two render
+// nodes of one name take their numbers after it: "render-01#3". Within a
+// render node, the CPU devices go first, then the GPU devices, each by
+// index. Each line shows:
+// - "N% waiting": the share of the time between the device's last two
+//   heartbeats that it waited for passes. A device heard once has none
+//   yet;
+// - "ram N%" or "vram N%": its memory in use, over its total;
+// - "throttled: thermal" or "throttled: power", only when its clocks are
+//   slowed down.
+// Past kMostDeviceLines devices, the 7 that waited most show, in the same
+// order, then "… K more devices, at most P% waiting".
+[[nodiscard]] std::vector<std::string> DeviceLines(const SampleWindow& window);
+
+// Whether `first` goes before `second` in natural order: digits compare as
+// numbers, by value, and the rest by character. "render-2" goes before
+// "render-10".
+[[nodiscard]] bool IsNaturallyBefore(std::string_view first,
+                                     std::string_view second);
 
 }  // namespace umbra::diagnostics
 

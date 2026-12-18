@@ -55,6 +55,7 @@
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/coordinator/product_film.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/film_layout.h"
@@ -68,6 +69,16 @@ namespace {
 
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
+
+// Puts the live figures of `member`'s devices on the process's board, for
+// the progress's device lines (include/umbra/core/live_devices.h). The
+// figures go by the devices' order at the join.
+void PostDevicesOf(const Member& member,
+                   std::span<const core::LiveFigures> figures) {
+  core::PostLiveDevices(member.figures.number, member.figures.host,
+                        remote::NamedFiguresOf(member.figures.devices, figures),
+                        std::chrono::steady_clock::now());
+}
 
 }  // namespace
 
@@ -460,6 +471,7 @@ std::expected<void, Fault> FramePasses::Hear(
   if (!heartbeat.has_value()) {
     return std::unexpected(Fault(heartbeat.error().message()));
   }
+  PostDevicesOf(member, heartbeat->devices);
   if (heartbeat->frame != frame_) {
     return {};
   }

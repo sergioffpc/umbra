@@ -22,7 +22,8 @@
 // 3. CreateDevice has the module make a device on a GPU. It wraps that
 //    device in a device::Device, which destroys it through the module. After
 //    each commit, the device has the module hand back the commit's figures.
-//    It keeps them for the render delegate to read.
+//    It keeps them for the render delegate to read. It has the module read
+//    the GPU's live figures from NVML when the live progress asks.
 // 4. The device renders a product:
 //    a. It prepares the product once.
 //    b. It takes batches of about device::kBatchTarget from the counter.
@@ -53,6 +54,7 @@
 
 #include "umbra/core/cpu_topology.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
@@ -157,6 +159,21 @@ GpuDevice DeviceOf(const GpuDescription& gpu) {
   };
 }
 
+// The figures `read` gives, each absent when the module could not read it.
+core::LiveFigures LiveFiguresOf(const ModuleLiveFigures& read) {
+  const bool has_memory = read.memory_state == FigureRead::kRead;
+  return {
+      .waited = std::nullopt,
+      .memory_used = has_memory ? std::optional(core::Bytes(read.memory_used))
+                                : std::nullopt,
+      .memory_total = has_memory ? std::optional(core::Bytes(read.memory_total))
+                                 : std::nullopt,
+      .slowdown = read.slowdown_state == FigureRead::kRead
+                      ? std::optional(read.slowdown)
+                      : std::nullopt,
+  };
+}
+
 // A device on a GPU that the module holds. Each call goes through the
 // module's functions.
 class ModuleBackedDevice final : public device::Device {
@@ -242,6 +259,13 @@ class ModuleBackedDevice final : public device::Device {
   std::string name_;
   // What the module counted of the last commit.
   device::CommitFigures last_commit_;
+
+  // The GPU's VRAM and slowdown, as the module reads them from NVML.
+  [[nodiscard]] core::LiveFigures HardwareFigures() const override {
+    ModuleLiveFigures read;
+    api_->live_figures(held_, &read);
+    return LiveFiguresOf(read);
+  }
 };
 
 }  // namespace

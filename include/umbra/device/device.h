@@ -53,6 +53,7 @@
 #include <vector>
 
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/change_set.h"
@@ -148,6 +149,27 @@ class Device {
   [[nodiscard]] virtual std::expected<void, core::Error> Render(
       const FrameParameters& frame, PassCounter& passes, HostFilm& film,
       BatchLog& batches) = 0;
+
+  // The time the device waited for passes, over every product it rendered.
+  // The render has each product's BatchLog add its waits to it
+  // (BatchLog::CountWaitsIn).
+  [[nodiscard]] core::WaitClock& waits() UMBRA_LIFETIMEBOUND { return waits_; }
+
+  // What the device says of itself now, for the live progress
+  // (include/umbra/core/live_devices.h): the time it waited, and what
+  // HardwareFigures reads. Any thread calls it at any time, even while the
+  // device renders.
+  [[nodiscard]] core::LiveFigures live() const;
+
+ protected:
+  // The device's memory and slowdown, as its hardware says them now. Any
+  // thread calls it at any time. None by default, for a device that reads
+  // nothing.
+  [[nodiscard]] virtual core::LiveFigures HardwareFigures() const;
+
+ private:
+  // See waits().
+  core::WaitClock waits_;
 };
 
 }  // namespace umbra::device

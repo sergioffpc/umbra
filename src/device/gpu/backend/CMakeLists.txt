@@ -13,7 +13,7 @@ find_package(OpenQMC CONFIG REQUIRED)
 
 umbra_add_loadable_module(umbra_device_gpu_backend
   SOURCES module.cc accel.cc device.cc held.cc instances.cc light.cc
-          light_record.cc pipeline.cc prototype.cc render.cc rows.cc
+          light_record.cc nvml.cc pipeline.cc prototype.cc render.cc rows.cc
           support.cc
           # The decision to refit or rebuild a prototype's GAS, the base
           # color of each material, resolved as it is committed, the camera
@@ -31,7 +31,7 @@ umbra_add_loadable_module(umbra_device_gpu_backend
   HEADERS camera core device film integrator light material math sampling
           spectrum
   LINK umbra::ext::cuda umbra::ext::optix Imath::Imath OpenQMC::OpenQMC
-       umbra_spectral_tables)
+       umbra_spectral_tables ${CMAKE_DL_LIBS})
 set_target_properties(umbra_device_gpu_backend PROPERTIES
   OUTPUT_NAME umbra-gpu
   LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib")

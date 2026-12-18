@@ -57,6 +57,8 @@
 #include "umbra/camera/camera_rays.h"
 #include "umbra/camera/frame_camera.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
+#include "umbra/core/node_figures.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/change_set.h"
@@ -97,7 +99,8 @@ std::uint64_t WorkingBytes(const internal::RenderState& render) {
 struct CpuDevice::State {
   State(int node, std::int32_t tile_size)
       : name(device::DeviceName(device::DeviceKind::kCpu, node)),
-        arena(node, name, embree_memory) {
+        arena(node, name, embree_memory),
+        meter(node) {
     internal::MonitorEmbreeMemory(embree);
     arena.Execute([this, tile_size] {
       render = internal::MakeRenderState(name, tile_size);
@@ -120,6 +123,8 @@ struct CpuDevice::State {
   std::unique_ptr<internal::RenderState> render;
   // What its last commit did.
   device::CommitFigures last_commit;
+  // Reads the node's memory and slowdown, for the live progress.
+  core::NodeMeter meter;
 };
 
 CpuDevice::CpuDevice(int node, std::int32_t tile_size)
@@ -168,6 +173,10 @@ std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
 
 device::CommitFigures CpuDevice::last_commit() const {
   return state_->last_commit;
+}
+
+core::LiveFigures CpuDevice::HardwareFigures() const {
+  return state_->meter.Read();
 }
 
 std::expected<void, Error> CpuDevice::Render(

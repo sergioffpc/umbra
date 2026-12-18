@@ -74,6 +74,11 @@ Public headers (`include/umbra/core/`):
 
     `src/core/cgroup.h` finds and parses the cgroup's files once, for
     `system_figures.h`, `io_wait.h` and `machine_sample.h`.
+  - `live_devices.h`: the board of the render devices' live figures: the
+    time each waited for passes, its memory and its slowdown. Render nodes
+    and the coordinator post to it, and the app's progress draws it.
+  - `node_figures.h`: a NUMA node's live figures for its CPU device: its
+    memory, from the node's meminfo, and its cores' thermal throttling.
   - `cpu_topology.h`: the CPUs of each NUMA node, read from sysfs. It
     gives the model, the cores, the threads, the memory and the caches.
     It groups the cores by their cache sizes. It also gives the CPU's

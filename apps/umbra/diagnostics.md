@@ -259,6 +259,51 @@ runs the render node it starts. `umbra join` shows the render node's
 machine. The line refreshes every 100 ms, and goes when the phase writes
 its last line. Off a terminal, and with `-q`, it never shows.
 
+### The render devices under a render phase
+
+On a terminal, a phase that renders a product (`Rendering <file>`) shows a
+line for each device of the run, below the machine's lines:
+
+```text
+Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
+  render-01 cpu1   3% waiting, ram 62%, throttled: thermal
+  render-02 gpu0  48% waiting, vram 29%
+```
+
+Each line names the render node by its host name, then the device. When
+two render nodes share a host name, each takes its number after it:
+`render-01#3`. Then come the device's figures:
+
+- `N% waiting`: the share of the last second the device waited for passes.
+  A device that waits lacks work: the coordinator, the network or the
+  render node's other devices hold it back. A device heard once has none
+  yet.
+- `ram N%` or `vram N%`: the memory in use over the memory there is. For a
+  CPU device, it is the RAM of its NUMA node, page cache included. For a
+  GPU device, it is the GPU's VRAM.
+- `throttled: thermal` or `throttled: power`: the device's clocks are
+  slowed down by heat, or by the GPU's power cap or power brake. A CPU
+  device says `thermal` when its node's cores were throttled since the last
+  heartbeat, on x86 alone. Nothing shows while the clocks run free.
+
+A figure the device cannot read is left out: a GPU's memory and slowdown
+need the driver's NVML (`libnvidia-ml.so.1`), and a CPU's slowdown needs
+x86's throttle counts.
+
+The lines go by render node, in the natural order of their names
+(`render-2` before `render-10`), then within a render node the CPU devices
+before the GPU devices, each by index. The order holds from one redraw to
+the next. At most 8 lines show. Past 8 devices, the 7 that waited most
+show, in the same order, and a last line counts the rest:
+`… 3 more devices, at most 2% waiting`.
+
+Each render node sends its devices' figures to the coordinator every
+second, with its heartbeat. `umbra render` shows the devices of every
+render node, the one it forks and remote ones alike. `umbra join` shows its
+own. Off a terminal, and with `-q`, the lines never show.
+
 ## Reporting a render's figures
 
 Every render writes the figures of each frame to a file of its own, for a

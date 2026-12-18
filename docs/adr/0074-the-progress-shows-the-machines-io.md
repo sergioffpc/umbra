@@ -108,6 +108,55 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
 system figures use, and the app computes the shares from the same window
 of samples as the IO line.
 
+## Render devices
+
+A render that waits on one device, or on one render node, shows only after
+the run, in the report's waits for each device. A GPU slowed by heat or by
+its power cap shows nowhere. The machine's lines cannot tell these apart:
+they show one machine, and the devices of every render node render for the
+coordinator.
+
+So under a render phase (`Rendering <file>`), below the machine's lines,
+a line for each device of the run:
+
+```text
+Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
+  render-01 cpu1   3% waiting, ram 62%, throttled: thermal
+  render-02 gpu0  48% waiting, vram 29%
+```
+
+- **Figures.** The device interface gives each figure, each optional:
+  - `N% waiting`: the time the device waited for passes over the last
+    second. umbra measures it itself, as the report's waits.
+  - `ram N%` or `vram N%`: the memory in use over the total. A CPU device's
+    is its NUMA node's `MemUsed` and `MemTotal`, from
+    `/sys/devices/system/node/node<N>/meminfo`. A GPU device's is its VRAM,
+    from NVML.
+  - `throttled: <reason>`: `thermal` when a CPU node's cores'
+    `thermal_throttle/core_throttle_count` grew since the last read, on x86
+    alone. A GPU's is `thermal` for NVML's thermal clock event reasons, and
+    `power` for its power cap or power brake. Nothing shows without a
+    reason.
+- **Heartbeat.** Each render node's heartbeat carries its devices' figures
+  every second. The coordinator keeps the last of each device of each
+  render node, on a board in `core`, and forgets a render node that is
+  gone. `umbra render` shows every render node's devices, remote ones
+  included. `umbra join` shows its own.
+- **NVML.** The GPU module loads `libnvidia-ml.so.1` with `dlopen`, so a
+  machine without it still renders, without the GPU's memory and slowdown.
+- **Order.** By render node, then device, never mixing them. Render nodes go
+  by host name in natural order (`render-2` before `render-10`), then by
+  number. Within a render node, the CPU devices go first, then the GPU
+  devices, each by index. The order holds across redraws.
+- **Names.** A render node is named by its host name. Two render nodes of
+  one name take their numbers after it: `render-01#3`.
+- **Limit.** At most 8 lines. Past 8 devices, the 7 that waited most show,
+  in the same order, then `… K more devices, at most P% waiting`.
+- **As the other lines.** A terminal only, nothing with `--quiet`, a figure
+  without a source left out. The report and the hints do not change.
+
 ## Considered options
 
 - **umbra's own IO only, from `getrusage`.** A disk another process keeps
@@ -117,9 +166,18 @@ of samples as the IO line.
 - **The figures in the stats report.** The report tells after the run. The
   line tells while the phase runs, when a person can still act. Recording
   the figures in the report is a decision of its own.
-- **Remote render nodes' figures on the coordinator's terminal.** The
-  protocol would carry them in every heartbeat. Each render node's terminal
-  shows its own machine already.
+- **Remote render nodes' machine figures on the coordinator's terminal.**
+  The protocol would carry them in every heartbeat. Each render node's
+  terminal shows its own machine already. The devices' figures are
+  different: they say which device holds the run back, which only the
+  coordinator sees across render nodes. So the heartbeat carries those.
+- **A GPU's occupancy.** It is near 100% by design, and counts a small
+  kernel as busy. The time waited says whether the GPU lacks work.
+- **Devices ordered by their wait.** The lines would jump at each redraw,
+  and a device would be hard to follow. The wait chooses only which
+  devices show past the limit.
+- **NVML linked.** umbra would not start on a machine without the
+  driver's NVML.
 - **Three resources: the disks, the mounts and the cluster's link.** The
   line grows long, and a phase mostly uses one of the mounts and the link.
   The hints at the end of a run tell the two apart.
@@ -147,4 +205,7 @@ of samples as the IO line.
 - A process that shares the terminal and writes on it while the line shows
   may leave its line among the lines drawn in place, until they scroll. The
   render node that `umbra render` forks writes only its warnings there.
-- `apps/umbra/README.md` and `apps/umbra/diagnostics.md` describe the line.
+- Each heartbeat grows by a few bytes for each device.
+- The GPU module reads NVML once a second for each GPU, on the render
+  node's heartbeat thread.
+- `apps/umbra/README.md` and `apps/umbra/diagnostics.md` describe the lines.

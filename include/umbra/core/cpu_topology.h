@@ -122,6 +122,10 @@ struct CpuNode {
   std::vector<CoreGroup> core_groups;
 };
 
+// The CPUs of a sysfs CPU list ("0-3,32-35"), in order. Malformed ranges
+// are skipped.
+[[nodiscard]] std::vector<int> ParseCpuList(std::string_view list);
+
 // Reads the machine's NUMA nodes with CPUs, in node order. It reads sysfs
 // and procfs under `root`: "/" on a running system, or a test's own tree. A
 // machine without NUMA in sysfs is one node, 0. It fails with kUnavailable

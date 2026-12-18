@@ -91,6 +91,7 @@
 #include "thread_stacks.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/log.h"
 #include "umbra/core/machine_sample.h"
 #include "umbra/core/quantity.h"
@@ -137,7 +138,9 @@ bool HasTraceThreshold(const LogSettings& settings) {
 
 // Reads the machine's counters for the lines under a phase's line. The
 // connections' counters are the sums over this process's connections: to its
-// render nodes, the forked one included, or to its coordinator.
+// render nodes, the forked one included, or to its coordinator. The render
+// devices are those on the board: every render node's for the coordinator,
+// and its own for a render node.
 umbra::core::MachineSample ReadMachine() {
   // The sampler finds its files at the first read, on the progress's
   // thread.
@@ -151,6 +154,7 @@ umbra::core::MachineSample ReadMachine() {
       .blocked = std::chrono::duration_cast<std::chrono::microseconds>(
           link.send_stalled),
   };
+  sample.devices = umbra::core::ReadLiveDevices();
   return sample;
 }
 

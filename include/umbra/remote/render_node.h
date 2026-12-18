@@ -191,6 +191,7 @@
 
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/product_passes.h"
 #include "umbra/remote/liveness.h"
@@ -271,6 +272,14 @@ class NodeStage {
   // The figures of opening the stage. A stage that measures nothing gives
   // them empty, as this default does.
   [[nodiscard]] virtual render::LoadStatistics LoadFigures() const {
+    return {};
+  }
+
+  // What each device says of itself now, in the devices' order
+  // (include/umbra/core/live_devices.h). The heartbeat thread calls it,
+  // while the devices render. A stage that measures nothing gives none, as
+  // this default does.
+  [[nodiscard]] virtual std::vector<core::LiveFigures> LiveFigures() const {
     return {};
   }
 };

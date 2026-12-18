@@ -11,7 +11,9 @@
 // - the share of the time blocked, capped at 100%, and left out without a
 //   source;
 // - a resource left out until it has had traffic since the phase began;
-// - the window of the last second, over a ring of samples.
+// - the window of the last second, over a ring of samples;
+// - the device lines: their order, their names, the figures each leaves out,
+//   and the limit of 8 lines.
 
 #include "machine_lines.h"
 
@@ -19,9 +21,14 @@
 
 #include <chrono>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
+#include "umbra/core/live_devices.h"
 #include "umbra/core/machine_sample.h"
 #include "umbra/core/quantity.h"
 
@@ -31,11 +38,16 @@ namespace {
 using std::chrono::microseconds;
 using std::chrono::milliseconds;
 using ::umbra::core::CpuCounters;
+using ::umbra::core::DeviceMemory;
 using ::umbra::core::IoCounters;
+using ::umbra::core::LiveDevice;
 using ::umbra::core::MachineSample;
 using ::umbra::core::MemoryCounters;
+using ::umbra::core::Slowdown;
 using ::umbra::diagnostics::CpuMemoryLine;
+using ::umbra::diagnostics::DeviceLines;
 using ::umbra::diagnostics::IoLine;
+using ::umbra::diagnostics::IsNaturallyBefore;
 using ::umbra::diagnostics::SampleWindow;
 using Clock = std::chrono::steady_clock;
 
@@ -55,7 +67,8 @@ MachineSample At(milliseconds after) {
           .network_mounts = {},
           .cluster_link = {},
           .cpu = {},
-          .memory = {}};
+          .memory = {},
+          .devices = {}};
 }
 
 TEST(IoLine, ShowsEachResourceWithItsRatesAndItsShareBlocked) {
@@ -264,6 +277,178 @@ TEST(CpuMemoryLine, CapsTheSharesAt100Percent) {
   window.Add(last);
 
   EXPECT_EQ(CpuMemoryLine(window), "cpu 100% busy");
+}
+
+// Device `device` of render node `number` on `node`, heard at `heard` past
+// kStart, having waited `waited` in all.
+LiveDevice Device(std::string_view node, std::uint32_t number,
+                  std::string_view device, milliseconds heard,
+                  milliseconds waited) {
+  return {.node = std::string(node),
+          .node_number = number,
+          .named = {.device = std::string(device),
+                    .memory = device.starts_with("gpu") ? DeviceMemory::kVram
+                                                        : DeviceMemory::kRam,
+                    .figures = {.waited = waited,
+                                .memory_used = std::nullopt,
+                                .memory_total = std::nullopt,
+                                .slowdown = std::nullopt}},
+          .heard = kStart + heard,
+          .before = std::nullopt};
+}
+
+// A window whose newest sample holds `after`, each device with its wait in
+// `before` as the heartbeat before, as the board keeps it.
+SampleWindow DevicesWindow(const std::vector<LiveDevice>& before,
+                           std::vector<LiveDevice> after) {
+  for (LiveDevice& device : after) {
+    for (const LiveDevice& earlier : before) {
+      if (earlier.node_number == device.node_number &&
+          earlier.named.device == device.named.device) {
+        device.before = core::HeardWait{.waited = earlier.named.figures.waited,
+                                        .heard = earlier.heard};
+      }
+    }
+  }
+  MachineSample last = At(milliseconds(1000));
+  last.devices = std::move(after);
+  return SampleWindow(last);
+}
+
+// The share waited is the growth of the time waited over the time between
+// two heartbeats. The memory is used over total, named for its kind, and
+// the slowdown shows only with a reason.
+TEST(DeviceLines, ShowsEachDevicesShareWaitedMemoryAndSlowdown) {
+  LiveDevice cpu =
+      Device("render-01", 1, "cpu1", milliseconds(1000), milliseconds(530));
+  cpu.named.figures.memory_used = core::Bytes(62);
+  cpu.named.figures.memory_total = core::Bytes(100);
+  cpu.named.figures.slowdown = Slowdown::kThermal;
+  LiveDevice gpu =
+      Device("render-02", 2, "gpu0", milliseconds(1000), milliseconds(980));
+  gpu.named.figures.memory_used = core::Bytes(29);
+  gpu.named.figures.memory_total = core::Bytes(100);
+  gpu.named.figures.slowdown = Slowdown::kNone;
+  const SampleWindow window = DevicesWindow(
+      {Device("render-01", 1, "cpu1", milliseconds(0), milliseconds(500)),
+       Device("render-02", 2, "gpu0", milliseconds(0), milliseconds(500))},
+      {cpu, gpu});
+
+  EXPECT_EQ(DeviceLines(window),
+            (std::vector<std::string>{
+                "render-01 cpu1   3% waiting, ram 62%, throttled: thermal",
+                "render-02 gpu0  48% waiting, vram 29%"}));
+}
+
+// A device heard once has no share yet, and one without memory figures
+// shows none. A device with no figure at all shows its name alone.
+TEST(DeviceLines, LeavesOutTheFiguresADeviceLacks) {
+  LiveDevice power =
+      Device("render-01", 1, "gpu0", milliseconds(1000), milliseconds(0));
+  power.named.figures.waited = std::nullopt;
+  power.named.figures.slowdown = Slowdown::kPower;
+  LiveDevice silent =
+      Device("render-01", 1, "gpu1", milliseconds(1000), milliseconds(0));
+  silent.named.figures.waited = std::nullopt;
+  const SampleWindow window = DevicesWindow(
+      {},
+      {power, silent,
+       Device("render-01", 1, "cpu0", milliseconds(1000), milliseconds(0))});
+
+  EXPECT_EQ(DeviceLines(window), (std::vector<std::string>{"render-01 cpu0",
+                                                           "render-01 gpu0 "
+                                                           "throttled: power",
+                                                           "render-01 gpu1"}));
+}
+
+// Render nodes go by name in natural order, then by number. Within one, the
+// CPU devices go before the GPU devices, each by index. Two render nodes of
+// one name take their numbers after it.
+TEST(DeviceLines, OrdersByRenderNodeThenDeviceAndNamesTwinsByNumber) {
+  const auto devices = [](milliseconds heard) {
+    return std::vector<LiveDevice>{
+        Device("render-10", 4, "cpu0", heard, milliseconds(0)),
+        Device("render-2", 5, "gpu10", heard, milliseconds(0)),
+        Device("render-2", 5, "gpu2", heard, milliseconds(0)),
+        Device("render-2", 3, "cpu0", heard, milliseconds(0)),
+        Device("render-2", 5, "cpu1", heard, milliseconds(0)),
+    };
+  };
+  const SampleWindow window =
+      DevicesWindow(devices(milliseconds(0)), devices(milliseconds(1000)));
+
+  EXPECT_EQ(DeviceLines(window), (std::vector<std::string>{
+                                     "render-2#3 cpu0    0% waiting",
+                                     "render-2#5 cpu1    0% waiting",
+                                     "render-2#5 gpu2    0% waiting",
+                                     "render-2#5 gpu10   0% waiting",
+                                     "render-10 cpu0     0% waiting",
+                                 }));
+}
+
+// Past 8 devices, the 7 that waited most show, in the same order, and a
+// last line counts the rest and their largest share.
+TEST(DeviceLines, ShowsTheSevenThatWaitedMostPastEight) {
+  std::vector<LiveDevice> before;
+  std::vector<LiveDevice> after;
+  for (std::uint32_t node = 1; node <= 10; ++node) {
+    const std::string name = std::format("render-{:02}", node);
+    before.push_back(
+        Device(name, node, "cpu0", milliseconds(0), milliseconds(0)));
+    after.push_back(Device(name, node, "cpu0", milliseconds(1000),
+                           milliseconds(10 * node)));
+  }
+  const SampleWindow window = DevicesWindow(before, after);
+
+  EXPECT_EQ(DeviceLines(window), (std::vector<std::string>{
+                                     "render-04 cpu0   4% waiting",
+                                     "render-05 cpu0   5% waiting",
+                                     "render-06 cpu0   6% waiting",
+                                     "render-07 cpu0   7% waiting",
+                                     "render-08 cpu0   8% waiting",
+                                     "render-09 cpu0   9% waiting",
+                                     "render-10 cpu0  10% waiting",
+                                     "… 3 more devices, at most 3% waiting",
+                                 }));
+}
+
+TEST(DeviceLines, IsEmptyWithoutDevices) {
+  const SampleWindow window = DevicesWindow({}, {});
+
+  EXPECT_TRUE(DeviceLines(window).empty());
+}
+
+// Numbers in names compare by value, and the rest by character.
+// Two render nodes whose names natural order holds equal never mix: their
+// characters order them, and each keeps its number's devices together.
+TEST(DeviceLines, KeepsApartRenderNodesNaturalOrderHoldsEqual) {
+  const auto devices = [](milliseconds heard) {
+    return std::vector<LiveDevice>{
+        Device("render-1", 2, "cpu0", heard, milliseconds(0)),
+        Device("render-01", 1, "cpu1", heard, milliseconds(0)),
+        Device("render-1", 2, "cpu1", heard, milliseconds(0)),
+        Device("render-01", 1, "cpu0", heard, milliseconds(0)),
+    };
+  };
+  const SampleWindow window =
+      DevicesWindow(devices(milliseconds(0)), devices(milliseconds(1000)));
+
+  EXPECT_EQ(DeviceLines(window), (std::vector<std::string>{
+                                     "render-01 cpu0   0% waiting",
+                                     "render-01 cpu1   0% waiting",
+                                     "render-1 cpu0    0% waiting",
+                                     "render-1 cpu1    0% waiting",
+                                 }));
+}
+
+TEST(IsNaturallyBefore, ComparesTheNumbersInNamesByValue) {
+  EXPECT_TRUE(IsNaturallyBefore("render-2", "render-10"));
+  EXPECT_FALSE(IsNaturallyBefore("render-10", "render-2"));
+  EXPECT_TRUE(IsNaturallyBefore("cpu1", "gpu0"));
+  EXPECT_TRUE(IsNaturallyBefore("gpu2", "gpu10"));
+  EXPECT_TRUE(IsNaturallyBefore("render-02", "render-3"));
+  EXPECT_FALSE(IsNaturallyBefore("render-2", "render-2"));
+  EXPECT_TRUE(IsNaturallyBefore("render", "render-1"));
 }
 
 }  // namespace

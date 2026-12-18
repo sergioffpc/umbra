@@ -69,6 +69,9 @@ constexpr std::chrono::milliseconds kInterval{100};
 constexpr std::uint64_t kPercent = 100;
 // The lines that a phase writes off a terminal: one at every 10%.
 constexpr std::uint64_t kStepsPerPhase = 10;
+// How the name of a phase that renders a product begins: "Rendering
+// cornell_box.exr".
+constexpr std::string_view kRenderPhase = "Rendering ";
 
 // Where phases are shown.
 enum class Output : std::uint8_t {
@@ -211,7 +214,8 @@ class ShownPhase {
   }
 
   // Reads the machine's counters into the window, and returns the lines
-  // that show them. There are none without a reader.
+  // that show them. There are none without a reader. A render phase shows
+  // the render devices' lines too.
   std::vector<std::string> MachineLines() {
     if (machine_ == nullptr) {
       return {};
@@ -226,6 +230,11 @@ class ShownPhase {
     for (std::string line : {CpuMemoryLine(*window_), IoLine(*window_)}) {
       if (!line.empty()) {
         lines.push_back("  " + std::move(line));
+      }
+    }
+    if (phase_.name().starts_with(kRenderPhase)) {
+      for (const std::string& line : DeviceLines(*window_)) {
+        lines.push_back("  " + line);
       }
     }
     return lines;

@@ -37,6 +37,7 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
@@ -78,10 +79,18 @@ DeviceProductFigures ProductFiguresOf(
   };
 }
 
+// Puts the live figures of `node`'s devices on the process's board, as
+// render node 0.
+void PostOwnDevices(const RenderNode& node,
+                    std::span<const core::LiveFigures> figures) {
+  core::PostLiveDevices(0, node.host, NamedFiguresOf(node.devices, figures),
+                        std::chrono::steady_clock::now());
+}
+
 }  // namespace
 
-void Beat(const std::stop_token& stop, Outbox& outbox, const FrameFeeds& feeds,
-          const Clock& clock) {
+void Beat(const std::stop_token& stop, Outbox& outbox,
+          const BeatSources& sources, const Clock& clock) {
   core::ConfigureThread("heartbeat");
   // An interruptible sleep. It wakes every kPoll to read the clock, which
   // may be a test's own, or at once when `stop` is requested.
@@ -94,12 +103,17 @@ void Beat(const std::stop_token& stop, Outbox& outbox, const FrameFeeds& feeds,
     if (clock() < next) {
       continue;
     }
+    NodeHeartbeat heartbeat = sources.feeds->Heartbeat();
+    heartbeat.devices = sources.stage->LiveFigures();
+    PostOwnDevices(*sources.node, heartbeat.devices);
     outbox.Post(
-        [heartbeat = feeds.Heartbeat()](cluster::Connection& connection) {
+        [heartbeat = std::move(heartbeat)](cluster::Connection& connection) {
           return Send(connection, heartbeat);
         });
     next = clock() + kHeartbeatInterval;
   }
+  // The run's devices render no more.
+  core::ForgetLiveDevices(0);
 }
 
 RunEnd FrameService::Run() {

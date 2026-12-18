@@ -407,7 +407,8 @@ class FakeRenderNode {
   // Sends a heartbeat of frame `frame`, with no pass finished.
   void Beat(std::uint32_t frame) {
     EXPECT_TRUE(remote::Send(*control(), remote::NodeHeartbeat{.frame = frame,
-                                                               .finished = {0}})
+                                                               .finished = {0},
+                                                               .devices = {}})
                     .has_value());
   }
 

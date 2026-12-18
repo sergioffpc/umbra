@@ -95,28 +95,6 @@ std::optional<int> ReadInt(const fs::path& path) {
   });
 }
 
-// Returns the CPUs of a sysfs CPU list ("0-3,32-35"), in order. It skips
-// malformed ranges.
-std::vector<int> ParseCpuList(std::string_view list) {
-  std::vector<int> cpus;
-  while (!list.empty()) {
-    const std::string_view range = list.substr(0, list.find(','));
-    list.remove_prefix(std::min(list.size(), range.size() + 1));
-    const std::size_t dash = range.find('-');
-    const auto first = ParseNumber(range.substr(0, dash));
-    const auto last = dash == std::string_view::npos
-                          ? first
-                          : ParseNumber(range.substr(dash + 1));
-    if (!first.has_value() || !last.has_value()) {
-      continue;
-    }
-    for (std::uint64_t cpu = *first; cpu <= *last; ++cpu) {
-      cpus.push_back(static_cast<int>(cpu));
-    }
-  }
-  return cpus;
-}
-
 // Parses a sysfs cache size ("32K", "16384K", "1M") into bytes. No text,
 // as for a cache whose size sysfs omits, gives 0.
 std::uint64_t ParseCacheSize(std::string_view text) {
@@ -543,6 +521,26 @@ CpuNode ReadNode(const fs::path& root, int node, const std::vector<int>& cpus,
 }
 
 }  // namespace
+
+std::vector<int> ParseCpuList(std::string_view list) {
+  std::vector<int> cpus;
+  while (!list.empty()) {
+    const std::string_view range = list.substr(0, list.find(','));
+    list.remove_prefix(std::min(list.size(), range.size() + 1));
+    const std::size_t dash = range.find('-');
+    const auto first = ParseNumber(range.substr(0, dash));
+    const auto last = dash == std::string_view::npos
+                          ? first
+                          : ParseNumber(range.substr(dash + 1));
+    if (!first.has_value() || !last.has_value()) {
+      continue;
+    }
+    for (std::uint64_t cpu = *first; cpu <= *last; ++cpu) {
+      cpus.push_back(static_cast<int>(cpu));
+    }
+  }
+  return cpus;
+}
 
 std::expected<std::vector<CpuNode>, Error> ReadCpuNodes(
     const std::filesystem::path& root) {

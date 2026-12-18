@@ -76,6 +76,7 @@
 #include <string_view>
 #include <vector>
 
+#include "umbra/core/live_devices.h"
 #include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 
@@ -179,6 +180,9 @@ struct MachineSample {
   CpuCounters cpu;
   // The cgroup's memory.
   MemoryCounters memory;
+  // The render devices on the board, as the app adds them
+  // (include/umbra/core/live_devices.h).
+  std::vector<LiveDevice> devices;
 };
 
 // Reads the machine's counters. It finds the files once, at construction:

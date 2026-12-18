@@ -59,12 +59,23 @@ inline constexpr std::chrono::milliseconds kPoll{250};
 //   the failure was a frame announced out of order.
 enum class FrameState : std::uint8_t { kRendering, kLeft, kFailed };
 
-// Posts a heartbeat of `feeds` through `outbox` every kHeartbeatInterval
-// of `clock`, until `stop` is requested. The outbox logs a heartbeat not
-// sent at debug level only, since the thread that receives finds the
-// connection closed.
-void Beat(const std::stop_token& stop, Outbox& outbox, const FrameFeeds& feeds,
-          const Clock& clock);
+// What a heartbeat tells, each outliving the beat: how far `feeds` are, and
+// the live figures of the devices of `stage`, which render for `node`.
+struct BeatSources {
+  const FrameFeeds* feeds;
+  const NodeStage* stage;
+  const RenderNode* node;
+};
+
+// Posts a heartbeat of `sources` through `outbox` every kHeartbeatInterval
+// of `clock`, until `stop` is requested. Each heartbeat puts the devices'
+// figures on the process's board too, as render node 0, so that `umbra
+// join` shows its own devices (include/umbra/core/live_devices.h). They go
+// off the board as the beat stops. The
+// outbox logs a heartbeat not sent at debug level only, since the thread
+// that receives finds the connection closed.
+void Beat(const std::stop_token& stop, Outbox& outbox,
+          const BeatSources& sources, const Clock& clock);
 
 // The frames of a run on the render node. The calling thread receives the
 // coordinator's messages. It hands the blocks to the feeds, and the frames

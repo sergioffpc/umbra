@@ -108,6 +108,20 @@ disk that another process keeps busy shows too. [The machine's IO under a
 phase](diagnostics.md#the-machines-io-under-a-phase) says what each figure
 means.
 
+Under a render phase, a line for each device of the run follows: the share
+of the last second it waited for passes, its memory in use, and why its
+clocks slow down, if they do. `umbra render` shows the devices of every
+render node, remote ones included:
+
+```text
+  render-01 cpu1   3% waiting, ram 62%, throttled: thermal
+  render-02 gpu0  48% waiting, vram 29%
+```
+
+[The render devices under a render
+phase](diagnostics.md#the-render-devices-under-a-render-phase) says what
+each figure means.
+
 The repository's reference scene is the Cornell box. It renders a 512×512
 image into `renders/cornell_box/final/default/cornell_box.exr`. The image
 holds the color, albedo, normal, depth and denoised color:

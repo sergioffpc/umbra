@@ -249,6 +249,7 @@ MachineSample MachineSampler::Sample() const {
       .cluster_link = {},
       .cpu = {},
       .memory = {},
+      .devices = {},
   };
   if (const auto diskstats = internal::FileText("/proc/diskstats");
       diskstats.has_value()) {
