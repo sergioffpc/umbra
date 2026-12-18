@@ -902,7 +902,8 @@ TEST_F(CoordinatorTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
 // heartbeats keep every render node in the run. The coordinator holds each
 // render node's fit from its kCommitted. It fails the run rather than wait
 // for passes that no render node asks for. The frame before, which fits, is
-// written.
+// written. Both render nodes meet before their first commit, so each
+// renders the first frame and runs out of memory at the second.
 TEST_F(CoordinatorTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
   auto local = StageRender::Open(MovingStage());
   ASSERT_TRUE(local.has_value()) << local.error().message();
@@ -913,10 +914,11 @@ TEST_F(CoordinatorTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
   SteppedClock clock;
   TightDevice first(1);
   TightDevice second(1);
+  Rendezvous meeting(2);
   TestRenderNode one(network, (*local)->directory() / "one", clock.AsClock(),
-                     {&first});
+                     {&first}, "render-01", &meeting);
   TestRenderNode two(network, (*local)->directory() / "two", clock.AsClock(),
-                     {&second}, "render-02");
+                     {&second}, "render-02", &meeting);
   const auto figures = Coordinate(network,
                                   {
                                       .scene = (*local)->scene().string(),

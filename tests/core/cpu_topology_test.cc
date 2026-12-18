@@ -17,9 +17,11 @@
 #include "umbra/core/cpu_topology.h"
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <optional>
 #include <string>
@@ -63,7 +65,7 @@ class FakeMachine {
   FakeMachine(std::string_view name, std::string_view cpuinfo,
               std::string_view cache_size)
       : root_(std::filesystem::path(::testing::TempDir()) /
-              ("cpu_topology_" + std::string(name))) {
+              std::format("cpu_topology_{}_{}", ::getpid(), name)) {
     std::filesystem::remove_all(root_);
     Write("proc/cpuinfo", cpuinfo);
     Write("sys/devices/system/cpu/online", "0\n");

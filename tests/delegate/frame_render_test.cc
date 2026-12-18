@@ -264,8 +264,11 @@ class RecordedEvents final : public ProductEvents {
         !committed.has_value()) {
       return committed;
     }
-    const std::scoped_lock lock(mutex_);
-    committed_.emplace_back(device.name());
+    {
+      const std::scoped_lock lock(mutex_);
+      committed_.emplace_back(device.name());
+    }
+    committed_one_.notify_all();
     if (device.name() == fails_) {
       return std::unexpected(Error(ErrorCode::kInternal, "no memory left"));
     }
@@ -295,6 +298,14 @@ class RecordedEvents final : public ProductEvents {
     const std::scoped_lock lock(mutex_);
     return committed_;
   }
+  // Waits until the device named `name` commits the frame, at most
+  // kPatience. Returns whether it committed in time.
+  [[nodiscard]] bool HasCommittedInTime(std::string_view name) {
+    std::unique_lock lock(mutex_);
+    return committed_one_.wait_for(lock, kPatience, [&] {
+      return std::ranges::find(committed_, name) != committed_.end();
+    });
+  }
   // Fails the commit of the device named `name`.
   void FailCommitOf(std::string name) { fails_ = std::move(name); }
   // Makes the frame not fit the device named `name`.
@@ -317,6 +328,8 @@ class RecordedEvents final : public ProductEvents {
 
  private:
   std::mutex mutex_;
+  // Wakes the threads that wait for a device's commit.
+  std::condition_variable committed_one_;
   std::vector<std::string> committed_;
   std::string fails_;
   std::string sits_out_;
@@ -726,7 +739,7 @@ TEST(FramePipelineTest, AwaitsTheCommitOfTheFrameOnEveryDevice) {
     pipeline.AwaitCommitted();
     awaited.Raise();
   });
-  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  ASSERT_TRUE(frames.events.at(0).HasCommittedInTime("gpu0"));
   const std::vector<std::string> committed_before =
       frames.events.at(0).committed();
 
@@ -805,7 +818,7 @@ TEST(FramePipelineTest, AFrameWithNoProductIsFinishedOnceEveryDeviceCommitted) {
     EXPECT_TRUE(pipeline.Finish().has_value());
     finished.Raise();
   });
-  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  ASSERT_TRUE(frames.events.at(0).HasCommittedInTime("gpu0"));
   const std::vector<std::string> committed_before =
       frames.events.at(0).committed();
 
