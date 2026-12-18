@@ -25,7 +25,7 @@
 // gives a reader of the machine's counters (apps/umbra/machine_lines.h):
 //
 //   Rendering a.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
-//     block IO ↓150.0 ↑30.0 MB/s, 35% blocked · cluster link ↓1.1 GB/s
+//     disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s, 60% blocked
 //
 // They are redrawn with the phase's line, and erased when the phase writes
 // its last line. Off a terminal, and with progress hidden, they never show.

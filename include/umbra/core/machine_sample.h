@@ -14,13 +14,15 @@
 // is the machine's, or its cgroup's, not umbra's alone. So a bottleneck
 // that another process causes shows too.
 //
-// The IO resources:
+// The sample holds the counters of each source. The progress shows two
+// resources: the disk, and the network, whose sources are the network
+// mounts and umbra's connections.
 //
-// - Block IO: the machine's local disks. /proc/diskstats counts the sectors
-//   each block device read and wrote, 512 bytes each. Only whole devices
-//   count, the ones /sys/block lists that are not virtual. A partition's
-//   sectors count in its disk too. A loop or device-mapper device reads
-//   and writes through a disk that counts its sectors already. The time
+// - The disk: the machine's local block devices. /proc/diskstats counts
+//   the sectors each block device read and wrote, 512 bytes each. Only whole
+//   devices count, the ones /sys/block lists that are not virtual. A
+//   partition's sectors count in its disk too. A loop or device-mapper device
+//   reads and writes through a disk that counts its sectors already. The time
 //   blocked is the `some` total of the cgroup's io.pressure (PSI): the wall
 //   time during which a task of the cgroup waited for IO.
 // - Network mounts: the network file systems.
@@ -31,7 +33,7 @@
 //   - SMB. /proc/fs/cifs/Stats gives the bytes of each share, when the
 //     kernel has the cifs module. SMB has no time waited.
 //   - Other network file systems have no counters, and count for nothing.
-// - The cluster link: the bytes over umbra's own connections, and the time
+// - umbra's connections: the bytes over its own connections, and the time
 //   a send waited for room in a socket's buffer. The cluster module counts
 //   them (include/umbra/cluster/connection.h). The app adds them to the
 //   sample, since core depends on no other module.
@@ -78,9 +80,9 @@ struct BlockBytes {
 [[nodiscard]] BlockBytes ParseDiskstats(
     std::string_view text, std::span<const std::string> whole_devices);
 
-// Returns the total of the `some` line in `text`, the text of a PSI file,
-// in µs. It returns none without such a line.
-[[nodiscard]] std::optional<std::uint64_t> ParsePsiSomeTotal(
+// Returns the total of the `some` line in `text`, the text of a PSI file.
+// It returns none without such a line.
+[[nodiscard]] std::optional<std::chrono::microseconds> ParsePsiSomeTotal(
     std::string_view text);
 
 // The counters of the machine's NFS mounts, summed over the mounts.
@@ -129,7 +131,7 @@ struct MachineSample {
   // When the counters were read, on the steady clock.
   std::chrono::steady_clock::time_point time;
   // The local block devices.
-  IoCounters block_io;
+  IoCounters disk;
   // The network file systems.
   IoCounters network_mounts;
   // umbra's connections, as the app adds them.
@@ -143,7 +145,7 @@ class MachineSampler {
   // Finds the files to read.
   MachineSampler();
 
-  // Reads the counters now. The cluster link is left absent.
+  // Reads the counters now. umbra's connections are left absent.
   [[nodiscard]] MachineSample Sample() const;
 
  private:

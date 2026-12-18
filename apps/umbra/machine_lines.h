@@ -3,18 +3,19 @@
 //
 // The lines under a phase's line that show the machine's resources, on a
 // terminal (docs/adr/0074-the-progress-shows-the-machines-io.md). They show
-// whether the disk, a network mount or the cluster link holds the phase
-// back:
+// whether the disk or the network holds the phase back:
 //
-//   Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2 s
-//     block IO ↓150.0 ↑30.0 MB/s, 35% blocked · network mounts ↓90.0 MB/s
+//   Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+//     disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s, 60% blocked
 //
 // The IO line lists each resource that had traffic since the phase began,
-// in a fixed order: block IO, network mounts, cluster link. Each shows:
+// in a fixed order: the disk, then the network. The network sums the
+// network mounts and umbra's connections. Each resource shows:
 // - its throughput over the last second, ↓ in (read, received) and ↑ out
 //   (written, sent), each left out when it is zero;
 // - "N% blocked": the share of the last second spent waiting on the
-//   resource, capped at 100%, left out when its source is missing.
+//   resource, capped at 100%, left out when its source is missing. The
+//   network's is the larger share of its two sources, which may overlap.
 //
 // The counters come from core (include/umbra/core/machine_sample.h). A
 // SampleWindow keeps the phase's first sample, and the samples of the last

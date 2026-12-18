@@ -9,7 +9,7 @@
 //
 // WriteSome sends what the socket's buffer takes. When the buffer is full,
 // WriteSome polls until it has room, as long as it takes, then sends again.
-// It polls a slice of kStallSlice at a time, and counts each slice's wait
+// It polls a slice of kStallSliceMs at a time, and counts each slice's wait
 // as a stall. So a stall shows in the figures while it lasts.
 // A Close in another thread shuts the socket down. That ends the poll, and
 // the next send fails. MSG_NOSIGNAL turns a peer that closed into an error.
