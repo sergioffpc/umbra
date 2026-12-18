@@ -70,8 +70,8 @@
 # threads, and is killed UMBRA_TEST_STACKS_SECONDS later.
 # CTest runs the tests in parallel. The tests of an executable that share a
 # resource, such as a file or a device, name it in RESOURCE_LOCK: tests that
-# lock the same resource run one at a time. The "gpu" tests lock "gpu" unless
-# they name another. The tests of a RUN_SERIAL executable run alone, with no
+# lock the same resource run one at a time. The "gpu" tests lock "gpu", and
+# no other. The tests of a RUN_SERIAL executable run alone, with no
 # other test beside them. Either comes with a comment saying why.
 #
 #   umbra_add_test_support(<module> SOURCES <file>... [DEPENDS <module>...])
@@ -289,8 +289,12 @@ function(umbra_add_test name)
   endif()
   # The GPU tests run one at a time. Each holds a CUDA context, and under
   # compute-sanitizer a large share of the GPU's memory. A test holds one
-  # lock at most: gtest_discover_tests would split a list of them.
-  if(NOT arg_RESOURCE_LOCK AND "gpu" IN_LIST arg_LABELS)
+  # lock at most: gtest_discover_tests would split a list of them. So a GPU
+  # test names no other lock.
+  if("gpu" IN_LIST arg_LABELS)
+    if(arg_RESOURCE_LOCK AND NOT arg_RESOURCE_LOCK STREQUAL "gpu")
+      message(FATAL_ERROR "${name}: a gpu test locks gpu, and no other")
+    endif()
     set(arg_RESOURCE_LOCK gpu)
   endif()
   if(arg_RESOURCE_LOCK)

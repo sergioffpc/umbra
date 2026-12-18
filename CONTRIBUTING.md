@@ -1516,10 +1516,12 @@ and the same step, plain:
   file, port or device with a test that runs beside it.
   - A test writes its files under a directory whose name holds its
     process ID, so that tests running at once never meet.
-  - A test listens on a port that the system picks, never a fixed one.
+  - A test listens on a port that the system picks. A test that needs a
+    fixed port, such as tev's, skips when another process holds it.
   - Tests that share something else, such as a file or a device, lock it:
     `umbra_add_test(... RESOURCE_LOCK <name>)`. Tests that lock the same
-    name run one at a time. The `gpu` tests lock `gpu`.
+    name run one at a time. An executable names one lock at most. The `gpu`
+    tests lock `gpu`, and name no other.
   - Tests that must run alone, such as those that time the machine, take
     `umbra_add_test(... RUN_SERIAL)`. ctest then runs nothing beside them.
   - Either applies to every test of the executable, and comes with a
