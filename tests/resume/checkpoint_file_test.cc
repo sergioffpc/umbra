@@ -35,7 +35,7 @@
 #include "umbra/device/device.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/render/checkpoint.h"
-#include "umbra/render/film_color.h"
+#include "umbra/render/film_value.h"
 #include "umbra/render/render_product.h"
 #include "umbra/resume/resume.h"
 

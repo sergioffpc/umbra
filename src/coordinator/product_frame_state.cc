@@ -41,7 +41,7 @@
 #include "umbra/device/frame_parameters.h"
 #include "umbra/render/buffer_layout.h"
 #include "umbra/render/checkpoint.h"
-#include "umbra/render/film_color.h"
+#include "umbra/render/film_value.h"
 #include "umbra/render/render_product.h"
 #include "umbra/render/render_vars.h"
 

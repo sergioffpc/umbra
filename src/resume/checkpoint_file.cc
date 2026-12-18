@@ -34,7 +34,7 @@
 #include "umbra/device/pass_ranges.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/render/checkpoint.h"
-#include "umbra/render/film_color.h"
+#include "umbra/render/film_value.h"
 #include "umbra/render/stage_identity.h"
 
 namespace umbra::resume {

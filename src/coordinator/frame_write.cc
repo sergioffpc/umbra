@@ -49,6 +49,7 @@
 #include "umbra/render/checkpoint.h"
 #include "umbra/render/denoiser.h"
 #include "umbra/render/film_color.h"
+#include "umbra/render/film_value.h"
 #include "umbra/render/frame_statistics.h"
 #include "umbra/render/product_file.h"
 #include "umbra/render/render_product.h"

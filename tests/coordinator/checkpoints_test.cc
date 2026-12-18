@@ -40,7 +40,7 @@
 #include "umbra/core/error.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/render/checkpoint.h"
-#include "umbra/render/film_color.h"
+#include "umbra/render/film_value.h"
 #include "umbra/resume/resume.h"
 
 namespace umbra::coordinator {

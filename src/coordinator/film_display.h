@@ -32,7 +32,7 @@
 #include "umbra/device/film_layout.h"
 #include "umbra/render/buffer_layout.h"
 #include "umbra/render/display.h"
-#include "umbra/render/film_color.h"
+#include "umbra/render/film_value.h"
 #include "umbra/render/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN

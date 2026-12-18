@@ -18,27 +18,20 @@
 //
 // The change is linear, so it can wait until the end. The ACEScg of a mean
 // is the mean of the samples' ACEScg.
+//
+// FilmValue says which planes of a film hold XYZ
+// (include/umbra/render/film_value.h). ShowPlane makes the change.
 
 #pragma once
 
-#include <cstdint>
 #include <span>
 
 #include "umbra/core/safety.h"
+#include "umbra/render/film_value.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render {
-
-// What a render var's plane of a film holds, compared with what the var
-// shows.
-enum class FilmValue : std::uint8_t {
-  // The var's own channels, as they are.
-  kAsShown,
-  // CIE XYZ and an alpha, four floats a pixel. The var shows ACEScg and
-  // the same alpha.
-  kXyz,
-};
 
 // Writes to `shown` what a var shows of `plane`, the var's plane of a film.
 // `value` says what the plane holds. kAsShown gives a copy. kXyz gives each
