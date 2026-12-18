@@ -9,6 +9,7 @@ umbra_add_module(core
     error.cc
     floating_point.cc
     io_wait.cc
+    machine_sample.cc
     log.cc
     memory_policy.cc
     number_format.cc

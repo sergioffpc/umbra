@@ -57,8 +57,14 @@ Public headers (`include/umbra/core/`):
     - the CPUs umbra may run on;
     - whether a file is on a network mount.
 
+  - `machine_sample.h`: the machine's counters that the live progress
+    samples every 100 ms: the bytes of the disks and of the network mounts,
+    and the time blocked on each
+    (`docs/adr/0074-the-progress-shows-the-machines-io.md`). Its parsers
+    take each file's text, so that tests give them fixtures.
+
     `src/core/cgroup.h` finds and parses the cgroup's files once, for
-    `system_figures.h` and `io_wait.h`.
+    `system_figures.h`, `io_wait.h` and `machine_sample.h`.
   - `cpu_topology.h`: the CPUs of each NUMA node, read from sysfs. It
     gives the model, the cores, the threads, the memory and the caches.
     It groups the cores by their cache sizes. It also gives the CPU's

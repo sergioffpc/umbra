@@ -25,6 +25,9 @@
 //    reads, to the call's end. When the message began in an earlier call,
 //    count from this call's start.
 // 4. On an error, close the connection.
+//
+// Every count of bytes, and every stall, is added twice: to the
+// connection's own figures, and to the process's sums.
 
 #include "umbra/cluster/connection.h"
 
@@ -104,6 +107,23 @@ Received Without(ReceiveStatus status) {
   return {.status = status, .kind = MessageKind::kNone, .payload = {}};
 }
 
+// The sums over every connection of the process (ReadProcessLinkFigures).
+// They are relaxed, as the connection's own figures are.
+struct ProcessSums {
+  // See ProcessLinkFigures.
+  std::atomic<std::uint64_t> sent_bytes{0};
+  // See ProcessLinkFigures.
+  std::atomic<std::uint64_t> received_bytes{0};
+  // See ProcessLinkFigures, in nanoseconds.
+  std::atomic<std::int64_t> stalled_nanoseconds{0};
+};
+
+// The process's one ProcessSums, made on first use.
+ProcessSums& Sums() {
+  static ProcessSums sums;
+  return sums;
+}
+
 }  // namespace
 
 std::expected<void, Error> Connection::Send(
@@ -144,6 +164,7 @@ std::expected<void, Error> Connection::WriteAll(
       return std::unexpected(written.error());
     }
     Count(sent_bytes_, std::uint64_t{*written});
+    Count(Sums().sent_bytes, std::uint64_t{*written});
     bytes = bytes.subspan(*written);
   }
   return {};
@@ -206,6 +227,7 @@ std::expected<Received, Error> Connection::ReadMessage(
     }
     clock.Start();
     Count(received_bytes_, std::uint64_t{chunk->bytes});
+    Count(Sums().received_bytes, std::uint64_t{chunk->bytes});
     if (auto advanced = reader_.Advance(chunk->bytes); !advanced.has_value()) {
       return std::unexpected(advanced.error());
     }
@@ -245,6 +267,22 @@ ConnectionFigures Connection::figures() const {
       .received_bytes = received_bytes_.load(std::memory_order_relaxed),
       .receive_time = std::chrono::nanoseconds(
           receive_nanoseconds_.load(std::memory_order_relaxed)),
+      .send_stalled = std::chrono::nanoseconds(
+          stalled_nanoseconds_.load(std::memory_order_relaxed)),
+  };
+}
+
+void Connection::CountStall(std::chrono::nanoseconds time) {
+  Count(stalled_nanoseconds_, std::int64_t{time.count()});
+  Count(Sums().stalled_nanoseconds, std::int64_t{time.count()});
+}
+
+ProcessLinkFigures ReadProcessLinkFigures() {
+  return {
+      .sent_bytes = Sums().sent_bytes.load(std::memory_order_relaxed),
+      .received_bytes = Sums().received_bytes.load(std::memory_order_relaxed),
+      .send_stalled = std::chrono::nanoseconds(
+          Sums().stalled_nanoseconds.load(std::memory_order_relaxed)),
   };
 }
 

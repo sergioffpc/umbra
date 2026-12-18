@@ -15,12 +15,17 @@
 // - the time Send spends writing, waiting for room in the socket's buffer
 //   included;
 // - the time Receive spends reading a message, from its first byte to its
-//   last.
+//   last;
+// - the time a send stalls on a full socket buffer, waiting for room.
 //
 // The time Receive waits for a message to begin is idle, not transfer, and
 // is not counted. The counts are relaxed atomics. Any thread reads them at
 // any time. They cost a few additions and two reads of the clock per
 // message.
+//
+// The process also sums the bytes and the stalls of all its connections
+// (ProcessLinkFigures). The live progress shows them as the cluster link
+// (docs/adr/0074-the-progress-shows-the-machines-io.md).
 //
 // The connection counts each byte sent as it leaves, in the middle of a
 // message too. So a blocked send shows whether it still moves. A send
@@ -96,7 +101,27 @@ struct ConnectionFigures {
   // The time spent in Receive while a message arrived, from its first byte
   // to its last. It is the transfer, without the wait for it to begin.
   std::chrono::nanoseconds receive_time{0};
+  // The time Send waited for room in a full socket buffer. A stall counts
+  // while it lasts, a slice at a time, not only once it ends.
+  std::chrono::nanoseconds send_stalled{0};
 };
+
+// What has crossed every connection of this process since it started,
+// summed over the connections, open or closed.
+struct ProcessLinkFigures {
+  // The bytes sent, as ConnectionFigures counts them.
+  std::uint64_t sent_bytes = 0;
+  // The bytes received, as ConnectionFigures counts them.
+  std::uint64_t received_bytes = 0;
+  // The time sends stalled on a full socket buffer, summed. Sends of
+  // several connections may stall at once, so the sum may exceed the wall
+  // time.
+  std::chrono::nanoseconds send_stalled{0};
+};
+
+// Returns the figures of every connection of this process. Cheap, and
+// safe from any thread.
+[[nodiscard]] ProcessLinkFigures ReadProcessLinkFigures();
 
 // The state of the link under a connection. The kernel keeps it for the
 // socket (TCP_INFO, tcp(7)), and limits the socket's buffers. TCP sends a
@@ -171,6 +196,10 @@ class Connection {
 
  protected:
   Connection() = default;
+
+  // Counts `time` that a send of this connection stalled on a full socket
+  // buffer. The transport calls it as the stall goes on.
+  void CountStall(std::chrono::nanoseconds time);
 
   // Whether the next WriteSome ends its message. A transport that gathers
   // bytes then knows when to send them.
@@ -259,6 +288,8 @@ class Connection {
   std::atomic<std::uint64_t> received_bytes_{0};
   // See ConnectionFigures.
   std::atomic<std::int64_t> receive_nanoseconds_{0};
+  // See ConnectionFigures.
+  std::atomic<std::int64_t> stalled_nanoseconds_{0};
 };
 
 }  // namespace umbra::cluster

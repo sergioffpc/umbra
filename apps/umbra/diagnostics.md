@@ -62,6 +62,56 @@ Rendering renders/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp),
 The render node that `umbra render` starts shows no phases. Its coordinator
 shows the render's progress on the same terminal.
 
+### The machine's IO under a phase
+
+On a terminal, a second line under a running phase's line shows the
+machine's IO. It tells whether the disk, a network mount or the cluster's
+link holds the phase back, while the phase runs:
+
+```text
+Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  block IO ↓150.0 ↑30.0 MB/s, 35% blocked · network mounts ↓90.0 MB/s, 60% blocked · cluster link ↓1.1 GB/s ↑4.0 MB/s, 2% blocked
+```
+
+The line names up to three resources. Each shows once it had traffic since
+the phase began:
+
+- `block IO`: the machine's local disks, read and written, from
+  `/proc/diskstats`. Partitions, loop and device-mapper devices count in
+  their disks.
+- `network mounts`: the network file systems. NFS counts the bytes read
+  from and written to its servers (`/proc/self/mountstats`). SMB counts the
+  bytes of its shares (`/proc/fs/cifs/Stats`). Other network file systems
+  count for nothing.
+- `cluster link`: the bytes over umbra's connections between the
+  coordinator and its render nodes, the one `umbra render` starts included.
+
+↓ is in: read, or received. ↑ is out: written, or sent. Each is the rate
+over the last second, and is left out when it is zero.
+
+`N% blocked` is the share of the last second spent waiting on the
+resource, capped at 100%:
+
+- for `block IO`, the time a task of umbra's cgroup waited for IO, from the
+  `some` line of the cgroup's `io.pressure`;
+- for `network mounts`, the time the NFS servers took on reads and writes.
+  Requests overlap, so a busy mount reaches 100%. SMB has no such time;
+- for `cluster link`, the time a send waited for room in a full socket
+  buffer. The peer, or the link, then takes the bytes slower than umbra
+  sends them.
+
+A figure whose source is missing is left out, never shown as 0: without
+cgroup v2 or its pressure stall information, there is no `blocked` for
+`block IO`.
+
+The figures are the machine's, not umbra's alone. So a disk that another
+process keeps busy shows too. In a container, the disks and the mounts are
+those the container sees, and the cgroup is the container's. Each terminal
+shows its own machine: `umbra render` shows the coordinator's machine, which
+runs the render node it starts. `umbra join` shows the render node's
+machine. The line refreshes every 100 ms, and goes when the phase writes
+its last line. Off a terminal, and with `-q`, it never shows.
+
 A render ends with its cluster map (see [Clusters](README.md#clusters)). A
 render may wait on something outside umbra: the disk, the network, or the
 limits of a container. Such a render then ends with hints. Each hint says
