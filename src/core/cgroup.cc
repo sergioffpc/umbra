@@ -7,6 +7,7 @@
 #include "cgroup.h"
 
 #include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <format>
 #include <fstream>
@@ -81,7 +82,14 @@ std::optional<std::string> FileText(const std::string& path) {
 
 std::optional<std::uint64_t> PsiSomeTotal(const std::string& path) {
   const std::optional<std::string> text = FileText(path);
-  return text.has_value() ? ParsePsiSomeTotal(*text) : std::nullopt;
+  if (!text.has_value()) {
+    return std::nullopt;
+  }
+  const std::optional<std::chrono::microseconds> total =
+      ParsePsiSomeTotal(*text);
+  return total.has_value()
+             ? std::optional(static_cast<std::uint64_t>(total->count()))
+             : std::nullopt;
 }
 
 std::optional<std::uint64_t> KeyedValue(const std::string& path,

@@ -59,7 +59,8 @@ Public headers (`include/umbra/core/`):
 
   - `machine_sample.h`: the machine's counters that the live progress
     samples every 100 ms: the bytes of the disks and of the network mounts,
-    and the time blocked on each
+    and the time blocked on each. The app adds umbra's connections to the
+    network
     (`docs/adr/0074-the-progress-shows-the-machines-io.md`). Its parsers
     take each file's text, so that tests give them fixtures.
 

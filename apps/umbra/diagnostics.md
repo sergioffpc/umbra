@@ -65,26 +65,31 @@ shows the render's progress on the same terminal.
 ### The machine's IO under a phase
 
 On a terminal, a second line under a running phase's line shows the
-machine's IO. It tells whether the disk, a network mount or the cluster's
-link holds the phase back, while the phase runs:
+machine's IO. It tells whether the disk or the network holds the phase
+back, while the phase runs:
 
 ```text
 Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
-  block IO ↓150.0 ↑30.0 MB/s, 35% blocked · network mounts ↓90.0 MB/s, 60% blocked · cluster link ↓1.1 GB/s ↑4.0 MB/s, 2% blocked
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
 ```
 
-The line names up to three resources. Each shows once it had traffic since
+The line names up to two resources. Each shows once it had traffic since
 the phase began:
 
-- `block IO`: the machine's local disks, read and written, from
+- `disk`: the machine's local disks, read and written, from
   `/proc/diskstats`. Partitions, loop and device-mapper devices count in
   their disks.
-- `network mounts`: the network file systems. NFS counts the bytes read
-  from and written to its servers (`/proc/self/mountstats`). SMB counts the
-  bytes of its shares (`/proc/fs/cifs/Stats`). Other network file systems
-  count for nothing.
-- `cluster link`: the bytes over umbra's connections between the
-  coordinator and its render nodes, the one `umbra render` starts included.
+- `network`: the network file systems and umbra's connections, summed.
+  - NFS counts the bytes read from and written to its servers
+    (`/proc/self/mountstats`).
+  - SMB counts the bytes of its shares (`/proc/fs/cifs/Stats`).
+  - Other network file systems count for nothing.
+  - umbra's connections are those between the coordinator and its render
+    nodes, the one `umbra render` starts included.
+
+  A phase mostly uses one of the two. Loading the stage and writing the
+  files reach the mounts. Rendering reaches the render nodes. The hints at
+  the end of a run tell them apart.
 
 ↓ is in: read, or received. ↑ is out: written, or sent. Each is the rate
 over the last second, and is left out when it is zero.
@@ -92,17 +97,18 @@ over the last second, and is left out when it is zero.
 `N% blocked` is the share of the last second spent waiting on the
 resource, capped at 100%:
 
-- for `block IO`, the time a task of umbra's cgroup waited for IO, from the
+- for `disk`, the time a task of umbra's cgroup waited for IO, from the
   `some` line of the cgroup's `io.pressure`;
-- for `network mounts`, the time the NFS servers took on reads and writes.
-  Requests overlap, so a busy mount reaches 100%. SMB has no such time;
-- for `cluster link`, the time a send waited for room in a full socket
-  buffer. The peer, or the link, then takes the bytes slower than umbra
-  sends them.
+- for `network`, the larger of two shares, which may overlap:
+  - the time the NFS servers took on reads and writes. Requests overlap,
+    so a busy mount reaches 100%. SMB has no such time;
+  - the time a send of umbra's waited for room in a full socket buffer.
+    The peer, or the link, then takes the bytes slower than umbra sends
+    them.
 
 A figure whose source is missing is left out, never shown as 0: without
 cgroup v2 or its pressure stall information, there is no `blocked` for
-`block IO`.
+`disk`.
 
 The figures are the machine's, not umbra's alone. So a disk that another
 process keeps busy shows too. In a container, the disks and the mounts are

@@ -402,10 +402,10 @@ TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
 core::MachineSample BusyDisk() {
   static std::atomic<std::uint64_t> read{0};
   core::MachineSample sample{.time = Clock::now(),
-                             .block_io = {},
+                             .disk = {},
                              .network_mounts = {},
                              .cluster_link = {}};
-  sample.block_io = {
+  sample.disk = {
       .in = core::Bytes(read.fetch_add(10'000'000) + 10'000'000),
       .out = core::Bytes(0),
       .blocked = std::nullopt,
@@ -427,8 +427,7 @@ TEST(ProgressOnATerminalTest, TheIoLineFollowsThePhasesLineUntilItsEnd) {
     ProgressPhase phase("Loading stage", "layers", 4);
     phase.Add(1);
     EXPECT_TRUE(terminal.HasDrawnWithin(
-        "Loading stage:  25% (1/4 layers)\x1b[K\r\n  block IO ↓",
-        kLineDeadline))
+        "Loading stage:  25% (1/4 layers)\x1b[K\r\n  disk ↓", kLineDeadline))
         << terminal.drawn();
     phase.Add(3);
     terminal.Forget();
@@ -452,7 +451,7 @@ TEST(ProgressOffATerminalTest, WritesNoIoLine) {
     static_cast<void>(phase.Finish());
   }
   ConfigureProgress(ProgressDisplay::kHidden);
-  EXPECT_FALSE(capture.Text().contains("block IO")) << capture.Text();
+  EXPECT_FALSE(capture.Text().contains("disk")) << capture.Text();
 }
 
 }  // namespace

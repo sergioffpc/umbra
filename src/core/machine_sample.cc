@@ -171,12 +171,17 @@ BlockBytes ParseDiskstats(std::string_view text,
   return bytes;
 }
 
-std::optional<std::uint64_t> ParsePsiSomeTotal(std::string_view text) {
-  std::optional<std::uint64_t> total;
+std::optional<std::chrono::microseconds> ParsePsiSomeTotal(
+    std::string_view text) {
+  std::optional<std::chrono::microseconds> total;
   ForEachLine(text, [&](std::string_view line) {
     const std::size_t field = line.find(kTotalField);
     if (line.starts_with("some ") && field != std::string_view::npos) {
-      total = internal::LeadingNumber(line.substr(field + kTotalField.size()));
+      const std::optional<std::uint64_t> number =
+          internal::LeadingNumber(line.substr(field + kTotalField.size()));
+      total = number.has_value()
+                  ? std::optional(std::chrono::microseconds(*number))
+                  : std::nullopt;
     }
   });
   return total;
@@ -231,21 +236,19 @@ MachineSampler::MachineSampler() : whole_devices_(WholeDevices()) {
 MachineSample MachineSampler::Sample() const {
   MachineSample sample{
       .time = std::chrono::steady_clock::now(),
-      .block_io = {},
+      .disk = {},
       .network_mounts = {},
       .cluster_link = {},
   };
   if (const auto diskstats = internal::FileText("/proc/diskstats");
       diskstats.has_value()) {
     const BlockBytes bytes = ParseDiskstats(*diskstats, whole_devices_);
-    sample.block_io.in = bytes.read;
-    sample.block_io.out = bytes.written;
+    sample.disk.in = bytes.read;
+    sample.disk.out = bytes.written;
   }
   if (const auto pressure = internal::FileText(io_pressure_path_);
       pressure.has_value()) {
-    if (const auto total = ParsePsiSomeTotal(*pressure); total.has_value()) {
-      sample.block_io.blocked = std::chrono::microseconds(*total);
-    }
+    sample.disk.blocked = ParsePsiSomeTotal(*pressure);
   }
   sample.network_mounts = NetworkMounts();
   return sample;

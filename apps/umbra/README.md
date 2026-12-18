@@ -91,12 +91,12 @@ the name the stage's render settings give it (see
 [Preparing a scene](#preparing-a-scene)). On stderr, the run shows the
 devices it renders on and the progress of each phase. On a terminal, a line
 under the phase's line shows the machine's IO: the rates read and written,
-↓ in and ↑ out, of its disks, its network mounts and the cluster's link,
-and the share of the last second spent waiting on each, `N% blocked`:
+↓ in and ↑ out, of its `disk` and its `network`, and the share of the last
+second spent waiting on each, `N% blocked`:
 
 ```text
 Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
-  block IO ↓150.0 ↑30.0 MB/s, 35% blocked · cluster link ↓1.1 GB/s ↑4.0 MB/s, 2% blocked
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
 ```
 
 The figures are the machine's, so a disk that another process keeps busy

@@ -136,8 +136,8 @@ bool HasTraceThreshold(const LogSettings& settings) {
 }
 
 // Reads the machine's counters for the lines under a phase's line. The
-// cluster link is the sum over this process's connections: to its render
-// nodes, the forked one included, or to its coordinator.
+// connections' counters are the sums over this process's connections: to its
+// render nodes, the forked one included, or to its coordinator.
 umbra::core::MachineSample ReadMachine() {
   // The sampler finds its files at the first read, on the progress's
   // thread.

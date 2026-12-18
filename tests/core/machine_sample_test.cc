@@ -61,7 +61,7 @@ TEST(ParsePsiSomeTotal, GivesTheTotalOfTheSomeLine) {
   EXPECT_EQ(ParsePsiSomeTotal(
                 "some avg10=0.00 avg60=0.00 avg300=0.00 total=1067330\n"
                 "full avg10=0.00 avg60=0.00 avg300=0.00 total=1061806\n"),
-            1067330U);
+            microseconds(1067330));
 }
 
 TEST(ParsePsiSomeTotal, GivesNoneWithoutASomeLine) {

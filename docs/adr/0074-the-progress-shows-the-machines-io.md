@@ -20,39 +20,44 @@ machine's IO:
 
 ```text
 Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
-  block IO ↓150.0 ↑30.0 MB/s, 35% blocked · network mounts ↓90.0 MB/s, 60% blocked · cluster link ↓1.1 GB/s ↑4.0 MB/s, 2% blocked
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
 ```
 
 - **Where.** Only on a terminal, under the line of any phase drawn in place.
   It goes when the phase writes its `done.` or `failed.` line, which keeps
   no IO figures. Off a terminal and with `--quiet`, nothing shows.
-- **Three resources**, in this order, each shown once it had traffic since
+- **Two resources**, in this order, each shown once it had traffic since
   the phase began:
-  - `block IO`: the machine's local block devices;
-  - `network mounts`: the network file systems;
-  - `cluster link`: the traffic between the coordinator and its render
-    nodes.
+  - `disk`: the machine's local block devices;
+  - `network`: the network file systems and the traffic between the
+    coordinator and its render nodes, summed. A phase mostly uses one of
+    the two: loading and writing reach the mounts, rendering the render
+    nodes. The hints at the end of a run tell them apart.
 - **Format.** The throughput by direction, ↓ in (read, received) and ↑ out
   (written, sent), each left out when it is zero, with the rates formatted
   as the log formats them. Then `N% blocked`, the share of the time spent
   waiting on that resource, capped at 100%.
 - **Sources, all for the whole machine**, so that a bottleneck another
   process causes shows too:
-  - `block IO`: the sectors of the whole disks in `/proc/diskstats`, not
-    their partitions, nor loop or device-mapper devices. Blocked is the
-    `some` total of the cgroup's `io.pressure`.
-  - `network mounts`: for NFS, the bytes and the READ and WRITE execute time
-    of `/proc/self/mountstats`. For SMB, the bytes of `/proc/fs/cifs/Stats`,
-    when the kernel has it. SMB has no time waited. Other network file
-    systems have no counters, and count for nothing.
-  - `cluster link`: the bytes over umbra's connections. Blocked is the time
-    a send stalls on a full socket buffer, counted while the stall lasts.
+  - `disk`: the sectors of the whole disks in `/proc/diskstats`, not their
+    partitions, nor loop or device-mapper devices. Blocked is the `some`
+    total of the cgroup's `io.pressure`.
+  - `network`: the bytes of the mounts plus the bytes over umbra's
+    connections, by direction. For NFS, the bytes come from
+    `/proc/self/mountstats`. For SMB, they come from `/proc/fs/cifs/Stats`,
+    when the kernel has it. Other network file systems have no counters,
+    and count for nothing. Blocked is the larger of two shares, since the
+    two may overlap:
+    - the mounts' READ and WRITE execute time, from the same mountstats.
+      SMB has no time waited;
+    - the time a send of umbra's stalls on a full socket buffer, counted
+      while the stall lasts.
   A figure whose source is missing is left out, never shown as 0: no cgroup
   v2, no PSI, no NFS mount.
 - **Window.** The last second, sampled at each redraw, every 100 ms.
 - **Scope.** Each terminal shows its own machine. `umbra render` shows the
   coordinator's machine, which holds the render node it forks, and the
-  cluster link of all its connections. `umbra join` shows its machine. The
+  traffic of all its connections. `umbra join` shows its machine. The
   protocol does not change.
 
 `core` samples the machine (`include/umbra/core/machine_sample.h`), as it
@@ -73,7 +78,13 @@ the last second, and computes and draws the line
 - **Remote render nodes' figures on the coordinator's terminal.** The
   protocol would carry them in every heartbeat. Each render node's terminal
   shows its own machine already.
-- **A line for each device of block IO, or for each mount.** A wide machine
+- **Three resources: the disks, the mounts and the cluster's link.** The
+  line grows long, and a phase mostly uses one of the mounts and the link.
+  The hints at the end of a run tell the two apart.
+- **The sum of the network's two shares blocked.** The mounts and the link
+  may wait at once. Their sum would count that time twice, and could pass
+  100% with neither saturated.
+- **A line for each disk, or for each mount.** A wide machine
   would fill the terminal. The resource that waits is what the line must
   show. `iostat` and `nfsiostat` break it down.
 
