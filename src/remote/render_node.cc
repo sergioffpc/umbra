@@ -282,7 +282,10 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
   // Beats while the run is served. The beat stops before the feeds and the
   // outbox it reads are destroyed.
   const BeatSources sources{
-      .feeds = &feeds, .stage = stage->get(), .node = &node};
+      .feeds = &feeds,
+      .stage = stage->get(),
+      .node = &node,
+  };
   const std::jthread beating(Beat, std::ref(outbox), std::cref(sources),
                              std::cref(clock));
   return FrameService(connection, outbox, *run, node, **stage, feeds, silence,

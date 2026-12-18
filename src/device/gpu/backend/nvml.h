@@ -66,9 +66,9 @@ struct NvmlCalls {
   int (*UMBRA_NULLABLE memory)(NvmlGpu* UMBRA_NULLABLE gpu, NvmlMemory* memory);
   // nvmlDeviceGetCurrentClocksEventReasons, or the older
   // nvmlDeviceGetCurrentClocksThrottleReasons.
-  // NOLINTNEXTLINE(google-runtime-int): NVML's type.
-  int (*UMBRA_NULLABLE clock_reasons)(NvmlGpu* UMBRA_NULLABLE gpu,
-                                      unsigned long long* reasons);
+  int (*UMBRA_NULLABLE clock_reasons)(
+      NvmlGpu* UMBRA_NULLABLE gpu,
+      unsigned long long* reasons);  // NOLINT(google-runtime-int): NVML's.
 };
 
 // The slowdown that the clock event reasons `reasons` say. Thermal wins

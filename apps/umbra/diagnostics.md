@@ -276,7 +276,8 @@ Each line names the render node by its host name, then the device. When
 two render nodes share a host name, each takes its number after it:
 `render-01#3`. Then come the device's figures:
 
-- `N% waiting`: the share of the last second the device waited for passes.
+- `N% waiting`: the share of the last second the device waited for passes,
+  the wait in progress included.
   A device that waits lacks work: the coordinator, the network or the
   render node's other devices hold it back. A device heard once has none
   yet.

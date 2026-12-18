@@ -101,11 +101,21 @@ class BatchLog {
 
   // Adds `wait` to the time the device waited for passes while its feed was
   // empty (PassFeed::TakeOrIdle).
-  // The wait goes to the device's WaitClock too, when CountWaitsIn gave one.
+  // The wait ends on the device's WaitClock too, when CountWaitsIn gave
+  // one.
   void Waited(std::chrono::steady_clock::duration wait) {
     waited_ += wait;
     if (clock_ != nullptr) {
-      clock_->Add(wait);
+      clock_->Ended(wait);
+    }
+  }
+
+  // Says that the device began to wait for passes at `start`. The device's
+  // WaitClock, when CountWaitsIn gave one, counts the wait as it goes,
+  // until Waited ends it.
+  void WaitBegan(std::chrono::steady_clock::time_point start) {
+    if (clock_ != nullptr) {
+      clock_->Began(start);
     }
   }
 

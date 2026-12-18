@@ -76,5 +76,45 @@ TEST(LiveDevicesTest, ForgettingARenderNodeLeavesTheOthers) {
   ForgetLiveDevices(903);
 }
 
+// A wait that began 3 s before the first heartbeat, and has not ended,
+// counts as it goes: each heartbeat's total grows by the time between them.
+// So the share between two heartbeats is the whole of it.
+TEST(WaitClockTest, CountsTheWaitInProgress) {
+  const Clock::time_point start = Clock::time_point(std::chrono::hours(1));
+  WaitClock clock;
+  clock.Add(std::chrono::seconds(2));
+  clock.Began(start);
+
+  EXPECT_EQ(clock.Total(start + std::chrono::seconds(3)),
+            std::chrono::seconds(5));
+  EXPECT_EQ(clock.Total(start + std::chrono::seconds(4)),
+            std::chrono::seconds(6));
+  // A wait that ended adds its time, and counts no more as it goes.
+  clock.Ended(std::chrono::seconds(5));
+  EXPECT_EQ(clock.Total(start + std::chrono::seconds(9)),
+            std::chrono::seconds(7));
+}
+
+// The board's two heartbeats of a device in a wait begun 3 s before give a
+// share of the time between them of 100%.
+TEST(WaitClockTest, ADeviceStarvedAcrossHeartbeatsWaitedAllOfTheLastOne) {
+  const Clock::time_point start = Clock::time_point(std::chrono::hours(2));
+  WaitClock clock;
+  clock.Began(start);
+  for (const int second : {3, 4, 5}) {
+    const Clock::time_point heard = start + std::chrono::seconds(second);
+    const std::vector<NamedFigures> devices = {Cpu("cpu0", clock.Total(heard))};
+    PostLiveDevices(904, "render-04", devices, heard);
+    if (second == 3) {
+      continue;
+    }
+    const LiveDevice device = DevicesOf(904).at(0);
+    ASSERT_TRUE(device.before.has_value());
+    EXPECT_EQ(*device.named.figures.waited - *device.before->waited,
+              device.heard - device.before->heard);
+  }
+  ForgetLiveDevices(904);
+}
+
 }  // namespace
 }  // namespace umbra::core

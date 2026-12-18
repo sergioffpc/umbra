@@ -129,7 +129,8 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
 
 - **Figures.** The device interface gives each figure, each optional:
   - `N% waiting`: the time the device waited for passes over the last
-    second. umbra measures it itself, as the report's waits.
+    second, the wait in progress included, so a starved device shows near
+    100% while it waits. umbra measures it itself, as the report's waits.
   - `ram N%` or `vram N%`: the memory in use over the total. A CPU device's
     is its NUMA node's `MemUsed` and `MemTotal`, from
     `/sys/devices/system/node/node<N>/meminfo`. A GPU device's is its VRAM,

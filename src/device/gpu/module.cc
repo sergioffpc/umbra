@@ -56,6 +56,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/live_devices.h"
 #include "umbra/core/log.h"
+#include "umbra/core/quantity.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/batch_size.h"
@@ -250,6 +251,14 @@ class ModuleBackedDevice final : public device::Device {
     return hand_off.AtTheEnd(copy);
   }
 
+ protected:
+  // The GPU's VRAM and slowdown, as the module reads them from NVML.
+  [[nodiscard]] core::LiveFigures HardwareFigures() const override {
+    ModuleLiveFigures read;
+    api_->live_figures(held_, &read);
+    return LiveFiguresOf(read);
+  }
+
  private:
   // The module's table, valid while the module is loaded.
   const ModuleApi* api_;
@@ -259,13 +268,6 @@ class ModuleBackedDevice final : public device::Device {
   std::string name_;
   // What the module counted of the last commit.
   device::CommitFigures last_commit_;
-
-  // The GPU's VRAM and slowdown, as the module reads them from NVML.
-  [[nodiscard]] core::LiveFigures HardwareFigures() const override {
-    ModuleLiveFigures read;
-    api_->live_figures(held_, &read);
-    return LiveFiguresOf(read);
-  }
 };
 
 }  // namespace

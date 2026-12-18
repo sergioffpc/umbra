@@ -7,6 +7,7 @@
 
 #include "umbra/device/device.h"
 
+#include <chrono>
 #include <cstddef>
 
 #include "umbra/core/live_devices.h"
@@ -28,7 +29,7 @@ CommitFigures Device::last_commit() const { return {}; }
 
 core::LiveFigures Device::live() const {
   core::LiveFigures figures = HardwareFigures();
-  figures.waited = waits_.Total();
+  figures.waited = waits_.Total(std::chrono::steady_clock::now());
   return figures;
 }
 

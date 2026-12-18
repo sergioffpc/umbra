@@ -10,7 +10,8 @@
 // The figures, each absent when the device cannot read it:
 //
 // - The time the device waited for passes, summed over every product it
-//   rendered. A render node's device waits for the coordinator's blocks.
+//   rendered, the wait in progress included. A render node's device waits
+//   for the coordinator's blocks.
 //   The share of the last second it waited is the growth of this sum over
 //   that second.
 // - Its memory in use and its total: the NUMA node's RAM for a CPU device,
@@ -29,6 +30,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -75,26 +77,58 @@ struct LiveFigures {
 };
 
 // The time a device waited for passes, summed over every product it
-// rendered. The device's thread adds to it after each wait. Any thread
-// reads it at any time: the adds and the read are relaxed atomics.
+// rendered, with the wait in progress counted as it goes. The device's
+// thread says when a wait begins and when it ends. Any thread reads the
+// total at any time: the calls are relaxed atomics. So a device starved for
+// seconds shows its total growing at each read, not one jump at the end.
 class WaitClock {
  public:
-  // Adds `wait`.
+  // Adds `wait`, a wait that began and ended.
   void Add(std::chrono::steady_clock::duration wait) {
     nanoseconds_.fetch_add(
         std::chrono::duration_cast<std::chrono::nanoseconds>(wait).count(),
         std::memory_order_relaxed);
   }
 
-  // The time added so far.
-  [[nodiscard]] std::chrono::nanoseconds Total() const {
-    return std::chrono::nanoseconds(
+  // Says that a wait began at `start`.
+  void Began(std::chrono::steady_clock::time_point start) {
+    began_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                     start.time_since_epoch())
+                     .count(),
+                 std::memory_order_relaxed);
+  }
+
+  // Says that the wait in progress ended, after `wait`, and adds it.
+  void Ended(std::chrono::steady_clock::duration wait) {
+    began_.store(kNoWait, std::memory_order_relaxed);
+    Add(wait);
+  }
+
+  // The time waited up to `now`: the waits that ended, and the one in
+  // progress since it began.
+  [[nodiscard]] std::chrono::nanoseconds Total(
+      std::chrono::steady_clock::time_point now) const {
+    const std::chrono::nanoseconds ended(
         nanoseconds_.load(std::memory_order_relaxed));
+    const std::int64_t began = began_.load(std::memory_order_relaxed);
+    if (began == kNoWait) {
+      return ended;
+    }
+    const std::chrono::nanoseconds going =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            now.time_since_epoch()) -
+        std::chrono::nanoseconds(began);
+    return ended + std::max(going, std::chrono::nanoseconds(0));
   }
 
  private:
-  // The sum, in nanoseconds.
+  // `began_` while no wait is in progress.
+  static constexpr std::int64_t kNoWait = -1;
+  // The waits that ended, in nanoseconds.
   std::atomic<std::int64_t> nanoseconds_{0};
+  // When the wait in progress began, in nanoseconds of the steady clock,
+  // or kNoWait.
+  std::atomic<std::int64_t> began_{kNoWait};
 };
 
 // One device of a render node, with what it measures of itself.

@@ -7,7 +7,9 @@
 
 #include "umbra/core/node_figures.h"
 
+#include <algorithm>
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -71,8 +73,10 @@ std::optional<Bytes> KibibytesAfter(std::string_view text,
 }  // namespace
 
 NodeMemory ParseNodeMeminfo(std::string_view text) {
-  return {.used = KibibytesAfter(text, "MemUsed:"),
-          .total = KibibytesAfter(text, "MemTotal:")};
+  return {
+      .used = KibibytesAfter(text, "MemUsed:"),
+      .total = KibibytesAfter(text, "MemTotal:"),
+  };
 }
 
 std::optional<Slowdown> SlowdownSince(std::optional<std::uint64_t> before,

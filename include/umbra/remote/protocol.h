@@ -167,11 +167,13 @@ struct NodeDevice {
 // memory named for its kind.
 [[nodiscard]] inline core::NamedFigures NamedFiguresOf(
     const NodeDevice& device, const core::LiveFigures& figures) {
-  return {.device = device.name,
-          .memory = device.kind == device::DeviceKind::kGpu
-                        ? core::DeviceMemory::kVram
-                        : core::DeviceMemory::kRam,
-          .figures = figures};
+  return {
+      .device = device.name,
+      .memory = device.kind == device::DeviceKind::kGpu
+                    ? core::DeviceMemory::kVram
+                    : core::DeviceMemory::kRam,
+      .figures = figures,
+  };
 }
 
 // `figures` of `devices`, in order, as the board holds them. Extra figures
@@ -181,6 +183,7 @@ struct NodeDevice {
     std::span<const core::LiveFigures> figures) {
   std::vector<core::NamedFigures> named;
   const std::size_t count = std::min(figures.size(), devices.size());
+  named.reserve(count);
   for (std::size_t index = 0; index < count; ++index) {
     named.push_back(NamedFiguresOf(devices.subspan(index).front(),
                                    figures.subspan(index).front()));

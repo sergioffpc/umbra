@@ -300,11 +300,10 @@ std::strong_ordering CompareNextPart(std::string_view& first,
 // Whether `first` goes before `second` in natural order, and by their
 // characters when natural order holds them equal: "render-01" and
 // "render-1".
-bool IsNameBefore(std::string_view first, std::string_view second) {
-  if (IsNaturallyBefore(first, second) || IsNaturallyBefore(second, first)) {
-    return IsNaturallyBefore(first, second);
-  }
-  return first < second;
+bool IsNameBefore(std::string_view name, std::string_view other) {
+  const bool is_before = IsNaturallyBefore(name, other);
+  const bool is_after = IsNaturallyBefore(other, name);
+  return is_before || is_after ? is_before : name < other;
 }
 
 // Whether `first` goes before `second` on the device lines: by render
@@ -402,9 +401,10 @@ DeviceRow RowOf(const core::LiveDevice& device,
   if (row.waiting.has_value()) {
     parts.push_back(std::format("{:>3.0f}% waiting", *row.waiting));
   }
-  for (std::string part :
-       {MemoryShare(device.named),
-        std::string(ThrottledText(device.named.figures.slowdown))}) {
+  for (std::string part : {
+           MemoryShare(device.named),
+           std::string(ThrottledText(device.named.figures.slowdown)),
+       }) {
     if (!part.empty()) {
       parts.push_back(std::move(part));
     }
@@ -413,12 +413,30 @@ DeviceRow RowOf(const core::LiveDevice& device,
   return row;
 }
 
+// The rows of the devices of `board`, in the order the lines show them.
+std::vector<DeviceRow> SortedRows(std::span<const core::LiveDevice> board) {
+  std::vector<const core::LiveDevice*> devices;
+  devices.reserve(board.size());
+  for (const core::LiveDevice& device : board) {
+    devices.push_back(&device);
+  }
+  std::ranges::sort(devices, [](const auto* first, const auto* second) {
+    return IsShownBefore(*first, *second);
+  });
+  std::vector<DeviceRow> rows;
+  rows.reserve(devices.size());
+  for (const core::LiveDevice* const device : devices) {
+    rows.push_back(RowOf(*device, board));
+  }
+  return rows;
+}
+
 // The rows past kMostDeviceLines: the 7 that waited most stay, in their
 // order. Gives the line that counts the rest.
 std::string KeepThoseThatWaitedMost(std::vector<DeviceRow>& rows) {
   constexpr std::size_t kKept = kMostDeviceLines - 1;
   std::vector<std::size_t> by_wait(rows.size());
-  std::iota(by_wait.begin(), by_wait.end(), std::size_t{0});
+  std::ranges::iota(by_wait, std::size_t{0});
   std::ranges::stable_sort(
       by_wait, std::ranges::greater(),
       [&rows](std::size_t row) { return rows.at(row).waiting.value_or(-1.0); });
@@ -428,8 +446,9 @@ std::string KeepThoseThatWaitedMost(std::vector<DeviceRow>& rows) {
     const std::size_t row = by_wait.at(rank);
     if (rank < kKept) {
       kept.at(row) = true;
-    } else if (rows.at(row).waiting.has_value()) {
-      most_left = std::max(most_left.value_or(0.0), *rows.at(row).waiting);
+    } else if (const std::optional<double> waiting = rows.at(row).waiting;
+               waiting.has_value()) {
+      most_left = std::max(most_left.value_or(0.0), *waiting);
     }
   }
   std::vector<DeviceRow> shown;
@@ -507,20 +526,9 @@ bool IsNaturallyBefore(std::string_view first, std::string_view second) {
 }
 
 std::vector<std::string> DeviceLines(const SampleWindow& window) {
-  const std::vector<core::LiveDevice>& board = window.newest().devices;
-  std::vector<const core::LiveDevice*> devices;
-  for (const core::LiveDevice& device : board) {
-    devices.push_back(&device);
-  }
-  std::ranges::sort(devices, [](const auto* first, const auto* second) {
-    return IsShownBefore(*first, *second);
-  });
-  if (devices.empty()) {
+  std::vector<DeviceRow> rows = SortedRows(window.newest().devices);
+  if (rows.empty()) {
     return {};
-  }
-  std::vector<DeviceRow> rows;
-  for (const core::LiveDevice* const device : devices) {
-    rows.push_back(RowOf(*device, board));
   }
   const std::string rest = rows.size() > kMostDeviceLines
                                ? KeepThoseThatWaitedMost(rows)
@@ -530,6 +538,7 @@ std::vector<std::string> DeviceLines(const SampleWindow& window) {
         return row.label.size();
       }).label.size();
   std::vector<std::string> lines;
+  lines.reserve(rows.size() + 1);
   for (const DeviceRow& row : rows) {
     lines.push_back(row.figures.empty() ? row.label
                                         : std::format("{:<{}} {}", row.label,

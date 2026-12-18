@@ -55,6 +55,7 @@
 #include <vector>
 
 #include "umbra/core/error.h"
+#include "umbra/core/live_devices.h"
 #include "umbra/device/batch_size.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/film_layout.h"
@@ -147,6 +148,39 @@ TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
   EXPECT_EQ(unrecorded.batches(), 3U);
   EXPECT_GE(unrecorded.waited(), 2 * kWait);
   EXPECT_TRUE(unrecorded.records().empty());
+}
+
+// The device's clock counts a wait while it lasts. The feed waits 600 ms
+// before the second batch; a read 300 ms into that wait already counts at
+// least 200 ms of it, and the wait ends counted whole.
+TEST(BatchLogTest, TheDevicesClockCountsTheWaitInProgress) {
+  constexpr std::chrono::milliseconds kWait{600};
+  WaitingFeed feed(4, kWait);
+  PassCounter passes(4, feed);
+  BatchLog log;
+  core::WaitClock clock;
+  log.CountWaitsIn(clock);
+  std::atomic<std::int64_t> read_during{-1};
+  std::jthread reader;
+  const std::expected<void, std::string> rendered = passes.ForEachBatch(
+      BatchSize::Fixed(2), log,
+      [](PassBatch /*batch*/) { return std::expected<void, std::string>(); },
+      [&reader, &clock, &read_during] {
+        reader = std::jthread([&clock, &read_during] {
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+          read_during.store(
+              clock.Total(std::chrono::steady_clock::now()).count());
+        });
+        return std::expected<void, std::string>();
+      });
+  reader.join();
+  ASSERT_TRUE(rendered.has_value());
+  EXPECT_GE(std::chrono::nanoseconds(read_during.load()),
+            std::chrono::milliseconds(200));
+  EXPECT_GE(clock.Total(std::chrono::steady_clock::now()), kWait);
+  EXPECT_EQ(
+      clock.Total(std::chrono::steady_clock::now() + std::chrono::seconds(10)),
+      clock.Total(std::chrono::steady_clock::now()));
 }
 
 // A counter of its own makes no device wait. A log over 5 passes counts no
