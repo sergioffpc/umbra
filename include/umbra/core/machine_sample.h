@@ -5,8 +5,8 @@
 // shows under a phase's line
 // (docs/adr/0074-the-progress-shows-the-machines-io.md). A bottleneck shows
 // as a resource whose work waits: a disk that is busy, a network mount
-// that is slow. A throughput alone does not show it. The time spent
-// waiting does.
+// that is slow, a CPU quota spent, memory being reclaimed. A throughput or
+// a CPU's use alone does not show it. The time spent waiting does.
 //
 // A sample holds cumulative counters, read at one instant. The progress
 // keeps the samples of the last second, and shows the growth between the
@@ -37,6 +37,22 @@
 //   a send waited for room in a socket's buffer. The cluster module counts
 //   them (include/umbra/cluster/connection.h). The app adds them to the
 //   sample, since core depends on no other module.
+//
+// The CPU and the memory come from umbra's cgroup v2. In a container, the
+// cgroup is the container's:
+//
+// - The CPU time the cgroup's threads ran: cpu.stat's `usage_usec`. Over
+//   the CPUs umbra may use, it is how busy umbra keeps them. Those CPUs are
+//   the lesser of the quota of cpu.max and the CPUs of umbra's affinity.
+// - The time the quota held the cgroup's threads: cpu.stat's
+//   `throttled_usec`. It counts only under a quota.
+// - The time a thread was ready to run and had no CPU: the `some` total of
+//   cpu.pressure.
+// - The memory only swap or the OOM killer frees: `anon` plus `shmem` of
+//   memory.stat. The page cache is left out, since the kernel drops it as
+//   needed. Its limit is memory.max, or the machine's MemTotal of
+//   /proc/meminfo without one.
+// - The time a task waited for memory: the `some` total of memory.pressure.
 //
 // A counter whose source is missing is absent, never 0: a machine without
 // cgroup v2 or PSI, without NFS, or without the cifs module.
@@ -114,6 +130,35 @@ struct SmbCounters {
 // Sums the bytes of the shares in `text`, the text of /proc/fs/cifs/Stats.
 [[nodiscard]] SmbCounters ParseCifsStats(std::string_view text);
 
+// Returns the value of `key` in `text`, the text of a file of keys and
+// values such as cpu.stat: "throttled_usec 4500". It returns none without
+// the key.
+[[nodiscard]] std::optional<std::uint64_t> ParseKeyedValue(
+    std::string_view text, std::string_view key);
+
+// Returns the CPUs of the quota in `text`, the text of cpu.max: 2.5 for
+// "250000 100000". It returns none for "max", no quota, or a text that
+// holds none.
+[[nodiscard]] std::optional<double> ParseCpuMax(std::string_view text);
+
+// Returns the CPUs umbra may use: the lesser of `quota`, when there is one,
+// and `affinity`, the CPUs it may run on.
+[[nodiscard]] double UsableCpus(std::optional<double> quota,
+                                std::uint64_t affinity);
+
+// Returns the limit in `text`, the text of memory.max. It returns none for
+// "max", no limit.
+[[nodiscard]] std::optional<Bytes> ParseMemoryMax(std::string_view text);
+
+// Returns the machine's MemTotal in `text`, the text of /proc/meminfo, or
+// none without it.
+[[nodiscard]] std::optional<Bytes> ParseMemTotal(std::string_view text);
+
+// Returns `anon` plus `shmem` in `text`, the text of memory.stat: the
+// memory only swap or the OOM killer frees. It returns none without
+// `anon`.
+[[nodiscard]] std::optional<Bytes> ParseHeldMemory(std::string_view text);
+
 // The cumulative counters of one IO resource. In is what the machine reads
 // or receives. Out is what it writes or sends. Each is absent when its
 // source is.
@@ -126,6 +171,28 @@ struct IoCounters {
   std::optional<std::chrono::microseconds> blocked;
 };
 
+// The cgroup's CPU counters. Each is absent when its source is.
+struct CpuCounters {
+  // The CPU time the cgroup's threads ran.
+  std::optional<std::chrono::microseconds> usage;
+  // The CPUs umbra may use, from the quota and the affinity.
+  std::optional<double> cpus;
+  // The time the quota held the cgroup. Absent without a quota.
+  std::optional<std::chrono::microseconds> throttled;
+  // The time a thread was ready to run and had no CPU.
+  std::optional<std::chrono::microseconds> pressure;
+};
+
+// The cgroup's memory. Each is absent when its source is.
+struct MemoryCounters {
+  // The memory only swap or the OOM killer frees, now.
+  std::optional<Bytes> held;
+  // The cgroup's limit, or the machine's memory without one.
+  std::optional<Bytes> limit;
+  // The time a task waited for memory.
+  std::optional<std::chrono::microseconds> stalled;
+};
+
 // The machine's counters at one instant.
 struct MachineSample {
   // When the counters were read, on the steady clock.
@@ -136,6 +203,10 @@ struct MachineSample {
   IoCounters network_mounts;
   // umbra's connections, as the app adds them.
   IoCounters cluster_link;
+  // The cgroup's CPU.
+  CpuCounters cpu;
+  // The cgroup's memory.
+  MemoryCounters memory;
 };
 
 // Reads the machine's counters. It finds the files once, at construction:
@@ -149,8 +220,13 @@ class MachineSampler {
   [[nodiscard]] MachineSample Sample() const;
 
  private:
-  // The io.pressure file of umbra's cgroup v2, or empty without one.
-  std::string io_pressure_path_;
+  // Reads the cgroup's CPU counters.
+  [[nodiscard]] CpuCounters Cpu() const;
+  // Reads the cgroup's memory.
+  [[nodiscard]] MemoryCounters Memory() const;
+
+  // The directory of umbra's cgroup v2, or empty without one.
+  std::string cgroup_;
   // The names of the whole block devices that are not virtual.
   std::vector<std::string> whole_devices_;
 };

@@ -159,6 +159,49 @@ refitted or rebuilt of each prim.
 To report a problem, run umbra with `UMBRA_LOG=debug` and attach what it
 prints.
 
+### The CPU and memory under a phase
+
+On a terminal, a line between the phase's line and the IO line shows the
+CPU and the memory of umbra's cgroup. In a container, the cgroup is the
+container's:
+
+```text
+Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked
+```
+
+- `N% busy`: the CPU time the cgroup ran over the last second, over the
+  CPUs umbra may use. Those are the lesser of the container's CPU quota
+  (`--cpus`) and the CPUs umbra may run on (`--cpuset-cpus`). A CPU device
+  keeps them near 100% by design, so a busy CPU is no bottleneck by
+  itself.
+- `N% throttled`: the share of the last second during which the CPU quota
+  held the cgroup back. It shows only under a quota.
+- `N% pressure`: the share of the last second during which a thread was
+  ready to run and had no CPU, from the `some` line of the cgroup's
+  `cpu.pressure`. Other processes on the same CPUs raise it.
+- `ram N%`: the memory that only swap or the OOM killer frees, `anon` and
+  `shmem` of the cgroup's `memory.stat`, now. With a memory limit
+  (`--memory`), it is the share of the container's limit, not of the
+  machine's RAM. Without one, it is the share of the machine's RAM. The
+  page cache is left out, since the kernel drops it as needed. The sizes
+  show in the devices umbra lists as it starts.
+- `N% stalled`: the share of the last second during which a task waited
+  for memory, from the `some` line of the cgroup's `memory.pressure`.
+  Reclaim near the limit, and faults on reclaimed pages, raise it.
+
+`throttled` and `pressure` are two figures. `throttled` says the quota is
+spent. `pressure` says a thread waited for a CPU. Whether the kernel also
+counts the time the quota holds the threads as pressure depends on its
+version. So read `throttled` for the quota, and `pressure` for the
+contention.
+
+A figure without its source is left out: no quota gives no `throttled`,
+and without the cgroup's pressure stall information there is no `pressure`
+and no `stalled`. Without cgroup v2, the line is not drawn. Off a terminal,
+and with `-q`, it never shows.
+
 ### The machine's IO under a phase
 
 On a terminal, a second line under a running phase's line shows the

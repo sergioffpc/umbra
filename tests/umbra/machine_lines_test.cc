@@ -3,7 +3,8 @@
 //
 // Checks the machine's lines under a phase's line on a terminal
 // (apps/umbra/machine_lines.h). The tests build samples by hand, a known
-// time apart, and check the line's text:
+// time apart, and check the lines' text:
+// - the CPU and memory line's shares, each left out without its source;
 // - the arrows and the directions left out when they are zero;
 // - the rates, formatted as the log formats them, with one unit for both
 //   directions when they share it;
@@ -29,8 +30,11 @@ namespace {
 
 using std::chrono::microseconds;
 using std::chrono::milliseconds;
+using ::umbra::core::CpuCounters;
 using ::umbra::core::IoCounters;
 using ::umbra::core::MachineSample;
+using ::umbra::core::MemoryCounters;
+using ::umbra::diagnostics::CpuMemoryLine;
 using ::umbra::diagnostics::IoLine;
 using ::umbra::diagnostics::SampleWindow;
 using Clock = std::chrono::steady_clock;
@@ -49,7 +53,9 @@ MachineSample At(milliseconds after) {
   return {.time = kStart + after,
           .disk = {},
           .network_mounts = {},
-          .cluster_link = {}};
+          .cluster_link = {},
+          .cpu = {},
+          .memory = {}};
 }
 
 TEST(IoLine, ShowsEachResourceWithItsRatesAndItsShareBlocked) {
@@ -175,6 +181,89 @@ TEST(SampleWindow, KeepsTheLastSecond) {
   EXPECT_EQ(window.oldest().time, kStart + milliseconds(1000));
   EXPECT_EQ(window.first().time, kStart);
   EXPECT_EQ(IoLine(window), "disk ↓20.0 MB/s");
+}
+
+// The CPU counters of a cgroup that ran `usage` on `cpus` CPUs, throttled
+// for `throttled` and stalled for `pressure`.
+CpuCounters Cpu(microseconds usage, std::optional<double> cpus,
+                std::optional<microseconds> throttled,
+                std::optional<microseconds> pressure) {
+  return {.usage = usage,
+          .cpus = cpus,
+          .throttled = throttled,
+          .pressure = pressure};
+}
+
+// A cgroup that holds `held` bytes of `limit`, stalled for `stalled`.
+MemoryCounters Memory(std::uint64_t held, std::uint64_t limit,
+                      std::optional<microseconds> stalled) {
+  return {.held = core::Bytes(held),
+          .limit = core::Bytes(limit),
+          .stalled = stalled};
+}
+
+// Four CPUs, of which the cgroup used 3.76 s in a second: 94% busy. The
+// quota held it 120 ms, and its threads waited 50 ms for a CPU. It holds
+// 68% of its memory, and waited 30 ms for memory.
+TEST(CpuMemoryLine, ShowsEveryFigure) {
+  MachineSample first = At(milliseconds(0));
+  first.cpu = Cpu(microseconds(0), 4.0, microseconds(0), microseconds(0));
+  first.memory = Memory(0, 100, microseconds(0));
+  MachineSample last = At(milliseconds(1000));
+  last.cpu = Cpu(microseconds(3'760'000), 4.0, microseconds(120'000),
+                 microseconds(50'000));
+  last.memory = Memory(68, 100, microseconds(30'000));
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(CpuMemoryLine(window),
+            "cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled");
+}
+
+// Without a quota there is no throttled, and without PSI no pressure and
+// no stalled. The line holds what is left.
+TEST(CpuMemoryLine, LeavesOutTheFiguresWithoutASource) {
+  MachineSample first = At(milliseconds(0));
+  first.cpu = Cpu(microseconds(0), 2.0, std::nullopt, std::nullopt);
+  first.memory = Memory(0, 1000, std::nullopt);
+  MachineSample last = At(milliseconds(500));
+  last.cpu = Cpu(microseconds(500'000), 2.0, std::nullopt, std::nullopt);
+  last.memory = Memory(250, 1000, std::nullopt);
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(CpuMemoryLine(window), "cpu 50% busy · ram 25%");
+}
+
+// The memory shows from the first sample, the shares over time from the
+// second.
+TEST(CpuMemoryLine, ShowsTheMemoryAloneFromOneSample) {
+  MachineSample first = At(milliseconds(0));
+  first.cpu = Cpu(microseconds(0), 2.0, microseconds(0), microseconds(0));
+  first.memory = Memory(500, 1000, microseconds(0));
+  const SampleWindow window(first);
+
+  EXPECT_EQ(CpuMemoryLine(window), "ram 50%");
+}
+
+TEST(CpuMemoryLine, IsEmptyWithoutACgroup) {
+  SampleWindow window(At(milliseconds(0)));
+  window.Add(At(milliseconds(1000)));
+
+  EXPECT_EQ(CpuMemoryLine(window), "");
+}
+
+// Busy is capped at 100%, as the CPUs may run a little past their share
+// between two reads.
+TEST(CpuMemoryLine, CapsTheSharesAt100Percent) {
+  MachineSample first = At(milliseconds(0));
+  first.cpu = Cpu(microseconds(0), 1.0, std::nullopt, std::nullopt);
+  MachineSample last = At(milliseconds(1000));
+  last.cpu = Cpu(microseconds(1'100'000), 1.0, std::nullopt, std::nullopt);
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(CpuMemoryLine(window), "cpu 100% busy");
 }
 
 }  // namespace

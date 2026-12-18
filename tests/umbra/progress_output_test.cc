@@ -8,8 +8,8 @@
 // - one phase shows its line at a time;
 // - a phase finished after its work ended shows when the work ended;
 // - a notice ends the line drawn on a terminal, and is one line elsewhere;
-// - the machine's IO line follows the phase's line on a terminal only, and
-//   the phase's last line erases it.
+// - the machine's lines follow the phase's line on a terminal only, and
+//   the phase's last line erases them.
 //
 // The phases write to file descriptor 2. Each test points that descriptor
 // at its own file in memory for its duration (stderr_capture.h), and reads
@@ -398,26 +398,35 @@ TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
   EXPECT_FALSE(terminal.drawn().contains("Ctrl-C")) << terminal.drawn();
 }
 
-// A machine whose disk reads 10 MB at each sample, taken every 100 ms.
+// A machine whose disk reads 10 MB at each sample, taken every 100 ms. Its
+// cgroup holds half of its memory.
 core::MachineSample BusyDisk() {
   static std::atomic<std::uint64_t> read{0};
   core::MachineSample sample{.time = Clock::now(),
                              .disk = {},
                              .network_mounts = {},
-                             .cluster_link = {}};
+                             .cluster_link = {},
+                             .cpu = {},
+                             .memory = {}};
   sample.disk = {
       .in = core::Bytes(read.fetch_add(10'000'000) + 10'000'000),
       .out = core::Bytes(0),
       .blocked = std::nullopt,
   };
+  sample.memory = {
+      .held = core::Bytes(500),
+      .limit = core::Bytes(1000),
+      .stalled = std::nullopt,
+  };
   return sample;
 }
 
-// On a terminal, the IO line follows the phase's line while the phase runs.
-// The phase's last line erases it: the end clears down to the screen's end,
-// after the cursor moves up to the phase's line. The terminal writes each
-// newline as a return and a newline.
-TEST(ProgressOnATerminalTest, TheIoLineFollowsThePhasesLineUntilItsEnd) {
+// On a terminal, the CPU and memory line, then the IO line, follow the
+// phase's line while the phase runs. The phase's last line erases them:
+// the end clears down to the screen's end, after the cursor moves up to the
+// phase's line. The terminal writes each newline as a return and a
+// newline.
+TEST(ProgressOnATerminalTest, TheMachinesLinesFollowThePhasesLineUntilItsEnd) {
   StderrTerminal terminal(120);
   if (!terminal.IsOpen()) {
     GTEST_SKIP() << "no pseudo-terminal";
@@ -427,7 +436,9 @@ TEST(ProgressOnATerminalTest, TheIoLineFollowsThePhasesLineUntilItsEnd) {
     ProgressPhase phase("Loading stage", "layers", 4);
     phase.Add(1);
     EXPECT_TRUE(terminal.HasDrawnWithin(
-        "Loading stage:  25% (1/4 layers)\x1b[K\r\n  disk ↓", kLineDeadline))
+        "Loading stage:  25% (1/4 layers)\x1b[K\r\n  ram 50%\x1b[K\r\n  "
+        "disk ↓",
+        kLineDeadline))
         << terminal.drawn();
     phase.Add(3);
     terminal.Forget();
@@ -435,13 +446,14 @@ TEST(ProgressOnATerminalTest, TheIoLineFollowsThePhasesLineUntilItsEnd) {
   }
   ConfigureProgress(ProgressDisplay::kHidden);
   EXPECT_TRUE(terminal.HasDrawnWithin(
-      "\r\x1b[1ALoading stage: 100% (4/4 layers)", kLineDeadline))
+      "\r\x1b[2ALoading stage: 100% (4/4 layers)", kLineDeadline))
       << terminal.drawn();
   EXPECT_TRUE(terminal.drawn().contains("done.\x1b[J\r\n")) << terminal.drawn();
 }
 
-// Off a terminal, a phase writes no IO line, whatever the machine reads.
-TEST(ProgressOffATerminalTest, WritesNoIoLine) {
+// Off a terminal, a phase writes no machine line, whatever the machine
+// reads.
+TEST(ProgressOffATerminalTest, WritesNoMachineLine) {
   const StderrCapture capture;
   ConfigureProgress(ProgressDisplay::kShown, &BusyDisk);
   {
@@ -452,6 +464,7 @@ TEST(ProgressOffATerminalTest, WritesNoIoLine) {
   }
   ConfigureProgress(ProgressDisplay::kHidden);
   EXPECT_FALSE(capture.Text().contains("disk")) << capture.Text();
+  EXPECT_FALSE(capture.Text().contains("ram")) << capture.Text();
 }
 
 }  // namespace

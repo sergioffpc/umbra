@@ -8,7 +8,10 @@
 //    (src/core/cgroup.h), and the whole block devices: the entries of
 //    /sys/block whose device does not lie under /sys/devices/virtual.
 // 2. A sample reads /proc/diskstats, the cgroup's io.pressure,
-//    /proc/self/mountstats and /proc/fs/cifs/Stats, and parses each.
+//    /proc/self/mountstats and /proc/fs/cifs/Stats, and parses each. It
+//    reads the cgroup's cpu.stat, cpu.max, cpu.pressure, memory.stat,
+//    memory.max and memory.pressure, /proc/meminfo without a memory limit,
+//    and umbra's affinity.
 // 3. The parsers split the text into lines, and each line into fields
 //    separated by spaces or tabs. A field that is not a number counts as
 //    0, so a line of a newer kernel's format still parses.
@@ -109,6 +112,25 @@ void AddNfsLine(std::span<const std::string_view> fields, NfsCounters& nfs) {
   } else if (label == "READ:" || label == "WRITE:") {
     nfs.execute_time += std::chrono::milliseconds(FieldOr0(values, kExecuteMs));
   }
+}
+
+// Returns the text of the file `name` of the cgroup at `directory`, or
+// none without a cgroup or a file.
+std::optional<std::string> CgroupText(const std::string& directory,
+                                      std::string_view name) {
+  if (directory.empty()) {
+    return std::nullopt;
+  }
+  return internal::FileText(directory + "/" + std::string(name));
+}
+
+// Returns `count` µs, or none without it.
+std::optional<std::chrono::microseconds> Microseconds(
+    std::optional<std::uint64_t> count) {
+  if (!count.has_value()) {
+    return std::nullopt;
+  }
+  return std::chrono::microseconds(*count);
 }
 
 // Returns the names of the block devices of /sys/block that are not
@@ -226,12 +248,63 @@ SmbCounters ParseCifsStats(std::string_view text) {
   return smb;
 }
 
-MachineSampler::MachineSampler() : whole_devices_(WholeDevices()) {
-  const std::string directory = internal::CgroupDirectory();
-  if (!directory.empty()) {
-    io_pressure_path_ = directory + "/io.pressure";
-  }
+std::optional<std::uint64_t> ParseKeyedValue(std::string_view text,
+                                             std::string_view key) {
+  std::optional<std::uint64_t> value;
+  ForEachLine(text, [&](std::string_view line) {
+    const std::vector<std::string_view> fields = Fields(line);
+    if (!value.has_value() && fields.size() >= 2 && fields.front() == key) {
+      value = internal::LeadingNumber(fields.at(1));
+    }
+  });
+  return value;
 }
+
+std::optional<double> ParseCpuMax(std::string_view text) {
+  const std::vector<std::string_view> fields =
+      Fields(text.substr(0, text.find('\n')));
+  if (fields.size() < 2) {
+    return std::nullopt;
+  }
+  const std::optional<std::uint64_t> quota =
+      internal::LeadingNumber(fields.front());
+  const std::optional<std::uint64_t> period =
+      internal::LeadingNumber(fields.at(1));
+  if (!quota.has_value() || !period.has_value() || *period == 0) {
+    return std::nullopt;
+  }
+  return static_cast<double>(*quota) / static_cast<double>(*period);
+}
+
+double UsableCpus(std::optional<double> quota, std::uint64_t affinity) {
+  const auto cpus = static_cast<double>(affinity);
+  return quota.has_value() ? std::min(*quota, cpus) : cpus;
+}
+
+std::optional<Bytes> ParseMemoryMax(std::string_view text) {
+  const std::optional<std::uint64_t> limit = internal::LeadingNumber(text);
+  return limit.has_value() ? std::optional(Bytes(*limit)) : std::nullopt;
+}
+
+std::optional<Bytes> ParseMemTotal(std::string_view text) {
+  // "MemTotal:       32768000 kB": the size is in KiB, whatever the unit's
+  // name says.
+  const std::optional<std::uint64_t> kibibytes =
+      ParseKeyedValue(text, "MemTotal:");
+  return kibibytes.has_value() ? std::optional(kKiB * *kibibytes)
+                               : std::nullopt;
+}
+
+std::optional<Bytes> ParseHeldMemory(std::string_view text) {
+  const std::optional<std::uint64_t> anon = ParseKeyedValue(text, "anon");
+  if (!anon.has_value()) {
+    return std::nullopt;
+  }
+  return Bytes(*anon + ParseKeyedValue(text, "shmem").value_or(0));
+}
+
+MachineSampler::MachineSampler()
+    : cgroup_(internal::CgroupDirectory()), whole_devices_(WholeDevices()) {}
 
 MachineSample MachineSampler::Sample() const {
   MachineSample sample{
@@ -239,6 +312,8 @@ MachineSample MachineSampler::Sample() const {
       .disk = {},
       .network_mounts = {},
       .cluster_link = {},
+      .cpu = {},
+      .memory = {},
   };
   if (const auto diskstats = internal::FileText("/proc/diskstats");
       diskstats.has_value()) {
@@ -246,12 +321,46 @@ MachineSample MachineSampler::Sample() const {
     sample.disk.in = bytes.read;
     sample.disk.out = bytes.written;
   }
-  if (const auto pressure = internal::FileText(io_pressure_path_);
+  if (const auto pressure = CgroupText(cgroup_, "io.pressure");
       pressure.has_value()) {
     sample.disk.blocked = ParsePsiSomeTotal(*pressure);
   }
   sample.network_mounts = NetworkMounts();
+  sample.cpu = Cpu();
+  sample.memory = Memory();
   return sample;
+}
+
+CpuCounters MachineSampler::Cpu() const {
+  CpuCounters cpu;
+  const std::optional<double> quota =
+      CgroupText(cgroup_, "cpu.max").and_then(ParseCpuMax);
+  if (const auto stat = CgroupText(cgroup_, "cpu.stat"); stat.has_value()) {
+    cpu.usage = Microseconds(ParseKeyedValue(*stat, "usage_usec"));
+    // The quota is what throttles. Without one, throttled_usec stays 0
+    // and says nothing.
+    if (quota.has_value()) {
+      cpu.throttled = Microseconds(ParseKeyedValue(*stat, "throttled_usec"));
+    }
+  }
+  if (const std::uint64_t affinity = internal::AffinityCpus(); affinity > 0) {
+    cpu.cpus = UsableCpus(quota, affinity);
+  }
+  cpu.pressure =
+      CgroupText(cgroup_, "cpu.pressure").and_then(ParsePsiSomeTotal);
+  return cpu;
+}
+
+MemoryCounters MachineSampler::Memory() const {
+  MemoryCounters memory;
+  memory.held = CgroupText(cgroup_, "memory.stat").and_then(ParseHeldMemory);
+  memory.limit = CgroupText(cgroup_, "memory.max").and_then(ParseMemoryMax);
+  if (!memory.limit.has_value()) {
+    memory.limit = internal::FileText("/proc/meminfo").and_then(ParseMemTotal);
+  }
+  memory.stalled =
+      CgroupText(cgroup_, "memory.pressure").and_then(ParsePsiSomeTotal);
+  return memory;
 }
 
 }  // namespace umbra::core
