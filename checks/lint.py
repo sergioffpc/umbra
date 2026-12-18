@@ -18,6 +18,9 @@ inputs match those of an earlier clean run. The inputs are:
 - clang-tidy's arguments;
 - clang-tidy's configuration (``--dump-config``).
 
+ctcache hashes paths relative to the tree's root, so every worktree of a
+machine shares the cache.
+
 The cache lives under ``$XDG_CACHE_HOME/umbra/clang-tidy`` (``~/.cache`` by
 default). Each clang-tidy binary has its own directory, so another
 clang-tidy starts from an empty cache. This module removes the directories
@@ -197,6 +200,9 @@ def prepare_clang_tidy_cache() -> ClangTidyCache:
             "CTCACHE_CLANG_TIDY": str(binary),
             "CTCACHE_DIR": str(directory),
             "CTCACHE_KEEP_COMMENTS": "1",
+            # ctcache removes the tree's root from the paths it hashes, so
+            # every worktree shares the cache.
+            "CTCACHE_STRIP": re.escape(f"{git.PACKAGE_ROOT}/"),
         },
     )
 

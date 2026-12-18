@@ -51,7 +51,11 @@
     "__GLX_VENDOR_LIBRARY_NAME": "mesa",
     "LIBGL_ALWAYS_SOFTWARE": "1",
     // Keeps .claude.json (account, trust) inside the persisted volume.
-    "CLAUDE_CONFIG_DIR": "/home/dev/.claude"
+    "CLAUDE_CONFIG_DIR": "/home/dev/.claude",
+    // ccache keys an object by paths relative to its build tree, so the
+    // worktrees under /workspaces share objects (cmake/UmbraCompiler.cmake
+    // maps the paths the compiler then sees).
+    "CCACHE_BASEDIR": "/workspaces"
   },
   "remoteEnv": {
     // Claude Code's native installer puts its launcher first. The command

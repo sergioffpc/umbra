@@ -97,6 +97,22 @@ if(UMBRA_CCACHE)
           "extra_files_to_hash=${PROJECT_SOURCE_DIR}/sanitizers/ubsan_ignorelist.txt")
     endif()
   endforeach()
+  # The devcontainer sets ccache's base_dir to /workspaces. ccache then
+  # gives the compiler paths relative to the build tree, such as
+  # ../../src/core/log.cc, and worktrees share objects. The maps write
+  # those paths from the source root, src/core/log.cc, in the debug info
+  # and in __FILE__, as -fmacro-prefix-map does for absolute paths. The
+  # debug info names the compile's directory as ".", the same in every
+  # tree. Without base_dir, only that last map applies.
+  file(RELATIVE_PATH umbra_root_from_build "${CMAKE_BINARY_DIR}"
+       "${PROJECT_SOURCE_DIR}")
+  # One trailing slash, which RELATIVE_PATH may or may not give.
+  string(REGEX REPLACE "/*$" "" umbra_root_from_build
+         "${umbra_root_from_build}")
+  add_compile_options(
+    "$<$<COMPILE_LANGUAGE:CXX>:-fdebug-prefix-map=${CMAKE_BINARY_DIR}=.>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-fdebug-prefix-map=${umbra_root_from_build}/=>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-fmacro-prefix-map=${umbra_root_from_build}/=>")
 endif()
 
 set(CMAKE_CXX_STANDARD 23)

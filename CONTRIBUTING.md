@@ -561,7 +561,13 @@ Every preset compiles through ccache, which the image carries, when the
 build finds it (`cmake/UmbraCompiler.cmake`). A file compiled before with
 the same source, flags and compiler is taken from the cache instead of
 compiled again. Switching branches or presets thus rebuilds only what
-differs. `ccache --show-stats` shows its hits and size.
+differs. The devcontainer sets ccache's base directory to `/workspaces`,
+so ccache keys an object by paths relative to its build tree. A new
+worktree then takes the objects another tree compiled. The compiler sees
+those relative paths too. Its errors name `../../src/...` from the build
+tree, while the debug info and the logs name `src/...` from the root.
+clang-tidy's cache strips the tree's root the same way. `ccache
+--show-stats` shows its hits and size.
 
 CI runs through forge too: every step of the workflows that runs a command
 is one forge command.
