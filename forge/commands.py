@@ -1197,6 +1197,17 @@ def no_sve(options: Options) -> list[Step]:
     return [Call("forge.no_sve", options.no_sve)]
 
 
+# The directories that stats leaves out, beside what .gitignore ignores: the
+# version control's, the dependencies' sources and the worktrees of agents.
+STATS_EXCLUDED = (".git", "third_party", ".claude")
+
+
+def stats(options: Options) -> list[Step]:
+    """Returns the step that counts the lines of umbra's own files."""
+    del options  # Unused: stats takes no options.
+    return [Program(["scc", "--exclude-dir", ",".join(STATS_EXCLUDED), "."])]
+
+
 def pull_request(options: Options) -> list[Step]:
     """Returns the step that checks the pull request of the run."""
     del options  # Unused: --pull-request takes no options.
@@ -2239,6 +2250,26 @@ CLEAN = Command(
     ),
 )
 
+STATS = Command(
+    "stats",
+    "Count the lines of umbra's own files, by language.",
+    (
+        Flavor(
+            "Count the files, lines, code, comments, blanks and complexity of"
+            " umbra's own files, by language, with scc.",
+            stats,
+            "",
+            details=(
+                "Counts every file of the repository that .gitignore does not"
+                " ignore, except the dependencies' sources in third_party/ and"
+                " the worktrees in .claude/. The complexity counts the"
+                " branches and loops of the code. scc also estimates what the"
+                " code would cost to write, by the COCOMO model."
+            ),
+        ),
+    ),
+)
+
 AUDIT = Command(
     "audit",
     "Check a build tree, or the ELF files under some paths.",
@@ -3010,6 +3041,7 @@ COMMANDS = (
     BENCH,
     CLEAN,
     AUDIT,
+    STATS,
     CI,
     DEPS,
     IMAGE,

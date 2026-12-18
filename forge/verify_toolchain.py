@@ -65,6 +65,7 @@ TOOLCHAIN_TOOLS = (
     "git-cliff",
     "git-flow",
     "actionlint",
+    "scc",
 )
 # The system and Python tools, from anywhere on PATH.
 OTHER_TOOLS = (
