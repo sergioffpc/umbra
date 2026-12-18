@@ -31,6 +31,11 @@
 //   resource, capped at 100%, left out when its source is missing. The
 //   network's is the larger share of its two sources, which may overlap.
 //
+// The figures of waiting are marked in reverse video while they hold the
+// phase back (apps/umbra/figure_marks.h). They are "throttled",
+// "pressure", "stalled" and "blocked" here, and on the device lines each
+// "waiting" and "throttled: <reason>".
+//
 // The counters come from core (include/umbra/core/machine_sample.h). A
 // SampleWindow keeps the phase's first sample, and the samples of the last
 // second. The functions here only compute and format, so that tests give
@@ -44,6 +49,7 @@
 #include <string_view>
 #include <vector>
 
+#include "figure_marks.h"
 #include "umbra/core/machine_sample.h"
 #include "umbra/core/safety.h"
 
@@ -84,12 +90,16 @@ class SampleWindow {
 };
 
 // The CPU and memory line of `window`: the CPU's shares and the memory's,
-// separated by " · ". It is empty without a figure.
-[[nodiscard]] std::string CpuMemoryLine(const SampleWindow& window);
+// separated by " · ". It is empty without a figure. `marks` marks its
+// figures of waiting.
+[[nodiscard]] std::string CpuMemoryLine(const SampleWindow& window,
+                                        FigureMarks& marks);
 
 // The IO line of `window`: its resources, separated by " · ". It is empty
 // when no resource had traffic, or while the window holds one sample.
-[[nodiscard]] std::string IoLine(const SampleWindow& window);
+// `marks` marks each resource's share blocked.
+[[nodiscard]] std::string IoLine(const SampleWindow& window,
+                                 FigureMarks& marks);
 
 // The most device lines drawn. Past it, the devices that waited most fill
 // all but the last line, which counts the rest.
@@ -112,8 +122,10 @@ inline constexpr std::size_t kMostDeviceLines = 8;
 // - "throttled: thermal" or "throttled: power", only when its clocks are
 //   slowed down.
 // Past kMostDeviceLines devices, the 7 that waited most show, in the same
-// order, then "… K more devices, at most P% waiting".
-[[nodiscard]] std::vector<std::string> DeviceLines(const SampleWindow& window);
+// order, then "… K more devices, at most P% waiting". `marks` marks each
+// share waited, and the slowdown whenever it shows.
+[[nodiscard]] std::vector<std::string> DeviceLines(const SampleWindow& window,
+                                                   FigureMarks& marks);
 
 // Whether `first` goes before `second` in natural order: digits compare as
 // numbers, by value, and the rest by character. "render-2" goes before

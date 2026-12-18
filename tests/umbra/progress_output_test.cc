@@ -9,7 +9,8 @@
 // - a phase finished after its work ended shows when the work ended;
 // - a notice ends the line drawn on a terminal, and is one line elsewhere;
 // - the machine's lines follow the phase's line on a terminal only, and
-//   the phase's last line erases them.
+//   the phase's last line erases them;
+// - a figure that holds the render back is drawn in reverse video.
 //
 // The phases write to file descriptor 2. Each test points that descriptor
 // at its own file in memory for its duration (stderr_capture.h), and reads
@@ -495,6 +496,38 @@ TEST(ProgressOnATerminalTest, ARenderPhaseDrawsTheDevicesLines) {
     rendering.Add(1);
     EXPECT_TRUE(
         terminal.HasDrawnWithin("\r\n  render-01 cpu0\x1b[K", kLineDeadline))
+        << terminal.drawn();
+    rendering.Add(3);
+    static_cast<void>(rendering.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+}
+
+// A render device that waited all of the time since its heartbeat before.
+core::MachineSample StarvedDevice() {
+  core::MachineSample sample = WaitingDevice();
+  core::LiveDevice& device = sample.devices.front();
+  device.before = core::HeardWait{
+      .waited = *device.named.figures.waited - milliseconds{100},
+      .heard = device.heard - milliseconds{100},
+  };
+  return sample;
+}
+
+// On a terminal, a figure that holds the render back is drawn in reverse
+// video, and only the figure.
+TEST(ProgressOnATerminalTest, MarksTheFigureThatHoldsTheRenderBack) {
+  StderrTerminal terminal(120);
+  if (!terminal.IsOpen()) {
+    GTEST_SKIP() << "no pseudo-terminal";
+  }
+  ConfigureProgress(ProgressDisplay::kShown, &StarvedDevice);
+  {
+    ProgressPhase rendering("Rendering cornell_box.exr", "spp", 4);
+    rendering.Add(1);
+    EXPECT_TRUE(terminal.HasDrawnWithin(
+        "\r\n  render-01 cpu0 \x1b[7m100% waiting\x1b[27m\x1b[K",
+        kLineDeadline))
         << terminal.drawn();
     rendering.Add(3);
     static_cast<void>(rendering.Finish());

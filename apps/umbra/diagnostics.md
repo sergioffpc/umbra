@@ -305,6 +305,37 @@ second, with its heartbeat. `umbra render` shows the devices of every
 render node, the one it forks and remote ones alike. `umbra join` shows its
 own. Off a terminal, and with `-q`, the lines never show.
 
+### The bottleneck's mark
+
+On a terminal, the figure of a resource that holds the render back is drawn
+in reverse video, its foreground and background swapped. The eye then
+finds the bottleneck without reading every line. Here `[...]` stands for
+the reverse video:
+
+```text
+Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  cpu 94% busy, 12% throttled, [31% pressure] · ram 68%, 3% stalled
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, [60% blocked]
+  render-01 cpu1   3% waiting, ram 62%, [throttled: thermal]
+```
+
+- **Which figures.** Only the figures of waiting: `blocked`, `throttled`,
+  `pressure`, `stalled`, a device's `waiting`, and `throttled: <reason>`.
+  The CPU's `busy`, a throughput and the memory used are never marked,
+  since a high value is normal for them.
+- **When.** A share is marked once it reaches 25% of the last second, and
+  unmarked once it falls below 15%. Between the two it keeps its mark, so
+  the mark does not flicker at each redraw. `throttled: <reason>` is marked
+  while it shows.
+- **Each on its own.** Every figure over 25% is marked, with its own
+  marking. Two resources may hold the render back at once.
+- **Only the figure**, never the whole line, so the line still names the
+  resource.
+
+Reverse video needs no color, and reads on any theme. `NO_COLOR` leaves it
+on, since it is no color. As the lines it marks, it shows only on a
+terminal, and never with `-q`.
+
 ## Reporting a render's figures
 
 Every render writes the figures of each frame to a file of its own, for a

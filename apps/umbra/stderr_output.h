@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <span>
 #include <string>
 #include <string_view>
@@ -21,6 +22,18 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::diagnostics {
+
+// The progress line `line` cut to `columns` columns, ended with " | " and
+// `suffix` unless the suffix is empty. The line is cut before the suffix,
+// so the suffix shows whole when it takes fewer columns. Each UTF-8 code
+// point takes one column, and an escape sequence, such as a figure's
+// reverse video, none. On a terminal, a wide character (CJK, most emoji)
+// takes two columns, and a combining mark none. This count has no wcwidth
+// table to know that, so such a line can still wrap. A line cut after a
+// style began ends with a reset of every style.
+[[nodiscard]] std::string FitColumns(std::string_view line,
+                                     std::string_view suffix,
+                                     std::size_t columns);
 
 // Writes all of `text` to `output`. Text that cannot be written is dropped,
 // because there is nowhere left to report it.

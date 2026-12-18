@@ -13,8 +13,11 @@
 // 3. Drawing. The writer returns to the start of the line and writes the
 //    progress line, cut to the terminal's width. Then it clears what an
 //    older, longer line left. The cut counts one column per UTF-8 code
-//    point. It falls between code points, so it never writes half of a
-//    multi-byte character.
+//    point, and none for an escape sequence, such as a figure's reverse
+//    video. It falls between code points and escape sequences, so it never
+//    writes half of either. A line cut after a style began ends with a
+//    reset of every style, so the clear after it keeps the terminal's
+//    colors.
 // 4. Ending. The writer writes the last line and a newline, and forgets the
 //    line. Later output starts below it.
 // 5. A suffix. While a suffix is set, it ends every line drawn, after " | ".
@@ -42,7 +45,6 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <format>
@@ -81,26 +83,45 @@ constexpr bool IsContinuationByte(char byte) {
   return (static_cast<unsigned char>(byte) & 0b1100'0000U) == 0b1000'0000U;
 }
 
-// The leading part of UTF-8 `text` that holds at most `count` code points
-// (RFC 3629, section 3). The cut falls before the lead byte of the first
-// code point past them, so no multi-byte sequence is split. Text that is not
-// valid UTF-8 is not split further. A stray continuation byte counts as no
-// code point, and is kept.
-std::string_view FirstCodePoints(std::string_view text UMBRA_LIFETIMEBOUND,
-                                 std::size_t count) {
-  std::size_t code_points = 0;
-  std::size_t offset = 0;
-  for (const char byte : text) {
-    const bool starts_code_point = !IsContinuationByte(byte);
-    if (starts_code_point && code_points == count) {
-      return text.substr(0, offset);
+// The length of the escape sequence that starts `text`, or 0 when none
+// does. A control sequence, such as the reverse video of a marked figure,
+// is ESC [, then parameter and intermediate bytes, then a final byte from
+// @ to ~ (ECMA-48, section 5.4). A sequence that `text` ends before its
+// final byte runs to the end of `text`.
+std::size_t EscapeLength(std::string_view text) {
+  if (!text.starts_with("\x1b[")) {
+    return 0;
+  }
+  const std::size_t final_byte = text.find_first_of(
+      "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", 2);
+  return final_byte == std::string_view::npos ? text.size() : final_byte + 1;
+}
+
+// The leading part of UTF-8 `text` that takes at most `count` columns, each
+// code point one (RFC 3629, section 3). An escape sequence takes none, and
+// is kept whole. The cut falls before the lead byte of the first code point
+// past them, so no multi-byte sequence is split. Text that is not valid
+// UTF-8 is not split further. A stray continuation byte counts as no code
+// point, and is kept.
+std::string_view FirstColumns(std::string_view text UMBRA_LIFETIMEBOUND,
+                              std::size_t count) {
+  std::size_t columns = 0;
+  std::string_view rest = text;
+  while (!rest.empty()) {
+    if (const std::size_t escape = EscapeLength(rest); escape > 0) {
+      rest.remove_prefix(escape);
+      continue;
+    }
+    const bool starts_code_point = !IsContinuationByte(rest.front());
+    if (starts_code_point && columns == count) {
+      break;
     }
     if (starts_code_point) {
-      ++code_points;
+      ++columns;
     }
-    ++offset;
+    rest.remove_prefix(1);
   }
-  return text;
+  return text.substr(0, text.size() - rest.size());
 }
 
 // The columns of stderr's terminal, less one. The terminal then never wraps
@@ -123,34 +144,43 @@ bool IsTerminal() {
   return kTerminal;
 }
 
-// The count of code points in UTF-8 `text`: its bytes that are not
-// continuation bytes.
-std::size_t CodePoints(std::string_view text) {
-  return static_cast<std::size_t>(std::ranges::count_if(
-      text, [](char byte) { return !IsContinuationByte(byte); }));
+// The columns UTF-8 `text` takes: its code points, out of its escape
+// sequences.
+std::size_t Columns(std::string_view text) {
+  std::size_t columns = 0;
+  while (!text.empty()) {
+    if (const std::size_t escape = EscapeLength(text); escape > 0) {
+      text.remove_prefix(escape);
+      continue;
+    }
+    if (!IsContinuationByte(text.front())) {
+      ++columns;
+    }
+    text.remove_prefix(1);
+  }
+  return columns;
+}
+
+// `kept`, the leading part of `line`, ended by a reset of every style when
+// it holds an escape sequence and `line` goes on past it. A style opened
+// before the cut then never runs into the clear after the line.
+std::string WithStyleReset(std::string_view kept, std::string_view line) {
+  constexpr std::string_view kReset = "\x1b[0m";
+  if (kept.size() < line.size() && kept.contains('\x1b')) {
+    return std::format("{}{}", kept, kReset);
+  }
+  return std::string(kept);
 }
 
 // The progress line `line`, cut to the terminal's width. It ends with " | "
-// and `suffix`, unless the suffix is empty. The line is cut before the
-// suffix, so the suffix shows whole whenever the terminal is wider than it.
-// Each code point counts as one column. On a terminal, a wide character
-// (CJK, most emoji) takes two columns, and a combining mark none. This count
-// has no wcwidth table to know that, so such a line can still wrap.
+// and `suffix`, unless the suffix is empty. See FitColumns.
 std::string FitTerminal(std::string_view line, std::string_view suffix) {
-  const std::string tail =
-      suffix.empty() ? std::string() : std::format(" | {}", suffix);
   const std::optional<std::size_t> columns = UsableColumns();
   if (!columns.has_value()) {
-    return std::string(line) + tail;
+    return suffix.empty() ? std::string(line)
+                          : std::format("{} | {}", line, suffix);
   }
-  const std::size_t tail_columns = CodePoints(tail);
-  if (tail_columns < *columns) {
-    return std::string(FirstCodePoints(line, *columns - tail_columns)) + tail;
-  }
-  // A terminal too narrow for the suffix shows what fits of both.
-  std::string whole = std::string(line) + tail;
-  whole.resize(FirstCodePoints(whole, *columns).size());
-  return whole;
+  return FitColumns(line, suffix, *columns);
 }
 
 // The progress line shown on the terminal, and the writes that keep it on
@@ -260,6 +290,20 @@ ProgressLine& Shown() {
 }
 
 }  // namespace
+
+std::string FitColumns(std::string_view line, std::string_view suffix,
+                       std::size_t columns) {
+  const std::string tail =
+      suffix.empty() ? std::string() : std::format(" | {}", suffix);
+  const std::size_t tail_columns = Columns(tail);
+  if (tail_columns < columns) {
+    return WithStyleReset(FirstColumns(line, columns - tail_columns), line) +
+           tail;
+  }
+  // A terminal too narrow for the suffix shows what fits of both.
+  const std::string whole = std::string(line) + tail;
+  return WithStyleReset(FirstColumns(whole, columns), whole);
+}
 
 void WriteAll(int output, std::string_view text) {
   while (!text.empty()) {

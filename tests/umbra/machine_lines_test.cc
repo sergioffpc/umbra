@@ -14,6 +14,7 @@
 // - the window of the last second, over a ring of samples;
 // - the device lines: their order, their names, the figures each leaves out,
 //   and the limit of 8 lines.
+// - the figures of waiting marked in reverse video, and the others never.
 
 #include "machine_lines.h"
 
@@ -28,6 +29,7 @@
 #include <utility>
 #include <vector>
 
+#include "figure_marks.h"
 #include "umbra/core/live_devices.h"
 #include "umbra/core/machine_sample.h"
 #include "umbra/core/quantity.h"
@@ -44,12 +46,32 @@ using ::umbra::core::LiveDevice;
 using ::umbra::core::MachineSample;
 using ::umbra::core::MemoryCounters;
 using ::umbra::core::Slowdown;
-using ::umbra::diagnostics::CpuMemoryLine;
-using ::umbra::diagnostics::DeviceLines;
-using ::umbra::diagnostics::IoLine;
+using ::umbra::diagnostics::FigureMarks;
 using ::umbra::diagnostics::IsNaturallyBefore;
+using ::umbra::diagnostics::Marked;
 using ::umbra::diagnostics::SampleWindow;
 using Clock = std::chrono::steady_clock;
+
+// The IO line of `window`, drawn once, as at a phase's first redraw.
+std::string IoLine(const SampleWindow& window) {
+  FigureMarks marks;
+  marks.BeginRedraw();
+  return diagnostics::IoLine(window, marks);
+}
+
+// The CPU and memory line of `window`, drawn once.
+std::string CpuMemoryLine(const SampleWindow& window) {
+  FigureMarks marks;
+  marks.BeginRedraw();
+  return diagnostics::CpuMemoryLine(window, marks);
+}
+
+// The device lines of `window`, drawn once.
+std::vector<std::string> DeviceLines(const SampleWindow& window) {
+  FigureMarks marks;
+  marks.BeginRedraw();
+  return diagnostics::DeviceLines(window, marks);
+}
 
 // The time of the phase's first sample.
 const Clock::time_point kStart = Clock::time_point(std::chrono::hours(1));
@@ -83,9 +105,9 @@ TEST(IoLine, ShowsEachResourceWithItsRatesAndItsShareBlocked) {
   SampleWindow window(first);
   window.Add(last);
 
-  EXPECT_EQ(IoLine(window),
-            "disk ↓150.0 ↑30.0 MB/s, 35% blocked · network ↓1.2 GB/s ↑4.0 "
-            "MB/s, 60% blocked");
+  EXPECT_EQ(IoLine(window), "disk ↓150.0 ↑30.0 MB/s, " + Marked("35% blocked") +
+                                " · network ↓1.2 GB/s ↑4.0 MB/s, " +
+                                Marked("60% blocked"));
 }
 
 TEST(IoLine, LeavesOutTheShareBlockedWithoutItsSource) {
@@ -107,7 +129,7 @@ TEST(IoLine, CapsTheShareBlockedAt100Percent) {
   SampleWindow window(first);
   window.Add(last);
 
-  EXPECT_EQ(IoLine(window), "network ↓1.0 kB/s, 100% blocked");
+  EXPECT_EQ(IoLine(window), "network ↓1.0 kB/s, " + Marked("100% blocked"));
 }
 
 // The network sums the mounts' bytes and the connections' bytes. Its share
@@ -122,7 +144,7 @@ TEST(IoLine, TheNetworkSumsItsBytesAndKeepsTheLargerShareBlocked) {
   SampleWindow window(first);
   window.Add(last);
 
-  EXPECT_EQ(IoLine(window), "network ↓4.0 ↑2.0 MB/s, 40% blocked");
+  EXPECT_EQ(IoLine(window), "network ↓4.0 ↑2.0 MB/s, " + Marked("40% blocked"));
 }
 
 // A network source without a time blocked, such as SMB, leaves the share to
@@ -279,6 +301,46 @@ TEST(CpuMemoryLine, CapsTheSharesAt100Percent) {
   EXPECT_EQ(CpuMemoryLine(window), "cpu 100% busy");
 }
 
+// The figures of waiting over 25% are marked, each on its own. The CPU's
+// use and the memory used are never marked, however high.
+TEST(CpuMemoryLine, MarksTheFiguresOfWaitingThatHoldTheRenderBack) {
+  MachineSample first = At(milliseconds(0));
+  first.cpu = Cpu(microseconds(0), 1.0, microseconds(0), microseconds(0));
+  first.memory = Memory(0, 100, microseconds(0));
+  MachineSample last = At(milliseconds(1000));
+  last.cpu = Cpu(microseconds(1'000'000), 1.0, microseconds(120'000),
+                 microseconds(310'000));
+  last.memory = Memory(99, 100, microseconds(250'000));
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(CpuMemoryLine(window), "cpu 100% busy, 12% throttled, " +
+                                       Marked("31% pressure") + " · ram 99%, " +
+                                       Marked("25% stalled"));
+}
+
+// A figure keeps its mark from one redraw to the next until it falls below
+// 15%.
+TEST(IoLine, KeepsTheMarkOfAShareBlockedUntilItFallsBelow15Percent) {
+  MachineSample first = At(milliseconds(0));
+  first.disk = Io(0, 0, microseconds(0));
+  SampleWindow window(first);
+  FigureMarks marks;
+  const auto redrawn = [&window, &marks](std::uint64_t tenth,
+                                         std::uint64_t blocked) {
+    MachineSample sample = At(milliseconds(1000 * tenth));
+    sample.disk = Io(1000 * tenth, 0, microseconds(blocked));
+    window.Add(sample);
+    marks.BeginRedraw();
+    return diagnostics::IoLine(window, marks);
+  };
+
+  EXPECT_EQ(redrawn(1, 300'000), "disk ↓1.0 kB/s, " + Marked("30% blocked"));
+  EXPECT_EQ(redrawn(2, 500'000), "disk ↓1.0 kB/s, " + Marked("20% blocked"));
+  EXPECT_EQ(redrawn(3, 600'000), "disk ↓1.0 kB/s, 10% blocked");
+  EXPECT_EQ(redrawn(4, 800'000), "disk ↓1.0 kB/s, 20% blocked");
+}
+
 // Device `device` of render node `number` on `node`, heard at `heard` past
 // kStart, having waited `waited` in all.
 LiveDevice Device(std::string_view node, std::uint32_t number,
@@ -336,8 +398,9 @@ TEST(DeviceLines, ShowsEachDevicesShareWaitedMemoryAndSlowdown) {
 
   EXPECT_EQ(DeviceLines(window),
             (std::vector<std::string>{
-                "render-01 cpu1   3% waiting, ram 62%, throttled: thermal",
-                "render-02 gpu0  48% waiting, vram 29%"}));
+                "render-01 cpu1   3% waiting, ram 62%, " +
+                    Marked("throttled: thermal"),
+                "render-02 gpu0  " + Marked("48% waiting") + ", vram 29%"}));
 }
 
 // A device heard once has no share yet, and one without memory figures
@@ -355,10 +418,11 @@ TEST(DeviceLines, LeavesOutTheFiguresADeviceLacks) {
       {power, silent,
        Device("render-01", 1, "cpu0", milliseconds(1000), milliseconds(0))});
 
-  EXPECT_EQ(DeviceLines(window), (std::vector<std::string>{"render-01 cpu0",
-                                                           "render-01 gpu0 "
-                                                           "throttled: power",
-                                                           "render-01 gpu1"}));
+  EXPECT_EQ(
+      DeviceLines(window),
+      (std::vector<std::string>{"render-01 cpu0",
+                                "render-01 gpu0 " + Marked("throttled: power"),
+                                "render-01 gpu1"}));
 }
 
 // Render nodes go by name in natural order, then by number. Within one, the
@@ -410,6 +474,23 @@ TEST(DeviceLines, ShowsTheSevenThatWaitedMostPastEight) {
                                      "render-10 cpu0  10% waiting",
                                      "… 3 more devices, at most 3% waiting",
                                  }));
+}
+
+// The share waited of the devices not shown is marked as theirs would be.
+TEST(DeviceLines, MarksTheLargestShareWaitedOfTheDevicesNotShown) {
+  std::vector<LiveDevice> before;
+  std::vector<LiveDevice> after;
+  for (std::uint32_t node = 1; node <= 9; ++node) {
+    const std::string name = std::format("render-{}", node);
+    before.push_back(
+        Device(name, node, "cpu0", milliseconds(0), milliseconds(0)));
+    after.push_back(Device(name, node, "cpu0", milliseconds(1000),
+                           milliseconds(500 + (10 * node))));
+  }
+  const SampleWindow window = DevicesWindow(before, after);
+
+  EXPECT_EQ(DeviceLines(window).back(),
+            "… 2 more devices, at most " + Marked("52% waiting"));
 }
 
 TEST(DeviceLines, IsEmptyWithoutDevices) {

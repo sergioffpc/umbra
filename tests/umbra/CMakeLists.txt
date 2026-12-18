@@ -8,7 +8,8 @@
 # apps/umbra/stats_view.h). The rest of apps/umbra is tested end to end
 # (tests/end_to_end/).
 
-umbra_add_test(umbra_app_tests SOURCES log_output_test.cc machine_lines_test.cc
+umbra_add_test(umbra_app_tests SOURCES figure_marks_test.cc log_output_test.cc
+               machine_lines_test.cc stderr_output_test.cc
                progress_output_test.cc stats_files_test.cc
                stats_view_test.cc stats_compare_test.cc DEPENDS core
                ext::json)
