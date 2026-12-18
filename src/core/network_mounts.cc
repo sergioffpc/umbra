@@ -14,10 +14,13 @@
 
 #include "umbra/core/network_mounts.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -42,6 +45,16 @@ constexpr std::string_view kBytesPrefix = "bytes:";
 // The counters of a `bytes:` line before the server's read bytes:
 // normalreadbytes, normalwritebytes, directreadbytes, directwritebytes.
 constexpr std::size_t kClientCounters = 4;
+
+// The labels of the mountstats lines of the READ and WRITE requests, once
+// their leading tabs are trimmed.
+constexpr std::string_view kReadOp = "READ:";
+constexpr std::string_view kWriteOp = "WRITE:";
+
+// The counters of a request's line before its execute time, in ms: ops,
+// transmissions, timeouts, bytes sent, bytes received, queue time and
+// round-trip time.
+constexpr std::size_t kCountersBeforeExecute = 7;
 
 // The labels of a cifs Stats line that holds a share's bytes.
 constexpr std::string_view kBytesRead = "Bytes read: ";
@@ -97,6 +110,44 @@ std::optional<MountBytes> ServerBytes(std::string_view counters) {
     return std::nullopt;
   }
   return MountBytes{.read = Bytes(*read), .written = Bytes(*written)};
+}
+
+// Returns the execute time of a READ or WRITE line's counters, or none when
+// it holds fewer than eight.
+std::optional<std::chrono::milliseconds> ExecuteTime(
+    std::string_view counters) {
+  for (std::size_t skipped = 0; skipped < kCountersBeforeExecute; ++skipped) {
+    if (!TakeNumber(counters).has_value()) {
+      return std::nullopt;
+    }
+  }
+  const std::optional<std::uint64_t> execute = TakeNumber(counters);
+  if (!execute.has_value()) {
+    return std::nullopt;
+  }
+  return std::chrono::milliseconds(*execute);
+}
+
+// Returns the counters of a READ or WRITE line, `trimmed` without its
+// leading tabs, or empty for any other line.
+std::string_view RequestCounters(std::string_view trimmed) {
+  for (const std::string_view label : {kReadOp, kWriteOp}) {
+    if (trimmed.starts_with(label)) {
+      return trimmed.substr(label.size());
+    }
+  }
+  return {};
+}
+
+// Returns the export a mountstats `device` line opens when it is an NFS
+// export not in `seen`, and adds it there. It returns empty otherwise, so
+// an export mounted twice counts once.
+std::string_view NewNfsExport(std::string_view line,
+                              std::set<std::string_view, std::less<>>& seen) {
+  const std::string_view nfs_export = NfsExport(line);
+  return !nfs_export.empty() && seen.insert(nfs_export).second
+             ? nfs_export
+             : std::string_view();
 }
 
 // Returns the share a cifs Stats line opens, "\\server\share", or empty.
@@ -166,6 +217,25 @@ NetworkMountBytes ParseNfsMountStats(std::string_view text) {
     current = {};
   }
   return mounts;
+}
+
+std::optional<std::chrono::milliseconds> ParseNfsExecuteTime(
+    std::string_view text) {
+  std::set<std::string_view, std::less<>> seen;
+  std::chrono::milliseconds total{0};
+  std::string_view current;
+  while (!text.empty()) {
+    const std::string_view line = TakeLine(text);
+    if (line.starts_with(kDevicePrefix)) {
+      current = NewNfsExport(line, seen);
+      continue;
+    }
+    const std::string_view counters = RequestCounters(TrimmedFront(line));
+    if (!current.empty() && !counters.empty()) {
+      total += ExecuteTime(counters).value_or(std::chrono::milliseconds(0));
+    }
+  }
+  return seen.empty() ? std::nullopt : std::optional(total);
 }
 
 NetworkMountBytes ParseCifsStats(std::string_view text) {

@@ -23,8 +23,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <iterator>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "cgroup.h"
+#include "umbra/core/network_mounts.h"
 #include "umbra/core/quantity.h"
 
 namespace umbra::core {
@@ -44,13 +45,6 @@ constexpr Bytes kSector{512};
 constexpr std::size_t kDiskName = 2;
 constexpr std::size_t kSectorsRead = 5;
 constexpr std::size_t kSectorsWritten = 9;
-// The fields of a mountstats `bytes:` line that count the bytes read from
-// and written to the server, counted from 0 after the label.
-constexpr std::size_t kServerReadBytes = 4;
-constexpr std::size_t kServerWrittenBytes = 5;
-// The field of a mountstats per-op line that holds the execute time, in
-// ms, counted from 0 after the label.
-constexpr std::size_t kExecuteMs = 7;
 
 // The field of a PSI line that holds its total, in µs.
 constexpr std::string_view kTotalField = "total=";
@@ -93,27 +87,6 @@ std::uint64_t FieldOr0(std::span<const std::string_view> fields,
   return field < fields.size() ? NumberOr0(fields.subspan(field).front()) : 0;
 }
 
-// Whether `fields`, a line of mountstats, start a mount of an NFS file
-// system: "device ... with fstype nfs" or "nfs4".
-bool IsNfsMount(std::span<const std::string_view> fields) {
-  const auto fstype = std::ranges::find(fields, "fstype");
-  return fields.front() == "device" && fstype != fields.end() &&
-         std::next(fstype) != fields.end() &&
-         (*std::next(fstype) == "nfs" || *std::next(fstype) == "nfs4");
-}
-
-// Adds the counters of one line of an NFS mount's statistics to `nfs`.
-void AddNfsLine(std::span<const std::string_view> fields, NfsCounters& nfs) {
-  const std::string_view label = fields.front();
-  const std::span<const std::string_view> values = fields.subspan(1);
-  if (label == "bytes:") {
-    nfs.read += Bytes(FieldOr0(values, kServerReadBytes));
-    nfs.written += Bytes(FieldOr0(values, kServerWrittenBytes));
-  } else if (label == "READ:" || label == "WRITE:") {
-    nfs.execute_time += std::chrono::milliseconds(FieldOr0(values, kExecuteMs));
-  }
-}
-
 // Returns the text of the file `name` of the cgroup at `directory`, or
 // none without a cgroup or a file.
 std::optional<std::string> CgroupText(const std::string& directory,
@@ -151,26 +124,27 @@ std::vector<std::string> WholeDevices() {
 }
 
 // The counters of the network mounts, from NFS and SMB, or all absent when
-// the machine has neither.
+// the machine has neither (include/umbra/core/network_mounts.h).
 IoCounters NetworkMounts() {
   IoCounters counters;
-  const std::optional<std::string> mountstats =
-      internal::FileText("/proc/self/mountstats");
-  const NfsCounters nfs =
-      mountstats.has_value() ? ParseMountstats(*mountstats) : NfsCounters{};
-  const std::optional<std::string> cifs =
-      internal::FileText("/proc/fs/cifs/Stats");
-  const SmbCounters smb =
-      cifs.has_value() ? ParseCifsStats(*cifs) : SmbCounters{};
-  if (nfs.mounts == 0 && smb.shares == 0) {
+  const NetworkMountBytes mounts = ReadNetworkMounts();
+  if (mounts.empty()) {
     return counters;
   }
-  counters.in = nfs.read + smb.read;
-  counters.out = nfs.written + smb.written;
+  Bytes read{0};
+  Bytes written{0};
+  for (const MountBytes& bytes : std::views::values(mounts)) {
+    read += bytes.read;
+    written += bytes.written;
+  }
+  counters.in = read;
+  counters.out = written;
   // SMB has no time waited. A machine whose only network mounts are SMB
   // shares has no time blocked.
-  if (nfs.mounts > 0) {
-    counters.blocked = nfs.execute_time;
+  const std::optional<std::string> mountstats =
+      internal::FileText("/proc/self/mountstats");
+  if (mountstats.has_value()) {
+    counters.blocked = ParseNfsExecuteTime(*mountstats);
   }
   return counters;
 }
@@ -207,45 +181,6 @@ std::optional<std::chrono::microseconds> ParsePsiSomeTotal(
     }
   });
   return total;
-}
-
-NfsCounters ParseMountstats(std::string_view text) {
-  NfsCounters nfs;
-  // Whether the lines read belong to an NFS mount's statistics.
-  enum class Mount : std::uint8_t { kOther, kNfs };
-  Mount mount = Mount::kOther;
-  ForEachLine(text, [&](std::string_view line) {
-    const std::vector<std::string_view> fields = Fields(line);
-    if (fields.empty()) {
-      return;
-    }
-    if (fields.front() == "device") {
-      mount = IsNfsMount(fields) ? Mount::kNfs : Mount::kOther;
-      nfs.mounts += mount == Mount::kNfs ? 1 : 0;
-      return;
-    }
-    if (mount == Mount::kNfs) {
-      AddNfsLine(fields, nfs);
-    }
-  });
-  return nfs;
-}
-
-SmbCounters ParseCifsStats(std::string_view text) {
-  SmbCounters smb;
-  // "Bytes read: 10  Bytes written: 20": the values are fields 2 and 5.
-  constexpr std::size_t kRead = 2;
-  constexpr std::size_t kWritten = 5;
-  ForEachLine(text, [&](std::string_view line) {
-    if (!line.starts_with("Bytes read:")) {
-      return;
-    }
-    const std::vector<std::string_view> fields = Fields(line);
-    ++smb.shares;
-    smb.read += Bytes(FieldOr0(fields, kRead));
-    smb.written += Bytes(FieldOr0(fields, kWritten));
-  });
-  return smb;
 }
 
 std::optional<std::uint64_t> ParseKeyedValue(std::string_view text,

@@ -50,9 +50,9 @@ Public headers (`include/umbra/core/`):
     The bytes read and written over the machine's network mounts come from
     `network_mounts.h`.
   - `network_mounts.h`: the bytes each NFS and SMB mount of the machine
-    moved, parsed from `/proc/self/mountstats` and `/proc/fs/cifs/Stats`.
-    A network file system never reaches the block layer `getrusage`
-    counts.
+    moved, parsed from `/proc/self/mountstats` and `/proc/fs/cifs/Stats`,
+    and the time the NFS servers took on reads and writes. A network file
+    system never reaches the block layer `getrusage` counts.
   - `system_figures.h`: the state of the system that a run's hints read,
     over a frame (`docs/adr/0025-a-run-ends-with-measured-hints.md`). It
     holds:
@@ -66,7 +66,8 @@ Public headers (`include/umbra/core/`):
   - `machine_sample.h`: the machine's counters that the live progress
     samples every 100 ms: the bytes of the disks and of the network mounts,
     and the time blocked on each. The app adds umbra's connections to the
-    network. It also samples the cgroup's CPU time, quota and pressure,
+    network. The network mounts come from `network_mounts.h`. It also
+    samples the cgroup's CPU time, quota and pressure,
     and its memory, limit and pressure
     (`docs/adr/0074-the-progress-shows-the-machines-io.md`). Its parsers
     take each file's text, so that tests give them fixtures.

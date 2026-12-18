@@ -31,7 +31,6 @@ namespace umbra::core {
 namespace {
 
 using std::chrono::microseconds;
-using std::chrono::milliseconds;
 
 // /proc/diskstats of a machine with a disk vda of two partitions, a loop
 // device and an NVMe disk with one partition.
@@ -73,78 +72,6 @@ TEST(ParsePsiSomeTotal, GivesTheTotalOfTheSomeLine) {
 TEST(ParsePsiSomeTotal, GivesNoneWithoutASomeLine) {
   EXPECT_FALSE(ParsePsiSomeTotal("").has_value());
   EXPECT_FALSE(ParsePsiSomeTotal("some avg10=0.00\n").has_value());
-}
-
-// /proc/self/mountstats with a local mount, an NFS mount, a virtiofs mount
-// and a second NFS mount. Only the NFS mounts have statistics.
-constexpr std::string_view kMountstats =
-    "device /dev/vda4 mounted on /workspaces with fstype xfs\n"
-    "device server:/export mounted on /mnt/a with fstype nfs4 statvers=1.1\n"
-    "\topts:\trw,vers=4.2,rsize=1048576\n"
-    "\tage:\t12\n"
-    "\tbytes:\t100 200 300 400 1000 2000 0 0\n"
-    "\tRPC iostats version: 1.1  p/v: 100003/4 (nfs)\n"
-    "\tper-op statistics\n"
-    "\t        NULL: 0 0 0 0 0 0 0 0\n"
-    "\t        READ: 10 10 0 1600 1001600 3 120 150 0\n"
-    "\t       WRITE: 5 5 0 2600 600 1 30 40 0\n"
-    "\t      COMMIT: 1 1 0 100 100 0 9 9 0\n"
-    "\n"
-    "device tag mounted on /workspaces/umbra with fstype virtiofs\n"
-    "device server:/b mounted on /mnt/b with fstype nfs statvers=1.1\n"
-    "\tbytes:\t0 0 0 0 5 7 0 0\n"
-    "\tper-op statistics\n"
-    "\t        READ: 1 1 0 0 0 0 0 2\n"
-    "\t       WRITE: 1 1 0 0 0 0 0 3\n";
-
-TEST(ParseMountstats, SumsTheServerBytesOfTheNfsMounts) {
-  const NfsCounters nfs = ParseMountstats(kMountstats);
-  EXPECT_EQ(nfs.mounts, 2U);
-  EXPECT_EQ(nfs.read.Value(), 1005U);
-  EXPECT_EQ(nfs.written.Value(), 2007U);
-}
-
-TEST(ParseMountstats, SumsTheExecuteTimeOfReadsAndWrites) {
-  const NfsCounters nfs = ParseMountstats(kMountstats);
-  EXPECT_EQ(nfs.execute_time, milliseconds(150 + 40 + 2 + 3));
-}
-
-TEST(ParseMountstats, FindsNoMountAmongLocalOnes) {
-  const NfsCounters nfs = ParseMountstats(
-      "device /dev/vda4 mounted on / with fstype xfs\n"
-      "device tag mounted on /w with fstype virtiofs\n");
-  EXPECT_EQ(nfs.mounts, 0U);
-  EXPECT_EQ(nfs.read.Value(), 0U);
-}
-
-// /proc/fs/cifs/Stats of a client with two shares.
-constexpr std::string_view kCifsStats =
-    "Resources in use\n"
-    "CIFS Session: 1\n"
-    "Share (unique mount targets): 2\n"
-    "SMB Request/Response Buffer: 1 Pool size: 5\n"
-    "Operations (MIDs): 0\n"
-    "\n"
-    "0 session 0 share reconnects\n"
-    "Total vfs operations: 160 maximum at one time: 2\n"
-    "\n"
-    "1) \\\\server\\one\n"
-    "SMBs: 136\n"
-    "Bytes read: 1048576  Bytes written: 2097152\n"
-    "TreeConnects: 1 total 0 failed\n"
-    "2) \\\\server\\two\n"
-    "SMBs: 3\n"
-    "Bytes read: 10  Bytes written: 20\n";
-
-TEST(ParseCifsStats, SumsTheBytesOfEveryShare) {
-  const SmbCounters smb = ParseCifsStats(kCifsStats);
-  EXPECT_EQ(smb.shares, 2U);
-  EXPECT_EQ(smb.read.Value(), 1048586U);
-  EXPECT_EQ(smb.written.Value(), 2097172U);
-}
-
-TEST(ParseCifsStats, FindsNoShareInAnEmptyFile) {
-  EXPECT_EQ(ParseCifsStats("").shares, 0U);
 }
 
 // cpu.stat of a cgroup v2 with a CPU quota.

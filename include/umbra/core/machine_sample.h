@@ -25,7 +25,8 @@
 //   reads and writes through a disk that counts its sectors already. The time
 //   blocked is the `some` total of the cgroup's io.pressure (PSI): the wall
 //   time during which a task of the cgroup waited for IO.
-// - Network mounts: the network file systems.
+// - Network mounts: the network file systems, read through
+//   include/umbra/core/network_mounts.h.
 //   - NFS. /proc/self/mountstats gives, for each NFS mount, the bytes read
 //     from and written to the server, and the time the server took on each
 //     READ and WRITE: their execute time, summed over the requests. Requests
@@ -100,35 +101,6 @@ struct BlockBytes {
 // It returns none without such a line.
 [[nodiscard]] std::optional<std::chrono::microseconds> ParsePsiSomeTotal(
     std::string_view text);
-
-// The counters of the machine's NFS mounts, summed over the mounts.
-struct NfsCounters {
-  // The NFS mounts found.
-  std::uint64_t mounts = 0;
-  // What the mounts read from their servers.
-  Bytes read{0};
-  // What the mounts wrote to their servers.
-  Bytes written{0};
-  // The time the servers took on the READ and WRITE requests, summed.
-  std::chrono::milliseconds execute_time{0};
-};
-
-// Sums the counters of the NFS mounts in `text`, the text of
-// /proc/self/mountstats. Every other mount is ignored.
-[[nodiscard]] NfsCounters ParseMountstats(std::string_view text);
-
-// The counters of the machine's SMB shares, summed over the shares.
-struct SmbCounters {
-  // The shares found.
-  std::uint64_t shares = 0;
-  // What the shares read.
-  Bytes read{0};
-  // What the shares wrote.
-  Bytes written{0};
-};
-
-// Sums the bytes of the shares in `text`, the text of /proc/fs/cifs/Stats.
-[[nodiscard]] SmbCounters ParseCifsStats(std::string_view text);
 
 // Returns the value of `key` in `text`, the text of a file of keys and
 // values such as cpu.stat: "throttled_usec 4500". It returns none without

@@ -17,6 +17,9 @@
 //   The first four count what processes read and wrote, the page cache
 //   included. The server bytes count what crossed the network, as the
 //   block counts count what reached the disk.
+//   Each request kind has a line too. The eighth counter of the READ and
+//   WRITE lines is the time, in ms, the server took on them: the time the
+//   mount kept its readers and writers waiting.
 // - SMB: /proc/fs/cifs/Stats holds a block per share, when the kernel has
 //   the cifs module. SMB2 and later print each share's bytes on one line:
 //
@@ -40,6 +43,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <map>
 #include <optional>
@@ -70,6 +74,13 @@ using NetworkMountBytes = std::map<std::string, MountBytes, std::less<>>;
 // Returns the server bytes of each nfs and nfs4 mount of a
 // /proc/self/mountstats text. Other mounts are left out.
 [[nodiscard]] NetworkMountBytes ParseNfsMountStats(std::string_view text);
+
+// Returns the time the servers of a /proc/self/mountstats text's nfs and
+// nfs4 mounts took on READ and WRITE requests, summed over the mounts: the
+// execute time of those requests' lines. It returns none without an NFS
+// mount.
+[[nodiscard]] std::optional<std::chrono::milliseconds> ParseNfsExecuteTime(
+    std::string_view text);
 
 // Returns the bytes of each share of a /proc/fs/cifs/Stats text, summed
 // over the share's sessions.
