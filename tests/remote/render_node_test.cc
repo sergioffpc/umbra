@@ -1228,6 +1228,9 @@ TEST(RenderNodeTest, AFilmHandedOverWaitingAfterTheFilmBeforeWentGoesToo) {
   run.Start();
   ASSERT_EQ(run.NextOf(MessageKind::kBlockRequest, kPatience).kind,
             MessageKind::kBlockRequest);
+  // The device waits before pass 0 only if no block is at hand yet. So the
+  // block goes once the device waits.
+  run.AwaitWaits(1);
   run.Hand(0, 1);
   // The device hands pass 0 over as it waits, and the partial film is
   // due.
