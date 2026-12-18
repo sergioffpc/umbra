@@ -566,12 +566,23 @@ GPU_SANITIZER_RUNS = {
 MATCHES_NO_LABEL = "a^"
 
 
+def processors() -> int:
+    """Returns how many CPUs the process may run on.
+
+    A container or taskset may limit them below the machine's. ctest runs
+    this many tests at once. A test preset cannot give the count: its
+    execution.jobs is a fixed number.
+    """
+    return len(os.sched_getaffinity(0))
+
+
 def ctest_args(
     options: Options, tests: pathlib.Path | None = None
 ) -> list[str]:
     """Returns the ctest command line that runs the tests of a preset.
 
-    The test preset gives the timeout and the output on failure. The other
+    The test preset gives the timeout and the output on failure. ctest runs
+    one test at once for each CPU that the process may use. The other
     options narrow the tests:
 
     - a label runs the labeled tests instead of the preset's selection;
@@ -599,6 +610,8 @@ def ctest_args(
         "ctest",
         "--preset",
         options.preset,
+        "--parallel",
+        str(processors()),
         *labels,
         *names,
         *listed,
@@ -970,7 +983,7 @@ def fuzz_oss_fuzz(options: Options) -> list[Step]:
     engine = variables["LIB_FUZZING_ENGINE"]
     umbra = f"{src}/umbra"
     prefix = f"{work}/prefix"
-    jobs = ["--parallel", str(len(os.sched_getaffinity(0)))]
+    jobs = ["--parallel", str(processors())]
     steps: list[Step] = []
     for name, flags in OSS_FUZZ_DEPENDENCIES.items():
         tree = f"{work}/{name}"

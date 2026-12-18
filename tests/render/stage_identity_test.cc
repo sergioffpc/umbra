@@ -10,10 +10,12 @@
 #include "umbra/render/stage_identity.h"
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <optional>
 #include <string>
@@ -30,11 +32,12 @@ namespace {
 class ScratchDirectory {
  public:
   // Creates the directory under the system's temporary directory. Its name
-  // holds this object's address, so no two live directories share it.
+  // holds the process's ID and this object's address, so no two live
+  // directories share it, even in tests that run at once.
   ScratchDirectory()
       : path_(std::filesystem::temp_directory_path() /
-              ("umbra-stage-identity-" +
-               std::to_string(reinterpret_cast<std::uintptr_t>(this)))) {
+              std::format("umbra-stage-identity-{}-{}", ::getpid(),
+                          reinterpret_cast<std::uintptr_t>(this))) {
     std::filesystem::create_directories(path_);
   }
   ScratchDirectory(const ScratchDirectory&) = delete;

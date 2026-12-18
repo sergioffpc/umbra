@@ -51,8 +51,9 @@
 #
 # Adds an executable linked against the given modules.
 #
-#   umbra_add_test(<name> [FUZZTEST] SOURCES <file>... [DEPENDS <module>...]
-#                  [LABELS <label>...] [TIMEOUT <seconds>])
+#   umbra_add_test(<name> [FUZZTEST] [RUN_SERIAL] SOURCES <file>...
+#                  [DEPENDS <module>...] [LABELS <label>...]
+#                  [TIMEOUT <seconds>] [RESOURCE_LOCK <resource>])
 #
 # Adds a GoogleTest executable registered with CTest, its tests carrying the
 # given CTest labels. Its main() (tests/main.cc) configures the
@@ -67,6 +68,11 @@
 # tests legitimately need more, with a comment saying why; one that runs past it
 # gets UMBRA_TEST_TIMEOUT_SIGNAL, on which main() prints the stacks of its
 # threads, and is killed UMBRA_TEST_STACKS_SECONDS later.
+# CTest runs the tests in parallel. The tests of an executable that share a
+# resource, such as a file or a device, name it in RESOURCE_LOCK: tests that
+# lock the same resource run one at a time. The "gpu" tests lock "gpu", and
+# no other. The tests of a RUN_SERIAL executable run alone, with no
+# other test beside them. Either comes with a comment saying why.
 #
 #   umbra_add_test_support(<module> SOURCES <file>... [DEPENDS <module>...])
 #
@@ -258,8 +264,8 @@ function(umbra_define_test_main target)
 endfunction()
 
 function(umbra_add_test name)
-  cmake_parse_arguments(PARSE_ARGV 1 arg "FUZZTEST" "TIMEOUT"
-                        "SOURCES;DEPENDS;LABELS")
+  cmake_parse_arguments(PARSE_ARGV 1 arg "FUZZTEST;RUN_SERIAL"
+                        "TIMEOUT;RESOURCE_LOCK" "SOURCES;DEPENDS;LABELS")
   include(GoogleTest)
   if(arg_FUZZTEST)
     set(main umbra_test_main_fuzztest)
@@ -280,6 +286,22 @@ function(umbra_add_test name)
                  TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS})
   if(arg_TIMEOUT)
     list(APPEND properties TIMEOUT ${arg_TIMEOUT})
+  endif()
+  # The GPU tests run one at a time. Each holds a CUDA context, and under
+  # compute-sanitizer a large share of the GPU's memory. A test holds one
+  # lock at most: gtest_discover_tests would split a list of them. So a GPU
+  # test names no other lock.
+  if("gpu" IN_LIST arg_LABELS)
+    if(arg_RESOURCE_LOCK AND NOT arg_RESOURCE_LOCK STREQUAL "gpu")
+      message(FATAL_ERROR "${name}: a gpu test locks gpu, and no other")
+    endif()
+    set(arg_RESOURCE_LOCK gpu)
+  endif()
+  if(arg_RESOURCE_LOCK)
+    list(APPEND properties RESOURCE_LOCK ${arg_RESOURCE_LOCK})
+  endif()
+  if(arg_RUN_SERIAL)
+    list(APPEND properties RUN_SERIAL TRUE)
   endif()
   # The environment is a list whose ';' are escaped and which is passed as
   # one quoted argument: gtest_discover_tests writes each element of a list
