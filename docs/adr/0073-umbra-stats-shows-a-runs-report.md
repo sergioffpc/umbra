@@ -38,7 +38,7 @@ on stdout:
 
 Each line holds one figure, or one subject with its qualifiers, as the
 frame summary and the cluster map do. A load's or a write's IO line gives
-its throughput: the bytes it moved over its time blocked on IO. The films
+its rate: the bytes it moved over its time blocked on IO. The films
 line gives the bytes received over the render's time. Bytes alone do not
 tell whether a disk or a link is the bottleneck. The numbers are formatted as the log
 formats them (`include/umbra/core/number_format.h`). `--node` keeps one

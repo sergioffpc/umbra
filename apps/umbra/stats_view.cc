@@ -76,7 +76,7 @@ void AddFrameTimes(Lines& lines, const Value& report) {
 }
 
 // The IO of a load or a write: its time blocked on IO, its page faults
-// that read the disk, the bytes it moved, and its throughput.
+// that read the disk, the bytes it moved, and their rate while blocked.
 std::string PhaseIoLine(const Value& phase) {
   return IoLine(PhaseIoOf(phase), Count(phase, "major_faults"));
 }
@@ -132,7 +132,8 @@ std::string RenderNodeHeading(const Value& node) {
 
 // Adds what the coordinator measured of a render node: its passes, and its
 // partial films, sent over the render's `render_seconds`. A lost render
-// node has these alone.
+// node has these alone, and no rate of films: it stopped sending before
+// the render ended.
 void AddRenderNodeFilms(Lines& lines, const Value& node,
                         std::optional<double> render_seconds) {
   const std::optional<double> rate = Number(node, "rate");
@@ -327,11 +328,13 @@ void AddRenderNodeWork(Lines& lines, const Value& node) {
   }
 }
 
-// Adds a render node of the frame that `report` reports, and its devices.
-void AddRenderNode(Lines& lines, const Value& report, const Value& node) {
+// Adds a render node and its devices, over a render of `render_seconds`.
+void AddRenderNode(Lines& lines, const Value& node,
+                   std::optional<double> render_seconds) {
   lines.Add(0, RenderNodeHeading(node));
-  AddRenderNodeFilms(lines, node, Number(report, "render_seconds"));
-  if (Find(node, "lost") == nullptr) {
+  const bool lost = Find(node, "lost") != nullptr;
+  AddRenderNodeFilms(lines, node, lost ? std::nullopt : render_seconds);
+  if (!lost) {
     AddRenderNodeWork(lines, node);
   }
 }
@@ -496,7 +499,7 @@ std::expected<std::string, Error> FrameText(const Value& report,
     }
     lines.Add(0, std::format("Frame {}: {}", FrameName(report),
                              DurationPart(Number(report, "seconds"))));
-    AddRenderNode(lines, report, **chosen);
+    AddRenderNode(lines, **chosen, Number(report, "render_seconds"));
     return lines.Take();
   }
   AddFrameTimes(lines, report);
@@ -504,7 +507,7 @@ std::expected<std::string, Error> FrameText(const Value& report,
     AddProduct(lines, product);
   }
   for (const Value& render_node : Elements(report, "render_nodes")) {
-    AddRenderNode(lines, report, render_node);
+    AddRenderNode(lines, render_node, Number(report, "render_seconds"));
   }
   const std::array<const Value*, 1> reports = {&report};
   AddHints(lines, reports);

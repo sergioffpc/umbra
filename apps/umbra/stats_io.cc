@@ -7,7 +7,7 @@
 // 1. Each byte figure of a phase is read through one table, kBytesFields.
 //    The table holds its name in a report and its label on a line.
 // 2. A sum keeps a figure absent until a frame holds it.
-// 3. A phase's throughput sums every byte figure it holds, read and
+// 3. A phase's rate sums every byte figure it holds, read and
 //    written, on the disk and over the network.
 
 #include "stats_io.h"
@@ -158,6 +158,9 @@ void PhaseFigures(const PhaseNames& names, const PhaseIo& phase,
     };
   }
 }
+
+// The figures of a FrameIo: a load's and a write's, then the films'.
+static_assert(kIoFigures == (2 * (kBytesFields.size() + 1)) + 1);
 
 }  // namespace
 

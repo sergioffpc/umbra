@@ -511,8 +511,10 @@ render node shows only what the coordinator measured of it. A line whose
 figures the file lacks is left out. NFS and SMB mounts that moved bytes
 end the `load IO` and `write IO` lines:
 `1.2 GiB read from network mounts, 4.0 MiB written to network mounts`. An IO line
-ends with its throughput: the bytes it moved over its time blocked on IO.
-The films line gives the bytes received over the render's time. A rate over
+ends with its rate: the bytes it moved over its time blocked on IO. The
+network bytes are the machine's, so another process's traffic on the same
+mounts counts too. The films line gives the bytes received over the
+render's time, except for a lost render node. A rate over
 no time is left out. [Reporting a render's
 figures](diagnostics.md#reporting-a-renders-figures) says what each figure
 means.

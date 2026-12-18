@@ -10,8 +10,9 @@
 //   missing;
 // - a run of several frames shows its totals and a line per frame;
 // - the IO lines show the bytes of network mounts, when not zero, and a
-//   throughput over the time blocked, when that time is not zero;
-// - the films line shows the bytes received a second of the render;
+//   rate over the time blocked, when that time is not zero;
+// - the films line shows the bytes received a second of the render, but
+//   not for a lost render node or a render of no time;
 // - a run's totals sum the IO of its frames, network bytes included;
 // - a hint fired by several frames shows once;
 // - the joined JSON holds the reports and their totals.
@@ -246,6 +247,19 @@ TEST(StatsViewTest, AnIoLineShowsItsThroughputWhileBlocked) {
       << *text;
 }
 
+// A render of no time gives its films no rate.
+TEST(StatsViewTest, TheFilmsLineHasNoRateOverNoTime) {
+  const std::string report =
+      Replaced(Report("null", 9.34), R"("render_seconds":8.5,)",
+               R"("render_seconds":0.0,)");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text,
+                      "  films: 9 films, 108.0 MiB received, every 1.00 s, "
+                      "cost 21 ms"))
+      << *text;
+}
+
 TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorsMeasuresAlone) {
   const auto text =
       FrameText(Parsed(Report("1001", 9.34, kLostNode)), std::nullopt);
@@ -259,7 +273,7 @@ TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorsMeasuresAlone) {
       text->ends_with("Render node 2 (render-02), lost: its connection closed\n"
                       "  passes: 128, 4.3 passes/s\n"
                       "  returned: 6 passes\n"
-                      "  films: 4 films, 1.0 MiB received, 123.4 kB/s\n"))
+                      "  films: 4 films, 1.0 MiB received\n"))
       << *text;
 }
 
@@ -273,7 +287,7 @@ TEST(StatsViewTest, NodeKeepsOneRenderNode) {
             "Render node 2 (render-02), lost: its connection closed\n"
             "  passes: 128, 4.3 passes/s\n"
             "  returned: 6 passes\n"
-            "  films: 4 films, 1.0 MiB received, 123.4 kB/s\n");
+            "  films: 4 films, 1.0 MiB received\n");
 }
 
 TEST(StatsViewTest, NodeNamesTheRenderNodesThereAre) {
