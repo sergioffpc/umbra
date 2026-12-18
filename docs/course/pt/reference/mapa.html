@@ -69,7 +69,7 @@
 <p>Um sample é um path aleatório a partir da câmara. Cada sample divide o que encontra pela densidade com que foi sorteado, <code>f/p</code>; a média converge para a imagem.</p>
 <p>Em cada vértice: next event estimation (uma luz escolhida pela potência, um ponto nela, um shadow ray) → a BSDF sorteia a direção seguinte → o MIS pesa as duas → a Russian roulette pode acabar o path.</p>
 <ul>
-<li>Throughput: <code>β = Π f |cos θ| / p</code>. Albedo 0,5 duas vezes dá β = 0,25.</li>
+<li>Path throughput: <code>β = Π f |cos θ| / p</code>. Albedo 0,5 duas vezes dá β = 0,25.</li>
 <li>Balance heuristic: <code>w₁ = p₁ / (p₁ + p₂)</code>, e então <code>w₁ f / p₁ = f / (p₁ + p₂)</code>.</li>
 <li>Roulette: continua com <code>q = min(β, 0,95)</code>, e depois <code>β ← β / q</code>. A média fica β.</li>
 <li>Um path acaba quando o ray não encontra nada, encontra uma luz, ou a roulette o acaba.</li>

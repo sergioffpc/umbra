@@ -69,7 +69,7 @@
 <p>A sample is one random path from the camera. Each sample divides what it finds by the density it was drawn with, <code>f/p</code>; the mean converges to the image.</p>
 <p>At each vertex: next event estimation (a light chosen by power, a point on it, a shadow ray) → the BSDF draws the next direction → MIS weighs the two → Russian roulette may end the path.</p>
 <ul>
-<li>Throughput: <code>β = Π f |cos θ| / p</code>. Albedo 0.5 twice gives β = 0.25.</li>
+<li>Path throughput: <code>β = Π f |cos θ| / p</code>. Albedo 0.5 twice gives β = 0.25.</li>
 <li>Balance heuristic: <code>w₁ = p₁ / (p₁ + p₂)</code>, so <code>w₁ f / p₁ = f / (p₁ + p₂)</code>.</li>
 <li>Roulette: go on with <code>q = min(β, 0.95)</code>, then <code>β ← β / q</code>. The mean stays β.</li>
 <li>A path ends when its ray meets nothing, meets a light, or the roulette ends it.</li>

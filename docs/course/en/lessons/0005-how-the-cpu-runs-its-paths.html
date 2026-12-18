@@ -71,7 +71,7 @@ over all of them before the next. Each stage finds in the cache the code and dat
 <tr><th>Stage</th><th>Reads</th><th>Writes</th></tr>
 <tr><td>1 camera</td><td>camera, sampler</td><td>each path's ray and wavelengths</td></tr>
 <tr><td>2 intersect</td><td>rays, BVHs</td><td>hits; the first surface of each camera ray</td></tr>
-<tr><td>3 shade</td><td>hits, throughput, materials, lights</td><td>light from the lights it meets; shadow rays; the next ray and β</td></tr>
+<tr><td>3 shade</td><td>hits, path throughput, materials, lights</td><td>light from the lights it meets; shadow rays; the next ray and β</td></tr>
 <tr><td>4 shadow</td><td>shadow rays, BVHs</td><td>the light of the shadow rays nothing blocks</td></tr>
 <tr><td>5 gather</td><td>light, wavelengths, first surfaces</td><td>each pixel's sums; the samples dropped</td></tr>
 </table>

@@ -98,9 +98,9 @@ sampling</em> pesa-os para nenhuma luz contar a dobrar.</li>
 </ol>
 <p>O path acaba quando o ray não encontra nada, encontra uma luz (uma luz absorve), ou a roulette o mata.</p>
 
-<h3>O throughput β</h3>
+<h3>O path throughput β</h3>
 <p>
-O que um path leva de vértice em vértice é o <em>throughput</em> β: o produto do que cada vértice passa adiante,
+O que um path leva de vértice em vértice é o <em>path throughput</em> β: o produto do que cada vértice passa adiante,
 <code>f |cos θ| / p</code>
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/path_throughput.h"><code>path_throughput.h</code></a>).
 Uma superfície mate de albedo 0,5 passa metade: depois de dois ressaltos, β = 0,25. A luz direta de cada vértice entra

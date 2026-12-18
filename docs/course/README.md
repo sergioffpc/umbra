@@ -96,7 +96,7 @@ Every lesson has these sections, in this order. Only section 5 is optional.
 - **File names are in the page's language**, with the same number:
   `en/lessons/0004-the-path-tracer.html` and `pt/lessons/0004-o-path-tracer.html`.
 - **Glossary terms stay in English** in every language, as `GLOSSARY.md` names
-  them: render node, device film, sample pass, throughput.
+  them: render node, device film, sample pass, path throughput.
 - **A change to a lesson changes its translations** in the same commit, and so
   does a change to the index or the reference.
 

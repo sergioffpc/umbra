@@ -98,9 +98,9 @@ sampling</em> weighs them so that no light counts twice.</li>
 </ol>
 <p>The path ends when the ray meets nothing, meets a light (a light absorbs), or the roulette kills it.</p>
 
-<h3>The throughput β</h3>
+<h3>The path throughput β</h3>
 <p>
-What a path carries from vertex to vertex is the <em>throughput</em> β: the product of what each vertex passes on,
+What a path carries from vertex to vertex is the <em>path throughput</em> β: the product of what each vertex passes on,
 <code>f |cos θ| / p</code>
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/path_throughput.h"><code>path_throughput.h</code></a>).
 A matte surface of albedo 0.5 passes on half: after two bounces, β = 0.25. The direct light of each vertex enters
