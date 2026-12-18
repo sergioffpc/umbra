@@ -15,8 +15,9 @@
 //    frame's time. The remedy is a quota of every CPU umbra runs on.
 // 3. load-io and write-io. The cgroup was stalled on IO (io.pressure) for
 //    a share of the phase. Meanwhile umbra itself read, wrote or faulted
-//    pages in (getrusage), or the phase's file is on a network mount
-//    (statfs).
+//    pages in (getrusage), or the phase's file is on a network mount or an
+//    other mount (core::FileSystemOf). No counter holds the bytes of an
+//    other mount, so its blocked share alone fires the hint.
 // 4. network-buffer. A render node's devices waited for passes, while a
 //    film of theirs was still being sent, for a share of their render time.
 //    A kernel caps the connection's buffer below the size umbra wants.
@@ -58,6 +59,7 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/core/file_system.h"
 #include "umbra/core/io_wait.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/plural.h"
@@ -227,9 +229,8 @@ struct IoPhase {
   PhaseTime time{};
   // The IO over the phase's time.
   core::IoFigures io;
-  // The network file system that the phase's file is on. Empty on a local
-  // file system.
-  std::string_view file_system;
+  // The file system that the phase's file is on.
+  core::FileSystem file_system;
 };
 
 // Returns the bytes that `phase` itself moved: those it read, or those it
@@ -239,45 +240,60 @@ std::uint64_t OwnBytesOf(const IoPhase& phase) {
                                                : phase.io.written_bytes;
 }
 
-// Returns the remedy of an IO hint of `phase`. On a network mount, the
-// remedy is a local disk, or commands that measure the mount. On a local
-// disk, the remedy is a command that measures the disk.
+// Returns the remedy of an IO hint of `phase`. On a mount, the remedy is
+// a local disk, or a command that measures the mount's throughput. On a
+// network mount, it measures the link's speed too. On a local disk, the
+// remedy is a command that measures the disk.
 std::string IoRemedy(const IoPhase& phase) {
   const bool reads = phase.direction == IoDirection::kRead;
-  if (!phase.file_system.empty()) {
-    return reads ? "Render from a copy of the scene on a local disk, or "
-                   "measure the mount's read throughput against the link's:\n"
-                   "dd if=<file> of=/dev/null bs=1M\n"
-                   "ethtool <interface> | grep Speed"
-                 : "Write the run to a local disk, or measure the mount's "
-                   "write throughput against the link's:\n"
-                   "dd if=/dev/zero of=<directory>/umbra-test bs=1M "
-                   "count=1024 oflag=direct\n"
-                   "ethtool <interface> | grep Speed";
+  if (phase.file_system.kind == core::FileSystemKind::kLocalDisk) {
+    return std::format(
+        "Measure the disk while umbra renders:\niostat -x 1\nA %util near "
+        "100 with an {} above a few ms means the disk is the limit: {} a "
+        "faster disk.",
+        reads ? "r_await" : "w_await",
+        reads ? "put the scene on" : "write the run to");
   }
+  const bool network =
+      phase.file_system.kind == core::FileSystemKind::kNetworkMount;
   return std::format(
-      "Measure the disk while umbra renders:\niostat -x 1\nA %util near "
-      "100 with an {} above a few ms means the disk is the limit: {} a "
-      "faster disk.",
-      reads ? "r_await" : "w_await",
-      reads ? "put the scene on" : "write the run to");
+      "{}, or measure the mount's {} throughput{}:\n{}{}",
+      reads ? "Render from a copy of the scene on a local disk"
+            : "Write the run to a local disk",
+      reads ? "read" : "write", network ? " against the link's" : "",
+      reads ? "dd if=<file> of=/dev/null bs=1M"
+            : "dd if=/dev/zero of=<directory>/umbra-test bs=1M count=1024 "
+              "oflag=direct",
+      network ? "\nethtool <interface> | grep Speed" : "");
 }
 
-// Returns the IO hint of `phase`. None when the rule does not fire.
+// Returns what explains the IO hint of `phase`, after its blocked share:
+// the bytes umbra moved on a local disk, or the mount its file is on.
+std::string IoCause(const IoPhase& phase) {
+  switch (phase.file_system.kind) {
+    case core::FileSystemKind::kNetworkMount:
+      return std::format("; its file is on a network mount ({})",
+                         phase.file_system.type);
+    case core::FileSystemKind::kOtherMount:
+      return std::format("; its file is on a {} mount", phase.file_system.type);
+    case core::FileSystemKind::kLocalDisk:
+      break;
+  }
+  return std::format(", while umbra {} {}",
+                     phase.direction == IoDirection::kRead ? "read" : "wrote",
+                     core::FormatBytes(OwnBytesOf(phase)));
+}
+
+// Returns the IO hint of `phase`. None when the rule does not fire. On a
+// local disk, umbra must have moved bytes or faulted pages in too.
 std::optional<Hint> IoHint(const IoPhase& phase) {
   if (phase.time < kShortestPhase || !phase.io.blocked.has_value() ||
       phase.io.blocked->count() < kBlockedShare * phase.time.count() ||
-      (phase.file_system.empty() && OwnBytesOf(phase) == 0 &&
-       phase.io.major_faults == 0)) {
+      (phase.file_system.kind == core::FileSystemKind::kLocalDisk &&
+       OwnBytesOf(phase) == 0 && phase.io.major_faults == 0)) {
     return std::nullopt;
   }
   const bool reads = phase.direction == IoDirection::kRead;
-  const std::string cause =
-      phase.file_system.empty()
-          ? std::format(", while umbra {} {}", reads ? "read" : "wrote",
-                        core::FormatBytes(OwnBytesOf(phase)))
-          : std::format("; its file is on a network mount ({})",
-                        phase.file_system);
   return Hint{
       .rule = std::string(phase.rule),
       .render_node = {},
@@ -294,7 +310,7 @@ std::optional<Hint> IoHint(const IoPhase& phase) {
           core::FormatDuration(*phase.io.blocked),
           core::FormatDuration(phase.time),
           PercentOf(ShareOf(phase.io.blocked->count(), phase.time.count())),
-          cause),
+          IoCause(phase)),
       .remedy = IoRemedy(phase),
   };
 }
@@ -450,10 +466,10 @@ void AddIoHints(const FrameStatistics& frame, const HintContext& context,
   }
   for (std::size_t index = 0; index < frame.products.size(); ++index) {
     const ProductStatistics& product = frame.products.at(index);
-    const std::string_view file_system =
+    const core::FileSystem file_system =
         index < context.product_file_systems.size()
-            ? std::string_view(context.product_file_systems.at(index))
-            : std::string_view();
+            ? context.product_file_systems.at(index)
+            : core::FileSystem{};
     Add(hints, IoHint({
                    .rule = "write-io",
                    .name = std::format("writing {}", product.file),

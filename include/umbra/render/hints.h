@@ -33,10 +33,10 @@
 //                    on, throttled it 10% of the frame or more
 //   load-io          loading the stage blocked on IO half its time or more,
 //                    while umbra read from the disk or the scene's file is
-//                    on a network mount
+//                    on a network mount or an other mount
 //   write-io         writing a product blocked on IO half its time or more,
 //                    while umbra wrote to the disk or the product's file is
-//                    on a network mount
+//                    on a network mount or an other mount
 //   network-buffer   a render node's devices waited for a film of theirs
 //                    still being sent 10% of their render time or more,
 //                    while a kernel caps the connection's buffer below the
@@ -80,6 +80,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/core/file_system.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/render/frame_statistics.h"
@@ -124,12 +125,11 @@ struct HintContext {
   // comes before that frame's span. A later frame has none, so the load-io
   // hint fires once.
   std::optional<LoadStatistics> load;
-  // The network file system that the scene's file is on
-  // (core::NetworkFileSystemOf). Empty on a local file system.
-  std::string scene_file_system;
-  // The network file system of each product's file, in the order of the
-  // frame's products. Empty for a file on a local file system.
-  std::vector<std::string> product_file_systems;
+  // The file system that the scene's file is on (core::FileSystemOf).
+  core::FileSystem scene_file_system;
+  // The file system of each product's file, in the order of the frame's
+  // products.
+  std::vector<core::FileSystem> product_file_systems;
 };
 
 // Returns the hints that `frame`'s figures fire, read with `context`. The

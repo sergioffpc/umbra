@@ -66,6 +66,7 @@
 #include <vector>
 
 #include "umbra/coordinator/film_interval.h"
+#include "umbra/core/file_system.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/ext/json/json.h"
@@ -190,9 +191,8 @@ struct FrameReport {
   std::uint64_t peak_rss_bytes = 0;
   // The state of the coordinator's machine over the frame.
   core::SystemFigures system;
-  // The network file system of each product's file, in product order. Empty
-  // for a file on a local file system.
-  std::vector<std::string> product_file_systems;
+  // The file system of each product's file, in product order.
+  std::vector<core::FileSystem> product_file_systems;
   // The number of frames in the run. The film-interval hint's remedy reads
   // it.
   std::uint64_t run_frames = 1;

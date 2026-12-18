@@ -16,16 +16,11 @@
 //    - memory.max, a number of bytes or "max";
 //    - cpu.max, "<quota> <period>" or "max <period>";
 //    - the affinity's count of CPUs.
-// 3. A file system is a network one when statfs's f_type is the magic
-//    number of one of them. The numbers come from linux/magic.h and the
-//    kernel's fs/smb.
 
 #include "umbra/core/system_figures.h"
 
 #include <sys/resource.h>
-#include <sys/statfs.h>
 
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -78,27 +73,6 @@ std::optional<double> CpuLimit(const std::string& directory) {
   return internal::FileText(FileOf(directory, "cpu.max")).and_then(ParseCpuMax);
 }
 
-// A network file system: its statfs magic number, and its name.
-struct NetworkFileSystem {
-  // statfs's f_type for the file system.
-  std::uint64_t magic = 0;
-  // The file system's name, as a hint gives it.
-  std::string_view name;
-};
-
-// The network file systems umbra recognizes.
-constexpr std::array<NetworkFileSystem, 7> kNetworkFileSystems{
-    {
-        {.magic = 0x6969, .name = "nfs"},
-        {.magic = 0xFF534D42, .name = "smb"},
-        {.magic = 0xFE534D42, .name = "smb"},
-        {.magic = 0x517B, .name = "smb"},
-        {.magic = 0x00C36400, .name = "ceph"},
-        {.magic = 0x0BD00BD0, .name = "lustre"},
-        {.magic = 0x01021997, .name = "9p"},
-    },
-};
-
 }  // namespace
 
 SystemMeter::SystemMeter()
@@ -137,20 +111,6 @@ SystemMeter::Sample SystemMeter::Take(const std::string& directory) {
           internal::KeyedValue(FileOf(directory, "cpu.stat"), "throttled_usec")
               .value_or(0),
   };
-}
-
-std::string_view NetworkFileSystemOf(const std::string& path) {
-  struct statfs file_system{};
-  if (statfs(path.c_str(), &file_system) != 0) {
-    return {};
-  }
-  const auto magic = static_cast<std::uint64_t>(file_system.f_type);
-  for (const NetworkFileSystem& network : kNetworkFileSystems) {
-    if (network.magic == magic) {
-      return network.name;
-    }
-  }
-  return {};
 }
 
 }  // namespace umbra::core

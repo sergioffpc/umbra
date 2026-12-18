@@ -45,6 +45,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/core/file_system.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/device/commit_figures.h"
@@ -121,9 +122,9 @@ struct RenderNodeFigures {
   std::uint64_t peak_rss_bytes = 0;
   // The machine's state over the frame.
   core::SystemFigures system;
-  // The network file system the scene's file is on, as the render node sees
-  // it (core::NetworkFileSystemOf). It is empty on a local file system.
-  std::string scene_file_system;
+  // The file system the scene's file is on, as the render node sees it
+  // (core::FileSystemOf).
+  core::FileSystem scene_file_system;
 };
 
 }  // namespace umbra::remote

@@ -26,9 +26,7 @@
 // - The CPUs umbra may run on, its affinity (sched_getaffinity). A
 //   container's --cpuset-cpus narrows it, and --cpus does not.
 //
-// For a file, the meter also reads the file system it is on (statfs). A
-// network mount, such as NFS or SMB, reads and writes across a network. It
-// runs at the speed of the link, and of a server other machines share.
+// The file system a file is on is in include/umbra/core/file_system.h.
 //
 // A meter reads the counters as a frame starts. Read() gives their growth
 // since then, and the limits as they are at the read. Each read opens and
@@ -46,7 +44,6 @@
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <string_view>
 
 #include "umbra/core/safety.h"
 
@@ -109,11 +106,6 @@ class SystemMeter {
   // The counters at construction.
   Sample start_;
 };
-
-// Returns the name of the network file system `path` is on: "nfs", "smb",
-// "ceph", "lustre" or "9p". It returns empty for a local file system, or
-// when the file system cannot be read.
-[[nodiscard]] std::string_view NetworkFileSystemOf(const std::string& path);
 
 }  // namespace umbra::core
 

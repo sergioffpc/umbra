@@ -37,10 +37,10 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
+#include "umbra/core/file_system.h"
 #include "umbra/core/live_devices.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
-#include "umbra/core/system_figures.h"
 #include "umbra/core/thread_setup.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
@@ -372,8 +372,7 @@ RenderNodeFigures FrameService::FiguresOf(
     figures.system = span_->meter.Read();
   }
   figures.peak_rss_bytes = render::PeakRssBytes();
-  figures.scene_file_system =
-      std::string(core::NetworkFileSystemOf(run_->scene));
+  figures.scene_file_system = core::FileSystemOf(run_->scene);
   return figures;
 }
 

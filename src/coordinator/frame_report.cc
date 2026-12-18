@@ -35,6 +35,7 @@
 
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/coordinator/film_interval.h"
+#include "umbra/core/file_system.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/plural.h"
 #include "umbra/core/system_figures.h"
@@ -462,6 +463,28 @@ std::string LostOf(const std::vector<RenderNodeFrame>& nodes) {
   return names.empty() ? names : "\n  lost: " + names;
 }
 
+// Returns the type of `file_system` when it is a mount, or null on a local
+// disk.
+Value MountTypeOf(const core::FileSystem& file_system) {
+  return file_system.kind == core::FileSystemKind::kLocalDisk
+             ? Value()
+             : render::TextOrNull(file_system.type);
+}
+
+// Returns the name of a mount's kind in the report, "network" or "other",
+// or null on a local disk.
+Value MountKindOf(core::FileSystemKind kind) {
+  switch (kind) {
+    case core::FileSystemKind::kNetworkMount:
+      return "network";
+    case core::FileSystemKind::kOtherMount:
+      return "other";
+    case core::FileSystemKind::kLocalDisk:
+      break;
+  }
+  return {};
+}
+
 // The members of the entry of `node` after the coordinator's measures. They
 // are the render node's own `figures`, with the load first when the figures
 // hold it.
@@ -486,7 +509,11 @@ Object FiguresOf(const remote::RenderNodeFigures& figures,
            {.name = "system", .value = SystemOf(figures.system)},
            {
                .name = "scene_file_system",
-               .value = render::TextOrNull(figures.scene_file_system),
+               .value = MountTypeOf(figures.scene_file_system),
+           },
+           {
+               .name = "scene_file_system_kind",
+               .value = MountKindOf(figures.scene_file_system.kind),
            },
        }) {
     members.push_back(std::move(member));

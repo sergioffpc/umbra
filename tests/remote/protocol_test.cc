@@ -26,6 +26,7 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
+#include "umbra/core/file_system.h"
 #include "umbra/core/live_devices.h"
 #include "umbra/core/quantity.h"
 #include "umbra/device/device.h"
@@ -289,7 +290,8 @@ RenderNodeFigures SomeFigures() {
   figures.system.memory_limit = 8ULL << 30U;
   figures.system.cpu_limit = 2.5;
   figures.system.cpus = 32;
-  figures.scene_file_system = "nfs";
+  figures.scene_file_system = {.kind = core::FileSystemKind::kOtherMount,
+                               .type = "virtiofs"};
   return figures;
 }
 
@@ -337,7 +339,8 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(read.system.memory_limit, 8ULL << 30U);
   EXPECT_EQ(read.system.cpu_limit, 2.5);
   EXPECT_EQ(read.system.cpus, 32U);
-  EXPECT_EQ(read.scene_file_system, "nfs");
+  EXPECT_EQ(read.scene_file_system.kind, core::FileSystemKind::kOtherMount);
+  EXPECT_EQ(read.scene_file_system.type, "virtiofs");
 }
 
 // A render node's figures read back as sent. Every field of

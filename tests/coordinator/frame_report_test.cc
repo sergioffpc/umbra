@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/core/file_system.h"
 #include "umbra/device/device.h"
 #include "umbra/ext/json/json.h"
 #include "umbra/remote/protocol.h"
@@ -103,7 +104,7 @@ FrameReport ReportOf(std::uint32_t samples,
   report.render_nodes = std::move(nodes);
   report.peak_rss_bytes = std::uint64_t{1} << 30U;
   report.system.cpus = 8;
-  report.product_file_systems = {""};
+  report.product_file_systems = {core::FileSystem{}};
   return report;
 }
 
@@ -223,6 +224,35 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
             std::string::npos)
       << *line;
   EXPECT_EQ(line->find("hints"), std::string::npos) << *line;
+}
+
+// A render node's entry holds the type and the kind of the scene's file
+// system, for a mount. Both are null on a local disk.
+TEST(FrameReportTest, TheLineHoldsTheScenesFileSystemOnAMount) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 1, 16, PhaseTime(2.0)),
+                    NodeOf(2, "render-02", 1, 16, PhaseTime(2.0)),
+                    NodeOf(3, "render-03", 1, 16, PhaseTime(2.0))});
+  report.render_nodes.at(0).figures->scene_file_system = {
+      .kind = core::FileSystemKind::kLocalDisk, .type = "xfs"};
+  report.render_nodes.at(1).figures->scene_file_system = {
+      .kind = core::FileSystemKind::kNetworkMount, .type = "nfs"};
+  report.render_nodes.at(2).figures->scene_file_system = {
+      .kind = core::FileSystemKind::kOtherMount, .type = "virtiofs"};
+  const auto line = ext::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("scene_file_system":null,)"
+                       R"("scene_file_system_kind":null)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("scene_file_system":"nfs",)"
+                       R"("scene_file_system_kind":"network")"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"("scene_file_system":"virtiofs",)"
+                       R"("scene_file_system_kind":"other")"),
+            std::string::npos)
+      << *line;
 }
 
 // Each device's entry holds the samples it dropped over the frame, summed

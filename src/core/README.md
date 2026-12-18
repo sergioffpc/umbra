@@ -60,8 +60,11 @@ Public headers (`include/umbra/core/`):
     - its cgroup's memory and CPU limits;
     - how many times umbra reached the memory limit, and how long the CPU
       limit throttled it;
-    - the CPUs umbra may run on;
-    - whether a file is on a network mount.
+    - the CPUs umbra may run on.
+  - `file_system.h`: the kind of file system a file is on, a local disk, a
+    network mount or an other mount, from the type of its mount in
+    `/proc/self/mountinfo`. The IO hints read it. Its parser takes the
+    file's text, so that tests give it fixtures.
 
   - `machine_sample.h`: the machine's counters that the live progress
     samples every 100 ms: the bytes of the disks and of the network mounts,

@@ -411,7 +411,7 @@ wrapped for reading:
     "system": {"major_faults": 12, "memory_stalled_seconds": 0,
                "memory_limit_bytes": null, "memory_limit_reached": 0,
                "cpu_limit": null, "throttled_seconds": 0, "cpus": 32},
-    "scene_file_system": null},
+    "scene_file_system": null, "scene_file_system_kind": null},
    {"number": 2, "host": "render-02", "passes": 128, "films": 9,
     "received_bytes": 303038464, "rate": 4.3, "passes_returned": 6,
     "film_interval_seconds": 12.0, "film_seconds": 0.29,
@@ -493,7 +493,8 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].devices[].commit.tlas_seconds` | The time of that rebuild. |
 | `render_nodes[].film_wait_seconds` | The time the render node's devices waited for passes while a partial film of theirs was still being sent, summed over its devices. The `network-buffer` hint reads it. |
 | `render_nodes[].system` | The render node's machine over the frame: `major_faults`, `memory_stalled_seconds`, `memory_limit_bytes`, `memory_limit_reached`, `cpu_limit`, `throttled_seconds` and `cpus`, as the hints read them. A figure is null where umbra cannot read it. |
-| `render_nodes[].scene_file_system` | The network file system the scene's file is on, as the render node sees it (`nfs`, `smb`). It is null on a local file system. |
+| `render_nodes[].scene_file_system` | The type of the mount the scene's file is on, as the render node sees it: `nfs`, `smb`, `fuse.sshfs`, `virtiofs`. It is null on a local disk. See [File systems](#file-systems) below. |
+| `render_nodes[].scene_file_system_kind` | The kind of that mount: `network` or `other`. It is null on a local disk. |
 | `hints` | The hints the frame fired (see [Hints at the end of a run](#hints-at-the-end-of-a-run)). Each hint gives its `rule`, the `figures` it read, by name, and its `finding` and `remedy`, as the log writes them. A hint about one render node names it in `render_node`, by its host's name. `hints` is absent when the frame fired none. |
 
 The time blocked on IO tells a load or a write that waited on the disk from
@@ -533,6 +534,35 @@ A mount that goes away during the phase counts 0. Any other file system,
 FUSE or virtiofs among them, has no such counter. On a machine with no NFS
 or SMB mount, both figures are `null`.
 
+### File systems
+
+umbra tells three kinds of file system apart, by the type of the mount that
+holds a file. It reads the type in `/proc/self/mountinfo`, a FUSE file
+system's with its subtype (`fuse.sshfs`). The mount that holds a file is
+the one whose mount point is the longest prefix of the file's real path. A
+file that does not exist yet, as a product before its write, is on its
+directory's mount.
+
+- A local disk: a file system on a block device, such as `ext4` or `xfs`.
+  `tmpfs`, `ramfs` and `overlay` count as local disks too. Its reads and
+  writes count in `read_bytes` and `written_bytes`.
+- A network mount: `nfs` and `nfs4`, named `nfs`; `cifs` and `smb3`, named
+  `smb`; `ceph`, `lustre` and `9p`; and the FUSE file systems that reach a
+  server: `fuse.sshfs`, `fuse.s3fs`, `fuse.gcsfuse`, `fuse.rclone` and
+  `fuse.juicefs`.
+- An other mount: `virtiofs`, any other FUSE file system (`fuse`,
+  `fuseblk`, `fuse.<subtype>`), and any file system with no block device
+  behind it that is neither of the above. No counter of umbra holds its
+  bytes.
+
+When umbra cannot read `mountinfo`, every file is on a local disk.
+
+On a FUSE or virtiofs mount, `io.pressure` counts only part of the waits.
+A buffered read that the kernel reads ahead waits on the page cache, and
+counts. A read or write that waits on the FUSE server itself does not: a
+direct read, a random read, a write, or an open. So `blocked_seconds`
+understates a phase on such a mount, and the IO hints may miss it.
+
 A new field keeps `schema` at its version. Renaming or removing a field, or
 changing what it holds, bumps `schema`. A script that ignores the fields it
 does not know reads every file of the same `schema`.
@@ -570,8 +600,8 @@ the names the report gives them:
 | --- | --- | --- |
 | `memory-limit` | The frame took 1,000 major page faults or more while umbra's cgroup reached its memory limit. | A memory limit for the container of 1.5 times the larger of the peak RSS and the limit, in GiB: `podman run --memory=24g`. |
 | `cpu-limit` | The cgroup's CPU limit, below the CPUs umbra may run on, throttled umbra 10% of the frame or more. | A CPU limit of the CPUs umbra may run on: `podman run --cpus=32`. |
-| `load-io` | Loading the stage was blocked on IO half its time or more. Meanwhile umbra read from the disk, or the stage's file is on a network mount. | On a network mount: a copy of the scene on a local disk, or the commands that measure the mount's throughput (`dd`) and the link's speed (`ethtool`). On a disk: `iostat -x 1`, whose `r_await` is the disk's latency. |
-| `write-io` | Writing a product was blocked on IO half its time or more, under the same conditions as `load-io`, with umbra writing. | As `load-io`, for the file written. On a network mount: a local disk for the run, or `dd` and `ethtool`. On a disk: `w_await`. |
+| `load-io` | Loading the stage was blocked on IO half its time or more. Meanwhile umbra read from the disk, or the stage's file is on a network mount or an other mount (see [File systems](#file-systems)). The finding names the mount: `its file is on a network mount (nfs)`, `its file is on a virtiofs mount`. | On a network mount: a copy of the scene on a local disk, or the commands that measure the mount's throughput (`dd`) and the link's speed (`ethtool`). On an other mount: a copy of the scene on a local disk, or `dd`. On a disk: `iostat -x 1`, whose `r_await` is the disk's latency. |
+| `write-io` | Writing a product was blocked on IO half its time or more, under the same conditions as `load-io`, with umbra writing. | As `load-io`, for the file written. On a network mount: a local disk for the run, or `dd` and `ethtool`. On an other mount: a local disk for the run, or `dd`. On a disk: `w_await`. |
 | `network-buffer` | A render node's devices waited for passes 10% of their render time or more, while a partial film of theirs was still being sent. Meanwhile the render node's kernel or the coordinator's caps the connection's buffer below the size umbra wants for it. | The kernel's limits raised to that size, on the coordinator's machine and the render node's: `sysctl -w net.core.rmem_max=6250000 net.core.wmem_max=6250000`. |
 | `retransmissions` | 1% or more of the TCP segments sent to a render node in the frame, and 100 or more, were sent again. | The commands that find the link's errors: `ethtool -S`, `ip link show` and `tracepath` to the render node. |
 | `film-interval` | Keeping a render node's partial films within a tenth of the coordinator's time needed a film interval beyond a minute. The coordinator held the interval at a minute, so the partial films took more of its time. The figures are the mean `film_seconds` of a partial film, and `fold_seconds`, its part spent folding. The rest went to receiving. The figures also give `film_interval_wanted_seconds` and the `render_nodes` the interval was chosen among. The hint says whether receiving or folding took most of a partial film's time. | For a render of several frames, a render farm: the frames split across machines or smaller clusters, each rendering its own with `--frames=A..B`. For a render of one frame, fewer render nodes joined to `--cluster`: as many as keep the partial films within a tenth of the coordinator's time. |

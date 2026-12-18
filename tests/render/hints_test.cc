@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/core/file_system.h"
 #include "umbra/core/io_wait.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/render/frame_statistics.h"
@@ -84,7 +85,7 @@ HintContext HealthyContext() {
   HintContext context;
   context.system.major_faults = 12;
   context.system.cpus = 32;
-  context.product_file_systems = {""};
+  context.product_file_systems = {core::FileSystem{}};
   return context;
 }
 
@@ -165,7 +166,8 @@ TEST(HintsTest, ALoadBlockedOnANetworkMountFires) {
   HintContext context = HealthyContext();
   context.load = LoadOf(duration<double>(3.0));
   context.load->io.blocked = duration<double>(2.1);
-  context.scene_file_system = "nfs";
+  context.scene_file_system = {.kind = core::FileSystemKind::kNetworkMount,
+                               .type = "nfs"};
   const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "load-io");
@@ -176,6 +178,48 @@ TEST(HintsTest, ALoadBlockedOnANetworkMountFires) {
             "Render from a copy of the scene on a local disk, or measure the "
             "mount's read throughput against the link's:\ndd if=<file> "
             "of=/dev/null bs=1M\nethtool <interface> | grep Speed");
+}
+
+// load-io fires on the blocked share alone when the scene is on an other
+// mount, whose bytes no counter holds. The case blocks 2.1 s of a 3 s load
+// on virtiofs, with no byte read from a disk.
+TEST(HintsTest, ALoadBlockedOnAnOtherMountFires) {
+  HintContext context = HealthyContext();
+  context.load = LoadOf(duration<double>(3.0));
+  context.load->io.blocked = duration<double>(2.1);
+  context.scene_file_system = {.kind = core::FileSystemKind::kOtherMount,
+                               .type = "virtiofs"};
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "load-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "loading the stage was blocked on IO 2.10 s of its 3.00 s (70%); "
+            "its file is on a virtiofs mount.");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Render from a copy of the scene on a local disk, or measure the "
+            "mount's read throughput:\ndd if=<file> of=/dev/null bs=1M");
+}
+
+// write-io fires on an other mount as on a network mount, with no byte
+// written to a disk. The case blocks 1.5 s of a 2 s write on a FUSE mount.
+TEST(HintsTest, AWriteBlockedOnAnOtherMountFires) {
+  FrameStatistics frame = HealthyFrame();
+  frame.products.at(0).write.time = duration<double>(2.0);
+  frame.products.at(0).write.io.blocked = duration<double>(1.5);
+  frame.products.at(0).write.io.written_bytes = 0;
+  HintContext context = HealthyContext();
+  context.product_file_systems = {
+      {.kind = core::FileSystemKind::kOtherMount, .type = "fuse.unknown"}};
+  const std::vector<Hint> hints = HintsOf(frame, context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "write-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "writing beauty.exr was blocked on IO 1.50 s of its 2.00 s (75%); "
+            "its file is on a fuse.unknown mount.");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Write the run to a local disk, or measure the mount's write "
+            "throughput:\ndd if=/dev/zero of=<directory>/umbra-test bs=1M "
+            "count=1024 oflag=direct");
 }
 
 // write-io fires when a write blocked on IO while umbra wrote to the

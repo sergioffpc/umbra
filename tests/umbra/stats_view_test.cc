@@ -91,7 +91,7 @@ std::string Report(std::string_view frame, double seconds,
       R"("system":{{"major_faults":1,"memory_stalled_seconds":0.0,)"
       R"("memory_limit_bytes":null,"memory_limit_reached":0,)"
       R"("cpu_limit":null,"throttled_seconds":0.0,"cpus":12}},)"
-      R"("scene_file_system":null}}{}]{}}})",
+      R"("scene_file_system":null,"scene_file_system_kind":null}}{}]{}}})",
       frame, seconds, nodes, members);
 }
 
@@ -209,6 +209,19 @@ TEST(StatsViewTest, TheIoLinesShowTheBytesOfNetworkMounts) {
     EXPECT_TRUE(HasLine(*text, line)) << "no line '" << line << "' in\n"
                                       << *text;
   }
+}
+
+// The scene's file system shows its kind beside its type.
+TEST(StatsViewTest, TheScenesFileSystemShowsItsKind) {
+  const std::string report =
+      Replaced(Report("null", 9.34),
+               R"("scene_file_system":null,"scene_file_system_kind":null)",
+               R"("scene_file_system":"virtiofs",)"
+               R"("scene_file_system_kind":"other")");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text, "  scene file system: virtiofs, other mount"))
+      << *text;
 }
 
 TEST(StatsViewTest, TheIoLinesLeaveOutNullOrZeroNetworkBytes) {
