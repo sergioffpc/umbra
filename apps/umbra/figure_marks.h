@@ -24,8 +24,9 @@
 // bottlenecks show at once. A figure without a share, such as
 // "throttled: thermal", is marked whenever it shows.
 //
-// A line opts its figures of waiting in by drawing each through
-// FigureMarks::Waiting, with a key that names the figure on every line.
+// A line opts its figures of waiting in. It draws each share through
+// FigureMarks::MarkWaiting, under a key that names the figure on every
+// line. It draws each figure without a share through Marked.
 
 #pragma once
 
@@ -60,8 +61,8 @@ class FigureMarks {
   // the render back. `share` is the share of the last second it shows, in
   // percent. `key` names the figure alone among the figures of every line,
   // such as "disk blocked".
-  [[nodiscard]] std::string Waiting(std::string_view key, double share,
-                                    std::string_view text);
+  [[nodiscard]] std::string MarkWaiting(std::string_view key, double share,
+                                        std::string_view text);
 
  private:
   // The keys of the figures marked at the redraw before.

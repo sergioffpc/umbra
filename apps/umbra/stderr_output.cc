@@ -86,8 +86,8 @@ constexpr bool IsContinuationByte(char byte) {
 // The length of the escape sequence that starts `text`, or 0 when none
 // does. A control sequence, such as the reverse video of a marked figure,
 // is ESC [, then parameter and intermediate bytes, then a final byte from
-// @ to ~ (ECMA-48, section 5.4). One cut short at the end of `text` runs to
-// that end.
+// @ to ~ (ECMA-48, section 5.4). A sequence that `text` ends before its
+// final byte runs to the end of `text`.
 std::size_t EscapeLength(std::string_view text) {
   if (!text.starts_with("\x1b[")) {
     return 0;

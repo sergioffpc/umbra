@@ -34,8 +34,8 @@ std::string Marked(std::string_view text) {
 
 void FigureMarks::BeginRedraw() { before_ = std::exchange(now_, {}); }
 
-std::string FigureMarks::Waiting(std::string_view key, double share,
-                                 std::string_view text) {
+std::string FigureMarks::MarkWaiting(std::string_view key, double share,
+                                     std::string_view text) {
   const bool was_marked = before_.contains(key);
   if (share >= kMarkedFrom || (was_marked && share >= kUnmarkedBelow)) {
     now_.emplace(key);

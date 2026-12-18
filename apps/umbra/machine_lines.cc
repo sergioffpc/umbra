@@ -173,6 +173,14 @@ std::string Rates(double inward, double outward) {
   return core::FormatRate(0.0, "B");
 }
 
+// "<share>% <word>", marked by `marks` as the figure of waiting
+// "<resource> <word>".
+std::string WaitingText(FigureMarks& marks, std::string_view resource,
+                        double share, std::string_view word) {
+  return marks.MarkWaiting(std::format("{} {}", resource, word), share,
+                           std::format("{:.0f}% {}", share, word));
+}
+
 // The text of a resource named `name` whose flow over `span` is `flow`:
 // its rates, and its share blocked when a source holds it, marked by
 // `marks`.
@@ -186,8 +194,7 @@ std::string ResourceText(std::string_view name, const Flow& flow,
   if (flow.blocked.has_value()) {
     const double percent =
         std::min(kPercent, std::round(kPercent * *flow.blocked));
-    text += ", " + marks.Waiting(std::format("{} blocked", name), percent,
-                                 std::format("{:.0f}% blocked", percent));
+    text += ", " + WaitingText(marks, name, percent, "blocked");
   }
   return text;
 }
@@ -216,14 +223,13 @@ void AddShare(std::vector<std::string>& parts, std::optional<double> share,
   }
 }
 
-// Adds "<share>% <word>" to `parts` when there is a share, marked by
-// `marks` as the figure of waiting "<resource> <word>".
+// Adds the text of the figure of waiting "<resource> <word>" to `parts`,
+// when there is a share.
 void AddWaitingShare(std::vector<std::string>& parts, FigureMarks& marks,
                      std::string_view resource, std::optional<double> share,
                      std::string_view word) {
   if (share.has_value()) {
-    parts.push_back(marks.Waiting(std::format("{} {}", resource, word), *share,
-                                  std::format("{:.0f}% {}", *share, word)));
+    parts.push_back(WaitingText(marks, resource, *share, word));
   }
 }
 
@@ -402,7 +408,7 @@ std::string_view ThrottledText(std::optional<core::Slowdown> slowdown) {
 struct DeviceRow {
   // The render node's label and the device's name.
   std::string label;
-  // What names the device's share waited among the figures of waiting.
+  // The key of the device's share waited, for its mark.
   std::string key;
   // The share waited, when there is one.
   std::optional<double> waiting;
@@ -435,8 +441,8 @@ std::string FiguresOf(const DeviceRow& row, FigureMarks& marks) {
     constexpr std::size_t kDigits = 3;
     parts.push_back(
         std::string(kDigits - std::min(kDigits, percent.size()), ' ') +
-        marks.Waiting(row.key, *row.waiting,
-                      std::format("{}% waiting", percent)));
+        marks.MarkWaiting(row.key, *row.waiting,
+                          std::format("{}% waiting", percent)));
   }
   if (!row.memory.empty()) {
     parts.push_back(row.memory);
@@ -473,8 +479,7 @@ std::string RestLine(std::size_t left, std::optional<double> most_left,
     return std::format("… {} more devices", left);
   }
   return std::format("… {} more devices, at most {}", left,
-                     marks.Waiting("more devices waiting", *most_left,
-                                   std::format("{:.0f}% waiting", *most_left)));
+                     WaitingText(marks, "more devices", *most_left, "waiting"));
 }
 
 // The rows past kMostDeviceLines: the 7 that waited most stay, in their

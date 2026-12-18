@@ -31,9 +31,10 @@
 //   resource, capped at 100%, left out when its source is missing. The
 //   network's is the larger share of its two sources, which may overlap.
 //
-// The figures of waiting, "throttled", "pressure", "stalled" and
-// "blocked", are marked in reverse video while they hold the phase back
-// (apps/umbra/figure_marks.h).
+// The figures of waiting are marked in reverse video while they hold the
+// phase back (apps/umbra/figure_marks.h). They are "throttled",
+// "pressure", "stalled" and "blocked" here, and on the device lines each
+// "waiting" and "throttled: <reason>".
 //
 // The counters come from core (include/umbra/core/machine_sample.h). A
 // SampleWindow keeps the phase's first sample, and the samples of the last

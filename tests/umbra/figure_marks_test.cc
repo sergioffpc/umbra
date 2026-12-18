@@ -26,7 +26,7 @@ using ::umbra::diagnostics::Marked;
 // redraw of `marks`.
 std::string Redrawn(FigureMarks& marks, double share) {
   marks.BeginRedraw();
-  return marks.Waiting("cpu throttled", share, "N% throttled");
+  return marks.MarkWaiting("cpu throttled", share, "N% throttled");
 }
 
 TEST(FigureMarks, MarksAFigureOnceItReachesTheUpperShare) {
@@ -52,13 +52,13 @@ TEST(FigureMarks, KeepsTheMarkBetweenTheTwoShares) {
 TEST(FigureMarks, MarksEachFigureByItsKey) {
   FigureMarks marks;
   marks.BeginRedraw();
-  static_cast<void>(marks.Waiting("cpu pressure", 40.0, "40% pressure"));
-  static_cast<void>(marks.Waiting("disk blocked", 30.0, "30% blocked"));
+  static_cast<void>(marks.MarkWaiting("cpu pressure", 40.0, "40% pressure"));
+  static_cast<void>(marks.MarkWaiting("disk blocked", 30.0, "30% blocked"));
 
   marks.BeginRedraw();
-  EXPECT_EQ(marks.Waiting("cpu pressure", 10.0, "10% pressure"),
+  EXPECT_EQ(marks.MarkWaiting("cpu pressure", 10.0, "10% pressure"),
             "10% pressure");
-  EXPECT_EQ(marks.Waiting("disk blocked", 20.0, "20% blocked"),
+  EXPECT_EQ(marks.MarkWaiting("disk blocked", 20.0, "20% blocked"),
             Marked("20% blocked"));
 }
 
