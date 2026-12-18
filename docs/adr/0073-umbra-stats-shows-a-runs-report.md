@@ -38,10 +38,10 @@ on stdout:
 
 Each line holds one figure, or one subject with its qualifiers, as the
 frame summary and the cluster map do. A load's or a write's IO line gives
-its rate: the bytes it moved over its time blocked on IO. The films
-line gives the bytes received over the render's time. Bytes alone do not
-tell whether a disk or a link is the bottleneck. The numbers are formatted as the log
-formats them (`include/umbra/core/number_format.h`). `--node` keeps one
+its rate: the bytes it moved over its time blocked on IO. The films line
+gives the bytes received over the render's time. Bytes alone do not tell
+whether a disk or a link is the bottleneck. The numbers are formatted as
+the log formats them (`include/umbra/core/number_format.h`). `--node` keeps one
 render node of the frame. `--json` writes the frames' reports joined into
 one object, with the totals, for a script.
 
@@ -56,9 +56,9 @@ by their time code, and devices by their name, summed over the render
 nodes. Each figure shows the run's value, then the base's and the change in
 percent. A `*` marks a phase of a second or more that changed by more than
 5%, beyond the noise of one render. The IO figures compare the same way,
-without a mark. A base of another scene or other render
-settings gets a warning, and the comparison goes on. `--json` writes both
-runs' identities and totals, and each frame's pair of figures.
+without a mark. A base of another scene or other render settings gets a
+warning, and the comparison goes on. `--json` writes both runs' identities
+and totals, and each frame's pair of figures.
 
 A render that wrote any stats file ends with one line that names the
 command for its run directory:
