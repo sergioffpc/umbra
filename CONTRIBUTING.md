@@ -511,8 +511,7 @@ fields:
   - a clang-tidy check, such as `bugprone-unused-return-value`;
   - a clang-query rule, such as `umbra-bool-parameter`;
   - a pylint symbol or an actionlint rule;
-  - the name of a tool that failed without a finding, such as `clang-tidy`
-    or `unittest`;
+  - the name of a tool that failed without a finding, such as `clang-tidy`;
 - `message`: what is wrong.
 
 A failure about no file or no line has `null` there. Examples are a branch
@@ -1480,10 +1479,8 @@ and the same step, plain:
   `build/penumbra/site-packages`. CI's `penumbra` job runs them on every
   pull request that changes penumbra.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
-  no tests: use validates it. The exception is a validator of `checks/`
-  whose rule a test pins down. Its unittest module sits beside it,
-  `checks/<validator>_test.py`, and `python3 -m forge lint` runs every such
-  module.
+  no tests: use validates it. The validators of `checks/` are infrastructure
+  too.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labeled ones below.
 - Tests that need a GPU carry the CTest label `gpu`

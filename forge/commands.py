@@ -780,8 +780,7 @@ def lint(options: Options) -> list[Step]:
 
     1. The validators shared with the git hooks. They check every tracked
        file, CLAUDE.md against what it copies, the current branch name, and
-       the commit messages since develop. The validators' own tests, the
-       unittest modules ``checks/*_test.py``, run among them.
+       the commit messages since develop.
     2. The formatting check.
     3. clang-tidy, the clang-query rules, pylint, actionlint and the Python
        embedded in the workflows (checks/lint.py). They lint every file, or
@@ -809,20 +808,6 @@ def lint_steps(options: Options) -> list[Step]:
     return [
         Call("checks.conventions"),
         Call("checks.claude_md"),
-        Program(
-            [
-                sys.executable,
-                "-m",
-                "unittest",
-                "discover",
-                "--start-directory",
-                "checks",
-                "--top-level-directory",
-                ".",
-                "--pattern",
-                "*_test.py",
-            ]
-        ),
         Call("checks.branch_name", ["--current"]),
         Call("checks.commit_message", ["--since", "develop"]),
         Call("checks.formatting", ["--check"]),
@@ -2061,10 +2046,9 @@ LINT = Command(
             details=(
                 "The validators are the file validators on every tracked file,"
                 " CLAUDE.md against what it copies, the current branch name"
-                " and the commit messages since develop, and their own tests"
-                " (checks/*_test.py); the static analysis is clang-tidy, the"
-                " clang-query rules, pylint, actionlint and the embedded"
-                " Python checks."
+                " and the commit messages since develop; the static analysis is"
+                " clang-tidy, the clang-query rules, pylint, actionlint and the"
+                " embedded Python checks."
                 " With --since BASE, the static analysis covers only the files"
                 " changed since BASE and the translation units they affect, or"
                 " every file when the change reaches them all (the build"

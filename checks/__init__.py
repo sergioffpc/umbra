@@ -17,9 +17,9 @@ failures (``report.Failure``: file, line, rule and message). The
 their failures are about no file. Each validator's rule, ``RULE``, is its
 module's name. ``conventions`` runs every file validator but
 file_description. ``forge lint --only descriptions`` runs file_description.
-``claude_md`` has a ``main`` and no ``validate``. A validator's tests, where
-they exist, are the unittest module beside it, ``<validator>_test.py``.
-``forge lint`` runs them.
+``claude_md`` has a ``main`` and no ``validate``. The validators have no
+tests: use over the repository validates them, as the rest of the
+infrastructure.
 
 Report modules print a measure and never fail: ``readability`` measures the
 length of the sentences of the comments and documents. ``comment_only``
