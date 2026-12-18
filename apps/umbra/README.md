@@ -122,6 +122,20 @@ render node, remote ones included:
 phase](diagnostics.md#the-render-devices-under-a-render-phase) says what
 each figure means.
 
+A figure that holds the render back is drawn in reverse video: a share
+blocked, throttled, under pressure, stalled or waiting from 25% of the last
+second, and a device's `throttled: <reason>`. The eye then finds the
+bottleneck without reading every line. Here `[...]` stands for the reverse
+video:
+
+```text
+  cpu 94% busy, 12% throttled, [31% pressure] · ram 68%, 3% stalled
+  render-01 cpu1   3% waiting, ram 62%, [throttled: thermal]
+```
+
+[The bottleneck's mark](diagnostics.md#the-bottlenecks-mark) says when a
+figure is marked.
+
 The repository's reference scene is the Cornell box. It renders a 512×512
 image into `renders/cornell_box/final/default/cornell_box.exr`. The image
 holds the color, albedo, normal, depth and denoised color:

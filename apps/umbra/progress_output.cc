@@ -12,7 +12,8 @@
 //    Every 100 ms the thread shows the line:
 //    a. On a terminal, it reads the machine's counters into the phase's
 //       window of samples, and redraws the line in place, with the
-//       machine's lines below it.
+//       machine's lines below it. The phase's marks of the figures of
+//       waiting carry from one redraw to the next.
 //    b. Elsewhere, it writes a line when the work reaches a further tenth of
 //       the total, below 100%.
 // 3. When core ends the phase, finished or failed, the sink stops the timer
@@ -46,6 +47,7 @@
 #include <utility>
 #include <vector>
 
+#include "figure_marks.h"
 #include "machine_lines.h"
 #include "stderr_output.h"
 #include "umbra/core/log.h"
@@ -226,14 +228,16 @@ class ShownPhase {
     } else {
       window_->Add(sample);
     }
+    marks_.BeginRedraw();
     std::vector<std::string> lines;
-    for (std::string line : {CpuMemoryLine(*window_), IoLine(*window_)}) {
+    for (std::string line :
+         {CpuMemoryLine(*window_, marks_), IoLine(*window_, marks_)}) {
       if (!line.empty()) {
         lines.push_back("  " + std::move(line));
       }
     }
     if (phase_.name().starts_with(kRenderPhase)) {
-      for (const std::string& line : DeviceLines(*window_)) {
+      for (const std::string& line : DeviceLines(*window_, marks_)) {
         lines.push_back("  " + line);
       }
     }
@@ -249,6 +253,9 @@ class ShownPhase {
   // The machine's samples since the phase began. Only the timer thread
   // touches it.
   std::optional<SampleWindow> window_;
+  // Which figures of waiting the machine's lines mark, from one redraw to
+  // the next. Only the timer thread touches it.
+  FigureMarks marks_;
   // The tenths of the total written off a terminal. Only the timer thread
   // touches it.
   std::uint64_t written_tenths_ = 0;

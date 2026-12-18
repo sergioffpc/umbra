@@ -28,7 +28,9 @@
 //     disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s, 60% blocked
 //
 // They are redrawn with the phase's line, and erased when the phase writes
-// its last line. Off a terminal, and with progress hidden, they never show.
+// its last line. A figure that holds the phase back is drawn in reverse
+// video (apps/umbra/figure_marks.h). Off a terminal, and with progress
+// hidden, they never show.
 //
 // A notice is a message of core's (core::SetProgressNotice), such as the
 // countdown of a cancel. On a terminal, it ends the line drawn in place,

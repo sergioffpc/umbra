@@ -43,6 +43,7 @@
 #include <utility>
 #include <vector>
 
+#include "figure_marks.h"
 #include "umbra/core/live_devices.h"
 #include "umbra/core/machine_sample.h"
 #include "umbra/core/number_format.h"
@@ -173,9 +174,11 @@ std::string Rates(double inward, double outward) {
 }
 
 // The text of a resource named `name` whose flow over `span` is `flow`:
-// its rates, and its share blocked when a source holds it.
+// its rates, and its share blocked when a source holds it, marked by
+// `marks`.
 std::string ResourceText(std::string_view name, const Flow& flow,
-                         std::chrono::duration<double> span) {
+                         std::chrono::duration<double> span,
+                         FigureMarks& marks) {
   std::string text =
       std::format("{} {}", name,
                   Rates(static_cast<double>(flow.in.Value()) / span.count(),
@@ -183,7 +186,8 @@ std::string ResourceText(std::string_view name, const Flow& flow,
   if (flow.blocked.has_value()) {
     const double percent =
         std::min(kPercent, std::round(kPercent * *flow.blocked));
-    text += std::format(", {:.0f}% blocked", percent);
+    text += ", " + marks.Waiting(std::format("{} blocked", name), percent,
+                                 std::format("{:.0f}% blocked", percent));
   }
   return text;
 }
@@ -212,6 +216,17 @@ void AddShare(std::vector<std::string>& parts, std::optional<double> share,
   }
 }
 
+// Adds "<share>% <word>" to `parts` when there is a share, marked by
+// `marks` as the figure of waiting "<resource> <word>".
+void AddWaitingShare(std::vector<std::string>& parts, FigureMarks& marks,
+                     std::string_view resource, std::optional<double> share,
+                     std::string_view word) {
+  if (share.has_value()) {
+    parts.push_back(marks.Waiting(std::format("{} {}", resource, word), *share,
+                                  std::format("{:.0f}% {}", *share, word)));
+  }
+}
+
 // `parts` joined by commas: "94% busy, 12% throttled".
 std::string Joined(std::span<const std::string> parts) {
   std::string text;
@@ -229,27 +244,30 @@ std::string JoinedAfter(std::string_view name,
                        : std::format("{} {}", name, Joined(parts));
 }
 
-// The CPU's part of the line, between `older` and `newer`.
+// The CPU's part of the line, between `older` and `newer`, its figures of
+// waiting marked by `marks`.
 std::string CpuText(const core::CpuCounters& older,
                     const core::CpuCounters& newer,
-                    std::chrono::duration<double> span) {
+                    std::chrono::duration<double> span, FigureMarks& marks) {
   std::vector<std::string> parts;
   if (newer.cpus.has_value()) {
     AddShare(parts, TimeShare(older.usage, newer.usage, span, *newer.cpus),
              "busy");
   }
-  AddShare(parts, TimeShare(older.throttled, newer.throttled, span, 1.0),
-           "throttled");
-  AddShare(parts, TimeShare(older.pressure, newer.pressure, span, 1.0),
-           "pressure");
+  AddWaitingShare(parts, marks, "cpu",
+                  TimeShare(older.throttled, newer.throttled, span, 1.0),
+                  "throttled");
+  AddWaitingShare(parts, marks, "cpu",
+                  TimeShare(older.pressure, newer.pressure, span, 1.0),
+                  "pressure");
   return JoinedAfter("cpu", parts);
 }
 
 // The memory's part of the line, between `older` and `newer`: its share of
-// its limit now, then the share of the time stalled.
+// its limit now, then the share of the time stalled, marked by `marks`.
 std::string MemoryText(const core::MemoryCounters& older,
                        const core::MemoryCounters& newer,
-                       std::chrono::duration<double> span) {
+                       std::chrono::duration<double> span, FigureMarks& marks) {
   std::vector<std::string> parts;
   if (newer.held.has_value() && newer.limit.has_value() &&
       newer.limit->Value() > 0) {
@@ -258,8 +276,9 @@ std::string MemoryText(const core::MemoryCounters& older,
     parts.push_back(
         std::format("{:.0f}%", std::min(kPercent, std::round(held))));
   }
-  AddShare(parts, TimeShare(older.stalled, newer.stalled, span, 1.0),
-           "stalled");
+  AddWaitingShare(parts, marks, "ram",
+                  TimeShare(older.stalled, newer.stalled, span, 1.0),
+                  "stalled");
   return JoinedAfter("ram", parts);
 }
 
@@ -378,39 +397,54 @@ std::string_view ThrottledText(std::optional<core::Slowdown> slowdown) {
   return {};
 }
 
-// One device's line, before its label is padded.
+// One device's line, before its label is padded and its figures are
+// marked.
 struct DeviceRow {
   // The render node's label and the device's name.
   std::string label;
+  // What names the device's share waited among the figures of waiting.
+  std::string key;
   // The share waited, when there is one.
   std::optional<double> waiting;
-  // The figures after the label, joined by commas.
-  std::string figures;
+  // "ram N%" or "vram N%", or empty.
+  std::string memory;
+  // "throttled: <reason>", or empty.
+  std::string_view throttled;
 };
 
 // The row of `device`, among the devices of `board`.
 DeviceRow RowOf(const core::LiveDevice& device,
                 std::span<const core::LiveDevice> board) {
-  DeviceRow row{
+  return {
       .label =
           std::format("{} {}", NodeLabel(device, board), device.named.device),
+      .key = std::format("{}#{} {} waiting", device.node, device.node_number,
+                         device.named.device),
       .waiting = WaitingShare(device),
-      .figures = {},
+      .memory = MemoryShare(device.named),
+      .throttled = ThrottledText(device.named.figures.slowdown),
   };
+}
+
+// The figures of `row`, joined by commas, marked by `marks`. The share
+// waited is padded to 3 digits, outside its mark.
+std::string FiguresOf(const DeviceRow& row, FigureMarks& marks) {
   std::vector<std::string> parts;
   if (row.waiting.has_value()) {
-    parts.push_back(std::format("{:>3.0f}% waiting", *row.waiting));
+    const std::string percent = std::format("{:.0f}", *row.waiting);
+    constexpr std::size_t kDigits = 3;
+    parts.push_back(
+        std::string(kDigits - std::min(kDigits, percent.size()), ' ') +
+        marks.Waiting(row.key, *row.waiting,
+                      std::format("{}% waiting", percent)));
   }
-  for (std::string part : {
-           MemoryShare(device.named),
-           std::string(ThrottledText(device.named.figures.slowdown)),
-       }) {
-    if (!part.empty()) {
-      parts.push_back(std::move(part));
-    }
+  if (!row.memory.empty()) {
+    parts.push_back(row.memory);
   }
-  row.figures = Joined(parts);
-  return row;
+  if (!row.throttled.empty()) {
+    parts.push_back(Marked(row.throttled));
+  }
+  return Joined(parts);
 }
 
 // The rows of the devices of `board`, in the order the lines show them.
@@ -431,9 +465,23 @@ std::vector<DeviceRow> SortedRows(std::span<const core::LiveDevice> board) {
   return rows;
 }
 
+// The line that counts the `left` devices not shown, with the largest
+// share waited among them, `most_left`, marked by `marks`.
+std::string RestLine(std::size_t left, std::optional<double> most_left,
+                     FigureMarks& marks) {
+  if (!most_left.has_value()) {
+    return std::format("… {} more devices", left);
+  }
+  return std::format("… {} more devices, at most {}", left,
+                     marks.Waiting("more devices waiting", *most_left,
+                                   std::format("{:.0f}% waiting", *most_left)));
+}
+
 // The rows past kMostDeviceLines: the 7 that waited most stay, in their
-// order. Gives the line that counts the rest.
-std::string KeepThoseThatWaitedMost(std::vector<DeviceRow>& rows) {
+// order. Gives the line that counts the rest, its share waited marked by
+// `marks`.
+std::string KeepThoseThatWaitedMost(std::vector<DeviceRow>& rows,
+                                    FigureMarks& marks) {
   constexpr std::size_t kKept = kMostDeviceLines - 1;
   std::vector<std::size_t> by_wait(rows.size());
   std::ranges::iota(by_wait, std::size_t{0});
@@ -459,10 +507,7 @@ std::string KeepThoseThatWaitedMost(std::vector<DeviceRow>& rows) {
   }
   const std::size_t left = rows.size() - shown.size();
   rows = std::move(shown);
-  return most_left.has_value()
-             ? std::format("… {} more devices, at most {:.0f}% waiting", left,
-                           *most_left)
-             : std::format("… {} more devices", left);
+  return RestLine(left, most_left, marks);
 }
 
 }  // namespace
@@ -480,19 +525,20 @@ void SampleWindow::Add(const MachineSample& sample) {
   }
 }
 
-std::string CpuMemoryLine(const SampleWindow& window) {
+std::string CpuMemoryLine(const SampleWindow& window, FigureMarks& marks) {
   const MachineSample& older = window.oldest();
   const MachineSample& newer = window.newest();
   const std::chrono::duration<double> span = newer.time - older.time;
-  std::string line = CpuText(older.cpu, newer.cpu, span);
-  const std::string memory = MemoryText(older.memory, newer.memory, span);
+  std::string line = CpuText(older.cpu, newer.cpu, span, marks);
+  const std::string memory =
+      MemoryText(older.memory, newer.memory, span, marks);
   if (!line.empty() && !memory.empty()) {
     line += kSeparator;
   }
   return line + memory;
 }
 
-std::string IoLine(const SampleWindow& window) {
+std::string IoLine(const SampleWindow& window, FigureMarks& marks) {
   const MachineSample& older = window.oldest();
   const MachineSample& newer = window.newest();
   const std::chrono::duration<double> span = newer.time - older.time;
@@ -509,8 +555,8 @@ std::string IoLine(const SampleWindow& window) {
     if (!line.empty()) {
       line += kSeparator;
     }
-    line +=
-        ResourceText(resource.name, resource.flow(older, newer, span), span);
+    line += ResourceText(resource.name, resource.flow(older, newer, span), span,
+                         marks);
   }
   return line;
 }
@@ -525,13 +571,14 @@ bool IsNaturallyBefore(std::string_view first, std::string_view second) {
   return first.empty() && !second.empty();
 }
 
-std::vector<std::string> DeviceLines(const SampleWindow& window) {
+std::vector<std::string> DeviceLines(const SampleWindow& window,
+                                     FigureMarks& marks) {
   std::vector<DeviceRow> rows = SortedRows(window.newest().devices);
   if (rows.empty()) {
     return {};
   }
   const std::string rest = rows.size() > kMostDeviceLines
-                               ? KeepThoseThatWaitedMost(rows)
+                               ? KeepThoseThatWaitedMost(rows, marks)
                                : std::string();
   const std::size_t width =
       std::ranges::max(rows, {}, [](const DeviceRow& row) {
@@ -540,9 +587,10 @@ std::vector<std::string> DeviceLines(const SampleWindow& window) {
   std::vector<std::string> lines;
   lines.reserve(rows.size() + 1);
   for (const DeviceRow& row : rows) {
-    lines.push_back(row.figures.empty() ? row.label
-                                        : std::format("{:<{}} {}", row.label,
-                                                      width, row.figures));
+    const std::string figures = FiguresOf(row, marks);
+    lines.push_back(figures.empty()
+                        ? row.label
+                        : std::format("{:<{}} {}", row.label, width, figures));
   }
   if (!rest.empty()) {
     lines.push_back(rest);

@@ -158,6 +158,50 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
 - **As the other lines.** A terminal only, nothing with `--quiet`, a figure
   without a source left out. The report and the hints do not change.
 
+## The bottleneck's mark
+
+The lines give up to a dozen figures, redrawn every 100 ms. Reading them all
+to find the one that matters is slow.
+
+So the figure that says a resource holds the render back stands out. It is
+drawn in reverse video:
+
+```text
+Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
+  cpu 94% busy, 12% throttled, [31% pressure] · ram 68%, 3% stalled
+  disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, [60% blocked]
+  render-01 cpu1   3% waiting, ram 62%, [throttled: thermal]
+```
+
+Here `[...]` stands for the reverse video.
+
+- **Reverse video, not a color.** SGR 7 swaps the terminal's own foreground
+  and background, and SGR 27 swaps them back. It reads on any theme, needs
+  no color, and is styling that `NO_COLOR` allows.
+- **Only the figure.** The figure is marked, never the whole line, so the
+  line still says which resource it is.
+- **Only figures of waiting.** `blocked`, `throttled`, `pressure`,
+  `stalled`, a device's `waiting`, the largest `waiting` of the devices not
+  shown, and `throttled: <reason>`. The CPU's use, a throughput and the
+  memory used are never marked: a high value is normal for them.
+- **Hysteresis, one pair for every figure.** A share is marked once it
+  reaches 25% of the last second, and unmarked once it falls below 15%. The
+  mark thus does not flicker at each redraw. A figure left out at a redraw
+  forgets its mark. `throttled: <reason>` has no share, and is marked while
+  it shows.
+- **Every figure over the threshold** is marked, each with its own
+  hysteresis. Two bottlenecks may hold the render back at once.
+- **A line opts in.** A line draws each figure of waiting through the
+  phase's marks, under a key that names the figure. A new line marks its
+  figures of waiting the same way.
+- **Width.** The cut to the terminal's width gives an escape sequence no
+  column, and never splits one. A line cut within a mark ends with a reset
+  of every style.
+- **As the lines it marks.** A terminal only, nothing with `--quiet`. The
+  report and the hints do not change: the live figures are not in the
+  report, and hints are drawn from the report
+  (docs/adr/0025-a-run-ends-with-measured-hints.md).
+
 ## Considered options
 
 - **umbra's own IO only, from `getrusage`.** A disk another process keeps
@@ -193,6 +237,15 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
 - **The cgroup's `memory.current` as the memory used.** It counts the page
   cache, which the kernel drops as needed. A cgroup near its limit from
   cache alone is healthy.
+- **A color for the mark, such as red.** A color may not read on every
+  theme, and `NO_COLOR` turns it off. Reverse video uses the theme's own
+  colors.
+- **The whole line marked.** The line would no longer say which of its
+  figures holds the render back.
+- **Only the largest figure marked.** Two resources may hold the render
+  back at once, and each must show.
+- **One threshold.** A figure near it would be marked and unmarked at
+  each redraw. Two shares, 25% and 15%, keep the mark steady.
 - **A line for each disk, or for each mount.** A wide machine
   would fill the terminal. The resource that waits is what the line must
   show. `iostat` and `nfsiostat` break it down.
@@ -209,4 +262,7 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
 - Each heartbeat grows by a few bytes for each device.
 - The GPU module reads NVML once a second for each GPU, on the render
   node's heartbeat thread.
-- `apps/umbra/README.md` and `apps/umbra/diagnostics.md` describe the lines.
+- The figure that holds the render back stands out, in reverse video,
+  while the render runs.
+- `apps/umbra/README.md` and `apps/umbra/diagnostics.md` describe the lines
+  and the mark.
