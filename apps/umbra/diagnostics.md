@@ -93,7 +93,8 @@ It logs these figures:
 
 - the bytes of the stage's layers on disk;
 - the time loading spent blocked on IO, with the major page faults and the
-  bytes umbra read and wrote meanwhile (see `blocked_seconds` below);
+  bytes umbra read and wrote meanwhile, then the bytes of the machine's
+  network mounts when it has any (see `blocked_seconds` below);
 - the prims that synced, by type, and the meshes, with how many were diced;
 - each type's work, summed across the threads that sync prims in parallel,
   so it can exceed the sync's own time;
@@ -211,14 +212,16 @@ wrapped for reading:
                "write": {"seconds": 0.096, "bytes": 33182510, "vars": 5, "channels": 15,
                          "compression": "zip", "blocked_seconds": 0.001,
                          "major_faults": 0, "read_bytes": 0,
-                         "written_bytes": 33185792}}],
+                         "written_bytes": 33185792, "network_read_bytes": null,
+                         "network_written_bytes": null}}],
  "render_nodes": [
    {"number": 1, "host": "render-01", "passes": 384, "films": 31,
     "received_bytes": 1029701632, "rate": 12.8, "passes_returned": 0,
     "film_interval_seconds": 12.0, "film_seconds": 0.31,
     "load": {"seconds": 0.412, "layers": 3, "prims": 1204, "layer_bytes": 1288490,
              "fileless_layers": 1, "blocked_seconds": 0.002, "major_faults": 12,
-             "read_bytes": 0, "written_bytes": 0},
+             "read_bytes": 0, "written_bytes": 0,
+             "network_read_bytes": 1288490188, "network_written_bytes": 0},
     "seconds": 33.4, "peak_rss_bytes": 10522669875,
     "sync": {"seconds": 2.31, "prims": 1204, "triangles": 18400000, ...},
     "commit_seconds": 3.12,
@@ -268,8 +271,9 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].write.compression` | The compression of the file's pixels: `zip`. |
 | `products[].write.blocked_seconds` | The time of the write during which umbra's cgroup was blocked on IO. umbra reads it from the cgroup's pressure stall information. It is null when umbra cannot read it. See below. |
 | `products[].write.major_faults` | The page faults of the write that read their page from the disk. |
-| `products[].write.read_bytes` | The bytes the write read from the disk. |
-| `products[].write.written_bytes` | The bytes the write wrote, about the file's size. They count as they reach the page cache, before the kernel writes them to the disk. |
+| `products[].write.read_bytes` | The bytes the write read from a block device, a local disk. A network mount's bytes never count here. |
+| `products[].write.written_bytes` | The bytes the write wrote to a block device, about the file's size on a local disk. They count as they reach the page cache, before the kernel writes them to the disk. A network mount's bytes never count here. |
+| `products[].write.network_read_bytes`, `network_written_bytes` | The bytes the coordinator's machine read from and wrote to its NFS and SMB servers during the write. They are the whole machine's, summed over every such mount. They are null when the machine has no NFS or SMB mount. See below. |
 | `render_nodes` | Each render node that took part in the frame, in the order they joined. |
 | `render_nodes[].number`, `host` | The render node's number in the run, and its host's name. |
 | `render_nodes[].passes`, `films` | The passes the coordinator folded from the render node's partial films of the frame, and the count of those films. |
@@ -287,8 +291,9 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].load.fileless_layers` | The layers backed by no file (anonymous, in memory). They count 0 in `layer_bytes`. |
 | `render_nodes[].load.blocked_seconds` | The time of the load during which the render node's cgroup was blocked on IO, as for `products[].write.blocked_seconds`. |
 | `render_nodes[].load.major_faults` | The page faults of the load that read their page from the disk. OpenUSD memory-maps `.usdc` layers, so these faults are its reads of them. |
-| `render_nodes[].load.read_bytes` | The bytes the load read from the disk. Those the page cache served count 0. |
-| `render_nodes[].load.written_bytes` | The bytes the load wrote to the disk. |
+| `render_nodes[].load.read_bytes` | The bytes the load read from a block device, a local disk. Those the page cache served count 0. A network mount's bytes never count here. |
+| `render_nodes[].load.written_bytes` | The bytes the load wrote to a block device. |
+| `render_nodes[].load.network_read_bytes`, `network_written_bytes` | The bytes the render node's machine read from and wrote to its NFS and SMB servers during the load, as for `products[].write.network_read_bytes`. The stage's layers, references and textures may lie on different mounts, so every such mount counts. |
 | `render_nodes[].seconds` | The render node's time on the frame, from the start of its sync to the frame's end. The sync runs while the frame before renders. |
 | `render_nodes[].peak_rss_bytes` | The render node's own peak memory since it started. |
 | `render_nodes[].sync.seconds` | The time of syncing the stage's prims into umbra. |
@@ -329,6 +334,26 @@ of every other process of the session in the same span then counts too.
 Without cgroup v2, or with the kernel's pressure stall information
 disabled, the figure is `null`. The other three figures are still given.
 They are umbra's own wherever it runs.
+
+`read_bytes` and `written_bytes` count block IO only: the bytes that reach
+a block device, a local disk. A network file system is no block device. A
+stage loaded from NFS waits on the network, so its `blocked_seconds` grows.
+Yet its `read_bytes` stays near 0. `network_read_bytes` and
+`network_written_bytes` give those bytes instead:
+
+- For NFS, umbra reads `/proc/self/mountstats`. It sums the bytes read from
+  and written to the server, from the `bytes:` line of each `nfs` and
+  `nfs4` mount. Reads the page cache served do not count.
+- For SMB, umbra reads `/proc/fs/cifs/Stats`, when the kernel has the
+  `cifs` module. It sums the `Bytes read` and `Bytes written` of each
+  share, which SMB 2 and later print.
+
+The kernel counts these bytes per mount, not per process. So they are the
+whole machine's: another process reading the same mount in the same span
+counts too. umbra sums every NFS and SMB mount, not only the scene's.
+A mount that goes away during the phase counts 0. Any other file system,
+FUSE or virtiofs among them, has no such counter. On a machine with no NFS
+or SMB mount, both figures are `null`.
 
 A new field keeps `schema` at its version. Renaming or removing a field, or
 changing what it holds, bumps `schema`. A script that ignores the fields it

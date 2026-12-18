@@ -14,11 +14,13 @@
 //
 // Sizes and counts are integers, and times are seconds as numbers. A
 // field's name gives its unit (`…_bytes`, `seconds`). A blocked time is
-// null when the PSI of umbra's cgroup could not be read
+// null when the PSI of umbra's cgroup could not be read, and the network
+// bytes when the machine has no NFS or SMB mount
 // (include/umbra/core/io_wait.h).
 
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,6 +40,9 @@ namespace umbra::render {
 
 // Returns a phase's time as a number of seconds.
 [[nodiscard]] ext::json::Value SecondsOf(PhaseTime time);
+
+// Returns `count`, or null without it.
+[[nodiscard]] ext::json::Value CountOrNull(std::optional<std::uint64_t> count);
 
 // Returns the time a phase was blocked on IO, in seconds. Null without PSI.
 [[nodiscard]] ext::json::Value BlockedOf(const core::IoFigures& figures);

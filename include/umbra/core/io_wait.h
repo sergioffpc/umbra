@@ -35,6 +35,11 @@
 //   - A write counts as its pages are dirtied, before the kernel writes
 //     them back. So a written file counts its bytes whether or not its
 //     write was waited on.
+// - The bytes read from and written to the machine's NFS and SMB mounts
+//   come from their own counters (include/umbra/core/network_mounts.h). A
+//   network file system never reaches the block layer, so getrusage misses
+//   them. They are the whole machine's, every process and every such mount
+//   summed. Without such a mount, they are absent.
 //
 // The two together tell two kinds of load apart. A load that waited on a
 // cold or throttled disk has blocked time near the phase's, and many bytes
@@ -52,6 +57,7 @@
 #include <optional>
 #include <string>
 
+#include "umbra/core/network_mounts.h"
 #include "umbra/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -71,18 +77,26 @@ struct IoFigures {
   // The bytes umbra's threads wrote to the block layer, counted as their
   // pages were dirtied.
   std::uint64_t written_bytes = 0;
+  // The bytes the machine read from its NFS and SMB servers. None when the
+  // machine has no such mount.
+  std::optional<std::uint64_t> network_read_bytes;
+  // The bytes the machine wrote to its NFS and SMB servers. None when the
+  // machine has no such mount.
+  std::optional<std::uint64_t> network_written_bytes;
 };
 
 // Formats the figures of a phase's debug line. Without PSI the blocked time
-// reads "unknown". An example:
+// reads "unknown". The network bytes follow when the machine has a network
+// mount. An example:
 //
-//   blocked on IO 312 ms; 1,204 major faults, 41.0 MiB read, 0 B written
+//   blocked on IO 312 ms; 1,204 major faults, 41.0 MiB read, 0 B written;
+//   1.2 GiB read from network mounts, 0 B written to network mounts
 [[nodiscard]] std::string FormatIoFigures(const IoFigures& figures);
 
 // The IO counters of the kernel, read as a phase starts. Read() gives their
-// growth since then. Construction opens and parses two small files, and
-// each Read() one. So a meter belongs where a phase is timed. It never runs
-// on a device's thread or the render's hot path
+// growth since then. Construction opens and parses a few small files, and
+// each Read() all but one. So a meter belongs where a phase is timed. It never
+// runs on a device's thread or the render's hot path
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 class IoMeter {
  public:
@@ -106,6 +120,9 @@ class IoMeter {
     // getrusage's ru_oublock: the blocks written since then, of 512 bytes
     // each.
     std::uint64_t written_blocks = 0;
+    // The bytes each NFS and SMB mount of the machine moved since it was
+    // mounted.
+    NetworkMountBytes network;
   };
 
   // Reads the counters now. The stall total comes from the file at

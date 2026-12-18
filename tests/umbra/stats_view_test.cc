@@ -19,6 +19,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <string>
@@ -165,6 +166,60 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
   EXPECT_EQ(text->find("instancers"), std::string::npos) << *text;
   EXPECT_EQ(text->find("dicing"), std::string::npos) << *text;
   EXPECT_EQ(text->find(';'), std::string::npos) << *text;
+}
+
+// `report` with `from` replaced by `to`, once.
+std::string Replaced(std::string report, std::string_view from,
+                     std::string_view to) {
+  const std::size_t at = report.find(from);
+  EXPECT_NE(at, std::string::npos) << "no '" << from << "' in " << report;
+  return at == std::string::npos ? report : report.replace(at, from.size(), to);
+}
+
+// The load's IO of Report(), and the write's.
+constexpr std::string_view kLoadIo = R"("read_bytes":0,"written_bytes":0})";
+constexpr std::string_view kWriteIo =
+    R"("read_bytes":0,"written_bytes":1875968})";
+
+TEST(StatsViewTest, TheIoLinesShowTheBytesOfNetworkMounts) {
+  std::string report = Replaced(
+      Report("null", 9.34), kLoadIo,
+      R"("read_bytes":0,"written_bytes":0,"network_read_bytes":1288490188,)"
+      R"("network_written_bytes":4194304})");
+  report = Replaced(
+      report, kWriteIo,
+      R"("read_bytes":0,"written_bytes":1875968,"network_read_bytes":0,)"
+      R"("network_written_bytes":1875968})");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  for (const std::string_view line : {
+           "  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written, "
+           "1.2 GiB read from network mounts, "
+           "4.0 MiB written to network mounts",
+           "  write IO: 0 major faults, 0 B read, 1.8 MiB written, "
+           "1.8 MiB written to network mounts",
+       }) {
+    EXPECT_TRUE(HasLine(*text, line)) << "no line '" << line << "' in\n"
+                                      << *text;
+  }
+}
+
+TEST(StatsViewTest, TheIoLinesLeaveOutNullOrZeroNetworkBytes) {
+  const std::string report =
+      Replaced(Report("null", 9.34), kLoadIo,
+               R"("read_bytes":0,"written_bytes":0,"network_read_bytes":0,)"
+               R"("network_written_bytes":0})");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text,
+                      "  load IO: blocked 0 ms, 0 major faults, 0 B read, "
+                      "0 B written"))
+      << *text;
+  EXPECT_TRUE(HasLine(*text,
+                      "  write IO: 0 major faults, 0 B read, "
+                      "1.8 MiB written"))
+      << *text;
+  EXPECT_EQ(text->find("network"), std::string::npos) << *text;
 }
 
 TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorsMeasuresAlone) {

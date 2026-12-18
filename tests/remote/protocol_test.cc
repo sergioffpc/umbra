@@ -215,6 +215,8 @@ RenderNodeFigures SomeFigures() {
   load.prims = 1204;
   load.io.blocked = std::chrono::duration<double>(0.25);
   load.io.read_bytes = 4096;
+  load.io.network_read_bytes = 1'288'490'188;
+  load.io.network_written_bytes = 0;
   figures.load = load;
   figures.sync.time = std::chrono::duration<double>(2.25);
   figures.sync.prims = 1180;
@@ -267,6 +269,8 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(read.load->prims, 1204U);
   EXPECT_EQ(read.load->io.blocked, sent.load->io.blocked);
   EXPECT_EQ(read.load->io.read_bytes, 4096U);
+  EXPECT_EQ(read.load->io.network_read_bytes, 1'288'490'188U);
+  EXPECT_EQ(read.load->io.network_written_bytes, 0U);
   EXPECT_EQ(read.sync.time, sent.sync.time);
   EXPECT_EQ(read.sync.prims, 1180U);
   EXPECT_EQ(read.sync.host_copies.cameras, 77U);

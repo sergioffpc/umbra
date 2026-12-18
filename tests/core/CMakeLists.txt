@@ -8,7 +8,8 @@ umbra_add_test_support(core SOURCES diagnostics_capture.cc DEPENDS core)
 # FUZZTEST: the wrapping multiply is checked as a property test.
 umbra_add_test(umbra_core_tests FUZZTEST SOURCES apportion_test.cc
                cpu_topology_test.cc
-               lazy_format_test.cc log_test.cc progress_test.cc
+               lazy_format_test.cc log_test.cc network_mounts_test.cc
+               progress_test.cc
                fraction_test.cc index_test.cc quantity_format_test.cc
                quantity_test.cc
                safety_test.cc version_test.cc wrapping_test.cc

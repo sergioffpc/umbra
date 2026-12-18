@@ -74,14 +74,27 @@ void AddFrameTimes(Lines& lines, const Value& report) {
       }));
 }
 
+// The count of the member `name` of `object`, or none when it is absent or
+// zero.
+std::optional<std::uint64_t> NonZeroCount(const Value& object,
+                                          std::string_view name) {
+  const std::optional<std::uint64_t> count = Count(object, name);
+  return count.value_or(0) > 0 ? count : std::nullopt;
+}
+
 // The IO of a load or a write: its time blocked on IO, its page faults
-// that read the disk, and the bytes it read and wrote.
+// that read the disk, and the bytes it read and wrote. Then the bytes the
+// machine's network mounts moved, when there were any.
 std::string IoLine(const Value& phase) {
   return Joined({
       DurationPart(Number(phase, "blocked_seconds"), "blocked"),
       CountPart(Count(phase, "major_faults"), "major fault", "major faults"),
       BytesPart(Count(phase, "read_bytes"), "read"),
       BytesPart(Count(phase, "written_bytes"), "written"),
+      BytesPart(NonZeroCount(phase, "network_read_bytes"),
+                "read from network mounts"),
+      BytesPart(NonZeroCount(phase, "network_written_bytes"),
+                "written to network mounts"),
   });
 }
 

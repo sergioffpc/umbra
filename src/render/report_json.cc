@@ -96,6 +96,10 @@ Value TextOrNull(const std::string& text) {
 
 Value SecondsOf(PhaseTime time) { return time.count(); }
 
+Value CountOrNull(std::optional<std::uint64_t> count) {
+  return count.has_value() ? Value(*count) : Value();
+}
+
 Value BlockedOf(const core::IoFigures& figures) {
   return figures.blocked.has_value() ? SecondsOf(*figures.blocked) : Value();
 }
@@ -125,6 +129,14 @@ Value LoadOf(const LoadStatistics& load) {
       {.name = "major_faults", .value = load.io.major_faults},
       {.name = "read_bytes", .value = load.io.read_bytes},
       {.name = "written_bytes", .value = load.io.written_bytes},
+      {
+          .name = "network_read_bytes",
+          .value = CountOrNull(load.io.network_read_bytes),
+      },
+      {
+          .name = "network_written_bytes",
+          .value = CountOrNull(load.io.network_written_bytes),
+      },
   };
 }
 
@@ -178,6 +190,14 @@ Value WriteOf(const WriteStatistics& write) {
       {.name = "major_faults", .value = write.io.major_faults},
       {.name = "read_bytes", .value = write.io.read_bytes},
       {.name = "written_bytes", .value = write.io.written_bytes},
+      {
+          .name = "network_read_bytes",
+          .value = CountOrNull(write.io.network_read_bytes),
+      },
+      {
+          .name = "network_written_bytes",
+          .value = CountOrNull(write.io.network_written_bytes),
+      },
   };
 }
 
