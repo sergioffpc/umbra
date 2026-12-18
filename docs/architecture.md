@@ -1729,7 +1729,8 @@ agent (penumbra/agent/agent.py)          podman                     engine
     runs none, not fenced, no mount
       missing: take ─────────────────────────────────────────────────► an assignment
         pull the job's image by digest ► pull (failed: a host fault) ► report the fault
-        start it ────────────────────► run -d --network=host --device nvidia.com/gpu=all
+        start it ────────────────────► run -d --network=host --uts=host
+                                         --device nvidia.com/gpu=all
                                          -v <mount>:<mount> --label ... <image> render ...
   SIGTERM: stop the invocation (75), report it, goodbye ────────────► the host offline
 ```
@@ -1925,7 +1926,8 @@ writes on the farm's mounts are that user's.
     machine, on a file system they share.
   - The coordinator alone writes the images.
   - Multicast does not cross a container's own network. So umbra in a
-    container joins a cluster with `--network host`.
+    container joins a cluster with `--network host`. It runs with
+    `--uts host` too, so that its render node takes the machine's name.
 
 ## 8. Crosscutting concepts
 

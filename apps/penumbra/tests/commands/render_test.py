@@ -19,11 +19,36 @@ from penumbra import cli
 from penumbra import client as client_module
 from penumbra import models
 from penumbra import token
+from penumbra.commands import render as render_module
 from penumbra.commands import run_directory
 from penumbra.engine import api
 from tests.engine import fixtures
 
 TOKEN = "s3cret"
+
+
+class RecordingLocalPodman(render_module.LocalPodman):
+    """podman on the submitting machine, which records its arguments."""
+
+    def __init__(self):
+        super().__init__()
+        self.arguments: list[tuple[str, ...]] = []
+
+    def _run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        self.arguments.append(arguments)
+        return subprocess.CompletedProcess(arguments, 0, "", "")
+
+
+class LocalPodmanTest(unittest.TestCase):
+
+    def test_the_dry_run_takes_the_hosts_network_and_name(self):
+        """The dry-run runs umbra as a task does: its container shares the
+        host's network and name.
+        """
+        podman = RecordingLocalPodman()
+        podman.dry_run("umbra@sha256:00", ["render", "--dry-run"], [])
+        self.assertIn("--network=host", podman.arguments[0])
+        self.assertIn("--uts=host", podman.arguments[0])
 
 
 class FakePodman:

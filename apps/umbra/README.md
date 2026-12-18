@@ -1040,10 +1040,12 @@ umbra render scene.usda --cluster=studio --port=7300
 ```
 
 Multicast does not cross a container's own network. So umbra in a container
-takes part in a cluster only on the host's network, with `--network host`:
+takes part in a cluster only on the host's network, with `--network host`.
+umbra names a render node after its host name. A container has a name of
+its own, the start of its ID, unless it shares the host's, with `--uts host`:
 
 ```sh
-podman run --rm --network host --userns=keep-id:uid=65532,gid=65532 \
+podman run --rm --network host --uts host --userns=keep-id:uid=65532,gid=65532 \
   -v "$PWD:/work:z" ghcr.io/sergioffpc/umbra:latest join --cluster=studio
 ```
 

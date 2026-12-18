@@ -12,7 +12,8 @@ The agent removes it only once the engine acknowledges its report.
 
 Each invocation runs as the container's root. Rootless podman maps that
 root to the host's user, so the files umbra writes on the farm's mounts
-belong to that user. The container runs on the host's network. It gets the
+belong to that user. The container runs on the host's network, under the
+host's name: umbra names a render node after its host name. It gets the
 host's GPUs through their CDI specification, and the farm's mounts at the
 same paths.
 """
@@ -113,6 +114,7 @@ class Podman:
             f"--label={JOB_LABEL}={job}",
             f"--label={TASK_LABEL}={task}",
             "--network=host",
+            "--uts=host",
             "--user=0:0",
         ]
         if gpus:
