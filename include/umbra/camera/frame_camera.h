@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The camera model of a render product. The host makes the model once per
-// product, before a device renders the product. The model comes from a
-// camera and the frame parameters, or from the cameras a device holds by
-// id. include/umbra/camera/camera_rays.h explains the camera model.
+// The camera model of a render product, from the cameras a device holds by
+// id. A device makes the model once per product, before it renders the
+// product. include/umbra/camera/camera_model.h makes the model of one
+// camera. include/umbra/camera/camera_rays.h explains the camera model.
 //
-// This file stands apart from camera_rays.h, which is single-source. This
-// file reads the frame parameters (include/umbra/device/frame_parameters.h)
-// and a device's id table (include/umbra/device/id_table.h). Both are host
-// code only.
+// This file is host code for the devices. It reads a device's id table
+// (include/umbra/device/id_table.h) and the frame parameters
+// (include/umbra/device/frame_parameters.h). It is the one file of the
+// module that reads an id table. No single-source file includes it.
 
 #pragma once
 
 #include <optional>
 
+#include "umbra/camera/camera_model.h"
 #include "umbra/camera/camera_rays.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/camera.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/prim_id.h"
@@ -25,14 +25,6 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::camera {
-
-// The camera model of `camera` for the product that `frame` renders. The
-// model's aperture is conformed to the image. The model's lens is a pinhole
-// without depth of field, for an orthographic camera, or with an f-number
-// or a focus distance of 0. The model keeps the first kMaxCameraSamples
-// motion samples. The host calls this once per product.
-[[nodiscard]] CameraModel MakeCameraModel(const device::Camera& camera,
-                                          const device::FrameParameters& frame);
 
 // The camera model of the render product that `frame` describes. The
 // function finds the frame's camera in `cameras`. `view_of` gives the
