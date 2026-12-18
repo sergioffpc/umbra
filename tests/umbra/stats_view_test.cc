@@ -9,6 +9,11 @@
 // - --node keeps one render node, and names those there are when it is
 //   missing;
 // - a run of several frames shows its totals and a line per frame;
+// - the IO lines show the bytes of network mounts, when not zero, and a
+//   rate over the time blocked, when that time is not zero;
+// - the films line shows the bytes received a second of the render, but
+//   not for a lost render node or a render of no time;
+// - a run's totals sum the IO of its frames, network bytes included;
 // - a hint fired by several frames shows once;
 // - the joined JSON holds the reports and their totals.
 //
@@ -19,6 +24,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <string>
@@ -143,9 +149,11 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
            "  write IO: 0 major faults, 0 B read, 1.8 MiB written",
            "Render node 1 (render-01)",
            "  passes: 256, 30.2 passes/s",
-           "  films: 9 films, 108.0 MiB received, every 1.00 s, cost 21 ms",
+           "  films: 9 films, 108.0 MiB received, 13.3 MB/s, every 1.00 s, "
+           "cost 21 ms",
            "  time: 9.33 s",
            "  load: 4 ms, 1 layer, 35 prims, 8.8 KiB",
+           "  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written",
            "  sync: 12 ms, 17 prims, 30 triangles, 6.5 KiB copied",
            "    meshes: 7 prims, 4 ms",
            "  commit: 2 ms",
@@ -165,6 +173,91 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
   EXPECT_EQ(text->find("instancers"), std::string::npos) << *text;
   EXPECT_EQ(text->find("dicing"), std::string::npos) << *text;
   EXPECT_EQ(text->find(';'), std::string::npos) << *text;
+}
+
+// `report` with `from` replaced by `to`, once.
+std::string Replaced(std::string report, std::string_view from,
+                     std::string_view to) {
+  const std::size_t at = report.find(from);
+  EXPECT_NE(at, std::string::npos) << "no '" << from << "' in " << report;
+  return at == std::string::npos ? report : report.replace(at, from.size(), to);
+}
+
+// The load's IO of Report(), and the write's.
+constexpr std::string_view kLoadIo = R"("read_bytes":0,"written_bytes":0})";
+constexpr std::string_view kWriteIo =
+    R"("read_bytes":0,"written_bytes":1875968})";
+
+TEST(StatsViewTest, TheIoLinesShowTheBytesOfNetworkMounts) {
+  std::string report = Replaced(
+      Report("null", 9.34), kLoadIo,
+      R"("read_bytes":0,"written_bytes":0,"network_read_bytes":1288490188,)"
+      R"("network_written_bytes":4194304})");
+  report = Replaced(
+      report, kWriteIo,
+      R"("read_bytes":0,"written_bytes":1875968,"network_read_bytes":0,)"
+      R"("network_written_bytes":1875968})");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  for (const std::string_view line : {
+           "  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written, "
+           "1.2 GiB read from network mounts, "
+           "4.0 MiB written to network mounts",
+           "  write IO: 0 major faults, 0 B read, 1.8 MiB written, "
+           "1.8 MiB written to network mounts",
+       }) {
+    EXPECT_TRUE(HasLine(*text, line)) << "no line '" << line << "' in\n"
+                                      << *text;
+  }
+}
+
+TEST(StatsViewTest, TheIoLinesLeaveOutNullOrZeroNetworkBytes) {
+  std::string report =
+      Replaced(Report("null", 9.34), kLoadIo,
+               R"("read_bytes":0,"written_bytes":0,"network_read_bytes":0,)"
+               R"("network_written_bytes":0})");
+  report = Replaced(
+      report, kWriteIo,
+      R"("read_bytes":0,"written_bytes":1875968,"network_read_bytes":null,)"
+      R"("network_written_bytes":null})");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text,
+                      "  load IO: blocked 0 ms, 0 major faults, 0 B read, "
+                      "0 B written"))
+      << *text;
+  EXPECT_TRUE(HasLine(*text,
+                      "  write IO: 0 major faults, 0 B read, "
+                      "1.8 MiB written"))
+      << *text;
+  EXPECT_EQ(text->find("network"), std::string::npos) << *text;
+}
+
+// A write blocked for 500 ms that wrote 1.8 MiB moved 3.8 MB a second
+// while blocked.
+TEST(StatsViewTest, AnIoLineShowsItsThroughputWhileBlocked) {
+  const std::string report = Replaced(
+      Report("null", 9.34), R"("compression":"zip","blocked_seconds":null,)",
+      R"("compression":"zip","blocked_seconds":0.5,)");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text,
+                      "  write IO: blocked 500 ms, 0 major faults, 0 B read, "
+                      "1.8 MiB written, 3.8 MB/s while blocked"))
+      << *text;
+}
+
+// A render of no time gives its films no rate.
+TEST(StatsViewTest, TheFilmsLineHasNoRateOverNoTime) {
+  const std::string report =
+      Replaced(Report("null", 9.34), R"("render_seconds":8.5,)",
+               R"("render_seconds":0.0,)");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(HasLine(*text,
+                      "  films: 9 films, 108.0 MiB received, every 1.00 s, "
+                      "cost 21 ms"))
+      << *text;
 }
 
 TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorsMeasuresAlone) {
@@ -219,10 +312,51 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndALinePerFrame) {
             "  write: 176 ms (1%), 88 ms a frame\n"
             "  slowest frame: 2, 12.00 s\n"
             "  peak RSS: 542.0 MiB, coordinator, frame 1\n"
+            "  load IO: blocked 0 ms, 0 B read, 0 B written\n"
+            "  write IO: 0 B read, 3.6 MiB written\n"
+            "  films: 216.0 MiB received, 13.3 MB/s\n"
             "Frame 1: 10.00 s, render 8.50 s\n"
             "Frame 2: 12.00 s, render 8.50 s\n"
             "hint: the CPU limit held umbra back\n"
             "      podman run --cpus=12 ...\n");
+}
+
+// Frame 2 loaded its stage from NFS: 1.2 GiB read and 4.0 MiB written,
+// blocked for 500 ms. The totals hold its bytes, which frame 1 lacks.
+std::vector<FrameFile> FramesWithANetworkLoad() {
+  return Frames({
+      Report("1", 10.0),
+      Replaced(Report("2", 12.0),
+               R"("blocked_seconds":0.0,"major_faults":0,)"
+               R"("read_bytes":0,"written_bytes":0})",
+               R"("blocked_seconds":0.5,"major_faults":0,)"
+               R"("read_bytes":0,"written_bytes":0,)"
+               R"("network_read_bytes":1288490188,)"
+               R"("network_written_bytes":4194304})"),
+  });
+}
+
+TEST(StatsViewTest, ARunSumsTheBytesOfNetworkMounts) {
+  const std::string text = RunText(FramesWithANetworkLoad());
+  EXPECT_TRUE(HasLine(text,
+                      "  load IO: blocked 500 ms, 0 B read, 0 B written, "
+                      "1.2 GiB read from network mounts, "
+                      "4.0 MiB written to network mounts, "
+                      "2.6 GB/s while blocked"))
+      << text;
+}
+
+TEST(StatsViewTest, TheJoinedTotalsHoldTheBytesOfNetworkMounts) {
+  const Value joined = JoinedReport(FramesWithANetworkLoad());
+  const Value* const totals = ext::json::Find(joined, "totals");
+  ASSERT_NE(totals, nullptr);
+  const auto written = ext::json::Serialize(*totals);
+  ASSERT_TRUE(written.has_value());
+  EXPECT_TRUE(written->contains(
+      R"("load_blocked_seconds":0.5,"load_read_bytes":0,)"
+      R"("load_written_bytes":0,"load_network_read_bytes":1288490188,)"
+      R"("load_network_written_bytes":4194304,"write_read_bytes":0,)"))
+      << *written;
 }
 
 TEST(StatsViewTest, TheJoinedReportHoldsTheReportsAndTheirTotals) {
@@ -235,9 +369,13 @@ TEST(StatsViewTest, TheJoinedReportHoldsTheReportsAndTheirTotals) {
   ASSERT_NE(totals, nullptr);
   const auto written = ext::json::Serialize(*totals);
   ASSERT_TRUE(written.has_value());
-  EXPECT_EQ(*written, R"({"frames":2,"seconds":22.0,"render_seconds":17.0,)"
-                      R"("denoise_seconds":1.5,"write_seconds":0.176,)"
-                      R"("peak_rss_bytes":568365056})");
+  EXPECT_EQ(*written,
+            R"({"frames":2,"seconds":22.0,"render_seconds":17.0,)"
+            R"("denoise_seconds":1.5,"write_seconds":0.176,)"
+            R"("peak_rss_bytes":568365056,"load_blocked_seconds":0.0,)"
+            R"("load_read_bytes":0,"load_written_bytes":0,)"
+            R"("write_read_bytes":0,"write_written_bytes":3751936,)"
+            R"("received_bytes":226513666})");
   const Value* const reports = ext::json::Find(joined, "frames");
   ASSERT_NE(reports, nullptr);
   EXPECT_EQ(std::get<ext::json::Array>(reports->data()).size(), 2U);

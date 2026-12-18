@@ -486,7 +486,7 @@ Product renders/cornell_box/final/default/cornell_box.exr
   write IO: blocked 0 ms, 0 major faults, 0 B read, 1.8 MiB written
 Render node 1 (render-01)
   passes: 256, 30.2 passes/s
-  films: 9 films, 108.0 MiB received, every 1.00 s, cost 21 ms
+  films: 9 films, 108.0 MiB received, 13.3 MB/s, every 1.00 s, cost 21 ms
   film wait: 5 ms
   time: 9.33 s
   load: 4 ms, 1 layer, 35 prims, 8.8 KiB
@@ -508,13 +508,21 @@ Render node 1 (render-01)
 The frame's time comes first, split by phase. Then come each product, each
 render node and each of its devices, and last the frame's hints. A lost
 render node shows only what the coordinator measured of it. A line whose
-figures the file lacks is left out. [Reporting a render's
+figures the file lacks is left out. NFS and SMB mounts that moved bytes
+end the `load IO` and `write IO` lines:
+`1.2 GiB read from network mounts, 4.0 MiB written to network mounts`. An IO line
+ends with its rate: the bytes it moved over its time blocked on IO. The
+network bytes are the machine's, so another process's traffic on the same
+mounts counts too. The films line gives the bytes received over the
+render's time, except for a lost render node. A rate over
+no time is left out. [Reporting a render's
 figures](diagnostics.md#reporting-a-renders-figures) says what each figure
 means.
 
 A run of several frames shows its totals by phase, its slowest frame and
-its coordinator's largest peak memory. Then it shows one line per frame, and
-the hints of every frame, each once:
+its coordinator's largest peak memory. Its IO follows, summed over the
+frames: the loads, the writes and the bytes received in films. Then it shows
+one line per frame, and the hints of every frame, each once:
 
 ```text
 Run: shot010.usda, /Render/final, umbra 0.5.0
@@ -524,6 +532,9 @@ Frames 1 to 3: 3 frames in 2.72 s
   write: 101 ms (4%), 34 ms a frame
   slowest frame: 1, 1.10 s
   peak RSS: 307.0 MiB, coordinator, frame 3
+  load IO: blocked 2 ms, 0 B read, 0 B written
+  write IO: blocked 3 ms, 0 B read, 5.4 MiB written, 1.9 GB/s while blocked
+  films: 324.0 MiB received, 174.2 MB/s
 Frame 1: 1.10 s, render 671 ms
 Frame 2: 922 ms, render 667 ms
 Frame 3: 700 ms, render 614 ms
@@ -534,7 +545,10 @@ time. `--node` takes a render node's number, and needs one frame. `--json`
 writes one JSON object: the files' reports as they are, under `frames`, and
 their `totals`. The totals give the `frames`, their `seconds`,
 `render_seconds`, `denoise_seconds` and `write_seconds` summed, and the
-largest `peak_rss_bytes`.
+largest `peak_rss_bytes`. They also give the IO summed:
+`load_blocked_seconds`, `load_read_bytes`, `load_written_bytes`,
+`load_network_read_bytes` and `load_network_written_bytes`, the same five
+for `write_`, and `received_bytes`. A figure no frame holds is left out.
 
 `umbra stats` reads the files of a run that is still rendering, too. It
 shows the frames that run has finished. It reads only the files of the
@@ -567,6 +581,10 @@ Frame 1001: 27.80 s (was 31.20 s, −11%)
   sync: 2.28 s (was 2.31 s, −1%)
   commit: 1.40 s (was 3.12 s, −55%) *
   peak RSS: 1.1 GiB (was 1.0 GiB, +10%), coordinator
+  load blocked: 412 ms (was 301 ms, +37%)
+  load network read: 1.2 GiB (was 1.0 GiB, +20%)
+  write written: 31.6 MiB (was 31.6 MiB)
+  films received: 982.0 MiB (was 1.1 GiB, −13%)
 Device cpu0
   rate: 14.4 passes/s (was 12.5 passes/s, +15%)
   waiting: 300 ms (was 700 ms, −57%)
@@ -581,17 +599,22 @@ that one run alone holds is named, with that run.
 
 Several frames show the totals of the frames both runs hold, with their
 mean a frame: render, denoise, write, sync and commit. Then come the
-slowest frame, the coordinator's largest peak memory, and a line per frame.
+slowest frame, the coordinator's largest peak memory, the IO, and a line
+per frame.
 The frames that one run alone holds are named last. Three or more
 consecutive frames make a range, as in `frames 25 to 30`. A base of another
 scene or other render settings is named beside its build, with a warning,
 and the comparison goes on.
 
-A `*` marks a phase that took a second or more in either run, and whose
-time changed by more than 5%. Over several frames, the mean time a frame
+The IO lines compare the loads' and the writes' time blocked and bytes,
+and the bytes received in films, each summed over the render nodes and
+the products. A figure that either run lacks, or that is zero in both, is
+left out. A `*` marks a phase that took a second or more in either run,
+and whose time changed by more than 5%. Over several frames, the mean time a frame
 decides. A smaller change is within the noise of one render. `--json`
 writes one JSON object. `base` and `new` hold each run's `run`, as its
-reports name it, and its totals. `frames` holds each frame's figures in
+reports name it, and its totals, with the IO named as in the totals of
+`--json` alone. `frames` holds each frame's figures in
 both runs. `only_in_base` and `only_in_new` give the time codes of the
 frames one run alone holds. `--against` takes no `--node`. Two runs that
 share no frame are a usage error (exit status 2).

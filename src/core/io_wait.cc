@@ -12,7 +12,9 @@
 //    total.
 // 3. A sample also reads getrusage(RUSAGE_SELF). Its ru_majflt, ru_inblock
 //    and ru_oublock sum every thread of the process, living or joined.
-// 4. Read() takes a second sample from the same file and subtracts. A
+// 4. A sample also reads the byte counters of the machine's NFS and SMB
+//    mounts (include/umbra/core/network_mounts.h).
+// 5. Read() takes a second sample from the same file and subtracts. A
 //    counter never falls. So a fall can only be a misread, and gives 0.
 
 #include "umbra/core/io_wait.h"
@@ -26,6 +28,7 @@
 #include <string>
 
 #include "cgroup.h"
+#include "umbra/core/network_mounts.h"
 #include "umbra/core/number_format.h"
 
 namespace umbra::core {
@@ -55,12 +58,20 @@ std::uint64_t NonNegative(std::int64_t count) {
 }  // namespace
 
 std::string FormatIoFigures(const IoFigures& figures) {
-  return std::format(
+  std::string line = std::format(
       "blocked on IO {}; {} major faults, {} read, {} written",
       figures.blocked.has_value() ? FormatDuration(*figures.blocked)
                                   : std::string("unknown"),
       FormatCount(figures.major_faults), FormatBytes(figures.read_bytes),
       FormatBytes(figures.written_bytes));
+  if (figures.network_read_bytes.has_value() &&
+      figures.network_written_bytes.has_value()) {
+    line += std::format(
+        "; {} read from network mounts, {} written to network mounts",
+        FormatBytes(*figures.network_read_bytes),
+        FormatBytes(*figures.network_written_bytes));
+  }
+  return line;
 }
 
 IoMeter::IoMeter()
@@ -74,7 +85,13 @@ IoFigures IoMeter::Read() const {
       .read_bytes = Growth(start_.read_blocks, end.read_blocks) * kBlockBytes,
       .written_bytes =
           Growth(start_.written_blocks, end.written_blocks) * kBlockBytes,
+      .network_read_bytes = std::nullopt,
+      .network_written_bytes = std::nullopt,
   };
+  if (const auto network = NetworkGrowth(start_.network, end.network)) {
+    figures.network_read_bytes = network->read.Value();
+    figures.network_written_bytes = network->written.Value();
+  }
   if (start_.stalled_us.has_value() && end.stalled_us.has_value()) {
     figures.blocked =
         std::chrono::microseconds(Growth(*start_.stalled_us, *end.stalled_us));
@@ -88,6 +105,7 @@ IoMeter::Sample IoMeter::Take(const std::string& pressure_path) {
       .major_faults = 0,
       .read_blocks = 0,
       .written_blocks = 0,
+      .network = ReadNetworkMounts(),
   };
   // NOLINTNEXTLINE(misc-include-cleaner): <sys/resource.h> declares it.
   rusage usage{};

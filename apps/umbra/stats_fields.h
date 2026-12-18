@@ -82,6 +82,13 @@ Child(const ext::json::Value& object, std::string_view name);
 [[nodiscard]] std::string BytesPart(std::optional<std::uint64_t> bytes,
                                     std::string_view label = {});
 
+// The part of a line that `bytes` over `seconds` makes, a rate before
+// `label` when there is one: "13.3 MB/s". Empty without either figure, or
+// over no time.
+[[nodiscard]] std::string BytesRatePart(std::optional<std::uint64_t> bytes,
+                                        std::optional<double> seconds,
+                                        std::string_view label = {});
+
 // The scene and the render settings of the run that `report` measured:
 // "examples/cornell_box.usda, /Render/final", or "unknown".
 [[nodiscard]] std::string SceneOf(const ext::json::Value& report);

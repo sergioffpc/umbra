@@ -12,6 +12,7 @@
 #include "stats_compare.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -26,6 +27,7 @@
 
 #include "stats_fields.h"
 #include "stats_files.h"
+#include "stats_io.h"
 #include "umbra/core/error.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/safety.h"
@@ -59,6 +61,8 @@ struct FrameFigures {
   double commit = 0.0;
   // The coordinator's peak memory; over several frames, the largest.
   std::optional<std::uint64_t> peak_rss_bytes;
+  // The IO of the frame's loads, writes and films.
+  FrameIo io;
 };
 
 // One device's figures over a frame, summed over the render nodes that
@@ -79,6 +83,7 @@ FrameFigures FiguresOf(const Value& report) {
       .render = Number(report, "render_seconds").value_or(0.0),
       .products = ProductTimesOf(report),
       .peak_rss_bytes = Count(report, "peak_rss_bytes"),
+      .io = FrameIoOf(report),
   };
   for (const Value& node : Elements(report, "render_nodes")) {
     if (const Value* const sync = Child(node, "sync")) {
@@ -208,6 +213,32 @@ void AddPeakRss(Lines& lines, const FrameFigures& was,
                 ", coordinator");
 }
 
+// One IO figure, compared, or empty when either run lacks it or both
+// hold zero.
+std::string IoFigureText(const IoFigure& was, const IoFigure& now) {
+  if (now.bytes.has_value() && was.bytes.has_value() &&
+      (*now.bytes > 0 || *was.bytes > 0)) {
+    return Was(core::FormatBytes(*now.bytes), core::FormatBytes(*was.bytes),
+               Change(static_cast<double>(*now.bytes),
+                      static_cast<double>(*was.bytes)));
+  }
+  if (now.seconds.has_value() && was.seconds.has_value() &&
+      (*now.seconds > 0.0 || *was.seconds > 0.0)) {
+    return DurationsCompared(*now.seconds, *was.seconds);
+  }
+  return {};
+}
+
+// Adds the IO figures of a frame or of the totals, compared.
+void AddIo(Lines& lines, const FrameIo& was, const FrameIo& now) {
+  const std::array<IoFigure, kIoFigures> before = IoFiguresOf(was);
+  const std::array<IoFigure, kIoFigures> after = IoFiguresOf(now);
+  for (std::size_t figure = 0; figure < kIoFigures; ++figure) {
+    lines.Add(1, after.at(figure).label,
+              IoFigureText(before.at(figure), after.at(figure)));
+  }
+}
+
 // Adds the phases of a frame, compared.
 void AddPhases(Lines& lines, const FrameFigures& was, const FrameFigures& now) {
   lines.Add(1, "render", PhaseText(now.render, was.render));
@@ -219,6 +250,7 @@ void AddPhases(Lines& lines, const FrameFigures& was, const FrameFigures& now) {
   lines.Add(1, "sync", PhaseText(now.sync, was.sync));
   lines.Add(1, "commit", PhaseText(now.commit, was.commit));
   AddPeakRss(lines, was, now);
+  AddIo(lines, was.io, now.io);
 }
 
 // Adds the devices of `devices` that `others` lacks, each on a line that
@@ -383,6 +415,7 @@ void Accumulate(FrameFigures& sum, const FrameFigures& frame) {
     sum.peak_rss_bytes =
         std::max(sum.peak_rss_bytes.value_or(0), *frame.peak_rss_bytes);
   }
+  Accumulate(sum.io, frame.io);
 }
 
 // The totals of `pairs`.
@@ -443,6 +476,7 @@ void AddTotals(Lines& lines, std::span<const FramePair> pairs) {
                                             FiguresOf(*slowest.base).seconds)));
   }
   AddPeakRss(lines, totals.was, totals.now);
+  AddIo(lines, totals.was.io, totals.now.io);
 }
 
 // Adds the totals of `pairs`, then a line per frame.
@@ -467,27 +501,10 @@ Value BytesJson(std::optional<std::uint64_t> bytes) {
   return bytes.has_value() ? Value(*bytes) : Value();
 }
 
-// The identity and the totals of one run over `frames` frames, as JSON.
-// `report` is one of the run's reports, which names the run.
-Value TotalsJson(const Value& report, const FrameFigures& sum,
-                 std::size_t frames) {
-  const Value* const run = Child(report, "run");
-  return Object{
-      {.name = "run", .value = run == nullptr ? Value() : *run},
-      {.name = "frames", .value = frames},
-      {.name = "seconds", .value = sum.seconds},
-      {.name = "render_seconds", .value = sum.render},
-      {.name = "denoise_seconds", .value = sum.products.denoise},
-      {.name = "write_seconds", .value = sum.products.write},
-      {.name = "sync_seconds", .value = sum.sync},
-      {.name = "commit_seconds", .value = sum.commit},
-      {.name = "peak_rss_bytes", .value = BytesJson(sum.peak_rss_bytes)},
-  };
-}
-
-// The figures of one frame, as JSON.
-Value FiguresJson(const FrameFigures& figures) {
-  return Object{
+// The figures of one frame, or their totals, as JSON. The IO figures
+// follow, those the frames hold.
+Object FiguresJson(const FrameFigures& figures) {
+  Object members{
       {.name = "seconds", .value = figures.seconds},
       {.name = "render_seconds", .value = figures.render},
       {.name = "denoise_seconds", .value = figures.products.denoise},
@@ -496,6 +513,25 @@ Value FiguresJson(const FrameFigures& figures) {
       {.name = "commit_seconds", .value = figures.commit},
       {.name = "peak_rss_bytes", .value = BytesJson(figures.peak_rss_bytes)},
   };
+  for (ext::json::Member& member : IoMembers(figures.io)) {
+    members.push_back(std::move(member));
+  }
+  return members;
+}
+
+// The identity and the totals of one run over `frames` frames, as JSON.
+// `report` is one of the run's reports, which names the run.
+Value TotalsJson(const Value& report, const FrameFigures& sum,
+                 std::size_t frames) {
+  const Value* const run = Child(report, "run");
+  Object members{
+      {.name = "run", .value = run == nullptr ? Value() : *run},
+      {.name = "frames", .value = frames},
+  };
+  for (ext::json::Member& member : FiguresJson(sum)) {
+    members.push_back(std::move(member));
+  }
+  return members;
 }
 
 // The pair of one frame, as JSON.

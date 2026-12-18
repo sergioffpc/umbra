@@ -14,6 +14,8 @@
 // - consecutive frames that one run alone holds are named as a range;
 // - runs that share no frame are refused, naming each run's frames;
 // - a base of another scene is named beside its build, with a warning;
+// - a frame and the totals compare the IO figures both runs hold, and leave
+//   out those zero in both;
 // - the JSON holds each run's identity and totals, each frame's pair of
 //   figures, and the frames one run alone holds.
 //
@@ -75,6 +77,11 @@ struct Figures {
   double device_seconds = 30.72;
   // See passes.
   double waiting = 0.7;
+  // More members of render node 1, each with a trailing comma: its films'
+  // bytes and its load.
+  std::string_view node_members;
+  // More members of the product's write, each with a leading comma: its IO.
+  std::string_view write_members;
 };
 
 // The report of the frame that `figures` describe, rendered by render node
@@ -85,16 +92,17 @@ FrameFile Frame(const Figures& figures) {
       R"("scene":"{}","settings":"/Render/final"}},)"
       R"("frame":{},"seconds":{},"render_seconds":{},"peak_rss_bytes":{},)"
       R"("products":[{{"file":"beauty.exr","denoise":{{"seconds":{}}},)"
-      R"("write":{{"seconds":{}}}}}],)"
-      R"("render_nodes":[{{"number":1,"host":"render-01",)"
+      R"("write":{{"seconds":{}{}}}}}],)"
+      R"("render_nodes":[{{"number":1,"host":"render-01",{})"
       R"("sync":{{"seconds":{}}},"commit_seconds":{},)"
       R"("devices":[{{"name":"cpu0","kind":"cpu","passes":{},)"
       R"("products":[{{"passes":{},"seconds":{}}}],)"
       R"("waiting_seconds":{}}}]}}]}})",
       figures.umbra, figures.commit, figures.scene, figures.frame,
       figures.seconds, figures.render, figures.peak_rss_bytes, figures.denoise,
-      figures.write, figures.sync, figures.commit_seconds, figures.passes,
-      figures.passes, figures.device_seconds, figures.waiting);
+      figures.write, figures.write_members, figures.node_members, figures.sync,
+      figures.commit_seconds, figures.passes, figures.passes,
+      figures.device_seconds, figures.waiting);
   auto report = ext::json::Parse(text);
   EXPECT_TRUE(report.has_value()) << report.error().message();
   return {
@@ -117,6 +125,8 @@ const Figures kFaster{
     .peak_rss_bytes = 1181116006,
     .device_seconds = 26.6667,
     .waiting = 0.3,
+    .node_members = {},
+    .write_members = {},
 };
 
 TEST(StatsCompareTest, AFrameShowsEachPhaseNewFirstThenTheBaseAndTheChange) {
@@ -287,6 +297,64 @@ TEST(StatsCompareTest, ABaseOfAnotherSceneIsNamedWithAWarning) {
       << *text;
 }
 
+// A frame at time code `frame` whose render node loaded its stage from NFS,
+// blocked for `blocked` seconds, and sent `received` bytes of films. The
+// product's write wrote 31.6 MiB to the disk in 1 ms.
+FrameFile FrameWithIo(std::string_view frame, double blocked,
+                      std::uint64_t network_read, std::uint64_t received) {
+  const std::string node =
+      std::format(R"("received_bytes":{},"load":{{"blocked_seconds":{},)"
+                  R"("read_bytes":0,"written_bytes":0,"network_read_bytes":{},)"
+                  R"("network_written_bytes":0}},)",
+                  received, blocked, network_read);
+  Figures figures = kBase;
+  figures.frame = frame;
+  figures.node_members = node;
+  figures.write_members =
+      R"(,"blocked_seconds":0.001,"read_bytes":0,"written_bytes":33185792)";
+  return Frame(figures);
+}
+
+TEST(StatsCompareTest, AFrameComparesItsIo) {
+  const std::vector<FrameFile> base = {
+      FrameWithIo("1001", 0.4, 1073741824, 1048576)};
+  const std::vector<FrameFile> current = {
+      FrameWithIo("1001", 0.5, 1288490188, 2097152)};
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(
+      text->contains("  peak RSS: 1.0 GiB (was 1.0 GiB), coordinator\n"
+                     "  load blocked: 500 ms (was 400 ms, +25%)\n"
+                     "  load network read: 1.2 GiB (was 1.0 GiB, +20%)\n"
+                     "  write blocked: 1 ms (was 1 ms)\n"
+                     "  write written: 31.6 MiB (was 31.6 MiB)\n"
+                     "  films received: 2.0 MiB (was 1.0 MiB, +100%)\n"
+                     "Device cpu0\n"))
+      << *text;
+}
+
+TEST(StatsCompareTest, TheTotalsCompareTheIoSummed) {
+  const std::vector<FrameFile> base = {
+      FrameWithIo("1", 0.4, 1073741824, 1048576),
+      FrameWithIo("2", 0.4, 1073741824, 1048576),
+  };
+  const std::vector<FrameFile> current = {
+      FrameWithIo("1", 0.5, 1288490188, 1048576),
+      FrameWithIo("2", 0.5, 1288490188, 1048576),
+  };
+  const auto text = CompareText(base, current);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_TRUE(
+      text->contains("  peak RSS: 1.0 GiB (was 1.0 GiB), coordinator\n"
+                     "  load blocked: 1.00 s (was 800 ms, +25%)\n"
+                     "  load network read: 2.4 GiB (was 2.0 GiB, +20%)\n"
+                     "  write blocked: 2 ms (was 2 ms)\n"
+                     "  write written: 63.3 MiB (was 63.3 MiB)\n"
+                     "  films received: 2.0 MiB (was 2.0 MiB)\n"
+                     "Frame 1: "))
+      << *text;
+}
+
 // `value` as one line of compact JSON, or empty when it is null.
 std::string JsonOf(const ext::json::Value* UMBRA_NULLABLE value) {
   if (value == nullptr) {
@@ -324,6 +392,9 @@ TEST(StatsCompareTest, TheJsonHoldsTotalsPairsAndTheFramesOfOneRun) {
       R"("denoise_seconds":1.0,"write_seconds":0.2,"sync_seconds":4.62,)"
       R"("commit_seconds":6.24,"peak_rss_bytes":1073741824})");
   EXPECT_EQ(JsonOf(ext::json::Find(*report, "only_in_base")), "[3]");
+  // Reports without IO figures give none.
+  EXPECT_FALSE(JsonOf(&*report).contains("load_"));
+  EXPECT_FALSE(JsonOf(&*report).contains("received_bytes"));
   EXPECT_EQ(JsonOf(ext::json::Find(*report, "only_in_new")), "[4]");
   const ext::json::Value* const frames = ext::json::Find(*report, "frames");
   ASSERT_NE(frames, nullptr);
@@ -337,6 +408,31 @@ TEST(StatsCompareTest, TheJsonHoldsTotalsPairsAndTheFramesOfOneRun) {
             R"("new":{"seconds":10.0,"render_seconds":8.0,)"
             R"("denoise_seconds":0.5,"write_seconds":0.1,"sync_seconds":2.31,)"
             R"("commit_seconds":3.12,"peak_rss_bytes":1073741824}})");
+}
+
+TEST(StatsCompareTest, TheJsonHoldsTheIoOfEachRun) {
+  const std::vector<FrameFile> base = {
+      FrameWithIo("1", 0.4, 1073741824, 1048576)};
+  const std::vector<FrameFile> current = {
+      FrameWithIo("1", 0.5, 1288490188, 2097152)};
+  const auto report = ComparedReport(base, current);
+  ASSERT_TRUE(report.has_value()) << report.error().message();
+  EXPECT_TRUE(
+      JsonOf(ext::json::Find(*report, "new"))
+          .ends_with(R"("peak_rss_bytes":1073741824,)"
+                     R"("load_blocked_seconds":0.5,"load_read_bytes":0,)"
+                     R"("load_written_bytes":0,)"
+                     R"("load_network_read_bytes":1288490188,)"
+                     R"("load_network_written_bytes":0,)"
+                     R"("write_blocked_seconds":0.001,)"
+                     R"("write_read_bytes":0,)"
+                     R"("write_written_bytes":33185792,)"
+                     R"("received_bytes":2097152})"))
+      << JsonOf(ext::json::Find(*report, "new"));
+  const ext::json::Value* const frames = ext::json::Find(*report, "frames");
+  ASSERT_NE(frames, nullptr);
+  EXPECT_TRUE(JsonOf(&std::get<ext::json::Array>(frames->data()).front())
+                  .contains(R"("load_network_read_bytes":1073741824,)"));
 }
 
 }  // namespace

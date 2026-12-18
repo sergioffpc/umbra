@@ -11,6 +11,7 @@ umbra_add_module(core
     io_wait.cc
     log.cc
     memory_policy.cc
+    network_mounts.cc
     number_format.cc
     progress.cc
     quantity_format.cc

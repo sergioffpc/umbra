@@ -23,6 +23,7 @@ umbra_apply_settings(umbra_app_diagnostics)
 # (docs/adr/0073-umbra-stats-shows-a-runs-report.md). A library of its own,
 # so that tests/umbra/ checks the text.
 add_library(umbra_app_stats STATIC stats_compare.cc stats_fields.cc stats_files.cc
+                                   stats_io.cc
                                    stats_view.cc)
 target_include_directories(umbra_app_stats PUBLIC
                            "${CMAKE_CURRENT_SOURCE_DIR}")

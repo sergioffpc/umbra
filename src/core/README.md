@@ -47,6 +47,12 @@ Public headers (`include/umbra/core/`):
     information of umbra's cgroup v2. The major faults and the bytes read
     and written come from `getrusage`. Loading the stage and writing each
     product report them (`docs/adr/0023-phases-are-timed-and-reported.md`).
+    The bytes read and written over the machine's network mounts come from
+    `network_mounts.h`.
+  - `network_mounts.h`: the bytes each NFS and SMB mount of the machine
+    moved, parsed from `/proc/self/mountstats` and `/proc/fs/cifs/Stats`.
+    A network file system never reaches the block layer `getrusage`
+    counts.
   - `system_figures.h`: the state of the system that a run's hints read,
     over a frame (`docs/adr/0025-a-run-ends-with-measured-hints.md`). It
     holds:

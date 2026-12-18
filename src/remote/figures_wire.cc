@@ -87,6 +87,8 @@ void PutIo(WireWriter& out, const core::IoFigures& figures) {
   out.Put(figures.major_faults);
   out.Put(figures.read_bytes);
   out.Put(figures.written_bytes);
+  PutOptional(out, figures.network_read_bytes);
+  PutOptional(out, figures.network_written_bytes);
 }
 
 core::IoFigures GetIo(WireReader& wire) {
@@ -95,6 +97,8 @@ core::IoFigures GetIo(WireReader& wire) {
   figures.major_faults = wire.Get<std::uint64_t>();
   figures.read_bytes = wire.Get<std::uint64_t>();
   figures.written_bytes = wire.Get<std::uint64_t>();
+  figures.network_read_bytes = GetOptional<std::uint64_t>(wire);
+  figures.network_written_bytes = GetOptional<std::uint64_t>(wire);
   return figures;
 }
 
