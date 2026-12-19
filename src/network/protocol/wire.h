@@ -323,21 +323,23 @@ std::optional<T> GetOptional(WireReader& wire) {
   return static_cast<std::int64_t>(nanoseconds);
 }
 
-// A duration: its nanoseconds, in 64 bits. NanosecondsOf rounds a time of
-// fractional seconds.
+// Writes `time`, a duration of fractional seconds: its nanoseconds, in 64
+// bits. NanosecondsOf rounds it.
 inline void PutDuration(WireWriter& out, std::chrono::duration<double> time) {
   out.Put(NanosecondsOf(time));
 }
 
+// Writes `time`, a duration of whole nanoseconds: its count, in 64 bits.
 inline void PutDuration(WireWriter& out, std::chrono::nanoseconds time) {
   out.Put(std::int64_t{time.count()});
 }
 
+// Reads a duration: 64 bits, its nanoseconds.
 inline std::chrono::nanoseconds GetDuration(WireReader& wire) {
   return std::chrono::nanoseconds(wire.Get<std::int64_t>());
 }
 
-// An optional duration: a byte, 1 when the optional holds a duration, then
+// Writes an optional duration: a byte, 1 when `time` holds a duration, then
 // the duration.
 template <typename Duration>
 void PutOptionalDuration(WireWriter& out, const std::optional<Duration>& time) {
@@ -347,6 +349,7 @@ void PutOptionalDuration(WireWriter& out, const std::optional<Duration>& time) {
   }
 }
 
+// Reads an optional duration, as PutOptionalDuration writes one.
 inline std::optional<std::chrono::nanoseconds> GetOptionalDuration(
     WireReader& wire) {
   return GetOptional<std::int64_t>(wire).transform(

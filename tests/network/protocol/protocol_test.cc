@@ -105,7 +105,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
                                {.identifier = "anon:0x1", .sha1 = "bbbb"}},
                     .color_config = {.source = "/ocio/config.ocio",
                                      .sha1 = "cccc"}},
-               .load_time = std::chrono::milliseconds(1500),
+               .load_time = std::chrono::nanoseconds(1'500'000'001),
            })
           .has_value());
 
@@ -121,7 +121,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   EXPECT_EQ(join->identity.layers.at(1).sha1, "bbbb");
   EXPECT_EQ(join->identity.color_config.source, "/ocio/config.ocio");
   EXPECT_EQ(join->identity.color_config.sha1, "cccc");
-  EXPECT_EQ(join->load_time, std::chrono::milliseconds(1500));
+  EXPECT_EQ(join->load_time, std::chrono::nanoseconds(1'500'000'001));
 }
 
 // A partial film is granted for its product frame. The render node says
@@ -205,7 +205,7 @@ TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
 TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   const base::machine::LiveFigures every{
-      .waited = std::chrono::nanoseconds(1'500'000'000),
+      .waited = std::chrono::nanoseconds(1'500'000'001),
       .memory_used = base::quantity::Bytes(3'000'000'000),
       .memory_total = base::quantity::Bytes(24'000'000'000),
       .slowdown = base::machine::Slowdown::kPower,
