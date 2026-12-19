@@ -214,7 +214,6 @@ OIIO::ImageSpec SpecOf(const ExrImage& image) {
   }
   spec.attribute("software", image.software);
   if (image.time_code.has_value()) {
-    // OpenEXR holds the frame attribute as a double.
     const double frame = image.time_code->Value();
     spec.attribute("frame", OIIO::TypeDesc::DOUBLE, &frame);
   }
