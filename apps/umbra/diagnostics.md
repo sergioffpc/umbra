@@ -41,8 +41,8 @@ Wrote renders/cornell_box/final/default/cornell_box.exr
 Frame default: 256 passes on 1 render node, 2 devices in 1.70 s
   slowest sync: 15 ms, render node 1 (render-01)
   slowest commit: 4 ms, render node 1 (render-01)
-  peak RSS: 668.7 MiB, render node 1 (render-01)
-  coordinator node's peak RSS: 212.4 MiB
+  peak RSS: 669 MiB, render node 1 (render-01)
+  coordinator node's peak RSS: 212 MiB
 ```
 
 A frame is named by its time code. A stage without time codes renders one
@@ -54,7 +54,7 @@ render:
 
 ```text
 Loading stage: 100% (1/1 layers), 3 ms, 27 prims, done.
-Syncing scene: 100% (13/13 prims), 15 ms, 30 triangles, 4.6 KiB, done.
+Syncing scene: 100% (13/13 prims), 15 ms, 30 triangles, 4.59 KiB, done.
 Committing scene: 100% (2/2 devices), 4 ms, 62.7 KiB, done.
 Rendering renders/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
 ```
@@ -106,12 +106,12 @@ It logs these figures:
 At `trace`, each diced mesh has a line of its own.
 
 ```text
-debug: usd: layers: 1 layer, 6.3 KiB on disk (0 with no file)
+debug: usd: layers: 1 layer, 6.27 KiB on disk (0 with no file)
 debug: usd: load: blocked on IO 0 ms; 0 major faults, 0 B read, 0 B written
 debug: usd: sync: 7 meshes (7 diced), 3 materials, 1 light, 1 camera, 1 render settings
 debug: usd: sync work: meshes 1.36 s, materials 1 ms, lights 1 ms, cameras 0 ms, render settings 0 ms
 debug: usd: dicing: 7 meshes, 1.36 s of work in 264 ms, 1.38 s of CPU, 30 → 4,653,167 triangles
-debug: usd: host copies: 186.6 MiB: points 35.6 MiB, indices 124.3 MiB, primvars 26.7 MiB, instances 1.0 KiB, materials 1.4 KiB, lights 512 B, cameras 136 B
+debug: usd: host copies: 187 MiB: points 35.6 MiB, indices 124 MiB, primvars 26.7 MiB, instances 1 KiB, materials 1.41 KiB, lights 512 B, cameras 136 B
 ```
 
 At `debug`, the `device` component breaks down the commit and each product
@@ -124,8 +124,8 @@ sample passes, its share of them and its time. These lines and those of
 writes them beside the coordinator node's lines:
 
 ```text
-debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; TLAS 8 instances in 0 ms
-debug: device: commit cpu1: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; TLAS 8 instances in 0 ms
+debug: device: commit cpu0: 38.4 KiB held, 4.52 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; TLAS 8 instances in 0 ms
+debug: device: commit cpu1: 38.4 KiB held, 4.52 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; TLAS 8 instances in 0 ms
 debug: device: render renders/cornell_box/final/default/cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
 debug: device: render renders/cornell_box/final/default/cornell_box.exr cpu1: 112 passes (44%) in 2.67 s
 ```

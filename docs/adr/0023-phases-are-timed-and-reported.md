@@ -13,6 +13,9 @@ Later decisions revise this one:
   `ProgressPhase` still measures each phase's time once, in `core`. It
   reports the time to a sink. The sink of `apps/umbra` writes the phase's
   line.
+- docs/adr/0069-quantities-carry-their-unit.md. A size is written by the
+  formatter of its unit, with three significant digits and no trailing
+  zeros (`3.52 GiB`, `512 MiB`), not with one decimal.
 
 This decision settles how umbra measures the phases of a render and reports
 them. It reports them in two places:
@@ -259,8 +262,8 @@ The numbers of the log follow these rules. Core owns them, next to
   A user tells phases from milliseconds to hours apart at a glance. The two
   decimals show the changes a user measures between runs, which one decimal
   hides.
-- **Sizes** in binary units, `KiB`, `MiB`, `GiB`, with one decimal (`3.5
-  GiB`), as ADR 0002 has them.
+- **Sizes** in binary units, `KiB`, `MiB`, `GiB`, with three significant
+  digits and no trailing zeros (`3.52 GiB`), as ADR 0002 has them.
 - **Counts** in full with a comma between thousands (`2,073,600`). From 10
   million on, they use `M` or `G` and one decimal (`18.4M`). A count of
   pixels or prims stays exact up to the sizes a user checks it against.
