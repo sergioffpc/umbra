@@ -343,6 +343,7 @@ file:
 | Build | `CMakeLists.txt`, `cmake/`, `CMakePresets.json`, `sanitizers/` | `lint-cpp` on every file, `check-umbra-debug`, `fuzz` |
 | C++ lint rules | `.clang-tidy`, `.clang-format`, `checks/queries/` | `lint-cpp` on every file |
 | Fuzz targets | `fuzz/`, `.clusterfuzzlite/` | `lint-cpp` on what changes, `fuzz` |
+| Fuzz runner | `forge/fuzz_code_change.py` | `lint-python`, `fuzz` |
 | Reference images | `*.exr` | `check-umbra-debug`, `ci-title-and-description` |
 | Example scenes | `examples/` | `check-umbra-debug` |
 | Image inputs | `docker/`, `.devcontainer/` | every check |

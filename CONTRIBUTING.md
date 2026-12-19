@@ -1791,9 +1791,9 @@ Every commit and release tag must be cryptographically signed.
   inside the container (`.devcontainer/devcontainer.json`).
 - The pre-push hook rejects pushes that contain unsigned commits.
 - CI requires every pull request commit to be reported as verified by
-  GitHub. The release job verifies that release tags are signed. Add your
-  signing key to your GitHub account as a **signing key** so your commits
-  verify.
+  GitHub. The `release-branch` job verifies that release tags are signed.
+  Add your signing key to your GitHub account as a **signing key** so your
+  commits verify.
 - GitHub signs squash merges, Dependabot commits and automation commits
   (the devcontainer image pin update and the submodule bumps).
 

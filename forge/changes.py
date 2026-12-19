@@ -267,6 +267,11 @@ COMPONENTS = (
         ("fuzz/", ".clusterfuzzlite/"),
     ),
     Component(
+        "fuzz runner",
+        {Check.LINT_PYTHON: Scope.EVERY, Check.FUZZ: Scope.EVERY},
+        ("forge/fuzz_code_change.py",),
+    ),
+    Component(
         "reference images",
         {
             Check.CHECK_UMBRA_DEBUG: Scope.EVERY,
