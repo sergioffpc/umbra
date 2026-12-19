@@ -411,11 +411,12 @@ std::expected<Rational, Error> FrameRateOf(
     });
   }
   if (!reduced.has_value()) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("frames {} time codes apart at {}/{} time codes per "
-                    "second make no frame rate a movie holds",
-                    SpacingText(spacing), rate.Numerator(), rate.Denominator())));
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("frames {} time codes apart at {}/{} time codes per "
+                          "second make no frame rate a movie holds",
+                          SpacingText(spacing), rate.Numerator(),
+                          rate.Denominator())));
   }
   return *reduced;
 }

@@ -117,8 +117,7 @@ std::optional<Rational> FrameRateOf(
   if (!std::isfinite(rate) || rate <= 0.0 || rate > kMaxRate) {
     return std::nullopt;
   }
-  if (const std::optional<Rational> ntsc = NtscRateOf(rate);
-      ntsc.has_value()) {
+  if (const std::optional<Rational> ntsc = NtscRateOf(rate); ntsc.has_value()) {
     return ntsc;
   }
   const Fraction closest = ClosestFractionOf(rate);

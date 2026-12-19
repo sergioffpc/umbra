@@ -131,7 +131,8 @@ TEST(CheckSameRunTest, AcceptsTheWholeHashOfTheCheckpointsCommit) {
   CheckpointIdentity now = RunIdentity();
   now.build.commit = "0123456789abcdef0123456789abcdef01234567-dirty";
 
-  const auto same = CheckSameRun(CheckpointOf(then, {1001.0}, {}), now);
+  const auto same = CheckSameRun(
+      CheckpointOf(then, {base::quantity::TimeCode(1001.0)}, {}), now);
 
   EXPECT_TRUE(same.has_value()) << same.error().message();
 }
@@ -146,10 +147,10 @@ TEST(CheckSameRunTest, RefusesAnotherCommitByItsAbbreviation) {
   CheckpointIdentity clean = RunIdentity();
   clean.build.commit = "0123456789abcdef0123456789abcdef01234567";
 
-  ExpectRefused(CheckpointOf(then, {1001.0}, {}), other,
-                "the commit umbra was built from changed");
-  ExpectRefused(CheckpointOf(then, {1001.0}, {}), clean,
-                "the commit umbra was built from changed");
+  ExpectRefused(CheckpointOf(then, {base::quantity::TimeCode(1001.0)}, {}),
+                other, "the commit umbra was built from changed");
+  ExpectRefused(CheckpointOf(then, {base::quantity::TimeCode(1001.0)}, {}),
+                clean, "the commit umbra was built from changed");
 }
 
 // The check refuses another commit of the same version.
