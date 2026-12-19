@@ -55,6 +55,7 @@ struct Primvar {
   std::span<const std::int32_t> integers;
   // The index of a value for each corner, three per triangle, in the
   // triangle's order. Only kPerCorner uses them.
+  // NOLINTNEXTLINE(umbra-unit-identity): prim data, as the devices read it.
   std::span<const std::uint32_t> indices;
 
   // The number of values: the length of whichever of floats and integers is

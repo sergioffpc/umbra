@@ -43,6 +43,7 @@
 #include "umbra/base/bridge/cuda/conversions.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/bridge/cuda/runtime.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -210,14 +211,14 @@ Result<void> Renderer::Prepare(const contract::product::FrameParameters& frame,
             .window = frame.image.window,
             .frame = frame.number,
             .passes = {},
-            .rendered = 0,
+            .rendered = {},
             .dropped = dropped_.address(),
         };
       });
 }
 
 Result<std::uint64_t> Renderer::RenderPasses(
-    const contract::film::PassBatch& batch, std::uint32_t rendered,
+    const contract::film::PassBatch& batch, base::quantity::PassCount rendered,
     cudaStream_t stream) {
   if (!pipeline_.has_value()) {
     return std::unexpected(

@@ -36,6 +36,8 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/pass_ledger.h"
@@ -58,8 +60,8 @@ using ::umbra::base::core::ErrorCode;
 // (contract::film::PlanFilm). Then the product has more vars than a film holds,
 // or more samples per pixel than a film counts.
 std::expected<std::unique_ptr<ProductFrameState>, Error> ProductFrameOf(
-    contract::product::RenderProduct product, std::uint32_t frame,
-    std::size_t index) {
+    contract::product::RenderProduct product, base::quantity::FrameIndex frame,
+    base::quantity::ProductIndex index) {
   auto product_frame = std::make_unique<ProductFrameState>();
   product_frame->product = std::move(product);
   product_frame->slots =
@@ -94,7 +96,7 @@ std::expected<std::unique_ptr<ProductFrameState>, Error> ProductFrameOf(
       product_frame->product.samples_per_pixel);
   product_frame->figures.file = product_frame->product.file;
   product_frame->figures.frame = frame;
-  product_frame->figures.product = static_cast<std::uint32_t>(index);
+  product_frame->figures.product = index;
   return product_frame;
 }
 
@@ -208,7 +210,10 @@ checkpoint::CheckpointProduct CheckpointProductOf(
     folded = product_frame.product_film->film();
   }
   KeepPlanes(product_frame,
-             out.ranges.passes() > 0 ? folded : std::span<const float>(), out);
+             out.ranges.passes() > base::quantity::PassCount()
+                 ? folded
+                 : std::span<const float>(),
+             out);
   return out;
 }
 
@@ -216,11 +221,12 @@ checkpoint::CheckpointProduct CheckpointProductOf(
 
 std::expected<std::vector<std::unique_ptr<ProductFrameState>>, Error>
 ProductFramesOf(std::vector<contract::product::RenderProduct> products,
-                std::uint32_t frame) {
+                base::quantity::FrameIndex frame) {
   std::vector<std::unique_ptr<ProductFrameState>> product_frames;
-  for (std::size_t index = 0; index < products.size(); ++index) {
+  for (base::quantity::ProductIndex index; index.Position() < products.size();
+       ++index) {
     auto product_frame =
-        ProductFrameOf(std::move(products.at(index)), frame, index);
+        ProductFrameOf(std::move(products.at(index.Position())), frame, index);
     if (!product_frame.has_value()) {
       return std::unexpected(product_frame.error());
     }
@@ -264,7 +270,7 @@ std::string HeldPasses(const checkpoint::CheckpointFrame& frame) {
 std::expected<void, Error> Resume(
     ProductFrameState& product_frame,
     const checkpoint::CheckpointProduct& resumed) {
-  if (resumed.ranges.passes() == 0) {
+  if (resumed.ranges.passes() == base::quantity::PassCount()) {
     return {};
   }
   const contract::product::RenderProduct& product = product_frame.product;
@@ -274,13 +280,15 @@ std::expected<void, Error> Resume(
       product.window.width(),
       product.window.height(),
   };
-  bool matches =
-      resumed.file == product.file &&
-      resumed.samples_per_pixel == product.samples_per_pixel &&
-      resumed.data_size == size && resumed.samples.size() == pixels &&
-      resumed.vars.size() == planes.size() &&
-      (resumed.ranges.ranges().empty() ||
-       resumed.ranges.ranges().back().end <= product.samples_per_pixel);
+  bool matches = resumed.file == product.file &&
+                 resumed.samples_per_pixel == product.samples_per_pixel &&
+                 resumed.data_size == size &&
+                 resumed.samples.size() == pixels &&
+                 resumed.vars.size() == planes.size() &&
+                 (resumed.ranges.ranges().empty() ||
+                  resumed.ranges.ranges().back().end <=
+                      base::quantity::PassIndex() +
+                          base::quantity::PassesOf(product.samples_per_pixel));
   for (std::size_t index = 0; matches && index < planes.size(); ++index) {
     const checkpoint::CheckpointVar& var = resumed.vars.at(index);
     const contract::film::FilmPlane& plane = planes.at(index).plane;

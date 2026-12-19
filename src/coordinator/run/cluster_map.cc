@@ -33,6 +33,7 @@
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/quantity/apportion.h"
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -51,12 +52,12 @@ base::quantity::Fraction ShareOf(contract::metric::PhaseTime part,
 }
 
 // `passes` per second of `time`. None when `time` is 0.
-std::optional<double> RateOf(std::uint64_t passes,
+std::optional<double> RateOf(base::quantity::PassTotal passes,
                              contract::metric::PhaseTime time) {
   if (time.count() <= 0.0) {
     return std::nullopt;
   }
-  return static_cast<double>(passes) / time.count();
+  return static_cast<double>(passes.Value()) / time.count();
 }
 
 // A row's rate as the map shows it, such as "102.4 passes/s", or "no rate".
@@ -70,7 +71,7 @@ struct DeviceSums {
   // The device's row so far: name, kind, time and waits.
   DeviceRow row;
   // The passes the device's figures say it rendered, summed over frames.
-  std::uint64_t reported = 0;
+  base::quantity::PassTotal reported;
 };
 
 // A render node as the map gathers it, before the percentages.
@@ -129,7 +130,7 @@ contract::metric::PhaseTime Add(
   contract::metric::PhaseTime waiting_in_products{};
   for (const network::protocol::DeviceProductFigures& product :
        figures.products) {
-    sums.reported += product.passes;
+    sums.reported += base::quantity::TotalOf(product.passes);
     time += product.time;
     waiting_in_products += product.waiting;
   }
@@ -166,7 +167,7 @@ void Add(NodeSums& sums, const RenderNodeFrame& frame,
   }
   const network::protocol::RenderNodeFigures& figures = *frame.figures;
   contract::metric::PhaseTime longest{};
-  ++row.frames_with_figures;
+  row.frames_with_figures += base::quantity::FrameCount(1);
   sums.sync += figures.sync.time;
   sums.commit += figures.commit;
   row.peak_rss_bytes = std::max(row.peak_rss_bytes, figures.peak_rss_bytes);
@@ -183,25 +184,27 @@ void Add(NodeSums& sums, const RenderNodeFrame& frame,
 // figures split their passes.
 RenderNodeRow Finished(NodeSums sums) {
   RenderNodeRow row = std::move(sums.row);
-  if (row.frames_with_figures > 0) {
-    row.sync = sums.sync / row.frames_with_figures;
-    row.commit = sums.commit / row.frames_with_figures;
+  if (const std::uint32_t frames = row.frames_with_figures.Value();
+      frames > 0) {
+    row.sync = sums.sync / frames;
+    row.commit = sums.commit / frames;
   }
+  // Hamilton's method shares out raw numbers.
   std::vector<std::uint64_t> reported;
   reported.reserve(sums.devices.size());
   std::uint64_t whole = 0;
   for (const DeviceSums& device : sums.devices) {
-    reported.push_back(device.reported);
-    whole += device.reported;
+    reported.push_back(device.reported.Value());
+    whole += device.reported.Value();
   }
   const std::vector<std::uint64_t> passes =
-      base::quantity::Apportion(reported, whole, row.passes);
+      base::quantity::Apportion(reported, whole, row.passes.Value());
   const std::vector<std::uint64_t> of_render =
       base::quantity::Apportion(reported, whole, sums.seats);
   for (std::size_t index = 0; index < sums.devices.size(); ++index) {
     DeviceRow& device =
         row.devices.emplace_back(std::move(sums.devices.at(index).row));
-    device.passes = passes.at(index);
+    device.passes = base::quantity::PassTotal(passes.at(index));
     device.share_of_render =
         base::quantity::FromHundredths(of_render.at(index));
   }
@@ -238,9 +241,9 @@ std::string NodeLines(const RenderNodeRow& row) {
       base::diagnostic::FormatCount(row.devices.size()),
       base::diagnostic::Plural(row.devices.size(), "device", "devices"),
       row.lost == RenderNodeRow::Lost::kYes ? ", lost" : "",
-      base::diagnostic::FormatCount(row.passes), row.share,
+      base::diagnostic::FormatCount(row.passes.Value()), row.share,
       RateText(row.Rate()));
-  if (row.frames_with_figures > 0) {
+  if (row.frames_with_figures > base::quantity::FrameCount()) {
     lines += std::format(
         "    per frame: sync {}, commit {}\n"
         "    peak RSS: {}, {} at most on a device\n"
@@ -258,9 +261,9 @@ std::string NodeLines(const RenderNodeRow& row) {
 // Whether the figures of `node` split its passes between its devices. They
 // do when they name a pass of a device, or when there is nothing to split.
 bool IsSplit(const RenderNodeRow& node) {
-  return node.passes == 0 ||
+  return node.passes == base::quantity::PassTotal() ||
          std::ranges::any_of(node.devices, [](const DeviceRow& device) {
-           return device.passes > 0;
+           return device.passes > base::quantity::PassTotal();
          });
 }
 
@@ -271,15 +274,16 @@ std::string DeviceLine(const DeviceRow& device, const RenderNodeRow& node) {
           ? std::format("{} ({})", device.name,
                         contract::metric::DeviceKindName(*device.kind))
           : device.name;
-  if (node.frames_with_figures == 0 || !IsSplit(node)) {
+  if (node.frames_with_figures == base::quantity::FrameCount() ||
+      !IsSplit(node)) {
     return std::format("    {}: no figures of its passes\n", name);
   }
-  return std::format("    {}: {} {} ({:.0}), {}, waiting {} ({:.0})\n", name,
-                     base::diagnostic::FormatCount(device.passes),
-                     base::diagnostic::Plural(device.passes, "pass", "passes"),
-                     device.share_of_render, RateText(device.Rate()),
-                     base::diagnostic::FormatDuration(device.waiting),
-                     device.WaitingShare());
+  return std::format(
+      "    {}: {} {} ({:.0}), {}, waiting {} ({:.0})\n", name,
+      base::diagnostic::FormatCount(device.passes.Value()),
+      base::diagnostic::Plural(device.passes.Value(), "pass", "passes"),
+      device.share_of_render, RateText(device.Rate()),
+      base::diagnostic::FormatDuration(device.waiting), device.WaitingShare());
 }
 
 }  // namespace
@@ -325,11 +329,11 @@ ClusterMap ClusterMapOf(std::span<const FrameReport> frames) {
   std::vector<std::uint64_t> passes;
   passes.reserve(nodes.size());
   for (const NodeSums& node : nodes) {
-    passes.push_back(node.row.passes);
+    passes.push_back(node.row.passes.Value());
     map.passes += node.row.passes;
   }
   const std::vector<std::uint64_t> seats = base::quantity::Apportion(
-      passes, map.passes, base::quantity::kHundredths);
+      passes, map.passes.Value(), base::quantity::kHundredths);
   for (std::size_t index = 0; index < nodes.size(); ++index) {
     NodeSums& node = nodes.at(index);
     node.seats = seats.at(index);
@@ -340,13 +344,13 @@ ClusterMap ClusterMapOf(std::span<const FrameReport> frames) {
 }
 
 std::string ClusterMapText(const ClusterMap& map) {
-  std::string text =
-      std::format("Cluster map: {} {} on {} {}\n",
-                  base::diagnostic::FormatCount(map.passes),
-                  base::diagnostic::Plural(map.passes, "pass", "passes"),
-                  base::diagnostic::FormatCount(map.render_nodes.size()),
-                  base::diagnostic::Plural(map.render_nodes.size(),
-                                           "render node", "render nodes"));
+  std::string text = std::format(
+      "Cluster map: {} {} on {} {}\n",
+      base::diagnostic::FormatCount(map.passes.Value()),
+      base::diagnostic::Plural(map.passes.Value(), "pass", "passes"),
+      base::diagnostic::FormatCount(map.render_nodes.size()),
+      base::diagnostic::Plural(map.render_nodes.size(), "render node",
+                               "render nodes"));
   for (const RenderNodeRow& node : map.render_nodes) {
     text += NodeLines(node);
     for (const DeviceRow& device : node.devices) {

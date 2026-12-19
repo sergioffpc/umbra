@@ -43,6 +43,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
@@ -75,15 +76,16 @@ struct StoredCheckpoint {
 
 // The time code of the frame at an index among the frames a run renders.
 // The index is below the frames' count. Returns none for the default time.
-using TimeCodeAt =
-    std::function<std::optional<base::quantity::TimeCode>(std::uint64_t)>;
+using TimeCodeAt = std::function<std::optional<base::quantity::TimeCode>(
+    base::quantity::FrameIndex)>;
 
 // The frame where the resumed run starts: the index of the frame in
 // progress of `stored`. The run renders `count` frames, at the time codes
 // `time_code_at` gives. Fails with kInvalidArgument when the frame in
 // progress is not among them.
-[[nodiscard]] std::expected<std::uint64_t, base::core::Error>
-FirstFrameToRender(const StoredCheckpoint& stored, std::uint64_t count,
+[[nodiscard]] std::expected<base::quantity::FrameIndex, base::core::Error>
+FirstFrameToRender(const StoredCheckpoint& stored,
+                   base::quantity::FrameCount count,
                    const TimeCodeAt& time_code_at);
 
 }  // namespace umbra::coordinator::checkpoint

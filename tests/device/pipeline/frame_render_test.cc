@@ -60,16 +60,28 @@
 #include "diagnostics_capture.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/device/pipeline/device.h"
 
 namespace umbra::device::pipeline {
 namespace {
+
+using base::quantity::PassCount;
+using base::quantity::PassIndex;
+using base::quantity::SampleCount;
+
+// The batch of the passes from `first` up to, and not including, `end`.
+[[maybe_unused]] contract::film::PassBatch Passes(std::uint32_t first,
+                                                  std::uint32_t end) {
+  return {.first = PassIndex(first), .end = PassIndex(end)};
+}
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
@@ -157,10 +169,11 @@ class PassDevice final : public Device {
     contract::film::PassRanges held;
     double sum = 0.0;
     auto rendered = passes.ForEachBatch(
-        contract::pass::BatchSize::Fixed(batch_), batches,
+        contract::pass::BatchSize::Fixed(PassCount(batch_)), batches,
         [&](contract::film::PassBatch batch) -> std::expected<void, Error> {
           held.Add(batch);
-          for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
+          for (std::uint32_t pass = batch.first.Value();
+               pass < batch.end.Value(); ++pass) {
             sum += pass;
           }
           if (after_ != nullptr) {
@@ -168,12 +181,12 @@ class PassDevice final : public Device {
           }
           return {};
         });
-    if (held.passes() == 0) {
+    if (held.passes() == PassCount(0)) {
       return rendered;
     }
     const auto mean =
-        static_cast<float>(sum / static_cast<double>(held.passes()));
-    const auto count = static_cast<float>(held.passes());
+        static_cast<float>(sum / static_cast<double>(held.passes().Value()));
+    const auto count = static_cast<float>(held.passes().Value());
     return film.Write(OnePixel(), held, [count, mean](std::span<float> into) {
       into.front() = count;
       into.back() = mean;
@@ -202,8 +215,8 @@ class PassDevice final : public Device {
 struct Product {
   // A product of `passes` passes, rendered by `devices` devices.
   Product(std::uint32_t passes, std::size_t devices)
-      : counter(passes), films(devices), runs(devices) {
-    frame.samples_per_pixel = passes;
+      : counter(SampleCount{passes}), films(devices), runs(devices) {
+    frame.samples_per_pixel = SampleCount{passes};
   }
 
   contract::pass::PassCounter counter;
@@ -284,15 +297,17 @@ class RecordedEvents final : public ProductEvents {
     }
     return {};
   }
-  void Started(std::size_t index) override {
+  void Started(base::quantity::ProductIndex product) override {
     const std::scoped_lock lock(mutex_);
-    started_.push_back(index);
+    started_.push_back(product.Position());
   }
-  void Oldest(std::size_t index) override { oldest_.push_back(index); }
-  void Finished(std::size_t index, ProductEnd end,
+  void Oldest(base::quantity::ProductIndex product) override {
+    oldest_.push_back(product.Position());
+  }
+  void Finished(base::quantity::ProductIndex product, ProductEnd end,
                 std::chrono::steady_clock::time_point /*returned*/) override {
-    finished_.push_back(index);
-    ends_.at(index) = end;
+    finished_.push_back(product.Position());
+    ends_.at(product.Position()) = end;
   }
 
   [[nodiscard]] std::vector<std::size_t> started() {
@@ -355,7 +370,7 @@ struct Merged {
   contract::film::PassRanges ranges;
   // The passes of every film added up. The sum equals the passes in
   // `ranges` only when no pass is in two films.
-  std::uint64_t passes = 0;
+  base::quantity::PassTotal passes;
 };
 
 // Merges `product`'s films through TakeFilms, as the render does.
@@ -363,7 +378,7 @@ Merged Take(Product& product) {
   Merged merged;
   for (const contract::film::HostFilm& film : product.films) {
     film.Read([&merged](const contract::film::FilmView& view) {
-      merged.passes += view.passes;
+      merged.passes += base::quantity::TotalOf(view.passes);
     });
   }
   float count = 0.0F;
@@ -384,9 +399,8 @@ Merged Take(Product& product) {
 // Takes the product's films.
 void ExpectEveryPassOnce(Product& product, std::uint32_t passes) {
   const Merged merged = Take(product);
-  EXPECT_EQ(merged.ranges,
-            (contract::film::PassRanges{{.first = 0, .end = passes}}));
-  EXPECT_EQ(merged.passes, passes);
+  EXPECT_EQ(merged.ranges, (contract::film::PassRanges{Passes(0, passes)}));
+  EXPECT_EQ(merged.passes, base::quantity::PassTotal(passes));
   // The mean of 0 to n − 1.
   EXPECT_NEAR(merged.value, (static_cast<float>(passes) - 1.0F) / 2.0F, 1e-4F);
 }
@@ -472,13 +486,13 @@ class ScriptedFeeds {
     Feed(ScriptedFeeds& feeds, std::size_t index)
         : feeds_(&feeds), index_(index) {}
 
-    [[nodiscard]] contract::film::PassBatch Take(std::uint32_t size) override {
+    [[nodiscard]] contract::film::PassBatch Take(PassCount size) override {
       return feeds_->Take(index_, size);
     }
     [[nodiscard]] bool IsOver() const override {
       return feeds_->IsOver(index_);
     }
-    [[nodiscard]] std::uint32_t AtHand() const override {
+    [[nodiscard]] PassCount AtHand() const override {
       return feeds_->AtHand(index_);
     }
 
@@ -515,7 +529,7 @@ class ScriptedFeeds {
   }
 
  private:
-  contract::film::PassBatch Take(std::size_t index, std::uint32_t size) {
+  contract::film::PassBatch Take(std::size_t index, PassCount size) {
     std::unique_lock lock(mutex_);
     while (true) {
       std::deque<contract::film::PassBatch>& held = held_.at(index);
@@ -542,9 +556,9 @@ class ScriptedFeeds {
     const std::scoped_lock lock(mutex_);
     return ended_ && held_.at(index).empty();
   }
-  std::uint32_t AtHand(std::size_t index) const {
+  PassCount AtHand(std::size_t index) const {
     const std::scoped_lock lock(mutex_);
-    std::uint32_t passes = 0;
+    PassCount passes;
     for (const contract::film::PassBatch& batch : held_.at(index)) {
       passes += batch.size();
     }
@@ -569,8 +583,8 @@ TEST(FramePipelineTest, ADeviceGoesBackToAProductItLeftForPassesGivenLater) {
   const std::array<Device*, 1> devices{&device};
   ScriptedFeeds feeds(2);
   std::array<contract::pass::PassCounter, 2> counters{
-      contract::pass::PassCounter(2, feeds.feed(0)),
-      contract::pass::PassCounter(2, feeds.feed(1))};
+      contract::pass::PassCounter(SampleCount(2), feeds.feed(0)),
+      contract::pass::PassCounter(SampleCount(2), feeds.feed(1))};
   std::array<contract::product::FrameParameters, 2> frames;
   std::array<std::vector<contract::film::HostFilm>, 2> films{
       std::vector<contract::film::HostFilm>(1),
@@ -593,20 +607,21 @@ TEST(FramePipelineTest, ADeviceGoesBackToAProductItLeftForPassesGivenLater) {
     std::size_t count = 0;
     {
       const std::scoped_lock lock(mutex);
-      batches.emplace_back(index, Range{batch.first, batch.end});
+      batches.emplace_back(index,
+                           Range{batch.first.Value(), batch.end.Value()});
       count = batches.size();
     }
     rendered.at(count - 1).Raise();
   });
   RecordedEvents events(2);
   FramePipeline pipeline(devices);
-  feeds.Give(0, {.first = 0, .end = 1});
+  feeds.Give(0, Passes(0, 1));
   pipeline.Add(renders, events);
 
   EXPECT_TRUE(rendered.at(0).IsRaisedInTime());
-  feeds.Give(1, {.first = 0, .end = 2});
+  feeds.Give(1, Passes(0, 2));
   EXPECT_TRUE(rendered.at(1).IsRaisedInTime());
-  feeds.Give(0, {.first = 1, .end = 2});
+  feeds.Give(0, Passes(1, 2));
   const bool went_back = rendered.at(2).IsRaisedInTime();
   feeds.End();
   ASSERT_TRUE(pipeline.Finish().has_value());
@@ -820,12 +835,12 @@ TEST(FramePipelineTest, ADeviceTheFrameDoesNotFitSitsItOut) {
   ASSERT_TRUE(first.has_value()) << first.error().message();
   ASSERT_TRUE(second.has_value()) << second.error().message();
   ExpectEveryPassOnce(frames.products.at(0).at(0), 16);
-  std::uint64_t sat_out = 0;
+  PassCount sat_out;
   frames.products.at(0).at(0).films.at(1).Read(
       [&sat_out](const contract::film::FilmView& view) {
         sat_out = view.passes;
       });
-  EXPECT_EQ(sat_out, 0U);
+  EXPECT_EQ(sat_out, PassCount(0));
   ExpectEveryPassOnce(frames.products.at(1).at(0), 16);
 }
 

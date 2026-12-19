@@ -53,6 +53,8 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
@@ -79,7 +81,7 @@ base::quantity::Bytes MachineMemory() {
 // Adds the passes of `ranges`, of a film folded whole, to `folded`.
 // `folded` holds none of them before.
 void AddFolded(const PassRanges& ranges, PassRanges& folded) {
-  const std::uint32_t before = folded.passes();
+  const base::quantity::PassCount before = folded.passes();
   folded.Add(ranges);
   UMBRA_ASSERT(folded.passes() == before + ranges.passes(),
                "Begin refused a film holding a pass folded already, and "
@@ -160,7 +162,7 @@ std::expected<void, Error> ProductFilm::Resume(const PassRanges& folded,
         Refused(std::format("a checkpoint's film of {} floats, the frame's {}",
                             film.size(), layout_.floats)));
   }
-  if (folded_.passes() > 0 || arriving_.has_value()) {
+  if (folded_.passes() > base::quantity::PassCount() || arriving_.has_value()) {
     return std::unexpected(
         Refused("a checkpoint's film after the frame's first film"));
   }
@@ -169,7 +171,7 @@ std::expected<void, Error> ProductFilm::Resume(const PassRanges& folded,
   return {};
 }
 
-ProductFilm::Answer ProductFilm::Ready(std::uint32_t sender) {
+ProductFilm::Answer ProductFilm::Ready(base::quantity::RenderNodeId sender) {
   if (!granted_.has_value() && waiting_.empty()) {
     granted_ = sender;
     return Answer::kSend;
@@ -178,7 +180,7 @@ ProductFilm::Answer ProductFilm::Ready(std::uint32_t sender) {
   return Answer::kWait;
 }
 
-std::optional<std::uint32_t> ProductFilm::GrantNext() {
+std::optional<base::quantity::RenderNodeId> ProductFilm::GrantNext() {
   if (granted_.has_value() || waiting_.empty()) {
     return std::nullopt;
   }
@@ -187,9 +189,9 @@ std::optional<std::uint32_t> ProductFilm::GrantNext() {
   return granted_;
 }
 
-std::expected<void, Error> ProductFilm::Begin(std::uint32_t sender,
-                                              const PassRanges& ranges,
-                                              std::uint64_t floats) {
+std::expected<void, Error> ProductFilm::Begin(
+    base::quantity::RenderNodeId sender, const PassRanges& ranges,
+    std::uint64_t floats) {
   if (granted_ != sender || arriving_.has_value()) {
     return std::unexpected(Refused(
         std::format("a film from render node {}, not granted", sender)));
@@ -211,8 +213,8 @@ std::expected<void, Error> ProductFilm::Begin(std::uint32_t sender,
   return {};
 }
 
-std::expected<bool, Error> ProductFilm::Fold(std::uint32_t sender,
-                                             std::span<const std::byte> bytes) {
+std::expected<bool, Error> ProductFilm::Fold(
+    base::quantity::RenderNodeId sender, std::span<const std::byte> bytes) {
   if (!arriving_.has_value() || arriving_->sender != sender) {
     return std::unexpected(Refused(
         std::format("a chunk from render node {}, with no film", sender)));
@@ -241,7 +243,7 @@ std::expected<bool, Error> ProductFilm::Fold(std::uint32_t sender,
   return true;
 }
 
-PassRanges ProductFilm::Drop(std::uint32_t sender) {
+PassRanges ProductFilm::Drop(base::quantity::RenderNodeId sender) {
   std::erase(waiting_, sender);
   if (granted_ != sender) {
     return {};
@@ -305,7 +307,7 @@ void ProductFilm::FoldCounts(std::uint64_t offset,
   for (const auto& [into, held, added] :
        std::views::zip(second.subspan(first, chunk.size()),
                        current.subspan(first, chunk.size()), chunk)) {
-    into = static_cast<float>(SamplesOf(held) + SamplesOf(added));
+    into = CountOf(SamplesOf(held) + SamplesOf(added));
   }
 }
 
@@ -322,7 +324,7 @@ void ProductFilm::FoldMeans(const FilmPlane& plane, std::uint64_t offset,
   added_.resize(pixels);
   for (const auto& [added, before, total] :
        std::views::zip(added_, held, second.subspan(pixel, pixels))) {
-    added = static_cast<float>(SamplesOf(total) - SamplesOf(before));
+    added = CountOf(SamplesOf(total) - SamplesOf(before));
   }
   FoldPixels(plane, current.subspan(first, chunk.size()), chunk,
              {.held = held, .added = added_},

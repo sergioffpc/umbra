@@ -49,6 +49,7 @@
 #include "umbra/base/math/scalar.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/image.h"
@@ -191,12 +192,25 @@ UMBRA_HOST_DEVICE inline void UpdatePixel(
   }
 }
 
+// The samples a pixel holds before a batch. They are those its count
+// `count` says, or none when the film holds no pass.
+UMBRA_HOST_DEVICE [[nodiscard]] inline base::quantity::SampleCount
+SamplesBefore(const contract::film::PassCounts& counts,
+              float count) UMBRA_NONBLOCKING {
+  return counts.before == base::quantity::SampleCount()
+             ? base::quantity::SampleCount()
+             : contract::film::SamplesOf(count);
+}
+
 // The weights of a pixel's update, from its `own` counts. A pixel of no
 // sample at all takes the value whole, as one of 1 would.
 UMBRA_HOST_DEVICE [[nodiscard]] inline contract::film::PassCounts WeightsOf(
     const contract::film::PassCounts& own) UMBRA_NONBLOCKING {
-  return own.before + own.batch == 0
-             ? contract::film::PassCounts{.before = 0, .batch = 1}
+  return own.before + own.batch == base::quantity::SampleCount()
+             ? contract::film::PassCounts{
+                   .before = base::quantity::SampleCount(),
+                   .batch = base::quantity::SampleCount(1),
+               }
              : own;
 }
 
@@ -241,7 +255,7 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
   // The count plane starts the film: the pixel's count lies at its index.
   float& count = film.subspan(pixel, 1).front();
   const contract::film::PassCounts own{
-      .before = counts.before == 0 ? 0U : contract::film::SamplesOf(count),
+      .before = accumulation_internal::SamplesBefore(counts, count),
       .batch = counts.batch,
   };
   UMBRA_EXPECTS(own.before + own.batch <= contract::film::kMostSamplesCounted,
@@ -263,7 +277,7 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
         ChannelsOf(value, plane.source), accumulation_internal::WeightsOf(own),
         film.subspan(plane.offset + (pixel * plane.channels), plane.channels));
   }
-  count = static_cast<float>(own.before + own.batch);
+  count = contract::film::CountOf(own.before + own.batch);
 }
 
 }  // namespace umbra::render::backend::pixel

@@ -53,11 +53,13 @@
 #include "umbra/base/bridge/ocio/ocio.h"
 #include "umbra/base/bridge/usd/usd.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/render_vars.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -120,19 +122,22 @@ std::expected<std::filesystem::path, Error> MakeScratchDirectory() {
 class AllPasses final : public contract::pass::PassFeed {
  public:
   // Hands out passes 0 to `count`, `count` excluded.
-  void SetCount(std::uint32_t count) {
-    count_.store(count, std::memory_order_release);
+  void SetCount(base::quantity::PassCount count) {
+    count_.store(count.Value(), std::memory_order_release);
   }
 
-  [[nodiscard]] contract::film::PassBatch Take(std::uint32_t size) override {
+  [[nodiscard]] contract::film::PassBatch Take(
+      base::quantity::PassCount size) override {
     const std::uint64_t count = count_.load(std::memory_order_acquire);
-    const std::uint64_t first = next_.fetch_add(size);
+    const std::uint64_t first = next_.fetch_add(size.Value());
     if (first >= count) {
-      return {.first = 0, .end = 0};
+      return {};
     }
-    return {.first = static_cast<std::uint32_t>(first),
-            .end = static_cast<std::uint32_t>(
-                std::min<std::uint64_t>(first + size, count))};
+    return {
+        .first = base::quantity::PassIndex(static_cast<std::uint32_t>(first)),
+        .end = base::quantity::PassIndex(static_cast<std::uint32_t>(
+            std::min<std::uint64_t>(first + size.Value(), count))),
+    };
   }
 
  private:
@@ -164,26 +169,27 @@ class WholePasses final : public contract::pass::ProductPasses {
   // Gives each product of the syncing frame its feed. Makes the feed on
   // demand.
   [[nodiscard]] contract::pass::PassFeed* UMBRA_NULLABLE
-  FeedOf(std::size_t index) override {
+  FeedOf(base::quantity::ProductIndex product) override {
     const std::scoped_lock lock(mutex_);
-    while (feeds_.size() <= index) {
+    while (feeds_.size() <= product.Position()) {
       feeds_.emplace_back();
     }
-    return &feeds_.at(index);
+    return &feeds_.at(product.Position());
   }
 
   [[nodiscard]] contract::product::FilmSchedule& Rendering(
-      std::size_t index, contract::pass::PartialFilms& films) override {
+      base::quantity::ProductIndex product,
+      contract::pass::PartialFilms& films) override {
     const std::scoped_lock lock(mutex_);
-    films_[index] = &films;
+    films_[product.Position()] = &films;
     return schedule_;
   }
 
-  void Finished(std::size_t index) override {
+  void Finished(base::quantity::ProductIndex product) override {
     contract::pass::PartialFilms* films = nullptr;
     {
       const std::scoped_lock lock(mutex_);
-      films = films_.at(index);
+      films = films_.at(product.Position());
     }
     ProductPlanes kept;
     static_cast<void>(
@@ -196,7 +202,7 @@ class WholePasses final : public contract::pass::ProductPasses {
           kept.ranges = ranges;
         }));
     const std::scoped_lock lock(mutex_);
-    rendered_[index] = std::move(kept);
+    rendered_[product.Position()] = std::move(kept);
   }
 
   // Sets each feed of the synced frame to hand out the passes of its
@@ -205,8 +211,8 @@ class WholePasses final : public contract::pass::ProductPasses {
     const std::scoped_lock lock(mutex_);
     for (std::size_t index = 0;
          index < std::min(products.size(), feeds_.size()); ++index) {
-      feeds_.at(index).SetCount(
-          products.subspan(index, 1).front().samples_per_pixel);
+      feeds_.at(index).SetCount(base::quantity::PassesOf(
+          products.subspan(index, 1).front().samples_per_pixel));
     }
     rendered_.clear();
   }
@@ -299,7 +305,8 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
 std::expected<void, Error> StageRender::RenderFrame(
     std::optional<base::quantity::TimeCode> time_code, std::uint32_t number) {
   passes_->End();
-  if (auto started = session().StartFrame(number, time_code);
+  if (auto started =
+          session().StartFrame(base::quantity::FrameIndex(number), time_code);
       !started.has_value()) {
     return std::unexpected(started.error());
   }

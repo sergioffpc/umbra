@@ -12,6 +12,7 @@ umbra_add_benchmark(
   DEPENDS
   base::core
   base::math
+  base::quantity
   contract::film
   contract::pass
   contract::product

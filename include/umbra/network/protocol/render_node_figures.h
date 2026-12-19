@@ -49,6 +49,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -60,7 +61,7 @@ namespace umbra::network::protocol {
 // One device's render of one product frame.
 struct DeviceProductFigures {
   // The passes the device rendered of the product frame.
-  std::uint32_t passes = 0;
+  base::quantity::PassCount passes;
   // The batches the device took the passes in.
   std::uint32_t batches = 0;
   // The time of one batch, the mean over the batches.
@@ -97,7 +98,7 @@ struct DeviceFigures {
 // A render node's figures of one frame, as kFigures carries them.
 struct RenderNodeFigures {
   // The frame's number in the run.
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
   // The load of the stage. It comes with the first frame the render node
   // renders, and is empty with every later one.
   std::optional<contract::metric::LoadStatistics> load;

@@ -81,6 +81,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/math/scalar.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 
@@ -95,7 +96,8 @@ inline constexpr std::uint32_t kMaxFilmPlanes = 16;
 
 // The most samples a pixel's count holds exactly. A float32 holds every
 // whole number up to 2²⁴, and rounds 2²⁴ + 1 to 2²⁴.
-inline constexpr std::uint32_t kMostSamplesCounted = std::uint32_t{1} << 24U;
+inline constexpr base::quantity::SampleCount kMostSamplesCounted(
+    std::uint32_t{1} << 24U);
 
 // Where a plane lies in the film, and what it holds.
 struct FilmPlane {
@@ -155,6 +157,7 @@ struct FilmLayout {
 // The index of the pixel at `column` and `row` in a plane over `window`.
 // A plane holds the pixels row by row from the window's top left, so the
 // index is (row − y₀)·w + (column − x₀). The pixel must lie in the window.
+// NOLINTNEXTLINE(umbra-unit-identity): the position that subscripts a plane.
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t PixelIndex(
     const product::PixelWindow& window, std::int32_t column,
     std::int32_t row) UMBRA_NONBLOCKING {
@@ -168,28 +171,32 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t PixelIndex(
 // include/umbra/render/backend/integrator/camera_samples.h). So a batch is the
 // same work on any device.
 //
-// Pass numbers and counts of passes are std::uint32_t. This covers every
-// pass number, every count of a product's passes and every product's
-// samples per pixel, which are its passes. 32 bits suffice for two reasons:
+// A pass number is a base::quantity::PassIndex, and a count of a product's
+// passes a base::quantity::PassCount
+// (include/umbra/base/quantity/numbered.h). Both are 32 bits wide. This
+// covers every pass number, every count of a product's passes and every
+// product's samples per pixel, which are its passes. 32 bits suffice for
+// two reasons:
 // - a film counts at most kMostSamplesCounted samples per pixel;
 // - a block of passes crosses the network as two 32-bit numbers
 //   (include/umbra/network/protocol/protocol.h).
 // A message that holds a count in 64 bits has the count checked as it is
 // read (src/network/protocol/wire.h). A sum of passes over several products or
-// frames is a total, and takes 64 bits.
+// frames is a total, a base::quantity::PassTotal, and takes 64 bits.
 struct PassBatch {
-  // The number of the batch's first pass.
-  std::uint32_t first;
-  // The number after the batch's last pass.
-  std::uint32_t end;
+  // The batch's first pass.
+  base::quantity::PassIndex first;
+  // The pass after the batch's last.
+  base::quantity::PassIndex end;
 
   // Whether the batch holds no pass.
   UMBRA_HOST_DEVICE [[nodiscard]] bool IsEmpty() const UMBRA_NONBLOCKING {
     return end <= first;
   }
   // m, the passes the batch holds.
-  UMBRA_HOST_DEVICE [[nodiscard]] std::uint32_t size() const UMBRA_NONBLOCKING {
-    return IsEmpty() ? 0U : end - first;
+  UMBRA_HOST_DEVICE [[nodiscard]] base::quantity::PassCount size() const
+      UMBRA_NONBLOCKING {
+    return IsEmpty() ? base::quantity::PassCount() : end - first;
   }
 };
 
@@ -198,23 +205,31 @@ struct PassBatch {
 // kMostSamplesCounted, so n + m fits 32 bits.
 struct PassCounts {
   // n, the samples the mean averages before the update.
-  std::uint32_t before = 0;
+  base::quantity::SampleCount before;
   // m, the samples of the batch.
-  std::uint32_t batch = 0;
+  base::quantity::SampleCount batch;
 };
 
 // n, the samples a pixel's count holds, from its float in a count plane.
 // The result is a whole number from 0 to kMostSamplesCounted. A count read
 // from elsewhere, such as the network, is clamped to that range. A NaN
 // counts 0.
-UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint32_t SamplesOf(float count)
-    UMBRA_NONBLOCKING {
-  constexpr auto kMost = static_cast<float>(kMostSamplesCounted);
+UMBRA_HOST_DEVICE [[nodiscard]] inline base::quantity::SampleCount SamplesOf(
+    float count) UMBRA_NONBLOCKING {
+  constexpr auto kMost = static_cast<float>(kMostSamplesCounted.Value());
   if (count > 0.0F) {
-    return count < kMost ? static_cast<std::uint32_t>(count)
-                         : kMostSamplesCounted;
+    return count < kMost
+               ? base::quantity::SampleCount(static_cast<std::uint32_t>(count))
+               : kMostSamplesCounted;
   }
-  return 0U;
+  return {};
+}
+
+// The float a count plane holds for n, `samples`. It is exact, since a count
+// is at most kMostSamplesCounted.
+UMBRA_HOST_DEVICE [[nodiscard]] inline float CountOf(
+    base::quantity::SampleCount samples) UMBRA_NONBLOCKING {
+  return static_cast<float>(samples.Value());
 }
 
 // The mean of n + m samples, μ + (x − μ)·m / (n + m). `mean`, μ, is the
@@ -228,17 +243,20 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint32_t SamplesOf(float count)
 //   nothing.
 UMBRA_HOST_DEVICE [[nodiscard]] inline float UpdateMean(
     float mean, float batch, const PassCounts& counts) UMBRA_NONBLOCKING {
-  if (counts.batch == 0) {
+  // n and m, as the numbers the weight divides.
+  const std::uint32_t held = counts.before.Value();
+  const std::uint32_t taken = counts.batch.Value();
+  if (taken == 0) {
     return mean;
   }
-  if (counts.before == 0 || !base::math::IsFinite(batch)) {
+  if (held == 0 || !base::math::IsFinite(batch)) {
     return batch;
   }
   if (!base::math::IsFinite(mean)) {
     return mean;
   }
-  const float weight = static_cast<float>(counts.batch) /
-                       static_cast<float>(counts.before + counts.batch);
+  const float weight =
+      static_cast<float>(taken) / static_cast<float>(held + taken);
   return mean + ((batch - mean) * weight);
 }
 

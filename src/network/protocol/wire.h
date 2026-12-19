@@ -66,6 +66,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -88,6 +89,17 @@ concept WireNumber =
     (std::integral<T> && !std::same_as<T, bool> && !std::same_as<T, char> &&
      !std::same_as<T, wchar_t>);
 
+// An index or a count (include/umbra/base/quantity/index.h). It crosses as
+// its number, in the width of its tag. So a frame, a product and a pass
+// each take 32 bits on the wire, as in memory.
+template <typename T>
+concept WireNumbered = requires(const T& value) {
+  typename T::Rep;
+  { value.Value() } -> std::same_as<typename T::Rep>;
+  requires WireNumber<typename T::Rep>;
+  requires std::constructible_from<T, typename T::Rep>;
+};
+
 // The payload of a message as it is written: parts to send one after
 // another. The parts view the large arrays the writer was given. Those
 // arrays must outlive the send.
@@ -99,6 +111,12 @@ class WireWriter {
     Copy(std::as_bytes(std::span(&value, 1)));
   }
 
+  // Writes `value`, an index or a count, as its number.
+  template <WireNumbered T>
+  void Put(const T& value) {
+    Put(value.Value());
+  }
+
   // Writes `text`: its length, then its bytes.
   void PutString(std::string_view text) {
     Put<std::uint64_t>(text.size());
@@ -107,7 +125,14 @@ class WireWriter {
 
   // Writes `passes`, a count of passes of a product frame, in 64 bits.
   // GetPasses reads it.
-  void PutPasses(std::uint32_t passes) { Put<std::uint64_t>(passes); }
+  void PutPasses(base::quantity::PassCount passes) {
+    Put<std::uint64_t>(passes.Value());
+  }
+
+  // Writes `batches`, a count of batches of a product frame, in 64 bits.
+  // GetBatches reads it. A batch holds at least one pass, so there are no
+  // more batches than passes.
+  void PutBatches(std::uint32_t batches) { Put<std::uint64_t>(batches); }
 
   // Writes `bytes` as they are, with no count. Large spans are viewed in
   // place. `bytes` is one of two things:
@@ -194,6 +219,13 @@ class WireReader {
     return std::bit_cast<T>(raw);
   }
 
+  // The next index or count of type T, as Put wrote its number. T() once
+  // the reader failed.
+  template <WireNumbered T>
+  [[nodiscard]] T Get() {
+    return T(Get<typename T::Rep>());
+  }
+
   // The next enum of type E. Fails the reader when the value lies above
   // `last`, the last enumerator.
   template <typename E>
@@ -232,13 +264,23 @@ class WireReader {
   // 64 bits. Every pass number and count of umbra has 32 bits
   // (include/umbra/contract/film/film_layout.h). So a larger count fails the
   // reader.
-  [[nodiscard]] std::uint32_t GetPasses() {
-    const auto passes = Get<std::uint64_t>();
-    if (!std::in_range<std::uint32_t>(passes)) {
+  [[nodiscard]] base::quantity::PassCount GetPasses() {
+    return base::quantity::PassCount(GetNarrowed());
+  }
+
+  // The next count of batches of a product frame, as PutBatches wrote it in
+  // 64 bits. A count that 32 bits do not hold fails the reader.
+  [[nodiscard]] std::uint32_t GetBatches() { return GetNarrowed(); }
+
+  // The next 64 bits, as the 32-bit number they hold. A larger number fails
+  // the reader.
+  [[nodiscard]] std::uint32_t GetNarrowed() {
+    const auto wide = Get<std::uint64_t>();
+    if (!std::in_range<std::uint32_t>(wide)) {
       Fail();
       return 0;
     }
-    return static_cast<std::uint32_t>(passes);
+    return static_cast<std::uint32_t>(wide);
   }
 
   // Fails the reader, for a field whose value is no valid one.

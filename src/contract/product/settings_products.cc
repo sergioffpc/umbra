@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/outputs.h"
 #include "umbra/contract/product/render_product.h"
@@ -42,7 +43,7 @@ using ::umbra::base::core::ErrorCode;
 // The samples per pixel `authored` on the prim at `path`; none when the prim
 // authors none. Fails with kInvalidArgument when the value is not an int
 // above 0.
-std::expected<std::optional<std::uint32_t>, Error> Authored(
+std::expected<std::optional<base::quantity::SampleCount>, Error> Authored(
     const AuthoredSamples& authored, std::string_view path) {
   if (authored.authored == SamplesAuthored::kNo) {
     return std::nullopt;
@@ -52,13 +53,14 @@ std::expected<std::optional<std::uint32_t>, Error> Authored(
         ErrorCode::kInvalidArgument,
         std::format("{}: umbra:samplesPerPixel must be an int above 0", path)));
   }
-  return static_cast<std::uint32_t>(authored.value);
+  return base::quantity::SampleCount(
+      static_cast<std::uint32_t>(authored.value));
 }
 
 // umbra:samplesPerPixel. It is the value `product` authors, on the prim at
 // `product_path`. Else it is the value `settings` author, on the prim at
 // `settings_path`. Else it is kDefaultSamplesPerPixel.
-std::expected<std::uint32_t, Error> SamplesPerPixel(
+std::expected<base::quantity::SampleCount, Error> SamplesPerPixel(
     const AuthoredSamples& product, std::string_view product_path,
     const AuthoredSamples& settings, std::string_view settings_path) {
   const auto own = Authored(product, product_path);
@@ -69,7 +71,7 @@ std::expected<std::uint32_t, Error> SamplesPerPixel(
     return **own;
   }
   return Authored(settings, settings_path)
-      .transform([](std::optional<std::uint32_t> value) {
+      .transform([](std::optional<base::quantity::SampleCount> value) {
         return value.value_or(kDefaultSamplesPerPixel);
       });
 }

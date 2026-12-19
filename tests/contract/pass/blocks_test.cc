@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
@@ -32,13 +33,17 @@
 namespace umbra::contract::pass {
 namespace {
 
+using base::quantity::PassCount;
+using base::quantity::PassIndex;
+using base::quantity::ProductIndex;
+using base::quantity::SampleCount;
 using film::PassBatch;
 
 // A prime, so that no batch or block size divides it.
-constexpr std::uint32_t kSamplesPerPixel = 997;
+constexpr SampleCount kSamplesPerPixel{997};
 // The size of every device's batches. It is neither 1 nor a divisor of
 // the block size.
-constexpr std::uint32_t kBatchSize = 3;
+constexpr PassCount kBatchSize{3};
 // The number of devices on each machine.
 constexpr std::size_t kDevicesPerMachine = 2;
 
@@ -46,17 +51,22 @@ constexpr std::size_t kDevicesPerMachine = 2;
 std::vector<std::uint32_t> PassesOf(std::span<const PassBatch> batches) {
   std::vector<std::uint32_t> passes;
   for (const PassBatch& batch : batches) {
-    for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
-      passes.push_back(pass);
+    for (PassIndex pass = batch.first; pass < batch.end; ++pass) {
+      passes.push_back(pass.Value());
     }
   }
   std::ranges::sort(passes);
   return passes;
 }
 
+// The passes [first, end), as a block or a batch.
+PassBatch Passes(std::uint32_t first, std::uint32_t end) {
+  return {.first = PassIndex(first), .end = PassIndex(end)};
+}
+
 // The size of the blocks that the coordinator node hands out. It is neither 1
 // nor a multiple of the batch size.
-constexpr std::uint32_t kBlockSize = 7;
+constexpr PassCount kBlockSize{7};
 
 // A render node without the network. When its feed holds no passes at
 // hand, the render node takes a block from the coordinator node's counter. The
@@ -145,8 +155,8 @@ TEST(BlockFeedTest, HandsOutEveryPassOnceAcrossLocalDevicesAndRenderNodes) {
       all.insert(all.end(), device.begin(), device.end());
     }
   }
-  std::vector<std::uint32_t> expected(kSamplesPerPixel);
-  for (std::uint32_t pass = 0; pass < kSamplesPerPixel; ++pass) {
+  std::vector<std::uint32_t> expected(kSamplesPerPixel.Value());
+  for (std::uint32_t pass = 0; pass < kSamplesPerPixel.Value(); ++pass) {
     expected.at(pass) = pass;
   }
   EXPECT_EQ(PassesOf(all), expected);
@@ -154,7 +164,9 @@ TEST(BlockFeedTest, HandsOutEveryPassOnceAcrossLocalDevicesAndRenderNodes) {
 
 // A batch's first pass and end, as a pair that a test compares.
 using Range = std::pair<std::uint32_t, std::uint32_t>;
-Range RangeOf(PassBatch batch) { return {batch.first, batch.end}; }
+Range RangeOf(PassBatch batch) {
+  return {batch.first.Value(), batch.end.Value()};
+}
 
 // The end of a block cuts a batch short, and the next batch is whole
 // again. A device sizes its batches by the time it measures. Here a pass
@@ -171,15 +183,16 @@ Range RangeOf(PassBatch batch) { return {batch.first, batch.end}; }
 // 5. The end of the second block cuts the last batch to 2 passes.
 TEST(BlockFeedTest, TheEndOfABlockCutsABatchSizedByItsTime) {
   BlockFeed feed;
-  feed.Give({.first = 0, .end = 14});
-  feed.Give({.first = 20, .end = 32});
-  EXPECT_EQ(feed.AtHand(), 26U);
+  feed.Give(Passes(0, 14));
+  feed.Give(Passes(20, 32));
+  EXPECT_EQ(feed.AtHand(), PassCount(26));
   BatchSize size;
   std::vector<Range> batches;
   for (int taken = 0; taken < 5; ++taken) {
     const PassBatch batch =
         feed.Take(size.Next({.left = feed.AtHand(), .devices = 1}));
-    size.Rendered(batch.size(), std::chrono::milliseconds(10) * batch.size());
+    size.Rendered(batch.size(),
+                  std::chrono::milliseconds(10) * batch.size().Value());
     batches.push_back(RangeOf(batch));
   }
   EXPECT_EQ(batches, (std::vector<Range>{
@@ -199,28 +212,28 @@ TEST(BlockFeedTest, TheEndOfABlockCutsABatchSizedByItsTime) {
 // 4. Only an empty block ends the first feed for good.
 TEST(BlockFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
   FeedBoard board;
-  BlockFeed first(&board, 0);
-  BlockFeed second(&board, 1);
-  first.Give({.first = 0, .end = 1});
-  EXPECT_EQ(RangeOf(first.Take(4)), (Range{0, 1}));
+  BlockFeed first(&board, ProductIndex(0));
+  BlockFeed second(&board, ProductIndex(1));
+  first.Give(Passes(0, 1));
+  EXPECT_EQ(RangeOf(first.Take(PassCount(4))), (Range{0, 1}));
   EXPECT_FALSE(first.HasAtHand());
 
-  PassBatch left{.first = 9, .end = 9};
+  PassBatch left = Passes(9, 9);
   {
-    const std::jthread device([&] { left = first.Take(4); });
-    second.Give({.first = 0, .end = 2});
+    const std::jthread device([&] { left = first.Take(PassCount(4)); });
+    second.Give(Passes(0, 2));
     first.Nudge();
   }
   EXPECT_TRUE(left.IsEmpty());
   EXPECT_FALSE(first.IsOver());
   EXPECT_TRUE(second.HasAtHand());
-  EXPECT_EQ(RangeOf(second.Take(4)), (Range{0, 2}));
+  EXPECT_EQ(RangeOf(second.Take(PassCount(4))), (Range{0, 2}));
 
-  first.Give({.first = 1, .end = 2});
+  first.Give(Passes(1, 2));
   EXPECT_TRUE(first.HasAtHand());
-  EXPECT_EQ(RangeOf(first.Take(4)), (Range{1, 2}));
-  first.Give({.first = 0, .end = 0});
-  EXPECT_TRUE(first.Take(4).IsEmpty());
+  EXPECT_EQ(RangeOf(first.Take(PassCount(4))), (Range{1, 2}));
+  first.Give(Passes(0, 0));
+  EXPECT_TRUE(first.Take(PassCount(4)).IsEmpty());
   EXPECT_TRUE(first.IsOver());
 }
 

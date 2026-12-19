@@ -57,6 +57,7 @@
 namespace umbra::coordinator::run {
 namespace {
 
+using ::umbra::coordinator::run::scripted::BatchOf;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::run::scripted::FakeRenderNode;
 using ::umbra::coordinator::run::scripted::Passes;
@@ -212,7 +213,7 @@ TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsABlockWhileTheFrameHasPasses) {
   EXPECT_EQ(figures->render_nodes.at(1).host,
             base::quantity::HostName("render-02"));
   ASSERT_EQ(figures->products.size(), 1U);
-  EXPECT_EQ(figures->products.front().passes_folded, 3U);
+  EXPECT_EQ(figures->products.front().passes_folded.Value(), 3U);
   EXPECT_EQ(figures->products.front().films, 2U);
 }
 
@@ -268,7 +269,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
   FakeRenderNode second(run, 1, 0, "render-02");
   const auto joined = second.Join();
   ASSERT_TRUE(joined.has_value());
-  EXPECT_EQ(joined->current_frame, 1U);
+  EXPECT_EQ(joined->current_frame.Value(), 1U);
   EXPECT_EQ(second.AwaitFrame(), 1U);
   second.AskOnly(1);
   EXPECT_TRUE(second.StaysQuiet());
@@ -282,7 +283,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->render_nodes.size(), 2U);
   EXPECT_EQ(figures->render_nodes.at(1).commits.size(), 1U);
-  EXPECT_EQ(figures->render_nodes.at(1).commits.front().frame, 1U);
+  EXPECT_EQ(figures->render_nodes.at(1).commits.front().frame.Value(), 1U);
 }
 
 // A render node that joins mid-frame, while passes are left, gets a block
@@ -297,7 +298,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidFrameTakesItsPassesLeft) {
   FakeRenderNode second(run, 2, 0, "render-02");
   const auto joined = second.Join();
   ASSERT_TRUE(joined.has_value());
-  EXPECT_EQ(joined->current_frame, 0U);
+  EXPECT_EQ(joined->current_frame.Value(), 0U);
   ASSERT_EQ(second.AwaitFrame(), 0U);
   EXPECT_EQ(second.Ask(0), (Passes{1, 3}));
   EXPECT_EQ(first.Ask(0), (Passes{3, 4}));
@@ -313,7 +314,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidFrameTakesItsPassesLeft) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);
   EXPECT_EQ(figures->products.front().folded,
-            contract::film::PassRanges({{.first = 0, .end = 4}}));
+            contract::film::PassRanges({BatchOf(0, 4)}));
 }
 
 // Returns a run of one frame of two products, of `samples` samples per
@@ -330,7 +331,8 @@ std::unique_ptr<CoordinatorNodeRun> TwoProductRun(std::uint32_t samples) {
 // Returns the product and the passes of `block`, in a form a test can
 // compare.
 std::pair<std::uint32_t, Passes> Of(const network::protocol::PassBlock& block) {
-  return {block.product.product, {block.passes.first, block.passes.end}};
+  return {block.product.product.Value(),
+          {block.passes.first.Value(), block.passes.end.Value()}};
 }
 
 // A product whose passes are all handed out, and not yet folded, holds up

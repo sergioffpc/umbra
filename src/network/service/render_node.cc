@@ -243,7 +243,7 @@ std::optional<RunEnd> Join(transport::Link& link, const RenderNode& node,
     return refused;
   }
   UMBRA_LOG_INFO(kCluster, "Render node {} ({}) joined the run of {}",
-                 link.session, node.host, run.scene);
+                 link.render_node, node.host, run.scene);
   return std::nullopt;
 }
 

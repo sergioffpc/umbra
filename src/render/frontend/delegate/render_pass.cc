@@ -73,6 +73,8 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/apportion.h"
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
@@ -141,9 +143,9 @@ bool ShouldRecordBatches() {
 }
 
 // The passes of a product that `devices` rendered.
-std::uint32_t RenderedPasses(
+base::quantity::PassCount RenderedPasses(
     std::span<const contract::metric::DeviceRenderStatistics> devices) {
-  std::uint32_t rendered = 0;
+  base::quantity::PassCount rendered;
   for (const contract::metric::DeviceRenderStatistics& device : devices) {
     rendered += device.passes;
   }
@@ -182,24 +184,25 @@ std::vector<contract::metric::DeviceRenderStatistics> DevicesOf(
         .waiting = run.batches.waited(),
         .dropped_samples = run.batches.dropped(),
     });
-    passes.push_back(counted.back().passes);
+    passes.push_back(counted.back().passes.Value());
   }
   const std::vector<std::uint64_t> hundredths = base::quantity::Apportion(
-      passes, RenderedPasses(counted), base::quantity::kHundredths);
+      passes, RenderedPasses(counted).Value(), base::quantity::kHundredths);
   for (std::size_t index = 0; index < counted.size(); ++index) {
     const contract::metric::DeviceRenderStatistics& device =
         At(std::span(counted), index);
     UMBRA_LOG_DEBUG(
         kDevice, "render {} {}: {} passes ({:.0}) in {}", product.file,
-        device.name, base::diagnostic::FormatCount(device.passes),
+        device.name, base::diagnostic::FormatCount(device.passes.Value()),
         base::quantity::FromHundredths(At(std::span(hundredths), index)),
         base::diagnostic::FormatDuration(device.time));
     for (const contract::pass::BatchRecord& batch :
          At(render.runs, index).batches.records()) {
-      UMBRA_LOG_TRACE(kDevice, "render {} {}: batch from pass {}, {} {} in {}",
-                      product.file, device.name, batch.first, batch.passes,
-                      batch.passes == 1 ? "pass" : "passes",
-                      base::diagnostic::FormatDuration(batch.time));
+      UMBRA_LOG_TRACE(
+          kDevice, "render {} {}: batch from pass {}, {} {} in {}",
+          product.file, device.name, batch.first, batch.passes,
+          batch.passes == base::quantity::PassCount(1) ? "pass" : "passes",
+          base::diagnostic::FormatDuration(batch.time));
     }
   }
   return counted;
@@ -212,12 +215,13 @@ std::vector<contract::metric::DeviceRenderStatistics> DevicesOf(
 // itself, in its own memory, as its render starts. Each log adds its waits
 // to its device's clock, for the live progress.
 std::vector<device::pipeline::DeviceRun> RunsOf(
-    std::span<device::pipeline::Device* const> devices, std::uint32_t passes) {
+    std::span<device::pipeline::Device* const> devices,
+    base::quantity::PassCount passes) {
   std::vector<device::pipeline::DeviceRun> runs(devices.size());
   for (std::size_t index = 0; index < runs.size(); ++index) {
     device::pipeline::DeviceRun& run = runs.at(index);
     if (ShouldRecordBatches()) {
-      run.batches = contract::pass::BatchLog(passes);
+      run.batches = contract::pass::BatchLog(passes.Value());
     }
     run.batches.CountWaitsIn(devices.subspan(index).front()->waits());
   }
@@ -406,7 +410,7 @@ struct RenderPass::Prepared {
   contract::pass::PassCounter passes;
   // Where the product's partial films go, and the product's index there.
   contract::pass::ProductPasses* product_passes;
-  std::size_t index;
+  base::quantity::ProductIndex index;
   // The vars that the devices render, over their buffers.
   std::vector<contract::product::FilmVar> rendered;
   // The request through which the partial films ask the devices to hand
@@ -477,7 +481,7 @@ void RenderPass::Start() {
   }
   Prepared& prepared = *prepared_;
   prepared.phase.emplace(std::format("Rendering {}", product_->file), "spp",
-                         prepared.frame.samples_per_pixel,
+                         prepared.frame.samples_per_pixel.Value(),
                          base::diagnostic::ProgressRate::kShown,
                          base::diagnostic::ProgressLine::kLater);
   prepared.passes.SetProgress(*prepared.phase);
@@ -520,11 +524,11 @@ void RenderPass::Conclude(Prepared& prepared, device::pipeline::ProductEnd end,
   // A product that a failure stopped ends at the passes its devices
   // rendered, not at its samples per pixel.
   if (end == device::pipeline::ProductEnd::kStopped) {
-    phase.SetTotal(RenderedPasses(devices));
+    phase.SetTotal(RenderedPasses(devices).Value());
   }
   statistics_->render = {
       .time = phase.FinishAt(returned, {{.value = pixels, .noun = "pixels"}}),
-      .samples_per_pixel = render.passes->count(),
+      .samples_per_pixel = base::quantity::SamplesIn(render.passes->count()),
       .pixels = pixels,
       .devices = std::move(devices),
   };

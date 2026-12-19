@@ -79,6 +79,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -131,11 +132,11 @@ class ProductFilm {
   // granted at once when no film of the product is granted or waiting.
   // Otherwise the render node waits for GrantNext, behind those that asked
   // before it. A render node whose film is arriving waits too.
-  [[nodiscard]] Answer Ready(std::uint32_t sender);
+  [[nodiscard]] Answer Ready(base::quantity::RenderNodeId sender);
 
   // Grants the render node that has waited longest, and returns it. Returns
   // none while a film is granted, or when no render node waits.
-  [[nodiscard]] std::optional<std::uint32_t> GrantNext();
+  [[nodiscard]] std::optional<base::quantity::RenderNodeId> GrantNext();
 
   // Begins the film of `sender`, which holds the passes of `ranges`. Its
   // chunks carry `floats` floats. Fails with kInvalidArgument unless all of
@@ -145,7 +146,8 @@ class ProductFilm {
   // - `floats` is the frame's size;
   // - none of the passes is folded already.
   [[nodiscard]] std::expected<void, base::core::Error> Begin(
-      std::uint32_t sender, const PassRanges& ranges, std::uint64_t floats);
+      base::quantity::RenderNodeId sender, const PassRanges& ranges,
+      std::uint64_t floats);
 
   // Folds the next chunk of the film of `sender` into the second buffer.
   // `bytes` holds float32 counts and means. Each pixel folds as its plane's
@@ -156,14 +158,14 @@ class ProductFilm {
   // arriving. The chunk goes beyond the film's floats. The chunk ends inside
   // a pixel of a plane, or inside a float.
   [[nodiscard]] std::expected<bool, base::core::Error> Fold(
-      std::uint32_t sender, std::span<const std::byte> bytes);
+      base::quantity::RenderNodeId sender, std::span<const std::byte> bytes);
 
   // Records that the connection of `sender` dropped. The render node no
   // longer waits, and its grant is released. The coordinator node discards the
   // film arriving from it, if any, with the second buffer. Returns the passes
   // of that film, which the current buffer does not hold. Returns none when no
   // film was arriving.
-  [[nodiscard]] PassRanges Drop(std::uint32_t sender);
+  [[nodiscard]] PassRanges Drop(base::quantity::RenderNodeId sender);
 
   // The current buffer: the frame's floats, laid out by the frame's layout.
   // They hold each pixel's count of the folded samples, and their means. The
@@ -183,7 +185,7 @@ class ProductFilm {
   // The film arriving from the granted render node.
   struct Arriving {
     // The render node that sends the film.
-    std::uint32_t sender = 0;
+    base::quantity::RenderNodeId sender{};
     // The passes the film holds.
     PassRanges ranges;
     // The film's floats folded so far.
@@ -224,9 +226,9 @@ class ProductFilm {
   // See films().
   std::uint64_t films_ = 0;
   // The render node that may send its film now, if any.
-  std::optional<std::uint32_t> granted_;
+  std::optional<base::quantity::RenderNodeId> granted_;
   // The render nodes waiting to send, in the order they asked.
-  std::deque<std::uint32_t> waiting_;
+  std::deque<base::quantity::RenderNodeId> waiting_;
   // The film arriving from the granted render node, from its header on.
   std::optional<Arriving> arriving_;
 };

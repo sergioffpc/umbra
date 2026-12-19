@@ -34,6 +34,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/image.h"
 
@@ -148,7 +149,7 @@ struct RenderProduct {
   DepthOfField depth_of_field = DepthOfField::kEnabled;
   // The samples each pixel takes, from umbra:samplesPerPixel. It is at
   // least 1.
-  std::uint32_t samples_per_pixel = 64;
+  base::quantity::SampleCount samples_per_pixel{64};
   // The camera's transforms at the frame, as OpenEXR's worldToCamera and
   // worldToNDC give them. They are in meters, for row vectors.
   // - world_to_camera maps world space to camera space.

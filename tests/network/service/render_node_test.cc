@@ -53,7 +53,9 @@
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
@@ -63,6 +65,7 @@
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -77,6 +80,34 @@ namespace {
 
 using ::umbra::network::transport::MessageKind;
 using ::umbra::network::transport::ReceiveStatus;
+
+// A stage syncs a frame by the frame's index. A render node's id is no
+// frame, and neither is a pass, nor a raw number.
+template <typename Number>
+concept SyncsFrame = requires(NodeStage& stage, Number number) {
+  stage.SyncFrame(number, std::optional<base::quantity::TimeCode>());
+};
+static_assert(SyncsFrame<base::quantity::FrameIndex>);
+static_assert(!SyncsFrame<base::quantity::RenderNodeId>);
+static_assert(!SyncsFrame<base::quantity::PassIndex>);
+static_assert(!SyncsFrame<std::uint32_t>);
+
+// The product frame of product number `product` of frame `frame`.
+protocol::ProductFrame ProductFrameOf(std::uint32_t frame,
+                                      std::uint32_t product) {
+  return {
+      .frame = base::quantity::FrameIndex(frame),
+      .product = base::quantity::ProductIndex(product),
+  };
+}
+
+// The batch of the passes from `first` up to, and not including, `end`.
+contract::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
+  return {
+      .first = base::quantity::PassIndex(first),
+      .end = base::quantity::PassIndex(end),
+  };
+}
 
 // How long the test waits for a message it expects.
 constexpr std::chrono::seconds kPatience{20};
@@ -227,6 +258,9 @@ struct DeviceWatch {
 // and zero, as a render node's devices do.
 class FakeStage final : public NodeStage {
  public:
+  // The stage's one product, the first of each frame.
+  static constexpr base::quantity::ProductIndex kProduct{0};
+
   // A stage that takes its product's passes from `passes`, once `gate`
   // opens. It renders as `rendering` says, moves `clock` on, and behaves as
   // `watch` says. All of them outlive the stage.
@@ -247,11 +281,11 @@ class FakeStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
-      std::uint32_t /*number*/,
+      base::quantity::FrameIndex /*number*/,
       std::optional<base::quantity::TimeCode> /*time_code*/) override {
-    synced_.feed = passes_->FeedOf(0);
+    synced_.feed = passes_->FeedOf(kProduct);
     synced_.render = std::make_unique<ProductRender>();
-    synced_.schedule = &passes_->Rendering(0, synced_.render->partial);
+    synced_.schedule = &passes_->Rendering(kProduct, synced_.render->partial);
     ++syncs_;
     return std::vector<std::string>{"/Render/product"};
   }
@@ -281,11 +315,12 @@ class FakeStage final : public NodeStage {
     }
     ProductRender& render = *committed_.render;
     contract::product::FrameParameters frame;
-    frame.samples_per_pixel = rendering_.samples;
+    frame.samples_per_pixel = base::quantity::SampleCount(rendering_.samples);
     frame.copies = &render.requests;
     frame.partial_films = committed_.schedule;
     gate_->Wait();
-    contract::pass::PassCounter counter(rendering_.samples, *committed_.feed);
+    contract::pass::PassCounter counter(
+        base::quantity::SampleCount(rendering_.samples), *committed_.feed);
     contract::film::FilmHandOff hand_off(frame, render.layout,
                                          render.hosts.front());
     std::vector<float> film(kFloats, -1.0F);
@@ -295,25 +330,31 @@ class FakeStage final : public NodeStage {
     };
     contract::pass::BatchLog unrecorded;
     auto rendered = counter.ForEachBatch(
-        contract::pass::BatchSize::Fixed(rendering_.batch), unrecorded,
+        contract::pass::BatchSize::Fixed(
+            base::quantity::PassCount(rendering_.batch)),
+        unrecorded,
         [&](contract::film::PassBatch batch)
             -> std::expected<void, base::core::Error> {
-          for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
+          for (base::quantity::PassIndex pass = batch.first; pass < batch.end;
+               ++pass) {
+            // Each pass adds one sample to the mean of those before it.
             const contract::film::PassCounts counts{
-                .before = hand_off.passes() + (pass - batch.first),
-                .batch = 1,
+                .before = base::quantity::SamplesIn(hand_off.passes() +
+                                                    (pass - batch.first)),
+                .batch = base::quantity::SampleCount(1),
             };
             for (std::size_t value = 0; value < kMeans; ++value) {
               float& mean = film.at(kPixels + value);
-              mean = contract::film::UpdateMean(mean, SampleOf(pass, value),
-                                                counts);
+              mean = contract::film::UpdateMean(
+                  mean, SampleOf(pass.Value(), value), counts);
             }
           }
+          const std::uint32_t passes = batch.size().Value();
           std::ranges::fill(
               std::span(film).first(kPixels),
-              static_cast<float>(hand_off.passes() + batch.size()));
-          clock_->Advance(rendering_.pass_time * batch.size());
-          watch_->rendered += batch.size();
+              static_cast<float>(hand_off.passes().Value() + passes));
+          clock_->Advance(rendering_.pass_time * passes);
+          watch_->rendered += passes;
           auto handed = hand_off.AfterBatch(batch, copy);
           if (watch_->waits_for_films) {
             AwaitSent(render.partial);
@@ -333,7 +374,7 @@ class FakeStage final : public NodeStage {
     if (rendered.has_value()) {
       rendered = hand_off.AtTheEnd(copy);
     }
-    passes_->Finished(0);
+    passes_->Finished(kProduct);
     // The stage is done with the partial films and render buffer from
     // here. The render delegate frees them.
     watch_->finished = true;
@@ -346,7 +387,7 @@ class FakeStage final : public NodeStage {
   // each partial film are those handed over when it was due.
   static void AwaitSent(const contract::pass::PartialFilms& partial) {
     const auto start = std::chrono::steady_clock::now();
-    while (partial.HandedOver() > 0 &&
+    while (partial.HandedOver() > base::quantity::PassCount() &&
            std::chrono::steady_clock::now() - start < kPatience) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -552,14 +593,14 @@ class RenderNodeRun {
       transport::ConnectionPair pair = transport::MakeConnectionPair())
       : gate_(!gated), film_interval_(film_interval), frames_(frames) {
     coordinator_node_ = std::move(pair.coordinator_node);
-    link_.session = 1;
+    link_.render_node = base::quantity::RenderNodeId{1};
     link_.control = std::move(pair.render_node);
     RenderNode node{.host = base::quantity::HostName("render-01"),
                     .devices = {}};
     for (std::uint32_t index = 0; index < devices; ++index) {
       node.devices.push_back(
           {.name = contract::metric::DeviceName(
-               contract::metric::DeviceKind::kCpu, static_cast<int>(index)),
+               base::quantity::NumaNode{static_cast<std::int32_t>(index)}),
            .kind = contract::metric::DeviceKind::kCpu,
            .memory_bytes = base::quantity::Bytes()});
     }
@@ -592,7 +633,7 @@ class RenderNodeRun {
   void Announce(std::uint32_t frame) {
     ASSERT_TRUE(protocol::Send(*coordinator_node_,
                                protocol::FrameAnnouncement{
-                                   .frame = frame,
+                                   .frame = base::quantity::FrameIndex(frame),
                                    .time_code = std::nullopt,
                                    .products = {"/Render/product"},
                                })
@@ -611,7 +652,7 @@ class RenderNodeRun {
                 .time_codes =
                     std::vector<std::optional<base::quantity::TimeCode>>(
                         frames_, std::nullopt),
-                .current_frame = 0,
+                .current_frame = base::quantity::FrameIndex(0),
             })
             .has_value());
     ASSERT_EQ(Next(kPatience).kind, MessageKind::kJoin);
@@ -619,7 +660,7 @@ class RenderNodeRun {
         coordinator_node_->Send(MessageKind::kAccepted, {}).has_value());
     ASSERT_TRUE(protocol::Send(*coordinator_node_,
                                protocol::FrameAnnouncement{
-                                   .frame = 0,
+                                   .frame = base::quantity::FrameIndex(0),
                                    .time_code = std::nullopt,
                                    .products = {"/Render/product"},
                                })
@@ -654,8 +695,8 @@ class RenderNodeRun {
     ASSERT_TRUE(protocol::Send(
                     *coordinator_node_,
                     protocol::PassBlock{
-                        .product = {.frame = 0, .product = 0},
-                        .passes = {.first = first, .end = end},
+                        .product = ProductFrameOf(0, 0),
+                        .passes = BatchOf(first, end),
                         .film_interval = film_interval.value_or(film_interval_),
                     })
                     .has_value());
@@ -695,7 +736,7 @@ class RenderNodeRun {
                               .subspan(at * sizeof(float))
                               .begin());
         if (arriving->means.size() == kFloats) {
-          received += arriving->ranges.passes();
+          received += arriving->ranges.passes().Value();
           films.push_back(*std::move(arriving));
           arriving.reset();
         }
@@ -796,10 +837,10 @@ class RenderNodeRun {
   // Grants the partial film of the product frame, and receives it whole.
   // Returns its passes.
   contract::film::PassRanges GrantAndReceive() {
-    EXPECT_TRUE(protocol::Send(
-                    *coordinator_node_,
-                    protocol::FilmGrant{.product = {.frame = 0, .product = 0}})
-                    .has_value());
+    EXPECT_TRUE(
+        protocol::Send(*coordinator_node_,
+                       protocol::FilmGrant{.product = ProductFrameOf(0, 0)})
+            .has_value());
     const Message head = NextOf(MessageKind::kFilmHeader, kPatience);
     auto read = protocol::ReadFilmHead(head.payload);
     if (!read.has_value()) {
@@ -880,17 +921,20 @@ std::vector<contract::film::PassRanges> RangesOf(
 void ExpectMeansOfTheirPasses(const std::vector<Film>& films) {
   for (const Film& film : films) {
     for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
-      EXPECT_EQ(film.means.at(pixel), static_cast<float>(film.ranges.passes()));
+      EXPECT_EQ(film.means.at(pixel),
+                static_cast<float>(film.ranges.passes().Value()));
     }
     for (std::size_t value = 0; value < kMeans; ++value) {
       double sum = 0.0;
       for (const contract::film::PassBatch& range : film.ranges.ranges()) {
-        for (std::uint32_t pass = range.first; pass < range.end; ++pass) {
-          sum += static_cast<double>(SampleOf(pass, value));
+        for (base::quantity::PassIndex pass = range.first; pass < range.end;
+             ++pass) {
+          sum += static_cast<double>(SampleOf(pass.Value(), value));
         }
       }
       EXPECT_NEAR(film.means.at(kPixels + value),
-                  sum / static_cast<double>(film.ranges.passes()), 1e-4);
+                  sum / static_cast<double>(film.ranges.passes().Value()),
+                  1e-4);
     }
   }
 }
@@ -945,11 +989,11 @@ TEST(RenderNodeTest, SendsAFilmOfWholePassesEveryT) {
 
   const std::vector<Film> films = run.FilmsOf(10);
 
-  EXPECT_EQ(RangesOf(films), (std::vector<contract::film::PassRanges>{
-                                 {{.first = 0, .end = 3}},
-                                 {{.first = 3, .end = 6}},
-                                 {{.first = 6, .end = 9}},
-                                 {{.first = 9, .end = 10}}}));
+  EXPECT_EQ(RangesOf(films),
+            (std::vector<contract::film::PassRanges>{{BatchOf(0, 3)},
+                                                     {BatchOf(3, 6)},
+                                                     {BatchOf(6, 9)},
+                                                     {BatchOf(9, 10)}}));
   ExpectMeansOfTheirPasses(films);
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
@@ -969,10 +1013,9 @@ TEST(RenderNodeTest, SendsAFilmPerPassWhenAPassTakesLongerThanT) {
 
   const std::vector<Film> films = run.FilmsOf(3);
 
-  EXPECT_EQ(RangesOf(films), (std::vector<contract::film::PassRanges>{
-                                 {{.first = 0, .end = 1}},
-                                 {{.first = 1, .end = 2}},
-                                 {{.first = 2, .end = 3}}}));
+  EXPECT_EQ(RangesOf(films),
+            (std::vector<contract::film::PassRanges>{
+                {BatchOf(0, 1)}, {BatchOf(1, 2)}, {BatchOf(2, 3)}}));
   ExpectMeansOfTheirPasses(films);
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
@@ -998,9 +1041,8 @@ TEST(RenderNodeTest, SendsItsFilmsEveryTOfTheLastBlock) {
 
   const std::vector<Film> films = run.FilmsOf(10);
 
-  EXPECT_EQ(RangesOf(films),
-            (std::vector<contract::film::PassRanges>{
-                {{.first = 0, .end = 5}}, {{.first = 5, .end = 10}}}));
+  EXPECT_EQ(RangesOf(films), (std::vector<contract::film::PassRanges>{
+                                 {BatchOf(0, 5)}, {BatchOf(5, 10)}}));
   ExpectMeansOfTheirPasses(films);
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
@@ -1021,9 +1063,8 @@ TEST(RenderNodeTest, SendsTheLastBlocksFilmAtOnce) {
 
   const std::vector<Film> films = run.FilmsOf(4);
 
-  EXPECT_EQ(
-      RangesOf(films),
-      (std::vector<contract::film::PassRanges>{{{.first = 0, .end = 4}}}));
+  EXPECT_EQ(RangesOf(films),
+            (std::vector<contract::film::PassRanges>{{BatchOf(0, 4)}}));
   ExpectMeansOfTheirPasses(films);
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
@@ -1058,7 +1099,7 @@ TEST(RenderNodeTest, GivesAFrameUpOnceTheNextIsAnnounced) {
   ASSERT_EQ(committed.kind, MessageKind::kCommitted);
   const auto read = protocol::ReadCommitted(committed.payload);
   ASSERT_TRUE(read.has_value());
-  EXPECT_EQ(read->frame, 1U);
+  EXPECT_EQ(read->frame.Value(), 1U);
   ASSERT_EQ(read->views.size(), 1U);
   EXPECT_EQ(read->views.front().file_pixel_aspect_ratio, 2.0F);
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
@@ -1115,7 +1156,7 @@ protocol::RunMessage OneFrameRun() {
       .scene = "/scene.usda",
       .settings = "/Render/final",
       .time_codes = {std::nullopt},
-      .current_frame = 0,
+      .current_frame = base::quantity::FrameIndex(0),
   };
 }
 
@@ -1130,7 +1171,7 @@ class IdentifiedStage final : public NodeStage {
     return identity_;
   }
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
-      std::uint32_t /*number*/,
+      base::quantity::FrameIndex /*number*/,
       std::optional<base::quantity::TimeCode> /*time_code*/) override {
     return std::vector<std::string>{};
   }
@@ -1151,7 +1192,10 @@ class IdentifiedStage final : public NodeStage {
 TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
   transport::ConnectionPair pair = transport::MakeConnectionPair();
   transport::Link link{
-      .session = 2, .peer = {}, .control = std::move(pair.render_node)};
+      .render_node = base::quantity::RenderNodeId{2},
+      .peer = {},
+      .control = std::move(pair.render_node),
+  };
   const contract::provenance::StageIdentity identity{
       .layers = {{.identifier = "/scene.usda", .sha1 = "aaaa"}},
       .color_config = {.source = "ocio://cg-config-latest", .sha1 = "bbbb"},
@@ -1184,7 +1228,10 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
 TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   transport::ConnectionPair pair = transport::MakeConnectionPair();
   transport::Link link{
-      .session = 2, .peer = {}, .control = std::move(pair.render_node)};
+      .render_node = base::quantity::RenderNodeId{2},
+      .peer = {},
+      .control = std::move(pair.render_node),
+  };
   OpenedBy node(
       link,
       [](std::string_view, std::string_view, contract::pass::ProductPasses&)
@@ -1219,9 +1266,8 @@ TEST(RenderNodeTest, SendsTheFilmOfADeviceThatWaitsForPassesAtOnce) {
 
   const std::vector<Film> films = run.FilmsOf(2);
 
-  EXPECT_EQ(
-      RangesOf(films),
-      (std::vector<contract::film::PassRanges>{{{.first = 0, .end = 2}}}));
+  EXPECT_EQ(RangesOf(films),
+            (std::vector<contract::film::PassRanges>{{BatchOf(0, 2)}}));
   ExpectMeansOfTheirPasses(films);
   run.Hand(0, 0);
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
@@ -1271,15 +1317,13 @@ TEST(RenderNodeTest, AFilmHandedOverWaitingAfterTheFilmBeforeWentGoesToo) {
   // The device has rendered pass 1 and says that it waits. It holds its
   // film.
   run.AwaitWaits(3);
-  EXPECT_EQ(run.GrantAndReceive(),
-            contract::film::PassRanges({{.first = 0, .end = 1}}));
+  EXPECT_EQ(run.GrantAndReceive(), contract::film::PassRanges({BatchOf(0, 1)}));
   hand_over.Open();
   // The device hands pass 1 over now. The partial film is due at once,
   // whatever T says.
   ASSERT_EQ(run.NextOf(MessageKind::kFilmReady, kPatience).kind,
             MessageKind::kFilmReady);
-  EXPECT_EQ(run.GrantAndReceive(),
-            contract::film::PassRanges({{.first = 1, .end = 2}}));
+  EXPECT_EQ(run.GrantAndReceive(), contract::film::PassRanges({BatchOf(1, 2)}));
   run.Hand(0, 0);
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
@@ -1304,9 +1348,8 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   run.Stop();
 
   const std::vector<Film> films = run.FilmsOf(3);
-  EXPECT_EQ(
-      RangesOf(films),
-      (std::vector<contract::film::PassRanges>{{{.first = 0, .end = 3}}}));
+  EXPECT_EQ(RangesOf(films),
+            (std::vector<contract::film::PassRanges>{{BatchOf(0, 3)}}));
   Message leave = run.Next(kPatience);
   while (leave.kind == MessageKind::kHeartbeat ||
          leave.kind == MessageKind::kBlockRequest) {
@@ -1319,7 +1362,7 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   EXPECT_TRUE(left->message.empty());
   // A clean leave carries the figures of the frame it leaves.
   ASSERT_TRUE(left->figures.has_value());
-  EXPECT_EQ(left->figures->frame, 0U);
+  EXPECT_EQ(left->figures->frame.Value(), 0U);
   ASSERT_EQ(left->figures->devices.size(), 1U);
   EXPECT_EQ(left->figures->devices.front().name, "cpu0");
   run.Close();
@@ -1351,7 +1394,7 @@ TEST(RenderNodeTest, ARunThatEndsWhileAFilmGoesWaitsForItsSend) {
   hold.Arm();
   ASSERT_TRUE(
       protocol::Send(*run.coordinator_node(),
-                     protocol::FilmGrant{.product = {.frame = 0, .product = 0}})
+                     protocol::FilmGrant{.product = ProductFrameOf(0, 0)})
           .has_value());
   ASSERT_TRUE(hold.IsHeldWithin(kPatience)) << "the film was not sent";
 

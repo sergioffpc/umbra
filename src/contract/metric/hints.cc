@@ -83,6 +83,7 @@
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/machine/thread_wait.h"
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/metric/frame_statistics.h"
@@ -535,10 +536,12 @@ std::optional<Hint> RetransmissionsHint(const NodeLink& link) {
 std::uint64_t RenderNodesThatSuffice(const PassSpread& spread) {
   std::vector<std::uint64_t> devices = spread.announced;
   std::ranges::sort(devices, std::greater<>());
+  // A pass keeps one device busy, so the passes count against the devices.
+  const std::uint64_t passes = spread.passes.Value();
   std::uint64_t taken = 0;
   std::uint64_t nodes = 0;
   for (const std::uint64_t count : devices) {
-    if (taken >= spread.passes && nodes > 0) {
+    if (taken >= passes && nodes > 0) {
       break;
     }
     taken += count;
@@ -557,15 +560,15 @@ std::string TooFewPassesRemedy(const PassSpread& spread) {
       base::diagnostic::FormatCount(nodes),
       base::diagnostic::Plural(nodes, "render node", "render nodes"),
       nodes == 1 ? "suffices" : "suffice",
-      base::diagnostic::FormatCount(spread.passes),
-      base::diagnostic::Plural(spread.passes, "pass", "passes"));
+      base::diagnostic::FormatCount(spread.passes.Value()),
+      base::diagnostic::Plural(spread.passes.Value(), "pass", "passes"));
 }
 
 // Returns the remedy of the film-interval hint of `budget`, among `nodes`
 // render nodes. A run of several frames is told to render as a render
 // farm. A run of one frame is told to join fewer render nodes.
 std::string FilmIntervalRemedy(const FilmBudget& budget, std::uint64_t nodes) {
-  if (budget.frames > 1) {
+  if (budget.frames > base::quantity::FrameCount(1)) {
     return "Render the frames as a render farm: split them across machines, "
            "or smaller clusters, each rendering frames of its own with "
            "--frames=A..B.";
@@ -662,25 +665,27 @@ std::vector<Hint> LinkHintsOf(const NodeLink& link) {
 }
 
 std::optional<Hint> TooFewPassesHint(const PassSpread& spread) {
-  if (spread.passes >= spread.devices || spread.render < kShortestPhase) {
+  // A pass keeps one device busy, so the passes count against the devices.
+  const std::uint64_t passes = spread.passes.Value();
+  if (passes >= spread.devices || spread.render < kShortestPhase) {
     return std::nullopt;
   }
-  const std::uint64_t idle = spread.devices - spread.passes;
+  const std::uint64_t idle = spread.devices - passes;
   return Hint{
       .rule = "too-few-passes",
       .render_node = {},
       .device = {},
       .figures =
           {
-              CountFigure("passes", spread.passes),
+              CountFigure("passes", passes),
               CountFigure("devices", spread.devices),
               CountFigure("idle_devices", idle),
           },
       .finding = std::format(
           "the frame has {} {} for {} devices that fit it: {} {} had none "
           "to render.",
-          base::diagnostic::FormatCount(spread.passes),
-          base::diagnostic::Plural(spread.passes, "pass", "passes"),
+          base::diagnostic::FormatCount(passes),
+          base::diagnostic::Plural(passes, "pass", "passes"),
           base::diagnostic::FormatCount(spread.devices),
           base::diagnostic::FormatCount(idle),
           base::diagnostic::Plural(idle, "device", "devices")),

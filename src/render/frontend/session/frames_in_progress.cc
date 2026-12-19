@@ -54,6 +54,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -314,20 +315,20 @@ std::expected<void, base::core::Error> FrameInProgress::Commit(
   return committed;
 }
 
-void FrameInProgress::Started(std::size_t index) {
-  products_.at(index).pass->Start();
+void FrameInProgress::Started(base::quantity::ProductIndex product) {
+  products_.at(product.Position()).pass->Start();
 }
 
-void FrameInProgress::Oldest(std::size_t index) {
-  products_.at(index).pass->Show();
+void FrameInProgress::Oldest(base::quantity::ProductIndex product) {
+  products_.at(product.Position()).pass->Show();
 }
 
-void FrameInProgress::Finished(std::size_t index,
+void FrameInProgress::Finished(base::quantity::ProductIndex product,
                                device::pipeline::ProductEnd end,
                                std::chrono::steady_clock::time_point returned) {
-  FrameProduct& product = products_.at(index);
-  product.end = end;
-  product.pass->Finish(end, returned);
+  FrameProduct& finished = products_.at(product.Position());
+  finished.end = end;
+  finished.pass->Finish(end, returned);
 }
 
 void FrameInProgress::AwaitCommitted() {

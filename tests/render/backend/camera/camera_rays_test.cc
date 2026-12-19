@@ -69,6 +69,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/render_data.h"
@@ -141,7 +142,7 @@ contract::product::FrameParameters FrameOf(
       .image = image,
       .motion_blur = contract::product::MotionBlur::kEnabled,
       .depth_of_field = contract::product::DepthOfField::kEnabled,
-      .samples_per_pixel = 1,
+      .samples_per_pixel = base::quantity::SampleCount(1),
       .vars = {},
   };
 }

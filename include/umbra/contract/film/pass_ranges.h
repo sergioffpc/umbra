@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -62,7 +63,7 @@ class PassRanges {
     return ranges_;
   }
   // The passes the set holds: the sum of its ranges' sizes.
-  [[nodiscard]] std::uint32_t passes() const { return passes_; }
+  [[nodiscard]] base::quantity::PassCount passes() const { return passes_; }
 
   // Whether both sets hold the same passes.
   friend bool operator==(const PassRanges& left, const PassRanges& right);
@@ -71,7 +72,7 @@ class PassRanges {
   // See ranges().
   std::vector<PassBatch> ranges_;
   // See passes().
-  std::uint32_t passes_ = 0;
+  base::quantity::PassCount passes_;
 };
 
 }  // namespace umbra::contract::film

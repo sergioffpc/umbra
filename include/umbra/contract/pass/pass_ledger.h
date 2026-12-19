@@ -47,6 +47,8 @@
 #include <map>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/pass/pass_counter.h"
@@ -56,46 +58,49 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::contract::pass {
 
 // The passes of one product frame, as the file description says. A render
-// node is named by its number in the run. The class is not thread-safe.
+// node is named by its id in the run. The class is not thread-safe.
 // Only the coordinator node's receiving thread calls it.
 class PassLedger {
  public:
   // The ledger of a product frame of `samples_per_pixel` passes, with none
   // handed out. `samples_per_pixel` is at least 1.
-  explicit PassLedger(std::uint32_t samples_per_pixel)
+  explicit PassLedger(base::quantity::SampleCount samples_per_pixel)
       : counter_(samples_per_pixel) {}
   // The ledger of a product frame of `samples_per_pixel` passes, at least 1,
   // resumed from a checkpoint. The checkpoint's film holds the passes of
   // `folded`, so the ledger hands out only the others.
-  PassLedger(std::uint32_t samples_per_pixel, const film::PassRanges& folded)
+  PassLedger(base::quantity::SampleCount samples_per_pixel,
+             const film::PassRanges& folded)
       : counter_(samples_per_pixel, folded, nullptr) {}
 
   // Hands `render_node` a block of at most `size` passes, and `size` is at
   // least 1. The render node then holds the block. The block is consecutive
   // passes of the first returned range, if any, or else the counter's next.
   // The block is empty when neither has a pass.
-  [[nodiscard]] film::PassBatch Take(std::uint32_t render_node,
-                                     std::uint32_t size);
+  [[nodiscard]] film::PassBatch Take(base::quantity::RenderNodeId render_node,
+                                     base::quantity::PassCount size);
 
   // Records that a partial film of `render_node` with the passes of `ranges`
   // is folded. The render node no longer holds those passes.
-  void Folded(std::uint32_t render_node, const film::PassRanges& ranges);
+  void Folded(base::quantity::RenderNodeId render_node,
+              const film::PassRanges& ranges);
 
   // Records that `render_node` is lost, or leaves. Every pass it holds
   // returns, and the ledger hands those passes out first. Returns them.
-  [[nodiscard]] film::PassRanges Return(std::uint32_t render_node);
+  [[nodiscard]] film::PassRanges Return(
+      base::quantity::RenderNodeId render_node);
 
   // The passes left to hand out: returned, or never handed out.
-  [[nodiscard]] std::uint32_t PassesLeft() const;
+  [[nodiscard]] base::quantity::PassCount PassesLeft() const;
 
  private:
   // The passes never handed out.
   PassCounter counter_;
   // The passes returned and not handed out again.
   film::PassRanges returned_;
-  // The passes each render node holds, by its number. A render node that
-  // holds nothing has no entry.
-  std::map<std::uint32_t, film::PassRanges> held_;
+  // The passes each render node holds, by its id. A render node that holds
+  // nothing has no entry.
+  std::map<base::quantity::RenderNodeId, film::PassRanges> held_;
 };
 
 // The passes of `from` that are not in `taken`.

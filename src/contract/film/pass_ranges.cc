@@ -26,17 +26,20 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 
 namespace umbra::contract::film {
 namespace {
 
-// Whether the range at `index` of `ranges` touches neither the range before
-// it nor the range after it. At least one pass lies between each two.
-bool IsApart(const std::vector<PassBatch>& ranges, std::size_t index) {
-  const PassBatch range = ranges.at(index);
-  return (index == 0 || ranges.at(index - 1).end < range.first) &&
-         (index + 1 == ranges.size() || range.end < ranges.at(index + 1).first);
+// Whether the range at `position` in `ranges` touches neither the range
+// before it nor the range after it. At least one pass lies between each
+// two.
+bool IsApart(const std::vector<PassBatch>& ranges, std::size_t position) {
+  const PassBatch range = ranges.at(position);
+  return (position == 0 || ranges.at(position - 1).end < range.first) &&
+         (position + 1 == ranges.size() ||
+          range.end < ranges.at(position + 1).first);
 }
 
 }  // namespace
@@ -90,7 +93,7 @@ void PassRanges::Reserve(std::size_t ranges) { ranges_.reserve(ranges); }
 
 void PassRanges::Clear() {
   ranges_.clear();
-  passes_ = 0;
+  passes_ = base::quantity::PassCount();
 }
 
 void PassRanges::Add(const PassRanges& other) {

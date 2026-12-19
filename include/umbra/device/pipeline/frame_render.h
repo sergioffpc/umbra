@@ -71,6 +71,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/wait_sampler.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
@@ -144,22 +145,22 @@ class ProductEvents {
     return {};
   }
 
-  // Tells that the `index`th product starts. It is called once, on the thread
-  // of the first device to reach the product, before that device renders it.
-  // Every other device that reaches the product waits for the call to return.
-  // It is off the hot path, so it may allocate.
-  virtual void Started(std::size_t index) = 0;
+  // Tells that `product` starts. It is called once, on the thread of the
+  // first device to reach the product, before that device renders it. Every
+  // other device that reaches the product waits for the call to return. It
+  // is off the hot path, so it may allocate.
+  virtual void Started(base::quantity::ProductIndex product) = 0;
 
-  // Tells that the started `index`th product is the oldest product not
-  // finished. It is called on the calling thread, in the products' order,
-  // once the products before it are finished.
-  virtual void Oldest(std::size_t index) = 0;
+  // Tells that the started `product` is the oldest product not finished. It
+  // is called on the calling thread, in the products' order, once the
+  // products before it are finished.
+  virtual void Oldest(base::quantity::ProductIndex product) = 0;
 
-  // Tells that every device has returned from the `index`th product, or will
-  // never start it. The product ended as `end`. The last device returned at
+  // Tells that every device has returned from `product`, or will never
+  // start it. The product ended as `end`. The last device returned at
   // `returned`. It is called on the calling thread, once per product, in the
   // products' order, while the devices render the later products.
-  virtual void Finished(std::size_t index, ProductEnd end,
+  virtual void Finished(base::quantity::ProductIndex product, ProductEnd end,
                         std::chrono::steady_clock::time_point returned) = 0;
 };
 

@@ -38,6 +38,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -139,7 +140,7 @@ class StageRender {
   // the session, and the directory outlives both.
   std::filesystem::path directory_;
   std::filesystem::path scene_;
-  device::cpu::CpuDevice device_{0};
+  device::cpu::CpuDevice device_{base::quantity::NumaNode{0}};
   // The devices the session renders on. The session keeps a view of them.
   // They are cpu0, or the devices Open was given.
   std::vector<device::pipeline::Device*> devices_{&device_};

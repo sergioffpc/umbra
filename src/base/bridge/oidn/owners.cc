@@ -31,6 +31,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::bridge::oidn {
@@ -155,12 +156,14 @@ std::expected<Device, Error> Device::CreateCpu() {
   });
 }
 
-std::expected<Device, Error> Device::CreateCuda(int ordinal) {
+std::expected<Device, Error> Device::CreateCuda(quantity::CudaOrdinal ordinal) {
+  // OIDN reads the ordinal as an int, through a pointer.
+  const int device_id = std::to_underlying(ordinal);
   // The default stream.
   // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
   const cudaStream_t stream = nullptr;
   // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
-  const OIDNDevice created = oidnNewCUDADevice(&ordinal, &stream, 1);
+  const OIDNDevice created = oidnNewCUDADevice(&device_id, &stream, 1);
   if (created == nullptr) {
     return std::unexpected(CreationError());
   }

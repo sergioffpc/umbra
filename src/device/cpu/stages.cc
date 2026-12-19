@@ -49,6 +49,7 @@
 #include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/image.h"
@@ -88,13 +89,13 @@ struct Wave {
   // The pixels.
   Block block;
   // The first pass, and how many.
-  std::uint32_t first_pass = 0;
+  base::quantity::PassIndex first_pass;
   // See first_pass.
-  std::uint32_t passes = 0;
+  base::quantity::PassCount passes;
 
   // The wave's paths, at most kPathsPerWave.
   [[nodiscard]] std::uint32_t paths() const [[clang::nonblocking]] {
-    return block.pixels * passes;
+    return block.pixels * passes.Value();
   }
 };
 
@@ -104,9 +105,10 @@ struct Pixel {
   std::int32_t row = 0;
 };
 
-// The pixel `index` of `block`.
-Pixel PixelOf(const Block& block, std::uint32_t index) [[clang::nonblocking]] {
-  const auto along = static_cast<std::int32_t>(block.first + index);
+// The pixel at `position` in `block`, counted from the block's first pixel.
+Pixel PixelOf(const Block& block, std::uint32_t position)
+    [[clang::nonblocking]] {
+  const auto along = static_cast<std::int32_t>(block.first + position);
   const std::int32_t width = block.tile.width();
   return {
       .column = block.tile.x_min + (along % width),
@@ -144,7 +146,8 @@ void StartPaths(const RenderState& state, const Wave& wave, PathBuffer& paths)
   const render::backend::integrator::PixelSampling sampling = SamplingOf(state);
   for (std::uint32_t path = 0; path < wave.paths(); ++path) {
     const Pixel pixel = PixelOf(wave.block, path % wave.block.pixels);
-    const std::uint32_t pass = wave.first_pass + (path / wave.block.pixels);
+    const base::quantity::PassIndex pass =
+        wave.first_pass + base::quantity::PassCount(path / wave.block.pixels);
     const render::backend::sampler::Sampler sampler =
         render::backend::integrator::SamplerOf(sampling, pixel.column,
                                                pixel.row, pass);
@@ -473,9 +476,9 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
   const BatchInputs& inputs = state.inputs;
   std::ranges::fill(std::span(paths.sums).first(block.pixels),
                     render::backend::integrator::PixelSums());
-  const std::uint32_t passes = kPathsPerWave / block.pixels;
-  for (std::uint32_t pass = inputs.passes.first; pass < inputs.passes.end;
-       pass += passes) {
+  const base::quantity::PassCount passes(kPathsPerWave / block.pixels);
+  for (base::quantity::PassIndex pass = inputs.passes.first;
+       pass < inputs.passes.end; pass += passes) {
     const Wave wave{
         .block = block,
         .first_pass = pass,

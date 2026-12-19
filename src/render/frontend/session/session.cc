@@ -115,6 +115,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -168,7 +169,7 @@ struct Session::State {
   // commit builds its change set against it.
   commit::Ledger ledger;
   // The frames synced.
-  std::size_t frames = 0;
+  base::quantity::FrameCount frames;
   // Ends the sync's phase of the frame that syncs, as its commit starts,
   // with the prims it synced. Empty outside a frame's sync.
   std::function<void(const delegate::SyncedPrims&)> end_sync;
@@ -330,8 +331,10 @@ void ChainSceneIndices(Session::State& state, pxr::UsdTimeCode time) {
 
 // The name of `time` in a phase of the frame at that time. It is "scene" for
 // the first frame, as in "Syncing scene", and "frame 12" for a later one.
-std::string FrameName(std::size_t synced, pxr::UsdTimeCode time) {
-  return synced == 0 ? std::string("scene") : TimeName(time);
+std::string FrameName(base::quantity::FrameCount synced,
+                      pxr::UsdTimeCode time) {
+  return synced == base::quantity::FrameCount() ? std::string("scene")
+                                                : TimeName(time);
 }
 
 }  // namespace
@@ -599,7 +602,7 @@ std::expected<std::string, Error> SyncPhase(
 
 // See Session::StartFrame.
 std::expected<void, Error> StartFrameOf(
-    Session::State& state, std::uint32_t number,
+    Session::State& state, base::quantity::FrameIndex number,
     std::optional<base::quantity::TimeCode> time_code) {
   state.inputs.number = number;
   if (const auto begun = state.in_progress.Begin(time_code);
@@ -613,7 +616,7 @@ std::expected<void, Error> StartFrameOf(
   }
   UMBRA_LOG_DEBUG(kUsd, "{} committed: {}",
                   FrameName(state.frames, TimeOf(time_code)), *committed);
-  ++state.frames;
+  state.frames += base::quantity::FrameCount(1);
   return {};
 }
 
@@ -681,7 +684,7 @@ std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
       .settings = *settings,
       .scene_path = std::string(path),
       .time_code = std::nullopt,
-      .number = 0,
+      .number = {},
   };
   return std::make_unique<Session>(std::move(state));
 }
@@ -693,7 +696,8 @@ std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
 // (include/umbra/render/frontend/delegate/edge.h).
 
 std::expected<void, Error> Session::StartFrame(
-    std::uint32_t number, std::optional<base::quantity::TimeCode> time_code) {
+    base::quantity::FrameIndex number,
+    std::optional<base::quantity::TimeCode> time_code) {
   return delegate::AtEdge(
       "Hydra", [&] { return StartFrameOf(*state_, number, time_code); });
 }

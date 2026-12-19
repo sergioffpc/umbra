@@ -57,14 +57,26 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/cpu/cpu_device.h"
 
 namespace umbra::device::pipeline {
 namespace {
+
+using base::quantity::PassCount;
+using base::quantity::PassIndex;
+using base::quantity::SampleCount;
+
+// The batch of the passes from `first` up to, and not including, `end`.
+[[maybe_unused]] contract::film::PassBatch Passes(std::uint32_t first,
+                                                  std::uint32_t end) {
+  return {.first = PassIndex(first), .end = PassIndex(end)};
+}
 
 // The batches a loop took. Each batch is its first pass and the pass after
 // its last.
@@ -74,12 +86,12 @@ using Batches = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
 Batches TakeAll(contract::pass::PassCounter& passes, std::uint32_t size) {
   Batches batches;
   contract::pass::BatchLog unrecorded;
-  const std::expected<void, std::string> rendered =
-      passes.ForEachBatch(contract::pass::BatchSize::Fixed(size), unrecorded,
-                          [&](contract::film::PassBatch batch) {
-                            batches.emplace_back(batch.first, batch.end);
-                            return std::expected<void, std::string>();
-                          });
+  const std::expected<void, std::string> rendered = passes.ForEachBatch(
+      contract::pass::BatchSize::Fixed(PassCount(size)), unrecorded,
+      [&](contract::film::PassBatch batch) {
+        batches.emplace_back(batch.first.Value(), batch.end.Value());
+        return std::expected<void, std::string>();
+      });
   EXPECT_TRUE(rendered.has_value());
   return batches;
 }
@@ -90,12 +102,14 @@ TEST(BatchLogTest, KeepsTheFirstBatchesOnceFull) {
   contract::pass::BatchLog log(2);
   log.Allocate();
   for (std::uint32_t first = 0; first < 3; ++first) {
-    log.Record({.first = first, .passes = 1, .time = std::chrono::seconds(1)});
+    log.Record({.first = PassIndex(first),
+                .passes = PassCount(1),
+                .time = std::chrono::seconds(1)});
   }
   ASSERT_EQ(log.records().size(), 2U);
-  EXPECT_EQ(log.records()[1].first, 1U);
+  EXPECT_EQ(log.records()[1].first, PassIndex(1));
   EXPECT_EQ(log.batches(), 3U);
-  EXPECT_EQ(log.passes(), 3U);
+  EXPECT_EQ(log.passes(), PassCount(3));
   EXPECT_EQ(log.time(), std::chrono::seconds(3));
 }
 
@@ -105,17 +119,17 @@ TEST(BatchLogTest, KeepsTheFirstBatchesOnceFull) {
 class WaitingFeed final : public contract::pass::PassFeed {
  public:
   WaitingFeed(std::uint32_t passes, std::chrono::milliseconds wait)
-      : passes_(passes), wait_(wait) {}
+      : end_(passes), wait_(wait) {}
 
-  contract::film::PassBatch Take(std::uint32_t size) override {
-    const std::uint32_t first = next_;
-    next_ = std::min(passes_, next_ + size);
+  contract::film::PassBatch Take(PassCount size) override {
+    const PassIndex first = next_;
+    next_ = std::min(end_, next_ + size);
     return {.first = first, .end = next_};
   }
 
   contract::film::PassBatch TakeOrIdle(
-      std::uint32_t size, contract::pass::FeedIdle& idle) override {
-    if (next_ > 0 && next_ < passes_) {
+      PassCount size, contract::pass::FeedIdle& idle) override {
+    if (next_ > PassIndex(0) && next_ < end_) {
       idle.BeforeWait();
       std::this_thread::sleep_for(wait_);
     }
@@ -123,9 +137,11 @@ class WaitingFeed final : public contract::pass::PassFeed {
   }
 
  private:
-  std::uint32_t passes_;
+  // The pass after the last the feed hands out.
+  PassIndex end_;
   std::chrono::milliseconds wait_;
-  std::uint32_t next_ = 0;
+  // The next pass the feed hands out.
+  PassIndex next_;
 };
 
 // A log that keeps no batch still counts the batches, the passes its device
@@ -135,11 +151,11 @@ class WaitingFeed final : public contract::pass::PassFeed {
 TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
   constexpr std::chrono::milliseconds kWait{20};
   WaitingFeed feed(6, kWait);
-  contract::pass::PassCounter passes(6, feed);
+  contract::pass::PassCounter passes(SampleCount(6), feed);
   contract::pass::BatchLog unrecorded;
   int idles = 0;
   const std::expected<void, std::string> rendered = passes.ForEachBatch(
-      contract::pass::BatchSize::Fixed(2), unrecorded,
+      contract::pass::BatchSize::Fixed(PassCount(2)), unrecorded,
       [](contract::film::PassBatch /*batch*/) {
         return std::expected<void, std::string>();
       },
@@ -149,7 +165,7 @@ TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
       });
   ASSERT_TRUE(rendered.has_value());
   EXPECT_EQ(idles, 2);
-  EXPECT_EQ(unrecorded.passes(), 6U);
+  EXPECT_EQ(unrecorded.passes(), PassCount(6));
   EXPECT_EQ(unrecorded.batches(), 3U);
   EXPECT_GE(unrecorded.waited(), 2 * kWait);
   EXPECT_TRUE(unrecorded.records().empty());
@@ -161,14 +177,14 @@ TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
 TEST(BatchLogTest, TheDevicesClockCountsTheWaitInProgress) {
   constexpr std::chrono::milliseconds kWait{600};
   WaitingFeed feed(4, kWait);
-  contract::pass::PassCounter passes(4, feed);
+  contract::pass::PassCounter passes(SampleCount(4), feed);
   contract::pass::BatchLog log;
   base::machine::WaitClock clock;
   log.CountWaitsIn(clock);
   std::atomic<std::int64_t> read_during{-1};
   std::jthread reader;
   const std::expected<void, std::string> rendered = passes.ForEachBatch(
-      contract::pass::BatchSize::Fixed(2), log,
+      contract::pass::BatchSize::Fixed(PassCount(2)), log,
       [](contract::film::PassBatch /*batch*/) {
         return std::expected<void, std::string>();
       },
@@ -193,40 +209,40 @@ TEST(BatchLogTest, TheDevicesClockCountsTheWaitInProgress) {
 // A counter of its own makes no device wait. A log over 5 passes counts no
 // time waited.
 TEST(BatchLogTest, CountsNoWaitWithoutAFeed) {
-  contract::pass::PassCounter passes(5);
+  contract::pass::PassCounter passes(SampleCount(5));
   contract::pass::BatchLog unrecorded;
   const std::expected<void, std::string> rendered =
-      passes.ForEachBatch(contract::pass::BatchSize::Fixed(2), unrecorded,
-                          [](contract::film::PassBatch /*batch*/) {
+      passes.ForEachBatch(contract::pass::BatchSize::Fixed(PassCount(2)),
+                          unrecorded, [](contract::film::PassBatch /*batch*/) {
                             return std::expected<void, std::string>();
                           });
   ASSERT_TRUE(rendered.has_value());
-  EXPECT_EQ(unrecorded.passes(), 5U);
+  EXPECT_EQ(unrecorded.passes(), PassCount(5));
   EXPECT_EQ(unrecorded.waited(), std::chrono::steady_clock::duration{});
 }
 
 // The counter cuts the last batch at the samples per pixel, and takes each
 // pass once. Batches of 4 over 10 passes are [0, 4), [4, 8) then [8, 10).
 TEST(PassCounterTest, CutsTheLastBatchAtTheSamplesPerPixel) {
-  contract::pass::PassCounter passes(10);
+  contract::pass::PassCounter passes(SampleCount(10));
 
   EXPECT_EQ(TakeAll(passes, 4), (Batches{{0, 4}, {4, 8}, {8, 10}}));
-  EXPECT_EQ(passes.taken(), 10U);
+  EXPECT_EQ(passes.taken(), PassCount(10));
 }
 
 // Batches that divide the samples per pixel stay whole. Batches of 4 over 8
 // passes are [0, 4) then [4, 8).
 TEST(PassCounterTest, TakesWholeBatchesWhenTheyDivideTheSamples) {
-  contract::pass::PassCounter passes(8);
+  contract::pass::PassCounter passes(SampleCount(8));
 
   EXPECT_EQ(TakeAll(passes, 4), (Batches{{0, 4}, {4, 8}}));
-  EXPECT_EQ(passes.taken(), 8U);
+  EXPECT_EQ(passes.taken(), PassCount(8));
 }
 
 // A batch larger than the product is cut to the product. A batch of 16 over
 // 3 passes is one batch of every pass.
 TEST(PassCounterTest, CutsABatchLargerThanTheProduct) {
-  contract::pass::PassCounter passes(3);
+  contract::pass::PassCounter passes(SampleCount(3));
 
   EXPECT_EQ(TakeAll(passes, 16), (Batches{{0, 3}}));
 }
@@ -234,21 +250,21 @@ TEST(PassCounterTest, CutsABatchLargerThanTheProduct) {
 // A product renders at least one sample, as a pixel needs one to have a
 // value. A product of 0 passes renders 1.
 TEST(PassCounterTest, CountsOnePassAtLeast) {
-  contract::pass::PassCounter passes(0);
+  contract::pass::PassCounter passes(SampleCount(0));
 
-  EXPECT_EQ(passes.count(), 1U);
+  EXPECT_EQ(passes.count(), PassCount(1));
   EXPECT_EQ(TakeAll(passes, 4), (Batches{{0, 1}}));
 }
 
 // An exhausted counter hands out nothing, however often it is asked. After
 // both passes of 2 are taken, two more takes are empty.
 TEST(PassCounterTest, TakesNothingOnceExhausted) {
-  contract::pass::PassCounter passes(2);
-  static_cast<void>(passes.Take(2));
+  contract::pass::PassCounter passes(SampleCount(2));
+  static_cast<void>(passes.Take(PassCount(2)));
 
-  EXPECT_TRUE(passes.Take(2).IsEmpty());
-  EXPECT_TRUE(passes.Take(2).IsEmpty());
-  EXPECT_EQ(passes.taken(), 2U);
+  EXPECT_TRUE(passes.Take(PassCount(2)).IsEmpty());
+  EXPECT_TRUE(passes.Take(PassCount(2)).IsEmpty());
+  EXPECT_EQ(passes.taken(), PassCount(2));
 }
 
 // Devices that share a counter render every pass exactly once between them.
@@ -256,7 +272,7 @@ TEST(PassCounterTest, TakesNothingOnceExhausted) {
 // 1000 passes.
 TEST(PassCounterTest, GivesEachPassToOneDevice) {
   constexpr std::uint32_t kSamples = 1000;
-  contract::pass::PassCounter passes(kSamples);
+  contract::pass::PassCounter passes(SampleCount{kSamples});
   Batches first;
   Batches second;
 
@@ -279,17 +295,18 @@ TEST(PassCounterTest, GivesEachPassToOneDevice) {
 // The render stops at the first batch that fails. Pass 1 fails, so the
 // counter never hands out pass 2.
 TEST(PassCounterTest, StopsAtTheFirstBatchItFailsToRender) {
-  contract::pass::PassCounter passes(3);
+  contract::pass::PassCounter passes(SampleCount(3));
   Batches batches;
   contract::pass::BatchLog unrecorded;
 
   const std::expected<void, std::string> rendered = passes.ForEachBatch(
-      contract::pass::BatchSize::Fixed(1), unrecorded,
+      contract::pass::BatchSize::Fixed(PassCount(1)), unrecorded,
       [&](contract::film::PassBatch batch) {
-        batches.emplace_back(batch.first, batch.end);
-        return batch.first == 1 ? std::expected<void, std::string>(
-                                      std::unexpected("pass 1 failed"))
-                                : std::expected<void, std::string>();
+        batches.emplace_back(batch.first.Value(), batch.end.Value());
+        return batch.first == PassIndex(1)
+                   ? std::expected<void, std::string>(
+                         std::unexpected("pass 1 failed"))
+                   : std::expected<void, std::string>();
       });
 
   ASSERT_FALSE(rendered.has_value());
@@ -359,12 +376,12 @@ void WriteFilm(contract::film::HostFilm& film,
                const std::array<float, kPixels>& counts,
                const std::vector<float>& means, std::uint32_t passes) {
   const std::vector<float> floats = FilmOf(counts, means);
-  const auto written = film.Write(
-      TwoPixels(), contract::film::PassRanges{{.first = 0, .end = passes}},
-      [&](std::span<float> into) {
-        std::ranges::copy(floats, into.begin());
-        return std::expected<void, base::core::Error>();
-      });
+  const auto written =
+      film.Write(TwoPixels(), contract::film::PassRanges{Passes(0, passes)},
+                 [&](std::span<float> into) {
+                   std::ranges::copy(floats, into.begin());
+                   return std::expected<void, base::core::Error>();
+                 });
   EXPECT_TRUE(written.has_value());
 }
 
@@ -383,7 +400,8 @@ TEST(TakeFilmsTest, WeighsEachFilmByItsPasses) {
   WriteFilm(films.at(1), {0.0F, 0.0F, 0.0F, 0.0F}, 3);
   Buffers buffers(-1.0F);
 
-  EXPECT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()), 4U);
+  EXPECT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()),
+            PassCount(4));
 
   EXPECT_EQ(buffers.color, (std::vector<float>{1.0F, 1.0F, 2.0F, -1.0F}));
   EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
@@ -400,7 +418,8 @@ TEST(TakeFilmsTest, WeighsEachPixelByItsCount) {
   WriteFilm(films.at(1), {3.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 0.0F}, 3);
   Buffers buffers(-1.0F);
 
-  EXPECT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()), 6U);
+  EXPECT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()),
+            PassCount(6));
 
   EXPECT_EQ(buffers.color, (std::vector<float>{1.0F, 2.0F, 3.0F, 6.0F}));
   EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
@@ -414,7 +433,8 @@ TEST(TakeFilmsTest, LeavesOutAFilmOfNoPass) {
   WriteFilm(films.at(1), {0.1F, 0.2F, 0.3F, 0.4F}, 5);
   Buffers buffers(-1.0F);
 
-  EXPECT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()), 5U);
+  EXPECT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()),
+            PassCount(5));
 
   EXPECT_EQ(buffers.color, (std::vector<float>{0.1F, 0.2F, 0.3F, 0.4F}));
   EXPECT_EQ(buffers.counts, (std::vector<float>{5.0F, 5.0F}));
@@ -426,7 +446,8 @@ TEST(TakeFilmsTest, LeavesTheBuffersWithoutAnyPass) {
   std::array<contract::film::HostFilm, 2> films;
   Buffers buffers(-1.0F);
 
-  EXPECT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()), 0U);
+  EXPECT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()),
+            PassCount(0));
 
   EXPECT_EQ(buffers.color, std::vector<float>(kMeans, -1.0F));
   EXPECT_EQ(buffers.counts, std::vector<float>(kPixels, -1.0F));
@@ -439,9 +460,11 @@ TEST(TakeFilmsTest, TakesEachFilmOnce) {
   WriteFilm(films.at(0), {4.0F, 4.0F, 8.0F, -4.0F}, 1);
   WriteFilm(films.at(1), {0.0F, 0.0F, 0.0F, 0.0F}, 3);
   Buffers buffers(-1.0F);
-  ASSERT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()), 4U);
+  ASSERT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()),
+            PassCount(4));
 
-  EXPECT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()), 0U);
+  EXPECT_EQ(contract::film::TakeFilms(films, TwoPixels(), buffers.View()),
+            PassCount(0));
 
   EXPECT_EQ(buffers.color, (std::vector<float>{1.0F, 1.0F, 2.0F, -1.0F}));
   EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
@@ -484,7 +507,7 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
   WriteFilm(film, {1.0F, 2.0F, 3.0F, 4.0F}, 4);
 
   const auto written = film.Write(
-      TwoPixels(), contract::film::PassRanges{{.first = 0, .end = 8}},
+      TwoPixels(), contract::film::PassRanges{Passes(0, 8)},
       [](std::span<float>) {
         return std::expected<void, base::core::Error>(
             std::unexpected(base::core::Error(
@@ -492,10 +515,10 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
       });
 
   EXPECT_FALSE(written.has_value());
-  std::uint32_t passes = 1;
+  PassCount passes(1);
   film.Read(
       [&](const contract::film::FilmView& view) { passes = view.passes; });
-  EXPECT_EQ(passes, 0U);
+  EXPECT_EQ(passes, PassCount(0));
 }
 
 // Every copy request is numbered, from 1. Two requests are numbered 1 and
@@ -513,18 +536,17 @@ TEST(CopyRequestTest, NumbersEveryRequest) {
 // Their passes count once each.
 TEST(PassRangesTest, MergesTouchingRangesInAnyOrder) {
   contract::film::PassRanges ranges;
-  ranges.Add({.first = 8, .end = 12});
-  ranges.Add({.first = 0, .end = 4});
-  ranges.Add({.first = 4, .end = 6});
-  ranges.Add({.first = 20, .end = 22});
+  ranges.Add(Passes(8, 12));
+  ranges.Add(Passes(0, 4));
+  ranges.Add(Passes(4, 6));
+  ranges.Add(Passes(20, 22));
 
-  EXPECT_EQ(ranges.passes(), 12U);
-  EXPECT_EQ(ranges, (contract::film::PassRanges{{.first = 0, .end = 6},
-                                                {.first = 8, .end = 12},
-                                                {.first = 20, .end = 22}}));
-  ranges.Add({.first = 6, .end = 8});
-  EXPECT_EQ(ranges, (contract::film::PassRanges{{.first = 0, .end = 12},
-                                                {.first = 20, .end = 22}}));
+  EXPECT_EQ(ranges.passes(), PassCount(12));
+  EXPECT_EQ(ranges, (contract::film::PassRanges{Passes(0, 6), Passes(8, 12),
+                                                Passes(20, 22)}));
+  ranges.Add(Passes(6, 8));
+  EXPECT_EQ(ranges,
+            (contract::film::PassRanges{Passes(0, 12), Passes(20, 22)}));
 }
 
 // A hand-off's memory follows the pass ranges its device film gains, batch
@@ -536,7 +558,7 @@ TEST(PassRangesTest, MergesTouchingRangesInAnyOrder) {
 // ranges the device rendered.
 TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
   contract::product::FrameParameters frame;
-  frame.samples_per_pixel = 0xFFFFFFFFU;
+  frame.samples_per_pixel = SampleCount(0xFFFFFFFFU);
   contract::film::HostFilm host;
   const contract::film::FilmLayout layout = TwoPixels();
   contract::film::FilmHandOff hand_off(frame, layout, host);
@@ -547,9 +569,7 @@ TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
 
   // The batches of one device of three, which take turns.
   for (const contract::film::PassBatch batch :
-       {contract::film::PassBatch{.first = 0, .end = 4},
-        contract::film::PassBatch{.first = 12, .end = 16},
-        contract::film::PassBatch{.first = 24, .end = 28}}) {
+       {Passes(0, 4), Passes(12, 16), Passes(24, 28)}) {
     ASSERT_TRUE(hand_off.AfterBatch(batch, copy).has_value());
   }
 
@@ -561,32 +581,31 @@ TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
       ranges = *view.ranges;
     }
   });
-  EXPECT_EQ(ranges, (contract::film::PassRanges{{.first = 0, .end = 4},
-                                                {.first = 12, .end = 16},
-                                                {.first = 24, .end = 28}}));
+  EXPECT_EQ(ranges, (contract::film::PassRanges{Passes(0, 4), Passes(12, 16),
+                                                Passes(24, 28)}));
 }
 
 // A stopped counter hands out no more passes. A device's loop ends after the
 // batch it renders, whatever passes are left. The case stops after 8 of 64
 // passes.
 TEST(PassCounterTest, HandsOutNothingOnceStopped) {
-  contract::pass::PassCounter passes(64);
+  contract::pass::PassCounter passes(SampleCount(64));
   contract::pass::BatchLog unrecorded;
-  std::uint32_t taken = 0;
+  PassCount taken;
   const std::expected<void, std::string> rendered =
-      passes.ForEachBatch(contract::pass::BatchSize::Fixed(4), unrecorded,
-                          [&](contract::film::PassBatch batch) {
+      passes.ForEachBatch(contract::pass::BatchSize::Fixed(PassCount(4)),
+                          unrecorded, [&](contract::film::PassBatch batch) {
                             taken += batch.size();
-                            if (taken == 8) {
+                            if (taken == PassCount(8)) {
                               passes.Stop();
                             }
                             return std::expected<void, std::string>();
                           });
 
   EXPECT_TRUE(rendered.has_value());
-  EXPECT_EQ(taken, 8U);
+  EXPECT_EQ(taken, PassCount(8));
   EXPECT_TRUE(passes.IsStopped());
-  EXPECT_TRUE(passes.Take(1).IsEmpty());
+  EXPECT_TRUE(passes.Take(PassCount(1)).IsEmpty());
 }
 
 // The sample of `pass` at `value`, one of a film's means. Samples differ
@@ -598,19 +617,23 @@ float SampleOf(std::uint32_t pass, std::size_t value) {
 // Renders `batch` into `film`, a film of TwoPixels that holds `held` passes,
 // as a device does. Each mean becomes the running mean of SampleOf over its
 // passes. Each pixel's count becomes the passes the film then holds.
-void RenderBatch(std::vector<float>& film, std::uint32_t held,
+void RenderBatch(std::vector<float>& film, PassCount held,
                  contract::film::PassBatch batch) {
   const std::span<float> means = std::span(film).subspan(kPixels);
-  for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
+  for (std::uint32_t pass = batch.first.Value(); pass < batch.end.Value();
+       ++pass) {
     const contract::film::PassCounts counts{
-        .before = held + (pass - batch.first), .batch = 1};
+        .before =
+            base::quantity::SamplesIn(held + (PassIndex(pass) - batch.first)),
+        .batch = SampleCount(1),
+    };
     for (std::size_t value = 0; value < means.size(); ++value) {
       means[value] = contract::film::UpdateMean(means[value],
                                                 SampleOf(pass, value), counts);
     }
   }
   std::ranges::fill(std::span(film).first(kPixels),
-                    static_cast<float>(held + batch.size()));
+                    static_cast<float>((held + batch.size()).Value()));
 }
 
 // The pass ranges of a take are exactly the passes its means average. Two
@@ -619,7 +642,7 @@ void RenderBatch(std::vector<float>& film, std::uint32_t held,
 // the mean of SampleOf over them. Together the takes hold every pass.
 TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
   constexpr std::uint32_t kPasses = 4096;
-  contract::pass::PassCounter passes(kPasses);
+  contract::pass::PassCounter passes(SampleCount{kPasses});
   contract::product::CopyRequest copies;
   contract::product::FrameParameters frame;
   frame.copies = &copies;
@@ -633,13 +656,13 @@ TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
       std::ranges::copy(film, into.begin());
       return std::expected<void, base::core::Error>();
     };
-    const std::expected<void, base::core::Error> rendered =
-        passes.ForEachBatch(contract::pass::BatchSize::Fixed(size), unrecorded,
-                            [&](contract::film::PassBatch batch)
-                                -> std::expected<void, base::core::Error> {
-                              RenderBatch(film, hand_off.passes(), batch);
-                              return hand_off.AfterBatch(batch, copy);
-                            });
+    const std::expected<void, base::core::Error> rendered = passes.ForEachBatch(
+        contract::pass::BatchSize::Fixed(PassCount(size)), unrecorded,
+        [&](contract::film::PassBatch batch)
+            -> std::expected<void, base::core::Error> {
+          RenderBatch(film, hand_off.passes(), batch);
+          return hand_off.AfterBatch(batch, copy);
+        });
     EXPECT_TRUE(rendered.has_value());
     EXPECT_TRUE(hand_off.AtTheEnd(copy).has_value());
   };
@@ -650,10 +673,11 @@ TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
     Buffers buffers(0.0F);
     const std::vector<float>& buffer = buffers.color;
     contract::film::PassRanges ranges;
-    const std::uint32_t merged =
+    const PassCount taken =
         contract::film::TakeFilms(films, layout, buffers.View(), &ranges);
-    ASSERT_EQ(ranges.passes(), merged);
+    ASSERT_EQ(ranges.passes(), taken);
     all.Add(ranges);
+    const std::uint32_t merged = taken.Value();
     if (merged == 0) {
       return;
     }
@@ -662,7 +686,8 @@ TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
     for (std::size_t value = 0; value < kMeans; ++value) {
       double sum = 0.0;
       for (const contract::film::PassBatch& range : ranges.ranges()) {
-        for (std::uint32_t pass = range.first; pass < range.end; ++pass) {
+        for (std::uint32_t pass = range.first.Value(); pass < range.end.Value();
+             ++pass) {
           sum += static_cast<double>(SampleOf(pass, value));
         }
       }
@@ -681,7 +706,7 @@ TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
   }
 
   check();
-  EXPECT_EQ(all, (contract::film::PassRanges{{.first = 0, .end = kPasses}}));
+  EXPECT_EQ(all, (contract::film::PassRanges{Passes(0, kPasses)}));
 }
 
 // Tells the devices of a test when a partial film is due. It calls `ask`
@@ -713,11 +738,12 @@ class EveryFewBatches final : public contract::product::FilmSchedule {
 double MeanOf(const contract::film::PassRanges& ranges, std::size_t value) {
   double sum = 0.0;
   for (const contract::film::PassBatch& range : ranges.ranges()) {
-    for (std::uint32_t pass = range.first; pass < range.end; ++pass) {
+    for (std::uint32_t pass = range.first.Value(); pass < range.end.Value();
+         ++pass) {
       sum += static_cast<double>(SampleOf(pass, value));
     }
   }
-  return sum / static_cast<double>(ranges.passes());
+  return sum / static_cast<double>(ranges.passes().Value());
 }
 
 // Partial films fold to the mean of every pass, weighted by their counts. Two
@@ -732,7 +758,7 @@ double MeanOf(const contract::film::PassRanges& ranges, std::size_t value) {
 //   of the merges.
 TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   constexpr std::uint32_t kPasses = 4096;
-  contract::pass::PassCounter passes(kPasses);
+  contract::pass::PassCounter passes(SampleCount{kPasses});
   contract::product::CopyRequest requests;
   contract::product::FrameParameters frame;
   frame.copies = &requests;
@@ -749,13 +775,13 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
       std::ranges::copy(film, into.begin());
       return std::expected<void, base::core::Error>();
     };
-    const std::expected<void, base::core::Error> rendered =
-        passes.ForEachBatch(contract::pass::BatchSize::Fixed(size), unrecorded,
-                            [&](contract::film::PassBatch batch)
-                                -> std::expected<void, base::core::Error> {
-                              RenderBatch(film, hand_off.passes(), batch);
-                              return hand_off.AfterBatch(batch, copy);
-                            });
+    const std::expected<void, base::core::Error> rendered = passes.ForEachBatch(
+        contract::pass::BatchSize::Fixed(PassCount(size)), unrecorded,
+        [&](contract::film::PassBatch batch)
+            -> std::expected<void, base::core::Error> {
+          RenderBatch(film, hand_off.passes(), batch);
+          return hand_off.AfterBatch(batch, copy);
+        });
     EXPECT_TRUE(rendered.has_value());
     EXPECT_TRUE(hand_off.AtTheEnd(copy).has_value());
   };
@@ -764,7 +790,7 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   std::mutex folding;
   Buffers folded(0.0F);
   contract::film::PassRanges folded_ranges;
-  std::uint32_t folded_passes = 0;
+  PassCount folded_passes;
   std::uint64_t partial_films = 0;
   const contract::pass::FilmSink send =
       [&](const contract::film::FilmBuffers& film,
@@ -773,7 +799,7 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
         ++partial_films;
         ASSERT_EQ(film.vars.size(), 1U);
         for (const float count : film.counts) {
-          EXPECT_EQ(count, static_cast<float>(ranges.passes()));
+          EXPECT_EQ(count, static_cast<float>(ranges.passes().Value()));
         }
         for (std::size_t value = 0; value < kMeans; ++value) {
           EXPECT_NEAR(film.vars.front().pixels[value], MeanOf(ranges, value),
@@ -805,9 +831,8 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   static_cast<void>(partial.Take(send));
 
   EXPECT_GT(partial_films, 1U);
-  EXPECT_EQ(folded_passes, kPasses);
-  EXPECT_EQ(folded_ranges,
-            (contract::film::PassRanges{{.first = 0, .end = kPasses}}));
+  EXPECT_EQ(folded_passes, PassCount(kPasses));
+  EXPECT_EQ(folded_ranges, (contract::film::PassRanges{Passes(0, kPasses)}));
   EXPECT_EQ(folded.counts,
             std::vector<float>(kPixels, static_cast<float>(kPasses)));
   for (std::size_t value = 0; value < kMeans; ++value) {
@@ -828,12 +853,10 @@ TEST(HostFilmTest, AddsAHandOverToWhatItHolds) {
       return std::expected<void, base::core::Error>();
     };
   };
-  ASSERT_TRUE(film.Add(TwoPixels(),
-                       contract::film::PassRanges{{.first = 0, .end = 1}},
+  ASSERT_TRUE(film.Add(TwoPixels(), contract::film::PassRanges{Passes(0, 1)},
                        filled(1.0F, 4.0F))
                   .has_value());
-  ASSERT_TRUE(film.Add(TwoPixels(),
-                       contract::film::PassRanges{{.first = 1, .end = 4}},
+  ASSERT_TRUE(film.Add(TwoPixels(), contract::film::PassRanges{Passes(1, 4)},
                        filled(3.0F, 0.0F))
                   .has_value());
   std::vector<float> means;
@@ -842,12 +865,12 @@ TEST(HostFilmTest, AddsAHandOverToWhatItHolds) {
     means.assign(view.means.begin(), view.means.end());
     ranges = *view.ranges;
   });
-  std::uint64_t left = 1;
+  PassCount left(1);
   film.Read([&](const contract::film::FilmView& view) { left = view.passes; });
 
   EXPECT_EQ(means, FilmOf({4.0F, 4.0F}, std::vector<float>(kMeans, 1.0F)));
-  EXPECT_EQ(ranges, (contract::film::PassRanges{{.first = 0, .end = 4}}));
-  EXPECT_EQ(left, 0U);
+  EXPECT_EQ(ranges, (contract::film::PassRanges{Passes(0, 4)}));
+  EXPECT_EQ(left, PassCount(0));
 }
 
 // A device copies its device film once per copy request, after the batch
@@ -866,12 +889,12 @@ TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
     return std::expected<void, base::core::Error>();
   };
 
-  ASSERT_TRUE(hand_off.AfterBatch({.first = 0, .end = 2}, copy).has_value());
+  ASSERT_TRUE(hand_off.AfterBatch(Passes(0, 2), copy).has_value());
   const int unasked = copied;
   copies.Raise();
-  ASSERT_TRUE(hand_off.AfterBatch({.first = 2, .end = 4}, copy).has_value());
+  ASSERT_TRUE(hand_off.AfterBatch(Passes(2, 4), copy).has_value());
   const int answered = copied;
-  ASSERT_TRUE(hand_off.AfterBatch({.first = 4, .end = 6}, copy).has_value());
+  ASSERT_TRUE(hand_off.AfterBatch(Passes(4, 6), copy).has_value());
 
   EXPECT_EQ(unasked, 0);
   EXPECT_EQ(answered, 1);
@@ -883,10 +906,10 @@ TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
 // from pass 6.
 TEST(ResumedPassCounterTest, TakesThePassesAfterAHeldStart) {
   contract::pass::PassCounter passes(
-      10, contract::film::PassRanges{{.first = 0, .end = 6}}, nullptr);
+      SampleCount(10), contract::film::PassRanges{Passes(0, 6)}, nullptr);
 
   EXPECT_EQ(TakeAll(passes, 3), (Batches{{6, 9}, {9, 10}}));
-  EXPECT_EQ(passes.taken(), 10U);
+  EXPECT_EQ(passes.taken(), PassCount(10));
 }
 
 // A resumed counter takes the gaps between held ranges in batches that never
@@ -894,23 +917,21 @@ TEST(ResumedPassCounterTest, TakesThePassesAfterAHeldStart) {
 // taken, every pass reads as taken.
 TEST(ResumedPassCounterTest, TakesTheGapsWithoutSpanningAHeldPass) {
   contract::pass::PassCounter passes(
-      16,
-      contract::film::PassRanges{{.first = 0, .end = 4},
-                                 {.first = 8, .end = 12}},
+      SampleCount(16), contract::film::PassRanges{Passes(0, 4), Passes(8, 12)},
       nullptr);
 
   EXPECT_EQ(TakeAll(passes, 3), (Batches{{4, 7}, {7, 8}, {12, 15}, {15, 16}}));
-  EXPECT_EQ(passes.taken(), 16U);
+  EXPECT_EQ(passes.taken(), PassCount(16));
 }
 
 // A product that its checkpoint holds whole renders no pass. The counter
 // takes nothing.
 TEST(ResumedPassCounterTest, TakesNothingWhenEveryPassIsHeld) {
   contract::pass::PassCounter passes(
-      8, contract::film::PassRanges{{.first = 0, .end = 8}}, nullptr);
+      SampleCount(8), contract::film::PassRanges{Passes(0, 8)}, nullptr);
 
   EXPECT_EQ(TakeAll(passes, 4), Batches{});
-  EXPECT_EQ(passes.taken(), 8U);
+  EXPECT_EQ(passes.taken(), PassCount(8));
 }
 
 // The passes of the resume tests' product, enough for many batches of each
@@ -953,9 +974,10 @@ void RenderResumed(contract::pass::PassCounter& passes,
   contract::film::PassRanges ranges;
   contract::pass::BatchLog unrecorded;
   const std::expected<void, std::string> result = passes.ForEachBatch(
-      contract::pass::BatchSize::Fixed(size), unrecorded,
+      contract::pass::BatchSize::Fixed(PassCount(size)), unrecorded,
       [&](contract::film::PassBatch batch) {
-        for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
+        for (std::uint32_t pass = batch.first.Value(); pass < batch.end.Value();
+             ++pass) {
           tally.at(pass).fetch_add(1);
           for (std::size_t value = 0; value < sums.size(); ++value) {
             sums.at(value) += static_cast<double>(SampleOf(pass, value));
@@ -971,7 +993,7 @@ void RenderResumed(contract::pass::PassCounter& passes,
   EXPECT_TRUE(film.Write(layout, ranges,
                          [&](std::span<float> into) {
                            const auto count =
-                               static_cast<double>(ranges.passes());
+                               static_cast<double>(ranges.passes().Value());
                            std::ranges::fill(into.first(kPixels),
                                              static_cast<float>(count));
                            std::ranges::transform(
@@ -988,7 +1010,7 @@ void RenderResumed(contract::pass::PassCounter& passes,
 // `means`, which average the passes of `held`.
 void WriteHeld(contract::film::HostFilm& film, const std::vector<float>& means,
                const contract::film::PassRanges& held) {
-  const auto count = static_cast<float>(held.passes());
+  const auto count = static_cast<float>(held.passes().Value());
   const std::vector<float> floats = FilmOf({count, count}, means);
   EXPECT_TRUE(film.Write(TwoPixels(), held,
                          [&](std::span<float> into) {
@@ -1010,7 +1032,8 @@ void WriteHeld(contract::film::HostFilm& film, const std::vector<float>& means,
 std::vector<float> Resume(const std::vector<float>& means,
                           const contract::film::PassRanges& held, Tally& tally,
                           contract::film::PassRanges& merged) {
-  contract::pass::PassCounter passes(kResumedPasses, held, nullptr);
+  contract::pass::PassCounter passes(SampleCount(kResumedPasses), held,
+                                     nullptr);
   std::array<contract::film::HostFilm, 3> films;
   WriteHeld(films.at(2), means, held);
   StopAfter never;
@@ -1040,12 +1063,11 @@ void ExpectEveryPassOnce(const Tally& tally,
     const int after = tally.at(pass).load();
     const bool was_held = std::ranges::any_of(
         held.ranges(), [pass](const contract::film::PassBatch& range) {
-          return range.first <= pass && pass < range.end;
+          return range.first <= PassIndex(pass) && PassIndex(pass) < range.end;
         });
     EXPECT_EQ(after, was_held ? 0 : 1) << "pass " << pass;
   }
-  EXPECT_EQ(merged,
-            (contract::film::PassRanges{{.first = 0, .end = kResumedPasses}}));
+  EXPECT_EQ(merged, (contract::film::PassRanges{Passes(0, kResumedPasses)}));
   for (std::size_t value = 0; value < means.size(); ++value) {
     const double expected = EveryPassMean(value);
     EXPECT_NEAR(means.at(value), expected, expected * 1e-5) << value;
@@ -1057,7 +1079,7 @@ void ExpectEveryPassOnce(const Tally& tally,
 // films become the checkpoint. The resumed run renders every other pass
 // once, and merges into the image of a run that never stopped.
 TEST(ResumeTest, ASuspendedProductResumesToTheImageOfOneThatNeverStopped) {
-  contract::pass::PassCounter first(kResumedPasses);
+  contract::pass::PassCounter first(SampleCount{kResumedPasses});
   std::array<contract::film::HostFilm, 2> suspended;
   Tally before{};
   StopAfter suspend{.batches = 40};
@@ -1071,8 +1093,8 @@ TEST(ResumeTest, ASuspendedProductResumesToTheImageOfOneThatNeverStopped) {
   contract::film::PassRanges held;
   static_cast<void>(contract::film::TakeFilms(suspended, TwoPixels(),
                                               checkpoint.View(), &held));
-  ASSERT_GT(held.passes(), 0U);
-  ASSERT_LT(held.passes(), kResumedPasses);
+  ASSERT_GT(held.passes(), PassCount(0));
+  ASSERT_LT(held.passes(), PassCount(kResumedPasses));
 
   Tally after{};
   contract::film::PassRanges merged;
@@ -1088,20 +1110,21 @@ TEST(ResumeTest, ASuspendedProductResumesToTheImageOfOneThatNeverStopped) {
 // once, between and after the held ranges.
 TEST(ResumeTest, ACrashedProductResumesToTheImageOfOneThatNeverStopped) {
   const contract::film::PassRanges held{
-      {.first = 0, .end = 300},
-      {.first = 305, .end = 900},
-      {.first = 911, .end = 1200},
+      Passes(0, 300),
+      Passes(305, 900),
+      Passes(911, 1200),
   };
   std::vector<float> checkpoint(kMeans, 0.0F);
   for (std::size_t value = 0; value < checkpoint.size(); ++value) {
     double sum = 0.0;
     for (const contract::film::PassBatch& range : held.ranges()) {
-      for (std::uint32_t pass = range.first; pass < range.end; ++pass) {
+      for (std::uint32_t pass = range.first.Value(); pass < range.end.Value();
+           ++pass) {
         sum += static_cast<double>(SampleOf(pass, value));
       }
     }
     checkpoint.at(value) =
-        static_cast<float>(sum / static_cast<double>(held.passes()));
+        static_cast<float>(sum / static_cast<double>(held.passes().Value()));
   }
 
   Tally after{};

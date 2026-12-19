@@ -36,6 +36,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -90,10 +92,11 @@ struct ProductFrameState {
   enum class Told : std::uint8_t { kNo, kYes };
   Told ended = Told::kNo;
   // Where each render node's next rate on the product is measured from, by
-  // render node number. It is the time of the render node's first block,
+  // the render node's id. It is the time of the render node's first block,
   // then of its last film folded whole. No entry exists before the first
   // block.
-  std::map<std::uint32_t, std::chrono::steady_clock::time_point> since;
+  std::map<base::quantity::RenderNodeId, std::chrono::steady_clock::time_point>
+      since;
   // The "Rendering <file>" phase, and the progress that counts into it,
   // from the frame's start.
   std::unique_ptr<base::diagnostic::ProgressPhase> phase;
@@ -102,7 +105,8 @@ struct ProductFrameState {
   // Whether every pass of the product is folded.
   [[nodiscard]] bool IsDone() const {
     return product_film != nullptr &&
-           product_film->folded().passes() >= product.samples_per_pixel;
+           product_film->folded().passes() >=
+               base::quantity::PassesOf(product.samples_per_pixel);
   }
 };
 
@@ -111,7 +115,7 @@ struct ProductFrameState {
 std::expected<std::vector<std::unique_ptr<ProductFrameState>>,
               base::core::Error>
 ProductFramesOf(std::vector<contract::product::RenderProduct> products,
-                std::uint32_t frame);
+                base::quantity::FrameIndex frame);
 
 // The checkpoint's frame at `time_code`, whose product frames are
 // `product_frames`. CheckpointProductOf takes each product.

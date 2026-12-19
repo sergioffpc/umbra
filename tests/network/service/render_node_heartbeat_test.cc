@@ -30,7 +30,9 @@
 
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
@@ -38,6 +40,7 @@
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
@@ -52,6 +55,23 @@ namespace {
 
 using ::umbra::network::transport::MessageKind;
 using ::umbra::network::transport::ReceiveStatus;
+
+// The product frame of product number `product` of frame `frame`.
+protocol::ProductFrame ProductFrameOf(std::uint32_t frame,
+                                      std::uint32_t product) {
+  return {
+      .frame = base::quantity::FrameIndex(frame),
+      .product = base::quantity::ProductIndex(product),
+  };
+}
+
+// The batch of the passes from `first` up to, and not including, `end`.
+contract::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
+  return {
+      .first = base::quantity::PassIndex(first),
+      .end = base::quantity::PassIndex(end),
+  };
+}
 
 // The number of passes of the frame's one product.
 constexpr std::uint32_t kPasses = 4;
@@ -87,9 +107,9 @@ class TakingStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
-      std::uint32_t /*number*/,
+      base::quantity::FrameIndex /*number*/,
       std::optional<base::quantity::TimeCode> /*time_code*/) override {
-    feed_ = passes_->FeedOf(0);
+    feed_ = passes_->FeedOf(base::quantity::ProductIndex(0));
     return std::vector<std::string>{"/beauty"};
   }
 
@@ -103,10 +123,12 @@ class TakingStage final : public NodeStage {
       return std::unexpected(
           base::core::Error(base::core::ErrorCode::kInternal, "no feed"));
     }
-    contract::pass::PassCounter counter(kPasses, *feed_);
+    contract::pass::PassCounter counter(base::quantity::SampleCount(kPasses),
+                                        *feed_);
     contract::pass::BatchLog unrecorded;
     return counter.ForEachBatch(
-        contract::pass::BatchSize::Fixed(1), unrecorded,
+        contract::pass::BatchSize::Fixed(base::quantity::PassCount(1)),
+        unrecorded,
         [](contract::film::PassBatch)
             -> std::expected<void, base::core::Error> { return {}; });
   }
@@ -141,7 +163,10 @@ transport::Received Next(transport::Connection& connection) {
 TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   transport::ConnectionPair pair = transport::MakeConnectionPair();
   transport::Link link{
-      .session = 1, .peer = {}, .control = std::move(pair.render_node)};
+      .render_node = base::quantity::RenderNodeId{1},
+      .peer = {},
+      .control = std::move(pair.render_node),
+  };
   SteppedClock clock;
   RunEnd end = RunEnd::kCoordinatorNodeLost;
   std::thread serving([&] {
@@ -159,12 +184,14 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
         clock.AsClock());
   });
   transport::Connection& coordinator_node = *pair.coordinator_node;
-  ASSERT_TRUE(protocol::Send(coordinator_node,
-                             protocol::RunMessage{.scene = "scene.usda",
-                                                  .settings = "/Render/final",
-                                                  .time_codes = {std::nullopt},
-                                                  .current_frame = 0})
-                  .has_value());
+  ASSERT_TRUE(
+      protocol::Send(
+          coordinator_node,
+          protocol::RunMessage{.scene = "scene.usda",
+                               .settings = "/Render/final",
+                               .time_codes = {std::nullopt},
+                               .current_frame = base::quantity::FrameIndex(0)})
+          .has_value());
 
   // The coordinator node accepts the render node's join and announces the
   // frame. At the first block request, the coordinator node sends every pass of
@@ -182,36 +209,37 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
       joined = true;
       ASSERT_TRUE(
           coordinator_node.Send(MessageKind::kAccepted, {}).has_value());
-      ASSERT_TRUE(protocol::Send(
-                      coordinator_node,
-                      protocol::FrameAnnouncement{
-                          .frame = 0, .time_code = {}, .products = {"/beauty"}})
+      ASSERT_TRUE(protocol::Send(coordinator_node,
+                                 protocol::FrameAnnouncement{
+                                     .frame = base::quantity::FrameIndex(0),
+                                     .time_code = {},
+                                     .products = {"/beauty"}})
                       .has_value());
     } else if (received.kind == MessageKind::kBlockRequest && !handed) {
       handed = true;
-      const protocol::ProductFrame product{.frame = 0, .product = 0};
+      const protocol::ProductFrame product = ProductFrameOf(0, 0);
       ASSERT_TRUE(
           protocol::Send(coordinator_node,
                          protocol::PassBlock{
                              .product = product,
-                             .passes = {.first = 0, .end = kPasses},
+                             .passes = BatchOf(0, kPasses),
                              .film_interval = protocol::kFirstFilmInterval})
               .has_value());
       ASSERT_TRUE(
           protocol::Send(coordinator_node,
                          protocol::PassBlock{
                              .product = product,
-                             .passes = {.first = 0, .end = 0},
+                             .passes = BatchOf(0, 0),
                              .film_interval = protocol::kFirstFilmInterval})
               .has_value());
     } else if (received.kind == MessageKind::kHeartbeat) {
       const auto beat = protocol::ReadHeartbeat(received.payload);
       ASSERT_TRUE(beat.has_value()) << beat.error().message();
-      EXPECT_EQ(beat->frame, 0U);
+      EXPECT_EQ(beat->frame.Value(), 0U);
       // Once the frame has begun, a heartbeat holds one count per product.
       if (!beat->finished.empty()) {
         ASSERT_EQ(beat->finished.size(), 1U);
-        heard.push_back(beat->finished.front());
+        heard.push_back(beat->finished.front().Value());
       }
     }
   }

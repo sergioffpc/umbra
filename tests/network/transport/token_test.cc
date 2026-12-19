@@ -37,6 +37,7 @@
 #include "in_memory_transport.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -74,7 +75,7 @@ ClusterToken TokenOf(std::string_view text) {
 Greeting ThisHello() {
   return {
       .role = kControlRole,
-      .session = 0,
+      .render_node = base::quantity::kNoRenderNode,
       .build = ThisBuild(),
   };
 }
@@ -120,7 +121,7 @@ TEST(ClusterTokenTest, RefusesATokenThatIsNotOne) {
 
 // A render node that holds the coordinator node's token joins, as every render
 // node of an open cluster does. The coordinator node's Link has the render
-// node's session id.
+// node's id.
 TEST(ClusterTokenTest, JoinsWithTheRightToken) {
   InMemoryNetwork network(TokenOf(kTokenText));
   const auto render_node =
@@ -129,7 +130,7 @@ TEST(ClusterTokenTest, JoinsWithTheRightToken) {
   const auto accepted = network.Accept(kNow);
   ASSERT_TRUE(accepted.has_value()) << accepted.error().message();
   ASSERT_TRUE(accepted->has_value());
-  EXPECT_EQ((*accepted)->session, render_node->session);
+  EXPECT_EQ((*accepted)->render_node, render_node->render_node);
 }
 
 // Two ends without a token connect, as in any open cluster. The coordinator

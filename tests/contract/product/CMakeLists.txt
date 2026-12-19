@@ -11,4 +11,5 @@ umbra_add_test(
   settings_products_test.cc
   DEPENDS
   base::core
+  base::quantity
   contract::product)

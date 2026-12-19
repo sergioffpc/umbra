@@ -51,6 +51,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -98,8 +99,8 @@ struct CoreGroup {
 
 // The CPUs of one NUMA node.
 struct CpuNode {
-  // The node's number in sysfs.
-  int node = 0;
+  // The node, by its number in sysfs.
+  quantity::NumaNode node{};
   // The model name, such as "AMD Ryzen Threadripper PRO 3975WX". The arm64
   // kernel gives no model name. There the name comes from the implementer
   // and part numbers, such as "ARM Neoverse-V2". An unknown part gives the
@@ -152,7 +153,8 @@ struct CpuNode {
 // It returns nothing too for other text: empty, negative, or past int's
 // range. A GPU's node is the one its PCIe link attaches to. The GPU's
 // transfers reach that node's memory without crossing the interconnect.
-[[nodiscard]] std::optional<int> ParseNumaNode(std::string_view text);
+[[nodiscard]] std::optional<base::quantity::NumaNode> ParseNumaNode(
+    std::string_view text);
 
 }  // namespace umbra::base::machine
 

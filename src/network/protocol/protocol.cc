@@ -48,6 +48,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -125,8 +126,8 @@ void PutProduct(WireWriter& out, ProductFrame product) {
 
 ProductFrame GetProduct(WireReader& wire) {
   ProductFrame product;
-  product.frame = wire.Get<std::uint32_t>();
-  product.product = wire.Get<std::uint32_t>();
+  product.frame = wire.Get<base::quantity::FrameIndex>();
+  product.product = wire.Get<base::quantity::ProductIndex>();
   return product;
 }
 
@@ -355,7 +356,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   WireWriter out;
   out.Put(heartbeat.frame);
   out.Put<std::uint64_t>(heartbeat.finished.size());
-  for (const std::uint32_t finished : heartbeat.finished) {
+  for (const base::quantity::PassCount finished : heartbeat.finished) {
     out.PutPasses(finished);
   }
   out.Put<std::uint64_t>(heartbeat.devices.size());
@@ -447,7 +448,7 @@ std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
   for (std::uint64_t index = 0; index < frames && !wire.HasFailed(); ++index) {
     run.time_codes.push_back(GetTimeCode(wire));
   }
-  run.current_frame = wire.Get<std::uint32_t>();
+  run.current_frame = wire.Get<base::quantity::FrameIndex>();
   return Whole(wire, std::move(run), MessageKind::kRun);
 }
 
@@ -486,7 +487,7 @@ std::expected<FrameAnnouncement, Error> ReadFrame(
     std::span<const std::byte> payload) {
   WireReader wire(payload);
   FrameAnnouncement frame;
-  frame.frame = wire.Get<std::uint32_t>();
+  frame.frame = wire.Get<base::quantity::FrameIndex>();
   frame.time_code = GetTimeCode(wire);
   const std::uint64_t products = wire.GetCount(kStringBytes);
   for (std::uint64_t index = 0; index < products && !wire.HasFailed();
@@ -500,7 +501,7 @@ std::expected<CommittedFrame, Error> ReadCommitted(
     std::span<const std::byte> payload) {
   WireReader wire(payload);
   CommittedFrame committed;
-  committed.frame = wire.Get<std::uint32_t>();
+  committed.frame = wire.Get<base::quantity::FrameIndex>();
   const std::uint64_t devices = wire.GetCount(kCommitBytes);
   for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
     DeviceCommit& device = committed.devices.emplace_back();
@@ -523,7 +524,7 @@ std::expected<PassRequest, Error> ReadPassRequest(
     std::span<const std::byte> payload) {
   WireReader wire(payload);
   PassRequest request;
-  request.frame = wire.Get<std::uint32_t>();
+  request.frame = wire.Get<base::quantity::FrameIndex>();
   return Whole(wire, request, MessageKind::kBlockRequest);
 }
 
@@ -531,8 +532,8 @@ std::expected<PassBlock, Error> ReadBlock(std::span<const std::byte> payload) {
   WireReader wire(payload);
   PassBlock block;
   block.product = GetProduct(wire);
-  block.passes.first = wire.Get<std::uint32_t>();
-  block.passes.end = wire.Get<std::uint32_t>();
+  block.passes.first = wire.Get<base::quantity::PassIndex>();
+  block.passes.end = wire.Get<base::quantity::PassIndex>();
   const std::chrono::nanoseconds film_interval = GetDuration(wire);
   block.film_interval = film_interval;
   // T must be above 0, and a time that a count of nanoseconds holds. The
@@ -585,7 +586,7 @@ std::expected<NodeHeartbeat, Error> ReadHeartbeat(
     std::span<const std::byte> payload) {
   WireReader wire(payload);
   NodeHeartbeat heartbeat;
-  heartbeat.frame = wire.Get<std::uint32_t>();
+  heartbeat.frame = wire.Get<base::quantity::FrameIndex>();
   const std::uint64_t products = wire.GetCount(kCountBytes);
   for (std::uint64_t index = 0; index < products && !wire.HasFailed();
        ++index) {
@@ -607,8 +608,8 @@ std::expected<FilmHead, Error> ReadFilmHead(
   head.ranges.Reserve(static_cast<std::size_t>(ranges));
   for (std::uint64_t index = 0; index < ranges && !wire.HasFailed(); ++index) {
     const contract::film::PassBatch range{
-        .first = wire.Get<std::uint32_t>(),
-        .end = wire.Get<std::uint32_t>(),
+        .first = wire.Get<base::quantity::PassIndex>(),
+        .end = wire.Get<base::quantity::PassIndex>(),
     };
     if (range.end <= range.first) {
       wire.Fail();

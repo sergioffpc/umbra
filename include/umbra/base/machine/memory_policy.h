@@ -30,6 +30,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -54,7 +55,7 @@ struct MemoryPolicy {
 // Docker's default seccomp profile refuses it without CAP_SYS_NICE, for
 // one.
 [[nodiscard]] std::expected<MemoryPolicy, core::Error> BindThreadMemory(
-    int node);
+    quantity::NumaNode node);
 
 // Gives the calling thread back `policy`, which BindThreadMemory saved.
 void RestoreThreadMemory(const MemoryPolicy& policy);
@@ -64,7 +65,8 @@ void RestoreThreadMemory(const MemoryPolicy& policy);
 // logs use it to check that memory lies where a device meant it to. Fails
 // with kUnavailable when the kernel cannot tell, and names the kernel's
 // reason.
-[[nodiscard]] std::expected<int, core::Error> NodeOfPage(const void* address);
+[[nodiscard]] std::expected<quantity::NumaNode, core::Error> NodeOfPage(
+    const void* address);
 
 }  // namespace umbra::base::machine
 

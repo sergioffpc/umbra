@@ -27,6 +27,13 @@
 namespace umbra::device::validation::internal {
 namespace {
 
+// Returns the test of an index that a prim holds: whether it reaches beyond
+// the `count` values it indexes.
+auto NotBelow(std::size_t count) {
+  // NOLINTNEXTLINE(umbra-unit-identity): prim data, as the devices read it.
+  return [count](std::uint32_t index) { return index >= count; };
+}
+
 // What the primvars of a mesh are counted against.
 struct MeshShape {
   // The points of each motion sample. A per-vertex primvar has this many
@@ -65,8 +72,7 @@ Checked CheckCorners(const contract::prim::Primvar& primvar, std::size_t count,
         "{}: primvar {} has {} corner indices, for {} triangles", owner,
         primvar.name, primvar.indices.size(), shape.triangles));
   }
-  const auto bad = std::ranges::find_if(
-      primvar.indices, [count](std::uint32_t index) { return index >= count; });
+  const auto bad = std::ranges::find_if(primvar.indices, NotBelow(count));
   if (bad != primvar.indices.end()) {
     return Inconsistent(std::format("{}: primvar {} indexes value {}, of {}",
                                     owner, primvar.name, *bad, count));
@@ -206,9 +212,7 @@ Checked CheckTriangles(const contract::prim::Prototype& prototype,
                        std::string_view owner) {
   const std::size_t points = prototype.points.front().size();
   for (const contract::prim::Triangle& triangle : prototype.triangles) {
-    if (std::ranges::any_of(triangle, [points](std::uint32_t index) {
-          return index >= points;
-        })) {
+    if (std::ranges::any_of(triangle, NotBelow(points))) {
       return Inconsistent(std::format(
           "{}: a triangle indexes a point not below {}", owner, points));
     }
@@ -258,9 +262,7 @@ Checked CheckMaterials(const contract::prim::Prototype& prototype,
                     per_triangle.size(), triangles));
   }
   const std::size_t count = prototype.materials.size();
-  if (std::ranges::any_of(per_triangle, [count](std::uint32_t index) {
-        return index >= count;
-      })) {
+  if (std::ranges::any_of(per_triangle, NotBelow(count))) {
     return Inconsistent(
         std::format("{}: a triangle's material not below {}", owner, count));
   }

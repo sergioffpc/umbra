@@ -32,10 +32,12 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "devices.h"
 #include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/device/gpu/module.h"
@@ -168,8 +170,7 @@ std::string NameColumn(std::string_view name) {
 void AppendCpu(const CpuNode& node, const Hardware& hardware,
                std::string& text) {
   std::format_to(std::back_inserter(text), "{}{}\n",
-                 NameColumn(DeviceName(DeviceKind::kCpu, node.node)),
-                 node.model);
+                 NameColumn(DeviceName(node.node)), node.model);
   std::format_to(std::back_inserter(text),
                  "{}NUMA node {}: {} cores, {} threads, {}\n", kIndent,
                  node.node, node.cores, node.threads, node.memory_bytes);
@@ -238,8 +239,8 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
     return;
   }
   std::format_to(std::back_inserter(text), "{}{} (sm_{}{})\n",
-                 NameColumn(DeviceName(DeviceKind::kGpu, gpu.ordinal)),
-                 gpu.name, gpu.sm_major, gpu.sm_minor);
+                 NameColumn(DeviceName(gpu.ordinal)), gpu.name, gpu.sm_major,
+                 gpu.sm_minor);
   std::format_to(std::back_inserter(text), "{}{}", kIndent, gpu.memory_bytes);
   if (gpu.numa_node.has_value()) {
     std::format_to(std::back_inserter(text), ", NUMA node {}", *gpu.numa_node);
@@ -279,9 +280,9 @@ void AppendGpus(const Hardware& hardware, std::string& text) {
 // hold the device.
 std::string DeviceSummary(const Hardware& hardware,
                           const RenderDevice& device) {
-  if (device.kind == DeviceKind::kCpu) {
-    const auto node =
-        std::ranges::find(hardware.cpus, device.index, &CpuNode::node);
+  if (const auto* const numa =
+          std::get_if<base::quantity::NumaNode>(&device.id)) {
+    const auto node = std::ranges::find(hardware.cpus, *numa, &CpuNode::node);
     return node == hardware.cpus.end()
                ? std::string()
                : std::format("{}, {} threads", node->model, node->threads);
@@ -289,8 +290,9 @@ std::string DeviceSummary(const Hardware& hardware,
   if (!hardware.gpus.has_value()) {
     return {};
   }
-  const auto gpu =
-      std::ranges::find(hardware.gpus->gpus, device.index, &GpuDevice::ordinal);
+  const auto gpu = std::ranges::find(
+      hardware.gpus->gpus, std::get<base::quantity::CudaOrdinal>(device.id),
+      &GpuDevice::ordinal);
   return gpu == hardware.gpus->gpus.end()
              ? std::string()
              : std::format("{}, {}", gpu->name, gpu->memory_bytes);
