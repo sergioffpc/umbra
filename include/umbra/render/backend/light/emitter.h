@@ -361,6 +361,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum SpectrumOf(
     const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
   const spectrum::SampledSpectrum color = spectrum::Uplift(
       emitter.light, spectrum::SpectralKind::kIlluminant, wavelengths, tables);
+  // A blackbody at the white temperature tints by 1, so no tint is computed.
   return emitter.blackbody.temperature == spectrum::kWhiteTemperature
              ? color
              : color * spectrum::TintAt(emitter.blackbody, wavelengths);

@@ -656,7 +656,7 @@ TEST_F(PrimCheckTest, PassesAnUpdateOfEachMember) {
                                   contract::prim::ChangeFlags::kMaterials));
   contract::prim::Prototype emitting = EmptyUpdate();
   contract::prim::Emission emission;
-  emission.intensity = 10.0F;
+  emission.intensity = base::quantity::Nits<float>(10.0F);
   emitting.emission = emission;
   ExpectPassed(Update(emitting, contract::prim::ChangeFlags::kEmission));
   contract::prim::Prototype remeshed = QuadPrototype();
@@ -922,9 +922,14 @@ class LightCheckTest : public ::testing::Test {
   alignas(contract::prim::kBufferAlignment)
       std::array<base::math::Transformd<base::math::Light, base::math::World>,
                  1> transforms_{};
-  // Ones, for tilt factors, IES candelas, and primvar values.
+  // Ones, for tilt factors and primvar values.
   alignas(contract::prim::kBufferAlignment) std::array<float, 4> numbers_ = {
       1.0F, 1.0F, 1.0F, 1.0F};
+  // The candelas of an IES profile, of 1 cd each.
+  alignas(contract::prim::kBufferAlignment)
+      std::array<base::quantity::Candelas<float>, 2> candelas_ = {
+          base::quantity::Candelas<float>(1.0F),
+          base::quantity::Candelas<float>(1.0F)};
   // The angles of an IES profile.
   alignas(contract::prim::kBufferAlignment)
       std::array<base::quantity::Radians<float>, 2> angles_ = {
@@ -1000,7 +1005,7 @@ TEST_F(LightCheckTest, FailsAnIesProfileOfTooFewCandelas) {
   light.ies_profile = contract::prim::IesProfile{
       .vertical_angles = std::span(angles_).first(2),
       .horizontal_angles = std::span(angles_).first(1),
-      .candelas = std::span(numbers_).first(1),
+      .candelas = std::span(candelas_).first(1),
   };
   const std::array<contract::prim::Light, 1> lights = {light};
   ExpectInconsistent(
@@ -1017,7 +1022,7 @@ TEST_F(LightCheckTest, PassesAnIesProfileThatFillsItsAngles) {
   light.ies_profile = contract::prim::IesProfile{
       .vertical_angles = std::span(angles_).first(2),
       .horizontal_angles = std::span(angles_).first(1),
-      .candelas = std::span(numbers_).first(2),
+      .candelas = std::span(candelas_).first(2),
   };
   const std::array<contract::prim::Light, 1> lights = {light};
   ExpectPassed(Add(lights));

@@ -135,7 +135,10 @@
 // - The host copy holds intensity, exposure, normalize and the color
 //   temperature as UsdLux authors them. So does the render data (see
 //   include/umbra/contract/prim/render_data.h). They stay unconverted because
-//   the size factor depends on each instance's world-space transform.
+//   the size factor depends on each instance's world-space transform. Each
+//   is typed by its unit: nits, stops and kelvins
+//   (include/umbra/base/quantity/quantity.h). Only
+//   base::quantity::ToLinearScale turns the stops into the factor 2ᴱ.
 // - A CPU device turns them into radiance at each commit, for the lights
 //   with a shape (include/umbra/render/backend/light/emitter.h).
 // - include/umbra/render/backend/spectrum/blackbody.h owns the tint of the

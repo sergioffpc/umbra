@@ -14,6 +14,7 @@ umbra_add_test(
   "${PROJECT_SOURCE_DIR}/src/device/gpu/backend/nvml.cc"
   "${PROJECT_SOURCE_DIR}/src/device/gpu/backend/rows.cc"
   DEPENDS
+  base::colorimetry
   base::core
   base::machine
   base::math

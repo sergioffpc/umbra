@@ -65,13 +65,13 @@ struct IesProfile {
   std::span<const base::quantity::Radians<float>> vertical_angles;
   // The horizontal angles, ascending, within [0, 2π].
   std::span<const base::quantity::Radians<float>> horizontal_angles;
-  // The intensity, in candelas, at each pair of angles. Each horizontal angle
-  // holds one value per vertical angle, one horizontal angle after another.
-  std::span<const float> candelas;
-  // The profile's power: its mean intensity, in candelas, over the sphere.
-  // The mean is over the hemisphere when the vertical angles span about 90
-  // degrees or less.
-  float power = 0.0F;
+  // The intensity at each pair of angles. Each horizontal angle holds one
+  // value per vertical angle, one horizontal angle after another.
+  std::span<const base::quantity::Candelas<float>> candelas;
+  // The profile's power: its mean intensity over the sphere. The mean is
+  // over the hemisphere when the vertical angles span about 90 degrees or
+  // less.
+  base::quantity::Candelas<float> power{0.0F};
   // With kNormalized, the profile's value is divided by its power
   // (shaping:ies:normalize). The profile then shapes the light's emission and
   // keeps the light's power. The candelas are held as measured either way.
@@ -176,22 +176,22 @@ struct Light {
   std::string_view path;
   // Its shape.
   Shape shape;
-  // The luminance, in nits (cd/m²), before the color: L = intensity · 2ᴱ,
-  // with E the exposure below. See
+  // The luminance before the color: L = intensity · 2ᴱ, with E the
+  // exposure below. See
   // include/umbra/render/frontend/delegate/light.h.
-  float intensity = 1.0F;
-  // The power of 2 that scales intensity, in stops: +1 doubles the light.
-  float exposure = 0.0F;
+  base::quantity::Nits<float> intensity{1.0F};
+  // The power of 2 that scales intensity: +1 stop doubles the light.
+  base::quantity::Stops<float> exposure{0.0F};
   // Whether the emission is divided by the light's world-space area, or by
   // the solid angle of a distant light.
   Normalization normalization = Normalization::kUnnormalized;
   // The color the light emits, of the illuminant kind
   // (docs/adr/0007-spectral-rendering-from-acescg.md).
   base::colorimetry::Color color{.rgb = {1.0F, 1.0F, 1.0F}};
-  // The temperature, in kelvin, of a blackbody whose spectrum multiplies the
-  // color. The spectrum is normalized so that 6500 K is white. None leaves
-  // the color alone. The temperature is never turned into RGB.
-  std::optional<float> color_temperature;
+  // The temperature of a blackbody whose spectrum multiplies the color. The
+  // spectrum is normalized so that 6500 K is white. None leaves the color
+  // alone. The temperature is never turned into RGB.
+  std::optional<base::quantity::Kelvins<float>> color_temperature;
   // The half-angle of a cone around the light's -Z axis, in [0, π]. Outside
   // the cone the light emits nothing. π means no cone.
   base::quantity::Radians<float> cone_angle{std::numbers::pi_v<float>};

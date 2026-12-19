@@ -228,7 +228,7 @@ TEST(SampleLightTest, FollowsItsDensityOverDirections) {
 TEST(SampleLightTest, ReturnsTheProbabilityOfTheChoiceInItsDensity) {
   const PlacedLight rect(kSquare, {Tilted()});
   PlacedLight bright(kSquare, {Tilted()});
-  bright.light.intensity = 3.0F;
+  bright.light.intensity = base::quantity::Nits<float>(3.0F);
   const Sampled alone({&rect.light});
   const Sampled both({&rect.light, &bright.light});
   const base::math::Point2f<base::math::UnitSquare> point(0.3F, 0.7F);
@@ -287,7 +287,7 @@ TEST(DensityOfTest, IsTheDensityOfTheSample) {
       base::math::Transformd<base::math::World, base::math::World>::Translation(
           0.3, -0.2, 2.0);
   PlacedLight bright(kSquare, {ToWorld::Translation(1.0, 0.0, 3.0)});
-  bright.light.intensity = 3.0F;
+  bright.light.intensity = base::quantity::Nits<float>(3.0F);
   for (const contract::prim::Light::Shape& shape : {
            contract::prim::Light::Shape(
                contract::prim::Light::Sphere{.radius = Meters(0.5)}),
@@ -320,7 +320,7 @@ TEST(DensityOfTest, IsTheDensityOfTheSample) {
 // 2/cos 45° = 2√2.
 TEST(DensityOfTest, IsZeroForALightNeverChosen) {
   PlacedLight dark(kSquare, {ToWorld::Translation(0.0, 0.0, 1.0)});
-  dark.light.intensity = 0.0F;
+  dark.light.intensity = base::quantity::Nits<float>(0.0F);
   const PlacedLight lit(kSquare, {ToWorld::Translation(1.0, 0.0, 1.0)});
   const Sampled sampled({&dark.light, &lit.light});
   EXPECT_EQ(sampled.DensityAt(0, {0.0F, 0.0F, 1.0F}), 0.0F);
@@ -335,11 +335,11 @@ TEST(DensityOfTest, IsZeroForALightNeverChosen) {
 TEST(SampleLightTest, DrawsAPointAsADelta) {
   PlacedLight above(contract::prim::Light::Sphere{.radius = Meters(0.0)},
                     {ToWorld::Translation(0.0, 0.0, 2.0)});
-  above.light.intensity = 4.0F;
+  above.light.intensity = base::quantity::Nits<float>(4.0F);
   above.light.normalization = contract::prim::Normalization::kNormalized;
   PlacedLight below(contract::prim::Light::Sphere{.radius = Meters(0.0)},
                     {ToWorld::Translation(0.0, 0.0, -2.0)});
-  below.light.intensity = 4.0F;
+  below.light.intensity = base::quantity::Nits<float>(4.0F);
   below.light.normalization = contract::prim::Normalization::kNormalized;
   const Sampled lights({&above.light, &below.light});
   const LightSample sample = lights.At({.choice = 0.2F, .point = {0.3F, 0.6F}});
@@ -385,7 +385,7 @@ TEST(SampleLightTest, DrawsAParallelDistantLightAsADelta) {
                base::quantity::Radians<double>(std::numbers::pi / 2.0),
                base::quantity::Radians<double>(0.0),
                base::quantity::Radians<double>(0.0))});
-  sun.light.intensity = 2.0F;
+  sun.light.intensity = base::quantity::Nits<float>(2.0F);
   const Sampled lights({&sun.light},
                        {.center = {1.0F, 0.0F, 0.0F},
                         .radius = base::quantity::Meters<float>(2.0F)});

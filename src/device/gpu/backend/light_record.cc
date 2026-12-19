@@ -84,8 +84,11 @@ LightRecord RecordOf(const contract::prim::Light& light) {
   record.normalization = light.normalization;
   record.intensity = light.intensity;
   record.exposure = light.exposure;
-  record.color = light.color.rgb;
-  record.color_temperature = light.color_temperature.value_or(0.0F);
+  record.color = light.color;
+  if (light.color_temperature.has_value()) {
+    record.tint = Tint::kBlackbody;
+    record.color_temperature = *light.color_temperature;
+  }
   record.cone_angle = light.cone_angle;
   record.instance_count = static_cast<std::uint32_t>(light.instances.size());
   std::visit(ShapeVisitor(record), light.shape);

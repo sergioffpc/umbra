@@ -50,14 +50,15 @@ base::quantity::Nanometers<double> WavelengthOf(std::size_t index) {
 
 }  // namespace
 
-Blackbody BlackbodyOf(float temperature) {
-  UMBRA_EXPECTS(temperature > 0.0F && base::math::IsFinite(temperature),
+Blackbody BlackbodyOf(base::quantity::Kelvins<float> temperature) {
+  UMBRA_EXPECTS(temperature > base::quantity::Kelvins<float>() &&
+                    base::math::IsFinite(temperature.Value()),
                 "the sync keeps no temperature that is not above 0 K");
   const std::array<ObserverSample, kObserverSamples>& observer = Observer();
   std::array<double, kObserverSamples> logs{};
   for (std::size_t index = 0; index < kObserverSamples; ++index) {
     logs.at(index) = blackbody_internal::LogRatio(
-        WavelengthOf(index), static_cast<double>(temperature));
+        WavelengthOf(index), base::quantity::Kelvins<double>(temperature));
   }
   const double largest = std::ranges::max(logs);
   double white = 0.0;

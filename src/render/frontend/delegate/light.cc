@@ -437,8 +437,12 @@ void Reader::ReadEmission(Emitter& emitter) {
   const pxr::HdLightTokens_StaticTokenType& tokens = *pxr::HdLightTokens;
   // The scalars are kept as authored. The size factor of normalize depends
   // on each instance's transform (see light.h).
-  emitter.intensity = params_->Get(tokens.intensity, emitter.intensity);
-  emitter.exposure = params_->Get(tokens.exposure, emitter.exposure);
+  // UsdLux authors the intensity in nits and the exposure in stops. Here
+  // Hydra's numbers become typed.
+  emitter.intensity = base::quantity::Nits<float>(
+      params_->Get(tokens.intensity, emitter.intensity.Value()));
+  emitter.exposure = base::quantity::Stops<float>(
+      params_->Get(tokens.exposure, emitter.exposure.Value()));
   emitter.normalization = params_->Flag(tokens.normalize) == true
                               ? scene::Normalization::kNormalized
                               : scene::Normalization::kUnnormalized;
@@ -460,9 +464,11 @@ void Reader::ReadEmission(Emitter& emitter) {
   }
   // Any temperature above 0 K is kept. UsdLux's 1000 to 10000 K is no
   // limit of a blackbody's.
+  // UsdLux authors the temperature in kelvins. Here Hydra's number becomes
+  // typed.
   const float kelvin = params_->Get(tokens.colorTemperature, 6500.0F);
   if (kelvin > 0.0F) {
-    emitter.color_temperature = kelvin;
+    emitter.color_temperature = base::quantity::Kelvins<float>(kelvin);
   } else {
     Note(LightIssue::kNonPositiveTemperature, std::format("{} K", kelvin));
   }
