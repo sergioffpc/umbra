@@ -52,6 +52,8 @@ from forge import release_assets as release_assets_module
 BUILD_DIR = git.REPO_ROOT / "build"
 # The exit status of a program that cannot start.
 NOT_FOUND_STATUS = 127
+# ccache's variable that names the file it logs each compile's result in.
+CCACHE_STATSLOG = "CCACHE_STATSLOG"
 
 
 class Preset(enum.StrEnum):
@@ -394,6 +396,51 @@ class Program:
         return 128 - status if status < 0 else status
 
 
+def report_compiles(log: pathlib.Path) -> None:
+    """Prints ccache's counts of the compiles that ``log`` holds.
+
+    The counts are the hits, the misses and the hit rate. A build that
+    compiles nothing, or compiles without ccache, writes no log, and the
+    function says so instead.
+    """
+    if not log.is_file():
+        print("ccache: no compile to report", flush=True)
+        return
+    try:
+        subprocess.run(
+            ["ccache", "--show-log-stats"],
+            cwd=git.REPO_ROOT,
+            env={**os.environ, CCACHE_STATSLOG: str(log)},
+            check=False,
+        )
+    except OSError as error:
+        print(f"forge: ccache: {error.strerror}", file=sys.stderr)
+
+
+@dataclasses.dataclass(frozen=True)
+class Compile(Program):
+    """A program that compiles, followed by ccache's report of its compiles.
+
+    ccache keeps its counters in the cache directory, which every worktree
+    shares. They also count the builds of the other worktrees. So ccache
+    logs this program's compiles in a file of the program's own, the one
+    that ``CCACHE_STATSLOG`` of ``env`` names. The report counts that file
+    alone. It is printed whether the program passes or fails.
+    """
+
+    def run(self) -> int:
+        """Runs the program, then prints the report.
+
+        Returns:
+            The program's exit status.
+        """
+        log = pathlib.Path(self.env[CCACHE_STATSLOG])
+        log.unlink(missing_ok=True)
+        status = super().run()
+        report_compiles(log)
+        return status
+
+
 @dataclasses.dataclass(frozen=True)
 class Call:
     """A module of ``checks`` or ``forge`` called in this process.
@@ -629,17 +676,22 @@ def configure(options: Options) -> Program:
 
 
 def build(options: Options) -> list[Step]:
-    """Returns the steps that configure and build a preset."""
+    """Returns the steps that configure and build a preset.
+
+    The build ends with ccache's report of its own compiles.
+    """
+    log = BUILD_DIR / options.preset / "ccache-stats.log"
     return [
         configure(options),
-        Program(
+        Compile(
             [
                 "cmake",
                 "--build",
                 "--preset",
                 options.preset,
                 *options.build_flags(),
-            ]
+            ],
+            {CCACHE_STATSLOG: str(log)},
         ),
     ]
 
