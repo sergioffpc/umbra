@@ -277,13 +277,18 @@ A push to `develop` or `main` runs every job over every file.
   the same reason. `python3 -m forge deps --vulnerability-ignores`, a job
   of the workflow, fails on an entry without them.
 - The `codeql` workflow analyzes the workflows, the C++ and the Python
-  with CodeQL's security-extended queries. It runs on every pull request
-  into `develop` or `main`, on every push to them, and every week. Each
-  finding is a code scanning alert.
+  with CodeQL's security-extended queries. It runs on every push to
+  `develop` or `main`, on every pull request into `main`, and every week.
+  Each finding is a code scanning alert.
+  - It analyzes no pull request into `develop`. A run on each one costs
+    three runners and requests to the GitHub API, whose rate limit every
+    workflow shares. The workflow analyzes the push that the merge makes,
+    so a finding shows on `develop`, in the Security tab.
   - It replaces CodeQL's default setup, which analyzes no pull request
     into `main`. OpenSSF Scorecard's SAST check counts a commit as analyzed
     only when the head of its pull request is. So the commits of a release
-    pull request count only when this workflow analyzes them.
+    pull request count only when this workflow analyzes them. The commits
+    of a pull request into `develop` count as unanalyzed.
   - The default setup stays disabled, in Settings, Code security, CodeQL
     analysis. Code scanning refuses the workflow's results while it is
     enabled.
