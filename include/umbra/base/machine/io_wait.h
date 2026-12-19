@@ -111,8 +111,8 @@ class IoMeter {
  private:
   // The counters at one instant.
   struct Sample {
-    // The `some` total of the cgroup's io.pressure, in µs. None without PSI.
-    std::optional<std::uint64_t> stalled_us;
+    // The `some` total of the cgroup's io.pressure. None without PSI.
+    std::optional<std::chrono::microseconds> stalled;
     // getrusage's ru_majflt: the major page faults since umbra started.
     std::uint64_t major_faults = 0;
     // getrusage's ru_inblock: the blocks read since then, of 512 bytes each.

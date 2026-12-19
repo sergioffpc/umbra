@@ -52,21 +52,20 @@ std::string RunLine(const Value& report) {
 
 // Adds the frame's heading, and its time split by phase.
 void AddFrameTimes(Lines& lines, const Value& report) {
-  const double seconds = Number(report, "seconds").value_or(0.0);
-  const double render = Number(report, "render_seconds").value_or(0.0);
+  const Seconds whole = TimeOf(report, "seconds").value_or(Seconds());
+  const Seconds render = TimeOf(report, "render_seconds").value_or(Seconds());
   const ProductTimes times = ProductTimesOf(report);
-  lines.Add(0,
-            std::format("Frame {}: {}", FrameName(report), Duration(seconds)));
+  lines.Add(0, std::format("Frame {}: {}", FrameName(report), Duration(whole)));
   lines.Add(1, "render",
-            std::format("{} ({})", Duration(render), Percent(render, seconds)));
+            std::format("{} ({})", Duration(render), Percent(render, whole)));
   if (times.denoised > 0) {
     lines.Add(1, "denoise",
               std::format("{} ({})", Duration(times.denoise),
-                          Percent(times.denoise, seconds)));
+                          Percent(times.denoise, whole)));
   }
   lines.Add(1, "write",
             std::format("{} ({})", Duration(times.write),
-                        Percent(times.write, seconds)));
+                        Percent(times.write, whole)));
   lines.Add(
       1, "peak RSS",
       Joined({
@@ -85,7 +84,7 @@ std::string PhaseIoLine(const Value& phase) {
 void AddWrite(Lines& lines, const Value& write) {
   lines.Add(1, "write",
             Joined({
-                DurationPart(Number(write, "seconds")),
+                DurationPart(TimeOf(write, "seconds")),
                 BytesPart(Count(write, "bytes")),
                 CountPart(Count(write, "vars"), "var", "vars"),
                 CountPart(Count(write, "channels"), "channel", "channels"),
@@ -106,7 +105,7 @@ void AddProduct(Lines& lines, const Value& product) {
   if (const Value* const denoise = Child(product, "denoise")) {
     lines.Add(1, "denoise",
               Joined({
-                  DurationPart(Number(*denoise, "seconds")),
+                  DurationPart(TimeOf(*denoise, "seconds")),
                   std::string(Text(*denoise, "device")),
               }));
   }
@@ -131,11 +130,11 @@ std::string RenderNodeHeading(const Value& node) {
 }
 
 // Adds what the coordinator node measured of a render node: its passes, and its
-// partial films, sent over the render's `render_seconds`. A lost render
+// partial films, sent over the render's time, `render`. A lost render
 // node has these alone, and no rate of films: it stopped sending before
 // the render ended.
 void AddRenderNodeFilms(Lines& lines, const Value& node,
-                        std::optional<double> render_seconds) {
+                        std::optional<Seconds> render) {
   const std::optional<double> rate = Number(node, "rate");
   lines.Add(1, "passes",
             Joined({
@@ -151,9 +150,9 @@ void AddRenderNodeFilms(Lines& lines, const Value& node,
             Joined({
                 CountPart(Count(node, "films"), "film", "films"),
                 BytesPart(Count(node, "received_bytes"), "received"),
-                BytesRatePart(Count(node, "received_bytes"), render_seconds),
-                DurationPart(Number(node, "film_interval_seconds"), "every"),
-                DurationPart(Number(node, "film_seconds"), "cost"),
+                BytesRatePart(Count(node, "received_bytes"), render),
+                DurationPart(TimeOf(node, "film_interval_seconds"), "every"),
+                DurationPart(TimeOf(node, "film_seconds"), "cost"),
             }));
 }
 
@@ -161,7 +160,7 @@ void AddRenderNodeFilms(Lines& lines, const Value& node,
 void AddLoad(Lines& lines, const Value& load) {
   lines.Add(1, "load",
             Joined({
-                DurationPart(Number(load, "seconds")),
+                DurationPart(TimeOf(load, "seconds")),
                 CountPart(Count(load, "layers"), "layer", "layers"),
                 CountPart(Count(load, "prims"), "prim", "prims"),
                 BytesPart(Count(load, "layer_bytes")),
@@ -181,8 +180,8 @@ void AddDicing(Lines& lines, const Value& dicing) {
   lines.Add(2, "dicing",
             Joined({
                 CountPart(Count(dicing, "meshes"), "mesh", "meshes"),
-                DurationPart(Number(dicing, "seconds")),
-                DurationPart(Number(dicing, "cpu_seconds"), "CPU"),
+                DurationPart(TimeOf(dicing, "seconds")),
+                DurationPart(TimeOf(dicing, "cpu_seconds"), "CPU"),
                 BytesPart(Count(dicing, "cage_triangles"), "cage triangles"),
                 CountPart(Count(dicing, "triangles"), "triangle", "triangles"),
             }));
@@ -196,7 +195,7 @@ void AddPrimTypes(Lines& lines, const Value& types) {
       lines.Add(2, type.name,
                 Joined({
                     CountPart(Count(type.value, "prims"), "prim", "prims"),
-                    DurationPart(Number(type.value, "work_seconds")),
+                    DurationPart(TimeOf(type.value, "work_seconds")),
                 }));
     }
   }
@@ -206,7 +205,7 @@ void AddPrimTypes(Lines& lines, const Value& types) {
 void AddSync(Lines& lines, const Value& sync) {
   lines.Add(1, "sync",
             Joined({
-                DurationPart(Number(sync, "seconds")),
+                DurationPart(TimeOf(sync, "seconds")),
                 CountPart(Count(sync, "prims"), "prim", "prims"),
                 CountPart(Count(sync, "triangles"), "triangle", "triangles"),
                 BytesPart(Count(sync, "host_copy_bytes"), "copied"),
@@ -233,8 +232,8 @@ std::string SystemLine(const Value& system) {
                       "memory limit reached", "memory limits reached")
           : std::string(),
       CountPart(Count(system, "major_faults"), "major fault", "major faults"),
-      DurationPart(Number(system, "memory_stalled_seconds"), "memory stalled"),
-      DurationPart(Number(system, "throttled_seconds"), "throttled"),
+      DurationPart(TimeOf(system, "memory_stalled_seconds"), "memory stalled"),
+      DurationPart(TimeOf(system, "throttled_seconds"), "throttled"),
   });
 }
 
@@ -242,19 +241,20 @@ std::string SystemLine(const Value& system) {
 // each". The mean time of a batch is over all of the device's products.
 std::string BatchesLine(const Value& device) {
   std::uint64_t batches = 0;
-  double seconds = 0.0;
+  Seconds batching{};
   for (const Value& product : Elements(device, "products")) {
     const std::uint64_t taken = Count(product, "batches").value_or(0);
     batches += taken;
-    seconds += static_cast<double>(taken) *
-               Number(product, "batch_seconds").value_or(0.0);
+    batching += static_cast<double>(taken) *
+                TimeOf(product, "batch_seconds").value_or(Seconds());
   }
   return Joined({
       std::format("{} in {}",
                   CountPart(Count(device, "passes"), "pass", "passes"),
                   Counted(batches, "batch", "batches")),
-      batches > 0 ? DurationPart(seconds / static_cast<double>(batches), "each")
-                  : std::string(),
+      batches > 0
+          ? DurationPart(batching / static_cast<double>(batches), "each")
+          : std::string(),
   });
 }
 
@@ -263,10 +263,10 @@ std::string BatchesLine(const Value& device) {
 void AddDeviceCommit(Lines& lines, const Value& commit) {
   lines.Add(2, "commit",
             Joined({
-                DurationPart(Number(commit, "seconds")),
+                DurationPart(TimeOf(commit, "seconds")),
                 BytesPart(Count(commit, "held_bytes"), "held"),
                 BytesPart(Count(commit, "copied_bytes"), "copied"),
-                DurationPart(Number(commit, "copy_seconds"), "copy"),
+                DurationPart(TimeOf(commit, "copy_seconds"), "copy"),
             }));
   lines.Add(
       2, "structures",
@@ -274,19 +274,18 @@ void AddDeviceCommit(Lines& lines, const Value& commit) {
           CountPart(Count(commit, "structures_rebuilt"), "rebuilt", "rebuilt"),
           CountPart(Count(commit, "structures_refit"), "refit", "refit"),
           CountPart(Count(commit, "structures_kept"), "kept", "kept"),
-          DurationPart(Number(commit, "structures_seconds")),
+          DurationPart(TimeOf(commit, "structures_seconds")),
       }));
   lines.Add(
       2, "TLAS",
       Joined({
           CountPart(Count(commit, "tlas_instances"), "instance", "instances"),
-          DurationPart(Number(commit, "tlas_seconds")),
+          DurationPart(TimeOf(commit, "tlas_seconds")),
       }));
 }
 
-// Adds a device of a render node whose time on the frame is
-// `node_seconds`.
-void AddDevice(Lines& lines, const Value& device, double node_seconds) {
+// Adds a device of a render node whose time on the frame is `node_time`.
+void AddDevice(Lines& lines, const Value& device, Seconds node_time) {
   const std::string_view fit = Text(device, "fit");
   lines.Add(
       1, std::format("Device {} ({}): {}", Text(device, "name"),
@@ -299,10 +298,10 @@ void AddDevice(Lines& lines, const Value& device, double node_seconds) {
     lines.Add(2, "dropped samples",
               NumberPart(Count(device, "dropped_samples")));
   }
-  if (const auto waiting = Number(device, "waiting_seconds")) {
+  if (const auto waiting = TimeOf(device, "waiting_seconds")) {
     lines.Add(2, "waiting",
               std::format("{} ({})", Duration(*waiting),
-                          Percent(*waiting, node_seconds)));
+                          Percent(*waiting, node_time)));
   }
 }
 
@@ -317,32 +316,32 @@ std::string SceneFileSystemText(const Value& node) {
 
 // Adds what a render node measured of its own work on the frame.
 void AddRenderNodeWork(Lines& lines, const Value& node) {
-  lines.Add(1, "film wait", DurationPart(Number(node, "film_wait_seconds")));
-  lines.Add(1, "time", DurationPart(Number(node, "seconds")));
+  lines.Add(1, "film wait", DurationPart(TimeOf(node, "film_wait_seconds")));
+  lines.Add(1, "time", DurationPart(TimeOf(node, "seconds")));
   if (const Value* const load = Child(node, "load")) {
     AddLoad(lines, *load);
   }
   if (const Value* const sync = Child(node, "sync")) {
     AddSync(lines, *sync);
   }
-  lines.Add(1, "commit", DurationPart(Number(node, "commit_seconds")));
+  lines.Add(1, "commit", DurationPart(TimeOf(node, "commit_seconds")));
   lines.Add(1, "peak RSS", BytesPart(Count(node, "peak_rss_bytes")));
   if (const Value* const system = Child(node, "system")) {
     lines.Add(1, "system", SystemLine(*system));
   }
   lines.Add(1, "scene file system", SceneFileSystemText(node));
-  const double seconds = Number(node, "seconds").value_or(0.0);
+  const Seconds node_time = TimeOf(node, "seconds").value_or(Seconds());
   for (const Value& device : Elements(node, "devices")) {
-    AddDevice(lines, device, seconds);
+    AddDevice(lines, device, node_time);
   }
 }
 
-// Adds a render node and its devices, over a render of `render_seconds`.
+// Adds a render node and its devices, over a render that took `render`.
 void AddRenderNode(Lines& lines, const Value& node,
-                   std::optional<double> render_seconds) {
+                   std::optional<Seconds> render) {
   lines.Add(0, RenderNodeHeading(node));
   const bool lost = Find(node, "lost") != nullptr;
-  AddRenderNodeFilms(lines, node, lost ? std::nullopt : render_seconds);
+  AddRenderNodeFilms(lines, node, lost ? std::nullopt : render);
   if (!lost) {
     AddRenderNodeWork(lines, node);
   }
@@ -406,10 +405,10 @@ struct Totals {
   // The frames.
   std::uint64_t frames = 0;
   // Their times, summed: whole, render, denoise and write.
-  double seconds = 0.0;
-  // See seconds.
-  double render = 0.0;
-  // See seconds.
+  Seconds whole{};
+  // See whole.
+  Seconds render{};
+  // See whole.
   ProductTimes products;
   // The frame that took longest, and the one at which the coordinator node's
   // peak memory was largest.
@@ -425,17 +424,17 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
   Totals totals;
   for (const FrameFile& frame : frames) {
     const Value& report = frame.report;
-    const double seconds = Number(report, "seconds").value_or(0.0);
+    const Seconds whole = TimeOf(report, "seconds").value_or(Seconds());
     const ProductTimes times = ProductTimesOf(report);
     ++totals.frames;
-    totals.seconds += seconds;
-    totals.render += Number(report, "render_seconds").value_or(0.0);
+    totals.whole += whole;
+    totals.render += TimeOf(report, "render_seconds").value_or(Seconds());
     totals.products.denoise += times.denoise;
     totals.products.denoised += times.denoised;
     totals.products.write += times.write;
     Accumulate(totals.io, FrameIoOf(report));
     if (totals.slowest == nullptr ||
-        seconds > Number(*totals.slowest, "seconds").value_or(0.0)) {
+        whole > TimeOf(*totals.slowest, "seconds").value_or(Seconds())) {
       totals.slowest = &report;
     }
     if (totals.largest == nullptr ||
@@ -460,11 +459,10 @@ void AddTotalIo(Lines& lines, const Totals& totals) {
 }
 
 // A phase's total time, its share of the run, and its mean a frame.
-std::string PhaseTotal(double seconds, const Totals& totals) {
+std::string PhaseTotal(Seconds phase, const Totals& totals) {
   return std::format(
-      "{} ({}), {} a frame", Duration(seconds),
-      Percent(seconds, totals.seconds),
-      Duration(seconds /
+      "{} ({}), {} a frame", Duration(phase), Percent(phase, totals.whole),
+      Duration(phase /
                static_cast<double>(std::max<std::uint64_t>(totals.frames, 1))));
 }
 
@@ -476,7 +474,7 @@ void AddTotals(Lines& lines, std::span<const FrameFile> frames) {
                            FrameName(frames.front().report),
                            FrameName(frames.back().report),
                            Counted(totals.frames, "frame", "frames"),
-                           Duration(totals.seconds)));
+                           Duration(totals.whole)));
   lines.Add(1, "render", PhaseTotal(totals.render, totals));
   if (totals.products.denoised > 0) {
     lines.Add(1, "denoise", PhaseTotal(totals.products.denoise, totals));
@@ -485,7 +483,7 @@ void AddTotals(Lines& lines, std::span<const FrameFile> frames) {
   if (totals.slowest != nullptr) {
     lines.Add(1, "slowest frame",
               std::format("{}, {}", FrameName(*totals.slowest),
-                          DurationPart(Number(*totals.slowest, "seconds"))));
+                          DurationPart(TimeOf(*totals.slowest, "seconds"))));
   }
   if (totals.largest != nullptr) {
     lines.Add(1, "peak RSS",
@@ -508,8 +506,8 @@ std::expected<std::string, Error> FrameText(const Value& report,
       return std::unexpected(chosen.error());
     }
     lines.Add(0, std::format("Frame {}: {}", FrameName(report),
-                             DurationPart(Number(report, "seconds"))));
-    AddRenderNode(lines, **chosen, Number(report, "render_seconds"));
+                             DurationPart(TimeOf(report, "seconds"))));
+    AddRenderNode(lines, **chosen, TimeOf(report, "render_seconds"));
     return lines.Take();
   }
   AddFrameTimes(lines, report);
@@ -517,7 +515,7 @@ std::expected<std::string, Error> FrameText(const Value& report,
     AddProduct(lines, product);
   }
   for (const Value& render_node : Elements(report, "render_nodes")) {
-    AddRenderNode(lines, render_node, Number(report, "render_seconds"));
+    AddRenderNode(lines, render_node, TimeOf(report, "render_seconds"));
   }
   const std::array<const Value*, 1> reports = {&report};
   AddHints(lines, reports);
@@ -535,8 +533,8 @@ std::string RunText(std::span<const FrameFile> frames) {
         std::format(
             "Frame {}: {}", FrameName(frame.report),
             Joined({
-                DurationPart(Number(frame.report, "seconds")),
-                DurationPart(Number(frame.report, "render_seconds"), "render"),
+                DurationPart(TimeOf(frame.report, "seconds")),
+                DurationPart(TimeOf(frame.report, "render_seconds"), "render"),
             })));
     reports.push_back(&frame.report);
   }
@@ -557,10 +555,10 @@ Value JoinedReport(std::span<const FrameFile> frames) {
           : Value(Count(*totals.largest, "peak_rss_bytes").value_or(0));
   Object sums{
       {.name = "frames", .value = totals.frames},
-      {.name = "seconds", .value = totals.seconds},
-      {.name = "render_seconds", .value = totals.render},
-      {.name = "denoise_seconds", .value = totals.products.denoise},
-      {.name = "write_seconds", .value = totals.products.write},
+      {.name = "seconds", .value = totals.whole.count()},
+      {.name = "render_seconds", .value = totals.render.count()},
+      {.name = "denoise_seconds", .value = totals.products.denoise.count()},
+      {.name = "write_seconds", .value = totals.products.write.count()},
       {.name = "peak_rss_bytes", .value = peak},
   };
   for (Member& member : IoMembers(totals.io)) {

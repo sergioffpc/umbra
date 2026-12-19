@@ -74,7 +74,7 @@ constexpr seconds kMaxBackoff{30};
 // of 0, a PTR record that points at `instance` or a record of `instance`.
 bool IsGoodbye(const Message& message, std::string_view instance) {
   return std::ranges::any_of(message.records, [&](const auto& record) {
-    if (record.ttl != 0) {
+    if (record.ttl != seconds::zero()) {
       return false;
     }
     if (const auto* const ptr = std::get_if<PtrData>(&record.data)) {
@@ -89,8 +89,8 @@ bool IsGoodbye(const Message& message, std::string_view instance) {
 struct InstanceRecords {
   // The SRV record's data, if the message has one.
   std::optional<SrvData> srv;
-  // That record's TTL, in seconds.
-  std::uint32_t srv_ttl = 0;
+  // That record's TTL.
+  seconds srv_ttl{};
 };
 
 // Picks out the SRV record of `instance` in `message`.
@@ -211,14 +211,14 @@ std::optional<BrowseEvent> Browser::Fold(const Message& message,
   // keeps the address that the browser first heard it from.
   if (known_.has_value()) {
     known_->heard = now;
-    known_->ttl = seconds(records.srv_ttl);
+    known_->ttl = records.srv_ttl;
     known_->refreshes = 0;
     return std::nullopt;
   }
   known_.emplace(Known{
       .coordinator_node = std::move(coordinator_node),
       .heard = now,
-      .ttl = seconds(records.srv_ttl),
+      .ttl = records.srv_ttl,
       .refreshes = 0,
   });
   // A new coordinator node is tried at once.

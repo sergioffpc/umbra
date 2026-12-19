@@ -66,6 +66,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -119,16 +120,16 @@ struct NodeMeasures {
   // The passes the render node held that returned as it went, to render
   // again.
   std::uint64_t passes_returned = 0;
-  // The render node's film interval T, in seconds: the mean T of the blocks
-  // handed to it over the frame. None when it was handed no block.
-  std::optional<double> film_interval_seconds;
-  // The mean cost of the render node's folded films over the frame, in
-  // seconds. A film's cost runs from the coordinator node's grant until the
-  // film is folded whole. None when no film folded.
-  std::optional<double> film_seconds;
-  // The part of film_seconds spent folding the films. None when no film
+  // The render node's film interval T: the mean T of the blocks handed to
+  // it over the frame. None when it was handed no block.
+  std::optional<std::chrono::duration<double>> film_interval;
+  // The mean cost of the render node's folded films over the frame. A
+  // film's cost runs from the coordinator node's grant until the film is
+  // folded whole. None when no film folded.
+  std::optional<std::chrono::duration<double>> film_cost;
+  // The part of film_cost spent folding the films. None when no film
   // folded.
-  std::optional<double> folding_seconds;
+  std::optional<std::chrono::duration<double>> folding_cost;
   // The render node's T, with the values it was chosen from, when the
   // longest T prevailed over the budget. Of the frame's blocks where it did,
   // this is the one whose budget asked for the longest T. None when the

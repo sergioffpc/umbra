@@ -52,6 +52,13 @@ std::optional<double> Number(const Value& object, std::string_view name) {
   return member == nullptr ? std::nullopt : AsNumber(*member);
 }
 
+std::optional<Seconds> TimeOf(const Value& object, std::string_view name) {
+  // A report holds a time as a number of seconds.
+  return Number(object, name).transform([](double number) {
+    return Seconds(number);
+  });
+}
+
 std::optional<std::uint64_t> Count(const Value& object, std::string_view name) {
   const Value* const member = Find(object, name);
   if (member == nullptr) {
@@ -85,13 +92,13 @@ const Value* UMBRA_NULLABLE Child(const Value& object, std::string_view name) {
              : nullptr;
 }
 
-std::string Duration(double seconds) {
-  return base::diagnostic::FormatDuration(
-      std::chrono::duration<double>(seconds));
+std::string Duration(Seconds time) {
+  return base::diagnostic::FormatDuration(time);
 }
 
-std::string Percent(double part, double whole) {
-  return std::format("{:.0f}%", whole > 0.0 ? 100.0 * part / whole : 0.0);
+std::string Percent(Seconds part, Seconds whole) {
+  return std::format("{:.0f}%",
+                     whole > Seconds::zero() ? 100.0 * (part / whole) : 0.0);
 }
 
 std::string Counted(std::uint64_t count, std::string_view singular,
@@ -120,13 +127,12 @@ std::string NumberPart(std::optional<std::uint64_t> count) {
                            : std::string();
 }
 
-std::string DurationPart(std::optional<double> seconds,
-                         std::string_view label) {
-  if (!seconds.has_value()) {
+std::string DurationPart(std::optional<Seconds> time, std::string_view label) {
+  if (!time.has_value()) {
     return {};
   }
-  return label.empty() ? Duration(*seconds)
-                       : std::format("{} {}", label, Duration(*seconds));
+  return label.empty() ? Duration(*time)
+                       : std::format("{} {}", label, Duration(*time));
 }
 
 std::string BytesPart(std::optional<std::uint64_t> bytes,
@@ -141,13 +147,13 @@ std::string BytesPart(std::optional<std::uint64_t> bytes,
 }
 
 std::string BytesRatePart(std::optional<std::uint64_t> bytes,
-                          std::optional<double> seconds,
-                          std::string_view label) {
-  if (!bytes.has_value() || !seconds.has_value() || *seconds <= 0.0) {
+                          std::optional<Seconds> time, std::string_view label) {
+  if (!bytes.has_value() || !time.has_value() || *time <= Seconds::zero()) {
     return {};
   }
-  const std::string rate =
-      base::diagnostic::FormatRate(static_cast<double>(*bytes) / *seconds, "B");
+  // A rate is bytes a second.
+  const std::string rate = base::diagnostic::FormatRate(
+      static_cast<double>(*bytes) / time->count(), "B");
   return label.empty() ? rate : std::format("{} {}", rate, label);
 }
 
@@ -155,11 +161,11 @@ ProductTimes ProductTimesOf(const Value& report) {
   ProductTimes times;
   for (const Value& product : Elements(report, "products")) {
     if (const Value* const denoise = Child(product, "denoise")) {
-      times.denoise += Number(*denoise, "seconds").value_or(0.0);
+      times.denoise += TimeOf(*denoise, "seconds").value_or(Seconds());
       ++times.denoised;
     }
     if (const Value* const write = Child(product, "write")) {
-      times.write += Number(*write, "seconds").value_or(0.0);
+      times.write += TimeOf(*write, "seconds").value_or(Seconds());
     }
   }
   return times;
