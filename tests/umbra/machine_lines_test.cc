@@ -10,7 +10,10 @@
 //   directions when they share it;
 // - the share of the time blocked, capped at 100%, and left out without a
 //   source;
-// - a resource left out until it has had traffic since the phase began;
+// - the larger of a resource's share blocked and its sampled share, for the
+//   disk and for the network;
+// - a resource left out until it has had traffic, or a sampled wait, since
+//   the phase began;
 // - the window of the last second, over a ring of samples;
 // - the GPU line: the means over the machine's GPUs, the VRAM summed, and
 //   the GPUs of other machines and the CPU devices left out;
@@ -85,12 +88,20 @@ std::vector<std::string> DeviceLines(const SampleWindow& window) {
 // The time of the phase's first sample.
 const Clock::time_point kStart = Clock::time_point(std::chrono::hours(1));
 
-// Counters of `in` and `out` bytes, blocked for `blocked`.
+// Counters of `in` and `out` bytes, blocked for `blocked`, with no sampled
+// wait.
 IoCounters Io(std::uint64_t in, std::uint64_t out,
               std::optional<microseconds> blocked = std::nullopt) {
   return {.in = base::quantity::Bytes(in),
           .out = base::quantity::Bytes(out),
-          .blocked = blocked};
+          .blocked = blocked,
+          .sampled_blocked = std::nullopt};
+}
+
+// The counters of Io, with a wait on a FUSE mount sampled for `sampled`.
+IoCounters Sampled(IoCounters counters, microseconds sampled) {
+  counters.sampled_blocked = sampled;
+  return counters;
 }
 
 // A sample at `after` past kStart, with no counters.
@@ -172,6 +183,107 @@ TEST(IoLine, TheNetworkTakesItsShareBlockedFromTheSourceThatHasOne) {
   window.Add(last);
 
   EXPECT_EQ(IoLine(window), "network ↓5.0 MB/s, 20% blocked");
+}
+
+// PSI counts little of a wait on a virtiofs mount, and the samples of
+// umbra's threads count it. The disk shows the larger share: 60% sampled
+// against PSI's 5%.
+TEST(IoLine, TheDiskKeepsItsSampledShareWhenItIsTheLarger) {
+  MachineSample first = At(milliseconds(0));
+  first.disk = Sampled(Io(0, 0, microseconds(0)), microseconds(0));
+  MachineSample last = At(milliseconds(1000));
+  last.disk =
+      Sampled(Io(150'000'000, 0, microseconds(50'000)), microseconds(600'000));
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(IoLine(window), "disk ↓150.0 MB/s, " + Marked("60% blocked"));
+}
+
+// A buffered read shows in PSI, and a local disk only there. The disk
+// keeps PSI's 40% against 10% sampled.
+TEST(IoLine, TheDiskKeepsItsPsiShareWhenItIsTheLarger) {
+  MachineSample first = At(milliseconds(0));
+  first.disk = Sampled(Io(0, 0, microseconds(0)), microseconds(0));
+  MachineSample last = At(milliseconds(1000));
+  last.disk =
+      Sampled(Io(150'000'000, 0, microseconds(400'000)), microseconds(100'000));
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(IoLine(window), "disk ↓150.0 MB/s, " + Marked("40% blocked"));
+}
+
+// Without PSI, the sampled share stands alone.
+TEST(IoLine, TheDiskShowsItsSampledShareWithoutPsi) {
+  MachineSample first = At(milliseconds(0));
+  first.disk = Sampled(Io(0, 0), microseconds(0));
+  MachineSample last = At(milliseconds(1000));
+  last.disk = Sampled(Io(1'000'000, 0), microseconds(200'000));
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(IoLine(window), "disk ↓1.0 MB/s, 20% blocked");
+}
+
+// Without PSI, a disk that no sample caught a wait on has no share blocked
+// to show. A sampled share of 0% says nothing of a local disk.
+TEST(IoLine, TheDiskShowsNoShareWithoutPsiAndWithoutASampledWait) {
+  MachineSample first = At(milliseconds(0));
+  first.disk = Sampled(Io(0, 0), microseconds(0));
+  MachineSample last = At(milliseconds(1000));
+  last.disk = Sampled(Io(1'000'000, 0), microseconds(0));
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(IoLine(window), "disk ↓1.0 MB/s");
+}
+
+// The network's sampled share, of a FUSE network mount, is 70%. It is
+// larger than the mounts' 20% and the connections' 5%.
+TEST(IoLine, TheNetworkKeepsItsSampledShareWhenItIsTheLarger) {
+  MachineSample first = At(milliseconds(0));
+  first.network_mounts = Sampled(Io(0, 0, microseconds(0)), microseconds(0));
+  first.cluster_link = Io(0, 0, microseconds(0));
+  MachineSample last = At(milliseconds(1000));
+  last.network_mounts =
+      Sampled(Io(3'000'000, 0, microseconds(200'000)), microseconds(700'000));
+  last.cluster_link = Io(1'000'000, 0, microseconds(50'000));
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(IoLine(window), "network ↓4.0 MB/s, " + Marked("70% blocked"));
+}
+
+// The network's sampled share is 10%. The connections' 40% is larger, and
+// the mounts' 20% too.
+TEST(IoLine, TheNetworkKeepsItsOtherSharesWhenTheyAreLarger) {
+  MachineSample first = At(milliseconds(0));
+  first.network_mounts = Sampled(Io(0, 0, microseconds(0)), microseconds(0));
+  first.cluster_link = Io(0, 0, microseconds(0));
+  MachineSample last = At(milliseconds(1000));
+  last.network_mounts =
+      Sampled(Io(3'000'000, 0, microseconds(200'000)), microseconds(100'000));
+  last.cluster_link = Io(1'000'000, 0, microseconds(400'000));
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(IoLine(window), "network ↓4.0 MB/s, " + Marked("40% blocked"));
+}
+
+// No counter holds the bytes of a virtiofs or FUSE mount. A resource that
+// umbra waited on shows all the same, at a rate of zero.
+TEST(IoLine, ShowsAResourceWithASampledWaitAndNoTraffic) {
+  MachineSample first = At(milliseconds(0));
+  first.disk = Sampled(Io(500, 500, microseconds(0)), microseconds(0));
+  first.network_mounts = Sampled(Io(0, 0), microseconds(0));
+  MachineSample last = At(milliseconds(1000));
+  last.disk = Sampled(Io(500, 500, microseconds(0)), microseconds(430'000));
+  last.network_mounts = Sampled(Io(0, 0), microseconds(0));
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(IoLine(window), "disk 0.0 B/s, " + Marked("43% blocked"));
 }
 
 TEST(IoLine, LeavesOutAResourceWithoutTrafficSinceThePhaseBegan) {

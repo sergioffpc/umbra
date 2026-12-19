@@ -44,6 +44,8 @@ Public headers (`include/umbra/device/pipeline/`):
   every device at once. A device moves to the next product as it finds no
   pass left. It goes back to a product it left when that product gets passes
   later. Frames render one after another, and the host finishes each product
-  in order. A device that fails halts the render.
+  in order. A device that fails halts the render. While the pipeline
+  lives, the process's wait sampler samples at the render's pace
+  (`include/umbra/base/machine/wait_sampler.h`).
 
 The tests are in `tests/device/pipeline/`.

@@ -416,6 +416,7 @@ base::machine::MachineSample BusyDisk() {
       .in = base::quantity::Bytes(read.fetch_add(10'000'000) + 10'000'000),
       .out = base::quantity::Bytes(0),
       .blocked = std::nullopt,
+      .sampled_blocked = std::nullopt,
   };
   sample.memory = {
       .held = base::quantity::Bytes(500),

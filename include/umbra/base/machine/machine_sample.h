@@ -24,7 +24,11 @@
 //   partition's sectors count in its disk too. A loop or device-mapper device
 //   reads and writes through a disk that counts its sectors already. The time
 //   blocked is the `some` total of the cgroup's io.pressure (PSI): the wall
-//   time during which a task of the cgroup waited for IO.
+//   time during which a task of the cgroup waited for IO. PSI misses a wait
+//   on a virtiofs mount. The process's wait sampler counts the time a
+//   thread of umbra's process waited on one
+//   (include/umbra/base/machine/wait_sampler.h). The sample holds it beside
+//   the PSI total, and the progress shows the larger share of the two.
 // - Network mounts: the network file systems, read through
 //   include/umbra/base/machine/network_mounts.h.
 //   - NFS. /proc/self/mountstats gives, for each NFS mount, the bytes read
@@ -34,6 +38,8 @@
 //   - SMB. /proc/fs/cifs/Stats gives the bytes of each share, when the
 //     kernel has the cifs module. SMB has no time waited.
 //   - Other network file systems have no counters, and count for nothing.
+//   - The wait sampler counts the time a thread of umbra's process waited
+//     on a FUSE network mount, such as sshfs.
 // - umbra's connections: the bytes over its own connections, and the time
 //   a send waited for room in a socket's buffer. The transport module counts
 //   them (include/umbra/network/transport/connection.h). The app adds them to
@@ -145,6 +151,11 @@ struct IoCounters {
   std::optional<quantity::Bytes> out;
   // The time spent waiting on the resource.
   std::optional<std::chrono::microseconds> blocked;
+  // The time the wait sampler caught a thread of umbra's process waiting
+  // on a FUSE mount of the resource
+  // (include/umbra/base/machine/wait_sampler.h). The disk's is virtiofs,
+  // and the network mounts' is a FUSE network mount.
+  std::optional<std::chrono::microseconds> sampled_blocked;
 };
 
 // The cgroup's CPU counters. Each is absent when its source is.
