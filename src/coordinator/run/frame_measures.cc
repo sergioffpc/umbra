@@ -36,6 +36,8 @@
 #include "product_frame_state.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -109,7 +111,7 @@ void FrameMeasures::StartTaking(const Member& member) {
                           .received = connection.figures().received_bytes,
                           .link = connection.link(),
                           .measures = {},
-                          .rated_passes = 0,
+                          .rated_passes = {},
                           .rated_seconds = 0.0,
                           .interval_seconds = 0.0,
                           .blocks = 0,
@@ -137,7 +139,7 @@ void FrameMeasures::StopTaking(const Member& member, Taking& taking) {
   }
   if (taking.rated_seconds > 0.0) {
     measures.rate =
-        static_cast<double>(taking.rated_passes) / taking.rated_seconds;
+        static_cast<double>(taking.rated_passes.Value()) / taking.rated_seconds;
   }
   if (taking.blocks > 0) {
     measures.film_interval_seconds =
@@ -208,14 +210,14 @@ void FrameMeasures::Measure(const Member& member,
       product_frame.since.try_emplace(member.figures.number, now).first;
   const std::chrono::duration<double> elapsed = now - since->second;
   since->second = now;
-  if (product_frame.arriving.passes() == 0 || elapsed.count() <= 0.0) {
+  const base::quantity::PassCount arrived = product_frame.arriving.passes();
+  if (arrived == base::quantity::PassCount() || elapsed.count() <= 0.0) {
     return;
   }
-  const double rate =
-      static_cast<double>(product_frame.arriving.passes()) / elapsed.count();
+  const double rate = static_cast<double>(arrived.Value()) / elapsed.count();
   pace_->rates[{member.figures.number, product_frame.figures.product}] = rate;
   Taking& taking = TakingOf(member);
-  taking.rated_passes += product_frame.arriving.passes();
+  taking.rated_passes += base::quantity::TotalOf(arrived);
   taking.rated_seconds += elapsed.count();
   UMBRA_LOG_DEBUG(kCluster, "rate: {}, product {}, {:.3g} passes/s",
                   member.Name(), product_frame.figures.product, rate);

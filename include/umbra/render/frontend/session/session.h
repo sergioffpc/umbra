@@ -43,6 +43,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/render_product.h"
@@ -280,7 +281,7 @@ class Session {
   // with the errors of the sync and of the commit's build. FinishFrame fails
   // with the others.
   [[nodiscard]] std::expected<void, base::core::Error> StartFrame(
-      std::uint32_t number, std::optional<double> time_code);
+      base::quantity::FrameIndex number, std::optional<double> time_code);
 
   // Hands the frame started last to the devices. Waits until every device
   // has committed the frame or sat it out. Returns the commit's figures:

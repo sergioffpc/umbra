@@ -10,6 +10,7 @@ umbra_add_test(
   DEPENDS
   base::core
   base::machine
+  base::quantity
   contract::film
   contract::pass
   contract::prim

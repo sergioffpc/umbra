@@ -36,6 +36,7 @@
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -48,6 +49,7 @@ namespace umbra::coordinator::run {
 namespace {
 
 using ::umbra::contract::film::PassRanges;
+using ::umbra::coordinator::run::scripted::BatchOf;
 using ::umbra::coordinator::run::scripted::Configure;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::run::scripted::FakeRenderNode;
@@ -131,7 +133,7 @@ TEST_F(CheckpointsTest,
   node.Beat(0);
   ASSERT_TRUE(AwaitFile(checkpoint));
   EXPECT_TRUE(node.StaysQuiet());
-  EXPECT_EQ(PassesIn(checkpoint), PassRanges({{.first = 0, .end = 1}}));
+  EXPECT_EQ(PassesIn(checkpoint), PassRanges({BatchOf(0, 1)}));
 
   // The run completes, and the coordinator node deletes its checkpoint.
   node.SendFilm(0, held.first, held.second);
@@ -207,7 +209,7 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
   // The run writes two checkpoints: the periodic one and the suspend's.
   EXPECT_EQ(figures->checkpoints.written, 2U);
-  EXPECT_EQ(PassesIn(checkpoint), PassRanges({{.first = 0, .end = 1}}));
+  EXPECT_EQ(PassesIn(checkpoint), PassRanges({BatchOf(0, 1)}));
 }
 
 // A suspend stops the render nodes, folds the partial films they still
@@ -243,8 +245,7 @@ TEST_F(CheckpointsTest,
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
   EXPECT_TRUE(figures->products.empty());
-  EXPECT_EQ(PassesIn(directory / "checkpoint"),
-            PassRanges({{.first = 0, .end = 2}}));
+  EXPECT_EQ(PassesIn(directory / "checkpoint"), PassRanges({BatchOf(0, 2)}));
 }
 
 // A cancel ends the run and deletes its checkpoint. A checkpoint of an
@@ -298,8 +299,7 @@ TEST_F(CheckpointsTest,
     EXPECT_NE(figures.error().message().find("checkpoint"), std::string::npos)
         << figures.error().message();
   }
-  EXPECT_EQ(PassesIn(directory / "checkpoint"),
-            PassRanges({{.first = 0, .end = 1}}));
+  EXPECT_EQ(PassesIn(directory / "checkpoint"), PassRanges({BatchOf(0, 1)}));
 
   // Two render nodes resume the run this time. The run hands out only the
   // passes the checkpoint lacks, and folds every pass once.
@@ -331,9 +331,8 @@ TEST_F(CheckpointsTest,
   const auto figures = resumed.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);
-  EXPECT_EQ(figures->products.front().folded,
-            PassRanges({{.first = 0, .end = 8}}));
-  EXPECT_EQ(figures->products.front().passes_folded, 8U);
+  EXPECT_EQ(figures->products.front().folded, PassRanges({BatchOf(0, 8)}));
+  EXPECT_EQ(figures->products.front().passes_folded.Value(), 8U);
   EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint"));
 }
 
@@ -358,8 +357,8 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
                             .resolution = {2, 2},
                             .data_origin = {0, 0},
                             .data_size = {2, 2},
-                            .samples_per_pixel = 8,
-                            .ranges = PassRanges({{.first = 0, .end = 1}}),
+                            .samples_per_pixel = base::quantity::SampleCount(8),
+                            .ranges = PassRanges({BatchOf(0, 1)}),
                             .samples = std::vector<float>(4, 1.0F),
                             .vars = {{.name = "color",
                                       .channels = 4,

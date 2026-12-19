@@ -71,7 +71,10 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -85,9 +88,21 @@
 namespace umbra::fuzz {
 namespace {
 
+using base::quantity::FrameIndex;
+using base::quantity::kNoRenderNode;
+using base::quantity::PassCount;
+using base::quantity::PassIndex;
+using base::quantity::ProductIndex;
+using base::quantity::RenderNodeId;
+using base::quantity::SampleCount;
 using network::transport::Greeting;
 using network::transport::kControlRole;
 using network::transport::MessageKind;
+
+// The passes [first, end).
+contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
+  return {.first = PassIndex(first), .end = PassIndex(end)};
+}
 
 // Writes `bytes` to the file `name` of `dir`, which exists.
 void WriteSeed(const std::filesystem::path& dir, std::string_view name,
@@ -191,21 +206,25 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   for (const Stream& stream : {
            Stream{"hello-control",
                   MessageKind::kHello,
-                  {.role = kControlRole, .session = 0, .build = build}},
+                  {.role = kControlRole,
+                   .render_node = kNoRenderNode,
+                   .build = build}},
            Stream{"welcome-control",
                   MessageKind::kWelcome,
-                  {.role = kControlRole, .session = 1, .build = build}},
+                  {.role = kControlRole,
+                   .render_node = RenderNodeId{1},
+                   .build = build}},
            Stream{"refusal-build",
                   MessageKind::kWelcome,
                   {.role = kControlRole,
-                   .session = 0,
+                   .render_node = kNoRenderNode,
                    .build = {.version = build.version, .commit = "another"}}},
        }) {
     ReplayConnection connection;
     Greet(connection, stream.kind, stream.greeting);
     if (stream.kind == MessageKind::kHello) {
       sent(network::transport::SendAnswer(connection, answer));
-    } else if (stream.greeting.session != 0) {
+    } else if (stream.greeting.render_node != kNoRenderNode) {
       sent(network::transport::SendChallenge(connection, challenge));
       sent(network::transport::SendVerdict(
           connection,
@@ -215,7 +234,7 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   }
   ReplayConnection refused;
   Greet(refused, MessageKind::kWelcome,
-        {.role = kControlRole, .session = 1, .build = build});
+        {.role = kControlRole, .render_node = RenderNodeId{1}, .build = build});
   sent(network::transport::SendChallenge(
       refused, {.token = network::transport::TokenHeld::kNo, .nonce = nonce}));
   sent(network::transport::SendVerdict(
@@ -223,7 +242,7 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   WriteStream(dir, "refusal-token", refused);
   ReplayConnection run;
   Greet(run, MessageKind::kHello,
-        {.role = kControlRole, .session = 0, .build = build});
+        {.role = kControlRole, .render_node = kNoRenderNode, .build = build});
   sent(network::transport::SendAnswer(run, answer));
   Send(run, MessageKind::kJoin, small);
   Send(run, MessageKind::kHeartbeat);
@@ -258,12 +277,12 @@ void WriteRemoteSeed(const std::filesystem::path& dir, std::string_view name,
 // The figures of a frame of a render node of one device.
 network::protocol::RenderNodeFigures FiguresOfAFrame() {
   network::protocol::RenderNodeFigures figures;
-  figures.frame = 2;
+  figures.frame = FrameIndex(2);
   figures.devices.push_back({
       .name = "cpu0",
       .fit = contract::metric::CommitFit::kFits,
       .commit = {},
-      .products = {{.passes = 4,
+      .products = {{.passes = PassCount(4),
                     .batches = 1,
                     .batch_time = {},
                     .time = {},
@@ -292,13 +311,14 @@ base::machine::LiveFigures HeartbeatFiguresOfADevice() {
 
 // Writes the messages of a run into `dir`.
 void WriteRemoteSeeds(const std::filesystem::path& dir) {
-  const network::protocol::ProductFrame product{.frame = 2, .product = 1};
+  const network::protocol::ProductFrame product{.frame = FrameIndex(2),
+                                                .product = ProductIndex(1)};
   WriteRemoteSeed(
       dir, "run", MessageKind::kRun,
       network::protocol::RunMessage{.scene = "/scenes/shot.usda",
                                     .settings = "",
                                     .time_codes = {1.0, std::nullopt},
-                                    .current_frame = 1});
+                                    .current_frame = FrameIndex(1)});
   WriteRemoteSeed(
       dir, "join", MessageKind::kJoin,
       network::protocol::NodeJoin{
@@ -313,22 +333,23 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                   network::protocol::Refusal{.reason = "another stage"});
   WriteRemoteSeed(
       dir, "frame", MessageKind::kFrame,
-      network::protocol::FrameAnnouncement{
-          .frame = 2, .time_code = 24.0, .products = {"beauty.exr"}});
+      network::protocol::FrameAnnouncement{.frame = FrameIndex(2),
+                                           .time_code = 24.0,
+                                           .products = {"beauty.exr"}});
   WriteRemoteSeed(dir, "committed", MessageKind::kCommitted,
                   network::protocol::CommittedFrame{
-                      .frame = 2,
+                      .frame = FrameIndex(2),
                       .devices = {{.fit = network::protocol::DeviceFit::kFits,
                                    .held_bytes = 64},
                                   {.fit = network::protocol::DeviceFit::kSatOut,
                                    .held_bytes = 0}},
                       .views = {{}}});
   WriteRemoteSeed(dir, "request", MessageKind::kBlockRequest,
-                  network::protocol::PassRequest{.frame = 2});
+                  network::protocol::PassRequest{.frame = FrameIndex(2)});
   WriteRemoteSeed(dir, "block", MessageKind::kBlock,
                   network::protocol::PassBlock{
                       .product = product,
-                      .passes = {.first = 4, .end = 8},
+                      .passes = Passes(4, 8),
                       .film_interval = network::protocol::kFirstFilmInterval});
   WriteRemoteSeed(dir, "film-ready", MessageKind::kFilmReady,
                   network::protocol::FilmReady{.product = product});
@@ -336,8 +357,8 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                   network::protocol::FilmGrant{.product = product});
   WriteRemoteSeed(dir, "heartbeat", MessageKind::kHeartbeat,
                   network::protocol::NodeHeartbeat{
-                      .frame = 2,
-                      .finished = {4, 0},
+                      .frame = FrameIndex(2),
+                      .finished = {PassCount(4), PassCount(0)},
                       .devices = {HeartbeatFiguresOfADevice()},
                   });
   WriteRemoteSeed(dir, "figures", MessageKind::kFigures, FiguresOfAFrame());
@@ -357,10 +378,8 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
       .channels = 4,
   }};
   network::protocol::FilmSender film(
-      product,
-      contract::film::PassRanges{{.first = 0, .end = 2},
-                                 {.first = 4, .end = 6}},
-      counts, planes);
+      product, contract::film::PassRanges{Passes(0, 2), Passes(4, 6)}, counts,
+      planes);
   for (const auto& [name, kind] :
        {std::pair{"film-header", MessageKind::kFilmHeader},
         std::pair{"film-chunk", MessageKind::kFilmChunk}}) {
@@ -476,8 +495,8 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .resolution = {4, 2},
       .data_origin = {0, 0},
       .data_size = {4, 2},
-      .samples_per_pixel = 16,
-      .ranges = {{.first = 0, .end = 4}, {.first = 8, .end = 12}},
+      .samples_per_pixel = SampleCount(16),
+      .ranges = {Passes(0, 4), Passes(8, 12)},
       .samples = std::vector<float>(8, 8.0F),
       .vars = {CheckpointVarOf("color", 4, 8), CheckpointVarOf("albedo", 3, 8)},
   };
@@ -486,8 +505,8 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .resolution = {2, 3},
       .data_origin = {1, 1},
       .data_size = {1, 2},
-      .samples_per_pixel = 8,
-      .ranges = {{.first = 0, .end = 8}},
+      .samples_per_pixel = SampleCount(8),
+      .ranges = {Passes(0, 8)},
       .samples = std::vector<float>(2, 8.0F),
       .vars = {CheckpointVarOf("depth", 1, 2)},
   };

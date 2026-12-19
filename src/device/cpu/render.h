@@ -58,6 +58,7 @@
 #include "paths.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
@@ -105,9 +106,9 @@ struct BatchInputs {
   contract::product::PixelWindow window;
   // The frame's number in the run. The frame's samples are drawn by it.
   // Fixed while the product renders.
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
   // The batch's passes. Each pixel draws one sample per pass.
-  contract::film::PassBatch passes{.first = 0, .end = 0};
+  contract::film::PassBatch passes{};
   // The passes that the device film holds before the batch, and the
   // batch's passes.
   contract::film::PassCounts counts;

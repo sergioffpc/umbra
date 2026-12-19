@@ -239,6 +239,8 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -257,7 +259,7 @@ namespace umbra::coordinator::run {
 // run. It runs on the thread that writes the frame, before that thread
 // denoises and writes the frame's products. While the hook waits, it holds
 // the write, and with it the films of the frame's products.
-using FrameWriting = std::function<void(std::uint32_t frame)>;
+using FrameWriting = std::function<void(base::quantity::FrameIndex frame)>;
 
 // The hook called with the report of each frame, on the coordinator node's
 // thread. The coordinator node calls it once the frame is over and every
@@ -367,13 +369,13 @@ struct ProductFrameFigures {
   std::string file;
   // The frame's number in the run, and the product's index in the
   // RenderSettings' order.
-  std::uint32_t frame = 0;
-  std::uint32_t product = 0;
+  base::quantity::FrameIndex frame;
+  base::quantity::ProductIndex product;
   // The passes folded, each once. They are every pass of the product.
   contract::film::PassRanges folded;
   // The sum of the passes that the folded films held. It equals folded's
   // count when no pass was folded twice.
-  std::uint32_t passes_folded = 0;
+  base::quantity::PassCount passes_folded;
   // The number of partial films folded.
   std::uint64_t films = 0;
 };
@@ -383,7 +385,7 @@ struct ProductFrameFigures {
 struct RenderNodeRun {
   // The render node's number in the run, from 1. The log names the render
   // node by it.
-  std::uint32_t number = 0;
+  base::quantity::RenderNodeId number = base::quantity::kNoRenderNode;
   // The render node's host and devices, as it reported them when it joined.
   std::string host;
   std::vector<network::protocol::NodeDevice> devices;
@@ -401,7 +403,7 @@ struct RenderNodeRun {
 // open the stage.
 struct TurnedAway {
   // The render node's number in the run.
-  std::uint32_t number = 0;
+  base::quantity::RenderNodeId number = base::quantity::kNoRenderNode;
   // The render node's host, once it reported it. Empty when it left before
   // joining.
   std::string host;

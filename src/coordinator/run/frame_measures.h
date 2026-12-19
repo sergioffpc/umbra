@@ -33,6 +33,8 @@
 #include "product_frame_state.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/liveness.h"
@@ -43,10 +45,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::coordinator::run {
 
 // The rate of each render node on each product, in passes per second. The
-// key is the render node's number and the product's index in the order of
-// the render settings. Rates carry from frame to frame. So a product frame
+// key is the render node's id and the product's index in the order of the
+// render settings. Rates carry from frame to frame. So a product frame
 // starts from the rate of the same product in the frame before.
-using Rates = std::map<std::pair<std::uint32_t, std::uint32_t>, double>;
+using Rates = std::map<
+    std::pair<base::quantity::RenderNodeId, base::quantity::ProductIndex>,
+    double>;
 
 // What sizes the render nodes' blocks: their rates, and the clock that
 // times their films. Each render node has its own T (Member).
@@ -65,7 +69,7 @@ class FrameMeasures {
  public:
   // The measures of frame `frame` of the render nodes of `members`. `pace`
   // times them and keeps their rates. Both outlive the object.
-  FrameMeasures(std::uint32_t frame,
+  FrameMeasures(base::quantity::FrameIndex frame,
                 Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
                 Pace& pace UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : frame_(frame), members_(&members), pace_(&pace) {}
@@ -83,7 +87,7 @@ class FrameMeasures {
     // The measures so far, and the passes and seconds that the rate is
     // measured over.
     NodeMeasures measures;
-    std::uint64_t rated_passes = 0;
+    base::quantity::PassTotal rated_passes;
     double rated_seconds = 0.0;
     // The T of each block handed to the render node, in seconds, summed,
     // and the number of those blocks. Then the costs of its films folded
@@ -180,12 +184,12 @@ class FrameMeasures {
   // T, it gives what the budget asked for too.
   static void LogInterval(const Member& member, const FilmInterval& chosen);
 
-  std::uint32_t frame_;
+  base::quantity::FrameIndex frame_;
   Members* members_;
   Pace* pace_;
   // What the coordinator node measures of each render node in the frame, by
   // render node number.
-  std::map<std::uint32_t, Taking> taking_;
+  std::map<base::quantity::RenderNodeId, Taking> taking_;
 };
 
 }  // namespace umbra::coordinator::run

@@ -105,6 +105,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/machine/file_system.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/contract/metric/peak_rss.h"
@@ -125,11 +126,6 @@ namespace {
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 using ::umbra::network::transport::MessageKind;
-
-// The number under which a product frame's progress counts the passes of
-// the checkpoint it resumes from. No render node has it, since render nodes
-// number from 1.
-constexpr std::uint32_t kCheckpointNode = 0;
 
 // Logs the summary of the frame of `report`, then the warning of the
 // samples its devices dropped, if they dropped any.
@@ -200,9 +196,8 @@ std::expected<void, Error> Run::EndCheckpoints(
 
 std::expected<checkpoint::RunStop, Error> Run::RenderAll(RunFigures& figures) {
   const FilmRelease none;
-  for (std::size_t index = from_.frame; index < request_->time_codes.size();
-       ++index) {
-    const auto frame = static_cast<std::uint32_t>(index);
+  for (base::quantity::FrameIndex frame = from_.frame;
+       frame.Position() < request_->time_codes.size(); ++frame) {
     auto product_frames = ProductFramesOfFrame(frame);
     if (!product_frames.has_value()) {
       // The frame's error comes first.
@@ -233,8 +228,9 @@ std::expected<checkpoint::RunStop, Error> Run::RenderAll(RunFigures& figures) {
 }
 
 std::expected<std::vector<std::unique_ptr<ProductFrameState>>, Error>
-Run::ProductFramesOfFrame(std::uint32_t frame) {
-  auto product_frames = ProductFramesOf(read_->products.at(frame), frame);
+Run::ProductFramesOfFrame(base::quantity::FrameIndex frame) {
+  auto product_frames =
+      ProductFramesOf(read_->products.at(frame.Position()), frame);
   if (!product_frames.has_value()) {
     return product_frames;
   }
@@ -246,7 +242,7 @@ Run::ProductFramesOfFrame(std::uint32_t frame) {
 }
 
 std::expected<void, Error> Run::ResumeFrame(
-    std::uint32_t frame,
+    base::quantity::FrameIndex frame,
     std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
   if (!from_.resumed.has_value() || frame != from_.frame) {
     return {};
@@ -265,7 +261,7 @@ std::expected<void, Error> Run::ResumeFrame(
 }
 
 std::expected<checkpoint::RunStop, Error> Run::Suspend(
-    std::uint32_t frame,
+    base::quantity::FrameIndex frame,
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
   if (checkpoints_ == nullptr) {
     UMBRA_LOG_INFO(kCluster,
@@ -273,8 +269,8 @@ std::expected<checkpoint::RunStop, Error> Run::Suspend(
                    "is lost");
     return checkpoint::RunStop::kSuspend;
   }
-  if (auto written = checkpoints_->WriteNow(
-          CheckpointOf(request_->time_codes.at(frame), product_frames));
+  if (auto written = checkpoints_->WriteNow(CheckpointOf(
+          request_->time_codes.at(frame.Position()), product_frames));
       !written.has_value()) {
     return std::unexpected(written.error());
   }
@@ -286,14 +282,14 @@ std::expected<checkpoint::RunStop, Error> Run::Suspend(
 }
 
 Error Run::Abandon(
-    std::uint32_t frame,
+    base::quantity::FrameIndex frame,
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames,
     const Error& why) {
   if (checkpoints_ == nullptr) {
     return why;
   }
-  if (auto written = checkpoints_->WriteNow(
-          CheckpointOf(request_->time_codes.at(frame), product_frames));
+  if (auto written = checkpoints_->WriteNow(CheckpointOf(
+          request_->time_codes.at(frame.Position()), product_frames));
       !written.has_value()) {
     return {why.code(),
             std::format("{}; and its checkpoint could not be written: {}",
@@ -304,7 +300,7 @@ Error Run::Abandon(
 }
 
 std::expected<checkpoint::RunStop, Error> Run::Stopped(
-    const FrameRan& ran, std::uint32_t frame,
+    const FrameRan& ran, base::quantity::FrameIndex frame,
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
   switch (ran.end) {
     case FrameEnd::kSuspended:
@@ -328,8 +324,8 @@ Error Run::Unwritten(const Error& why) {
   if (checkpoints_ == nullptr) {
     return why;
   }
-  if (auto kept = checkpoints_->WriteNow(
-          writing_->CheckpointOfFailed(request_->time_codes.at(written_)));
+  if (auto kept = checkpoints_->WriteNow(writing_->CheckpointOfFailed(
+          request_->time_codes.at(written_.Position())));
       !kept.has_value()) {
     return {why.code(),
             std::format("{}; and its checkpoint could not be written: {}",
@@ -461,7 +457,7 @@ bool Run::IsLogged(const std::vector<contract::metric::Hint>& logged,
 }
 
 PendingReport Run::PendingOf(
-    std::uint32_t frame,
+    base::quantity::FrameIndex frame,
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames)
     const {
   PendingReport pending{
@@ -470,8 +466,9 @@ PendingReport Run::PendingOf(
       .announced = std::chrono::steady_clock::now(),
   };
   pending.report.frame = frame;
-  pending.report.time_code = request_->time_codes.at(frame);
-  pending.report.run_frames = request_->time_codes.size();
+  pending.report.time_code = request_->time_codes.at(frame.Position());
+  pending.report.run_frames = base::quantity::FrameCount(
+      static_cast<std::uint32_t>(request_->time_codes.size()));
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        product_frames) {
     pending.report.product_file_systems.push_back(
@@ -481,7 +478,7 @@ PendingReport Run::PendingOf(
 }
 
 std::expected<Run::FrameRan, Error> Run::RunFrame(
-    std::uint32_t frame,
+    base::quantity::FrameIndex frame,
     std::vector<std::unique_ptr<ProductFrameState>>& product_frames,
     const FilmRelease& previous) {
   PendingReport pending = PendingOf(frame, product_frames);
@@ -518,13 +515,13 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
 }
 
 std::unique_ptr<FrameWrite> Run::WriteOf(
-    std::uint32_t frame,
+    base::quantity::FrameIndex frame,
     std::vector<std::unique_ptr<ProductFrameState>> product_frames) {
   written_ = frame;
   return std::make_unique<FrameWrite>(
       WrittenFrame{
           .frame = frame,
-          .time_code = request_->time_codes.at(frame),
+          .time_code = request_->time_codes.at(frame.Position()),
           .time_codes_per_second = read_->time_codes_per_second,
       },
       std::move(product_frames), denoiser_, request_->writing);
@@ -550,24 +547,23 @@ void Run::BeginProgress(
        product_frames) {
     product_frame->phase = std::make_unique<base::diagnostic::ProgressPhase>(
         std::format("Rendering {}", product_frame->product.file), "spp",
-        product_frame->product.samples_per_pixel,
+        product_frame->product.samples_per_pixel.Value(),
         base::diagnostic::ProgressRate::kShown,
         base::diagnostic::ProgressLine::kLater);
     product_frame->progress = ProductProgress(product_frame->phase.get());
     if (product_frame->resumed != nullptr) {
-      product_frame->progress.Folded(kCheckpointNode,
-                                     product_frame->resumed->ranges.passes());
+      product_frame->progress.Resumed(product_frame->resumed->ranges.passes());
     }
   }
 }
 
 network::protocol::FrameAnnouncement Run::AnnouncementOf(
-    std::uint32_t frame,
+    base::quantity::FrameIndex frame,
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames)
     const {
   network::protocol::FrameAnnouncement announced{
       .frame = frame,
-      .time_code = request_->time_codes.at(frame),
+      .time_code = request_->time_codes.at(frame.Position()),
       .products = {},
   };
   for (const std::unique_ptr<ProductFrameState>& product_frame :

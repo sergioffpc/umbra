@@ -104,6 +104,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -237,7 +238,7 @@ struct DeviceThrottle {
 // too-few-passes rule reads them.
 struct PassSpread {
   // The frame's passes: each product's samples per pixel, summed.
-  std::uint64_t passes = 0;
+  base::quantity::PassTotal passes;
   // The devices the frame's render data fit, over every render node.
   std::uint64_t devices = 0;
   // The time the frame took to render, from its announcement to its last
@@ -275,7 +276,7 @@ struct FilmBudget {
   // to 1.
   double budget = 0.0;
   // The frames of the run. More than one turns the remedy to a render farm.
-  std::uint64_t frames = 0;
+  base::quantity::FrameCount frames;
 };
 
 // Returns the film-interval hint of `budget`. None when the interval asked

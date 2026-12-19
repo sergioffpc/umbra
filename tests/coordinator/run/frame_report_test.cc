@@ -24,6 +24,8 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/machine/file_system.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
@@ -46,7 +48,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                        std::uint32_t devices, std::uint32_t passes,
                        PhaseTime sync) {
   RenderNodeFrame node;
-  node.number = number;
+  node.number = base::quantity::RenderNodeId{number};
   node.host = std::move(host);
   node.fit = devices;
   network::protocol::RenderNodeFigures figures;
@@ -57,7 +59,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   figures.system.cpus = 32;
   for (std::uint32_t index = 0; index < devices; ++index) {
     const std::string name = contract::metric::DeviceName(
-        contract::metric::DeviceKind::kCpu, static_cast<int>(index));
+        base::quantity::NumaNode{static_cast<std::int32_t>(index)});
     node.devices.push_back({.name = name,
                             .kind = contract::metric::DeviceKind::kCpu,
                             .memory_bytes = 0});
@@ -65,7 +67,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
         .name = name,
         .fit = contract::metric::CommitFit::kFits,
         .commit = {},
-        .products = {{.passes = passes,
+        .products = {{.passes = base::quantity::PassCount(passes),
                       .batches = 4,
                       .batch_time = PhaseTime(7.25),
                       .time = PhaseTime(30.0),
@@ -74,7 +76,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
         .waiting = PhaseTime(1.5),
     });
   }
-  node.measures.passes = passes * devices;
+  node.measures.passes = base::quantity::PassTotal(passes * devices);
   node.measures.films = 3;
   node.measures.received_bytes = 3 * 64 * kKiB;
   node.measures.rate = static_cast<double>(passes * devices) / 30.0;
@@ -91,17 +93,18 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
 FrameReport ReportOf(std::uint32_t samples,
                      std::vector<RenderNodeFrame> nodes) {
   FrameReport report;
-  report.frame = 0;
+  report.frame = base::quantity::FrameIndex(0);
   report.time_code = 1001.0;
   report.render = PhaseTime(30.0);
   report.time = PhaseTime(31.0);
   report.end = PhaseTime(40.0);
-  report.products.push_back({.file = "beauty.exr",
-                             .pixels = 4,
-                             .samples_per_pixel = samples,
-                             .films = 6,
-                             .denoise = std::nullopt,
-                             .write = {}});
+  report.products.push_back(
+      {.file = "beauty.exr",
+       .pixels = 4,
+       .samples_per_pixel = base::quantity::SampleCount(samples),
+       .films = 6,
+       .denoise = std::nullopt,
+       .write = {}});
   report.render_nodes = std::move(nodes);
   report.peak_rss_bytes = std::uint64_t{1} << 30U;
   report.system.cpus = 8;
@@ -295,7 +298,7 @@ TEST(FrameReportTest, ADroppedSampleIsCountedPerDeviceAndWarned) {
 TEST(FrameReportTest, AFilmIntervalHeldAtTheLongestFires) {
   FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
-  report.run_frames = 24;
+  report.run_frames = base::quantity::FrameCount(24);
   report.render_nodes.front().measures.film_seconds = 2.0;
   report.render_nodes.front().measures.film_interval_held =
       FilmIntervalOf(PhaseTime(2.0), 4);

@@ -11,9 +11,9 @@ carries a render node's figures to the coordinator node, and the report
 writes them as they are. The summary line, the report and the hints all
 read the same structs, so they cannot disagree.
 
-The module depends on `core`, `diagnostic` and `machine`. The hints read the
-state of the system from `machine`. The module also depends on
-`bridge::json`, the JSON bridge, which writes the report's JSON.
+The module depends on `core`, `quantity`, `diagnostic` and `machine`. The
+hints read the state of the system from `machine`. The module also depends
+on `bridge::json`, the JSON bridge, which writes the report's JSON.
 
 Public headers (`include/umbra/contract/metric/`):
 

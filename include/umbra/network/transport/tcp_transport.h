@@ -77,6 +77,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
 #include "umbra/network/transport/transport.h"
@@ -167,8 +168,8 @@ class TcpListener final : public Listener {
   [[nodiscard]] std::expected<std::optional<int>, base::core::Error>
   ReadyWithin(std::chrono::nanoseconds wait) const;
   // Runs the handshake of `connection`, accepted on `socket` from `peer`.
-  // It welcomes the render node with a new session id, and gives the render
-  // node's Link. Fails when the connection is refused.
+  // It welcomes the render node with a new id, and gives the render node's
+  // Link. Fails when the connection is refused.
   [[nodiscard]] std::expected<std::optional<Link>, base::core::Error> Admit(
       std::unique_ptr<Connection> connection, int socket, const Endpoint& peer);
 
@@ -183,9 +184,9 @@ class TcpListener final : public Listener {
   // The cluster token that each render node must prove it holds. None for
   // a cluster open to any machine.
   std::optional<ClusterToken> token_;
-  // The session id that the next render node gets, from 1 up. 0 is no
-  // session.
-  std::uint32_t next_session_ = 1;
+  // The id that the next render node gets, from 1 up. 0 is the id of no
+  // render node.
+  base::quantity::RenderNodeId next_render_node_{1};
 };
 
 // The render node's side over TCP. It holds no connection between

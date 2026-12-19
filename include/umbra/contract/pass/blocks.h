@@ -78,30 +78,34 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
 // The passes that each feed of one frame of a render node holds and still
-// hands out, by the index of its product. The board tells a device whose
+// hands out, by its product. The board tells a device whose
 // feed holds nothing whether another feed holds passes to render instead.
 // A feed takes the board's lock last, after its own. Thread-safe.
 class FeedBoard {
  public:
-  // The feed of the `index`th product holds `held` passes.
-  void Set(std::size_t index, std::uint32_t held) UMBRA_EXCLUDES(mutex_);
-
-  // Whether a feed other than the `index`th's holds passes.
-  [[nodiscard]] bool HasPassesBesides(std::size_t index) const
+  // The feed of `product` holds `held` passes.
+  void Set(base::quantity::ProductIndex product, base::quantity::PassCount held)
       UMBRA_EXCLUDES(mutex_);
+
+  // Whether a feed other than that of `product` holds passes.
+  [[nodiscard]] bool HasPassesBesides(
+      base::quantity::ProductIndex product) const UMBRA_EXCLUDES(mutex_);
 
  private:
   mutable std::mutex mutex_;
-  // The passes each feed holds, by index; 0 for a feed never set.
-  std::vector<std::uint32_t> held_ UMBRA_GUARDED_BY(mutex_);
+  // The passes each feed holds, by its product's position; 0 for a feed
+  // never set.
+  std::vector<base::quantity::PassCount> held_ UMBRA_GUARDED_BY(mutex_);
 };
 
 // The blocks that the coordinator node hands a render node for one render
@@ -111,13 +115,13 @@ class FeedBoard {
 // product as it arrives (see the file description). Thread-safe.
 class BlockFeed final : public PassFeed {
  public:
-  // A feed alone, or, with `board`, the feed of the `index`th product of a
-  // frame whose feeds share the board. `board` outlives the feed. With a
+  // A feed alone, or, with `board`, the feed of `product` of a frame whose
+  // feeds share the board. `board` outlives the feed. With a
   // board, a Take that finds the feed empty gives nothing, rather than
   // wait, while another feed of the board holds passes.
   explicit BlockFeed(
       FeedBoard* UMBRA_NULLABLE board UMBRA_LIFETIME_CAPTURE_BY_THIS = nullptr,
-      std::size_t index = 0);
+      base::quantity::ProductIndex product = {});
 
   // Takes `block`, the next block of the product from the coordinator node. Its
   // passes go after those the feed holds. An empty block ends the feed once
@@ -144,20 +148,21 @@ class BlockFeed final : public PassFeed {
 
   // See PassFeed. The passes the feed holds and hands out; none
   // after Stop or Leave.
-  [[nodiscard]] std::uint32_t AtHand() const override UMBRA_EXCLUDES(mutex_);
+  [[nodiscard]] base::quantity::PassCount AtHand() const override
+      UMBRA_EXCLUDES(mutex_);
 
   // See PassFeed. Cuts the batch from the first block held. With
   // no block, Take gives none while another feed of the board holds passes.
   // Otherwise Take waits for a block, or for the feed to end.
-  [[nodiscard]] film::PassBatch Take(std::uint32_t size) override
+  [[nodiscard]] film::PassBatch Take(base::quantity::PassCount size) override
       UMBRA_EXCLUDES(mutex_);
   // Take, which has `idle` hand the device film over before Take waits.
-  [[nodiscard]] film::PassBatch TakeOrIdle(std::uint32_t size,
+  [[nodiscard]] film::PassBatch TakeOrIdle(base::quantity::PassCount size,
                                            FeedIdle& idle) override
       UMBRA_EXCLUDES(mutex_);
 
   // The passes the devices have taken so far.
-  [[nodiscard]] std::uint32_t taken() const UMBRA_EXCLUDES(mutex_);
+  [[nodiscard]] base::quantity::PassCount taken() const UMBRA_EXCLUDES(mutex_);
 
  private:
   // Whether the feed still hands out passes.
@@ -189,31 +194,33 @@ class BlockFeed final : public PassFeed {
     // See Then.
     Then then = Then::kWait;
     // The batch to return under kReturn: empty once the feed has none.
-    film::PassBatch batch{.first = 0, .end = 0};
+    film::PassBatch batch{};
   };
 
   // Take, which calls `idle`, if any, before its first wait.
-  [[nodiscard]] film::PassBatch Taken(std::uint32_t size,
+  [[nodiscard]] film::PassBatch Taken(base::quantity::PassCount size,
                                       FeedIdle* UMBRA_NULLABLE idle)
       UMBRA_EXCLUDES(mutex_);
   // Looks at the blocks for a batch of `size` passes. Cuts the batch from
   // the first block when there is one. Otherwise says whether to wait.
-  [[nodiscard]] Step Next(std::uint32_t size) UMBRA_REQUIRES(mutex_);
+  [[nodiscard]] Step Next(base::quantity::PassCount size)
+      UMBRA_REQUIRES(mutex_);
   // Takes a batch of `size` passes from the first block, which must exist.
   // The batch holds at least one pass, and no more than the block holds.
-  [[nodiscard]] film::PassBatch TakeFromFront(std::uint32_t size)
+  [[nodiscard]] film::PassBatch TakeFromFront(base::quantity::PassCount size)
       UMBRA_REQUIRES(mutex_);
 
   // The passes it holds and still hands out.
-  [[nodiscard]] std::uint32_t HandedOut() const UMBRA_REQUIRES(mutex_);
+  [[nodiscard]] base::quantity::PassCount HandedOut() const
+      UMBRA_REQUIRES(mutex_);
 
   // Tells the board, if any, the passes the feed now hands out.
   void Post() UMBRA_REQUIRES(mutex_);
 
-  // The board of the frame's feeds, and the product's index on it. The
+  // The board of the frame's feeds, and the feed's product on it. The
   // board is null for a feed alone.
   FeedBoard* UMBRA_NULLABLE board_;
-  std::size_t index_;
+  base::quantity::ProductIndex product_;
   // Guards everything below.
   mutable std::mutex mutex_;
   // Woken when a block arrives or the feed ends.
@@ -221,11 +228,11 @@ class BlockFeed final : public PassFeed {
   // The blocks it holds, the first one partly taken.
   std::deque<film::PassBatch> blocks_ UMBRA_GUARDED_BY(mutex_);
   // The passes of blocks_.
-  std::uint32_t held_ UMBRA_GUARDED_BY(mutex_) = 0;
+  base::quantity::PassCount held_ UMBRA_GUARDED_BY(mutex_);
   // See State.
   State state_ UMBRA_GUARDED_BY(mutex_) = State::kOpen;
   // The passes handed to the devices.
-  std::uint32_t taken_ UMBRA_GUARDED_BY(mutex_) = 0;
+  base::quantity::PassCount taken_ UMBRA_GUARDED_BY(mutex_);
 };
 
 }  // namespace umbra::contract::pass

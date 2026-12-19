@@ -101,6 +101,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -131,9 +132,9 @@ inline constexpr std::chrono::duration<double> kFirstFilmInterval{1.0};
 struct ProductFrame {
   // The frame's number in the run, from 0, in the order of kRun's time
   // codes.
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
   // The product's index in the RenderSettings' order.
-  std::uint32_t product = 0;
+  base::quantity::ProductIndex product;
 
   friend bool operator==(const ProductFrame&, const ProductFrame&) = default;
 };
@@ -149,7 +150,7 @@ struct RunMessage {
   // default time.
   std::vector<std::optional<double>> time_codes;
   // The frame in progress, which a render node that joins starts from.
-  std::uint32_t current_frame = 0;
+  base::quantity::FrameIndex current_frame;
 };
 
 // A device of a render node, as the render node reports it in kJoin.
@@ -213,7 +214,7 @@ struct Refusal {
 // kFrame: the frame every render node renders next.
 struct FrameAnnouncement {
   // The frame's number in the run.
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
   // The frame's time code; none for the default time.
   std::optional<double> time_code;
   // The prim paths of the frame's products, in the RenderSettings' order.
@@ -257,7 +258,7 @@ struct ProductView {
 // kCommitted: the render node's devices have committed the frame.
 struct CommittedFrame {
   // The frame's number.
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
   // Each device's commit, in the order kJoin gave the devices.
   std::vector<DeviceCommit> devices;
   // Each product's view of the frame, in the RenderSettings' order. Empty
@@ -268,7 +269,7 @@ struct CommittedFrame {
 // kBlockRequest: the render node asks for passes of the current frame.
 struct PassRequest {
   // The frame the render node renders, which the request confirms.
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
 };
 
 // kBlock: passes of a product frame handed to a render node. An empty
@@ -277,7 +278,7 @@ struct PassBlock {
   // The product frame.
   ProductFrame product;
   // The block's passes, [first, end); empty for none left.
-  contract::film::PassBatch passes{.first = 0, .end = 0};
+  contract::film::PassBatch passes{};
   // T, the render node's film interval, above 0. The coordinator node chose it
   // when it sized the block. From now on, the render node sends a partial
   // film of each product frame every T.
@@ -306,10 +307,10 @@ struct FilmGrant {
 // own heartbeat carries nothing.
 struct NodeHeartbeat {
   // The frame of the render node's feeds.
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
   // For each product of the frame, by its index, the passes the devices
   // have finished so far, sent in a film or not. Each count only grows.
-  std::vector<std::uint32_t> finished;
+  std::vector<base::quantity::PassCount> finished;
   // Each device's live figures, in the order of the render node's devices
   // (kJoin), as the live progress shows them
   // (include/umbra/base/machine/live_devices.h). Each figure may be absent. On

@@ -32,6 +32,7 @@
 
 #include "scratch_directory.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 
@@ -220,12 +221,12 @@ TEST(CheckSameRunTest, RefusesATextureGoneSince) {
 
 // The time codes of the frames 1001 to 1010, one apart, as
 // FirstFrameToRender reads them.
-std::optional<double> TenFrames(std::uint64_t index) {
-  return 1001.0 + static_cast<double>(index);
+std::optional<double> TenFrames(base::quantity::FrameIndex index) {
+  return 1001.0 + static_cast<double>(index.Value());
 }
 // The count of TenFrames' frames. Any index from this count on is past the
 // last frame.
-constexpr std::uint64_t kTenFrames = 10;
+constexpr base::quantity::FrameCount kTenFrames(10);
 
 // The resumed run starts at the index of the frame in progress: 1004 is
 // index 3 of 1001 to 1010.
@@ -234,7 +235,7 @@ TEST(FirstFrameToRenderTest, StartsAtTheFrameInProgress) {
       CheckpointOf(RunIdentity(), {1004.0}, {}), kTenFrames, TenFrames);
 
   ASSERT_TRUE(first.has_value()) << first.error().message();
-  EXPECT_EQ(*first, 3U);
+  EXPECT_EQ(*first, base::quantity::FrameIndex(3));
 }
 
 // The search reaches the last frame: 1010 is index 9.
@@ -243,17 +244,18 @@ TEST(FirstFrameToRenderTest, TakesTheLastFrame) {
       CheckpointOf(RunIdentity(), {1010.0}, {}), kTenFrames, TenFrames);
 
   ASSERT_TRUE(first.has_value()) << first.error().message();
-  EXPECT_EQ(*first, 9U);
+  EXPECT_EQ(*first, base::quantity::FrameIndex(9));
 }
 
 // A run of the default time alone starts at its one frame, index 0.
 TEST(FirstFrameToRenderTest, TakesTheDefaultTime) {
-  const auto first =
-      FirstFrameToRender(CheckpointOf(RunIdentity(), {std::nullopt}, {}), 1,
-                         [](std::uint64_t) { return std::optional<double>(); });
+  const auto first = FirstFrameToRender(
+      CheckpointOf(RunIdentity(), {std::nullopt}, {}),
+      base::quantity::FrameCount(1),
+      [](base::quantity::FrameIndex) { return std::optional<double>(); });
 
   ASSERT_TRUE(first.has_value()) << first.error().message();
-  EXPECT_EQ(*first, 0U);
+  EXPECT_EQ(*first, base::quantity::FrameIndex(0));
 }
 
 // The search refuses a frame in progress outside the frames to render,
@@ -277,8 +279,9 @@ TEST(FirstFrameToRenderTest, RefusesAFrameAStepChangedSkips) {
   // frames are 1001, 1003, 1005 and so on.
   const auto first = FirstFrameToRender(
       CheckpointOf(RunIdentity(), {1004.0}, {}), kTenFrames,
-      [](std::uint64_t index) {
-        return std::optional(1001.0 + (2.0 * static_cast<double>(index)));
+      [](base::quantity::FrameIndex index) {
+        return std::optional(1001.0 +
+                             (2.0 * static_cast<double>(index.Value())));
       });
 
   ASSERT_FALSE(first.has_value());

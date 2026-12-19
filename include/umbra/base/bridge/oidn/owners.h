@@ -31,6 +31,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -47,10 +48,10 @@ class UMBRA_OWNER Device {
   [[nodiscard]] static std::expected<Device, core::Error> CreateCpu();
 
   // Creates and commits OIDN's CUDA device on the GPU of CUDA ordinal
-  // `ordinal`. The device runs on the GPU's default stream. Fails as
-  // CreateCpu does.
+  // `ordinal`. OIDN takes the ordinal as an int. The device runs on the
+  // GPU's default stream. Fails as CreateCpu does.
   [[nodiscard]] static std::expected<Device, core::Error> CreateCuda(
-      int ordinal);
+      quantity::CudaOrdinal ordinal);
 
   // Fails with the error OIDN recorded for the device since the last check.
   // The error may come from the device or from what was made through it.

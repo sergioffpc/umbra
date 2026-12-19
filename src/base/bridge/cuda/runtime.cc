@@ -15,9 +15,11 @@
 
 #include <expected>
 #include <span>
+#include <utility>
 
 #include "umbra/base/bridge/cuda/errors.h"
 #include "umbra/base/core/lazy_format.h"
+#include "umbra/base/quantity/identity.h"
 
 namespace umbra::base::bridge::cuda {
 
@@ -28,10 +30,12 @@ Result<int> DeviceCount(const core::LazyFormat& what) {
   });
 }
 
-Result<cudaDeviceProp> DeviceProperties(int ordinal,
+Result<cudaDeviceProp> DeviceProperties(quantity::CudaOrdinal ordinal,
                                         const core::LazyFormat& what) {
   cudaDeviceProp properties{};
-  if (auto read = Check(cudaGetDeviceProperties(&properties, ordinal), what);
+  if (auto read = Check(
+          cudaGetDeviceProperties(&properties, std::to_underlying(ordinal)),
+          what);
       !read.has_value()) {
     static_cast<void>(cudaGetLastError());
     return std::unexpected(read.error());
@@ -39,19 +43,21 @@ Result<cudaDeviceProp> DeviceProperties(int ordinal,
   return properties;
 }
 
-Result<int> ComputeCapabilityMajor(int ordinal, const core::LazyFormat& what) {
+Result<int> ComputeCapabilityMajor(quantity::CudaOrdinal ordinal,
+                                   const core::LazyFormat& what) {
   int major = 0;
   return Check(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor,
-                                      ordinal),
+                                      std::to_underlying(ordinal)),
                what)
       .transform([&] { return major; });
 }
 
-Result<void> PciBusId(int ordinal, std::span<char> bus_id,
+Result<void> PciBusId(quantity::CudaOrdinal ordinal, std::span<char> bus_id,
                       const core::LazyFormat& what) {
-  return Check(cudaDeviceGetPCIBusId(bus_id.data(),
-                                     static_cast<int>(bus_id.size()), ordinal),
-               what);
+  return Check(
+      cudaDeviceGetPCIBusId(bus_id.data(), static_cast<int>(bus_id.size()),
+                            std::to_underlying(ordinal)),
+      what);
 }
 
 Result<int> DriverVersion(const core::LazyFormat& what) {
@@ -61,8 +67,9 @@ Result<int> DriverVersion(const core::LazyFormat& what) {
   });
 }
 
-Result<void> SetDevice(int ordinal, const core::LazyFormat& what) {
-  return Check(cudaSetDevice(ordinal), what);
+Result<void> SetDevice(quantity::CudaOrdinal ordinal,
+                       const core::LazyFormat& what) {
+  return Check(cudaSetDevice(std::to_underlying(ordinal)), what);
 }
 
 Result<void> Synchronize(cudaStream_t stream, const core::LazyFormat& what) {

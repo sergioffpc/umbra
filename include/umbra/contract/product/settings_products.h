@@ -42,6 +42,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
 
@@ -52,7 +53,7 @@ namespace umbra::contract::product {
 // The default of umbra:samplesPerPixel. The Monte Carlo estimate of each
 // pixel averages this many camera rays
 // (include/umbra/render/backend/sampler/sampler.h).
-inline constexpr std::uint32_t kDefaultSamplesPerPixel = 64;
+inline constexpr base::quantity::SampleCount kDefaultSamplesPerPixel(64);
 
 // How a prim authors umbra:samplesPerPixel.
 enum class SamplesAuthored : std::uint8_t {

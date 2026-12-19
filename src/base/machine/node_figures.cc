@@ -25,6 +25,7 @@
 
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::machine {
@@ -88,7 +89,7 @@ std::optional<Slowdown> SlowdownSince(std::optional<std::uint64_t> before,
                                               : Slowdown::kNone;
 }
 
-NodeMeter::NodeMeter(int node, const fs::path& root)
+NodeMeter::NodeMeter(quantity::NumaNode node, const fs::path& root)
     : meminfo_(root /
                std::format("sys/devices/system/node/node{}/meminfo", node)) {
   const std::string cpus =

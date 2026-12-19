@@ -47,7 +47,7 @@ inline constexpr std::uint64_t kMaxBuildFieldBytes = 128;
 // The largest payload of a greeting, in bytes
 // (src/network/transport/handshake.h). A greeting holds, in order:
 // 1. three little-endian 32-bit fields: the magic, the connection's role
-//    and the session id;
+//    and the render node's id;
 // 2. the build of umbra that sends it: its version, then its commit. Each
 //    is a little-endian 32-bit length, then at most kMaxBuildFieldBytes
 //    bytes.
@@ -100,9 +100,9 @@ enum class MessageKind : std::uint32_t {
   // greeting, of at most kMaxGreetingBytes.
   kHello = 1,
   // The coordinator node's answer to a hello: its own build, and the render
-  // node's session id. A greeting, of at most kMaxGreetingBytes. When the
-  // builds differ, the session id is 0, and the coordinator node closes the
-  // connection after the welcome.
+  // node's id. A greeting, of at most kMaxGreetingBytes. When the builds
+  // differ, the id is that of no render node, 0, and the coordinator node
+  // closes the connection after the welcome.
   kWelcome = 2,
   // A render node's first message once it has the run. It names the render
   // node's machine, its devices, and the identity of the stage it opened.

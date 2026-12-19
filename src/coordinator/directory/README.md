@@ -14,9 +14,9 @@ The module does these things:
 
 The module names the checkpoint's file, and `checkpoint` owns its layout
 (`include/umbra/coordinator/checkpoint/checkpoint_file.h`). The module
-depends on `core`, and on `product` for the render products it checks. It
-does not depend on `checkpoint`. `apps/umbra` calls it from `umbra render`
-and `umbra encode`.
+depends on `core` and `quantity`, and on `product` for the render products
+it checks. It does not depend on `checkpoint`. `apps/umbra` calls it from
+`umbra render` and `umbra encode`.
 
 Public headers (`include/umbra/coordinator/directory/`):
 

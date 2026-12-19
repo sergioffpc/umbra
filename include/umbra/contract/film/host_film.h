@@ -63,6 +63,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -123,7 +124,7 @@ struct FilmView {
   std::span<const float> means;
   // The passes the means average. It is 0 when the device rendered no
   // pass, and the means are then meaningless.
-  std::uint32_t passes = 0;
+  base::quantity::PassCount passes;
   // Which passes they are, `passes` passes in all. It is null for a film
   // read from elsewhere than a HostFilm, whose passes are not known one by
   // one.
@@ -170,7 +171,7 @@ class HostFilm {
       const FilmLayout& layout, const PassRanges& ranges, const Copier& copy)
       UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    const bool holds = ranges_.passes() > 0;
+    const bool holds = ranges_.passes() > base::quantity::PassCount();
     std::vector<float>& into = holds ? added_ : means_;
     into.resize(static_cast<std::size_t>(layout.floats));
     std::expected<void, base::core::Error> copied =
@@ -263,7 +264,9 @@ class FilmHandOff {
 
   // The passes the device film holds, 0 when it holds none. While every
   // pass covers every pixel, this is the n of each pixel's running means.
-  [[nodiscard]] std::uint32_t passes() const { return held_.passes(); }
+  [[nodiscard]] base::quantity::PassCount passes() const {
+    return held_.passes();
+  }
 
   // Records `batch`, just rendered into the device film:
   // 1. Counts the batch's passes.
@@ -300,7 +303,8 @@ class FilmHandOff {
   template <typename Copier>
   [[nodiscard]] std::expected<void, base::core::Error> BeforeWait(
       const Copier& copy) {
-    if (frame_->partial_films == nullptr || held_.passes() == 0) {
+    if (frame_->partial_films == nullptr ||
+        held_.passes() == base::quantity::PassCount()) {
       return {};
     }
     return HandOver(copy);
@@ -315,10 +319,12 @@ class FilmHandOff {
   [[nodiscard]] std::expected<void, base::core::Error> AtTheEnd(
       const Copier& copy) {
     if (frame_->partial_films != nullptr) {
-      return held_.passes() == 0 ? std::expected<void, base::core::Error>()
-                                 : HandOver(copy);
+      return held_.passes() == base::quantity::PassCount()
+                 ? std::expected<void, base::core::Error>()
+                 : HandOver(copy);
     }
-    if (last_ == LastBatch::kCopied || held_.passes() == 0) {
+    if (last_ == LastBatch::kCopied ||
+        held_.passes() == base::quantity::PassCount()) {
       return {};
     }
     last_ = LastBatch::kCopied;
@@ -371,8 +377,10 @@ class FilmHandOff {
 //   plane, nothing is taken in.
 // - A var whose buffer reaches past the film's end is left as it was.
 // Host code, outside the hot path.
-std::uint32_t MergeFilm(const FilmView& film, std::uint32_t merged,
-                        const FilmLayout& layout, const FilmBuffers& into);
+base::quantity::PassCount MergeFilm(const FilmView& film,
+                                    base::quantity::PassCount merged,
+                                    const FilmLayout& layout,
+                                    const FilmBuffers& into);
 
 // Merges `films`, the device films of a product, into the render buffers
 // `into`. The films are laid out as `layout`, and merge in their order. The
@@ -393,9 +401,9 @@ std::uint32_t MergeFilm(const FilmView& film, std::uint32_t merged,
 //   to it. Each film's passes are read under its lock, with its means. So
 //   they are exactly the passes merged.
 // Host code, outside the hot path.
-std::uint32_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
-                        const FilmBuffers& into,
-                        PassRanges* UMBRA_NULLABLE ranges = nullptr);
+base::quantity::PassCount TakeFilms(
+    std::span<HostFilm> films, const FilmLayout& layout,
+    const FilmBuffers& into, PassRanges* UMBRA_NULLABLE ranges = nullptr);
 
 }  // namespace umbra::contract::film
 

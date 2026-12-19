@@ -19,7 +19,7 @@ double that lives with the tests, in
 `umbra_network_transport_test_support`, and so does the connection
 benchmark.
 
-The module depends on `core` and `diagnostic`. It depends on
+The module depends on `core`, `quantity` and `diagnostic`. It depends on
 `bridge::sodium` too, for the token's HMAC-SHA-256 and its random nonces.
 
 The decisions behind it:

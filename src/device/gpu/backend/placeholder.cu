@@ -38,6 +38,7 @@
 #include "umbra/base/math/ray.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/integrator/placeholder.h"
@@ -140,11 +141,11 @@ __device__ render::backend::integrator::FirstHit TraceRay(
   };
 }
 
-// The `index`-th element of the array of T at `address` in the GPU's
-// memory. The caller has checked that the index lies within the array.
+// The element at `position` of the array of T at `address` in the GPU's
+// memory. The caller has checked that the position lies within the array.
 template <typename T>
-__device__ T Load(CUdeviceptr address, std::uint32_t index) {
-  return reinterpret_cast<const T*>(address)[index];
+__device__ T Load(CUdeviceptr address, std::uint32_t position) {
+  return reinterpret_cast<const T*>(address)[position];
 }
 
 // The base color of the triangle that the current hit is on: the base color
@@ -256,7 +257,8 @@ extern "C" __global__ void __raygen__placeholder() {
   umbra::render::backend::pixel::AccumulatePixel(
       umbra::render::backend::pixel::Exposed(sums.Mean(),
                                              params.camera.exposure_scale),
-      {.before = params.rendered, .batch = sums.samples()},
+      {.before = umbra::base::quantity::SamplesIn(params.rendered),
+       .batch = sums.samples()},
       umbra::contract::film::PixelIndex(params.window, column, row),
       params.layout,
       {reinterpret_cast<float*>(params.film), params.layout.floats});

@@ -15,14 +15,15 @@
 // 2. Read the connection's hello. The coordinator node warns about a refused
 //    connection and closes it, and the wait goes on.
 // 3. Set keepalive, TCP_NODELAY and the buffers on the connection. Send the
-//    welcome with the next session id.
+//    welcome with the next render node's id.
 // 4. Send the challenge of the cluster token, then check its answer
 //    (include/umbra/network/transport/token.h). Return the render node's Link.
 //
 // The render node's Connect:
 // 1. Open a socket, and set keepalive, TCP_NODELAY and the buffers.
 // 2. Connect to the coordinator node.
-// 3. Send the hello, and wait for the welcome, which gives the session id.
+// 3. Send the hello, and wait for the welcome, which gives the render
+//    node's id.
 // 4. Answer the challenge, and check the verdict.
 
 #include "umbra/network/transport/tcp_transport.h"
@@ -46,6 +47,7 @@
 #include "tcp_connection.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -98,8 +100,10 @@ std::expected<std::unique_ptr<Connection>, Error> Dial(
 
 // Opens a connection to `coordinator_node` and greets it with `hello`. Waits at
 // most `welcome_wait` for the welcome, then proves `token` to the
-// coordinator node. Returns the connection and the welcome's session id.
-std::expected<std::pair<std::unique_ptr<Connection>, std::uint32_t>, Error>
+// coordinator node. Returns the connection and the welcome's render node
+// id.
+std::expected<
+    std::pair<std::unique_ptr<Connection>, base::quantity::RenderNodeId>, Error>
 OpenGreeted(const Endpoint& coordinator_node, const Greeting& hello,
             const std::optional<ClusterToken>& token,
             std::chrono::milliseconds welcome_wait) {
@@ -111,9 +115,9 @@ OpenGreeted(const Endpoint& coordinator_node, const Greeting& hello,
       !sent.has_value()) {
     return std::unexpected(sent.error());
   }
-  const auto session = AwaitWelcome(**connection, hello, welcome_wait);
-  if (!session.has_value()) {
-    return std::unexpected(session.error());
+  const auto render_node = AwaitWelcome(**connection, hello, welcome_wait);
+  if (!render_node.has_value()) {
+    return std::unexpected(render_node.error());
   }
   const auto exchange =
       AnswerTokenChallenge(**connection, hello, token, kHandshakeTimeout);
@@ -125,7 +129,7 @@ OpenGreeted(const Endpoint& coordinator_node, const Greeting& hello,
       !verdict.has_value()) {
     return std::unexpected(verdict.error());
   }
-  return std::pair(std::move(*connection), *session);
+  return std::pair(std::move(*connection), *render_node);
 }
 
 }  // namespace
@@ -237,10 +241,10 @@ std::expected<std::optional<Link>, Error> TcpListener::Admit(
   if (auto set = SetLinkOptions(socket); !set.has_value()) {
     return std::unexpected(set.error());
   }
-  const std::uint32_t session = next_session_;
+  const base::quantity::RenderNodeId render_node = next_render_node_;
   const Greeting welcome{
       .role = kControlRole,
-      .session = session,
+      .render_node = render_node,
       .build = build_,
   };
   if (auto sent = SendGreeting(*connection, MessageKind::kWelcome, welcome);
@@ -256,12 +260,14 @@ std::expected<std::optional<Link>, Error> TcpListener::Admit(
       !judged.has_value()) {
     return std::unexpected(judged.error());
   }
-  // A refused render node leaves its session id to the next render node.
-  ++next_session_;
-  UMBRA_LOG_DEBUG(kCluster, "render node {} connected from {}", session,
+  // A refused render node leaves its id to the next render node. The ids
+  // count up by one.
+  next_render_node_ =
+      base::quantity::RenderNodeId{std::to_underlying(render_node) + 1};
+  UMBRA_LOG_DEBUG(kCluster, "render node {} connected from {}", render_node,
                   FormatEndpoint(peer));
   return Link{
-      .session = session,
+      .render_node = render_node,
       .peer = peer,
       .control = std::move(connection),
   };
@@ -278,7 +284,7 @@ std::expected<Link, Error> TcpDialer::Connect(
   auto control = OpenGreeted(coordinator_node,
                              {
                                  .role = kControlRole,
-                                 .session = 0,
+                                 .render_node = base::quantity::kNoRenderNode,
                                  .build = build_,
                              },
                              token_, welcome_wait_);
@@ -286,7 +292,7 @@ std::expected<Link, Error> TcpDialer::Connect(
     return failed(control.error());
   }
   return Link{
-      .session = control->second,
+      .render_node = control->second,
       .peer = coordinator_node,
       .control = std::move(control->first),
   };

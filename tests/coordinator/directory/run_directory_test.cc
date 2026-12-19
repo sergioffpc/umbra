@@ -25,6 +25,7 @@
 
 #include "../checkpoint/scratch_directory.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
@@ -208,8 +209,11 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .resolution = {1, 1},
       .data_origin = {0, 0},
       .data_size = {1, 1},
-      .samples_per_pixel = 4,
-      .ranges = {{.first = 0, .end = 2}},
+      .samples_per_pixel = base::quantity::SampleCount(4),
+      .ranges = {{
+          .first = base::quantity::PassIndex(0),
+          .end = base::quantity::PassIndex(2),
+      }},
       .samples = {2.0F},
       .vars = {{.name = "color", .channels = 1, .means = {0.5F}}},
   };
@@ -306,12 +310,16 @@ TEST(CheckFrameTokensTest, NeedsATokenInEveryProductOfSeveralFrames) {
       {.path = "/Render/depth", .name = "depth.exr", .vars = {}},
   }};
 
-  EXPECT_TRUE(CheckFrameTokens(products, 1).has_value());
-  const auto checked = CheckFrameTokens(products, 2);
+  EXPECT_TRUE(
+      CheckFrameTokens(products, base::quantity::FrameCount(1)).has_value());
+  const auto checked =
+      CheckFrameTokens(products, base::quantity::FrameCount(2));
   ASSERT_FALSE(checked.has_value());
   EXPECT_EQ(checked.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_TRUE(checked.error().message().contains("/Render/depth"));
-  EXPECT_TRUE(CheckFrameTokens(std::span(products).first(1), 240).has_value());
+  EXPECT_TRUE(CheckFrameTokens(std::span(products).first(1),
+                               base::quantity::FrameCount(240))
+                  .has_value());
 }
 
 }  // namespace

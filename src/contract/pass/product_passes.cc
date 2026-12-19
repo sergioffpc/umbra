@@ -11,29 +11,29 @@
 #include "umbra/contract/pass/product_passes.h"
 
 #include <cstddef>
-#include <cstdint>
 #include <mutex>
 
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
 
 namespace umbra::contract::pass {
 
-std::uint32_t PartialFilms::Take(const FilmSink& send) {
+base::quantity::PassCount PartialFilms::Take(const FilmSink& send) {
   const std::scoped_lock lock(mutex_);
   counts_.resize(static_cast<std::size_t>(layout_->pixels));
   const film::FilmBuffers buffers{.counts = counts_, .vars = vars_};
   film::PassRanges ranges;
-  const std::uint32_t taken =
+  const base::quantity::PassCount taken =
       film::TakeFilms(films_, *layout_, buffers, &ranges);
-  if (taken > 0) {
+  if (taken > base::quantity::PassCount()) {
     send(buffers, ranges);
   }
   return taken;
 }
 
-std::uint32_t PartialFilms::HandedOver() const {
-  std::uint32_t passes = 0;
+base::quantity::PassCount PartialFilms::HandedOver() const {
+  base::quantity::PassCount passes;
   for (const film::HostFilm& film : films_) {
     film.Read([&passes](const film::FilmView& view) { passes += view.passes; });
   }

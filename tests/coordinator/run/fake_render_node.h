@@ -39,6 +39,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -168,6 +170,30 @@ class ManualClock {
 // after its last.
 using Passes = std::pair<std::uint32_t, std::uint32_t>;
 
+// The batch of the passes from `first` up to, and not including, `end`.
+inline contract::film::PassBatch BatchOf(std::uint32_t first,
+                                         std::uint32_t end) {
+  return {
+      .first = base::quantity::PassIndex(first),
+      .end = base::quantity::PassIndex(end),
+  };
+}
+
+// The product frame of product number `product` of frame `frame`.
+inline network::protocol::ProductFrame ProductFrameOf(
+    std::uint32_t frame, std::uint32_t product = 0) {
+  return {
+      .frame = base::quantity::FrameIndex(frame),
+      .product = base::quantity::ProductIndex(product),
+  };
+}
+
+// The name of the render node's device number `index`, a CPU device.
+inline std::string CpuName(std::uint32_t index) {
+  return contract::metric::DeviceName(
+      base::quantity::NumaNode{static_cast<std::int32_t>(index)});
+}
+
 // A message the render node receives. It holds the message's kind, kNone
 // for no message, and a copy of its payload.
 struct Message {
@@ -215,11 +241,9 @@ class FakeRenderNode {
     network::protocol::NodeJoin join{
         .host = host_, .devices = {}, .identity = *identity_, .load_time = {}};
     for (std::uint32_t index = 0; index < devices_; ++index) {
-      join.devices.push_back(
-          {.name = contract::metric::DeviceName(
-               contract::metric::DeviceKind::kCpu, static_cast<int>(index)),
-           .kind = contract::metric::DeviceKind::kCpu,
-           .memory_bytes = 0});
+      join.devices.push_back({.name = CpuName(index),
+                              .kind = contract::metric::DeviceKind::kCpu,
+                              .memory_bytes = 0});
     }
     EXPECT_TRUE(network::protocol::Send(*control(), join).has_value());
     EXPECT_EQ(Next().kind, MessageKind::kAccepted);
@@ -233,10 +257,14 @@ class FakeRenderNode {
     EXPECT_EQ(frame.kind, MessageKind::kFrame);
     const auto announced = network::protocol::ReadFrame(frame.payload);
     EXPECT_TRUE(announced.has_value());
-    const std::uint32_t number = announced.has_value() ? announced->frame : 0;
+    const std::uint32_t number =
+        announced.has_value() ? announced->frame.Value() : 0;
     frame_ = number;
     network::protocol::CommittedFrame committed{
-        .frame = number, .devices = {}, .views = {}};
+        .frame = base::quantity::FrameIndex(number),
+        .devices = {},
+        .views = {},
+    };
     for (std::uint32_t index = 0; index < devices_; ++index) {
       committed.devices.push_back({
           .fit = index + sitting_out_ < devices_
@@ -253,14 +281,17 @@ class FakeRenderNode {
   Passes Ask(std::uint32_t frame) {
     AskOnly(frame);
     const contract::film::PassBatch block = NextBlock();
-    return {block.first, block.end};
+    return {block.first.Value(), block.end.Value()};
   }
 
   // Asks for passes of frame `frame`, and reads no answer.
   void AskOnly(std::uint32_t frame) {
-    EXPECT_TRUE(network::protocol::Send(
-                    *control(), network::protocol::PassRequest{.frame = frame})
-                    .has_value());
+    EXPECT_TRUE(
+        network::protocol::Send(*control(),
+                                network::protocol::PassRequest{
+                                    .frame = base::quantity::FrameIndex(frame),
+                                })
+            .has_value());
   }
 
   // Returns whether the render node receives no message for kQuiet. The
@@ -293,8 +324,7 @@ class FakeRenderNode {
     EXPECT_EQ(block.kind, MessageKind::kBlock);
     const auto read = network::protocol::ReadBlock(block.payload);
     EXPECT_TRUE(read.has_value());
-    return read.has_value() ? read->passes
-                            : contract::film::PassBatch{.first = 0, .end = 0};
+    return read.has_value() ? read->passes : contract::film::PassBatch{};
   }
 
   // Returns the next block the render node receives, with its product
@@ -305,8 +335,8 @@ class FakeRenderNode {
     const auto read = network::protocol::ReadBlock(block.payload);
     EXPECT_TRUE(read.has_value());
     return read.value_or(network::protocol::PassBlock{
-        .product = {.frame = 0, .product = 0},
-        .passes = {.first = 0, .end = 0},
+        .product = {},
+        .passes = {},
         .film_interval = network::protocol::kFirstFilmInterval,
     });
   }
@@ -321,14 +351,18 @@ class FakeRenderNode {
   // Announces a partial film of frame `frame` that holds passes
   // [first, end). Sends the partial film once the coordinator node grants it.
   void SendFilm(std::uint32_t frame, std::uint32_t first, std::uint32_t end) {
-    SendFilmOf(frame, contract::film::PassRanges{{.first = first, .end = end}});
+    SendFilm(frame, BatchOf(first, end));
+  }
+
+  // Does what SendFilm does, for a partial film that holds `passes`.
+  void SendFilm(std::uint32_t frame, contract::film::PassBatch passes) {
+    SendFilmOf(frame, contract::film::PassRanges{passes});
   }
 
   // Does what SendFilm does, for product number `product` of the frame.
   void SendPartialFilm(std::uint32_t frame, std::uint32_t product,
                        std::uint32_t first, std::uint32_t end) {
-    SendFilmOf(frame, contract::film::PassRanges{{.first = first, .end = end}},
-               product);
+    SendFilmOf(frame, contract::film::PassRanges{BatchOf(first, end)}, product);
   }
 
   // Announces a partial film of product number `index` of frame `frame`.
@@ -336,14 +370,15 @@ class FakeRenderNode {
   // coordinator node grants it.
   void SendFilmOf(std::uint32_t frame, const contract::film::PassRanges& ranges,
                   std::uint32_t index = 0) {
-    const network::protocol::ProductFrame product{.frame = frame,
-                                                  .product = index};
+    const network::protocol::ProductFrame product =
+        ProductFrameOf(frame, index);
     EXPECT_TRUE(
         network::protocol::Send(
             *control(), network::protocol::FilmReady{.product = product})
             .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
-    std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
+    std::vector<float> counts(kPixels,
+                              static_cast<float>(ranges.passes().Value()));
     std::vector<float> means(kFloats, 0.5F);
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
@@ -367,8 +402,14 @@ class FakeRenderNode {
   void SendFilmCosting(std::uint32_t frame, std::uint32_t first,
                        std::uint32_t end, ManualClock& clock,
                        std::chrono::milliseconds cost) {
-    const network::protocol::ProductFrame product{.frame = frame, .product = 0};
-    const contract::film::PassRanges ranges{{.first = first, .end = end}};
+    SendFilmCosting(frame, BatchOf(first, end), clock, cost);
+  }
+
+  // Does what SendFilmCosting does, for a partial film that holds `passes`.
+  void SendFilmCosting(std::uint32_t frame, contract::film::PassBatch passes,
+                       ManualClock& clock, std::chrono::milliseconds cost) {
+    const network::protocol::ProductFrame product = ProductFrameOf(frame);
+    const contract::film::PassRanges ranges{passes};
     EXPECT_TRUE(
         network::protocol::Send(
             *control(), network::protocol::FilmReady{.product = product})
@@ -380,7 +421,8 @@ class FakeRenderNode {
       clock.Advance(std::min(left, kBeat));
       Beat(frame);
     }
-    std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
+    std::vector<float> counts(kPixels,
+                              static_cast<float>(ranges.passes().Value()));
     std::vector<float> means(kFloats, 0.5F);
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
@@ -397,14 +439,15 @@ class FakeRenderNode {
   // The partial film stays cut short, as when a render node is lost.
   void SendFilmHead(std::uint32_t frame, std::uint32_t first,
                     std::uint32_t end) {
-    const network::protocol::ProductFrame product{.frame = frame, .product = 0};
-    const contract::film::PassRanges ranges{{.first = first, .end = end}};
+    const network::protocol::ProductFrame product = ProductFrameOf(frame);
+    const contract::film::PassRanges ranges{BatchOf(first, end)};
     EXPECT_TRUE(
         network::protocol::Send(
             *control(), network::protocol::FilmReady{.product = product})
             .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
-    std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
+    std::vector<float> counts(kPixels,
+                              static_cast<float>(ranges.passes().Value()));
     std::vector<float> means(kFloats, 0.5F);
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
@@ -423,10 +466,12 @@ class FakeRenderNode {
   void BeatWith(std::uint32_t frame,
                 std::vector<base::machine::LiveFigures> devices) {
     EXPECT_TRUE(
-        network::protocol::Send(
-            *control(),
-            network::protocol::NodeHeartbeat{
-                .frame = frame, .finished = {0}, .devices = std::move(devices)})
+        network::protocol::Send(*control(),
+                                network::protocol::NodeHeartbeat{
+                                    .frame = base::quantity::FrameIndex(frame),
+                                    .finished = {base::quantity::PassCount(0)},
+                                    .devices = std::move(devices),
+                                })
             .has_value());
   }
 
@@ -456,13 +501,13 @@ class FakeRenderNode {
   // out the chunk itself, as src/network/protocol/protocol.cc does: the product
   // frame's two numbers, then the floats' bytes.
   void SendChunk(std::uint32_t frame, std::size_t floats) {
-    const network::protocol::ProductFrame product{.frame = frame, .product = 0};
+    const std::uint32_t product = 0;
     std::vector<std::byte> payload;
     const auto put = [&payload](std::span<const std::byte> bytes) {
       payload.insert(payload.end(), bytes.begin(), bytes.end());
     };
-    put(std::as_bytes(std::span(&product.frame, 1)));
-    put(std::as_bytes(std::span(&product.product, 1)));
+    put(std::as_bytes(std::span(&frame, 1)));
+    put(std::as_bytes(std::span(&product, 1)));
     const std::vector<float> means(floats, 0.5F);
     put(std::as_bytes(std::span(means)));
     SendRaw(MessageKind::kFilmChunk, payload);
@@ -473,11 +518,10 @@ class FakeRenderNode {
   // succeeds.
   bool SendFigures(std::uint32_t frame) {
     network::protocol::RenderNodeFigures figures;
-    figures.frame = frame;
+    figures.frame = base::quantity::FrameIndex(frame);
     for (std::uint32_t index = 0; index < devices_; ++index) {
       figures.devices.push_back({
-          .name = contract::metric::DeviceName(
-              contract::metric::DeviceKind::kCpu, static_cast<int>(index)),
+          .name = CpuName(index),
           .fit = index + sitting_out_ < devices_
                      ? contract::metric::CommitFit::kFits
                      : contract::metric::CommitFit::kSatOut,

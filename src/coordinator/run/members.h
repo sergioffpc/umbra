@@ -52,6 +52,8 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/film_interval.h"
@@ -144,7 +146,9 @@ class Members {
 
   // Sets the frame in progress. The run sent to each render node that
   // connects from now on names this frame.
-  void SetCurrentFrame(std::uint32_t frame) { run_.current_frame = frame; }
+  void SetCurrentFrame(base::quantity::FrameIndex frame) {
+    run_.current_frame = frame;
+  }
 
   // Sets the run, once it is known. Each render node, those that connected
   // before included, is sent `run`, with its current frame as
@@ -194,7 +198,8 @@ class Members {
 
   // The accepted render node of number `number`, or null when there is
   // none.
-  [[nodiscard]] Member* UMBRA_NULLABLE Find(std::uint32_t number) const;
+  [[nodiscard]] Member* UMBRA_NULLABLE
+  Find(base::quantity::RenderNodeId number) const;
 
   // The render nodes accepted, in the order they joined, those gone since
   // included.
@@ -227,32 +232,32 @@ class Members {
  private:
   // Sends the run to the render node of `link`, which then joins.
   void Admit(network::transport::Link link);
-  // Handles the connection of the render node at `index` of members_,
+  // Handles the connection of the render node at `position` of members_,
   // which closed or failed. Gives kLost for an accepted render node, and
   // forgets a joining one.
-  [[nodiscard]] MemberEvent Lost(std::size_t index);
-  // Handles `received`, which the render node at `index` of members_ sent.
+  [[nodiscard]] MemberEvent Lost(std::size_t position);
+  // Handles `received`, which the render node at `position` of members_ sent.
   // Gives the message for an accepted render node. Deals with it, as
   // Joining does, for a joining one.
   [[nodiscard]] MemberEvent Received(
-      std::size_t index, const network::transport::Received& received);
-  // Handles `received`, which the joining render node at `index` of
+      std::size_t position, const network::transport::Received& received);
+  // Handles `received`, which the joining render node at `position` of
   // members_ sent. Accepts or refuses its join. Turns it away for a leave
   // or any other message. Gives kJoined when it accepts the render node.
   [[nodiscard]] MemberEvent Joining(
-      std::size_t index, const network::transport::Received& received);
-  // Accepts the joining render node at `index`, which sent `join`. Refuses
+      std::size_t position, const network::transport::Received& received);
+  // Accepts the joining render node at `position`, which sent `join`. Refuses
   // it when its stage identity is not the coordinator node's.
-  [[nodiscard]] MemberEvent Join(std::size_t index,
+  [[nodiscard]] MemberEvent Join(std::size_t position,
                                  network::protocol::NodeJoin join)
       UMBRA_EXCLUDES(in_run_mutex_);
-  // Refuses the joining render node at `index`, which joined, for `reason`.
+  // Refuses the joining render node at `position`, which joined, for `reason`.
   // Warns of it, tells the render node (kRefused), and turns it away.
-  void Refuse(std::size_t index, std::string reason);
-  // Turns the joining render node at `index` away for `reason`, which was
+  void Refuse(std::size_t position, std::string reason);
+  // Turns the joining render node at `position` away for `reason`, which was
   // already warned of. Keeps it in turned_away_, closes its connection and
   // forgets it.
-  void TurnAway(std::size_t index, std::string reason);
+  void TurnAway(std::size_t position, std::string reason);
   // Accepts the connections the listener opens, until stopped.
   void Accept(const std::stop_token& stop);
   // Sends a heartbeat to each render node in the run every
@@ -264,11 +269,11 @@ class Members {
             const std::function<std::expected<void, base::core::Error>(
                 network::transport::Connection&)>& send)
       UMBRA_EXCLUDES(wire_mutex_);
-  // Looks at the connection of the render node at `index` of members_.
+  // Looks at the connection of the render node at `position` of members_.
   // Gives what it means for the run when the connection has a message, is
   // closed, or is of a render node silent too long. Gives nothing when the
   // connection has nothing.
-  [[nodiscard]] std::optional<MemberEvent> Look(std::size_t index);
+  [[nodiscard]] std::optional<MemberEvent> Look(std::size_t position);
   // Watches the send under way, when there is one, until stopped. Closes
   // the send's connection once it has made no progress for kSilence.
   void Watch(const std::stop_token& stop);
@@ -287,7 +292,7 @@ class Members {
   std::vector<std::unique_ptr<Member>> members_;
   // See accepted().
   std::vector<Member*> accepted_;
-  // The index in members_ of the connection to look at first next time.
+  // The position in members_ of the connection to look at first next time.
   std::size_t next_ = 0;
   // See turned_away().
   std::vector<TurnedAway> turned_away_;

@@ -59,6 +59,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -98,8 +99,9 @@ std::expected<std::string, Error> RunSettingsPath(
 std::expected<std::vector<contract::product::RenderProduct>, Error>
 FrameProductsOf(const base::bridge::usd::Scene& stage,
                 const std::string& settings, const RunRequest& request,
-                std::uint32_t frame) {
-  const std::optional<double> time_code = request.time_codes.at(frame);
+                base::quantity::FrameIndex frame) {
+  const std::optional<double> time_code =
+      request.time_codes.at(frame.Position());
   return stage
       .ReadSettings(settings, time_code,
                     contract::product::kSamplesPerPixelName)
@@ -121,9 +123,10 @@ std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
     const std::vector<std::vector<contract::product::RenderProduct>>&
         products) {
   std::vector<std::uint64_t> largest;
-  for (std::size_t frame = 0; frame < products.size(); ++frame) {
+  for (base::quantity::FrameIndex frame; frame.Position() < products.size();
+       ++frame) {
     const auto product_frames =
-        ProductFramesOf(products.at(frame), static_cast<std::uint32_t>(frame));
+        ProductFramesOf(products.at(frame.Position()), frame);
     if (!product_frames.has_value()) {
       return std::unexpected(product_frames.error());
     }
@@ -184,9 +187,9 @@ std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
     return std::unexpected(settings.error());
   }
   read.settings = *std::move(settings);
-  for (std::size_t frame = 0; frame < request.time_codes.size(); ++frame) {
-    auto products = FrameProductsOf(*stage, read.settings, request,
-                                    static_cast<std::uint32_t>(frame));
+  for (base::quantity::FrameIndex frame;
+       frame.Position() < request.time_codes.size(); ++frame) {
+    auto products = FrameProductsOf(*stage, read.settings, request, frame);
     if (!products.has_value()) {
       return std::unexpected(products.error());
     }
@@ -222,8 +225,12 @@ std::expected<RunStartAt, Error> StartOf(
     return std::unexpected(NotResumable(same.error().message()));
   }
   const auto first = checkpoint::FirstFrameToRender(
-      *stored, request.time_codes.size(),
-      [&request](std::uint64_t index) { return request.time_codes.at(index); });
+      *stored,
+      base::quantity::FrameCount(
+          static_cast<std::uint32_t>(request.time_codes.size())),
+      [&request](base::quantity::FrameIndex index) {
+        return request.time_codes.at(index.Position());
+      });
   if (!first.has_value()) {
     return std::unexpected(NotResumable(first.error().message()));
   }
@@ -237,7 +244,7 @@ std::expected<RunStartAt, Error> StartOf(
                      : std::string("the default time"),
                  HeldPasses(in_progress));
   return RunStartAt{
-      .frame = static_cast<std::uint32_t>(*first),
+      .frame = *first,
       .resumed = std::move(stored->frame),
   };
 }

@@ -39,6 +39,8 @@
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -68,18 +70,19 @@ class FramePasses {
   // - `measures` receives what the coordinator node measures of the frame.
   // Every argument outlives the object.
   // NOLINTNEXTLINE(readability-function-size): the frame's inputs.
-  FramePasses(
-      std::uint32_t frame, Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      std::vector<std::unique_ptr<ProductFrameState>>& product_frames
-          UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      std::vector<contract::film::ProductFilm>& product_films
-          UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      const FilmRelease& previous UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      Pace& pace UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      checkpoint::RunControl* UMBRA_NULLABLE control
-          UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      image::Display* UMBRA_NULLABLE display UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      FrameMeasures& measures UMBRA_LIFETIME_CAPTURE_BY_THIS)
+  FramePasses(base::quantity::FrameIndex frame,
+              Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
+              std::vector<std::unique_ptr<ProductFrameState>>& product_frames
+                  UMBRA_LIFETIME_CAPTURE_BY_THIS,
+              std::vector<contract::film::ProductFilm>& product_films
+                  UMBRA_LIFETIME_CAPTURE_BY_THIS,
+              const FilmRelease& previous UMBRA_LIFETIME_CAPTURE_BY_THIS,
+              Pace& pace UMBRA_LIFETIME_CAPTURE_BY_THIS,
+              checkpoint::RunControl* UMBRA_NULLABLE control
+                  UMBRA_LIFETIME_CAPTURE_BY_THIS,
+              image::Display* UMBRA_NULLABLE display
+                  UMBRA_LIFETIME_CAPTURE_BY_THIS,
+              FrameMeasures& measures UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : frame_(frame),
         members_(&members),
         product_frames_(&product_frames),
@@ -104,7 +107,7 @@ class FramePasses {
   // - takes the passes `member` had not sent off the progress;
   // - forgets the films and the block request of `member` that waited.
   // Gives the number of passes returned.
-  [[nodiscard]] std::uint64_t ReturnHeld(const Member& member);
+  [[nodiscard]] base::quantity::PassTotal ReturnHeld(const Member& member);
 
   // Answers `member`'s block request: see Serve. A request of another frame
   // gets no answer here, and waits for its own frame. Fails when the
@@ -212,7 +215,7 @@ class FramePasses {
   // block holds one pass per device that fits the frame, as the render
   // node's kCommitted says. Before kCommitted, it holds one pass per device.
   // The ledger cuts the block to the passes left.
-  [[nodiscard]] std::uint32_t BlockSize(
+  [[nodiscard]] base::quantity::PassCount BlockSize(
       const Member& member, const ProductFrameState& product_frame) const;
 
   // Sends `member` the block `passes` of `product_frame`'s product frame, with
@@ -258,20 +261,21 @@ class FramePasses {
   // 4. It grants the next film of the product, if one waits.
   // 5. It ends the product frame once every pass of it is folded.
   void Folded(Member& member, ProductFrameState& into,
-              network::protocol::ProductFrame product, std::uint32_t before);
+              network::protocol::ProductFrame product,
+              base::quantity::PassCount before);
 
   // Shows `product_frame`'s progress line, and its film on the display, if any,
   // with the passes folded so far.
   void StartShowing(const ProductFrameState& product_frame);
 
   // A film ready whose product film the write of the frame before still
-  // held: the render node that sent it, by number, and its product frame.
+  // held: the render node that sent it, by its id, and its product frame.
   struct WaitingFilm {
-    std::uint32_t sender = 0;
+    base::quantity::RenderNodeId sender = base::quantity::kNoRenderNode;
     network::protocol::ProductFrame product;
   };
 
-  std::uint32_t frame_;
+  base::quantity::FrameIndex frame_;
   Members* members_;
   std::vector<std::unique_ptr<ProductFrameState>>* product_frames_;
   std::vector<contract::film::ProductFilm>* product_films_;
@@ -284,15 +288,17 @@ class FramePasses {
   // The films ready whose product films the write of the frame before
   // still held, in the order they came.
   std::vector<WaitingFilm> waiting_;
-  // The render nodes whose block request waits, by number, in the order
+  // The render nodes whose block request waits, by their ids, in the order
   // they asked.
-  std::vector<std::uint32_t> waiting_requests_;
-  // The pairs (render node number, product index) where the render node
-  // heard of the product's end after its feeds of the frame had begun.
-  std::set<std::pair<std::uint32_t, std::uint32_t>> told_ended_;
+  std::vector<base::quantity::RenderNodeId> waiting_requests_;
+  // The pairs (render node id, product index) where the render node heard
+  // of the product's end after its feeds of the frame had begun.
+  std::set<
+      std::pair<base::quantity::RenderNodeId, base::quantity::ProductIndex>>
+      told_ended_;
   // The index of the product frame shown: its progress line, and its film
   // on the display, if any.
-  std::size_t shown_ = 0;
+  base::quantity::ProductIndex shown_;
   // Whether the line and the film of that product frame are shown yet.
   enum class Turn : std::uint8_t { kWaiting, kShowing };
   Turn turn_ = Turn::kWaiting;

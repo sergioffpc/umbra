@@ -25,6 +25,7 @@
 #include <span>
 #include <vector>
 
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -32,6 +33,13 @@
 
 namespace umbra::render::backend::pixel {
 namespace {
+
+// The counts of an update: the film holds `before` passes, and the pixel
+// kept `batch` samples of the batch.
+contract::film::PassCounts Counts(std::uint32_t before, std::uint32_t batch) {
+  return {.before = base::quantity::SampleCount(before),
+          .batch = base::quantity::SampleCount(batch)};
+}
 
 // A var of `source` and `channels`, with no render buffer.
 contract::product::FilmVar VarOf(contract::product::VarSource source,
@@ -84,7 +92,7 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
   };
   // The first batch: the film takes the value as it is, and the pixel
   // counts its samples.
-  AccumulatePixel(value, {.before = 0, .batch = 2}, 1, layout, film);
+  AccumulatePixel(value, Counts(0, 2), 1, layout, film);
   const std::vector<float> expected = {
       -1.0F, 2.0F,                            // counts
       -1.0F, -1.0F, -1.0F, 0.1F, 0.2F, 0.3F,  // color
@@ -107,13 +115,13 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(2.0F),
                    .normal = {}},
-                  {.before = 0, .batch = 4}, 0, layout, film);
+                  Counts(0, 4), 0, layout, film);
   AccumulatePixel({.color = {},
                    .alpha = 0.0F,
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(4.0F),
                    .normal = {}},
-                  {.before = 4, .batch = 4}, 0, layout, film);
+                  Counts(4, 4), 0, layout, film);
   EXPECT_EQ(film, (std::vector<float>{8.0F, 3.0F}));
 }
 
@@ -130,13 +138,13 @@ TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(kInfinity),
                    .normal = {}},
-                  {.before = 0, .batch = 4}, 0, layout, film);
+                  Counts(0, 4), 0, layout, film);
   AccumulatePixel({.color = {},
                    .alpha = 0.0F,
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(4.0F),
                    .normal = {}},
-                  {.before = 4, .batch = 4}, 0, layout, film);
+                  Counts(4, 4), 0, layout, film);
   EXPECT_EQ(film, (std::vector<float>{8.0F, kInfinity}));
 }
 
@@ -158,7 +166,7 @@ TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
       base::quantity::Meters<float>(std::numeric_limits<float>::quiet_NaN());
   for (const PixelValue& value : {infinite_color, nan_depth}) {
     EXPECT_DEATH(
-        AccumulatePixel(value, {.before = 0, .batch = 1}, 0, layout, film),
+        AccumulatePixel(value, Counts(0, 1), 0, layout, film),
         "fatal: invariant broken: precondition: a pixel's values are finite");
   }
 }
@@ -178,7 +186,7 @@ TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(0.0F),
                    .normal = {}},
-                  {.before = 9, .batch = 3}, 0, layout, film);
+                  Counts(9, 3), 0, layout, film);
   EXPECT_EQ(film, (std::vector<float>{4.0F, 1.0F}));
 }
 
@@ -195,10 +203,10 @@ TEST(AccumulatePixelTest, TakesNothingFromAPixelThatKeptNoSample) {
                         .depth = base::quantity::Meters<float>(0.0F),
                         .normal = {}};
   std::vector<float> held = {2.0F, 4.0F};
-  AccumulatePixel(none, {.before = 2, .batch = 0}, 0, layout, held);
+  AccumulatePixel(none, Counts(2, 0), 0, layout, held);
   EXPECT_EQ(held, (std::vector<float>{2.0F, 4.0F}));
   std::vector<float> stale = {2.0F, 4.0F};
-  AccumulatePixel(none, {.before = 0, .batch = 0}, 0, layout, stale);
+  AccumulatePixel(none, Counts(0, 0), 0, layout, stale);
   EXPECT_EQ(stale, (std::vector<float>{0.0F, 0.0F}));
 }
 

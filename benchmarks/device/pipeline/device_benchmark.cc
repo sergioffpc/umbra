@@ -96,6 +96,7 @@
 #include "fixtures/films.h"
 #include "micro.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/device/pipeline/device.h"
@@ -114,7 +115,8 @@ contract::film::PassRanges PassesOf(std::uint32_t device,
   contract::film::PassRanges ranges;
   for (std::uint32_t batch = 0; batch < kBatches; ++batch) {
     const std::uint32_t first = (device + batch * devices) * kBatchSize;
-    ranges.Add({.first = first, .end = first + kBatchSize});
+    ranges.Add({.first = base::quantity::PassIndex(first),
+                .end = base::quantity::PassIndex(first + kBatchSize)});
   }
   return ranges;
 }
@@ -139,7 +141,7 @@ void BM_TakeFilms(benchmark::State& state) {
     const float value = 0.25F * static_cast<float>(index + 1);
     const contract::film::PassRanges passes = PassesOf(index, count);
     held[index] = passes;
-    const auto samples = static_cast<float>(passes.passes());
+    const auto samples = static_cast<float>(passes.passes().Value());
     const std::expected<void, base::core::Error> written =
         films[index].Write(layout, passes, [&](std::span<float> into) {
           std::ranges::fill(into.first(layout.pixels), samples);
@@ -174,7 +176,7 @@ void BM_TakeFilms(benchmark::State& state) {
     state.ResumeTiming();
     const auto start = std::chrono::steady_clock::now();
     contract::film::PassRanges ranges;
-    std::uint32_t merged = contract::film::TakeFilms(
+    base::quantity::PassCount merged = contract::film::TakeFilms(
         films, layout, into, with_ranges ? &ranges : nullptr);
     benchmark::DoNotOptimize(merged);
     benchmark::ClobberMemory();
@@ -245,10 +247,11 @@ void BM_PassTail(benchmark::State& state) {
   const std::chrono::milliseconds slowest(state.range(2));
   const contract::pass::BatchSize size =
       state.range(3) != 0 ? contract::pass::BatchSize()
-                          : contract::pass::BatchSize::Fixed(kTailBatchSize);
+                          : contract::pass::BatchSize::Fixed(
+                                base::quantity::PassCount(kTailBatchSize));
   double occupancy = 0.0;
   for (auto _ : state) {
-    contract::pass::PassCounter counter(passes);
+    contract::pass::PassCounter counter{base::quantity::SampleCount(passes)};
     std::vector<SimulatedRun> runs(devices);
     // Every device starts once all are made, as a render starts them
     // together. The threads join as the block ends.
@@ -266,7 +269,7 @@ void BM_PassTail(benchmark::State& state) {
           // A sleep never fails.
           std::ignore = counter.ForEachBatch(
               size, run.log, [&](contract::film::PassBatch batch) {
-                std::this_thread::sleep_for(pass * batch.size());
+                std::this_thread::sleep_for(pass * batch.size().Value());
                 return std::expected<void, base::core::Error>();
               });
           run.end = std::chrono::steady_clock::now();

@@ -36,6 +36,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -69,9 +70,10 @@ struct BeatSources {
 
 // Posts a heartbeat of `sources` through `outbox` every kHeartbeatInterval
 // of `clock`, until `stop` is requested. Each heartbeat puts the devices'
-// figures on the process's board too, as render node 0, so that `umbra
-// join` shows its own devices (include/umbra/base/machine/live_devices.h). They
-// go off the board as the beat stops. The outbox logs a heartbeat not sent at
+// figures on the process's board too, under the id of no render node, so
+// that `umbra join` shows its own devices
+// (include/umbra/base/machine/live_devices.h). They go off the board as the
+// beat stops. The outbox logs a heartbeat not sent at
 // debug level only, since the thread that receives finds the connection closed.
 void Beat(const std::stop_token& stop, Outbox& outbox,
           const BeatSources& sources, const protocol::Clock& clock);
@@ -177,7 +179,7 @@ class FrameService {
   // once the run ends or the render node leaves. The figures then go as
   // the run ends, or with the leave.
   [[nodiscard]] std::optional<protocol::FrameAnnouncement> AwaitNextReporting(
-      std::uint32_t number);
+      base::quantity::FrameIndex number);
 
   // Whether frame `announced`, whose sync gave `synced`, can render. It
   // can when it synced and its products are those announced. Otherwise
@@ -189,13 +191,14 @@ class FrameService {
   // Prepares the feeds of frame `number`, starts its span, and syncs it on
   // the host. Gives its products.
   [[nodiscard]] std::expected<std::vector<std::string>, base::core::Error> Sync(
-      std::uint32_t number);
+      base::quantity::FrameIndex number);
 
   // The figures of frame `number`, which is finished. Its devices then
   // waited `tail` for it to end. The first frame's figures hold the load
   // too.
   [[nodiscard]] protocol::RenderNodeFigures FiguresOf(
-      std::uint32_t number, std::chrono::steady_clock::duration tail);
+      base::quantity::FrameIndex number,
+      std::chrono::steady_clock::duration tail);
 
   // The figures of the render node's `index`th device over the frame
   // `stage` measured. The devices waited `tail` from the frame's finish to
@@ -205,7 +208,8 @@ class FrameService {
   // - for a device that fit, its render of each product;
   // - for a device that fit, its waits summed, `tail` included.
   [[nodiscard]] protocol::DeviceFigures DeviceFiguresOf(
-      const contract::metric::FrameStatistics& stage, std::size_t index,
+      const contract::metric::FrameStatistics& stage,
+      base::quantity::DeviceIndex index,
       contract::metric::PhaseTime tail) const;
 
   // Sends `figures` through the outbox, after what the outbox holds.
@@ -218,7 +222,7 @@ class FrameService {
   //    devices render this one.
   // 4. Finishes the frame. Each product's last partial film is sent.
   [[nodiscard]] std::expected<void, base::core::Error> Render(
-      std::uint32_t number, std::size_t products);
+      base::quantity::FrameIndex number, base::quantity::ProductCount products);
 
   // Leaves the run for `reason`. Says why (kLeave), and has the calling
   // thread end the run.

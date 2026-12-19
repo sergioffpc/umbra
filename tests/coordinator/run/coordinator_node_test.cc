@@ -70,6 +70,8 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -102,6 +104,8 @@ namespace umbra::coordinator::run {
 namespace {
 
 using render::frontend::session::StageRender;
+using scripted::BatchOf;
+using scripted::ProductFrameOf;
 
 // A stage of two render products, each with its own samples per pixel. The
 // beauty holds the color, and the aux holds the depth and the normal. Every
@@ -286,7 +290,8 @@ class SessionStage final : public network::service::NodeStage {
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
-      std::uint32_t number, std::optional<double> time_code) override {
+      base::quantity::FrameIndex number,
+      std::optional<double> time_code) override {
     const std::scoped_lock lock(OpenUsdWork());
     if (auto started = session_->StartFrame(number, time_code); !started) {
       return std::unexpected(started.error());
@@ -434,7 +439,7 @@ class TestRenderNode {
 
   std::string host_;
   std::filesystem::path directory_;
-  device::cpu::CpuDevice device_{0};
+  device::cpu::CpuDevice device_{base::quantity::NumaNode{0}};
   std::vector<device::pipeline::Device*> devices_;
   network::service::RunEnd end_ =
       network::service::RunEnd::kCoordinatorNodeLost;
@@ -613,10 +618,9 @@ TEST_F(CoordinatorNodeTest, FoldsEveryPassOfEveryProductFrameOnce) {
 
   ASSERT_EQ(figures->products.size(), 4U);
   for (const ProductFrameFigures& product : figures->products) {
-    const std::uint32_t samples = product.product == 0 ? 6 : 3;
-    EXPECT_EQ(product.passes_folded, samples) << product.file;
-    EXPECT_EQ(product.folded,
-              contract::film::PassRanges({{.first = 0, .end = samples}}))
+    const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
+    EXPECT_EQ(product.passes_folded.Value(), samples) << product.file;
+    EXPECT_EQ(product.folded, contract::film::PassRanges({BatchOf(0, samples)}))
         << product.file;
   }
 }
@@ -759,20 +763,21 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
   SteppedClock clock;
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
   std::vector<std::uint32_t> ended;
-  const auto figures = Coordinate(network,
-                                  {
-                                      .scene = (*local)->scene().string(),
-                                      .settings = {},
-                                      .directory = out.string(),
-                                      .time_codes = {1.0, 2.0},
-                                      .display = nullptr,
-                                      .writing = {},
-                                      .frame_ended =
-                                          [&ended](const FrameReport& report) {
-                                            ended.push_back(report.frame);
-                                          },
-                                  },
-                                  StillClock());
+  const auto figures =
+      Coordinate(network,
+                 {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .directory = out.string(),
+                     .time_codes = {1.0, 2.0},
+                     .display = nullptr,
+                     .writing = {},
+                     .frame_ended =
+                         [&ended](const FrameReport& report) {
+                           ended.push_back(report.frame.Value());
+                         },
+                 },
+                 StillClock());
   EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(ended, (std::vector<std::uint32_t>{0, 1}));
@@ -784,10 +789,10 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
     const RenderNodeFrame& part = report.render_nodes.front();
     EXPECT_EQ(part.host, "render-01");
     EXPECT_EQ(part.lost, RenderNodeFrame::Lost::kNo);
-    ASSERT_TRUE(part.figures.has_value()) << "frame " << report.frame;
+    ASSERT_TRUE(part.figures.has_value()) << "frame " << report.frame.Value();
     const network::protocol::RenderNodeFigures& own = *part.figures;
     EXPECT_EQ(own.frame, report.frame);
-    EXPECT_EQ(own.load.has_value(), report.frame == 0);
+    EXPECT_EQ(own.load.has_value(), report.frame.Value() == 0);
     synced.push_back(own.sync.prims);
     EXPECT_GT(own.commit, contract::metric::PhaseTime(0.0));
     ASSERT_EQ(own.devices.size(), 1U);
@@ -799,13 +804,13 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
     // of the beauty and 3 of the aux. The coordinator node folds them all from
     // the render node's films.
     ASSERT_EQ(cpu.products.size(), 2U);
-    EXPECT_EQ(cpu.products.at(0).passes, 6U);
-    EXPECT_EQ(cpu.products.at(1).passes, 3U);
-    EXPECT_EQ(part.measures.passes, 9U);
+    EXPECT_EQ(cpu.products.at(0).passes.Value(), 6U);
+    EXPECT_EQ(cpu.products.at(1).passes.Value(), 3U);
+    EXPECT_EQ(part.measures.passes.Value(), 9U);
     EXPECT_GT(part.measures.received_bytes, 0U);
     EXPECT_GT(own.peak_rss_bytes, 0U);
     ASSERT_EQ(report.products.size(), 2U);
-    EXPECT_EQ(report.products.at(0).samples_per_pixel, 6U);
+    EXPECT_EQ(report.products.at(0).samples_per_pixel.Value(), 6U);
     EXPECT_EQ(report.products.at(0).write.files, 1U);
     EXPECT_GT(report.products.at(0).write.bytes, 0U);
   }
@@ -852,7 +857,7 @@ class TightDevice final : public device::pipeline::Device {
   [[nodiscard]] const std::vector<int>& renders() const { return renders_; }
 
  private:
-  device::cpu::CpuDevice inner_{0};
+  device::cpu::CpuDevice inner_{base::quantity::NumaNode{0}};
   std::uint32_t runs_out_;
   // See renders().
   std::vector<int> renders_;
@@ -871,7 +876,7 @@ TEST_F(CoordinatorNodeTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
 
   network::transport::InMemoryNetwork network;
   SteppedClock clock;
-  device::cpu::CpuDevice first(0);
+  device::cpu::CpuDevice first(base::quantity::NumaNode{0});
   TightDevice tight(1);
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock(),
                       {&first, &tight});
@@ -906,8 +911,8 @@ TEST_F(CoordinatorNodeTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
   ASSERT_EQ(tight.renders().size(), 2U);
   EXPECT_EQ(tight.renders().at(1), 0);
   for (const ProductFrameFigures& product : figures->products) {
-    const std::uint32_t samples = product.product == 0 ? 6 : 3;
-    EXPECT_EQ(product.passes_folded, samples) << product.file;
+    const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
+    EXPECT_EQ(product.passes_folded.Value(), samples) << product.file;
   }
   for (const int frame : {1, 2, 3}) {
     ASSERT_TRUE(RenderAsInRun(**local, frame).has_value());
@@ -992,7 +997,7 @@ TEST_F(CoordinatorNodeTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
 
   ASSERT_EQ(figures->render_nodes.size(), 1U);
   const RenderNodeRun& joined = figures->render_nodes.front();
-  EXPECT_EQ(joined.number, 1U);
+  EXPECT_EQ(joined.number, base::quantity::RenderNodeId{1});
   EXPECT_EQ(joined.host, "render-01");
   ASSERT_EQ(joined.devices.size(), 1U);
   EXPECT_EQ(joined.devices.front().name, "cpu0");
@@ -1100,11 +1105,14 @@ void SendChunks(network::transport::Connection& connection,
   const std::vector<float> means(floats, 0.5F);
   const std::span<const float> all(means);
   const std::size_t each = (floats + chunks - 1) / chunks;
+  // The chunk names its product frame by two 32-bit numbers.
+  const std::uint32_t frame = product.frame.Value();
+  const std::uint32_t index = product.product.Value();
   for (std::size_t first = 0; first < floats; first += each) {
     const auto part = all.subspan(first, std::min(each, floats - first));
     std::vector<std::span<const std::byte>> parts{
-        std::as_bytes(std::span(&product.frame, 1)),
-        std::as_bytes(std::span(&product.product, 1)),
+        std::as_bytes(std::span(&frame, 1)),
+        std::as_bytes(std::span(&index, 1)),
         std::as_bytes(part),
     };
     ASSERT_TRUE(
@@ -1118,12 +1126,13 @@ void SendChunks(network::transport::Connection& connection,
 void SendHead(network::transport::Connection& connection,
               network::protocol::ProductFrame product,
               const contract::film::PassRanges& ranges, std::uint64_t floats) {
-  std::vector<std::uint32_t> words{product.frame, product.product};
+  std::vector<std::uint32_t> words{product.frame.Value(),
+                                   product.product.Value()};
   const auto count = static_cast<std::uint64_t>(ranges.ranges().size());
   std::vector<std::uint32_t> bounds;
   for (const contract::film::PassBatch& range : ranges.ranges()) {
-    bounds.push_back(range.first);
-    bounds.push_back(range.end);
+    bounds.push_back(range.first.Value());
+    bounds.push_back(range.end.Value());
   }
   std::vector<std::span<const std::byte>> parts{
       std::as_bytes(std::span(words)),
@@ -1186,12 +1195,16 @@ TEST_F(CoordinatorNodeTest,
   ASSERT_TRUE(
       network::protocol::Send(connection,
                               network::protocol::CommittedFrame{
-                                  .frame = 0, .devices = {{}}, .views = {}})
+                                  .frame = base::quantity::FrameIndex(0),
+                                  .devices = {{}},
+                                  .views = {}})
           .has_value());
   for (int request = 0; request < 6; ++request) {
-    ASSERT_TRUE(network::protocol::Send(
-                    connection, network::protocol::PassRequest{.frame = 0})
-                    .has_value());
+    ASSERT_TRUE(
+        network::protocol::Send(connection,
+                                network::protocol::PassRequest{
+                                    .frame = base::quantity::FrameIndex(0)})
+            .has_value());
     const auto block = network::protocol::ReadBlock(
         Expect(connection, network::transport::MessageKind::kBlock));
     ASSERT_TRUE(block.has_value());
@@ -1202,12 +1215,12 @@ TEST_F(CoordinatorNodeTest,
   // second buffer. The second buffer waits until the first has folded.
   // A film of 24 × 16 pixels holds each pixel's count, then its 4 channels.
   constexpr std::uint64_t kFloats = 24 * 16 * (1 + 4);
-  const network::protocol::ProductFrame beauty{.frame = 0, .product = 0};
+  const network::protocol::ProductFrame beauty = ProductFrameOf(0, 0);
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = beauty})
                   .has_value());
   Expect(connection, network::transport::MessageKind::kFilmSend);
-  SendHead(connection, beauty, {{.first = 0, .end = 3}}, kFloats);
+  SendHead(connection, beauty, {BatchOf(0, 3)}, kFloats);
   SendChunks(connection, beauty, kFloats / 2, 1);
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = beauty})
@@ -1218,19 +1231,19 @@ TEST_F(CoordinatorNodeTest,
       Expect(connection, network::transport::MessageKind::kFilmSend));
   ASSERT_TRUE(granted.has_value());
   EXPECT_EQ(granted->product, beauty);
-  SendHead(connection, beauty, {{.first = 3, .end = 6}}, kFloats);
+  SendHead(connection, beauty, {BatchOf(3, 6)}, kFloats);
   SendChunks(connection, beauty, kFloats, 3);
   // Every pass of the beauty is folded. An empty block says none is left.
   EXPECT_TRUE(network::protocol::ReadBlock(
                   Expect(connection, network::transport::MessageKind::kBlock))
                   ->passes.IsEmpty());
 
-  const network::protocol::ProductFrame aux{.frame = 0, .product = 1};
+  const network::protocol::ProductFrame aux = ProductFrameOf(0, 1);
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = aux})
                   .has_value());
   Expect(connection, network::transport::MessageKind::kFilmSend);
-  SendHead(connection, aux, {{.first = 0, .end = 3}}, kFloats);
+  SendHead(connection, aux, {BatchOf(0, 3)}, kFloats);
   SendChunks(connection, aux, kFloats, 1);
   Expect(connection, network::transport::MessageKind::kBlock);
   Expect(connection, network::transport::MessageKind::kEnd);
@@ -1243,7 +1256,7 @@ TEST_F(CoordinatorNodeTest,
   ASSERT_EQ(figures->products.size(), 2U);
   EXPECT_EQ(figures->products.at(0).films, 2U);
   EXPECT_EQ(figures->products.at(0).folded,
-            contract::film::PassRanges({{.first = 0, .end = 6}}));
+            contract::film::PassRanges({BatchOf(0, 6)}));
   EXPECT_EQ(figures->products.at(1).films, 1U);
 }
 
@@ -1262,8 +1275,8 @@ TEST_F(CoordinatorNodeTest,
   std::condition_variable changed;
   bool writing = false;
   bool written = false;
-  const FrameWriting hold = [&](std::uint32_t frame) {
-    if (frame != 0) {
+  const FrameWriting hold = [&](base::quantity::FrameIndex frame) {
+    if (frame != base::quantity::FrameIndex(0)) {
       return;
     }
     std::unique_lock lock(mutex);
@@ -1309,14 +1322,12 @@ TEST_F(CoordinatorNodeTest,
   // The render node sends frame 0 whole, in one film of each product.
   Expect(connection, network::transport::MessageKind::kFrame);
   for (const std::uint32_t product : {0U, 1U}) {
-    const network::protocol::ProductFrame frame0{.frame = 0,
-                                                 .product = product};
+    const network::protocol::ProductFrame frame0 = ProductFrameOf(0, product);
     ASSERT_TRUE(network::protocol::Send(
                     connection, network::protocol::FilmReady{.product = frame0})
                     .has_value());
     Expect(connection, network::transport::MessageKind::kFilmSend);
-    SendHead(connection, frame0, {{.first = 0, .end = product == 0 ? 6U : 3U}},
-             kFloats);
+    SendHead(connection, frame0, {BatchOf(0, product == 0 ? 6U : 3U)}, kFloats);
     SendChunks(connection, frame0, kFloats, 1);
     // The product frame is folded whole, so it has no pass left.
     Expect(connection, network::transport::MessageKind::kBlock);
@@ -1327,14 +1338,14 @@ TEST_F(CoordinatorNodeTest,
   const auto announced = network::protocol::ReadFrame(
       Expect(connection, network::transport::MessageKind::kFrame));
   ASSERT_TRUE(announced.has_value());
-  EXPECT_EQ(announced->frame, 1U);
+  EXPECT_EQ(announced->frame.Value(), 1U);
   EXPECT_EQ(announced->products,
             (std::vector<std::string>{"/Render/beauty", "/Render/aux"}));
   {
     std::unique_lock lock(mutex);
     changed.wait(lock, [&] { return writing; });
   }
-  const network::protocol::ProductFrame beauty{.frame = 1, .product = 0};
+  const network::protocol::ProductFrame beauty = ProductFrameOf(1, 0);
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = beauty})
                   .has_value());
@@ -1348,15 +1359,15 @@ TEST_F(CoordinatorNodeTest,
       Expect(connection, network::transport::MessageKind::kFilmSend));
   ASSERT_TRUE(granted.has_value());
   EXPECT_EQ(granted->product, beauty);
-  SendHead(connection, beauty, {{.first = 0, .end = 6}}, kFloats);
+  SendHead(connection, beauty, {BatchOf(0, 6)}, kFloats);
   SendChunks(connection, beauty, kFloats, 1);
   Expect(connection, network::transport::MessageKind::kBlock);
-  const network::protocol::ProductFrame aux{.frame = 1, .product = 1};
+  const network::protocol::ProductFrame aux = ProductFrameOf(1, 1);
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = aux})
                   .has_value());
   Expect(connection, network::transport::MessageKind::kFilmSend);
-  SendHead(connection, aux, {{.first = 0, .end = 3}}, kFloats);
+  SendHead(connection, aux, {BatchOf(0, 3)}, kFloats);
   SendChunks(connection, aux, kFloats, 1);
   Expect(connection, network::transport::MessageKind::kBlock);
   Expect(connection, network::transport::MessageKind::kEnd);
@@ -1406,10 +1417,9 @@ TEST_F(CoordinatorNodeTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
   EXPECT_TRUE(figures->turned_away.empty());
   ASSERT_EQ(figures->products.size(), 4U);
   for (const ProductFrameFigures& product : figures->products) {
-    const std::uint32_t samples = product.product == 0 ? 6 : 3;
-    EXPECT_EQ(product.passes_folded, samples) << product.file;
-    EXPECT_EQ(product.folded,
-              contract::film::PassRanges({{.first = 0, .end = samples}}))
+    const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
+    EXPECT_EQ(product.passes_folded.Value(), samples) << product.file;
+    EXPECT_EQ(product.folded, contract::film::PassRanges({BatchOf(0, samples)}))
         << product.file;
   }
   for (const int frame : {1, 2}) {
@@ -1455,7 +1465,8 @@ class SuspendingDevice final : public device::pipeline::Device {
       contract::pass::PassCounter& passes, contract::film::HostFilm& film,
       contract::pass::BatchLog& batches) override {
     // The second product, aux, is the one of 3 samples per pixel.
-    if (commits_.load() == 2 && frame.samples_per_pixel == 3) {
+    if (commits_.load() == 2 &&
+        frame.samples_per_pixel == base::quantity::SampleCount(3)) {
       control_->Request(checkpoint::RunStop::kSuspend);
     }
     return inner_.Render(frame, passes, film, batches);
@@ -1465,7 +1476,7 @@ class SuspendingDevice final : public device::pipeline::Device {
   // The control of the run that the device asks to suspend.
   checkpoint::RunControl* control_;
   // The device that renders, cpu0.
-  device::cpu::CpuDevice inner_{0};
+  device::cpu::CpuDevice inner_{base::quantity::NumaNode{0}};
   // The count of frames committed so far.
   std::atomic<int> commits_{0};
 };
@@ -1526,7 +1537,7 @@ TEST_F(CoordinatorNodeTest,
     std::uint64_t held = 0;
     for (const checkpoint::CheckpointProduct& product :
          stored->frame.products) {
-      held += product.ranges.passes();
+      held += product.ranges.passes().Value();
     }
     EXPECT_GT(held, 0U);
     EXPECT_LT(held, 6U + 3U);
@@ -1542,8 +1553,8 @@ TEST_F(CoordinatorNodeTest,
   const std::string resuming = std::format(
       "Resuming the run in '{}' from its checkpoint, at frame 2, which holds "
       "{} of the 6 passes of {}, {} of the 3 passes of {}",
-      out.string(), beauty.ranges.passes(), beauty.file, aux.ranges.passes(),
-      aux.file);
+      out.string(), beauty.ranges.passes().Value(), beauty.file,
+      aux.ranges.passes().Value(), aux.file);
 
   network::transport::InMemoryNetwork network;
   SteppedClock clock;
@@ -1577,11 +1588,10 @@ TEST_F(CoordinatorNodeTest,
   // Only the second frame renders, and every pass of it is folded once.
   ASSERT_EQ(figures->products.size(), 2U);
   for (const ProductFrameFigures& product : figures->products) {
-    EXPECT_EQ(product.frame, 1U);
-    const std::uint32_t samples = product.product == 0 ? 6 : 3;
-    EXPECT_EQ(product.passes_folded, samples) << product.file;
-    EXPECT_EQ(product.folded,
-              contract::film::PassRanges({{.first = 0, .end = samples}}))
+    EXPECT_EQ(product.frame.Value(), 1U);
+    const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
+    EXPECT_EQ(product.passes_folded.Value(), samples) << product.file;
+    EXPECT_EQ(product.folded, contract::film::PassRanges({BatchOf(0, samples)}))
         << product.file;
   }
   EXPECT_FALSE(std::filesystem::exists(out / "checkpoint"));
@@ -1622,15 +1632,15 @@ TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
                        .time_codes = {1.0, 2.0, 3.0},
                        .display = nullptr,
                        .writing =
-                           [&blocked](std::uint32_t frame) {
-                             if (frame == 0) {
+                           [&blocked](base::quantity::FrameIndex frame) {
+                             if (frame == base::quantity::FrameIndex(0)) {
                                std::filesystem::create_directories(blocked);
                                std::ofstream(blocked / "held") << "held";
                              }
                            },
                        .frame_ended =
                            [&ended](const FrameReport& report) {
-                             ended.push_back(report.frame);
+                             ended.push_back(report.frame.Value());
                            },
                        .checkpoints = CheckpointsIn(out, RunStart::kNew),
                        .control = nullptr,
@@ -1652,8 +1662,8 @@ TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
     EXPECT_EQ(stored->frame.time_code, 1.0);
     ASSERT_EQ(stored->frame.products.size(), 2U);
-    EXPECT_EQ(stored->frame.products.front().ranges.passes(), 0U);
-    EXPECT_EQ(stored->frame.products.back().ranges.passes(), 3U);
+    EXPECT_EQ(stored->frame.products.front().ranges.passes().Value(), 0U);
+    EXPECT_EQ(stored->frame.products.back().ranges.passes().Value(), 3U);
   }
 
   std::filesystem::remove_all(blocked);
@@ -1888,7 +1898,7 @@ class FailingDevice final : public device::pipeline::Device {
   }
 
  private:
-  device::cpu::CpuDevice inner_{1};
+  device::cpu::CpuDevice inner_{base::quantity::NumaNode{1}};
 };
 
 // A render node whose device fails leaves the run and says why. The other
@@ -1940,8 +1950,8 @@ TEST_F(CoordinatorNodeTest,
     }
   }
   for (const ProductFrameFigures& product : figures->products) {
-    const std::uint32_t samples = product.product == 0 ? 6 : 3;
-    EXPECT_EQ(product.passes_folded, samples) << product.file;
+    const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
+    EXPECT_EQ(product.passes_folded.Value(), samples) << product.file;
   }
   const auto beauty =
       base::bridge::oiio::ReadMultipartExr((out / "beauty.exr").string());
@@ -2030,11 +2040,13 @@ void ExpectRefused(
   const auto figures = coordinating.Join();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->turned_away.size(), 1U);
-  EXPECT_EQ(figures->turned_away.front().number, 1U);
+  EXPECT_EQ(figures->turned_away.front().number,
+            base::quantity::RenderNodeId{1});
   EXPECT_EQ(figures->turned_away.front().host, "render-07");
   EXPECT_EQ(figures->turned_away.front().reason, refused_for);
   ASSERT_EQ(figures->render_nodes.size(), 1U);
-  EXPECT_EQ(figures->render_nodes.front().number, 2U);
+  EXPECT_EQ(figures->render_nodes.front().number,
+            base::quantity::RenderNodeId{2});
 }
 
 // The coordinator node refuses a render node whose stage has a layer of another
@@ -2150,7 +2162,7 @@ TEST_F(CoordinatorNodeTest, ARenderNodeOutlastsALastWriteLongerThanTheSilence) {
   std::condition_variable changed;
   bool writing = false;
   bool written = false;
-  const FrameWriting hold = [&](std::uint32_t /*frame*/) {
+  const FrameWriting hold = [&](base::quantity::FrameIndex /*frame*/) {
     std::unique_lock lock(mutex);
     writing = true;
     changed.notify_all();
@@ -2207,7 +2219,7 @@ TEST_F(CoordinatorNodeTest, ARenderNodeOutlastsALastWriteLongerThanTheSilence) {
   const RenderNodeFrame& stayed = figures->frames.front().render_nodes.front();
   EXPECT_EQ(stayed.lost, RenderNodeFrame::Lost::kNo);
   ASSERT_TRUE(stayed.figures.has_value());
-  EXPECT_EQ(stayed.figures->frame, 0U);
+  EXPECT_EQ(stayed.figures->frame.Value(), 0U);
 }
 
 }  // namespace

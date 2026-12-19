@@ -27,6 +27,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/pixel/pixel_filter.h"
@@ -39,7 +40,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::render::backend::integrator {
 
 // What the pixels of a batch are sampled with. It points into the device's
-// own memory, and lives while the device renders the batch.
+// own memory, and lives while the device renders the batch. Its maker names
+// every field.
+// NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): made whole
 struct PixelSampling {
   // The product's camera model.
   const camera::CameraModel* camera;
@@ -52,22 +55,23 @@ struct PixelSampling {
   // The frame's number in the run (see contract::product::FrameParameters). It
   // has no default, so no device backend can leave it out and draw every frame
   // alike.
-  std::uint32_t frame;
+  base::quantity::FrameIndex frame;
   // The passes of the batch: each pixel draws one sample per pass.
   contract::film::PassBatch passes;
 };
 
-// The sampler of sample `index` of the pixel at `column` and `row`. It draws
-// the index-th point of the PMJ02 sequence, randomized for this pixel and the
-// frame.
+// The sampler of the sample that pass `pass` draws of the pixel at `column`
+// and `row`. Pass s draws the s-th point of the PMJ02 sequence, randomized
+// for this pixel and the frame. The sampler takes the frame and the pass as
+// raw numbers.
 UMBRA_HOST_DEVICE [[nodiscard]] inline sampler::Sampler SamplerOf(
     const PixelSampling& sampling, std::int32_t column, std::int32_t row,
-    std::uint32_t index) UMBRA_NONBLOCKING {
+    base::quantity::PassIndex pass) UMBRA_NONBLOCKING {
   return {
       column,
       row,
-      sampler::SamplerNumber(sampling.frame),
-      sampler::SamplerNumber(index),
+      sampler::SamplerNumber(sampling.frame.Value()),
+      sampler::SamplerNumber(pass.Value()),
       sampling.sampler_cache,
   };
 }

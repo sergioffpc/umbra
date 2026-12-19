@@ -21,6 +21,7 @@
 #include <string_view>
 
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::machine {
@@ -95,7 +96,7 @@ TEST(NodeMeterTest, ReadsTheNodesMemoryAndItsCoresSlowdown) {
   sysfs.Throttles(0, 0);
   sysfs.Throttles(2, 10);
   sysfs.Throttles(3, 20);
-  const NodeMeter meter(1, sysfs.root());
+  const NodeMeter meter(quantity::NumaNode{1}, sysfs.root());
 
   const LiveFigures first = meter.Read();
   EXPECT_EQ(first.waited, std::nullopt);
@@ -115,7 +116,7 @@ TEST(NodeMeterTest, ReadsTheNodesMemoryAndItsCoresSlowdown) {
 TEST(NodeMeterTest, HasNoFigureWithoutItsFiles) {
   const FakeSysfs sysfs("bare");
   sysfs.Write("sys/devices/system/node/node0/cpulist", "0\n");
-  const NodeMeter meter(0, sysfs.root());
+  const NodeMeter meter(quantity::NumaNode{0}, sysfs.root());
 
   const LiveFigures figures = meter.Read();
   EXPECT_EQ(figures.memory_used, std::nullopt);

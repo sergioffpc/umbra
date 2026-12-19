@@ -36,6 +36,8 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
@@ -139,7 +141,7 @@ DepthFilm RenderDepth(std::int32_t tile_size) {
   DepthFilm film{.depth = std::vector<float>(pixels),
                  .counts = std::vector<float>(pixels)};
   const LeaningTriangle scene;
-  CpuDevice device(0, tile_size);
+  CpuDevice device(base::quantity::NumaNode{0}, tile_size);
   const auto committed = device.Commit(scene.changes());
   EXPECT_TRUE(committed.has_value()) << committed.error().message();
 
@@ -151,7 +153,7 @@ DepthFilm RenderDepth(std::int32_t tile_size) {
       .shutter = {},
       .camera = contract::prim::CameraId{0},
       .image = {.resolution = {60, 40}, .window = window},
-      .samples_per_pixel = kSamples,
+      .samples_per_pixel = base::quantity::SampleCount(kSamples),
       .vars = vars,
   };
   contract::pass::PassCounter passes(frame.samples_per_pixel);
@@ -163,7 +165,7 @@ DepthFilm RenderDepth(std::int32_t tile_size) {
                                       contract::film::PlanFilm(frame).value_or(
                                           contract::film::FilmLayout()),
                                       {.counts = film.counts, .vars = vars}),
-            kSamples);
+            base::quantity::PassCount(kSamples));
   return film;
 }
 

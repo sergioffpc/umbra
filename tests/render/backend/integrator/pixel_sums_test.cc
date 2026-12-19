@@ -20,6 +20,7 @@
 #include "umbra/base/colorimetry/colorimetry.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/render/backend/pixel/accumulation.h"
 
@@ -55,7 +56,7 @@ TEST(PixelSumsTest, IsTheMeanOfItsSamples) {
   sums.Add(Hit());
   sums.Add(Miss());
   const pixel::PixelValue mean = sums.Mean();
-  EXPECT_EQ(sums.samples(), 2U);
+  EXPECT_EQ(sums.samples(), base::quantity::SampleCount(2));
   EXPECT_EQ(sums.dropped(), 0U);
   EXPECT_EQ(mean.color.xyz, (std::array{2.5F, 3.0F, 3.5F}));
   EXPECT_EQ(mean.alpha, 1.0F);
@@ -83,7 +84,7 @@ TEST(PixelSumsTest, DropsASampleWithANaNInAnyChannel) {
   for (const PathSample& sample : {in_light, in_normal, in_albedo, in_depth}) {
     sums.Add(sample);
   }
-  EXPECT_EQ(sums.samples(), 1U);
+  EXPECT_EQ(sums.samples(), base::quantity::SampleCount(1));
   EXPECT_EQ(sums.dropped(), 4U);
   const pixel::PixelValue mean = sums.Mean();
   const pixel::PixelValue expected = kept.Mean();
@@ -110,7 +111,7 @@ TEST(PixelSumsTest, DropsInfinitiesButTheDistanceOfAMiss) {
   sums.Add(dark);
   sums.Add(behind);
   sums.Add(beyond);
-  EXPECT_EQ(sums.samples(), 1U);
+  EXPECT_EQ(sums.samples(), base::quantity::SampleCount(1));
   EXPECT_EQ(sums.dropped(), 3U);
   EXPECT_EQ(sums.Mean().color.xyz, Hit().seen.xyz);
   EXPECT_EQ(sums.Mean().depth, kNoHitDistance);
@@ -124,7 +125,7 @@ TEST(PixelSumsTest, IsZeroWithoutASampleKept) {
   PixelSums sums;
   sums.Add(broken);
   const pixel::PixelValue mean = sums.Mean();
-  EXPECT_EQ(sums.samples(), 0U);
+  EXPECT_EQ(sums.samples(), base::quantity::SampleCount(0));
   EXPECT_EQ(mean.color.xyz, (std::array{0.0F, 0.0F, 0.0F}));
   EXPECT_EQ(mean.depth, base::quantity::Meters<float>(0.0F));
 }

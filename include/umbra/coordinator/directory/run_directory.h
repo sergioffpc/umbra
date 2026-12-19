@@ -72,6 +72,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -146,7 +147,7 @@ struct RunFrames {
 // Fails with kInvalidArgument, naming the first product that does not.
 [[nodiscard]] std::expected<void, base::core::Error> CheckFrameTokens(
     std::span<const contract::product::PlannedProduct> products,
-    std::uint64_t frames);
+    base::quantity::FrameCount frames);
 
 // What a run does in its run directory, as ClassifyRunDirectory finds it.
 enum class RunDirectoryState : std::uint8_t {

@@ -398,8 +398,8 @@ bool IsShownBefore(const base::machine::LiveDevice& first,
   if (first.node != second.node) {
     return IsNameBefore(first.node, second.node);
   }
-  if (first.node_number != second.node_number) {
-    return first.node_number < second.node_number;
+  if (first.render_node != second.render_node) {
+    return first.render_node < second.render_node;
   }
   return IsNameBefore(first.named.device, second.named.device);
 }
@@ -411,9 +411,9 @@ std::string NodeLabel(const base::machine::LiveDevice& device,
   const bool has_twin = std::ranges::any_of(
       board, [&device](const base::machine::LiveDevice& other) {
         return other.node == device.node &&
-               other.node_number != device.node_number;
+               other.render_node != device.render_node;
       });
-  return has_twin ? std::format("{}#{}", device.node, device.node_number)
+  return has_twin ? std::format("{}#{}", device.node, device.render_node)
                   : device.node;
 }
 
@@ -486,7 +486,7 @@ DeviceRow RowOf(const base::machine::LiveDevice& device,
   return {
       .label =
           std::format("{} {}", NodeLabel(device, board), device.named.device),
-      .key = std::format("{}#{} {} waiting", device.node, device.node_number,
+      .key = std::format("{}#{} {} waiting", device.node, device.render_node,
                          device.named.device),
       .waiting = WaitingShare(device),
       .memory = MemoryShare(device.named),

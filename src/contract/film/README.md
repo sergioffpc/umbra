@@ -13,10 +13,10 @@ So the devices, a render node and the coordinator node agree plane for
 plane (`docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md`,
 `docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md`).
 
-The module depends on `core`, `math` and `product`. The devices and the
-render backend render into its layout. A render node sends its partial
-films through `protocol`. `run` folds them into the product films, and
-`checkpoint` keeps them.
+The module depends on `core`, `quantity`, `math` and `product`. The devices
+and the render backend render into its layout. A render node sends its
+partial films through `protocol`. `run` folds them into the product films,
+and `checkpoint` keeps them.
 
 Public headers (`include/umbra/contract/film/`):
 

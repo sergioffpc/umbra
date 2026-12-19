@@ -66,6 +66,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/commit_figures.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -232,6 +233,7 @@ struct HostCopyStatistics {
   std::uint64_t points = 0;
   // The meshes' triangles, source faces, polygon sizes, material indices,
   // and the corner indices of their primvars.
+  // NOLINTNEXTLINE(umbra-unit-identity): counts prim data of several kinds.
   std::uint64_t indices = 0;
   // The values of the meshes' primvars, their normals included, and of
   // their instances' primvars.
@@ -321,7 +323,7 @@ struct DeviceRenderStatistics {
   // The sample passes the device rendered. The devices' passes add up to
   // the product's samples per pixel. Each device's share of them is its
   // share of the work.
-  std::uint32_t passes = 0;
+  base::quantity::PassCount passes;
   // The batches the device took the passes in, each about 100 ms long
   // (include/umbra/contract/pass/batch_size.h).
   std::uint32_t batches = 0;
@@ -351,7 +353,7 @@ struct RenderStatistics {
   // add up to more than the frame's render.
   PhaseTime time{};
   // The sample passes rendered, one sample of every pixel each.
-  std::uint32_t samples_per_pixel = 0;
+  base::quantity::SampleCount samples_per_pixel;
   // The pixels of the product's data window.
   std::uint64_t pixels = 0;
   // One per device of the render, in their order.

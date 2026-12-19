@@ -2,10 +2,11 @@
 // Copyright The Umbra Authors
 //
 // The counter from which every device takes a render product's sample
-// passes, and the feeds that stand in for it on a render node
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). This
-// file owns the theory of sample passes. See
-// include/umbra/device/pipeline/device.h for devices and frames.
+// passes (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+// This file owns the theory of sample passes. See
+// include/umbra/device/pipeline/device.h for devices and frames, and
+// include/umbra/contract/pass/pass_feed.h for the feed that stands in for
+// the counter on a render node.
 //
 // Sample passes. The devices that render one product work on different
 // samples of every pixel. A sample pass is one sample of every pixel of the
@@ -59,93 +60,16 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/pass_feed.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
-
-// What a device does before its feed waits for a block. See
-// PassFeed::TakeOrIdle.
-class FeedIdle {
- public:
-  FeedIdle() = default;
-  FeedIdle(const FeedIdle&) = delete;
-  FeedIdle& operator=(const FeedIdle&) = delete;
-  FeedIdle(FeedIdle&&) = delete;
-  FeedIdle& operator=(FeedIdle&&) = delete;
-  virtual ~FeedIdle() = default;
-
-  // Hands over what the device film holds. The device has no pass at hand
-  // and is about to wait for one. Runs on the device's thread, between two
-  // batches.
-  virtual void BeforeWait() = 0;
-};
-
-// Where a render node's devices take passes, in place of the counter's own
-// atomic (docs/adr/0035-only-the-render-node-renders.md). The coordinator node
-// counts the product's passes itself. It hands the render node blocks of
-// passes over the network. A block is a range of consecutive passes, and
-// blocks come in no order. So a feed hands its devices batches from the
-// block it holds. It waits for the next block when none is at hand.
-//
-// A feed that waits for a block holds up the device that waits on it. The
-// passes that device rendered since its last hand-over wait too. On a
-// render node, the film that sends them goes out only after a batch
-// (include/umbra/contract/film/host_film.h). So before a feed waits, it has the
-// device hand its film over (FeedIdle). The hand-over runs on the device's
-// own thread, the only thread that may read the device film.
-class PassFeed {
- public:
-  PassFeed() = default;
-  PassFeed(const PassFeed&) = delete;
-  PassFeed& operator=(const PassFeed&) = delete;
-  PassFeed(PassFeed&&) = delete;
-  PassFeed& operator=(PassFeed&&) = delete;
-  virtual ~PassFeed() = default;
-
-  // Takes the next `size` consecutive passes. Gives fewer at the end of a
-  // block, and none once the product has no pass left for this feed. It may
-  // wait for a block to arrive, between two batches, outside the hot path.
-  // Callable from any thread: no two calls return the same pass.
-  [[nodiscard]] virtual film::PassBatch Take(std::uint32_t size) = 0;
-
-  // Takes as Take does. Before each wait for a block, it calls `idle` on the
-  // calling thread, with no lock held, then looks again. A feed that never
-  // waits just calls Take.
-  [[nodiscard]] virtual film::PassBatch TakeOrIdle(std::uint32_t size,
-                                                   FeedIdle& /*idle*/) {
-    return Take(size);
-  }
-
-  // Whether no pass will ever come from the feed again, once a Take gave
-  // none. A render node's feed may give none for now, and give passes later
-  // (include/umbra/contract/pass/blocks.h). Its device renders another product
-  // meanwhile. A feed that never gives none for now is over once a Take
-  // gave none.
-  [[nodiscard]] virtual bool IsOver() const { return true; }
-
-  // The passes the feed holds, which Takes would give at once. 0 for a feed
-  // that does not say.
-  [[nodiscard]] virtual std::uint32_t AtHand() const { return 0; }
-
-  // Whether the feed holds any pass at hand.
-  [[nodiscard]] bool HasAtHand() const { return AtHand() > 0; }
-
-  // Says that the counter this feed feeds is stopped. A Take that waits
-  // stops waiting, and gives nothing. Callable from any thread. A feed that
-  // never waits ignores it.
-  virtual void OnCounterStopped() {}
-
-  // Says that a device rendered `batch`, taken from this feed, into its
-  // film. On a render node, the heartbeats count these passes as finished
-  // (include/umbra/network/protocol/protocol.h). Called from the device's
-  // thread, between two batches. A feed that counts nothing ignores it.
-  virtual void Rendered(film::PassBatch /*batch*/) {}
-};
 
 // The passes of a render product, and the counter the devices take them
 // from (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
@@ -192,36 +116,38 @@ class PassCounter {
   // The counter of `samples_per_pixel` passes, at least 1. Its devices count
   // the passes they render into `progress`, if any.
   explicit PassCounter(
-      std::uint32_t samples_per_pixel,
+      base::quantity::SampleCount samples_per_pixel,
       base::diagnostic::ProgressPhase* UMBRA_NULLABLE progress = nullptr);
   // The counter of a product of `samples_per_pixel` passes, at least 1.
   // The checkpoint holds the passes `held` already. The counter hands out
   // only the others, and counts `held` into `progress`, if any, at once. It
   // allocates, as the product starts.
-  PassCounter(std::uint32_t samples_per_pixel, const film::PassRanges& held,
+  PassCounter(base::quantity::SampleCount samples_per_pixel,
+              const film::PassRanges& held,
               base::diagnostic::ProgressPhase* UMBRA_NULLABLE progress);
   // The counter of a render node's devices. ForEachBatch takes its batches
   // from `feed`, which outlives the counter. The counter's own count of
   // `samples_per_pixel` passes stays untaken.
-  PassCounter(std::uint32_t samples_per_pixel,
+  PassCounter(base::quantity::SampleCount samples_per_pixel,
               PassFeed& feed UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
-  // The number of passes: the product's samples per pixel.
-  [[nodiscard]] std::uint32_t count() const { return count_; }
+  // The number of passes: one per sample of the product's samples per
+  // pixel.
+  [[nodiscard]] base::quantity::PassCount count() const { return count_; }
 
   // The passes taken, at most count(). It may grow while it is read, as
   // other threads take passes.
-  [[nodiscard]] std::uint32_t taken() const;
+  [[nodiscard]] base::quantity::PassCount taken() const;
 
   // Takes the next `size` passes. Gives fewer at the end, and none once
   // every pass is taken. Callable from any thread: no two calls return the
   // same pass.
-  [[nodiscard]] film::PassBatch Take(std::uint32_t size)
+  [[nodiscard]] film::PassBatch Take(base::quantity::PassCount size)
       [[clang::nonblocking]] {
     // A stopped counter hands out nothing. The devices finish the batch
     // they hold, and take no other.
     if (stopped_.load(std::memory_order_relaxed)) {
-      return {.first = count_, .end = count_};
+      return None();
     }
     if (!missing_.empty()) {
       return TakeMissing(size);
@@ -233,24 +159,25 @@ class PassCounter {
     // each. There are at most kMostSamplesCounted passes, 2²⁴. So 254 calls
     // at once fit 32 bits, whatever their batches. A machine makes one call
     // at a time per device.
-    UMBRA_DEBUG_ASSERT(count_ <= film::kMostSamplesCounted,
-                       "a device and the coordinator node plan their films "
-                       "before any pass is taken, and PlanFilm refuses more "
-                       "samples per pixel than a film counts");
+    UMBRA_DEBUG_ASSERT(
+        count_ <= base::quantity::PassesOf(film::kMostSamplesCounted),
+        "a device and the coordinator node plan their films "
+        "before any pass is taken, and PlanFilm refuses more "
+        "samples per pixel than a film counts");
+    // The atomic holds the next pass as its raw number, and the batch is
+    // cut on raw numbers.
+    const std::uint32_t count = count_.Value();
     const std::uint32_t next = next_.load(std::memory_order_relaxed);
-    if (next >= count_) {
-      return {.first = count_, .end = count_};
+    if (next >= count) {
+      return None();
     }
-    const std::uint32_t batch = std::min(size, count_ - next);
+    const std::uint32_t batch = std::min(size.Value(), count - next);
     const std::uint32_t first =
         next_.fetch_add(batch, std::memory_order_relaxed);
-    if (first >= count_) {
-      return {.first = count_, .end = count_};
+    if (first >= count) {
+      return None();
     }
-    return {
-        .first = first,
-        .end = first + std::min(batch, count_ - first),
-    };
+    return Batch(first, first + std::min(batch, count - first));
   }
 
   // Has the counter count its devices' passes into `progress`, which
@@ -262,7 +189,7 @@ class PassCounter {
   void SetProgress(base::diagnostic::ProgressPhase& progress
                        UMBRA_LIFETIME_CAPTURE_BY_THIS) {
     progress_ = &progress;
-    progress.Add(held_);
+    progress.Add(held_.Value());
   }
 
   // Stops handing out passes, as a run that suspends or is cancelled asks
@@ -337,7 +264,7 @@ class PassCounter {
       size.Rendered(batch.size(), time);
       log.Record({.first = batch.first, .passes = batch.size(), .time = time});
       if (progress_ != nullptr) {
-        progress_->Add(batch.size());
+        progress_->Add(batch.size().Value());
       }
       if (feed_ != nullptr) {
         feed_->Rendered(batch);
@@ -347,6 +274,23 @@ class PassCounter {
   }
 
  private:
+  // The batch of the passes numbered from `first` to before `end`. The
+  // counter's atomic gives raw numbers, which become passes here.
+  [[nodiscard]] static film::PassBatch Batch(std::uint32_t first,
+                                             std::uint32_t end)
+      [[clang::nonblocking]] {
+    return {
+        .first = base::quantity::PassIndex(first),
+        .end = base::quantity::PassIndex(end),
+    };
+  }
+
+  // The batch of no pass that a counter gives once none is left. It lies
+  // past the product's last pass.
+  [[nodiscard]] film::PassBatch None() const [[clang::nonblocking]] {
+    return Batch(count_.Value(), count_.Value());
+  }
+
   // Counts a device into the counter's devices_ while its ForEachBatch
   // runs.
   class Taking {
@@ -430,7 +374,7 @@ class PassCounter {
   // Next, and adds to `log` the time the feed waited for the batch, if it
   // waited.
   template <typename Result, typename Idle>
-  [[nodiscard]] film::PassBatch NextTimed(std::uint32_t size,
+  [[nodiscard]] film::PassBatch NextTimed(base::quantity::PassCount size,
                                           IdleCall<Result, Idle>& idle,
                                           BatchLog& log) {
     const film::PassBatch batch = Next(size, idle);
@@ -444,7 +388,8 @@ class PassCounter {
   // The next batch of `size` passes. It comes from the feed when there is
   // one, which calls `idle` before it waits. Otherwise it comes from the
   // counter itself.
-  [[nodiscard]] film::PassBatch Next(std::uint32_t size, FeedIdle& idle) {
+  [[nodiscard]] film::PassBatch Next(base::quantity::PassCount size,
+                                     FeedIdle& idle) {
     if (feed_ != nullptr) {
       return feed_->TakeOrIdle(size, idle);
     }
@@ -455,19 +400,20 @@ class PassCounter {
   // the missing range at or after next_, fewer at that range's end. None
   // come once no missing pass is left. next_ then becomes count_, so that
   // every pass reads as taken.
-  [[nodiscard]] film::PassBatch TakeMissing(std::uint32_t size)
+  [[nodiscard]] film::PassBatch TakeMissing(base::quantity::PassCount size)
       [[clang::nonblocking]];
 
-  // The next pass to take, on a cache line of its own. Every device's
-  // thread writes it. The devices read count_, progress_ and feed_ with
-  // every batch. If next_ shared their line, each of those reads would miss
-  // the cache after every Take (false sharing).
+  // The next pass to take, as its raw number, on a cache line of its own. Every
+  // device's thread writes it. The devices read count_, progress_ and feed_
+  // with every batch. If next_ shared their line, each of those reads would
+  // miss the cache after every Take (false sharing).
   alignas(std::hardware_destructive_interference_size)
       std::atomic<std::uint32_t> next_{0};
   // The passes of the product. This field, progress_ and feed_ are only
   // read once the counter is made. So their cache line stays in every
   // device's cache.
-  alignas(std::hardware_destructive_interference_size) std::uint32_t count_;
+  alignas(std::hardware_destructive_interference_size)
+      base::quantity::PassCount count_;
   // The passes a resumed counter hands out when they have gaps, sorted and
   // disjoint. Empty for every other counter, which takes its passes with
   // one add. Read-only once the counter is made.
@@ -477,7 +423,7 @@ class PassCounter {
   base::diagnostic::ProgressPhase* UMBRA_NULLABLE progress_ = nullptr;
   // The passes a resumed product's checkpoint holds, which SetProgress
   // counts. 0 for every other counter.
-  std::uint32_t held_ = 0;
+  base::quantity::PassCount held_;
   // Where ForEachBatch takes its batches from on a render node. Null for a
   // counter whose devices take them from next_. Not owned.
   PassFeed* UMBRA_NULLABLE feed_ = nullptr;

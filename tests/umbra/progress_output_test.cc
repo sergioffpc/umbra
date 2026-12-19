@@ -48,6 +48,7 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::umbra {
@@ -462,7 +463,7 @@ base::machine::MachineSample WaitingDevice() {
   base::machine::MachineSample sample = BusyDisk();
   sample.devices = {{
       .node = "render-01",
-      .node_number = 1,
+      .render_node = base::quantity::RenderNodeId{1},
       .named = {.device = "cpu0",
                 .memory = base::machine::DeviceMemory::kRam,
                 .figures = {.waited = std::chrono::nanoseconds(
@@ -486,7 +487,7 @@ base::machine::MachineSample HalfBusyGpu() {
   sample.host = "render-01";
   sample.devices = {{
       .node = "render-01",
-      .node_number = 0,
+      .render_node = base::quantity::kNoRenderNode,
       .named = {.device = "gpu0",
                 .memory = base::machine::DeviceMemory::kVram,
                 .figures = {.waited = std::nullopt,
