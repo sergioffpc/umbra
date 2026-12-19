@@ -49,10 +49,32 @@ of its architecture
 after its job and its architecture, such as `build-debug (amd64)` and
 `build-debug (arm64)`.
 
-| Event | Build and sanitizer jobs, `lint` | `build-release` |
-| --- | --- | --- |
-| A pull request | amd64 only | not run |
-| A push to `develop` or `main`, or a dispatched run | both architectures | both architectures |
+A run takes one of three profiles. Each adds jobs to the one before:
+
+| Profile | Build and sanitizer jobs, `lint` | `build-release` | `coverage` and `bench` |
+| --- | --- | --- | --- |
+| `pull-request` | amd64 only | not run | not run |
+| `builds` | both architectures | both architectures | not run |
+| `whole` | both architectures | both architectures | run |
+
+The event of the run decides its profile:
+
+| Event | Profile |
+| --- | --- |
+| A pull request | `pull-request` |
+| A push to `main` | `builds` |
+| A push to `develop` | `whole` |
+| A run dispatched on `develop`, `main`, a `release/` or a `hotfix/` branch | `whole` |
+| A run dispatched on any other branch, such as a `feature/` or a `bugfix/` branch, or on a tag | `pull-request` |
+
+The deps workflow dispatches a run on a branch after each push that changes
+its inputs (see [Third-party dependencies](#third-party-dependencies)). On
+a `feature/` or a `bugfix/` branch, that run reports on the head of the
+branch's pull request. So it runs what the pull request runs.
+
+One expression of `ci.yml` decides the profile: the `profile` output of the
+`changes` job. Each job that depends on the profile reads
+`needs.changes.outputs.profile`, and tests no event for it.
 
 `release-image` runs only for a release or hotfix branch: on its pull
 request into `main`, and on a run dispatched on it. It always runs on both
@@ -64,9 +86,9 @@ The architecture-dependent code is written and tested once. The pre-push
 hook builds and tests the debug preset on the developer's machine, which is
 arm64 for the maintainer.
 
-`audit` checks the GPU module on both architectures. On a push or a
-dispatched run, `lint` runs on both architectures. The code only arm64
-compiles, such as its CPU check, is then linted too. Each architecture
+`audit` checks the GPU module on both architectures. Outside the
+`pull-request` profile, `lint` runs on both architectures. The code only
+arm64 compiles, such as its CPU check, is then linted too. Each architecture
 keeps its own clang-tidy cache. Only amd64 checks the target graph, which
 is the same on arm64. `conventions` and the other jobs run on amd64 only.
 
@@ -140,11 +162,11 @@ and only this build sees that.
 
 Two jobs are not required checks:
 
-- `coverage` runs on every push to `develop` and on dispatched runs, never
-  on pull requests. It fails only when the build or a test does. It writes
-  the coverage per module to the job's summary. It keeps the HTML report as
-  the `coverage-report` artifact of the run.
-- `bench` runs on the same events (see
+- `coverage` runs in the `whole` profile only, so never on pull requests.
+  It fails only when the build or a test does. It writes the coverage per
+  module to the job's summary. It keeps the HTML report as the
+  `coverage-report` artifact of the run.
+- `bench` runs in the same profile (see
   [Benchmarks](../benchmarks/README.md)).
 
 A pull request that changes a fuzzed parser, its fuzz targets or their
