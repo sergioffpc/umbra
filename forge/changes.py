@@ -48,17 +48,30 @@ The step outputs:
 - ``image``: ``true`` when a check that runs in the deps image runs. Of the
   checks of a pull request, lint-docs alone runs on the runner.
 
-A skipped required check counts as passed. The files are those of the
-whole pull request, a renamed file counted by both names. A file's content
-before the change is that of the first parent of the merge commit that the
-job checks out: the base branch's tip. So the checkout needs a depth of 2.
-Every event without a pull request needs every check, on every file: a
-push, a dispatched run, and the scheduled run of a night. So does a pull
-request into main from a release or a hotfix branch: a release runs every
-job, whatever it changes.
+A skipped required check counts as passed. The event of the run gives the
+files of its change, a renamed file counted by both names:
 
-The command needs the GitHub Actions variables GITHUB_EVENT_PATH and
-GITHUB_REPOSITORY. It also needs gh, authenticated by GH_TOKEN.
+- A pull request changes the files of the whole pull request. A file's
+  content before the change is that of the first parent of the merge
+  commit that the job checks out: the base branch's tip. So the checkout
+  needs a depth of 2.
+- A run dispatched on a branch changes the files of the branch's open pull
+  request, or without one, those of the branch since develop. Its checkout
+  holds no merge commit, so it tells no comments from code, and lint-cpp
+  reads every file.
+
+Some runs need every check, on every file, whatever they change:
+
+- a pull request into main from a release or a hotfix branch, and a run
+  dispatched on such a branch: a release runs every job;
+- a run dispatched with the ``nightly`` input, and a scheduled run;
+- a run dispatched on develop or on main;
+- a change that GitHub lists in full no longer, over MAX_FILES files;
+- a push.
+
+The command needs the GitHub Actions variables GITHUB_EVENT_NAME,
+GITHUB_EVENT_PATH, GITHUB_REF_NAME, GITHUB_REPOSITORY and GITHUB_SHA. It
+also needs gh, authenticated by GH_TOKEN.
 
 Usage: python3 -m forge ci --changes
 """
@@ -77,6 +90,7 @@ from checks import comment_only
 from checks import git
 from checks import prose
 from forge import github
+from forge import pull_request
 
 
 class Check(enum.Enum):
@@ -150,6 +164,14 @@ BUILD_ENTRIES = (
 )
 # The scripts that choose the files lint-cpp analyzes, and run its linters.
 LINT_ENTRIES = ("checks/lint.py", "checks/affected.py")
+# The branches whose dispatched runs need every check.
+FULL_BRANCHES = ("develop", "main")
+# The branches of a release or a hotfix, which needs every check.
+RELEASE_PREFIXES = ("release/", "hotfix/")
+# The branch a branch without a pull request is compared with.
+BASE_BRANCH = "develop"
+# The most files that GitHub's comparison of two commits lists.
+MAX_FILES = 300
 # The repository's Python packages, which import one another.
 PACKAGES = ("forge", "checks")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -420,14 +442,17 @@ def is_comment_change(path: str, base: str) -> bool:
         return False
 
 
-def needs_of_change(path: str, status: str, base: str) -> dict[Check, Scope]:
+def needs_of_change(
+    path: str, status: str, base: str | None
+) -> dict[Check, Scope]:
     """Returns the checks that a change to a file needs.
 
     Args:
         path: The file, relative to the repository root.
         status: GitHub's status of the file in the change: ``modified``,
             ``added``, ``removed``, ``renamed`` or another.
-        base: The commit the change starts from, which the checkout holds.
+        base: The commit the change starts from, which the checkout holds;
+            None when it holds none, and comments then count as code.
 
     Returns:
         lint-docs alone for a modified file whose change is comments only;
@@ -435,12 +460,48 @@ def needs_of_change(path: str, status: str, base: str) -> dict[Check, Scope]:
     """
     needs = needs_of_path(path)
     if (
-        needs != DOCS_ONLY
+        base is not None
+        and needs != DOCS_ONLY
         and status == "modified"
         and is_comment_change(path, base)
     ):
         return dict(DOCS_ONLY)
     return needs
+
+
+# The jq program that lists each changed file of GitHub's ``files`` as
+# ``path<TAB>status``, a renamed file by both names.
+FILES_JQ = (
+    '(.filename + "\\t" + .status),'
+    ' (.previous_filename // empty | . + "\\trenamed")'
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class Change:
+    """The files that a run changes.
+
+    Attributes:
+        files: Each file's path and GitHub's status of it.
+        base: The commit the change starts from, when the checkout holds
+            it; None otherwise.
+        merged: Whether the checkout is the merge of a pull request into its
+            base, so that lint-cpp can read only what changes, since HEAD^1.
+    """
+
+    files: list[tuple[str, str]]
+    base: str | None = None
+    merged: bool = False
+
+
+def parse_files(text: str) -> list[tuple[str, str]]:
+    """Returns the files of FILES_JQ's lines, each with its status."""
+    found = []
+    for line in text.splitlines():
+        path, _, status = line.partition("\t")
+        if path:
+            found.append((path, status))
+    return found
 
 
 def changed_files(number: int) -> list[tuple[str, str]]:
@@ -454,40 +515,103 @@ def changed_files(number: int) -> list[tuple[str, str]]:
         listed by both names, each with the status ``renamed``.
     """
     repository = github.variable("GITHUB_REPOSITORY")
-    files = github.gh(
-        "api",
-        "--paginate",
-        f"repos/{repository}/pulls/{number}/files",
-        "--jq",
-        '.[] | (.filename + "\\t" + .status),'
-        ' (.previous_filename // empty | . + "\\trenamed")',
+    return parse_files(
+        github.gh(
+            "api",
+            "--paginate",
+            f"repos/{repository}/pulls/{number}/files",
+            "--jq",
+            f".[] | {FILES_JQ}",
+        )
     )
-    found = []
-    for line in files.rstrip("\n").split("\n"):
-        path, _, status = line.partition("\t")
-        if path:
-            found.append((path, status))
-    return found
 
 
-def is_release(pull: Mapping[str, Any]) -> bool:
+def compared_files(base: str, head: str) -> list[tuple[str, str]] | None:
+    """Returns the files that head changes since its merge base with base.
+
+    Args:
+        base: The older commit or branch.
+        head: The newer commit.
+
+    Returns:
+        Each file's path and GitHub's status of it, a renamed file by both
+        names. None when GitHub lists MAX_FILES files or more, and so maybe
+        not all of them.
+    """
+    repository = github.variable("GITHUB_REPOSITORY")
+    lines = github.gh(
+        "api",
+        f"repos/{repository}/compare/{base}...{head}",
+        "--jq",
+        f"(.files | length), (.files[] | {FILES_JQ})",
+    ).split("\n", 1)
+    if int(lines[0]) >= MAX_FILES:
+        print(f"GitHub lists {MAX_FILES} files or more: every check runs.")
+        return None
+    return parse_files(lines[1] if len(lines) > 1 else "")
+
+
+def is_release(base: str, head: str) -> bool:
     """Returns whether a pull request brings a release or a hotfix into main.
 
     Args:
-        pull: The pull request of the event.
+        base: The branch it merges into.
+        head: The branch it merges.
     """
-    head = pull["head"]["ref"]
-    return pull["base"]["ref"] == "main" and head.startswith(
-        ("release/", "hotfix/")
-    )
+    return base == "main" and head.startswith(RELEASE_PREFIXES)
 
 
-def classify(files: Iterable[tuple[str, str]], base: str) -> dict[Check, Scope]:
+def pull_request_change(event: Mapping[str, Any]) -> Change | None:
+    """Returns the change of a pull request event; None for a release."""
+    pull = event["pull_request"]
+    if is_release(pull["base"]["ref"], pull["head"]["ref"]):
+        print("A release or a hotfix into main: every check runs.")
+        return None
+    return Change(changed_files(pull["number"]), "HEAD^1", merged=True)
+
+
+def dispatched_change(event: Mapping[str, Any]) -> Change | None:
+    """Returns the change of a dispatched run; None when it needs all."""
+    if str((event.get("inputs") or {}).get("nightly")).lower() == "true":
+        print("A nightly run: every check runs.")
+        return None
+    branch = github.variable("GITHUB_REF_NAME")
+    if branch in FULL_BRANCHES or branch.startswith(RELEASE_PREFIXES):
+        print(f"A run dispatched on {branch}: every check runs.")
+        return None
+    pull = pull_request.lookup()
+    if pull is None:
+        print(f"The files of {branch} since {BASE_BRANCH}.")
+        files = compared_files(BASE_BRANCH, github.variable("GITHUB_SHA"))
+        return None if files is None else Change(files)
+    if is_release(pull.base, pull.head):
+        print(f"#{pull.number} is a release or a hotfix: every check runs.")
+        return None
+    print(f"The files of pull request #{pull.number}.")
+    return Change(changed_files(pull.number))
+
+
+def run_change() -> Change | None:
+    """Returns the change of the run; None when the run needs every check."""
+    event = github.event()
+    name = github.variable("GITHUB_EVENT_NAME")
+    if name == "pull_request":
+        return pull_request_change(event)
+    if name == "workflow_dispatch":
+        return dispatched_change(event)
+    print(f"A {name} run: every check runs.")
+    return None
+
+
+def classify(
+    files: Iterable[tuple[str, str]], base: str | None
+) -> dict[Check, Scope]:
     """Returns the checks that the changes to some files need, and logs them.
 
     Args:
         files: Each file's path and GitHub's status of it.
-        base: The commit the changes start from, which the checkout holds.
+        base: The commit the changes start from, which the checkout holds;
+            None when it holds none.
     """
     needs = []
     for path, status in files:
@@ -498,14 +622,19 @@ def classify(files: Iterable[tuple[str, str]], base: str) -> dict[Check, Scope]:
     return merge(needs)
 
 
-def write_outputs(needs: Needs) -> None:
-    """Writes the step outputs of the checks that a change needs."""
+def write_outputs(needs: Needs, merged: bool) -> None:
+    """Writes the step outputs of the checks that a change needs.
+
+    Args:
+        needs: The checks.
+        merged: Whether the checkout is the merge of a pull request, so
+            that lint-cpp can read what changes alone.
+    """
     for check in Check:
         github.set_output(check.output, "true" if check in needs else "false")
     scope = needs.get(Check.LINT_CPP, Scope.EVERY)
-    github.set_output(
-        "lint_cpp_scope", "changed" if scope == Scope.CHANGED else "every"
-    )
+    changed = merged and scope == Scope.CHANGED
+    github.set_output("lint_cpp_scope", "changed" if changed else "every")
     image = any(check in IMAGE_CHECKS for check in needs)
     github.set_output("image", "true" if image else "false")
 
@@ -522,15 +651,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
         argv
     )
-    pull = github.event().get("pull_request", {})
-    number = pull.get("number")
-    release = bool(number) and is_release(pull)
-    if release:
-        print("A release or a hotfix into main: every check runs.")
-    if not number or release:
-        write_outputs(EVERY_CHECK)
+    change = run_change()
+    if change is None:
+        write_outputs(EVERY_CHECK, merged=False)
         return 0
-    needs = classify(changed_files(number), "HEAD^1")
+    needs = classify(change.files, change.base)
     print("Checks:", ", ".join(check.value for check in needs) or "none")
-    write_outputs(needs)
+    write_outputs(needs, change.merged)
     return 0
