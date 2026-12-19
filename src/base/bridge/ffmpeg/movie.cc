@@ -83,6 +83,7 @@ extern "C" {
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::bridge::ffmpeg {
 namespace {
@@ -588,7 +589,7 @@ std::expected<MovieWritten, Error> Movie::Encoder::Close() {
   if (error) {
     return std::unexpected(CannotWrite(file, error.message()));
   }
-  return MovieWritten{.bytes = bytes, .pictures = pictures};
+  return MovieWritten{.bytes = quantity::Bytes(bytes), .pictures = pictures};
 }
 
 Movie::Movie(std::unique_ptr<Encoder> encoder) : encoder_(std::move(encoder)) {}

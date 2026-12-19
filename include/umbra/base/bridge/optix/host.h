@@ -24,6 +24,7 @@
 #include "umbra/base/bridge/optix/owners.h"
 #include "umbra/base/core/lazy_format.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -148,12 +149,13 @@ struct LaunchSize {
   std::uint32_t depth = 0;
 };
 
-// A span of GPU memory: its address and its size in bytes.
+// A span of GPU memory: its address and its size. OptiX takes the size as
+// a size_t of bytes.
 struct DeviceMemory {
   // Where the memory begins, on the GPU.
   CUdeviceptr address = 0;
-  // The memory's length in bytes.
-  std::size_t size = 0;
+  // The memory's length.
+  quantity::Bytes size{0};
 };
 
 // A launch of a pipeline: its launch parameters in GPU memory, its SBT and
@@ -183,14 +185,24 @@ template <typename... Args>
                 core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// The memory that a build of `inputs` with `options` needs: the output, and
-// the temporary memory of a full build and of an update.
-[[nodiscard]] Result<OptixAccelBufferSizes> AccelMemoryUsage(
+// The memory that a build of an acceleration structure needs, as OptiX
+// computes it. OptiX gives each size as a size_t of bytes.
+struct AccelMemory {
+  // The memory the structure is built into.
+  quantity::Bytes output{0};
+  // The temporary memory of a build anew.
+  quantity::Bytes temp{0};
+  // The temporary memory of an update, which refits the structure in place.
+  quantity::Bytes temp_update{0};
+};
+
+// The memory that a build of `inputs` with `options` needs.
+[[nodiscard]] Result<AccelMemory> AccelMemoryUsage(
     OptixDeviceContext context, const OptixAccelBuildOptions& options,
     std::span<const OptixBuildInput> inputs, const core::LazyFormat& what);
 
 template <typename... Args>
-[[nodiscard]] Result<OptixAccelBufferSizes> AccelMemoryUsage(
+[[nodiscard]] Result<AccelMemory> AccelMemoryUsage(
     OptixDeviceContext context, const OptixAccelBuildOptions& options,
     std::span<const OptixBuildInput> inputs, std::format_string<Args...> what,
     const Args&... args) {

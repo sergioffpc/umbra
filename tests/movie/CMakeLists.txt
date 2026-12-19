@@ -11,4 +11,5 @@ umbra_add_test(
   base::bridge::ocio
   base::bridge::oiio
   base::core
+  base::quantity
   movie)

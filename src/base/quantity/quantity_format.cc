@@ -14,6 +14,9 @@
 // Rounding may carry the number up to a whole step. 999.7 m rounds to
 // 1000 m at three digits, which the next prefix reads better: "1 km". So
 // the number is rounded before the prefix is settled.
+//
+// A percentage is a fraction counted in hundredths
+// (include/umbra/base/quantity/fraction.h). It takes no prefix.
 
 #include "umbra/base/quantity/quantity_format.h"
 
@@ -27,6 +30,7 @@
 #include <string_view>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::quantity::quantity_format_internal {
@@ -128,7 +132,8 @@ std::string FormatScaled(double value, UnitScaling scaling,
     case UnitScaling::kSi:
       return WritePrefixed(value, symbol, kSiPrefixes, kSiUnprefixed, 1000.0);
     case UnitScaling::kBinary:
-      return WritePrefixed(value, symbol, kBinaryPrefixes, 0, 1024.0);
+      return WritePrefixed(value, symbol, kBinaryPrefixes, 0,
+                           static_cast<double>(kKiB.Value()));
     case UnitScaling::kTime:
       return WriteDuration(value);
     case UnitScaling::kFixed:
@@ -141,11 +146,19 @@ std::string FormatIn(double value, double factor, std::string_view unit) {
   return WriteIn(value / factor, unit);
 }
 
-// NOLINTNEXTLINE(umbra-unit-return): the text a fraction is written as.
-std::string FormatPercentage(float share) {
-  constexpr double kPercent = 100.0;
-  return std::format("{} %",
-                     WriteNumber(static_cast<double>(share) * kPercent));
+std::string FormatPercentage(Fraction fraction, PercentageFormat format) {
+  const double percentage = HundredthsOf(fraction);
+  std::string number;
+  if (!format.decimals.has_value()) {
+    number = WriteNumber(percentage);
+  } else {
+    // std::format rounds a half to the even digit. A percentage rounds it
+    // away from zero, so it is rounded before it is written.
+    const double scale = std::pow(10.0, *format.decimals);
+    number = std::format("{:.{}f}", std::round(percentage * scale) / scale,
+                         *format.decimals);
+  }
+  return std::format("{:>{}}", number + "%", format.width);
 }
 
 }  // namespace umbra::base::quantity::quantity_format_internal

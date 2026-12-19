@@ -17,4 +17,5 @@ umbra_add_module(
   DEPENDS
   base::bridge::sodium
   base::core
-  base::diagnostic)
+  base::diagnostic
+  base::quantity)

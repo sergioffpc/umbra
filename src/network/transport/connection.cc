@@ -44,6 +44,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/frame.h"
 #include "umbra/network/transport/message.h"
 
@@ -260,11 +261,13 @@ void Connection::Close() {
 ConnectionFigures Connection::figures() const {
   return {
       .sent_messages = sent_messages_.load(std::memory_order_relaxed),
-      .sent_bytes = sent_bytes_.load(std::memory_order_relaxed),
+      .sent_bytes =
+          base::quantity::Bytes(sent_bytes_.load(std::memory_order_relaxed)),
       .send_time = std::chrono::nanoseconds(
           send_nanoseconds_.load(std::memory_order_relaxed)),
       .received_messages = received_messages_.load(std::memory_order_relaxed),
-      .received_bytes = received_bytes_.load(std::memory_order_relaxed),
+      .received_bytes = base::quantity::Bytes(
+          received_bytes_.load(std::memory_order_relaxed)),
       .receive_time = std::chrono::nanoseconds(
           receive_nanoseconds_.load(std::memory_order_relaxed)),
       .send_stalled = std::chrono::nanoseconds(
@@ -279,8 +282,10 @@ void Connection::CountStall(std::chrono::nanoseconds time) {
 
 ProcessLinkFigures ReadProcessLinkFigures() {
   return {
-      .sent_bytes = Sums().sent_bytes.load(std::memory_order_relaxed),
-      .received_bytes = Sums().received_bytes.load(std::memory_order_relaxed),
+      .sent_bytes = base::quantity::Bytes(
+          Sums().sent_bytes.load(std::memory_order_relaxed)),
+      .received_bytes = base::quantity::Bytes(
+          Sums().received_bytes.load(std::memory_order_relaxed)),
       .send_stalled = std::chrono::nanoseconds(
           Sums().stalled_nanoseconds.load(std::memory_order_relaxed)),
   };

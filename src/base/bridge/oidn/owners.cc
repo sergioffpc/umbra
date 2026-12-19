@@ -31,6 +31,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::bridge::oidn {
 namespace {
@@ -177,10 +178,10 @@ int Device::threads() const {
   return oidnGetDeviceInt(AsDevice(handle_.get()), "numThreads");
 }
 
-Buffer Buffer::Create(const Device& device, std::size_t bytes) {
+Buffer Buffer::Create(const Device& device, quantity::Bytes size) {
   // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
   const OIDNBuffer created =
-      oidnNewBuffer(AsDevice(device.handle_.get()), bytes);
+      oidnNewBuffer(AsDevice(device.handle_.get()), size.Value());
   if (created == nullptr) {
     return {};
   }
@@ -225,8 +226,8 @@ void Filter::SetImage(const char* name, const Image& image) {
   oidnSetFilterImage(
       AsFilter(handle_.get()), name,
       image.buffer == nullptr ? nullptr : AsBuffer(image.buffer->handle_.get()),
-      FormatOf(image.format), image.width, image.height, 0, image.pixel_stride,
-      0);
+      FormatOf(image.format), image.width, image.height, 0,
+      image.pixel_stride.Value(), 0);
 }
 
 void Filter::Commit() { oidnCommitFilter(AsFilter(handle_.get())); }

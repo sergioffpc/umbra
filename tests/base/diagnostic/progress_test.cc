@@ -21,11 +21,13 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "diagnostics_capture.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::diagnostic {
 namespace {
@@ -50,9 +52,8 @@ TEST(ProgressPhaseTest, ReportsItsBeginningAndItsFinishWithItsTime) {
     EXPECT_EQ(phase.Done(), 7U);
     EXPECT_EQ(phase.Total(), 12U);
     std::this_thread::sleep_for(milliseconds{20});
-    time = phase.Finish(
-        {{.value = 1204, .noun = "prims"},
-         {.value = 33135820, .noun = "", .unit = SizeUnit::kBytes}});
+    time = phase.Finish({{.value = std::uint64_t{1204}, .noun = "prims"},
+                         {.value = quantity::Bytes(33135820), .noun = ""}});
     EXPECT_EQ(phase.Work(), 12U);
   }
 
@@ -65,7 +66,7 @@ TEST(ProgressPhaseTest, ReportsItsBeginningAndItsFinishWithItsTime) {
   EXPECT_EQ(events[1].time, time);
   EXPECT_EQ(events[1].done, 7U);
   EXPECT_EQ(events[1].sizes,
-            (std::vector<std::string>{"1204 prims", "33135820 "}));
+            (std::vector<std::string>{"1204 prims", "31.6 MiB "}));
   EXPECT_GE(time, milliseconds{20});
 }
 

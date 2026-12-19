@@ -17,7 +17,6 @@
 
 #pragma once
 
-#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <memory>
@@ -28,6 +27,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
 
@@ -57,8 +57,8 @@ struct GpuDevice {
   // oldest the module runs on.
   int sm_major = 0;
   int sm_minor = 0;
-  // Its total memory, in bytes.
-  std::uint64_t memory_bytes = 0;
+  // Its total memory.
+  base::quantity::Bytes memory_bytes{0};
   // The NUMA node the GPU is attached to, when the machine says.
   std::optional<int> numa_node;
 };

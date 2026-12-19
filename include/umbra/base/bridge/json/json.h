@@ -57,6 +57,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -108,10 +109,13 @@ class Value {
   template <std::signed_integral Integer>
     requires(!std::same_as<Integer, char>)
   Value(Integer value) : data_(std::in_place_type<std::int64_t>, value) {}
-  // An unsigned integer (a size in bytes, a count), written with every digit.
+  // An unsigned integer (a count), written with every digit.
   template <std::unsigned_integral Integer>
     requires(!std::same_as<Integer, bool>)
   Value(Integer value) : data_(std::in_place_type<std::uint64_t>, value) {}
+  // A size, written as its whole number of bytes with every digit. JSON has
+  // no units, so the name of the member that holds the size says bytes.
+  Value(quantity::Bytes size);
   // A floating-point number, written with the fewest digits that read back
   // as the same double. JSON cannot express NaN and the infinities. They are
   // written as null.
@@ -156,6 +160,8 @@ struct Member {
 // itself, a dependent argument. They therefore instantiate the variant only
 // where they are used.
 inline Value::Value(std::nullptr_t /*null*/) {}
+inline Value::Value(quantity::Bytes size)
+    : data_(std::in_place_type<std::uint64_t>, size.Value()) {}
 inline Value::Value(std::string_view text) : data_(std::string(text)) {}
 inline Value::Value(const char* text) : data_(std::string(text)) {}
 inline Value::Value(std::string text) : data_(std::move(text)) {}

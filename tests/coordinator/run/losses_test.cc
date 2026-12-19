@@ -35,6 +35,7 @@
 #include "stage_render.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -252,7 +253,7 @@ TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorNodesMeasuresOnly) {
   EXPECT_EQ(gone.measures.passes, 1U);
   EXPECT_EQ(gone.measures.films, 1U);
   EXPECT_EQ(gone.measures.passes_returned, 1U);
-  EXPECT_GT(gone.measures.received_bytes, 0U);
+  EXPECT_GT(gone.measures.received_bytes, base::quantity::Bytes());
   const auto line = base::bridge::json::Serialize(RenderNodeOf(gone));
   ASSERT_TRUE(line.has_value());
   EXPECT_NE(line->find(R"("lost":true)"), std::string::npos) << *line;

@@ -152,5 +152,13 @@ TEST(QuantityTest, NamesTheBinaryMultiples) {
   EXPECT_EQ(kGiB / kMiB, 1024U);
 }
 
+// A count of elements becomes bytes by its element's size: 3 floats take
+// 12 bytes, and no element takes none.
+TEST(QuantityTest, SizesACountOfElements) {
+  EXPECT_EQ(BytesOf<float>(3), Bytes(12));
+  EXPECT_EQ(BytesOf<std::uint64_t>(0), Bytes(0));
+  EXPECT_EQ(BytesOf<char>(kKiB.Value()), kKiB);
+}
+
 }  // namespace
 }  // namespace umbra::base::quantity

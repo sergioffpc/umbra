@@ -42,6 +42,8 @@
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
@@ -58,7 +60,6 @@ using ::umbra::base::bridge::json::Array;
 using ::umbra::base::bridge::json::Member;
 using ::umbra::base::bridge::json::Object;
 using ::umbra::base::bridge::json::Value;
-using ::umbra::base::diagnostic::FormatBytes;
 using ::umbra::base::diagnostic::FormatCount;
 using ::umbra::base::diagnostic::FormatDuration;
 using ::umbra::base::diagnostic::Plural;
@@ -116,8 +117,9 @@ contract::metric::PhaseTime RenderingOf(const RenderNodeFigures& figures) {
 }
 
 // The smaller of the ceilings that are known. None when neither is known.
-std::optional<std::uint64_t> SmallerOf(std::optional<std::uint64_t> one,
-                                       std::optional<std::uint64_t> other) {
+std::optional<base::quantity::Bytes> SmallerOf(
+    std::optional<base::quantity::Bytes> one,
+    std::optional<base::quantity::Bytes> other) {
   if (!one.has_value()) {
     return other;
   }
@@ -138,8 +140,7 @@ contract::metric::NodeLink LinkOf(const RenderNodeFrame& node,
       .received_bytes = node.measures.received_bytes,
       .segments_sent = node.measures.segments_sent,
       .segments_retransmitted = node.measures.segments_retransmitted,
-      .buffer_wanted =
-          static_cast<std::uint64_t>(network::transport::kBufferBytes),
+      .buffer_wanted = network::transport::kBufferSize,
       .buffer_ceiling = SmallerOf(figures.send_buffer_ceiling,
                                   node.measures.receive_buffer_ceiling),
   };
@@ -684,8 +685,8 @@ std::string SummaryLine(const FrameReport& report) {
       LargestOf(
           sent, "peak RSS",
           [](const RenderNodeFigures& one) { return one.peak_rss_bytes; },
-          [](std::uint64_t bytes) { return FormatBytes(bytes); }),
-      FormatBytes(report.peak_rss_bytes), LostOf(report.render_nodes));
+          [](base::quantity::Bytes size) { return std::format("{}", size); }),
+      report.peak_rss_bytes, LostOf(report.render_nodes));
 }
 
 std::optional<std::string> DroppedSamplesWarning(const FrameReport& report) {

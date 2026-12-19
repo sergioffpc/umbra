@@ -49,6 +49,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
 
@@ -112,16 +113,16 @@ struct RenderNodeFigures {
   // was still going out, summed over the devices. The network-buffer hint
   // reads it (include/umbra/contract/metric/hints.h).
   contract::metric::PhaseTime film_wait{};
-  // The largest size the kernel lets the connection's send buffer grow to,
-  // in bytes. The send buffer carries the partial films. It is empty over a
+  // The largest size the kernel lets the connection's send buffer grow to.
+  // The send buffer carries the partial films. It is empty over a
   // transport in memory, or when the kernel's limits cannot be read.
-  std::optional<std::uint64_t> send_buffer_ceiling;
+  std::optional<base::quantity::Bytes> send_buffer_ceiling;
   // The frame's time on the render node, from the start of its sync to the
   // frame's end. `system` covers the same span.
   contract::metric::PhaseTime time{};
   // The render node's peak resident set size since it started, read as the
   // frame ends.
-  std::uint64_t peak_rss_bytes = 0;
+  base::quantity::Bytes peak_rss_bytes{0};
   // The machine's state over the frame.
   base::machine::SystemFigures system;
   // The file system the scene's file is on, as the render node sees it

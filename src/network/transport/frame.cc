@@ -30,6 +30,7 @@
 
 #include "bytes.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/message.h"
 
 namespace umbra::network::transport {
@@ -43,7 +44,8 @@ constexpr std::size_t kKindOffset = 8;
 
 // The size the payload's buffer grows to first, 64 KiB. A message of no
 // more bytes is read in one piece.
-constexpr std::uint64_t kFirstPayloadBytes = std::uint64_t{64} << 10U;
+constexpr std::uint64_t kFirstPayloadBytes =
+    (64U * base::quantity::kKiB).Value();
 
 }  // namespace
 

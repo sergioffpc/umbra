@@ -71,6 +71,7 @@
 #include <span>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
@@ -91,7 +92,8 @@ inline constexpr std::uint32_t kPathsPerWave = 1024;
 inline constexpr std::uint32_t kPixelsPerBlock = 256;
 
 // The most bytes a buffer takes: a little over half of the smallest L2.
-inline constexpr std::size_t kMostPathBytes = std::size_t{288} * 1024;
+inline constexpr std::size_t kMostPathBytes =
+    (288U * base::quantity::kKiB).Value();
 
 // The number of a path in its wave, below kPathsPerWave.
 using PathNumber = std::uint16_t;

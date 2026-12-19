@@ -15,7 +15,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -32,6 +31,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 
 namespace umbra::stats {
 namespace {
@@ -41,7 +43,7 @@ using ::umbra::base::bridge::json::Object;
 using ::umbra::base::bridge::json::Value;
 
 // The share of a change beyond which a phase is marked: 5%.
-constexpr double kMarkedShare = 0.05;
+constexpr base::quantity::Fraction kMarkedShare(0.05F);
 
 // The time a phase must take in either run, a frame, for its mark to count.
 constexpr double kMarkedSeconds = 1.0;
@@ -60,7 +62,7 @@ struct FrameFigures {
   // The commit's time of the slowest render node, in seconds.
   double commit = 0.0;
   // The coordinator node's peak memory; over several frames, the largest.
-  std::optional<std::uint64_t> peak_rss_bytes;
+  std::optional<base::quantity::Bytes> peak_rss_bytes;
   // The IO of the frame's loads, writes and films.
   FrameIo io;
 };
@@ -82,7 +84,7 @@ FrameFigures FiguresOf(const Value& report) {
       .seconds = Number(report, "seconds").value_or(0.0),
       .render = Number(report, "render_seconds").value_or(0.0),
       .products = ProductTimesOf(report),
-      .peak_rss_bytes = Count(report, "peak_rss_bytes"),
+      .peak_rss_bytes = Size(report, "peak_rss_bytes"),
       .io = FrameIoOf(report),
   };
   for (const Value& node : Elements(report, "render_nodes")) {
@@ -150,11 +152,14 @@ std::string Change(double now, double was) {
   if (was == 0.0) {
     return {};
   }
-  const double percent = std::round(100.0 * (now - was) / was);
-  if (percent > 0.0) {
-    return std::format("+{:.0f}%", percent);
+  // A change is signed, and may be several times the old value. So it is
+  // no share of a whole, and it is written here.
+  const double hundredths =
+      std::round(base::quantity::kHundredths * (now - was) / was);
+  if (hundredths > 0.0) {
+    return std::format("+{:.0f}%", hundredths);
   }
-  return percent < 0.0 ? std::format("−{:.0f}%", -percent) : "0%";
+  return hundredths < 0.0 ? std::format("−{:.0f}%", -hundredths) : "0%";
 }
 
 // "<now> (was <was>, <change>)". The change is left out when there is none,
@@ -171,11 +176,19 @@ std::string DurationsCompared(double now, double was) {
   return Was(Duration(now), Duration(was), Change(now, was));
 }
 
+// Two sizes compared: "1.1 GiB (was 1 GiB, +10%)".
+std::string SizesCompared(base::quantity::Bytes now,
+                          base::quantity::Bytes was) {
+  return Was(std::format("{}", now), std::format("{}", was),
+             Change(static_cast<double>(now.Value()),
+                    static_cast<double>(was.Value())));
+}
+
 // Whether a phase that took `was` seconds, then `now`, changed beyond the
 // noise: by more than kMarkedShare, over kMarkedSeconds in either run.
 bool IsMarked(double now, double was) {
   return std::max(now, was) >= kMarkedSeconds && was > 0.0 &&
-         std::abs(now - was) > kMarkedShare * was;
+         std::abs(now - was) > double{kMarkedShare.Value()} * was;
 }
 
 // A phase's time, compared, with its mark.
@@ -207,10 +220,7 @@ void AddPeakRss(Lines& lines, const FrameFigures& was,
     return;
   }
   lines.Add(1, "peak RSS",
-            Was(base::diagnostic::FormatBytes(*now.peak_rss_bytes),
-                base::diagnostic::FormatBytes(*was.peak_rss_bytes),
-                Change(static_cast<double>(*now.peak_rss_bytes),
-                       static_cast<double>(*was.peak_rss_bytes))) +
+            SizesCompared(*now.peak_rss_bytes, *was.peak_rss_bytes) +
                 ", coordinator node");
 }
 
@@ -218,11 +228,9 @@ void AddPeakRss(Lines& lines, const FrameFigures& was,
 // hold zero.
 std::string IoFigureText(const IoFigure& was, const IoFigure& now) {
   if (now.bytes.has_value() && was.bytes.has_value() &&
-      (*now.bytes > 0 || *was.bytes > 0)) {
-    return Was(base::diagnostic::FormatBytes(*now.bytes),
-               base::diagnostic::FormatBytes(*was.bytes),
-               Change(static_cast<double>(*now.bytes),
-                      static_cast<double>(*was.bytes)));
+      (*now.bytes > base::quantity::Bytes() ||
+       *was.bytes > base::quantity::Bytes())) {
+    return SizesCompared(*now.bytes, *was.bytes);
   }
   if (now.seconds.has_value() && was.seconds.has_value() &&
       (*now.seconds > 0.0 || *was.seconds > 0.0)) {
@@ -415,7 +423,8 @@ void Accumulate(FrameFigures& sum, const FrameFigures& frame) {
   sum.commit += frame.commit;
   if (frame.peak_rss_bytes.has_value()) {
     sum.peak_rss_bytes =
-        std::max(sum.peak_rss_bytes.value_or(0), *frame.peak_rss_bytes);
+        std::max(sum.peak_rss_bytes.value_or(base::quantity::Bytes()),
+                 *frame.peak_rss_bytes);
   }
   Accumulate(sum.io, frame.io);
 }
@@ -499,7 +508,7 @@ Value TimeCodeOf(const Value& report) {
 }
 
 // `bytes` as JSON: a number, or null without it.
-Value BytesJson(std::optional<std::uint64_t> bytes) {
+Value BytesJson(std::optional<base::quantity::Bytes> bytes) {
   return bytes.has_value() ? Value(*bytes) : Value();
 }
 

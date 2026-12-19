@@ -206,6 +206,14 @@ inline constexpr Bytes kKiB(std::uint64_t{1} << 10U);
 inline constexpr Bytes kMiB(std::uint64_t{1} << 20U);
 inline constexpr Bytes kGiB(std::uint64_t{1} << 30U);
 
+// The bytes that `count` elements of type Element take, laid out one after
+// another. A count of elements is not a size: it becomes one here, by the
+// size of its element.
+template <typename Element>
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr Bytes BytesOf(std::uint64_t count) {
+  return Bytes(count * sizeof(Element));
+}
+
 // Meters are the unit of every length in render data. The render delegate
 // converts a stage's own units into meters as it syncs
 // (include/umbra/render/frontend/delegate/meters.h).

@@ -71,13 +71,11 @@ std::string FileOf(const std::string& directory, std::string_view name) {
                            : directory + "/" + std::string(name);
 }
 
-// Returns the memory limit in memory.max, in bytes. It returns none for
-// "max" or when the file cannot be read.
-std::optional<std::uint64_t> MemoryLimit(const std::string& directory) {
-  const std::optional<quantity::Bytes> limit =
-      internal::FileText(FileOf(directory, "memory.max"))
-          .and_then(ParseMemoryMax);
-  return limit.has_value() ? std::optional(limit->Value()) : std::nullopt;
+// Returns the memory limit in memory.max. It returns none for "max" or
+// when the file cannot be read.
+std::optional<quantity::Bytes> MemoryLimit(const std::string& directory) {
+  return internal::FileText(FileOf(directory, "memory.max"))
+      .and_then(ParseMemoryMax);
 }
 
 // Returns the cgroup's CPU limit, in CPUs, or none without one.

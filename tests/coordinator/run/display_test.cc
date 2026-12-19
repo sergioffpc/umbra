@@ -36,6 +36,7 @@
 #include "stage_render.h"
 #include "umbra/base/colorimetry/colorimetry.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/image.h"
@@ -225,7 +226,7 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                       .host = "scripted",
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
-                                   .memory_bytes = 0}},
+                                   .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
                   })

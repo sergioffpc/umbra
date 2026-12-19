@@ -39,6 +39,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -219,7 +220,7 @@ class FakeRenderNode {
           {.name = contract::metric::DeviceName(
                contract::metric::DeviceKind::kCpu, static_cast<int>(index)),
            .kind = contract::metric::DeviceKind::kCpu,
-           .memory_bytes = 0});
+           .memory_bytes = base::quantity::Bytes()});
     }
     EXPECT_TRUE(network::protocol::Send(*control(), join).has_value());
     EXPECT_EQ(Next().kind, MessageKind::kAccepted);
@@ -242,7 +243,7 @@ class FakeRenderNode {
           .fit = index + sitting_out_ < devices_
                      ? network::protocol::DeviceFit::kFits
                      : network::protocol::DeviceFit::kSatOut,
-          .held_bytes = 0,
+          .held_bytes = base::quantity::Bytes(),
       });
     }
     EXPECT_TRUE(network::protocol::Send(*control(), committed).has_value());

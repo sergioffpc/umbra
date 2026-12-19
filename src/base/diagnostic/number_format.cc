@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Formats durations, rates, sizes and counts for stderr with std::format.
+// Formats durations, rates and counts for stderr with std::format.
 // The default formatting of std::format ignores the locale.
 // include/umbra/base/diagnostic/number_format.h shows what each looks like.
 //
 // 1. A duration is rounded in the unit of each form, finest first. It takes
 //    the first form whose rounded value stays below the next unit. 999.6 ms
 //    rounds to 1000 ms, so it is shown as "1.00 s", never "1000 ms".
-// 2. A rate is divided by 1000, and a size by 1024, while it would round
-//    to four digits before the decimal point. The shown value thus never
-//    reads "1000.0 k" where "1.0 M" is meant.
+// 2. A rate is divided by 1000 while it would round to four digits before
+//    the decimal point. The shown value thus never reads "1000.0 k" where
+//    "1.0 M" is meant.
 // 3. A count below 10 million is written in full, its digits grouped by
 //    three from the right. A larger count is rounded to tenths of a
 //    million. Once that rounding reaches 1000.0M, it is rounded to tenths
@@ -34,23 +34,13 @@ namespace {
 // The value from which a rate moves to the next SI prefix. A value of
 // 999.95 or more would round to "1000.0" at one decimal.
 constexpr double kDecimalLimit = 999.95;
-// The value from which a size moves to the next binary prefix. A value of
-// 1023.95 or more would round to "1024.0".
-constexpr double kBinaryLimit = 1023.95;
 // The step between SI prefixes.
 constexpr double kThousand = 1000.0;
-// The step between binary prefixes.
-constexpr double kKibi = 1024.0;
 
 // The SI prefixes, from none to exa (10¹⁸). A uint64_t count stays below
 // 2⁶⁴ ≈ 1.8 · 10¹⁹, so exa is the last prefix it needs.
 constexpr std::array<std::string_view, 7> kSiPrefixes = {
     "", "k", "M", "G", "T", "P", "E",
-};
-// The units of a size, from bytes to exbibytes (2⁶⁰ bytes). Exbibytes are
-// the last unit a uint64_t needs.
-constexpr std::array<std::string_view, 7> kBinaryUnits = {
-    "B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB",
 };
 
 // A value divided by a base until it is below a limit, or until the
@@ -58,8 +48,7 @@ constexpr std::array<std::string_view, 7> kBinaryUnits = {
 struct Scaled {
   // The value in units of its prefix.
   double value = 0.0;
-  // The index of the prefix in kSiPrefixes or kBinaryUnits, or 0 for
-  // none.
+  // The index of the prefix in kSiPrefixes, or 0 for none.
   std::size_t prefix = 0;
 };
 
@@ -126,15 +115,6 @@ std::string FormatRate(double per_second, std::string_view unit) {
                               kDecimalLimit, kSiPrefixes.size());
   return std::format("{:.1f} {}{}/s", scaled.value,
                      kSiPrefixes.at(scaled.prefix), unit);
-}
-
-std::string FormatBytes(std::uint64_t bytes) {
-  if (static_cast<double>(bytes) < kKibi) {
-    return std::format("{} B", bytes);
-  }
-  const Scaled scaled = Scale(static_cast<double>(bytes), kKibi, kBinaryLimit,
-                              kBinaryUnits.size());
-  return std::format("{:.1f} {}", scaled.value, kBinaryUnits.at(scaled.prefix));
 }
 
 std::string FormatCount(std::uint64_t count) {

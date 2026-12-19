@@ -35,6 +35,7 @@ umbra_add_test(
   base::diagnostic
   base::machine
   base::math
+  base::quantity
   contract::film
   contract::metric
   contract::pass

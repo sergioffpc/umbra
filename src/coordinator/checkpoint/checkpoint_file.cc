@@ -96,7 +96,8 @@ std::string LayersText(const CheckpointIdentity& identity) {
 std::string FilesText(const CheckpointFrame& frame) {
   std::string text;
   for (const FileStamp& file : frame.files) {
-    text += std::format("{} {} {}\n", file.bytes, file.modified_ns, file.path);
+    text += std::format("{} {} {}\n", file.bytes.Value(), file.modified_ns,
+                        file.path);
   }
   return text;
 }

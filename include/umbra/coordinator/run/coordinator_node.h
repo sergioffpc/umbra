@@ -239,6 +239,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -423,7 +424,7 @@ struct RunFigures {
   std::vector<TurnedAway> turned_away;
   // The bytes reserved for the product film of each product, by product
   // index. Each is twice the film of the product's largest frame.
-  std::vector<std::uint64_t> film_bytes;
+  std::vector<base::quantity::Bytes> film_bytes;
   // How the run stopped before its last frame. kNone means it completed.
   // kSuspend means it was suspended, with its checkpoint written. kCancel
   // means it was cancelled.

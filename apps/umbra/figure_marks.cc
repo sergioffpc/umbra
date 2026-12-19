@@ -17,6 +17,8 @@
 #include <string_view>
 #include <utility>
 
+#include "umbra/base/quantity/fraction.h"
+
 namespace umbra::diagnostics {
 namespace {
 
@@ -34,7 +36,8 @@ std::string Marked(std::string_view text) {
 
 void FigureMarks::BeginRedraw() { before_ = std::exchange(now_, {}); }
 
-std::string FigureMarks::MarkWaiting(std::string_view key, double share,
+std::string FigureMarks::MarkWaiting(std::string_view key,
+                                     base::quantity::Fraction share,
                                      std::string_view text) {
   const bool was_marked = before_.contains(key);
   if (share >= kMarkedFrom || (was_marked && share >= kUnmarkedBelow)) {

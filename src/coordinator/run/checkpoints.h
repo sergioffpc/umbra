@@ -42,6 +42,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
@@ -53,7 +54,7 @@ namespace umbra::coordinator::run {
 
 // The share of the interval a periodic checkpoint may take before the
 // coordinator node warns about it.
-inline constexpr double kSlowCheckpointShare = 0.05;
+inline constexpr base::quantity::Fraction kSlowCheckpointShare(0.05F);
 
 // The checkpoints of a run on the coordinator node, as the file description
 // says. Only the coordinator node's thread calls it.

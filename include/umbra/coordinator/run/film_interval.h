@@ -84,6 +84,7 @@
 #include <optional>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/network/protocol/protocol.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -91,8 +92,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::coordinator::run {
 
 // f: the share of the coordinator node's time that the films of all render
-// nodes may take, from 0 to 1.
-inline constexpr double kFilmBudget = 0.1;
+// nodes may take.
+inline constexpr base::quantity::Fraction kFilmBudget(0.1F);
 
 // The shortest T, 1 s. Every render node starts at this T.
 inline constexpr std::chrono::duration<double> kShortestFilmInterval =

@@ -26,6 +26,7 @@
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/network/protocol/render_node_figures.h"
@@ -68,20 +69,20 @@ std::optional<std::chrono::duration<double>> GetOptionalTime(WireReader& wire) {
 void PutIo(WireWriter& out, const base::machine::IoFigures& figures) {
   PutOptionalTime(out, figures.blocked);
   out.Put(figures.major_faults);
-  out.Put(figures.read_bytes);
-  out.Put(figures.written_bytes);
-  PutOptional(out, figures.network_read_bytes);
-  PutOptional(out, figures.network_written_bytes);
+  PutBytes(out, figures.read_bytes);
+  PutBytes(out, figures.written_bytes);
+  PutOptionalBytes(out, figures.network_read_bytes);
+  PutOptionalBytes(out, figures.network_written_bytes);
 }
 
 base::machine::IoFigures GetIo(WireReader& wire) {
   base::machine::IoFigures figures;
   figures.blocked = GetOptionalTime(wire);
   figures.major_faults = wire.Get<std::uint64_t>();
-  figures.read_bytes = wire.Get<std::uint64_t>();
-  figures.written_bytes = wire.Get<std::uint64_t>();
-  figures.network_read_bytes = GetOptional<std::uint64_t>(wire);
-  figures.network_written_bytes = GetOptional<std::uint64_t>(wire);
+  figures.read_bytes = GetBytes(wire);
+  figures.written_bytes = GetBytes(wire);
+  figures.network_read_bytes = GetOptionalBytes(wire);
+  figures.network_written_bytes = GetOptionalBytes(wire);
   return figures;
 }
 
@@ -89,7 +90,7 @@ void PutLoad(WireWriter& out, const contract::metric::LoadStatistics& load) {
   PutTime(out, load.time);
   out.Put(load.layers);
   out.Put(load.prims);
-  out.Put(load.layer_bytes);
+  PutBytes(out, load.layer_bytes);
   out.Put(load.fileless_layers);
   PutIo(out, load.io);
 }
@@ -99,7 +100,7 @@ contract::metric::LoadStatistics GetLoad(WireReader& wire) {
   load.time = GetTime(wire);
   load.layers = wire.Get<std::uint64_t>();
   load.prims = wire.Get<std::uint64_t>();
-  load.layer_bytes = wire.Get<std::uint64_t>();
+  load.layer_bytes = GetBytes(wire);
   load.fileless_layers = wire.Get<std::uint64_t>();
   load.io = GetIo(wire);
   return load;
@@ -109,9 +110,9 @@ void PutSync(WireWriter& out, const contract::metric::SyncStatistics& sync) {
   PutTime(out, sync.time);
   out.Put(sync.prims);
   out.Put(sync.triangles);
-  out.Put(sync.host_copy_bytes);
+  PutBytes(out, sync.host_copy_bytes);
   const contract::metric::HostCopyStatistics& copies = sync.host_copies;
-  for (const std::uint64_t bytes : {
+  for (const base::quantity::Bytes bytes : {
            copies.points,
            copies.indices,
            copies.primvars,
@@ -120,7 +121,7 @@ void PutSync(WireWriter& out, const contract::metric::SyncStatistics& sync) {
            copies.lights,
            copies.cameras,
        }) {
-    out.Put(bytes);
+    PutBytes(out, bytes);
   }
   for (const contract::metric::PrimSyncStatistics& type : sync.prim_types) {
     out.Put(type.prims);
@@ -140,9 +141,9 @@ contract::metric::SyncStatistics GetSync(WireReader& wire) {
   sync.time = GetTime(wire);
   sync.prims = wire.Get<std::uint64_t>();
   sync.triangles = wire.Get<std::uint64_t>();
-  sync.host_copy_bytes = wire.Get<std::uint64_t>();
+  sync.host_copy_bytes = GetBytes(wire);
   contract::metric::HostCopyStatistics& copies = sync.host_copies;
-  for (std::uint64_t* const bytes : {
+  for (base::quantity::Bytes* const bytes : {
            &copies.points,
            &copies.indices,
            &copies.primvars,
@@ -151,7 +152,7 @@ contract::metric::SyncStatistics GetSync(WireReader& wire) {
            &copies.lights,
            &copies.cameras,
        }) {
-    *bytes = wire.Get<std::uint64_t>();
+    *bytes = GetBytes(wire);
   }
   for (contract::metric::PrimSyncStatistics& type : sync.prim_types) {
     type.prims = wire.Get<std::uint64_t>();
@@ -168,8 +169,8 @@ contract::metric::SyncStatistics GetSync(WireReader& wire) {
 }
 
 void PutCommit(WireWriter& out, const contract::metric::CommitFigures& commit) {
-  out.Put(commit.held_bytes);
-  out.Put(commit.copied_bytes);
+  PutBytes(out, commit.held_bytes);
+  PutBytes(out, commit.copied_bytes);
   PutTime(out, commit.copy_time);
   out.Put(commit.structures_kept);
   out.Put(commit.structures_refit);
@@ -181,8 +182,8 @@ void PutCommit(WireWriter& out, const contract::metric::CommitFigures& commit) {
 
 contract::metric::CommitFigures GetCommit(WireReader& wire) {
   contract::metric::CommitFigures commit;
-  commit.held_bytes = wire.Get<std::uint64_t>();
-  commit.copied_bytes = wire.Get<std::uint64_t>();
+  commit.held_bytes = GetBytes(wire);
+  commit.copied_bytes = GetBytes(wire);
   commit.copy_time = GetTime(wire);
   commit.structures_kept = wire.Get<std::uint64_t>();
   commit.structures_refit = wire.Get<std::uint64_t>();
@@ -196,7 +197,7 @@ contract::metric::CommitFigures GetCommit(WireReader& wire) {
 void PutSystem(WireWriter& out, const base::machine::SystemFigures& system) {
   out.Put(system.major_faults);
   PutOptionalTime(out, system.memory_stalled);
-  PutOptional(out, system.memory_limit);
+  PutOptionalBytes(out, system.memory_limit);
   out.Put(system.memory_limit_reached);
   PutOptional(out, system.cpu_limit);
   PutTime(out, system.throttled);
@@ -209,7 +210,7 @@ base::machine::SystemFigures GetSystem(WireReader& wire) {
   base::machine::SystemFigures system;
   system.major_faults = wire.Get<std::uint64_t>();
   system.memory_stalled = GetOptionalTime(wire);
-  system.memory_limit = GetOptional<std::uint64_t>(wire);
+  system.memory_limit = GetOptionalBytes(wire);
   system.memory_limit_reached = wire.Get<std::uint64_t>();
   system.cpu_limit = GetOptional<double>(wire);
   system.throttled = GetTime(wire);
@@ -271,9 +272,9 @@ void PutFigures(WireWriter& out, const RenderNodeFigures& figures) {
     PutDevice(out, device);
   }
   PutTime(out, figures.film_wait);
-  PutOptional(out, figures.send_buffer_ceiling);
+  PutOptionalBytes(out, figures.send_buffer_ceiling);
   PutTime(out, figures.time);
-  out.Put(figures.peak_rss_bytes);
+  PutBytes(out, figures.peak_rss_bytes);
   PutSystem(out, figures.system);
   out.Put(figures.scene_file_system.kind);
   out.PutString(figures.scene_file_system.type);
@@ -295,9 +296,9 @@ RenderNodeFigures GetFigures(WireReader& wire) {
     figures.devices.push_back(GetDevice(wire));
   }
   figures.film_wait = GetTime(wire);
-  figures.send_buffer_ceiling = GetOptional<std::uint64_t>(wire);
+  figures.send_buffer_ceiling = GetOptionalBytes(wire);
   figures.time = GetTime(wire);
-  figures.peak_rss_bytes = wire.Get<std::uint64_t>();
+  figures.peak_rss_bytes = GetBytes(wire);
   figures.system = GetSystem(wire);
   figures.scene_file_system.kind =
       wire.GetEnum(base::machine::FileSystemKind::kOtherMount);

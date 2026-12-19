@@ -36,6 +36,7 @@
 
 #include <embree4/rtcore_device.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -59,6 +60,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/node_figures.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -82,14 +84,14 @@ namespace {
 
 // Returns the bytes `render` holds besides what its commits gave it: its
 // film, the tables it samples with, and its threads' paths.
-std::uint64_t WorkingBytes(const internal::RenderState& render) {
+base::quantity::Bytes WorkingBytes(const internal::RenderState& render) {
+  using base::quantity::BytesOf;
   const internal::Film& film = render.film;
-  return film.sampler_cache.capacity() +
-         (film.spectral_tables == nullptr
-              ? 0
-              : sizeof(render::backend::spectrum::SpectralTables)) +
-         (film.planes.capacity() * sizeof(float)) +
-         (render.paths.size() * sizeof(internal::PathBuffer));
+  return BytesOf<std::byte>(film.sampler_cache.capacity()) +
+         BytesOf<render::backend::spectrum::SpectralTables>(
+             film.spectral_tables == nullptr ? 0 : 1) +
+         BytesOf<float>(film.planes.capacity()) +
+         BytesOf<internal::PathBuffer>(render.paths.size());
 }
 
 }  // namespace

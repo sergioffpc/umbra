@@ -62,6 +62,7 @@
 #include <functional>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -127,7 +128,7 @@ class ProgressWatch {
   // without progress runs from the first look that finds something pending.
   // It runs again from each look that finds more bytes written. So a
   // watcher that looks late mistakes no time of its own for the send's.
-  void Look(Backlog backlog, std::uint64_t written) {
+  void Look(Backlog backlog, base::quantity::Bytes written) {
     if (backlog == Backlog::kEmpty || backlog_ == Backlog::kEmpty ||
         written != written_) {
       still_.Heard();
@@ -149,7 +150,7 @@ class ProgressWatch {
   // The backlog at the last look.
   Backlog backlog_ = Backlog::kEmpty;
   // The bytes written as of the last look.
-  std::uint64_t written_ = 0;
+  base::quantity::Bytes written_{0};
 };
 
 }  // namespace umbra::network::protocol

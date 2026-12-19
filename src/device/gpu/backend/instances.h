@@ -25,6 +25,7 @@
 #include "support.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -59,7 +60,7 @@ struct InstanceRecords {
   // `transform_stride` bytes apart. The stride has room for the most keys
   // any of them has, rounded up to OPTIX_TRANSFORM_BYTE_ALIGNMENT.
   base::bridge::cuda::DeviceBuffer transforms;
-  std::size_t transform_stride = 0;
+  base::quantity::Bytes transform_stride{0};
 };
 
 // The instances of a prim, still ones first. This order is the order of

@@ -72,6 +72,8 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/apportion.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -113,10 +115,6 @@ contract::product::FrameParameters FrameOf(
       .copies = &copies,
   };
 }
-
-// The seats of a whole percentage. The devices' shares of a product's passes
-// are rounded to them.
-constexpr std::uint64_t kPercent = 100;
 
 // The element of `items` at `index`, which must be within `items`.
 template <typename T>
@@ -186,16 +184,16 @@ std::vector<contract::metric::DeviceRenderStatistics> DevicesOf(
     });
     passes.push_back(counted.back().passes);
   }
-  const std::vector<std::uint64_t> shares =
-      base::quantity::Apportion(passes, RenderedPasses(counted), kPercent);
+  const std::vector<std::uint64_t> hundredths = base::quantity::Apportion(
+      passes, RenderedPasses(counted), base::quantity::kHundredths);
   for (std::size_t index = 0; index < counted.size(); ++index) {
     const contract::metric::DeviceRenderStatistics& device =
         At(std::span(counted), index);
-    UMBRA_LOG_DEBUG(kDevice, "render {} {}: {} passes ({}%) in {}",
-                    product.file, device.name,
-                    base::diagnostic::FormatCount(device.passes),
-                    At(std::span(shares), index),
-                    base::diagnostic::FormatDuration(device.time));
+    UMBRA_LOG_DEBUG(
+        kDevice, "render {} {}: {} passes ({:.0}) in {}", product.file,
+        device.name, base::diagnostic::FormatCount(device.passes),
+        base::quantity::FromHundredths(At(std::span(hundredths), index)),
+        base::diagnostic::FormatDuration(device.time));
     for (const contract::pass::BatchRecord& batch :
          At(render.runs, index).batches.records()) {
       UMBRA_LOG_TRACE(kDevice, "render {} {}: batch from pass {}, {} {} in {}",

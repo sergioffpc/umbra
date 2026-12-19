@@ -49,6 +49,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/frame.h"
 #include "umbra/network/transport/message.h"
 
@@ -90,7 +91,7 @@ struct ConnectionFigures {
   // it leaves. So the count includes the bytes of a message still on its
   // way, and of a Send that failed. Over TCP, a byte leaves once the
   // socket's buffer takes it.
-  std::uint64_t sent_bytes = 0;
+  base::quantity::Bytes sent_bytes{0};
   // The time spent in Send, from its first byte to its last, failed Sends
   // included. Over TCP, it is mostly the wait for room in the socket's
   // buffer, once the link or the peer falls behind.
@@ -98,7 +99,7 @@ struct ConnectionFigures {
   // The messages that Receive returned whole.
   std::uint64_t received_messages = 0;
   // The bytes that Receive read, headers included.
-  std::uint64_t received_bytes = 0;
+  base::quantity::Bytes received_bytes{0};
   // The time spent in Receive while a message arrived, from its first byte
   // to its last. It is the transfer, without the wait for it to begin.
   std::chrono::nanoseconds receive_time{0};
@@ -111,9 +112,9 @@ struct ConnectionFigures {
 // summed over the connections, open or closed.
 struct ProcessLinkFigures {
   // The bytes sent, as ConnectionFigures counts them.
-  std::uint64_t sent_bytes = 0;
+  base::quantity::Bytes sent_bytes{0};
   // The bytes received, as ConnectionFigures counts them.
-  std::uint64_t received_bytes = 0;
+  base::quantity::Bytes received_bytes{0};
   // The time sends stalled on a full socket buffer, summed. Sends of
   // several connections may stall at once, so the sum may exceed the wall
   // time.
@@ -140,12 +141,12 @@ struct LinkFigures {
   // The kernel's smoothed round trip.
   std::chrono::microseconds round_trip{0};
   // The largest that a connection's send buffer may grow on this machine,
-  // in bytes, under the kernel's limits. include/umbra/network/transport/
+  // under the kernel's limits. include/umbra/network/transport/
   // tcp_transport.h says which limits. None when they cannot be read.
-  std::optional<std::uint64_t> send_buffer_ceiling;
-  // The largest that a connection's receive buffer may grow, in bytes, as
-  // for send_buffer_ceiling.
-  std::optional<std::uint64_t> receive_buffer_ceiling;
+  std::optional<base::quantity::Bytes> send_buffer_ceiling;
+  // The largest that a connection's receive buffer may grow, as for
+  // send_buffer_ceiling.
+  std::optional<base::quantity::Bytes> receive_buffer_ceiling;
 };
 
 // A framed connection. One thread may Send while another Receives. Sends
@@ -226,6 +227,7 @@ class Connection {
     // Bytes, quiet or ended. Only kBytes has a nonzero `bytes`.
     Stream stream = Stream::kQuiet;
     // How many bytes arrived: at least 1 when stream is kBytes.
+    // NOLINTNEXTLINE(umbra-unit-field): a count of the span's elements.
     std::size_t bytes = 0;
   };
 

@@ -478,13 +478,13 @@ void Members::Watch(const std::stop_token& stop) {
   while (ShouldLookAgain(stop, kWatch)) {
     const std::scoped_lock lock(send_mutex_);
     if (sending_ == nullptr) {
-      progress.Look(network::protocol::Backlog::kEmpty, 0);
+      progress.Look(network::protocol::Backlog::kEmpty, {});
       continue;
     }
     // A new send since the last look. Its time runs from now.
     if (sends_ != watched) {
       watched = sends_;
-      progress.Look(network::protocol::Backlog::kEmpty, 0);
+      progress.Look(network::protocol::Backlog::kEmpty, {});
     }
     progress.Look(network::protocol::Backlog::kPending,
                   sending_->figures().sent_bytes);

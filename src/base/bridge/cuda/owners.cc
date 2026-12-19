@@ -42,20 +42,26 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/log_hook.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::bridge::cuda {
 namespace {
 
-// Fails when `bytes` bytes at `offset` do not fit in `size`. The test is
-// written so that no sum can overflow.
-Result<void> CheckFits(std::size_t bytes, std::size_t offset,
-                       std::size_t size) {
-  if (offset > size || bytes > size - offset) {
+// Fails when a copy of `copied` at `offset` does not fit in `size`. The
+// test is written so that no sum can overflow.
+Result<void> CheckFits(quantity::Bytes copied, quantity::Bytes offset,
+                       quantity::Bytes size) {
+  if (offset > size || copied > size - offset) {
     return std::unexpected(
-        std::format("a copy of {} bytes at {} overruns a buffer of {}", bytes,
-                    offset, size));
+        std::format("a copy of {} bytes at {} overruns a buffer of {}",
+                    copied.Value(), offset.Value(), size.Value()));
   }
   return {};
+}
+
+// The size of `bytes`.
+quantity::Bytes SizeOf(std::span<const std::byte> bytes) {
+  return quantity::Bytes(bytes.size());
 }
 
 // The counts of one GPU's buffers, as atomics. Threads of several devices
@@ -89,31 +95,37 @@ BufferCounts CountsOf(int ordinal) {
     return {};
   }
   return {
-      .held_bytes = counts->held_bytes.load(std::memory_order_relaxed),
-      .uploaded_bytes = counts->uploaded_bytes.load(std::memory_order_relaxed),
+      .held_bytes =
+          quantity::Bytes(counts->held_bytes.load(std::memory_order_relaxed)),
+      .uploaded_bytes = quantity::Bytes(
+          counts->uploaded_bytes.load(std::memory_order_relaxed)),
   };
 }
 
 void DeviceBuffer::Free(Memory memory) {
   if (AtomicCounts* UMBRA_NULLABLE const counts = CountsAt(memory.ordinal);
       counts != nullptr) {
-    counts->held_bytes.fetch_sub(memory.size, std::memory_order_relaxed);
+    counts->held_bytes.fetch_sub(memory.size.Value(),
+                                 std::memory_order_relaxed);
   }
   if (cudaFree(PointerOf(memory.address)) != cudaSuccess) {
     try {
-      Logging().Log(diagnostic::LogLevel::kWarning,
-                    std::format("CUDA: cannot free {} bytes: {}", memory.size,
-                                cudaGetErrorString(cudaGetLastError())));
+      Logging().Log(
+          diagnostic::LogLevel::kWarning,
+          std::format("CUDA: cannot free {} bytes: {}", memory.size.Value(),
+                      cudaGetErrorString(cudaGetLastError())));
     } catch (const std::exception& error) {
       Logging().Log(diagnostic::LogLevel::kWarning, error.what());
     }
   }
 }
 
-Result<DeviceBuffer> DeviceBuffer::Allocate(std::size_t bytes) {
-  if (bytes == 0) {
+Result<DeviceBuffer> DeviceBuffer::Allocate(quantity::Bytes size) {
+  if (size == quantity::Bytes()) {
     return DeviceBuffer();
   }
+  // cudaMalloc takes the size as a size_t of bytes.
+  const std::size_t bytes = size.Value();
   int ordinal = 0;
   void* pointer = nullptr;
   if (auto allocated =
@@ -131,18 +143,19 @@ Result<DeviceBuffer> DeviceBuffer::Allocate(std::size_t bytes) {
   }
   return DeviceBuffer(Memory{
       .address = std::bit_cast<CUdeviceptr>(pointer),
-      .size = bytes,
+      .size = size,
       .ordinal = ordinal,
   });
 }
 
 Result<DeviceBuffer> DeviceBuffer::Upload(std::span<const std::byte> bytes,
                                           cudaStream_t stream) {
-  auto buffer = Allocate(bytes.size());
+  auto buffer = Allocate(SizeOf(bytes));
   if (!buffer.has_value()) {
     return buffer;
   }
-  if (auto written = buffer->Write(bytes, 0, stream); !written.has_value()) {
+  if (auto written = buffer->Write(bytes, quantity::Bytes(), stream);
+      !written.has_value()) {
     return std::unexpected(written.error());
   }
   return buffer;
@@ -150,11 +163,11 @@ Result<DeviceBuffer> DeviceBuffer::Upload(std::span<const std::byte> bytes,
 
 // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
 Result<void> DeviceBuffer::Write(std::span<const std::byte> bytes,
-                                 std::size_t offset, cudaStream_t stream) {
+                                 quantity::Bytes offset, cudaStream_t stream) {
   if (bytes.empty()) {
     return {};
   }
-  if (auto fits = CheckFits(bytes.size(), offset, size()); !fits.has_value()) {
+  if (auto fits = CheckFits(SizeOf(bytes), offset, size()); !fits.has_value()) {
     return fits;
   }
   if (AtomicCounts* UMBRA_NULLABLE const counts =
@@ -162,24 +175,28 @@ Result<void> DeviceBuffer::Write(std::span<const std::byte> bytes,
       counts != nullptr) {
     counts->uploaded_bytes.fetch_add(bytes.size(), std::memory_order_relaxed);
   }
-  return Check(cudaMemcpyAsync(PointerOf(address() + offset), bytes.data(),
-                               bytes.size(), cudaMemcpyHostToDevice, stream),
-               "cannot upload {} bytes", bytes.size());
+  return Check(
+      cudaMemcpyAsync(PointerOf(address() + offset.Value()), bytes.data(),
+                      bytes.size(), cudaMemcpyHostToDevice, stream),
+      "cannot upload {} bytes", bytes.size());
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
 Result<void> DeviceBuffer::CopyFrom(const DeviceBuffer& source,
-                                    std::size_t offset, cudaStream_t stream) {
-  if (source.size() == 0) {
+                                    quantity::Bytes offset,
+                                    cudaStream_t stream) {
+  if (source.size() == quantity::Bytes()) {
     return {};
   }
   if (auto fits = CheckFits(source.size(), offset, size()); !fits.has_value()) {
     return fits;
   }
-  return Check(cudaMemcpyAsync(PointerOf(address() + offset),
-                               PointerOf(source.address()), source.size(),
+  // cudaMemcpyAsync takes the size as a size_t of bytes.
+  const std::size_t bytes = source.size().Value();
+  return Check(cudaMemcpyAsync(PointerOf(address() + offset.Value()),
+                               PointerOf(source.address()), bytes,
                                cudaMemcpyDeviceToDevice, stream),
-               "cannot copy {} bytes", source.size());
+               "cannot copy {} bytes", bytes);
 }
 
 void Stream::DestroyLogged(cudaStream_t stream) {

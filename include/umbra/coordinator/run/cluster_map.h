@@ -11,7 +11,7 @@
 //     render node 1 (render-01), 2 devices
 //       passes: 3,072 (75%), 102.4 passes/s
 //       per frame: sync 2.31 s, commit 312 ms
-//       peak RSS: 9.8 GiB, 3.2 GiB at most on a device
+//       peak RSS: 9.77 GiB, 3.21 GiB at most on a device
 //       waiting: 1.20 s (2%)
 //       cpu0 (cpu): 1,024 passes (25%), 34.1 passes/s, waiting 1.20 s (4%)
 //       gpu0 (gpu): 2,048 passes (50%), 68.3 passes/s, waiting 0 ms (0%)
@@ -69,6 +69,8 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -88,8 +90,8 @@ struct DeviceRow {
   // The device's share of the render node's passes, as its figures split
   // them.
   std::uint64_t passes = 0;
-  // Those passes as a whole percentage of the render's passes.
-  std::uint64_t percent_of_render = 0;
+  // Those passes as a share of the render's passes, in whole hundredths.
+  base::quantity::Fraction share_of_render{0.0F};
   // The device's time in the render. See the file description.
   contract::metric::PhaseTime time{};
   // The part of `time` the device spent waiting for work.
@@ -98,8 +100,8 @@ struct DeviceRow {
   // The device's passes per second of its time in the render. None before
   // the device takes part.
   [[nodiscard]] std::optional<double> Rate() const;
-  // The device's waits as a whole percentage of its time in the render.
-  [[nodiscard]] std::uint64_t WaitingPercent() const;
+  // The device's waits as a share of its time in the render.
+  [[nodiscard]] base::quantity::Fraction WaitingShare() const;
 };
 
 // One render node over the run.
@@ -110,8 +112,8 @@ struct RenderNodeRow {
   std::string host;
   // The passes folded from the render node's films, over every frame.
   std::uint64_t passes = 0;
-  // Those passes as a whole percentage of the render's passes.
-  std::uint64_t percent = 0;
+  // Those passes as a share of the render's passes, in whole hundredths.
+  base::quantity::Fraction share{0.0F};
   // The render node's time in the render. See the file description.
   contract::metric::PhaseTime render{};
   // The frames the render node sent figures of.
@@ -123,10 +125,10 @@ struct RenderNodeRow {
   // Zero without any.
   contract::metric::PhaseTime commit{};
   // The render node's largest peak RSS, as its figures say. 0 without any.
-  std::uint64_t peak_rss_bytes = 0;
+  base::quantity::Bytes peak_rss_bytes{0};
   // The most memory one of the render node's devices held after a commit,
   // as its figures say. 0 without any.
-  std::uint64_t largest_held_bytes = 0;
+  base::quantity::Bytes largest_held_bytes{0};
   // The time code of each frame in which one of the render node's devices
   // sat out, because the frame's render data was too large for it. None
   // stands for the default time.
@@ -149,8 +151,8 @@ struct RenderNodeRow {
   [[nodiscard]] std::optional<double> Rate() const;
   // The sum of the render node's devices' waits.
   [[nodiscard]] contract::metric::PhaseTime Waiting() const;
-  // The devices' summed waits as a whole percentage of their summed times.
-  [[nodiscard]] std::uint64_t WaitingPercent() const;
+  // The devices' summed waits as a share of their summed times.
+  [[nodiscard]] base::quantity::Fraction WaitingShare() const;
 };
 
 // The cluster map of a run.

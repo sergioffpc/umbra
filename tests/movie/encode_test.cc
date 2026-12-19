@@ -47,6 +47,7 @@
 #include "umbra/base/bridge/ocio/ocio.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::movie {
 namespace {
@@ -437,7 +438,7 @@ TEST_F(EncodeTest, WritesOnePicturePerFrame) {
 
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
   EXPECT_EQ(encoded->written.pictures, 3U);
-  EXPECT_GT(encoded->written.bytes, 0U);
+  EXPECT_GT(encoded->written.bytes, base::quantity::Bytes());
   EXPECT_TRUE(Holds("beauty.mp4"));
   EXPECT_FALSE(Holds("beauty.mp4.tmp"));
 }

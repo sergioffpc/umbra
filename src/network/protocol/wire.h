@@ -58,6 +58,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -292,6 +293,30 @@ std::optional<T> GetOptional(WireReader& wire) {
     return std::nullopt;
   }
   return has == 1 ? std::optional(wire.Get<T>()) : std::nullopt;
+}
+
+// A size: its bytes, as a 64-bit number.
+inline void PutBytes(WireWriter& out, base::quantity::Bytes size) {
+  out.Put(std::uint64_t{size.Value()});
+}
+
+// The size PutBytes wrote.
+inline base::quantity::Bytes GetBytes(WireReader& wire) {
+  return base::quantity::Bytes(wire.Get<std::uint64_t>());
+}
+
+// An optional size: an optional 64-bit number of bytes.
+inline void PutOptionalBytes(WireWriter& out,
+                             const std::optional<base::quantity::Bytes>& size) {
+  PutOptional(out, size.transform([](base::quantity::Bytes held) {
+    return std::uint64_t{held.Value()};
+  }));
+}
+
+// The optional size PutOptionalBytes wrote.
+inline std::optional<base::quantity::Bytes> GetOptionalBytes(WireReader& wire) {
+  return GetOptional<std::uint64_t>(wire).transform(
+      [](std::uint64_t count) { return base::quantity::Bytes(count); });
 }
 
 }  // namespace umbra::network::protocol::internal

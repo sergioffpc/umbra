@@ -48,6 +48,7 @@
 #include "umbra/base/bridge/cuda/runtime.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/device/memory/accel_update.h"
@@ -68,22 +69,22 @@ Result<void> UploadPoints(
     std::span<const std::span<const contract::prim::Float3>> points,
     GpuPrototype& held, cudaStream_t stream) {
   const std::size_t count = points.empty() ? 0 : points.front().size();
-  const std::size_t bytes =
-      count * sizeof(contract::prim::Float3) * points.size();
-  if (held.points.size() != bytes) {
-    auto buffer = DeviceBuffer::Allocate(bytes);
+  const base::quantity::Bytes size =
+      base::quantity::BytesOf<contract::prim::Float3>(count * points.size());
+  if (held.points.size() != size) {
+    auto buffer = DeviceBuffer::Allocate(size);
     if (!buffer.has_value()) {
       return std::unexpected(buffer.error());
     }
     held.points = std::move(*buffer);
   }
-  std::size_t offset = 0;
+  base::quantity::Bytes offset;
   for (const std::span<const contract::prim::Float3> key : points) {
     if (auto written = held.points.Write(std::as_bytes(key), offset, stream);
         !written.has_value()) {
       return written;
     }
-    offset += key.size_bytes();
+    offset += base::quantity::BytesOf<contract::prim::Float3>(key.size());
   }
   held.point_count = static_cast<std::uint32_t>(count);
   held.motion_keys = static_cast<std::uint32_t>(points.size());

@@ -94,7 +94,6 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/machine_sample.h"
-#include "umbra/base/quantity/quantity.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/network/discovery/cluster.h"
 #include "umbra/network/transport/connection.h"
@@ -154,8 +153,8 @@ umbra::base::machine::MachineSample ReadMachine() {
   const umbra::network::transport::ProcessLinkFigures link =
       umbra::network::transport::ReadProcessLinkFigures();
   sample.cluster_link = {
-      .in = umbra::base::quantity::Bytes(link.received_bytes),
-      .out = umbra::base::quantity::Bytes(link.sent_bytes),
+      .in = link.received_bytes,
+      .out = link.sent_bytes,
       .blocked = std::chrono::duration_cast<std::chrono::microseconds>(
           link.send_stalled),
   };

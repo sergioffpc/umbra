@@ -577,13 +577,7 @@ std::expected<base::bridge::ffmpeg::MovieWritten, Error> EncodePictures(
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }
-  time += phase.Finish({
-      {
-          .value = written->bytes,
-          .noun = "",
-          .unit = base::diagnostic::SizeUnit::kBytes,
-      },
-  });
+  time += phase.Finish({{.value = written->bytes, .noun = ""}});
   return written;
 }
 

@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::machine {
 namespace {
@@ -150,13 +151,14 @@ TEST(ReadCpuNodesTest, ModelIsUnknownWithoutCpuinfo) {
 }
 
 // A cache's size is its sysfs size, in binary units. The case is "48K",
-// which is 48 × 1024 bytes.
+// which is 48 KiB.
 TEST(ReadCpuNodesTest, CacheSizeIsItsSysfsSize) {
   const FakeMachine machine("sized", "processor\t: 0\n", "48K");
   const CpuNode node = machine.Node();
   ASSERT_EQ(node.core_groups.size(), 1U);
   ASSERT_EQ(node.core_groups.front().caches.size(), 1U);
-  EXPECT_EQ(node.core_groups.front().caches.front().size_bytes, 48U * 1024U);
+  EXPECT_EQ(node.core_groups.front().caches.front().size_bytes,
+            48U * quantity::kKiB);
 }
 
 // A cache whose size sysfs omits has size 0, unknown, and keeps its level.
@@ -167,7 +169,8 @@ TEST(ReadCpuNodesTest, CacheSizeIsUnknownWhenSysfsOmitsIt) {
   ASSERT_EQ(node.core_groups.size(), 1U);
   ASSERT_EQ(node.core_groups.front().caches.size(), 1U);
   EXPECT_EQ(node.core_groups.front().caches.front().level, 1);
-  EXPECT_EQ(node.core_groups.front().caches.front().size_bytes, 0U);
+  EXPECT_EQ(node.core_groups.front().caches.front().size_bytes,
+            quantity::Bytes());
 }
 
 // A node directory that cannot be read fails the read and names the

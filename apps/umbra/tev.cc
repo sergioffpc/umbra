@@ -299,6 +299,7 @@ void Packet::Start(PacketType type) {
   Put(type);
 }
 
+// NOLINTNEXTLINE(umbra-unit-parameter): a count of the vector's elements.
 void Packet::Reserve(std::size_t bytes) {
   const std::size_t needed = bytes_.size() + bytes;
   if (needed > bytes_.capacity()) {

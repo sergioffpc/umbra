@@ -36,6 +36,7 @@
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -153,7 +154,7 @@ TEST_F(CheckpointsTest,
   ASSERT_EQ(figures->frames.size(), 1U);
   const FrameReport& report = figures->frames.front();
   ASSERT_EQ(report.checkpoints.size(), figures->checkpoints.written);
-  EXPECT_GT(report.checkpoints.front().bytes, 0U);
+  EXPECT_GT(report.checkpoints.front().bytes, base::quantity::Bytes());
 }
 
 // A run writes its checkpoint every kCheckpointInterval, unless its
