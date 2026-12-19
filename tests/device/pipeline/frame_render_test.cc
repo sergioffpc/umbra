@@ -19,6 +19,7 @@
 // 5. A frame is added only once the frame before is finished.
 // 6. A device that fails halts the render. The pipeline starts no product
 //    that no device has started.
+// 7. The process's wait sampler runs its thread while the pipeline lives.
 //
 // The devices here render no image. Pass s of a product writes s into the
 // film's one value. So a film holds the mean of the pass numbers it
@@ -41,6 +42,8 @@
 #include <cstdint>
 #include <deque>
 #include <expected>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -49,6 +52,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -724,6 +728,47 @@ TEST(FramePipelineTest, MergesEveryPassOfEveryProductOfEveryFrameOnce) {
   ExpectEveryPassOnce(frames.products.at(2).at(0), 16);
   EXPECT_EQ(frames.events.at(1).finished(), (std::vector<std::size_t>{0, 1}));
   EXPECT_EQ(frames.events.at(2).finished(), (std::vector<std::size_t>{0}));
+}
+
+// What a test waits to see of the wait sampler's thread.
+enum class WantedThread : std::uint8_t { kRunning, kGone };
+
+// Returns whether a thread of this process is named "wait sampler", by
+// the threads' /proc/self/task/<tid>/comm. A thread names itself as it
+// starts, so the function waits up to 10 s for `wanted`.
+bool HasWaitSamplerThread(WantedThread wanted) {
+  const std::chrono::steady_clock::time_point deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  for (;;) {
+    bool found = false;
+    std::error_code error;
+    for (std::filesystem::directory_iterator entry("/proc/self/task", error),
+         end;
+         !error && entry != end; entry.increment(error)) {
+      std::string comm;
+      std::getline(std::ifstream(entry->path() / "comm"), comm);
+      found = found || comm == "wait sampler";
+    }
+    if (found == (wanted == WantedThread::kRunning) ||
+        std::chrono::steady_clock::now() >= deadline) {
+      return found;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+}
+
+// A render is sampled for as long as its pipeline lives. The sampler's
+// thread runs under the pipeline, and is gone once the pipeline is: the
+// sampler stops with the render.
+TEST(FramePipelineTest, HasTheWaitSamplerSampleWhileItLives) {
+  PassDevice cpu0("cpu0", 1);
+  const std::array<Device*, 1> devices{&cpu0};
+  EXPECT_FALSE(HasWaitSamplerThread(WantedThread::kGone));
+  {
+    const FramePipeline pipeline(devices);
+    EXPECT_TRUE(HasWaitSamplerThread(WantedThread::kRunning));
+  }
+  EXPECT_FALSE(HasWaitSamplerThread(WantedThread::kGone));
 }
 
 // AwaitCommitted waits for the commit of the frame on every device. The

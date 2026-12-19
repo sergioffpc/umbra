@@ -45,6 +45,13 @@
 // - "N% blocked": the share of the last second spent waiting on the
 //   resource, capped at 100%, left out when its source is missing. The
 //   network's is the larger share of its two sources, which may overlap.
+// The kernel's counters miss a wait on a FUSE mount, virtiofs included. So
+// each resource has a sampled share too: the time the wait sampler caught
+// a thread of umbra's process waiting on such a mount
+// (include/umbra/base/machine/wait_sampler.h). "N% blocked" is the larger of
+// the sampled share and the share above. No counter holds the bytes of
+// such a mount, so a resource with a sampled wait since the phase began is
+// listed too.
 //
 // The figures of waiting are marked in reverse video while they hold the
 // phase back (apps/umbra/figure_marks.h). They are "throttled",
@@ -122,8 +129,8 @@ class SampleWindow {
                                   FigureMarks& marks);
 
 // The IO line of `window`: its resources, separated by " · ". It is empty
-// when no resource had traffic, or while the window holds one sample.
-// `marks` marks each resource's share blocked.
+// when no resource had traffic or a sampled wait, or while the window holds
+// one sample. `marks` marks each resource's share blocked.
 [[nodiscard]] std::string IoLine(const SampleWindow& window,
                                  FigureMarks& marks);
 

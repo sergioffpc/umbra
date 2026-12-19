@@ -19,11 +19,13 @@
 //
 // For each resource of the IO line:
 // 1. Take the growth of its sources' counters from the window's oldest
-//    sample to its newest. The disk has one source. The network has two,
+//    sample to its newest. A source's share blocked is the larger of two:
+//    the share its counter of time blocked grew by, and the share its
+//    sampled time grew by. The disk has one source. The network has two,
 //    the mounts and umbra's connections: their bytes add up, and the
 //    larger of their shares blocked stands for both.
-// 2. Skip the resource unless its bytes grew from the phase's first sample
-//    to the newest.
+// 2. Skip the resource unless its bytes, or its sampled time, grew from
+//    the phase's first sample to the newest.
 // 3. Divide the bytes by the time between the window's samples. Write the
 //    rates that are not zero, after their arrows. Two rates of the same
 //    unit share it: "↓150.0 ↑30.0 MB/s".
@@ -78,6 +80,8 @@ struct Flow {
   // The share of the time spent blocked, from 0 to 1 or more. None when no
   // source holds it.
   std::optional<double> blocked;
+  // The time the wait sampler caught a thread waiting on the resource.
+  std::chrono::microseconds sampled{0};
 };
 
 // The growth of a counter from `older` to `newer`. It is 0 when either
@@ -91,35 +95,61 @@ base::quantity::Bytes Growth(
   return *newer - *older;
 }
 
+// The growth of a time counter from `older` to `newer`. None when either
+// lacks the counter. It is 0 when the counter fell.
+std::optional<std::chrono::microseconds> Growth(
+    const std::optional<std::chrono::microseconds>& older,
+    const std::optional<std::chrono::microseconds>& newer) {
+  if (!older.has_value() || !newer.has_value()) {
+    return std::nullopt;
+  }
+  return std::max(*newer - *older, std::chrono::microseconds(0));
+}
+
+// The larger of two shares of one span, which may overlap. A share that
+// is none leaves the other to stand alone.
+std::optional<double> Larger(std::optional<double> first,
+                             std::optional<double> second) {
+  if (!first.has_value() || !second.has_value()) {
+    return first.has_value() ? first : second;
+  }
+  return std::max(*first, *second);
+}
+
+// The share of `span` that `time` is, or none without a time.
+std::optional<double> ShareOf(std::optional<std::chrono::microseconds> time,
+                              std::chrono::duration<double> span) {
+  return time.has_value() ? std::optional(*time / span) : std::nullopt;
+}
+
 // What crossed a source whose counters are `older` and `newer`, `span`
-// apart.
+// apart. Its share blocked is the larger of its counter's and its sampled
+// one. A sampled time of zero is no share: the samples catch the waits on
+// FUSE mounts alone, so they say nothing of a source with no such wait.
 Flow FlowOf(const IoCounters& older, const IoCounters& newer,
             std::chrono::duration<double> span) {
-  Flow flow{
+  const std::chrono::microseconds sampled =
+      Growth(older.sampled_blocked, newer.sampled_blocked)
+          .value_or(std::chrono::microseconds(0));
+  return {
       .in = Growth(older.in, newer.in),
       .out = Growth(older.out, newer.out),
-      .blocked = std::nullopt,
+      .blocked = Larger(
+          ShareOf(Growth(older.blocked, newer.blocked), span),
+          sampled.count() > 0 ? std::optional(sampled / span) : std::nullopt),
+      .sampled = sampled,
   };
-  if (older.blocked.has_value() && newer.blocked.has_value()) {
-    const std::chrono::duration<double> blocked =
-        std::max(*newer.blocked - *older.blocked, std::chrono::microseconds(0));
-    flow.blocked = blocked / span;
-  }
-  return flow;
 }
 
 // The flow of two sources of one resource: their bytes add up, and the
 // larger share blocked stands for both, since the two may overlap.
 Flow Combined(const Flow& first, const Flow& second) {
-  Flow flow{
+  return {
       .in = first.in + second.in,
       .out = first.out + second.out,
-      .blocked = first.blocked.has_value() ? first.blocked : second.blocked,
+      .blocked = Larger(first.blocked, second.blocked),
+      .sampled = first.sampled + second.sampled,
   };
-  if (first.blocked.has_value() && second.blocked.has_value()) {
-    flow.blocked = std::max(*first.blocked, *second.blocked);
-  }
-  return flow;
 }
 
 // The disk's flow between `older` and `newer`.
@@ -637,7 +667,8 @@ std::string IoLine(const SampleWindow& window, FigureMarks& marks) {
   for (const Resource& resource : kResources) {
     const Flow since_begin = resource.flow(window.first(), newer, phase);
     if (since_begin.in == base::quantity::Bytes(0) &&
-        since_begin.out == base::quantity::Bytes(0)) {
+        since_begin.out == base::quantity::Bytes(0) &&
+        since_begin.sampled == std::chrono::microseconds(0)) {
       continue;
     }
     if (!line.empty()) {

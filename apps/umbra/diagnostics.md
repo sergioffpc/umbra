@@ -263,7 +263,7 @@ Rendering renders/cornell_box/final/default/cornell_box.exr:  42% (108/256 spp) 
 ```
 
 The line names up to two resources. Each shows once it had traffic since
-the phase began:
+the phase began, or a sampled wait (see below):
 
 - `disk`: the machine's local disks, read and written, from
   `/proc/diskstats`. Partitions, loop and device-mapper devices count in
@@ -286,21 +286,30 @@ over the last second, and is left out when it is zero.
 `N% blocked` is the share of the last second spent waiting on the
 resource, capped at 100%:
 
-- for `disk`, the time a task of umbra's cgroup waited for IO, from the
-  `some` line of the cgroup's `io.pressure`;
-- for `network`, the larger of two shares, which may overlap:
+- for `disk`, the larger of two shares, which may overlap:
+  - the time a task of umbra's cgroup waited for IO, from the `some` line
+    of the cgroup's `io.pressure`;
+  - the sampled time a thread of umbra's waited on a virtiofs mount;
+- for `network`, the larger of three shares, which may overlap:
   - the time the NFS servers took on reads and writes. Requests overlap,
     so a busy mount reaches 100%. SMB has no such time;
   - the time a send of umbra's waited for room in a full socket buffer.
     The peer, or the link, then takes the bytes slower than umbra sends
-    them.
+    them;
+  - the sampled time a thread of umbra's waited on a FUSE network mount,
+    such as `fuse.sshfs`.
 
-A figure whose source is missing is left out, never shown as 0: without
+The sampled times come from umbra's own threads (see [Sampled
+waits](#sampled-waits)). No counter holds the bytes of a virtiofs or FUSE
+mount. So a resource whose only sign is a sampled wait shows a rate of
+zero: `disk 0.0 B/s, 43% blocked`.
+
+A figure whose source is missing is left out, never shown as 0. Without
 cgroup v2 or its pressure stall information, there is no `blocked` for
-`disk`.
+`disk`, unless a sample caught a wait.
 
-The figures are the machine's, not umbra's alone. So a disk that another
-process keeps busy shows too. In a container, the disks and the mounts are
+The figures are the machine's, not umbra's alone, except the sampled
+times. So a disk that another process keeps busy shows too. In a container, the disks and the mounts are
 those the container sees, and the cgroup is the container's. Each terminal
 shows its own machine: `umbra render` shows the coordinator node's machine,
 which runs the render node it starts. `umbra join` shows the render node's
@@ -510,7 +519,9 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].write.read_bytes` | The bytes the write read from a block device, a local disk. A network mount's bytes never count here. |
 | `products[].write.written_bytes` | The bytes the write wrote to a block device, about the file's size on a local disk. They count as they reach the page cache, before the kernel writes them to the disk. A network mount's bytes never count here. |
 | `products[].write.network_read_bytes`, `network_written_bytes` | The bytes the coordinator node's machine read from and wrote to its NFS and SMB servers during the write. They are the whole machine's, summed over every such mount. They are null when the machine has no NFS or SMB mount. See below. |
-| `checkpoints` | Each checkpoint the coordinator node wrote since the report of the frame before, in the order it wrote them. It is empty when it wrote none. Each gives its `seconds` and the `bytes` of its file on disk. It then gives its `blocked_seconds`, `major_faults`, `read_bytes`, `written_bytes`, `network_read_bytes` and `network_written_bytes`, as `products[].write` gives them. The `checkpoint-io` hint reads them. |
+| `products[].write.sampled_disk_blocked_seconds` | The sampled time of the write during which a thread of umbra's waited in a read, a write or a sync on a virtiofs mount. It is 0 when no sample caught such a wait. It is null when umbra cannot sample its threads. See [Sampled waits](#sampled-waits). |
+| `products[].write.sampled_network_blocked_seconds` | The same for a FUSE network mount, such as `fuse.sshfs`. |
+| `checkpoints` | Each checkpoint the coordinator node wrote since the report of the frame before, in the order it wrote them. It is empty when it wrote none. Each gives its `seconds` and the `bytes` of its file on disk. It then gives its `blocked_seconds`, `major_faults`, `read_bytes`, `written_bytes`, `network_read_bytes`, `network_written_bytes`, `sampled_disk_blocked_seconds` and `sampled_network_blocked_seconds`, as `products[].write` gives them. The `checkpoint-io` hint reads them. |
 | `render_nodes` | Each render node that took part in the frame, in the order they joined. |
 | `render_nodes[].number`, `host` | The render node's number in the run, and its host's name. |
 | `render_nodes[].passes`, `films` | The passes the coordinator node folded from the render node's partial films of the frame, and the count of those films. |
@@ -531,6 +542,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].load.read_bytes` | The bytes the load read from a block device, a local disk. Those the page cache served count 0. A network mount's bytes never count here. |
 | `render_nodes[].load.written_bytes` | The bytes the load wrote to a block device. |
 | `render_nodes[].load.network_read_bytes`, `network_written_bytes` | The bytes the render node's machine read from and wrote to its NFS and SMB servers during the load, as for `products[].write.network_read_bytes`. The stage's layers, references and textures may lie on different mounts, so every such mount counts. |
+| `render_nodes[].load.sampled_disk_blocked_seconds`, `sampled_network_blocked_seconds` | The sampled times of the load during which a thread of the render node waited on a virtiofs mount, and on a FUSE network mount, as for `products[].write.sampled_disk_blocked_seconds`. |
 | `render_nodes[].seconds` | The render node's time on the frame, from the start of its sync to the frame's end. The sync runs while the frame before renders. |
 | `render_nodes[].peak_rss_bytes` | The render node's own peak memory since it started. |
 | `render_nodes[].sync.seconds` | The time of syncing the stage's prims into umbra. |
@@ -636,7 +648,57 @@ On a FUSE or virtiofs mount, `io.pressure` counts only part of the waits.
 A buffered read that the kernel reads ahead waits on the page cache, and
 counts. A read or write that waits on the FUSE server itself does not: a
 direct read, a random read, a write, or an open. So `blocked_seconds`
-understates a phase on such a mount, and the IO hints may miss it.
+understates a phase on such a mount. The sampled times count those reads
+and writes.
+
+### Sampled waits
+
+umbra samples its own threads to count the waits that `io.pressure`
+misses. A thread of each process, `wait sampler`, looks at every other
+thread of the process. It reads the thread's state and its system call in
+`/proc/self/task/<tid>/stat` and `/proc/self/task/<tid>/syscall`. A look
+catches a wait when three things hold:
+
+- the thread sleeps;
+- the thread is in a read, a write or a sync of a file descriptor, such as
+  `read`, `pread64`, `writev` or `fsync`;
+- the descriptor's file is on a virtiofs mount or a FUSE network mount.
+
+| The file is on | The wait counts in |
+| --- | --- |
+| `virtiofs` | `sampled_disk_blocked_seconds`, and the IO line's `disk` |
+| `fuse.sshfs`, `fuse.s3fs`, `fuse.gcsfuse`, `fuse.rclone`, `fuse.juicefs` | `sampled_network_blocked_seconds`, and the IO line's `network` |
+| any other file system | neither |
+
+Each look that catches a wait counts the time to the next look, one
+interval at most, however many threads wait. So a sampled time is a wall
+time, as `blocked_seconds` is, and the two compare. They may overlap, so
+they do not add up.
+
+| While | A look every |
+| --- | --- |
+| umbra loads the stage, writes a product or writes a checkpoint | 10 ms |
+| a render node's devices render | 100 ms |
+
+The resolution of a figure is one interval. A wait shorter than an interval
+is caught in proportion to its length. On a busy machine, the sampler's
+thread runs late and takes fewer looks, so the figure understates. The
+sampler runs with or without a terminal, and with `-q`.
+
+The samples miss three waits:
+
+- A page fault of a memory-mapped file is no system call. OpenUSD maps
+  `.usdc` layers, so a load of them shows in `major_faults` and in
+  `blocked_seconds` alone.
+- A call that takes a path, such as an open or a `stat`, names no file
+  descriptor.
+- A thread of another process. `umbra render` shows the sampled waits of
+  the coordinator node's process on its IO line: the writes and the
+  checkpoints. The render node it starts samples its own threads. Its
+  load's sampled times reach the report and the `load-io` hint.
+
+Where the kernel hides a thread's system call from the process, as under
+some security profiles, the sampled figures are null.
 
 A new field keeps `schema` at its version. Renaming or removing a field, or
 changing what it holds, bumps `schema`. A script that ignores the fields it
@@ -680,7 +742,7 @@ the names the report gives them:
 | `memory-stall` | The cgroup's `memory.pressure` `some` was 10% of the frame or more, and the frame took 1,000 major page faults or more. The cgroup did not reach its memory limit, so `memory-limit` does not fire: the machine, not the container, is short of memory. | The processes that hold the memory: `ps -eo rss,comm --sort=-rss`. The swap: `si` and `so` in `vmstat 1`. |
 | `cpu-limit` | The cgroup's CPU limit, below the CPUs umbra may run on, throttled umbra 10% of the frame or more. | A CPU limit of the CPUs umbra may run on: `podman run --cpus=32`. |
 | `cpu-pressure` | The cgroup's `cpu.pressure` `some` was 10% of the frame or more, while the cgroup used under 90% of the CPUs it may use: the lesser of its CPU limit and the CPUs it may run on. `cpu-limit` does not fire. Other processes took the CPUs umbra waited for. When umbra keeps every CPU busy, its own threads explain the pressure, and the rule stays quiet. | The processes that take the CPUs: `top -o %CPU`. Or umbra alone on the machine. |
-| `load-io` | Loading the stage was blocked on IO half its time or more. Meanwhile umbra read from the disk, or the stage's file is on a network mount or an other mount (see [File systems](#file-systems)). The finding names the mount: `its file is on a network mount (nfs)`, `its file is on a virtiofs mount`. | On a network mount: a copy of the scene on a local disk, or the commands that measure the mount's throughput (`dd`) and the link's speed (`ethtool`). On an other mount: a copy of the scene on a local disk, or `dd`. On a disk: `iostat -x 1`, whose `r_await` is the disk's latency. |
+| `load-io` | Loading the stage was blocked on IO half its time or more. The time blocked is the larger of `blocked_seconds` and the sampled time of the resource the file is on: `sampled_disk_blocked_seconds` on virtiofs, `sampled_network_blocked_seconds` on a FUSE network mount (see [Sampled waits](#sampled-waits)). Meanwhile umbra read from the disk, or the stage's file is on a network mount or an other mount (see [File systems](#file-systems)). The finding names the mount: `its file is on a network mount (nfs)`, `its file is on a virtiofs mount`. | On a network mount: a copy of the scene on a local disk, or the commands that measure the mount's throughput (`dd`) and the link's speed (`ethtool`). On an other mount: a copy of the scene on a local disk, or `dd`. On a disk: `iostat -x 1`, whose `r_await` is the disk's latency. |
 | `write-io` | Writing a product was blocked on IO half its time or more, under the same conditions as `load-io`, with umbra writing. | As `load-io`, for the file written. On a network mount: a local disk for the run, or `dd` and `ethtool`. On an other mount: a local disk for the run, or `dd`. On a disk: `w_await`. |
 | `checkpoint-io` | Writing a checkpoint was blocked on IO half its time or more, under the same conditions as `write-io`, its other mount included. A frame fires it once, for the first of its checkpoints that does. | As `write-io`: a run directory on a local disk. On a network mount, `dd` and `ethtool`. On an other mount, `dd`. On a disk, `iostat -x 1`'s `w_await`. |
 | `device-throttled` | A device's clocks were slowed down 10% of its render time or more, as its render node's heartbeats said. The hint names the device, its render node and the reason that slowed it down longest: `thermal`, too hot, or `power`, at its power cap or under a power brake. | `thermal`: the machine's cooling, `sensors` or `nvidia-smi -q -d TEMPERATURE`. `power`: the GPU's power limit, `nvidia-smi -q -d POWER`, raised with `nvidia-smi -pl` up to its maximum. |

@@ -13,6 +13,10 @@ Later decisions revise this one:
   `ProgressPhase` still measures each phase's time once, in `core`. It
   reports the time to a sink. The sink of `apps/umbra` writes the phase's
   line.
+- docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md.
+  `blocked_seconds` misses a wait on a FUSE or virtiofs mount. The load,
+  each write and each checkpoint gain two sampled times beside it,
+  `sampled_disk_blocked_seconds` and `sampled_network_blocked_seconds`.
 
 This decision settles how umbra measures the phases of a render and reports
 them. It reports them in two places:

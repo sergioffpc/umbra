@@ -22,10 +22,12 @@
 //    (cpu.pressure) for a share of the frame. Meanwhile the cgroup ran on
 //    fewer CPUs than it may use (cpu.stat's usage). Those are the lesser
 //    of the quota and the affinity. So other processes held the rest.
-// 5. load-io, write-io and checkpoint-io. The cgroup was stalled on IO
-//    (io.pressure) for a share of the phase. Meanwhile umbra itself read,
-//    wrote or faulted pages in (getrusage), or the phase's file is on a
-//    network mount or an other mount (base::machine::FileSystemOf). No counter
+// 5. load-io, write-io and checkpoint-io. The phase was blocked on IO for
+//    a share of its time: the larger of the cgroup's stall (io.pressure)
+//    and the sampled wait of the resource the file is on
+//    (base::machine::BlockedOn). Meanwhile umbra itself read, wrote or
+//    faulted pages in (getrusage), or the phase's file is on a network
+//    mount or an other mount (base::machine::FileSystemOf). No counter
 //    holds the bytes of an other mount, so its blocked share alone fires
 //    the hint.
 // 6. device-throttled. Each heartbeat of a render node says whether each
@@ -79,6 +81,7 @@
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/machine/machine_sample.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/machine/thread_wait.h"
 #include "umbra/contract/metric/frame_statistics.h"
 
 namespace umbra::contract::metric {
@@ -394,34 +397,52 @@ std::string IoCause(const IoPhase& phase) {
                      base::diagnostic::FormatBytes(OwnBytesOf(phase)));
 }
 
+// Returns the figures that an IO hint of `phase` read. The PSI time and
+// the sampled time of the file's resource come first, each when it has a
+// source.
+std::vector<HintFigure> IoFiguresOf(const IoPhase& phase) {
+  const bool reads = phase.direction == IoDirection::kRead;
+  std::vector<HintFigure> figures;
+  if (phase.io.blocked.has_value()) {
+    figures.push_back(SecondsFigure("blocked_seconds", *phase.io.blocked));
+  }
+  if (const auto sampled =
+          base::machine::SampledBlockedOn(phase.io, phase.file_system)) {
+    const bool disk = base::machine::WaitResourceOf(phase.file_system) ==
+                      base::machine::WaitResource::kDisk;
+    figures.push_back(SecondsFigure(disk ? "sampled_disk_blocked_seconds"
+                                         : "sampled_network_blocked_seconds",
+                                    *sampled));
+  }
+  figures.push_back(SecondsFigure("phase_seconds", phase.time));
+  figures.push_back(
+      CountFigure(reads ? "read_bytes" : "written_bytes", OwnBytesOf(phase)));
+  figures.push_back(CountFigure("major_faults", phase.io.major_faults));
+  return figures;
+}
+
 // Returns the IO hint of `phase`. None when the rule does not fire. On a
 // local disk, umbra must have moved bytes or faulted pages in too.
 std::optional<Hint> IoHint(const IoPhase& phase) {
-  if (phase.time < kShortestPhase || !phase.io.blocked.has_value() ||
-      phase.io.blocked->count() < kBlockedShare * phase.time.count() ||
+  const std::optional<PhaseTime> blocked =
+      base::machine::BlockedOn(phase.io, phase.file_system);
+  if (phase.time < kShortestPhase || !blocked.has_value() ||
+      blocked->count() < kBlockedShare * phase.time.count() ||
       (phase.file_system.kind == base::machine::FileSystemKind::kLocalDisk &&
        OwnBytesOf(phase) == 0 && phase.io.major_faults == 0)) {
     return std::nullopt;
   }
-  const bool reads = phase.direction == IoDirection::kRead;
   return Hint{
       .rule = std::string(phase.rule),
       .render_node = {},
       .device = {},
-      .figures =
-          {
-              SecondsFigure("blocked_seconds", *phase.io.blocked),
-              SecondsFigure("phase_seconds", phase.time),
-              CountFigure(reads ? "read_bytes" : "written_bytes",
-                          OwnBytesOf(phase)),
-              CountFigure("major_faults", phase.io.major_faults),
-          },
-      .finding = std::format(
-          "{} was blocked on IO {} of its {} ({}%){}.", phase.name,
-          base::diagnostic::FormatDuration(*phase.io.blocked),
-          base::diagnostic::FormatDuration(phase.time),
-          PercentOf(ShareOf(phase.io.blocked->count(), phase.time.count())),
-          IoCause(phase)),
+      .figures = IoFiguresOf(phase),
+      .finding =
+          std::format("{} was blocked on IO {} of its {} ({}%){}.", phase.name,
+                      base::diagnostic::FormatDuration(*blocked),
+                      base::diagnostic::FormatDuration(phase.time),
+                      PercentOf(ShareOf(blocked->count(), phase.time.count())),
+                      IoCause(phase)),
       .remedy = IoRemedy(phase),
   };
 }

@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "umbra/base/machine/file_system.h"
@@ -379,6 +380,137 @@ TEST(HintsTest, AWriteBlockedOnTheDiskItWroteToFires) {
             "Measure the disk while umbra renders:\niostat -x 1\nA %util "
             "near 100 with an w_await above a few ms means the disk is the "
             "limit: write the run to a faster disk.");
+}
+
+// Returns the value of the figure `name` that `hint` read, or none when the
+// hint read no such figure.
+std::optional<double> FigureOf(const Hint& hint, std::string_view name) {
+  for (const HintFigure& figure : hint.figures) {
+    if (figure.name == name) {
+      return figure.value;
+    }
+  }
+  return std::nullopt;
+}
+
+// load-io reads the larger of the PSI time and the sampled time of the
+// resource the scene is on. PSI misses the waits on a virtiofs mount. The
+// case blocks 0.1 s of a 3 s load by PSI, and 2.1 s by the samples of the
+// disk. The hint names both figures.
+TEST(HintsTest, ALoadWhoseSampledDiskWaitPassesTheThresholdFires) {
+  HintContext context = HealthyContext();
+  context.load = LoadOf(duration<double>(3.0));
+  context.load->io.blocked = duration<double>(0.1);
+  context.load->io.sampled_disk_blocked = duration<double>(2.1);
+  context.load->io.sampled_network_blocked = duration<double>(0.0);
+  context.scene_file_system = {
+      .kind = base::machine::FileSystemKind::kOtherMount, .type = "virtiofs"};
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "load-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "loading the stage was blocked on IO 2.10 s of its 3.00 s (70%); "
+            "its file is on a virtiofs mount.");
+  EXPECT_EQ(FigureOf(hints.at(0), "blocked_seconds"), 0.1);
+  EXPECT_EQ(FigureOf(hints.at(0), "sampled_disk_blocked_seconds"), 2.1);
+  EXPECT_EQ(FigureOf(hints.at(0), "sampled_network_blocked_seconds"),
+            std::nullopt);
+}
+
+// write-io reads the sampled time as load-io does. The case blocks 0.05 s
+// of a 2 s write by PSI, and 1.5 s by the samples of the disk, on virtiofs.
+TEST(HintsTest, AWriteWhoseSampledDiskWaitPassesTheThresholdFires) {
+  FrameStatistics frame = HealthyFrame();
+  frame.products.at(0).write.time = duration<double>(2.0);
+  frame.products.at(0).write.io.blocked = duration<double>(0.05);
+  frame.products.at(0).write.io.sampled_disk_blocked = duration<double>(1.5);
+  frame.products.at(0).write.io.written_bytes = 0;
+  HintContext context = HealthyContext();
+  context.product_file_systems = {
+      {.kind = base::machine::FileSystemKind::kOtherMount, .type = "virtiofs"}};
+  const std::vector<Hint> hints = HintsOf(frame, context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "write-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "writing beauty.exr was blocked on IO 1.50 s of its 2.00 s (75%); "
+            "its file is on a virtiofs mount.");
+  EXPECT_EQ(FigureOf(hints.at(0), "sampled_disk_blocked_seconds"), 1.5);
+}
+
+// checkpoint-io reads the sampled time too. The case blocks nothing of a
+// 4 s checkpoint by PSI, and 3 s by the samples of the disk, on virtiofs.
+TEST(HintsTest, ACheckpointWhoseSampledDiskWaitPassesTheThresholdFires) {
+  CheckpointWriteStatistics checkpoint;
+  checkpoint.time = duration<double>(4.0);
+  checkpoint.io.blocked = duration<double>(0.0);
+  checkpoint.io.sampled_disk_blocked = duration<double>(3.0);
+  HintContext context = HealthyContext();
+  context.checkpoints = {checkpoint};
+  context.checkpoint_file_system = {
+      .kind = base::machine::FileSystemKind::kOtherMount, .type = "virtiofs"};
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "checkpoint-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "writing the checkpoint was blocked on IO 3.00 s of its 4.00 s "
+            "(75%); its file is on a virtiofs mount.");
+}
+
+// A file on a FUSE network mount reads the sampled time of the network.
+// The case blocks 1.5 s of a 2 s write by the samples of the network, on
+// sshfs. The same time sampled on the disk alone is another resource's, and
+// stays quiet.
+TEST(HintsTest, AWriteOnAFuseNetworkMountReadsTheSampledNetworkWait) {
+  FrameStatistics frame = HealthyFrame();
+  frame.products.at(0).write.time = duration<double>(2.0);
+  frame.products.at(0).write.io.blocked = duration<double>(0.05);
+  frame.products.at(0).write.io.sampled_network_blocked = duration<double>(1.5);
+  HintContext context = HealthyContext();
+  context.product_file_systems = {
+      {.kind = base::machine::FileSystemKind::kNetworkMount,
+       .type = "fuse.sshfs"}};
+  const std::vector<Hint> hints = HintsOf(frame, context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "write-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "writing beauty.exr was blocked on IO 1.50 s of its 2.00 s (75%); "
+            "its file is on a network mount (fuse.sshfs).");
+  EXPECT_EQ(FigureOf(hints.at(0), "sampled_network_blocked_seconds"), 1.5);
+
+  frame.products.at(0).write.io.sampled_network_blocked = duration<double>(0.0);
+  frame.products.at(0).write.io.sampled_disk_blocked = duration<double>(1.5);
+  EXPECT_TRUE(HintsOf(frame, context).empty());
+}
+
+// A sampled wait is a FUSE mount's. A write to a local disk, or to a FUSE
+// mount of an unknown type, keeps the PSI time alone, and stays quiet.
+TEST(HintsTest, ASampledWaitOfAnotherMountIsQuiet) {
+  FrameStatistics frame = HealthyFrame();
+  frame.products.at(0).write.time = duration<double>(2.0);
+  frame.products.at(0).write.io.blocked = duration<double>(0.05);
+  frame.products.at(0).write.io.sampled_disk_blocked = duration<double>(1.5);
+  HintContext context = HealthyContext();
+  EXPECT_TRUE(HintsOf(frame, context).empty());
+  context.product_file_systems = {
+      {.kind = base::machine::FileSystemKind::kOtherMount,
+       .type = "fuse.unknown"}};
+  EXPECT_TRUE(HintsOf(frame, context).empty());
+}
+
+// Without PSI, the sampled time stands alone, and the hint reads no
+// blocked_seconds.
+TEST(HintsTest, ALoadWithoutPsiFiresOnItsSampledWait) {
+  HintContext context = HealthyContext();
+  context.load = LoadOf(duration<double>(3.0));
+  context.load->io.blocked = std::nullopt;
+  context.load->io.sampled_disk_blocked = duration<double>(2.1);
+  context.scene_file_system = {
+      .kind = base::machine::FileSystemKind::kOtherMount, .type = "virtiofs"};
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "load-io");
+  EXPECT_EQ(FigureOf(hints.at(0), "blocked_seconds"), std::nullopt);
+  EXPECT_EQ(FigureOf(hints.at(0), "sampled_disk_blocked_seconds"), 2.1);
 }
 
 // write-io stays quiet for a phase under a second, which is not worth a

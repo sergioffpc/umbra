@@ -6,10 +6,13 @@ umbra_add_test(
   SOURCES
   cpu_topology_test.cc
   file_system_test.cc
+  io_wait_test.cc
   live_devices_test.cc
   machine_sample_test.cc
   network_mounts_test.cc
   node_figures_test.cc
+  thread_wait_test.cc
+  wait_sampler_test.cc
   DEPENDS
   base::core
   base::machine

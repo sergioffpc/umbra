@@ -3,13 +3,15 @@
 The `machine` module reads the machine umbra runs on, from the kernel's
 files and system calls. It gives the CPUs of each NUMA node, and where a
 thread's memory lies. It gives the limits and the pressure of umbra's
-cgroup, and the IO of the disks and of the network mounts. It also holds
-the live figures of the render devices.
+cgroup, and the IO of the disks and of the network mounts. It samples the
+process's threads for their waits on FUSE mounts. It also holds the live
+figures of the render devices.
 
-The module depends on `core`, `quantity` and `diagnostic`. The devices read
-the topology and bind their memory through it. `metric` reads the state of
-the system for the hints, and `apps/umbra` samples the machine for the live
-progress.
+The module depends on `core`, `quantity`, `diagnostic` and `thread`. The
+devices read the topology and bind their memory through it. `metric` reads
+the state of the system for the hints, and `apps/umbra` samples the machine
+for the live progress. `pipeline` has the wait sampler sample while its
+devices render.
 
 Public headers (`include/umbra/base/machine/`):
 
@@ -32,7 +34,9 @@ Public headers (`include/umbra/base/machine/`):
     and written come from `getrusage`. Loading the stage and writing each
     product report them (`docs/adr/0023-phases-are-timed-and-reported.md`).
     The bytes read and written over the machine's network mounts come from
-    `network_mounts.h`.
+    `network_mounts.h`. The times sampled on FUSE mounts come from
+    `wait_sampler.h`. The header also gives the time blocked that an IO
+    hint reads: the larger of the two for the phase's file.
   - `network_mounts.h`: the bytes read and written over each NFS and SMB
     mount of the machine. It parses them from `/proc/self/mountstats` and
     `/proc/fs/cifs/Stats`. It also gives the time the NFS servers took on
@@ -51,11 +55,24 @@ Public headers (`include/umbra/base/machine/`):
     network mount or an other mount. The kind comes from the type of the
     file's mount in `/proc/self/mountinfo`. The IO hints read it. Its
     parser takes the file's text, so that tests give it fixtures.
+- The waits on FUSE mounts, which the pressure stall information misses
+  (`docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md`):
+  - `thread_wait.h`: whether one thread waits on a file, from the text of
+    its `stat` and `syscall` files in `/proc`. It holds the numbers of the
+    file system calls on x86-64 and arm64. It also gives the resource a
+    wait on a file counts toward, from the file's mount: the disk for
+    virtiofs, the network for a FUSE network mount. Its functions take
+    text, so that tests give them fixtures.
+  - `wait_sampler.h`: the process's wait sampler. A thread of its own
+    samples every other thread, every 10 ms while a phase's IO is metered
+    and every 100 ms while a render node renders. It sums the time sampled
+    on the disk and on the network. The thread runs only while a span is
+    open.
 - The live figures (`docs/adr/0074-the-progress-shows-the-machines-io.md`):
   - `machine_sample.h`: the machine's counters that the live progress
     samples every 100 ms. They are the bytes of the disks and of the
-    network mounts, and the time blocked on each. The app adds umbra's
-    connections to the network. The network mounts come from
+    network mounts, and the time blocked on each, the sampled time
+    included. The app adds umbra's connections to the network. The network mounts come from
     `network_mounts.h`. The sample also holds the cgroup's CPU time, quota
     and pressure, and its memory, limit and pressure. Its parsers take each
     file's text, so that tests give them fixtures.

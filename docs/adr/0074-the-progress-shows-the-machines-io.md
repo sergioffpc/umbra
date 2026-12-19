@@ -1,5 +1,10 @@
 # The progress shows the machine's IO, to find a bottleneck as it happens
 
+Revised by docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md.
+The pressure stall information misses a wait on a FUSE or virtiofs mount. A
+thread of each process samples those waits. The IO line's `blocked` and the
+IO hints read the larger of the two.
+
 This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
 docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md. Under
 them, a phase drawn in place on a terminal shows one line: its name, its

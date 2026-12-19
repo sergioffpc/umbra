@@ -51,6 +51,12 @@
 // - the counter of every product not finished stops;
 // - each device finishes the batch it renders;
 // - no device commits a frame or starts a product that it has not already.
+//
+// A CPU device reads the tiles of its textures from their files while it
+// renders. So the process's wait sampler samples every 100 ms while the
+// pipeline lives, on a thread of its own
+// (include/umbra/base/machine/wait_sampler.h). The live progress then shows
+// a render that waits on a FUSE mount.
 
 #pragma once
 
@@ -64,6 +70,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/machine/wait_sampler.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
@@ -210,6 +217,11 @@ class FramePipeline {
   // What the threads share. It is defined in the source.
   class Schedule;
 
+  // Has the process's wait sampler sample at the render's pace while the
+  // pipeline lives.
+  base::machine::WaitSampler::Span sampling_{
+      base::machine::ProcessWaitSampler(),
+      base::machine::SamplingPace::kRender};
   // See Schedule. It is never null.
   std::unique_ptr<Schedule> schedule_;
   // Runs every device's thread. Once the pipeline is destroyed, it runs

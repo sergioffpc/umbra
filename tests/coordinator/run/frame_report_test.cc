@@ -347,6 +347,8 @@ TEST(FrameReportTest, ACheckpointBlockedOnIoFiresAndIsReported) {
   checkpoint.bytes = 64 * kKiB;
   checkpoint.io.blocked = PhaseTime(3.0);
   checkpoint.io.written_bytes = 64 * kKiB;
+  checkpoint.io.sampled_disk_blocked = PhaseTime(0.0);
+  checkpoint.io.sampled_network_blocked = PhaseTime(0.0);
   report.checkpoints = {checkpoint};
   report.system.cpu_pressure = PhaseTime(0.5);
   const std::vector<contract::metric::Hint> hints = ReportHints(report);
@@ -357,7 +359,11 @@ TEST(FrameReportTest, ACheckpointBlockedOnIoFiresAndIsReported) {
   ASSERT_TRUE(line.has_value());
   EXPECT_NE(line->find(R"("checkpoints":[{"seconds":4.0,"bytes":65536,)"
                        R"("blocked_seconds":3.0,"major_faults":0,)"
-                       R"("read_bytes":0,"written_bytes":65536,)"),
+                       R"("read_bytes":0,"written_bytes":65536,)"
+                       R"("network_read_bytes":null,)"
+                       R"("network_written_bytes":null,)"
+                       R"("sampled_disk_blocked_seconds":0.0,)"
+                       R"("sampled_network_blocked_seconds":0.0}])"),
             std::string::npos)
       << *line;
   EXPECT_NE(line->find(R"("peak_rss_bytes":1073741824,"system":{)"),

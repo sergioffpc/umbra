@@ -11,7 +11,8 @@
 //    /proc/self/mountstats and /proc/fs/cifs/Stats, and parses each. It
 //    reads the cgroup's cpu.stat, cpu.max, cpu.pressure, memory.stat,
 //    memory.max and memory.pressure, /proc/meminfo without a memory limit,
-//    and umbra's affinity.
+//    and umbra's affinity. It takes the time the process's wait sampler
+//    has caught, which costs no read.
 // 3. The parsers split the text into lines, and each line into fields
 //    separated by spaces or tabs. A field that is not a number counts as
 //    0, so a line of a newer kernel's format still parses.
@@ -33,6 +34,7 @@
 
 #include "cgroup.h"
 #include "umbra/base/machine/network_mounts.h"
+#include "umbra/base/machine/wait_sampler.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::machine {
@@ -264,6 +266,10 @@ MachineSample MachineSampler::Sample() const {
     sample.disk.blocked = ParsePsiSomeTotal(*pressure);
   }
   sample.network_mounts = NetworkMounts();
+  if (const auto waits = ProcessWaitSampler().Read(); waits.has_value()) {
+    sample.disk.sampled_blocked = waits->disk;
+    sample.network_mounts.sampled_blocked = waits->network;
+  }
   sample.cpu = Cpu();
   sample.memory = Memory();
   return sample;

@@ -4,7 +4,9 @@
 // Checks the JSON objects of the frame statistics
 // (include/umbra/contract/metric/report_json.h). The tests check that a load
 // and a write give the bytes of the machine's network mounts, and null when the
-// machine has no network mount. They check that a checkpoint gives its IO
+// machine has no network mount. They check that a load, a write and a
+// checkpoint give the two sampled times blocked: null without a source, and
+// 0 when no sample caught a wait. They check that a checkpoint gives its IO
 // as a write does, and that a hint about a device names it.
 
 #include "umbra/contract/metric/report_json.h"
@@ -74,7 +76,55 @@ TEST(ReportJsonTest, ACheckpointGivesItsIoAsAWriteDoes) {
   EXPECT_EQ(Text(CheckpointOf(checkpoint)),
             R"({"seconds":4.0,"bytes":65536,"blocked_seconds":3.0,)"
             R"("major_faults":0,"read_bytes":0,"written_bytes":65536,)"
-            R"("network_read_bytes":null,"network_written_bytes":null})");
+            R"("network_read_bytes":null,"network_written_bytes":null,)"
+            R"("sampled_disk_blocked_seconds":null,)"
+            R"("sampled_network_blocked_seconds":null})");
+}
+
+// A load, a write and a checkpoint with a sampler's source and no wait
+// caught give 0 for both sampled times, not null.
+TEST(ReportJsonTest, SampledTimesAreZeroWhenNoSampleCaughtAWait) {
+  LoadStatistics load;
+  load.io.sampled_disk_blocked = PhaseTime(0.0);
+  load.io.sampled_network_blocked = PhaseTime(0.0);
+  WriteStatistics write;
+  write.io = load.io;
+  CheckpointWriteStatistics checkpoint;
+  checkpoint.io = load.io;
+  for (const std::string& text : {Text(LoadOf(load)), Text(WriteOf(write)),
+                                  Text(CheckpointOf(checkpoint))}) {
+    EXPECT_NE(text.find(R"("sampled_disk_blocked_seconds":0.0,)"
+                        R"("sampled_network_blocked_seconds":0.0)"),
+              std::string::npos)
+        << text;
+  }
+}
+
+// Without a source, as on a kernel that hides the threads' system calls,
+// both sampled times are null.
+TEST(ReportJsonTest, SampledTimesAreNullWithoutASource) {
+  for (const std::string& text :
+       {Text(LoadOf(LoadStatistics{})), Text(WriteOf(WriteStatistics{})),
+        Text(CheckpointOf(CheckpointWriteStatistics{}))}) {
+    EXPECT_NE(text.find(R"("sampled_disk_blocked_seconds":null,)"
+                        R"("sampled_network_blocked_seconds":null)"),
+              std::string::npos)
+        << text;
+  }
+}
+
+// The sampled times are seconds, each of its own resource.
+TEST(ReportJsonTest, AWriteGivesTheTimeSampledOnEachResource) {
+  WriteStatistics write;
+  write.io.blocked = PhaseTime(0.25);
+  write.io.sampled_disk_blocked = PhaseTime(1.5);
+  write.io.sampled_network_blocked = PhaseTime(0.5);
+  const std::string text = Text(WriteOf(write));
+  EXPECT_NE(text.find(R"("blocked_seconds":0.25,)"), std::string::npos) << text;
+  EXPECT_NE(text.find(R"("sampled_disk_blocked_seconds":1.5,)"
+                      R"("sampled_network_blocked_seconds":0.5)"),
+            std::string::npos)
+      << text;
 }
 
 TEST(ReportJsonTest, AHintAboutADeviceNamesItAfterItsRenderNode) {

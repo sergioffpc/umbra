@@ -158,6 +158,7 @@ umbra::base::machine::MachineSample ReadMachine() {
       .out = umbra::base::quantity::Bytes(link.sent_bytes),
       .blocked = std::chrono::duration_cast<std::chrono::microseconds>(
           link.send_stalled),
+      .sampled_blocked = std::nullopt,
   };
   sample.devices = umbra::base::machine::ReadLiveDevices();
   sample.host = kHost;
