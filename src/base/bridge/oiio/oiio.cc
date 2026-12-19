@@ -73,6 +73,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/rational.h"
 
 // open, read, fsync and close are POSIX's.
 #include <fcntl.h>
@@ -217,9 +218,10 @@ OIIO::ImageSpec SpecOf(const ExrImage& image) {
   }
   if (image.frames_per_second.has_value()) {
     // OpenImageIO's rational: two ints, the denominator's bits unsigned.
+    // A Rational's denominator is above 0, so its bits are the same.
     const std::array<std::uint32_t, 2> rational{
-        static_cast<std::uint32_t>(image.frames_per_second->numerator),
-        image.frames_per_second->denominator,
+        static_cast<std::uint32_t>(image.frames_per_second->Numerator()),
+        static_cast<std::uint32_t>(image.frames_per_second->Denominator()),
     };
     spec.attribute("framesPerSecond", OIIO::TypeRational, rational.data());
   }
@@ -327,20 +329,18 @@ std::optional<double> NumberAttribute(const OIIO::ImageSpec& spec,
   return std::nullopt;
 }
 
-// The framesPerSecond attribute of `spec`, if it has one with a
-// denominator above 0.
-std::optional<ExrRational> RateAttribute(const OIIO::ImageSpec& spec) {
+// The framesPerSecond attribute of `spec`, if it has one that a Rational
+// holds. OpenImageIO gives OpenEXR's unsigned denominator as the bits of an
+// int. A denominator of 2³¹ or more thus reads as negative. It is left out,
+// as a denominator of 0 is.
+std::optional<quantity::Rational> RateAttribute(const OIIO::ImageSpec& spec) {
   std::array<std::int32_t, 2> rational{};
   if (!spec.getattribute("framesPerSecond", OIIO::TypeRational,
                          OIIO::span<std::int32_t>(rational)) ||
-      rational.at(1) == 0) {
+      rational.at(1) <= 0) {
     return std::nullopt;
   }
-  // OpenEXR's denominator is unsigned: its bits are kept.
-  return ExrRational{
-      .numerator = rational.at(0),
-      .denominator = static_cast<std::uint32_t>(rational.at(1)),
-  };
+  return quantity::Rational(rational.at(0), rational.at(1));
 }
 
 // The header of `spec`, an OpenEXR file's first part.

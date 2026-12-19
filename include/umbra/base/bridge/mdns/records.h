@@ -5,7 +5,10 @@
 // that probe for, announce and withdraw a DNS-SD service instance. It
 // encodes the query that looks for the instances of a service type. It
 // decodes any mDNS message into umbra's plain types. The caller chooses the
-// service type. Nothing here touches the network:
+// service type. An address, a port and a host's name cross the bridge as
+// umbra's types (include/umbra/base/quantity/network.h). The bridge converts
+// them to the library's own inside: a sockaddr_in, a 16-bit integer and
+// text. Nothing here touches the network:
 // include/umbra/base/bridge/mdns/socket.h sends and receives the bytes. This
 // file owns umbra's account of mDNS and DNS-SD.
 //
@@ -93,7 +96,6 @@
 
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -106,6 +108,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -114,20 +117,6 @@ namespace umbra::base::bridge::mdns {
 // The largest mDNS message a machine sends or receives, in bytes of UDP
 // payload (RFC 6762, section 17).
 inline constexpr std::size_t kMaxMessageSize = 9000;
-
-// An IPv4 address, its octets in network order: 192.168.1.7 is
-// {192, 168, 1, 7}.
-struct Ipv4Address {
-  // The four octets, most significant first.
-  std::array<std::uint8_t, 4> octets{};
-
-  // Two addresses are equal when every octet is.
-  friend bool operator==(const Ipv4Address&, const Ipv4Address&) = default;
-};
-
-// Returns `address` in dotted decimal, such as "192.168.1.7", for messages
-// to people.
-[[nodiscard]] std::string ToString(Ipv4Address address);
 
 // One key=value string of a TXT record (RFC 6763, section 6.3).
 struct TxtEntry {
@@ -150,12 +139,12 @@ struct Instance {
   // The label of the machine that serves the instance: 1 to 63 bytes, no
   // dot. The host name is `<host>.local.`. The SRV record names it, and the
   // A records resolve it.
-  std::string host;
+  quantity::HostName host;
   // The TCP port of the service, which the SRV record gives.
-  std::uint16_t port = 0;
+  quantity::Port port{};
   // The IPv4 addresses of the host, one A record each in an announcement.
   // With none, the announcement holds no A record.
-  std::vector<Ipv4Address> addresses;
+  std::vector<quantity::Ipv4Address> addresses;
   // The strings of the TXT record, in order. With none, the TXT record
   // holds one empty string. RFC 6763 (section 6.1) requires that of an
   // instance with nothing to say.
@@ -257,15 +246,16 @@ struct PtrData {
 // choose among several servers of one name, since an instance has one.
 struct SrvData {
   // The TCP port of the service.
-  std::uint16_t port = 0;
-  // The host name that serves the instance, `<host>.local.`.
+  quantity::Port port{};
+  // The DNS name of the host that serves the instance, `<host>.local.`,
+  // as the message spells it.
   std::string target;
 };
 
 // The data of an A record.
 struct AData {
   // The address of the record's host name.
-  Ipv4Address address;
+  quantity::Ipv4Address address;
 };
 
 // The data of a TXT record.

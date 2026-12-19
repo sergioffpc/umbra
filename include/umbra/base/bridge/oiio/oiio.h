@@ -51,6 +51,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/rational.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -87,16 +88,6 @@ struct ExrLayer {
   std::span<const float> pixels;
 };
 
-// A rational number, numerator / denominator, as OpenEXR stores one. It
-// holds a rate such as 24000/1001 frames per second, which no float holds
-// exactly.
-struct ExrRational {
-  // It carries the number's sign. The denominator carries none.
-  std::int32_t numerator = 0;
-  // Always above 0.
-  std::uint32_t denominator = 1;
-};
-
 // A single-part scanline OpenEXR file, as WriteExr writes it.
 struct ExrImage {
   // The path of the file to write.
@@ -127,8 +118,9 @@ struct ExrImage {
   // time.
   std::optional<double> time_code;
   // Its framesPerSecond attribute: OpenEXR's standard rate of a sequence of
-  // frames. None writes no attribute.
-  std::optional<ExrRational> frames_per_second;
+  // frames. None writes no attribute. OpenEXR stores a rational as a signed
+  // numerator and an unsigned denominator, which the bridge converts to.
+  std::optional<quantity::Rational> frames_per_second;
 };
 
 // How WriteExr compresses a file's pixels, by OpenImageIO's name. ZIP is
@@ -169,8 +161,10 @@ struct ExrHeader {
   std::vector<std::string> layers;
   // Its USD time code, read from its frame attribute, if it has one.
   std::optional<double> time_code;
-  // Its framesPerSecond attribute, if it has one with a denominator above 0.
-  std::optional<ExrRational> frames_per_second;
+  // Its framesPerSecond attribute, if it has one that a Rational holds.
+  // OpenEXR's denominator is unsigned. So the attribute counts when its
+  // denominator is from 1 to 2³¹ − 1.
+  std::optional<quantity::Rational> frames_per_second;
 };
 
 // Reads the header of the first part of the OpenEXR file `file`, without
