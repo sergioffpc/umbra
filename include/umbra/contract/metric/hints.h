@@ -46,6 +46,10 @@
 //                    on a network mount or an other mount
 //   checkpoint-io    writing a checkpoint blocked on IO half its time or
 //                    more, under the same conditions as write-io
+//                    The time blocked on IO of these three rules is the
+//                    larger of the cgroup's PSI and the sampled time of
+//                    the resource the file is on
+//                    (base::machine::BlockedOn).
 //   device-throttled a device's clocks were slowed down, by heat or by its
 //                    power cap, 10% of its render time or more
 //   network-buffer   a render node's devices waited for a film of theirs
