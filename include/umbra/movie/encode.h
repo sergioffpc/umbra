@@ -57,6 +57,7 @@
 #include "umbra/base/bridge/ffmpeg/movie.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/rational.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -73,11 +74,11 @@ inline constexpr std::string_view kView = "ACES 2.0 - HDR 1000 nits (P3 D65)";
 // libaom's cq-level. At this level, a render's noise and gradients code
 // without visible blocks or banding. The movie is a fraction of the frames'
 // size.
-inline constexpr std::int32_t kQuality = 20;
+inline constexpr base::bridge::ffmpeg::Quality kQuality{20};
 
 // libaom's cpu-used. This search encodes several times faster than the
 // slowest one. The file is a few percent larger at the same quality.
-inline constexpr std::int32_t kSpeed = 6;
+inline constexpr base::bridge::ffmpeg::Speed kSpeed{6};
 
 // A sequence of frames, checked and ready to encode.
 struct Sequence {
@@ -91,9 +92,9 @@ struct Sequence {
   std::array<std::int32_t, 2> origin{};
   std::array<std::int32_t, 2> size{};
   // The width of a pixel over its height, as displayed.
-  base::bridge::ffmpeg::Rational sample_aspect_ratio;
+  base::quantity::Rational sample_aspect_ratio;
   // The movie's pictures per second.
-  base::bridge::ffmpeg::Rational frame_rate;
+  base::quantity::Rational frame_rate;
 };
 
 // Reads the sequence of `files`, the frames of one render product, given in
