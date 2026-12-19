@@ -8,4 +8,5 @@ umbra_add_module(
   signal_stack.cc
   thread_setup.cc
   DEPENDS
-  base::core)
+  base::core
+  base::quantity)

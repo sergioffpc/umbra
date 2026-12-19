@@ -29,7 +29,6 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -55,6 +54,7 @@
 #include "umbra/base/core/version.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/gpu/module.h"
@@ -188,19 +188,21 @@ void PrintDevices(const cli::ParsedCommand& global, const NodeDevices& node) {
 
 // The memory of `chosen`, a device of `hardware`, in bytes. It is the
 // memory of the device's NUMA node or GPU, or 0 when unknown.
-std::uint64_t MemoryOf(const devices::Hardware& hardware,
-                       const devices::RenderDevice& chosen) {
+base::quantity::Bytes MemoryOf(const devices::Hardware& hardware,
+                               const devices::RenderDevice& chosen) {
   if (chosen.kind == devices::DeviceKind::kCpu) {
     const auto cpus = std::ranges::find(hardware.cpus, chosen.index,
                                         &base::machine::CpuNode::node);
-    return cpus == hardware.cpus.end() ? 0 : cpus->memory_bytes;
+    return cpus == hardware.cpus.end() ? base::quantity::Bytes()
+                                       : cpus->memory_bytes;
   }
   if (!hardware.gpus.has_value()) {
-    return 0;
+    return {};
   }
   const auto gpu = std::ranges::find(hardware.gpus->gpus, chosen.index,
                                      &device::gpu::GpuDevice::ordinal);
-  return gpu == hardware.gpus->gpus.end() ? 0 : gpu->memory_bytes;
+  return gpu == hardware.gpus->gpus.end() ? base::quantity::Bytes()
+                                          : gpu->memory_bytes;
 }
 
 // The render node that `node` is, on `host`, as it joins. It holds each

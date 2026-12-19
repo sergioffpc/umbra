@@ -48,6 +48,7 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::umbra {
@@ -57,7 +58,6 @@ using ::umbra::base::diagnostic::LogLevel;
 using ::umbra::base::diagnostic::ProgressLine;
 using ::umbra::base::diagnostic::ProgressPhase;
 using ::umbra::base::diagnostic::ProgressRate;
-using ::umbra::base::diagnostic::SizeUnit;
 using ::umbra::diagnostics::ConfigureLogging;
 using ::umbra::diagnostics::ConfigureProgress;
 using ::umbra::diagnostics::LogSettings;
@@ -122,8 +122,8 @@ TEST_F(ProgressOutputTest, FinishedLineShowsCountsTimeAndSizes) {
       << Capture().Text();
   std::this_thread::sleep_for(milliseconds{20});
   const auto time = phase.Finish({
-      {.value = 1204, .noun = "prims", .unit = SizeUnit::kCount},
-      {.value = 33135820, .noun = "", .unit = SizeUnit::kBytes},
+      {.value = std::uint64_t{1204}, .noun = "prims"},
+      {.value = base::quantity::Bytes(33135820), .noun = ""},
   });
 
   const std::string text = Capture().Text();
@@ -494,7 +494,7 @@ base::machine::MachineSample HalfBusyGpu() {
                             .memory_used = base::quantity::Bytes(25),
                             .memory_total = base::quantity::Bytes(100),
                             .slowdown = std::nullopt,
-                            .busy = 0.5,
+                            .busy = base::quantity::Fraction(0.5F),
                             .throttled = std::nullopt,
                             .others = std::nullopt}},
       .heard = sample.time,

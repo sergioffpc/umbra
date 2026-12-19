@@ -94,8 +94,7 @@ void LogEncoded(const std::filesystem::path& file,
       base::diagnostic::FormatCount(encoded.written.pictures), sequence.layer,
       RateText(sequence.frame_rate), sequence.size.at(0), sequence.size.at(1),
       encoded.light_level.max_content_light_level,
-      encoded.light_level.max_frame_average_light_level,
-      base::diagnostic::FormatBytes(encoded.written.bytes));
+      encoded.light_level.max_frame_average_light_level, encoded.written.bytes);
 }
 
 // `directories`, each quoted, and separated by commas: "'a', 'b'".

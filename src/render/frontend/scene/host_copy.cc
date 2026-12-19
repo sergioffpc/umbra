@@ -16,65 +16,73 @@
 #include "umbra/render/frontend/scene/host_copy.h"
 
 #include <cstddef>
-#include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::scene {
 namespace {
 
+using ::umbra::base::quantity::Bytes;
+
 // The bytes of the elements of `array`.
 template <typename T>
-std::uint64_t BytesOf(const std::vector<T>& array) {
-  return array.size() * sizeof(T);
+Bytes BytesOf(const std::vector<T>& array) {
+  return base::quantity::BytesOf<T>(array.size());
+}
+
+// The bytes of the characters of `text`.
+Bytes TextBytes(std::string_view text) {
+  return base::quantity::BytesOf<char>(text.size());
 }
 
 // The bytes of the values of `primvar`, floats or integers.
-std::uint64_t ValueBytesOf(const Primvar& primvar) {
+Bytes ValueBytesOf(const Primvar& primvar) {
   return std::visit([](const auto& numbers) { return BytesOf(numbers); },
                     primvar.values);
 }
 
 // The bytes of the characters of `texture`'s strings.
-std::uint64_t BytesOf(const Texture& texture) {
-  return texture.file.size() + texture.color_space.size();
+Bytes BytesOf(const Texture& texture) {
+  return TextBytes(texture.file) + TextBytes(texture.color_space);
 }
 
 // The bytes that a parameter's value holds outside the Parameter, for a
 // type held inline. There are none.
 template <typename T>
-std::uint64_t HeapBytesOf(const T& /*value*/) {
-  return 0;
+Bytes HeapBytesOf(const T& /*value*/) {
+  return {};
 }
 
 // The bytes of a string parameter's characters.
-std::uint64_t HeapBytesOf(const std::string& text) { return text.size(); }
+Bytes HeapBytesOf(const std::string& text) { return TextBytes(text); }
 
 // The bytes of a texture parameter's strings.
-std::uint64_t HeapBytesOf(const Texture& texture) { return BytesOf(texture); }
+Bytes HeapBytesOf(const Texture& texture) { return BytesOf(texture); }
 
 // The bytes of an array parameter's elements.
 template <typename T>
-std::uint64_t HeapBytesOf(const std::vector<T>& array) {
+Bytes HeapBytesOf(const std::vector<T>& array) {
   return BytesOf(array);
 }
 
 // The bytes of a string array parameter: its strings and their characters.
-std::uint64_t HeapBytesOf(const std::vector<std::string>& texts) {
-  std::uint64_t bytes = BytesOf(texts);
+Bytes HeapBytesOf(const std::vector<std::string>& texts) {
+  Bytes bytes = BytesOf(texts);
   for (const std::string& text : texts) {
-    bytes += text.size();
+    bytes += TextBytes(text);
   }
   return bytes;
 }
 
 // The bytes `value` holds outside the Parameter: its characters, its
 // texture's strings, or its array's elements.
-std::uint64_t HeapBytesOf(const ParameterValue& value) {
+Bytes HeapBytesOf(const ParameterValue& value) {
   return std::visit([](const auto& held) { return HeapBytesOf(held); }, value);
 }
 
@@ -128,8 +136,8 @@ void AddBytes(std::span<const LightInstance> instances,
 }
 
 void AddBytes(const Light& light, contract::metric::HostCopyStatistics& bytes) {
-  std::uint64_t held =
-      sizeof(Light) + light.path.size() + BytesOf(light.tilt_factors);
+  Bytes held = base::quantity::BytesOf<Light>(1) + TextBytes(light.path) +
+               BytesOf(light.tilt_factors);
   if (const auto* const rect = std::get_if<Light::Rect>(&light.shape);
       rect != nullptr && rect->texture.has_value()) {
     held += BytesOf(*rect->texture);
@@ -137,7 +145,7 @@ void AddBytes(const Light& light, contract::metric::HostCopyStatistics& bytes) {
   if (const auto* const dome = std::get_if<Light::Dome>(&light.shape);
       dome != nullptr) {
     held += BytesOf(dome->portals) +
-            (dome->texture.has_value() ? BytesOf(*dome->texture) : 0U);
+            (dome->texture.has_value() ? BytesOf(*dome->texture) : Bytes());
   }
   if (light.ies_profile.has_value()) {
     const IesProfile& profile = *light.ies_profile;
@@ -153,22 +161,22 @@ void AddBytes(const Light& light, contract::metric::HostCopyStatistics& bytes) {
 
 void AddBytes(const Camera& camera,
               contract::metric::HostCopyStatistics& bytes) {
-  bytes.cameras +=
-      sizeof(Camera) + camera.path.size() + BytesOf(camera.camera_to_world);
+  bytes.cameras += base::quantity::BytesOf<Camera>(1) + TextBytes(camera.path) +
+                   BytesOf(camera.camera_to_world);
 }
 
 void AddBytes(const MaterialNetwork& network,
               contract::metric::HostCopyStatistics& bytes) {
-  std::uint64_t held = network.path.size() + BytesOf(network.nodes) +
-                       network.surface.name.size();
+  Bytes held = TextBytes(network.path) + BytesOf(network.nodes) +
+               TextBytes(network.surface.name);
   for (const MaterialNode& node : network.nodes) {
-    held += node.name.size() + node.shader.size() + BytesOf(node.parameters) +
-            BytesOf(node.connections);
+    held += TextBytes(node.name) + TextBytes(node.shader) +
+            BytesOf(node.parameters) + BytesOf(node.connections);
     for (const Parameter& parameter : node.parameters) {
-      held += parameter.name.size() + HeapBytesOf(parameter.value);
+      held += TextBytes(parameter.name) + HeapBytesOf(parameter.value);
     }
     for (const Connection& connection : node.connections) {
-      held += connection.input.size() + connection.output.size();
+      held += TextBytes(connection.input) + TextBytes(connection.output);
     }
   }
   bytes.materials += held;

@@ -24,7 +24,9 @@
 #include "umbra/network/discovery/browser.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <random>
@@ -35,6 +37,7 @@
 
 #include "names.h"
 #include "umbra/base/bridge/mdns/records.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery {
@@ -57,13 +60,16 @@ constexpr milliseconds kMaxFirstQuery{120};
 // queries. The time doubles after each query (section 5.2).
 constexpr seconds kFirstQueryInterval{1};
 constexpr hours kMaxQueryInterval{1};
-// The refresh queries of a record (section 5.2). The first goes at 80% of
-// the TTL, then one every 5% up to 95%. kPercent turns a percent into a
-// fraction.
+// The refresh queries of a record (section 5.2): the share of the TTL at
+// which each goes. The first goes at 80% of the TTL, then one every 5% up to
+// 95%.
 constexpr int kRefreshes = 4;
-constexpr int kFirstRefreshPercent = 80;
-constexpr int kRefreshStepPercent = 5;
-constexpr int kPercent = 100;
+constexpr std::array<base::quantity::Fraction, kRefreshes> kRefreshShares{
+    base::quantity::Fraction(0.80F),
+    base::quantity::Fraction(0.85F),
+    base::quantity::Fraction(0.90F),
+    base::quantity::Fraction(0.95F),
+};
 // The wait after the first failed try to connect, and the longest wait. The
 // wait doubles after each failed try
 // (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
@@ -261,9 +267,10 @@ Clock::time_point Browser::RefreshDue() const {
   if (!known_.has_value() || known_->refreshes >= kRefreshes) {
     return Clock::time_point::max();
   }
-  const int percent =
-      kFirstRefreshPercent + (kRefreshStepPercent * known_->refreshes);
-  return known_->heard + (known_->ttl * percent / kPercent);
+  const base::quantity::Fraction share =
+      kRefreshShares.at(static_cast<std::size_t>(known_->refreshes));
+  return known_->heard + std::chrono::duration_cast<Clock::duration>(
+                             known_->ttl * double{share.Value()});
 }
 
 std::optional<CoordinatorNode> Browser::UsableCoordinatorNode() const {

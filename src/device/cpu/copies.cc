@@ -34,7 +34,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -42,6 +41,7 @@
 #include <variant>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 
@@ -233,7 +233,7 @@ std::span<std::byte> Storage::NewChunk(std::size_t size) {
                 contract::prim::kBufferAlignment);
   const Chunk& chunk =
       chunks_.emplace_back(std::make_unique_for_overwrite<ChunkBytes>(size));
-  bytes_ += size;
+  bytes_ += base::quantity::Bytes(size);
   // SAFETY: the chunk just allocated holds `size` bytes.
   UMBRA_UNSAFE_BUFFER_BEGIN
   return {chunk.get(), size};
@@ -263,16 +263,16 @@ void Storage::Clear() {
   chunks_.clear();
   open_ = {};
   open_size_ = 0;
-  bytes_ = 0;
+  bytes_ = {};
 }
 
-std::uint64_t BytesOf(const PrototypeCopy& copy) {
+base::quantity::Bytes BytesOf(const PrototypeCopy& copy) {
   return copy.path.bytes() + copy.placement.bytes() + copy.points.bytes() +
          copy.topology.bytes() + copy.primvars.bytes() + copy.materials.bytes();
 }
 
-std::uint64_t CopyPrototype(const contract::prim::Prototype& prototype,
-                            PrototypeCopy& copy) {
+base::quantity::Bytes CopyPrototype(const contract::prim::Prototype& prototype,
+                                    PrototypeCopy& copy) {
   copy.path.Clear();
   copy.view.id = prototype.id;
   copy.view.path = copy.path.Keep(prototype.path);
@@ -285,12 +285,12 @@ std::uint64_t CopyPrototype(const contract::prim::Prototype& prototype,
   return BytesOf(copy);
 }
 
-std::uint64_t UpdatePrototype(const contract::prim::UpdatedPrototype& updated,
-                              PrototypeCopy& copy) {
+base::quantity::Bytes UpdatePrototype(
+    const contract::prim::UpdatedPrototype& updated, PrototypeCopy& copy) {
   const contract::prim::Prototype& prototype = updated.prototype;
   // Each group copied starts from a cleared storage. So its bytes after the
   // copy are those copied.
-  std::uint64_t copied = 0;
+  base::quantity::Bytes copied;
   if (HasAny(updated.changes, ChangeFlags::kTopology)) {
     CopyTopology(prototype, copy);
     copied += copy.topology.bytes();

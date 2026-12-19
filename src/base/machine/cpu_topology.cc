@@ -49,14 +49,12 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::machine {
 namespace {
 
 namespace fs = std::filesystem;
-
-// Bytes per K in sysfs sizes and per kB in meminfo: both are binary.
-constexpr std::uint64_t kKibibyte = 1024;
 
 // Returns a file's content without its trailing whitespace. It returns
 // nothing when the file cannot be read.
@@ -95,17 +93,18 @@ std::optional<int> ReadInt(const fs::path& path) {
   });
 }
 
-// Parses a sysfs cache size ("32K", "16384K", "1M") into bytes. No text,
-// as for a cache whose size sysfs omits, gives 0.
-std::uint64_t ParseCacheSize(std::string_view text) {
+// Parses a sysfs cache size ("32K", "16384K", "1M"). Its K and M are
+// binary: a KiB and a MiB. No text, as for a cache whose size sysfs omits,
+// gives 0.
+quantity::Bytes ParseCacheSize(std::string_view text) {
   const std::uint64_t value = ParseNumber(text).value_or(0);
   if (text.ends_with('K')) {
-    return value * kKibibyte;
+    return quantity::kKiB * value;
   }
   if (text.ends_with('M')) {
-    return value * kKibibyte * kKibibyte;
+    return quantity::kMiB * value;
   }
-  return value;
+  return quantity::Bytes(value);
 }
 
 // Parses a sysfs cache type ("Data", "Instruction", "Unified"). Any other
@@ -158,7 +157,7 @@ struct CpuCache {
   // See CacheLevel::type.
   CacheType type = CacheType::kUnified;
   // See CacheLevel::size_bytes.
-  std::uint64_t size_bytes = 0;
+  quantity::Bytes size_bytes{0};
   // The logical CPUs sharing this instance, as sysfs's shared_cpu_list
   // ("0-3,32-35"). Equal strings on two cores mean the same instance.
   std::string shared_cpus;
@@ -370,27 +369,26 @@ std::map<int, std::string> CpuModels(const fs::path& root) {
   return models;
 }
 
-// Returns the MemTotal of a meminfo file in bytes. The file gives it in kB,
-// which are kibibytes. It returns 0 when the file or the line is missing.
-std::uint64_t MemTotal(const fs::path& meminfo) {
+// Returns the MemTotal of a meminfo file. The file gives it in kB, which
+// are kibibytes. It returns 0 when the file or the line is missing.
+quantity::Bytes MemTotal(const fs::path& meminfo) {
   const std::string text = ReadText(meminfo).value_or("");
   const std::size_t label = text.find("MemTotal:");
   if (label == std::string::npos) {
-    return 0;
+    return {};
   }
   std::string_view value = std::string_view(text).substr(label + 9);
   value.remove_prefix(std::min(value.find_first_not_of(' '), value.size()));
-  return ParseNumber(value).value_or(0) * kKibibyte;
+  return quantity::kKiB * ParseNumber(value).value_or(0);
 }
 
-// Returns the memory of node `node` in bytes: its own meminfo's MemTotal.
-// A node with no meminfo, on a machine with no NUMA in sysfs, gives the
-// machine's.
-std::uint64_t NodeMemory(const fs::path& root, int node) {
-  const std::uint64_t memory =
+// Returns the memory of node `node`: its own meminfo's MemTotal. A node
+// with no meminfo, on a machine with no NUMA in sysfs, gives the machine's.
+quantity::Bytes NodeMemory(const fs::path& root, int node) {
+  const quantity::Bytes memory =
       MemTotal(root / "sys/devices/system/node" /
                ("node" + std::to_string(node)) / "meminfo");
-  return memory != 0 ? memory : MemTotal(root / "proc/meminfo");
+  return memory != quantity::Bytes() ? memory : MemTotal(root / "proc/meminfo");
 }
 
 // A core of a node: its key and the caches of its first thread.
@@ -420,8 +418,8 @@ std::vector<NodeCore> CoresOf(const fs::path& root,
 // Returns the level, type and size of each cache. Two cores with the same
 // signature are alike. Level and type pack into one key, level · 4 + type.
 // The 4 fits, as CacheType has 3 values.
-std::vector<std::pair<int, std::uint64_t>> SignatureOf(const NodeCore& core) {
-  std::vector<std::pair<int, std::uint64_t>> signature;
+std::vector<std::pair<int, quantity::Bytes>> SignatureOf(const NodeCore& core) {
+  std::vector<std::pair<int, quantity::Bytes>> signature;
   signature.reserve(core.caches.size());
   for (const CpuCache& cache : core.caches) {
     signature.emplace_back((cache.level * 4) + static_cast<int>(cache.type),
@@ -474,7 +472,7 @@ std::vector<CacheLevel> GroupCaches(const CoreMap& core_map,
 // core.
 std::vector<CoreGroup> GroupCores(const CoreMap& core_map,
                                   const std::vector<NodeCore>& cores) {
-  std::vector<std::vector<std::pair<int, std::uint64_t>>> signatures;
+  std::vector<std::vector<std::pair<int, quantity::Bytes>>> signatures;
   std::vector<std::vector<NodeCore>> groups;
   for (const NodeCore& core : cores) {
     const auto signature = SignatureOf(core);
@@ -513,9 +511,11 @@ CpuNode ReadNode(const fs::path& root, int node, const std::vector<int>& cpus,
       .cores = static_cast<int>(cores.size()),
       .threads = static_cast<int>(cpus.size()),
       .memory_bytes = NodeMemory(root, node),
-      .cache_line_bytes = ReadInt(CpuDirectory(root, cpus.front()) /
-                                  "cache/index0/coherency_line_size")
-                              .value_or(0),
+      .cache_line_bytes =
+          quantity::Bytes(ReadText(CpuDirectory(root, cpus.front()) /
+                                   "cache/index0/coherency_line_size")
+                              .and_then(ParseNumber)
+                              .value_or(0)),
       .core_groups = GroupCores(core_map, cores),
   };
 }

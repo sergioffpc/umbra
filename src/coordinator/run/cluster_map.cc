@@ -20,7 +20,6 @@
 #include "umbra/coordinator/run/cluster_map.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -33,6 +32,8 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/quantity/apportion.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -42,18 +43,10 @@
 namespace umbra::coordinator::run {
 namespace {
 
-// The seats of a whole percentage, for Hamilton's method.
-constexpr std::uint64_t kPercent = 100;
-
-// `part` as a whole percentage of `whole`. 0 when `whole` is empty.
-std::uint64_t PercentOf(contract::metric::PhaseTime part,
-                        contract::metric::PhaseTime whole) {
-  if (whole.count() <= 0.0) {
-    return 0;
-  }
-  return static_cast<std::uint64_t>(
-      std::llround(std::max(part.count(), 0.0) / whole.count() *
-                   static_cast<double>(kPercent)));
+// The share `part` is of `whole`. 0 when `whole` is empty.
+base::quantity::Fraction ShareOf(contract::metric::PhaseTime part,
+                                 contract::metric::PhaseTime whole) {
+  return base::quantity::ShareOf(part.count(), whole.count());
 }
 
 // `passes` per second of `time`. None when `time` is 0.
@@ -83,6 +76,9 @@ struct DeviceSums {
 struct NodeSums {
   // The render node's row so far.
   RenderNodeRow row;
+  // The hundredths of the render's passes that Hamilton's method gives the
+  // render node. Its devices split them.
+  std::uint64_t seats = 0;
   // The render node's devices, as the map gathers them.
   std::vector<DeviceSums> devices;
   // The sum of the render node's sync over the frames it sent figures of.
@@ -200,12 +196,13 @@ RenderNodeRow Finished(NodeSums sums) {
   const std::vector<std::uint64_t> passes =
       base::quantity::Apportion(reported, whole, row.passes);
   const std::vector<std::uint64_t> of_render =
-      base::quantity::Apportion(reported, whole, row.percent);
+      base::quantity::Apportion(reported, whole, sums.seats);
   for (std::size_t index = 0; index < sums.devices.size(); ++index) {
     DeviceRow& device =
         row.devices.emplace_back(std::move(sums.devices.at(index).row));
     device.passes = passes.at(index);
-    device.percent_of_render = of_render.at(index);
+    device.share_of_render =
+        base::quantity::FromHundredths(of_render.at(index));
   }
   return row;
 }
@@ -236,22 +233,21 @@ std::string SatOutText(const RenderNodeRow& row) {
 // names the render node. Each figure follows on an indented line of its own.
 std::string NodeLines(const RenderNodeRow& row) {
   std::string lines = std::format(
-      "  {}, {} {}{}\n    passes: {} ({}%), {}\n", row.Name(),
+      "  {}, {} {}{}\n    passes: {} ({:.0}), {}\n", row.Name(),
       base::diagnostic::FormatCount(row.devices.size()),
       base::diagnostic::Plural(row.devices.size(), "device", "devices"),
       row.lost == RenderNodeRow::Lost::kYes ? ", lost" : "",
-      base::diagnostic::FormatCount(row.passes), row.percent,
+      base::diagnostic::FormatCount(row.passes), row.share,
       RateText(row.Rate()));
   if (row.frames_with_figures > 0) {
     lines += std::format(
         "    per frame: sync {}, commit {}\n"
         "    peak RSS: {}, {} at most on a device\n"
-        "    waiting: {} ({}%)\n",
+        "    waiting: {} ({:.0})\n",
         base::diagnostic::FormatDuration(row.sync),
-        base::diagnostic::FormatDuration(row.commit),
-        base::diagnostic::FormatBytes(row.peak_rss_bytes),
-        base::diagnostic::FormatBytes(row.largest_held_bytes),
-        base::diagnostic::FormatDuration(row.Waiting()), row.WaitingPercent());
+        base::diagnostic::FormatDuration(row.commit), row.peak_rss_bytes,
+        row.largest_held_bytes, base::diagnostic::FormatDuration(row.Waiting()),
+        row.WaitingShare());
   } else {
     lines += "    figures: none\n";
   }
@@ -277,20 +273,20 @@ std::string DeviceLine(const DeviceRow& device, const RenderNodeRow& node) {
   if (node.frames_with_figures == 0 || !IsSplit(node)) {
     return std::format("    {}: no figures of its passes\n", name);
   }
-  return std::format("    {}: {} {} ({}%), {}, waiting {} ({}%)\n", name,
+  return std::format("    {}: {} {} ({:.0}), {}, waiting {} ({:.0})\n", name,
                      base::diagnostic::FormatCount(device.passes),
                      base::diagnostic::Plural(device.passes, "pass", "passes"),
-                     device.percent_of_render, RateText(device.Rate()),
+                     device.share_of_render, RateText(device.Rate()),
                      base::diagnostic::FormatDuration(device.waiting),
-                     device.WaitingPercent());
+                     device.WaitingShare());
 }
 
 }  // namespace
 
 std::optional<double> DeviceRow::Rate() const { return RateOf(passes, time); }
 
-std::uint64_t DeviceRow::WaitingPercent() const {
-  return PercentOf(waiting, time);
+base::quantity::Fraction DeviceRow::WaitingShare() const {
+  return ShareOf(waiting, time);
 }
 
 std::string RenderNodeRow::Name() const {
@@ -309,12 +305,12 @@ contract::metric::PhaseTime RenderNodeRow::Waiting() const {
   return waiting;
 }
 
-std::uint64_t RenderNodeRow::WaitingPercent() const {
+base::quantity::Fraction RenderNodeRow::WaitingShare() const {
   contract::metric::PhaseTime time{};
   for (const DeviceRow& device : devices) {
     time += device.time;
   }
-  return PercentOf(Waiting(), time);
+  return ShareOf(Waiting(), time);
 }
 
 ClusterMap ClusterMapOf(std::span<const FrameReport> frames) {
@@ -331,11 +327,12 @@ ClusterMap ClusterMapOf(std::span<const FrameReport> frames) {
     passes.push_back(node.row.passes);
     map.passes += node.row.passes;
   }
-  const std::vector<std::uint64_t> percents =
-      base::quantity::Apportion(passes, map.passes, kPercent);
+  const std::vector<std::uint64_t> seats = base::quantity::Apportion(
+      passes, map.passes, base::quantity::kHundredths);
   for (std::size_t index = 0; index < nodes.size(); ++index) {
     NodeSums& node = nodes.at(index);
-    node.row.percent = percents.at(index);
+    node.seats = seats.at(index);
+    node.row.share = base::quantity::FromHundredths(node.seats);
     map.render_nodes.push_back(Finished(std::move(node)));
   }
   return map;

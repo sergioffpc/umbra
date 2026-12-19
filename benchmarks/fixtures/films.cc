@@ -25,6 +25,8 @@
 #include <string>
 #include <vector>
 
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/image.h"
 
@@ -89,14 +91,14 @@ std::vector<contract::product::FilmVar> FilmVarsOver(
   return vars;
 }
 
-bool Affordable(std::uint64_t bytes) {
+bool Affordable(base::quantity::Bytes bytes) {
   std::ifstream meminfo("/proc/meminfo");
   std::string key;
   std::uint64_t kibibytes = 0;
   std::string unit;
   while (meminfo >> key >> kibibytes >> unit) {
     if (key == "MemAvailable:") {
-      return bytes <= kibibytes * 1024 / 2;
+      return bytes <= kibibytes * base::quantity::kKiB / 2U;
     }
   }
   return true;
@@ -126,13 +128,15 @@ double CopyRate(std::span<const std::span<const float>> films,
   return static_cast<double>(bytes) / *median;
 }
 
-void ReportMergeRates(benchmark::State& state, std::uint64_t bytes,
+void ReportMergeRates(benchmark::State& state, base::quantity::Bytes bytes,
                       std::chrono::duration<double> loop, double copy_rate) {
   const auto iterations = static_cast<double>(state.iterations());
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
-                          static_cast<std::int64_t>(bytes));
-  const double rate = iterations * static_cast<double>(bytes) / loop.count();
-  state.counters["roofline"] = benchmark::Counter(100.0 * rate / copy_rate);
+                          static_cast<std::int64_t>(bytes.Value()));
+  const double rate =
+      iterations * static_cast<double>(bytes.Value()) / loop.count();
+  state.counters["roofline"] =
+      benchmark::Counter(base::quantity::kHundredths * rate / copy_rate);
 }
 
 }  // namespace umbra::fixtures

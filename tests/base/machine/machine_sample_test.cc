@@ -119,7 +119,7 @@ TEST(ParseMemoryMax, GivesNoneWithoutALimit) {
 TEST(ParseMemTotal, GivesTheMachinesMemory) {
   EXPECT_EQ(ParseMemTotal("MemTotal:       32768000 kB\n"
                           "MemFree:         1000000 kB\n"),
-            quantity::Bytes(std::uint64_t{32768000} * 1024));
+            std::uint64_t{32768000} * quantity::kKiB);
   EXPECT_FALSE(ParseMemTotal("MemFree: 1 kB\n").has_value());
 }
 

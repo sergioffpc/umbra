@@ -38,13 +38,15 @@
 #include "umbra/base/machine/network_mounts.h"
 #include "umbra/base/machine/thread_wait.h"
 #include "umbra/base/machine/wait_sampler.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 
 namespace umbra::base::machine {
 namespace {
 
-// The bytes of a block of ru_inblock and ru_oublock, whatever the device's
+// The size of a block of ru_inblock and ru_oublock, whatever the device's
 // own block size.
-constexpr std::uint64_t kBlockBytes = 512;
+constexpr quantity::Bytes kBlock(512);
 
 // Returns the io.pressure file of umbra's cgroup, or empty when umbra has
 // no cgroup v2.
@@ -93,15 +95,13 @@ std::string FormatIoFigures(const IoFigures& figures) {
       "blocked on IO {}; {} major faults, {} read, {} written",
       figures.blocked.has_value() ? diagnostic::FormatDuration(*figures.blocked)
                                   : std::string("unknown"),
-      diagnostic::FormatCount(figures.major_faults),
-      diagnostic::FormatBytes(figures.read_bytes),
-      diagnostic::FormatBytes(figures.written_bytes));
+      diagnostic::FormatCount(figures.major_faults), figures.read_bytes,
+      figures.written_bytes);
   if (figures.network_read_bytes.has_value() &&
       figures.network_written_bytes.has_value()) {
     line += std::format(
         "; {} read from network mounts, {} written to network mounts",
-        diagnostic::FormatBytes(*figures.network_read_bytes),
-        diagnostic::FormatBytes(*figures.network_written_bytes));
+        *figures.network_read_bytes, *figures.network_written_bytes);
   }
   return line;
 }
@@ -116,17 +116,17 @@ IoFigures IoMeter::Read() const {
   IoFigures figures{
       .blocked = std::nullopt,
       .major_faults = Growth(start_.major_faults, end.major_faults),
-      .read_bytes = Growth(start_.read_blocks, end.read_blocks) * kBlockBytes,
+      .read_bytes = kBlock * Growth(start_.read_blocks, end.read_blocks),
       .written_bytes =
-          Growth(start_.written_blocks, end.written_blocks) * kBlockBytes,
+          kBlock * Growth(start_.written_blocks, end.written_blocks),
       .network_read_bytes = std::nullopt,
       .network_written_bytes = std::nullopt,
       .sampled_disk_blocked = std::nullopt,
       .sampled_network_blocked = std::nullopt,
   };
   if (const auto network = NetworkGrowth(start_.network, end.network)) {
-    figures.network_read_bytes = network->read.Value();
-    figures.network_written_bytes = network->written.Value();
+    figures.network_read_bytes = network->read;
+    figures.network_written_bytes = network->written;
   }
   if (start_.stalled_us.has_value() && end.stalled_us.has_value()) {
     figures.blocked =

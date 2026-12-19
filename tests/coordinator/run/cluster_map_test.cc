@@ -27,7 +27,9 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <format>
 #include <numeric>
 #include <optional>
 #include <string>
@@ -37,6 +39,9 @@
 #include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "stage_render.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -48,6 +53,9 @@
 namespace umbra::coordinator::run {
 namespace {
 
+using base::quantity::Bytes;
+using base::quantity::Fraction;
+using base::quantity::FromHundredths;
 using contract::metric::DeviceKind;
 using contract::metric::PhaseTime;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
@@ -74,8 +82,8 @@ struct Did {
 // RSS is `rss` bytes, and each device holds `held` bytes.
 RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
                        const std::vector<Did>& did, double sync = 1.0,
-                       double commit = 0.5, std::uint64_t rss = 0,
-                       std::uint64_t held = 0) {
+                       double commit = 0.5, Bytes rss = Bytes(),
+                       Bytes held = Bytes()) {
   RenderNodeFrame node;
   node.number = number;
   node.host = std::move(host);
@@ -89,7 +97,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
     const std::string name =
         contract::metric::DeviceName(DeviceKind::kCpu, static_cast<int>(index));
     node.devices.push_back(
-        {.name = name, .kind = DeviceKind::kCpu, .memory_bytes = 0});
+        {.name = name, .kind = DeviceKind::kCpu, .memory_bytes = Bytes()});
     figures.devices.push_back({
         .name = name,
         .fit = contract::metric::CommitFit::kFits,
@@ -120,13 +128,21 @@ FrameReport FrameOf(std::uint32_t frame, double time_code, double seconds,
   return report;
 }
 
-// Returns the sum of the percentages that `percent` reads from each of
-// `rows`.
-template <typename Rows, typename Percent>
-std::uint64_t SumOf(const Rows& rows, Percent percent) {
-  return std::accumulate(
-      rows.begin(), rows.end(), std::uint64_t{0},
-      [&](std::uint64_t sum, const auto& row) { return sum + percent(row); });
+// Returns the whole hundredths of `share`. The map holds its shares of
+// the passes in whole hundredths.
+std::uint64_t WholeHundredthsOf(Fraction share) {
+  return static_cast<std::uint64_t>(std::lround(
+      static_cast<double>(share.Value()) * base::quantity::kHundredths));
+}
+
+// Returns the sum, in hundredths, of the shares that `share` reads from
+// each of `rows`.
+template <typename Rows, typename Share>
+std::uint64_t SumOf(const Rows& rows, Share share) {
+  return std::accumulate(rows.begin(), rows.end(), std::uint64_t{0},
+                         [&](std::uint64_t sum, const auto& row) {
+                           return sum + WholeHundredthsOf(share(row));
+                         });
 }
 
 // The render nodes' percentages add up to 100%. Three render nodes of a
@@ -140,11 +156,11 @@ TEST(ClusterMapTest, TheRenderNodesPercentagesAddUpTo100) {
   const ClusterMap map = ClusterMapOf(frames);
   EXPECT_EQ(map.passes, 3U);
   ASSERT_EQ(map.render_nodes.size(), 3U);
-  EXPECT_EQ(map.render_nodes.at(0).percent, 34U);
-  EXPECT_EQ(map.render_nodes.at(1).percent, 33U);
-  EXPECT_EQ(map.render_nodes.at(2).percent, 33U);
+  EXPECT_EQ(map.render_nodes.at(0).share, FromHundredths(34));
+  EXPECT_EQ(map.render_nodes.at(1).share, FromHundredths(33));
+  EXPECT_EQ(map.render_nodes.at(2).share, FromHundredths(33));
   EXPECT_EQ(SumOf(map.render_nodes,
-                  [](const RenderNodeRow& row) { return row.percent; }),
+                  [](const RenderNodeRow& row) { return row.share; }),
             100U);
 }
 
@@ -163,16 +179,16 @@ TEST(ClusterMapTest, EachRenderNodesDevicesPercentagesAddUpToItsOwn) {
   const ClusterMap map = ClusterMapOf(frames);
   ASSERT_EQ(map.render_nodes.size(), 2U);
   const RenderNodeRow& node = map.render_nodes.at(0);
-  EXPECT_EQ(node.percent, 75U);
+  EXPECT_EQ(node.share, FromHundredths(75));
   ASSERT_EQ(node.devices.size(), 3U);
-  EXPECT_EQ(node.devices.at(0).percent_of_render, 50U);
-  EXPECT_EQ(node.devices.at(1).percent_of_render, 13U);
-  EXPECT_EQ(node.devices.at(2).percent_of_render, 12U);
+  EXPECT_EQ(node.devices.at(0).share_of_render, FromHundredths(50));
+  EXPECT_EQ(node.devices.at(1).share_of_render, FromHundredths(13));
+  EXPECT_EQ(node.devices.at(2).share_of_render, FromHundredths(12));
   for (const RenderNodeRow& row : map.render_nodes) {
     EXPECT_EQ(
         SumOf(row.devices,
-              [](const DeviceRow& device) { return device.percent_of_render; }),
-        row.percent)
+              [](const DeviceRow& device) { return device.share_of_render; }),
+        WholeHundredthsOf(row.share))
         << row.host;
   }
 }
@@ -204,16 +220,16 @@ TEST(ClusterMapTest, ARenderNodeLostMidFrameKeepsThePassesFoldedFromItsFilms) {
   const RenderNodeRow& node = map.render_nodes.at(0);
   EXPECT_EQ(node.lost, RenderNodeRow::Lost::kYes);
   EXPECT_EQ(node.passes, 12U);
-  EXPECT_EQ(node.percent, 38U);
+  EXPECT_EQ(node.share, FromHundredths(38));
   EXPECT_EQ(map.render_nodes.at(1).passes, 20U);
-  EXPECT_EQ(map.render_nodes.at(1).percent, 62U);
+  EXPECT_EQ(map.render_nodes.at(1).share, FromHundredths(62));
   EXPECT_EQ(map.render_nodes.at(1).lost, RenderNodeRow::Lost::kNo);
   ASSERT_EQ(node.devices.size(), 2U);
   EXPECT_EQ(node.devices.at(0).passes, 9U);
   EXPECT_EQ(node.devices.at(1).passes, 3U);
-  EXPECT_EQ(node.devices.at(0).percent_of_render +
-                node.devices.at(1).percent_of_render,
-            node.percent);
+  EXPECT_EQ(WholeHundredthsOf(node.devices.at(0).share_of_render) +
+                WholeHundredthsOf(node.devices.at(1).share_of_render),
+            WholeHundredthsOf(node.share));
 }
 
 // Rates and waits are over the time each device and render node takes
@@ -229,14 +245,14 @@ TEST(ClusterMapTest, ARenderNodeLostMidFrameKeepsThePassesFoldedFromItsFilms) {
 TEST(ClusterMapTest, RatesAndWaitsAreOverTheTimeEachTookPart) {
   RenderNodeFrame first =
       NodeOf(1, "render-01", {{.passes = 10, .seconds = 9.0, .waiting = 1.0}},
-             2.0, 1.0, 1000, 300);
+             2.0, 1.0, Bytes(1000), Bytes(300));
   first.figures->devices.at(0).waiting = PhaseTime(3.0);
   const std::vector<FrameReport> frames{
       FrameOf(0, 1001.0, 10.0, {first}),
       FrameOf(1, 1002.0, 10.0,
               {NodeOf(1, "render-01",
                       {{.passes = 20, .seconds = 13.0, .waiting = 1.0}}, 4.0,
-                      3.0, 2000, 200)}),
+                      3.0, Bytes(2000), Bytes(200))}),
   };
   const ClusterMap map = ClusterMapOf(frames);
   ASSERT_EQ(map.render_nodes.size(), 1U);
@@ -246,8 +262,8 @@ TEST(ClusterMapTest, RatesAndWaitsAreOverTheTimeEachTookPart) {
   EXPECT_DOUBLE_EQ(*node.Rate(), 1.25);
   EXPECT_EQ(node.sync, PhaseTime(3.0));
   EXPECT_EQ(node.commit, PhaseTime(2.0));
-  EXPECT_EQ(node.peak_rss_bytes, 2000U);
-  EXPECT_EQ(node.largest_held_bytes, 300U);
+  EXPECT_EQ(node.peak_rss_bytes, Bytes(2000));
+  EXPECT_EQ(node.largest_held_bytes, Bytes(300));
   ASSERT_EQ(node.devices.size(), 1U);
   const DeviceRow& device = node.devices.at(0);
   EXPECT_EQ(device.name, "cpu0");
@@ -255,11 +271,11 @@ TEST(ClusterMapTest, RatesAndWaitsAreOverTheTimeEachTookPart) {
   EXPECT_EQ(device.passes, 30U);
   EXPECT_EQ(device.time, PhaseTime(24.0));
   EXPECT_EQ(device.waiting, PhaseTime(4.0));
-  EXPECT_EQ(device.WaitingPercent(), 17U);
+  EXPECT_EQ(std::format("{:.0}", device.WaitingShare()), "17%");
   ASSERT_TRUE(device.Rate().has_value());
   EXPECT_DOUBLE_EQ(*device.Rate(), 1.25);
   EXPECT_EQ(node.Waiting(), PhaseTime(4.0));
-  EXPECT_EQ(node.WaitingPercent(), 17U);
+  EXPECT_EQ(std::format("{:.0}", node.WaitingShare()), "17%");
 }
 
 // The map names the frames a device sits out. One of a render node's two
@@ -294,7 +310,7 @@ TEST(ClusterMapTest, ItsLinesShowEachRenderNodeAndItsDevicesUnderIt) {
       {NodeOf(1, "render-01",
               {{.passes = 2, .seconds = 10.0, .waiting = 1.0},
                {.passes = 1, .seconds = 10.0}},
-              2.0, 0.5, std::uint64_t{3} << 30U, std::uint64_t{1} << 30U),
+              2.0, 0.5, 3U * base::quantity::kGiB, base::quantity::kGiB),
        lost})};
   const std::string text = ClusterMapText(ClusterMapOf(frames));
   EXPECT_EQ(text.rfind("Cluster map: 4 passes on 2 render nodes\n", 0), 0U)
@@ -302,7 +318,7 @@ TEST(ClusterMapTest, ItsLinesShowEachRenderNodeAndItsDevicesUnderIt) {
   EXPECT_NE(text.find("\n  render node 1 (render-01), 2 devices\n"
                       "    passes: 3 (75%), 0.3 passes/s\n"
                       "    per frame: sync 2.00 s, commit 500 ms\n"
-                      "    peak RSS: 3.0 GiB, 1.0 GiB at most on a device\n"
+                      "    peak RSS: 3 GiB, 1 GiB at most on a device\n"
                       "    waiting: 1.00 s (5%)\n"
                       "    cpu0 (cpu): 2 passes (50%), 0.2 passes/s, waiting "
                       "1.00 s (10%)\n"),
@@ -359,12 +375,12 @@ TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
   EXPECT_EQ(gone.host, "render-01");
   EXPECT_EQ(gone.lost, RenderNodeRow::Lost::kYes);
   EXPECT_EQ(gone.passes, 1U);
-  EXPECT_EQ(gone.percent, 33U);
+  EXPECT_EQ(gone.share, FromHundredths(33));
   EXPECT_EQ(gone.devices.size(), 2U);
   const RenderNodeRow& stayed = map.render_nodes.at(1);
   EXPECT_EQ(stayed.lost, RenderNodeRow::Lost::kNo);
   EXPECT_EQ(stayed.passes, 2U);
-  EXPECT_EQ(stayed.percent, 67U);
+  EXPECT_EQ(stayed.share, FromHundredths(67));
 }
 
 // The coordinator node logs the map once, at info, after the frame's summary.

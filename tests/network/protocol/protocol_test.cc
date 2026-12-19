@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +31,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -91,10 +93,10 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
                .host = "render-02",
                .devices = {{.name = "cpu0",
                             .kind = contract::metric::DeviceKind::kCpu,
-                            .memory_bytes = 64},
+                            .memory_bytes = base::quantity::Bytes(64)},
                            {.name = "gpu0",
                             .kind = contract::metric::DeviceKind::kGpu,
-                            .memory_bytes = 24}},
+                            .memory_bytes = base::quantity::Bytes(24)}},
                .identity =
                    {.layers = {{.identifier = "/shots/a.usda", .sha1 = "aaaa"},
                                {.identifier = "anon:0x1", .sha1 = "bbbb"}},
@@ -110,7 +112,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   ASSERT_EQ(join->devices.size(), 2U);
   EXPECT_EQ(join->devices.at(1).name, "gpu0");
   EXPECT_EQ(join->devices.at(1).kind, contract::metric::DeviceKind::kGpu);
-  EXPECT_EQ(join->devices.at(1).memory_bytes, 24U);
+  EXPECT_EQ(join->devices.at(1).memory_bytes, base::quantity::Bytes(24));
   ASSERT_EQ(join->identity.layers.size(), 2U);
   EXPECT_EQ(join->identity.layers.at(1).identifier, "anon:0x1");
   EXPECT_EQ(join->identity.layers.at(1).sha1, "bbbb");
@@ -159,8 +161,10 @@ TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
       base::math::Projectiond<base::math::World>::FromRows(numbers);
   const CommittedFrame sent{
       .frame = 2,
-      .devices = {{.fit = DeviceFit::kFits, .held_bytes = 4096},
-                  {.fit = DeviceFit::kSatOut, .held_bytes = 0}},
+      .devices = {{.fit = DeviceFit::kFits,
+                   .held_bytes = base::quantity::Bytes(4096)},
+                  {.fit = DeviceFit::kSatOut,
+                   .held_bytes = base::quantity::Bytes()}},
       .views = {{.world_to_camera = world_to_camera,
                  .world_to_ndc = world_to_ndc,
                  .file_pixel_aspect_ratio = 1.25F}},
@@ -172,7 +176,7 @@ TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
   ASSERT_TRUE(committed.has_value()) << committed.error().message();
   EXPECT_EQ(committed->frame, 2U);
   ASSERT_EQ(committed->devices.size(), 2U);
-  EXPECT_EQ(committed->devices.at(0).held_bytes, 4096U);
+  EXPECT_EQ(committed->devices.at(0).held_bytes, base::quantity::Bytes(4096));
   EXPECT_EQ(committed->devices.at(1).fit, DeviceFit::kSatOut);
   ASSERT_EQ(committed->views.size(), 1U);
   EXPECT_EQ(committed->views.at(0).world_to_camera, world_to_camera);
@@ -204,9 +208,9 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
       .memory_used = base::quantity::Bytes(3'000'000'000),
       .memory_total = base::quantity::Bytes(24'000'000'000),
       .slowdown = base::machine::Slowdown::kPower,
-      .busy = 0.88,
-      .throttled = 0.09,
-      .others = 0.15,
+      .busy = base::quantity::Fraction(0.88F),
+      .throttled = base::quantity::Fraction(0.09F),
+      .others = base::quantity::Fraction(0.15F),
   };
   const base::machine::LiveFigures none{};
   ASSERT_TRUE(
@@ -235,19 +239,27 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
 }
 
 // A share outside 0 to 1 is no share: a heartbeat that carries one is
-// malformed.
+// malformed. A Fraction holds no such share. So the test sends a share of
+// 1, which the wire carries as a double, and writes 1.5 over it.
 TEST(ProtocolTest, AHeartbeatWithAShareOutOfRangeIsMalformed) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   base::machine::LiveFigures figures{};
-  figures.busy = 1.5;
+  figures.busy = base::quantity::Fraction(1.0F);
   ASSERT_TRUE(
       Send(*pair.render_node,
            NodeHeartbeat{.frame = 1, .finished = {}, .devices = {figures}})
           .has_value());
-  const auto beat =
-      ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
+  std::vector<std::byte> payload =
+      Next(*pair.coordinator_node, MessageKind::kHeartbeat);
+  ASSERT_TRUE(ReadHeartbeat(payload).has_value());
+  const double whole = 1.0;
+  const double beyond = 1.5;
+  const auto share =
+      std::ranges::find_end(payload, std::as_bytes(std::span(&whole, 1)));
+  ASSERT_FALSE(share.empty());
+  std::ranges::copy(std::as_bytes(std::span(&beyond, 1)), share.begin());
 
-  EXPECT_FALSE(beat.has_value());
+  EXPECT_FALSE(ReadHeartbeat(payload).has_value());
 }
 
 // A leave carries its reason and the error's message. A render node that
@@ -278,15 +290,15 @@ RenderNodeFigures SomeFigures() {
   load.layers = 4;
   load.prims = 1204;
   load.io.blocked = std::chrono::duration<double>(0.25);
-  load.io.read_bytes = 4096;
-  load.io.network_read_bytes = 1'288'490'188;
-  load.io.network_written_bytes = 0;
+  load.io.read_bytes = base::quantity::Bytes(4096);
+  load.io.network_read_bytes = base::quantity::Bytes(1'288'490'188);
+  load.io.network_written_bytes = base::quantity::Bytes(0);
   load.io.sampled_disk_blocked = std::chrono::duration<double>(1.25);
   load.io.sampled_network_blocked = std::chrono::duration<double>(0.0);
   figures.load = load;
   figures.sync.time = std::chrono::duration<double>(2.25);
   figures.sync.prims = 1180;
-  figures.sync.host_copies.cameras = 77;
+  figures.sync.host_copies.cameras = base::quantity::Bytes(77);
   figures.sync.prim_types.at(2).prims = 9;
   figures.sync.dicing.triangles = 18'400'000;
   figures.commit = std::chrono::duration<double>(0.5);
@@ -307,7 +319,7 @@ RenderNodeFigures SomeFigures() {
                     .waiting = {},
                     .dropped_samples = 0}},
       .waiting = std::chrono::duration<double>(0.375)};
-  cpu.commit.held_bytes = 1'288'490'188;
+  cpu.commit.held_bytes = base::quantity::Bytes(1'288'490'188);
   cpu.commit.tlas_time = std::chrono::duration<double>(0.004);
   figures.devices = {cpu,
                      DeviceFigures{.name = "gpu0",
@@ -316,11 +328,11 @@ RenderNodeFigures SomeFigures() {
                                    .products = {},
                                    .waiting = {}}};
   figures.film_wait = std::chrono::duration<double>(0.0625);
-  figures.send_buffer_ceiling = 212'992;
+  figures.send_buffer_ceiling = base::quantity::Bytes(212'992);
   figures.time = std::chrono::duration<double>(9.5);
-  figures.peak_rss_bytes = 10'522'669'875;
+  figures.peak_rss_bytes = base::quantity::Bytes(10'522'669'875);
   figures.system.major_faults = 1200;
-  figures.system.memory_limit = 8ULL << 30U;
+  figures.system.memory_limit = 8U * base::quantity::kGiB;
   figures.system.cpu_limit = 2.5;
   figures.system.cpus = 32;
   figures.system.cpu_pressure = std::chrono::milliseconds(4500);
@@ -337,16 +349,17 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(read.load->time, sent.load->time);
   EXPECT_EQ(read.load->prims, 1204U);
   EXPECT_EQ(read.load->io.blocked, sent.load->io.blocked);
-  EXPECT_EQ(read.load->io.read_bytes, 4096U);
-  EXPECT_EQ(read.load->io.network_read_bytes, 1'288'490'188U);
-  EXPECT_EQ(read.load->io.network_written_bytes, 0U);
+  EXPECT_EQ(read.load->io.read_bytes, base::quantity::Bytes(4096));
+  EXPECT_EQ(read.load->io.network_read_bytes,
+            base::quantity::Bytes(1'288'490'188));
+  EXPECT_EQ(read.load->io.network_written_bytes, base::quantity::Bytes());
   EXPECT_EQ(read.load->io.sampled_disk_blocked,
             sent.load->io.sampled_disk_blocked);
   EXPECT_EQ(read.load->io.sampled_network_blocked,
             sent.load->io.sampled_network_blocked);
   EXPECT_EQ(read.sync.time, sent.sync.time);
   EXPECT_EQ(read.sync.prims, 1180U);
-  EXPECT_EQ(read.sync.host_copies.cameras, 77U);
+  EXPECT_EQ(read.sync.host_copies.cameras, base::quantity::Bytes(77));
   EXPECT_EQ(read.sync.prim_types.at(2).prims, 9U);
   EXPECT_EQ(read.sync.dicing.triangles, 18'400'000U);
   EXPECT_EQ(read.commit, sent.commit);
@@ -354,7 +367,7 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   const DeviceFigures& cpu = read.devices.at(0);
   EXPECT_EQ(cpu.name, "cpu0");
   EXPECT_EQ(cpu.fit, contract::metric::CommitFit::kFits);
-  EXPECT_EQ(cpu.commit.held_bytes, 1'288'490'188U);
+  EXPECT_EQ(cpu.commit.held_bytes, base::quantity::Bytes(1'288'490'188));
   EXPECT_EQ(cpu.commit.tlas_time, sent.devices.at(0).commit.tlas_time);
   ASSERT_EQ(cpu.products.size(), 2U);
   EXPECT_EQ(cpu.products.at(0).passes, 12U);
@@ -369,12 +382,12 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(read.devices.at(1).name, "gpu0");
   EXPECT_EQ(read.devices.at(1).fit, contract::metric::CommitFit::kSatOut);
   EXPECT_EQ(read.film_wait, sent.film_wait);
-  EXPECT_EQ(read.send_buffer_ceiling, 212'992U);
+  EXPECT_EQ(read.send_buffer_ceiling, base::quantity::Bytes(212'992));
   EXPECT_EQ(read.time, sent.time);
-  EXPECT_EQ(read.peak_rss_bytes, 10'522'669'875U);
+  EXPECT_EQ(read.peak_rss_bytes, base::quantity::Bytes(10'522'669'875));
   EXPECT_EQ(read.system.major_faults, 1200U);
   EXPECT_FALSE(read.system.memory_stalled.has_value());
-  EXPECT_EQ(read.system.memory_limit, 8ULL << 30U);
+  EXPECT_EQ(read.system.memory_limit, 8U * base::quantity::kGiB);
   EXPECT_EQ(read.system.cpu_limit, 2.5);
   EXPECT_EQ(read.system.cpus, 32U);
   EXPECT_EQ(read.system.cpu_pressure, sent.system.cpu_pressure);

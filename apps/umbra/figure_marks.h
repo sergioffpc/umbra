@@ -36,15 +36,18 @@
 #include <string_view>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/fraction.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::diagnostics {
 
-// The share, in percent, at which a figure of waiting is marked.
-inline constexpr double kMarkedFrom = 25.0;
-// The share, in percent, below which a marked figure loses its mark.
-inline constexpr double kUnmarkedBelow = 15.0;
+// The share at which a figure of waiting is marked: 25%.
+inline constexpr base::quantity::Fraction kMarkedFrom =
+    base::quantity::FromHundredths(25);
+// The share below which a marked figure loses its mark: 15%.
+inline constexpr base::quantity::Fraction kUnmarkedBelow =
+    base::quantity::FromHundredths(15);
 
 // `text` in reverse video, with the terminal's foreground and background
 // swapped.
@@ -58,10 +61,11 @@ class FigureMarks {
   void BeginRedraw();
 
   // `text`, the figure of waiting named `key`, marked when its share holds
-  // the render back. `share` is the share of the last second it shows, in
-  // percent. `key` names the figure alone among the figures of every line,
+  // the render back. `share` is the share of the last second it shows.
+  // `key` names the figure alone among the figures of every line,
   // such as "disk blocked".
-  [[nodiscard]] std::string MarkWaiting(std::string_view key, double share,
+  [[nodiscard]] std::string MarkWaiting(std::string_view key,
+                                        base::quantity::Fraction share,
                                         std::string_view text);
 
  private:

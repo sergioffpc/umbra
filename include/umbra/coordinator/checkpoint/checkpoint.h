@@ -52,6 +52,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/film_value.h"
 
@@ -192,10 +193,10 @@ struct CheckpointProduct {
 struct FileStamp {
   // The file's absolute path.
   std::string path;
-  // The file's size, in bytes, and its modification time, in nanoseconds
-  // since the epoch. Both are 0 when the file cannot be read, such as a UDIM
-  // set's path.
-  std::uint64_t bytes = 0;
+  // The file's size, and its modification time, in nanoseconds since the
+  // epoch. Both are 0 when the file cannot be read, such as a UDIM set's
+  // path.
+  base::quantity::Bytes bytes{0};
   std::int64_t modified_ns = 0;
 };
 

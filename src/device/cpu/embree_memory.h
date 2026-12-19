@@ -36,6 +36,7 @@
 #include <cstdint>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -60,16 +61,17 @@ class EmbreeMemory {
 
   // The bytes held now. It is 0 when frees outnumber allocations, as when
   // a BVH built before the account existed is freed.
-  [[nodiscard]] std::uint64_t bytes() const;
+  [[nodiscard]] base::quantity::Bytes bytes() const;
 
   // Counts `bytes` allocated, or freed when negative. Callable from any
   // thread at once.
+  // NOLINTNEXTLINE(umbra-unit-parameter): Embree's signed count of bytes.
   void Add(std::int64_t bytes);
 
  private:
   // See id().
   std::uint64_t id_;
-  // The sum of what Add counted. Relaxed: it orders nothing else.
+  // The sum of what Add counted, in bytes. Relaxed: it orders nothing else.
   std::atomic<std::int64_t> bytes_{0};
 };
 

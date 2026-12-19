@@ -24,6 +24,7 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/machine/file_system.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
@@ -33,10 +34,9 @@
 namespace umbra::coordinator::run {
 namespace {
 
+using base::quantity::kGiB;
+using base::quantity::kKiB;
 using contract::metric::PhaseTime;
-
-// One KiB, in bytes.
-constexpr std::uint64_t kKiB = 1024;
 
 // Returns a healthy render node's entry, with the figures it sent. The
 // render node is number `number` on host `host`, with `devices` CPU devices.
@@ -53,14 +53,14 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   figures.sync.time = sync;
   figures.commit = PhaseTime(0.5);
   figures.time = PhaseTime(32.0);
-  figures.peak_rss_bytes = std::uint64_t{2} << 30U;
+  figures.peak_rss_bytes = 2U * kGiB;
   figures.system.cpus = 32;
   for (std::uint32_t index = 0; index < devices; ++index) {
     const std::string name = contract::metric::DeviceName(
         contract::metric::DeviceKind::kCpu, static_cast<int>(index));
     node.devices.push_back({.name = name,
                             .kind = contract::metric::DeviceKind::kCpu,
-                            .memory_bytes = 0});
+                            .memory_bytes = base::quantity::Bytes()});
     figures.devices.push_back({
         .name = name,
         .fit = contract::metric::CommitFit::kFits,
@@ -76,7 +76,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   }
   node.measures.passes = passes * devices;
   node.measures.films = 3;
-  node.measures.received_bytes = 3 * 64 * kKiB;
+  node.measures.received_bytes = 3U * 64U * kKiB;
   node.measures.rate = static_cast<double>(passes * devices) / 30.0;
   node.measures.film_interval_seconds = 12.0;
   node.measures.film_seconds = 0.25;
@@ -103,7 +103,7 @@ FrameReport ReportOf(std::uint32_t samples,
                              .denoise = std::nullopt,
                              .write = {}});
   report.render_nodes = std::move(nodes);
-  report.peak_rss_bytes = std::uint64_t{1} << 30U;
+  report.peak_rss_bytes = kGiB;
   report.system.cpus = 8;
   report.product_file_systems = {base::machine::FileSystem{}};
   return report;
@@ -154,7 +154,7 @@ TEST(FrameReportTest, ARenderNodeStillCommittingCountsItsDevicesThatFit) {
 TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
   RenderNodeFrame slow = NodeOf(2, "render-02", 2, 16, PhaseTime(3.0));
   slow.figures->film_wait = PhaseTime(9.0);
-  slow.measures.receive_buffer_ceiling = 208 * kKiB;
+  slow.measures.receive_buffer_ceiling = 208U * kKiB;
   const FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)), slow});
   const std::vector<contract::metric::Hint> hints = ReportHints(report);
@@ -167,7 +167,7 @@ TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
 // memory-limit, about that render node.
 TEST(FrameReportTest, ARenderNodesMemoryLimitFiresAboutIt) {
   RenderNodeFrame tight = NodeOf(1, "render-01", 1, 64, PhaseTime(2.0));
-  tight.figures->system.memory_limit = std::uint64_t{2} << 30U;
+  tight.figures->system.memory_limit = 2U * kGiB;
   tight.figures->system.memory_limit_reached = 3;
   tight.figures->system.major_faults = 5000;
   const std::vector<contract::metric::Hint> hints =
@@ -344,9 +344,9 @@ TEST(FrameReportTest, ACheckpointBlockedOnIoFiresAndIsReported) {
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
   contract::metric::CheckpointWriteStatistics checkpoint;
   checkpoint.time = PhaseTime(4.0);
-  checkpoint.bytes = 64 * kKiB;
+  checkpoint.bytes = 64U * kKiB;
   checkpoint.io.blocked = PhaseTime(3.0);
-  checkpoint.io.written_bytes = 64 * kKiB;
+  checkpoint.io.written_bytes = 64U * kKiB;
   checkpoint.io.sampled_disk_blocked = PhaseTime(0.0);
   checkpoint.io.sampled_network_blocked = PhaseTime(0.0);
   report.checkpoints = {checkpoint};

@@ -10,17 +10,16 @@
 
 #pragma once
 
-#include <cstdint>
-
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::metric {
 
-// Returns the process's peak RSS since umbra started, in bytes, from
-// getrusage. Returns 0 when the peak cannot be read.
-[[nodiscard]] std::uint64_t PeakRssBytes();
+// Returns the process's peak RSS since umbra started, from getrusage. Returns 0
+// when the peak cannot be read.
+[[nodiscard]] base::quantity::Bytes PeakRssBytes();
 
 }  // namespace umbra::contract::metric
 

@@ -35,8 +35,9 @@
 #include <vector>
 
 #include "devices.h"
-#include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
 
@@ -70,18 +71,17 @@ std::string CacheName(const CacheLevel& cache) {
   return std::format("L{}", cache.level);
 }
 
-// A cache's name and size, "L2 512.0 KiB". The name stands alone when the
+// A cache's name and size, "L2 512 KiB". The name stands alone when the
 // size is unknown (CacheLevel::size_bytes), so it never reads as empty.
 std::string NamedCache(const CacheLevel& cache) {
-  if (cache.size_bytes == 0) {
+  if (cache.size_bytes == base::quantity::Bytes()) {
     return CacheName(cache);
   }
-  return std::format("{} {}", CacheName(cache),
-                     base::diagnostic::FormatBytes(cache.size_bytes));
+  return std::format("{} {}", CacheName(cache), cache.size_bytes);
 }
 
 // The caches that each core has to itself, or empty when there are none:
-// "L1d 32.0 KiB, L2 512.0 KiB per core".
+// "L1d 32 KiB, L2 512 KiB per core".
 std::string PerCoreCaches(const CoreGroup& group) {
   std::string text;
   for (const CacheLevel& cache : group.caches) {
@@ -95,23 +95,22 @@ std::string PerCoreCaches(const CoreGroup& group) {
 
 // A cache shared by several cores. The text takes three forms:
 //
-//   "L3 16.0 MiB per 4 cores, 128.0 MiB in 8 slices"   several slices
-//   "L3 32.0 MiB shared by 8 cores"                    one slice
-//   "L3 per 4 cores, 8 slices"                         size unknown
+//   "L3 16 MiB per 4 cores, 128 MiB in 8 slices"   several slices
+//   "L3 32 MiB shared by 8 cores"                  one slice
+//   "L3 per 4 cores, 8 slices"                     size unknown
 std::string SharedCache(const CacheLevel& cache) {
   if (cache.instances == 1) {
     return std::format("{} shared by {} cores", NamedCache(cache),
                        cache.cores_per_instance);
   }
-  if (cache.size_bytes == 0) {
+  if (cache.size_bytes == base::quantity::Bytes()) {
     return std::format("{} per {} cores, {} slices", CacheName(cache),
                        cache.cores_per_instance, cache.instances);
   }
   return std::format(
       "{} per {} cores, {} in {} slices", NamedCache(cache),
       cache.cores_per_instance,
-      base::diagnostic::FormatBytes(
-          cache.size_bytes * static_cast<std::uint64_t>(cache.instances)),
+      cache.size_bytes * static_cast<std::uint64_t>(cache.instances),
       cache.instances);
 }
 
@@ -132,8 +131,8 @@ std::vector<std::string> SharedCaches(const CoreGroup& group) {
 void AppendUniformCaches(const CpuNode& node, std::string& text) {
   const CoreGroup& group = node.core_groups.front();
   std::string per_core = PerCoreCaches(group);
-  if (node.cache_line_bytes > 0) {
-    std::format_to(std::back_inserter(per_core), "{}{} B lines",
+  if (node.cache_line_bytes > base::quantity::Bytes()) {
+    std::format_to(std::back_inserter(per_core), "{}{} lines",
                    per_core.empty() ? "" : ", ", node.cache_line_bytes);
   }
   if (!per_core.empty()) {
@@ -145,7 +144,7 @@ void AppendUniformCaches(const CpuNode& node, std::string& text) {
 }
 
 // The cache lines of a node with groups of different cores: one line per
-// group, "8 cores: L2 1.0 MiB per core; L3 96.0 MiB shared by 8 cores".
+// group, "8 cores: L2 1 MiB per core; L3 96 MiB shared by 8 cores".
 void AppendGroupedCaches(const CpuNode& node, std::string& text) {
   for (const CoreGroup& group : node.core_groups) {
     std::string line = PerCoreCaches(group);
@@ -173,8 +172,7 @@ void AppendCpu(const CpuNode& node, const Hardware& hardware,
                  node.model);
   std::format_to(std::back_inserter(text),
                  "{}NUMA node {}: {} cores, {} threads, {}\n", kIndent,
-                 node.node, node.cores, node.threads,
-                 base::diagnostic::FormatBytes(node.memory_bytes));
+                 node.node, node.cores, node.threads, node.memory_bytes);
   if (node.core_groups.size() == 1) {
     AppendUniformCaches(node, text);
   } else {
@@ -242,8 +240,7 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
   std::format_to(std::back_inserter(text), "{}{} (sm_{}{})\n",
                  NameColumn(DeviceName(DeviceKind::kGpu, gpu.ordinal)),
                  gpu.name, gpu.sm_major, gpu.sm_minor);
-  std::format_to(std::back_inserter(text), "{}{}", kIndent,
-                 base::diagnostic::FormatBytes(gpu.memory_bytes));
+  std::format_to(std::back_inserter(text), "{}{}", kIndent, gpu.memory_bytes);
   if (gpu.numa_node.has_value()) {
     std::format_to(std::back_inserter(text), ", NUMA node {}", *gpu.numa_node);
   }
@@ -296,8 +293,7 @@ std::string DeviceSummary(const Hardware& hardware,
       std::ranges::find(hardware.gpus->gpus, device.index, &GpuDevice::ordinal);
   return gpu == hardware.gpus->gpus.end()
              ? std::string()
-             : std::format("{}, {}", gpu->name,
-                           base::diagnostic::FormatBytes(gpu->memory_bytes));
+             : std::format("{}, {}", gpu->name, gpu->memory_bytes);
 }
 
 }  // namespace

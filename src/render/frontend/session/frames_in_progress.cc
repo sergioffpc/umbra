@@ -54,6 +54,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -154,15 +155,11 @@ std::chrono::duration<double> FinishCommit(
     base::diagnostic::ProgressPhase& phase,
     std::chrono::steady_clock::time_point end,
     std::span<const contract::metric::DeviceCommitStatistics> devices) {
-  std::uint64_t held_bytes = 0;
+  base::quantity::Bytes held_bytes;
   for (const contract::metric::DeviceCommitStatistics& commit : devices) {
     held_bytes += commit.figures.held_bytes;
   }
-  const base::diagnostic::PhaseSize held{
-      .value = held_bytes,
-      .noun = {},
-      .unit = base::diagnostic::SizeUnit::kBytes,
-  };
+  const base::diagnostic::PhaseSize held{.value = held_bytes, .noun = {}};
   return phase.FinishAt(end, {held});
 }
 

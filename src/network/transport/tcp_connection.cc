@@ -25,18 +25,18 @@
 // 1. Read the kernel's limits. The last value of net.ipv4.tcp_wmem or
 //    tcp_rmem says how far Linux grows the buffer by itself.
 //    net.core.wmem_max or rmem_max says how large a program may set it.
-// 2. When Linux grows the buffer to kBufferBytes by itself, leave it. A
+// 2. When Linux grows the buffer to kBufferSize by itself, leave it. A
 //    buffer that a program sets no longer grows, so setting it can only cap
 //    it.
-// 3. Otherwise, set the buffer to kBufferBytes when the program's limit
+// 3. Otherwise, set the buffer to kBufferSize when the program's limit
 //    allows. Leave it to Linux when the limit does not allow it, or when a
 //    limit cannot be read.
 // 4. Log the sizes the socket ends with.
 //
 // The link's figures read the socket's TCP_INFO, and the same limits again.
-// The ceiling of a buffer is kBufferBytes when step 3 sets it. Otherwise,
+// The ceiling of a buffer is kBufferSize when step 3 sets it. Otherwise,
 // the ceiling is as far as Linux grows the buffer by itself. A ceiling below
-// kBufferBytes means the kernel caps what umbra wants.
+// kBufferSize means the kernel caps what umbra wants.
 
 #include "tcp_connection.h"
 
@@ -66,6 +66,8 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/tcp_transport.h"
 #include "umbra/network/transport/transport.h"
@@ -158,23 +160,25 @@ std::expected<bool, int> HasEventWithin(int socket,
   }
 }
 
-// The kernel's limits on one of a socket's buffers, in bytes, read from
-// /proc/sys/net.
+// The kernel's limits on one of a socket's buffers, read from
+// /proc/sys/net, which gives them in bytes.
 struct BufferLimits {
   // The largest size a program may set: net.core.wmem_max or rmem_max.
-  std::int64_t settable = 0;
+  base::quantity::Bytes settable{0};
   // The largest size Linux grows the buffer to by itself. It is the last
   // of the three values of net.ipv4.tcp_wmem or tcp_rmem.
-  std::int64_t grown = 0;
+  base::quantity::Bytes grown{0};
 };
 
-// The last of the integers in /proc/sys/net/<path>. Returns none when the
-// file cannot be read, as in a sandbox without /proc/sys.
-std::optional<std::int64_t> LastValue(std::string_view path) {
+// The last of the sizes in /proc/sys/net/<path>, which holds them in
+// bytes. Returns none when the file cannot be read, as in a sandbox without
+// /proc/sys.
+std::optional<base::quantity::Bytes> LastValue(std::string_view path) {
   std::ifstream file(std::format("/proc/sys/net/{}", path));
-  std::optional<std::int64_t> last;
+  std::optional<base::quantity::Bytes> last;
   for (std::int64_t value = 0; file >> value;) {
-    last = value;
+    last = base::quantity::Bytes(
+        static_cast<std::uint64_t>(std::max<std::int64_t>(value, 0)));
   }
   return last;
 }
@@ -193,33 +197,33 @@ std::optional<BufferLimits> ReadLimits(std::string_view settable,
 }
 
 // Whether umbra sets a buffer itself under `limits`. It does when Linux
-// does not grow the buffer to kBufferBytes by itself, but lets a program
+// does not grow the buffer to kBufferSize by itself, but lets a program
 // set it that large.
 bool IsSetByUmbra(const BufferLimits& limits) {
-  return limits.grown < kBufferBytes && limits.settable >= kBufferBytes;
+  return limits.grown < kBufferSize && limits.settable >= kBufferSize;
 }
 
 // The largest size a connection's buffer reaches under `limits`. It is
 // what umbra sets the buffer to, or else as far as Linux grows it by
 // itself. Returns none when the limits cannot be read.
-std::optional<std::uint64_t> Ceiling(std::optional<BufferLimits> limits) {
+std::optional<base::quantity::Bytes> Ceiling(
+    std::optional<BufferLimits> limits) {
   if (!limits.has_value()) {
     return std::nullopt;
   }
-  const std::int64_t ceiling =
-      IsSetByUmbra(*limits) ? kBufferBytes : limits->grown;
-  return ceiling < 0 ? 0 : static_cast<std::uint64_t>(ceiling);
+  return IsSetByUmbra(*limits) ? kBufferSize : limits->grown;
 }
 
 // Sets the buffer `option` (SO_SNDBUF or SO_RCVBUF) of `socket` to
-// kBufferBytes when IsSetByUmbra holds. See the file's description.
+// kBufferSize when IsSetByUmbra holds. See the file's description.
 std::expected<void, Error> SizeBuffer(int socket, int option,
                                       std::optional<BufferLimits> limits) {
   if (!limits.has_value() || !IsSetByUmbra(*limits)) {
     return {};
   }
-  if (setsockopt(socket, SOL_SOCKET, option, &kBufferBytes,
-                 sizeof(kBufferBytes)) != 0) {
+  // setsockopt takes the size as an int of bytes.
+  const int size = static_cast<int>(kBufferSize.Value());
+  if (setsockopt(socket, SOL_SOCKET, option, &size, sizeof(size)) != 0) {
     return std::unexpected(SocketError("setsockopt", errno));
   }
   return {};
@@ -227,13 +231,14 @@ std::expected<void, Error> SizeBuffer(int socket, int option,
 
 // The size `socket` reports for its buffer `option`. Linux doubles the
 // size for its bookkeeping. Returns 0 when the size cannot be read.
-int BufferSize(int socket, int option) {
+// getsockopt gives the size as an int of bytes.
+base::quantity::Bytes BufferSize(int socket, int option) {
   int size = 0;
   socklen_t length = sizeof(size);
   if (getsockopt(socket, SOL_SOCKET, option, &size, &length) != 0) {
-    return 0;
+    return {};
   }
-  return size;
+  return base::quantity::Bytes(static_cast<std::uint64_t>(std::max(size, 0)));
 }
 
 // Sizes the connection's buffers. See the file's description.
@@ -249,9 +254,8 @@ std::expected<void, Error> SizeBuffers(int socket) {
     return sized;
   }
   UMBRA_LOG_DEBUG(kCluster,
-                  "connection buffers: {} bytes to send, {} to "
-                  "receive, as the kernel reports them, its bookkeeping "
-                  "included",
+                  "connection buffers: {} to send, {} to receive, as the "
+                  "kernel reports them, its bookkeeping included",
                   BufferSize(socket, SO_SNDBUF), BufferSize(socket, SO_RCVBUF));
   return {};
 }

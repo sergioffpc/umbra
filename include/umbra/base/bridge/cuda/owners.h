@@ -10,6 +10,10 @@
 // written from the host. A device on a GPU then reports the bytes it holds
 // and the bytes it uploaded without walking its buffers (see
 // include/umbra/contract/metric/commit_figures.h).
+//
+// The bridge takes and returns its sizes as quantity::Bytes. It hands the
+// CUDA runtime a size_t of bytes, which is what cudaMalloc and cudaMemcpy
+// take (docs/adr/0069-quantities-carry-their-unit.md, rule 2).
 
 #pragma once
 
@@ -17,7 +21,6 @@
 #include <driver_types.h>
 
 #include <cstddef>
-#include <cstdint>
 #include <format>
 #include <span>
 #include <utility>
@@ -26,6 +29,7 @@
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/lazy_format.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -34,9 +38,9 @@ namespace umbra::base::bridge::cuda {
 // What the DeviceBuffers of one GPU have counted since the process started.
 struct BufferCounts {
   // The bytes the buffers hold now: those allocated, less those freed.
-  std::uint64_t held_bytes = 0;
+  quantity::Bytes held_bytes{0};
   // The bytes written into the buffers from the host, by Write and Upload.
-  std::uint64_t uploaded_bytes = 0;
+  quantity::Bytes uploaded_bytes{0};
 };
 
 // The number of GPUs whose buffers are counted: those of CUDA ordinals 0 to
@@ -56,9 +60,9 @@ class UMBRA_OWNER DeviceBuffer {
  public:
   DeviceBuffer() = default;
 
-  // Allocates `bytes` bytes on the current GPU, uninitialized, or none for
-  // 0. Fails when the GPU has not that much memory free.
-  [[nodiscard]] static Result<DeviceBuffer> Allocate(std::size_t bytes);
+  // Allocates a buffer of `size` on the current GPU, uninitialized, or
+  // none for a size of 0. Fails when the GPU has not that much memory free.
+  [[nodiscard]] static Result<DeviceBuffer> Allocate(quantity::Bytes size);
 
   // A copy of `bytes`, uploaded on `stream`. The copy is queued, so `bytes`
   // must live until the stream has run it.
@@ -72,32 +76,38 @@ class UMBRA_OWNER DeviceBuffer {
     return Upload(std::as_bytes(values), stream);
   }
 
-  // Uploads `bytes` on `stream` into the buffer at `offset`. Fails and
-  // writes nothing when the bytes would overrun the buffer. The copy is
-  // queued, as Upload's is.
+  // Uploads `bytes` on `stream` into the buffer, `offset` from its start.
+  // Fails and writes nothing when the bytes would overrun the buffer. The
+  // copy is queued, as Upload's is.
   // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
   [[nodiscard]] Result<void> Write(std::span<const std::byte> bytes,
-                                   std::size_t offset, cudaStream_t stream);
+                                   quantity::Bytes offset, cudaStream_t stream);
 
-  // Copies `source` on `stream` into the buffer at `offset`, from GPU
-  // memory to GPU memory. Fails and copies nothing when `source` would
-  // overrun the buffer.
+  // Copies `source` on `stream` into the buffer, `offset` from its start,
+  // from GPU memory to GPU memory. Fails and copies nothing when `source`
+  // would overrun the buffer.
   // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
   [[nodiscard]] Result<void> CopyFrom(const DeviceBuffer& source,
-                                      std::size_t offset, cudaStream_t stream);
+                                      quantity::Bytes offset,
+                                      cudaStream_t stream);
 
   // The buffer's address on the GPU; 0 when it is empty.
   [[nodiscard]] CUdeviceptr address() const { return memory_.get().address; }
-  // The buffer's size in bytes; 0 when it is empty.
-  [[nodiscard]] std::size_t size() const { return memory_.get().size; }
+  // The address `offset` from the buffer's start. CUDA counts an address in
+  // bytes.
+  [[nodiscard]] CUdeviceptr AddressAt(quantity::Bytes offset) const {
+    return address() + offset.Value();
+  }
+  // The buffer's size; 0 when it is empty.
+  [[nodiscard]] quantity::Bytes size() const { return memory_.get().size; }
 
  private:
   // The memory a buffer holds; none when its address is 0.
   struct Memory {
     // The memory's address on the GPU.
     CUdeviceptr address = 0;
-    // The memory's size in bytes.
-    std::size_t size = 0;
+    // The memory's size.
+    quantity::Bytes size{0};
     // The CUDA ordinal of the GPU the memory lies on. That GPU's counts
     // include the memory.
     int ordinal = 0;

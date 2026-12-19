@@ -82,8 +82,8 @@ bridges follow it:
 
 - They are built position-independent, with
   `umbra_add_bridge(... LOADABLE ...)`.
-- They see the headers of `core` and `diagnostic` without linking them. The
-  OptiX bridge sees the headers of `math` and `quantity` the same way.
+- They see the headers of `core`, `diagnostic` and `quantity` without
+  linking them. The OptiX bridge sees the headers of `math` the same way.
 - They return their errors as messages, as the GPU module does.
 - They log what they cannot return through the function and threshold that
   the GPU module hands them (`SetLog`).
@@ -95,9 +95,12 @@ allocates nothing when it succeeds.
 
 The CUDA bridge has four parts:
 
-- `owners.h` owns GPU memory and streams.
+- `owners.h` owns GPU memory and streams. A buffer's size and an offset
+  into it are `Bytes` of `quantity`. The runtime takes them as a `size_t`
+  of bytes, and the bridge converts at its call.
 - `errors.h` translates the runtime's errors.
-- `runtime.h` wraps the runtime calls that the GPU module makes.
+- `runtime.h` wraps the runtime calls that the GPU module makes. The
+  pitches of a 2D copy are `Bytes` too.
 - `conversions.h` converts a driver's device pointer into the runtime's.
 
 The OptiX bridge has five parts:
@@ -106,7 +109,8 @@ The OptiX bridge has five parts:
 - `errors.h` translates OptiX's errors.
 - `owners.h` owns OptiX's context, modules, program groups and pipelines.
 - `host.h` wraps the host calls that the GPU module makes. It routes the
-  messages of the context and of its compiles into the log.
+  messages of the context and of its compiles into the log. It gives the
+  memory a build needs, and takes the memory a launch reads, as `Bytes`.
 - `programs.h` holds inline functions through which the GPU module's
   programs trace rays and report hits. They take and give umbra's typed ray
   parameters. The programs call OptiX's other device intrinsics directly.
@@ -179,7 +183,8 @@ The nlohmann/json bridge, `umbra::base::bridge::json`, writes and reads JSON
 members in order. The bridge converts it into nlohmann's, and serializes
 the tree to one line of compact JSON. It replaces bytes that are not UTF-8
 with U+FFFD, and never throws on them. It parses a JSON text back into the
-same tree, and keeps integers apart from doubles. A text that is not JSON
+same tree, and keeps integers apart from doubles. A size is written as its
+whole number of bytes. A text that is not JSON
 fails with nlohmann's message. nlohmann/json is header-only, so the bridge
 is compiled into umbra and links no library. `apps/umbra` writes the stats
 report with it, and `umbra stats` reads it back

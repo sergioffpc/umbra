@@ -24,7 +24,7 @@
 // flight that keep the link full: the bandwidth times the round trip. A
 // sender may have at most a receive window of bytes unacknowledged. So a
 // transfer through a window w over a round trip t runs at most at w/t
-// (RFC 7323, section 1.1). kBufferBytes is that product for a link of
+// (RFC 7323, section 1.1). kBufferSize is that product for a link of
 // 100 Gbit/s and a round trip of 500 µs: 6.25 MB.
 //
 // Linux grows a buffer by itself, up to the last value of
@@ -32,10 +32,10 @@
 // Linux also caps a buffer that a program sets, at net.core.rmem_max or
 // wmem_max (tcp(7)). So the connection chooses per buffer:
 //
-// - When Linux grows the buffer to kBufferBytes by itself, the connection
+// - When Linux grows the buffer to kBufferSize by itself, the connection
 //   leaves the buffer to Linux.
-// - Otherwise, when the cap allows kBufferBytes, the connection sets the
-//   buffer to kBufferBytes.
+// - Otherwise, when the cap allows kBufferSize, the connection sets the
+//   buffer to kBufferSize.
 // - Otherwise, the connection leaves the buffer to Linux.
 //
 // Linux takes the window scale that a connection offers from those limits,
@@ -71,12 +71,13 @@
 #include <expected>
 #include <memory>
 #include <optional>
-#include <ratio>
 #include <utility>
 #include <vector>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/byte_rate.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
 #include "umbra/network/transport/transport.h"
@@ -85,30 +86,22 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::network::transport {
 
-// The bandwidth that a connection is sized for, in bytes per second: a
-// link of 100 Gbit/s.
-inline constexpr std::int64_t kLinkBytesPerSecond = 100'000'000'000 / 8;
+// The bandwidth that a connection is sized for: a link of 100 Gbit/s, at 8
+// bits a byte.
+inline constexpr base::quantity::BytesPerSecond kLinkRate(100'000'000'000 / 8);
 
 // The round trip that a connection is sized for: a few switches of a
 // machine room's network, under load.
 inline constexpr std::chrono::microseconds kLinkRoundTrip{500};
 
-// A duration counted in the time that the link takes to carry one byte. So
-// the duration's count is the bytes that the link carries in it.
-using LinkByteTimes =
-    std::chrono::duration<std::int64_t, std::ratio<1, kLinkBytesPerSecond>>;
-
-// The bandwidth times the round trip: the bytes in flight that keep the
-// link full.
-inline constexpr std::int64_t kLinkBytesInFlight =
-    std::chrono::round<LinkByteTimes>(kLinkRoundTrip).count();
-static_assert(std::in_range<int>(kLinkBytesInFlight),
+// The size of each socket buffer of a connection: the bandwidth times the
+// round trip. Those are the bytes in flight that keep the link full, 6.25
+// MB. The films need it.
+inline constexpr base::quantity::Bytes kBufferSize =
+    base::quantity::BytesIn(kLinkRate, kLinkRoundTrip);
+static_assert(kBufferSize == base::quantity::Bytes(6'250'000));
+static_assert(std::in_range<int>(kBufferSize.Value()),
               "setsockopt takes a buffer's size as an int");
-
-// The size, in bytes, of each socket buffer of a connection: the bytes in
-// flight that keep the link full, 6.25 MB. The films need it.
-inline constexpr int kBufferBytes = static_cast<int>(kLinkBytesInFlight);
-static_assert(kBufferBytes == 6'250'000);
 
 // The coordinator node's side over TCP. A socket listens on one address of the
 // machine, or on every address. It accepts one connection per render node.

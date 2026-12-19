@@ -43,6 +43,7 @@
 #include "umbra/base/bridge/cuda/conversions.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/bridge/cuda/runtime.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
@@ -55,14 +56,14 @@ using base::bridge::cuda::DeviceBuffer;
 
 namespace {
 
-// Makes `buffer` hold at least `bytes` bytes, and reallocates it when it
-// holds fewer. Buffers only grow, so a smaller product allocates nothing.
-// The buffer's contents are lost when it grows.
-Result<void> Reserve(DeviceBuffer& buffer, std::size_t bytes) {
-  if (buffer.size() >= bytes) {
+// Makes `buffer` hold at least `size`, and reallocates it when it holds
+// less. Buffers only grow, so a smaller product allocates nothing. The
+// buffer's contents are lost when it grows.
+Result<void> Reserve(DeviceBuffer& buffer, base::quantity::Bytes size) {
+  if (buffer.size() >= size) {
     return {};
   }
-  return DeviceBuffer::Allocate(bytes).transform(
+  return DeviceBuffer::Allocate(size).transform(
       [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
 }
 
@@ -103,8 +104,8 @@ Result<void> CopyPlane(const contract::film::FilmPlane& plane,
   if (window.IsEmpty()) {
     return {};
   }
-  const std::size_t row_bytes =
-      static_cast<std::size_t>(window.width()) * plane.channels * sizeof(float);
+  const base::quantity::Bytes row_bytes = base::quantity::BytesOf<float>(
+      static_cast<std::uint64_t>(window.width()) * plane.channels);
   return base::bridge::cuda::Copy2DAsync(
       {
           .to = film.subspan(plane.offset).data(),
@@ -123,13 +124,15 @@ Result<void> CopyPlane(const contract::film::FilmPlane& plane,
 Result<void> CopyCount(const DeviceBuffer& count,
                        std::array<std::uint64_t, 1>& into,
                        cudaStream_t stream) {
+  constexpr base::quantity::Bytes kSize =
+      base::quantity::BytesOf<std::uint64_t>(1);
   return base::bridge::cuda::Copy2DAsync(
       {
           .to = into.data(),
-          .to_pitch = sizeof(into),
+          .to_pitch = kSize,
           .from = base::bridge::cuda::PointerOf(count.address()),
-          .from_pitch = sizeof(into),
-          .row_bytes = sizeof(into),
+          .from_pitch = kSize,
+          .row_bytes = kSize,
           .rows = 1,
           .kind = cudaMemcpyDeviceToHost,
       },
@@ -147,22 +150,23 @@ Result<void> Renderer::Initialize(OptixDeviceContext context,
     }
     pipeline_.emplace(*std::move(made));
   }
-  if (sampler_cache_.size() == 0) {
+  if (sampler_cache_.size() == base::quantity::Bytes()) {
     auto uploaded = UploadSamplerCache(stream);
     if (!uploaded.has_value()) {
       return std::unexpected(uploaded.error());
     }
     sampler_cache_ = *std::move(uploaded);
   }
-  if (spectral_tables_.size() == 0) {
+  if (spectral_tables_.size() == base::quantity::Bytes()) {
     auto uploaded = UploadSpectralTables(stream);
     if (!uploaded.has_value()) {
       return std::unexpected(uploaded.error());
     }
     spectral_tables_ = *std::move(uploaded);
   }
-  if (dropped_.size() == 0) {
-    auto allocated = DeviceBuffer::Allocate(sizeof(std::uint64_t));
+  if (dropped_.size() == base::quantity::Bytes()) {
+    auto allocated =
+        DeviceBuffer::Allocate(base::quantity::BytesOf<std::uint64_t>(1));
     if (!allocated.has_value()) {
       return std::unexpected(allocated.error());
     }
@@ -185,8 +189,10 @@ Result<void> Renderer::Prepare(const contract::product::FrameParameters& frame,
                                        contract::film::kMaxFilmPlanes,
                                        frame.vars.size()));
   }
-  return Reserve(film_, layout->floats * sizeof(float))
-      .and_then([&] { return Reserve(params_, sizeof(LaunchParams)); })
+  return Reserve(film_, base::quantity::BytesOf<float>(layout->floats))
+      .and_then([&] {
+        return Reserve(params_, base::quantity::BytesOf<LaunchParams>(1));
+      })
       .transform([&] {
         launch_ = {
             .camera = scene.camera,
@@ -227,9 +233,9 @@ Result<std::uint64_t> Renderer::RenderPasses(
   // The stream runs the writes and the copy in order. Both arrays live until
   // it has run them.
   std::array<std::uint64_t, 1> dropped{};
-  return params_.Write(std::as_bytes(std::span(params)), 0, stream)
+  return params_.Write(std::as_bytes(std::span(params)), {}, stream)
       .and_then([&] {
-        return dropped_.Write(std::as_bytes(std::span(dropped)), 0, stream);
+        return dropped_.Write(std::as_bytes(std::span(dropped)), {}, stream);
       })
       .and_then([&] {
         return pipeline_->Launch(

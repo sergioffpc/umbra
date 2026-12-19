@@ -26,6 +26,7 @@ umbra_add_test(
   token_test.cc
   DEPENDS
   base::core
+  base::quantity
   network::transport)
 target_link_libraries(umbra_network_transport_tests PRIVATE
                       umbra_base_diagnostic_test_support

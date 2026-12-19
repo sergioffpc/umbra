@@ -28,7 +28,6 @@
 
 #include "umbra/coordinator/image/denoiser.h"
 
-#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -43,8 +42,10 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 
 namespace umbra::coordinator::image {
 namespace {
@@ -55,55 +56,54 @@ using ::umbra::base::bridge::oidn::Image;
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 
-// The bytes of an RGBA pixel of float32, as the color and the output hold
+// The size of an RGBA pixel of float32, as the color and the output hold
 // it. It is also the pixel stride through which the color filter reads RGB.
-constexpr std::size_t kRgbaBytes = 4 * sizeof(float);
-// The bytes of an RGB pixel of float32, tightly packed, as the albedo and
+constexpr base::quantity::Bytes kRgbaPixel = base::quantity::BytesOf<float>(4);
+// The size of an RGB pixel of float32, tightly packed, as the albedo and
 // the normal hold it.
-constexpr std::size_t kRgbBytes = 3 * sizeof(float);
+constexpr base::quantity::Bytes kRgbPixel = base::quantity::BytesOf<float>(3);
 
-// The progress of one filter. The filter counts its share of the phase's
+// The progress of one filter. The filter counts its part of the phase's
 // pixels as OIDN reports the fraction of its work done.
 class FilterProgress {
  public:
-  // Starts counting `share` pixels into `phase`.
-  void Begin(base::diagnostic::ProgressPhase& phase, std::uint64_t share) {
+  // Starts counting `pixels` pixels into `phase`.
+  void Begin(base::diagnostic::ProgressPhase& phase, std::uint64_t pixels) {
     phase_ = &phase;
-    share_ = share;
+    pixels_ = pixels;
     counted_.store(0, std::memory_order_relaxed);
   }
 
-  // Counts the pixels of the share not counted yet, once the filter is
-  // done.
+  // Counts the filter's pixels not counted yet, once the filter is done.
   void Complete() {
     const std::uint64_t counted =
-        counted_.exchange(share_, std::memory_order_relaxed);
-    if (phase_ != nullptr && counted < share_) {
-      phase_->Add(share_ - counted);
+        counted_.exchange(pixels_, std::memory_order_relaxed);
+    if (phase_ != nullptr && counted < pixels_) {
+      phase_->Add(pixels_ - counted);
     }
   }
 
   // The filter's progress monitor, which runs on OIDN's threads. Adds the
-  // growth of `fraction`, from 0 to 1, times the share of the FilterProgress
-  // `user`. Then tells OIDN to continue, always. It neither allocates nor
-  // locks.
+  // growth of `fraction`, from 0 to 1, times the pixels of the
+  // FilterProgress `user`. Then tells OIDN to continue, always. It neither
+  // allocates nor locks.
   static bool ShouldContinue(void* UMBRA_NULLABLE user, double fraction)
       [[clang::nonblocking]] {
     auto* const progress = static_cast<FilterProgress*>(user);
     if (progress != nullptr) {
-      progress->Advance(fraction);
+      progress->Advance(base::quantity::ShareOf(fraction, 1.0));
     }
     return true;
   }
 
  private:
-  // Adds the growth of `fraction` times the share.
-  void Advance(double fraction) [[clang::nonblocking]] {
+  // Adds the growth of `fraction` times the filter's pixels.
+  void Advance(base::quantity::Fraction fraction) [[clang::nonblocking]] {
     if (phase_ == nullptr) {
       return;
     }
     const auto target = static_cast<std::uint64_t>(
-        std::clamp(fraction, 0.0, 1.0) * static_cast<double>(share_));
+        double{fraction.Value()} * static_cast<double>(pixels_));
     // Raise counted_ to target and add the difference, unless another
     // thread has raised counted_ as far already. The thread whose exchange
     // wins adds exactly the pixels by which it raised counted_.
@@ -120,8 +120,8 @@ class FilterProgress {
   // The phase the filter counts into; null until Begin.
   base::diagnostic::ProgressPhase* phase_ = nullptr;
   // The pixels the filter counts in all, once it completes.
-  std::uint64_t share_ = 0;
-  // The pixels counted so far, at most share_. It is atomic, as the monitor
+  std::uint64_t pixels_ = 0;
+  // The pixels counted so far, at most pixels_. It is atomic, as the monitor
   // runs on OIDN's threads. It is only ever raised, so a fraction reported
   // late never counts a pixel twice.
   std::atomic<std::uint64_t> counted_{0};
@@ -228,9 +228,9 @@ struct Denoiser::State {
   // output.
   std::expected<void, Error> RunFilters(std::size_t pixels,
                                         base::diagnostic::ProgressPhase& phase);
-  // Runs `filter`, counting `share` pixels into `phase` through `progress`.
+  // Runs `filter`, counting `pixels` pixels into `phase` through `progress`.
   std::expected<void, Error> Run(Filter& filter, FilterProgress& progress,
-                                 std::uint64_t share,
+                                 std::uint64_t pixels,
                                  base::diagnostic::ProgressPhase& phase) const;
   // Copies the denoised color from the device into the output of `images`.
   std::expected<void, Error> Download(const DenoiseImages& images) const;
@@ -280,8 +280,7 @@ std::expected<void, Error> Denoiser::State::Resize(
   height = images.height;
   // Four buffers: two of RGBA pixels and two of RGB ones.
   UMBRA_LOG_DEBUG(kOidn, "buffers for {}x{} pixels, {}", width, height,
-                  base::diagnostic::FormatBytes(2 * columns * rows *
-                                                (kRgbaBytes + kRgbBytes)));
+                  (kRgbaPixel + kRgbPixel) * std::uint64_t{2 * columns * rows});
   return {};
 }
 
@@ -292,10 +291,10 @@ std::expected<void, Error> Denoiser::State::Allocate(std::size_t pixels) {
   output = Buffer();
   width = 0;
   height = 0;
-  color = Buffer::Create(device, pixels * kRgbaBytes);
-  albedo = Buffer::Create(device, pixels * kRgbBytes);
-  normal = Buffer::Create(device, pixels * kRgbBytes);
-  output = Buffer::Create(device, pixels * kRgbaBytes);
+  color = Buffer::Create(device, kRgbaPixel * std::uint64_t{pixels});
+  albedo = Buffer::Create(device, kRgbPixel * std::uint64_t{pixels});
+  normal = Buffer::Create(device, kRgbPixel * std::uint64_t{pixels});
+  output = Buffer::Create(device, kRgbaPixel * std::uint64_t{pixels});
   if (auto checked = device.Check("allocate its buffers");
       !checked.has_value()) {
     color = Buffer();
@@ -319,7 +318,7 @@ void Denoiser::State::BindImages(std::size_t columns, std::size_t rows) {
         .buffer = &buffer,
         .width = columns,
         .height = rows,
-        .pixel_stride = kRgbaBytes,
+        .pixel_stride = kRgbaPixel,
     };
   };
   // Each prefilter writes its output over its input. So the color filter
@@ -347,7 +346,7 @@ std::expected<void, Error> Denoiser::State::Upload(
 
 std::expected<void, Error> Denoiser::State::RunFilters(
     std::size_t pixels, base::diagnostic::ProgressPhase& phase) {
-  // The color filter counts what the two thirds leave. So the three shares
+  // The color filter counts what the two thirds leave. So the three parts
   // add up to exactly `pixels`.
   const std::uint64_t third = pixels / 3;
   if (auto run = Run(albedo_filter, albedo_progress, third, phase);
@@ -362,9 +361,9 @@ std::expected<void, Error> Denoiser::State::RunFilters(
 }
 
 std::expected<void, Error> Denoiser::State::Run(
-    Filter& filter, FilterProgress& progress, std::uint64_t share,
+    Filter& filter, FilterProgress& progress, std::uint64_t pixels,
     base::diagnostic::ProgressPhase& phase) const {
-  progress.Begin(phase, share);
+  progress.Begin(phase, pixels);
   filter.Execute();
   if (auto checked = device.Check("denoise"); !checked.has_value()) {
     return checked;

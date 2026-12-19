@@ -22,6 +22,7 @@
 
 #include "stats_fields.h"
 #include "umbra/base/bridge/json/json.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::stats {
 namespace {
@@ -35,7 +36,7 @@ struct BytesField {
   // The figure's label on the line of its phase.
   std::string_view line_label;
   // The figure's member of PhaseIo.
-  std::optional<std::uint64_t> PhaseIo::* member;
+  std::optional<base::quantity::Bytes> PhaseIo::* member;
 };
 
 // The byte figures of a phase, in the order they show.
@@ -80,8 +81,8 @@ void AccumulatePhase(PhaseIo& sum, const PhaseIo& phase) {
 
 // The bytes `phase` moved, read and written, on the disk and over the
 // network. Absent when it holds no byte figure.
-std::optional<std::uint64_t> MovedBytes(const PhaseIo& phase) {
-  std::optional<std::uint64_t> moved;
+std::optional<base::quantity::Bytes> MovedBytes(const PhaseIo& phase) {
+  std::optional<base::quantity::Bytes> moved;
   for (const BytesField& field : kBytesFields) {
     AddTo(moved, phase.*field.member);
   }
@@ -89,8 +90,11 @@ std::optional<std::uint64_t> MovedBytes(const PhaseIo& phase) {
 }
 
 // `bytes`, or absent when it is zero.
-std::optional<std::uint64_t> NonZero(std::optional<std::uint64_t> bytes) {
-  return bytes.value_or(0) > 0 ? bytes : std::nullopt;
+std::optional<base::quantity::Bytes> NonZero(
+    std::optional<base::quantity::Bytes> bytes) {
+  return bytes.value_or(base::quantity::Bytes()) > base::quantity::Bytes()
+             ? bytes
+             : std::nullopt;
 }
 
 // The names and the labels of a phase's figures: its time blocked, then
@@ -168,7 +172,7 @@ PhaseIo PhaseIoOf(const Value& phase) {
   PhaseIo figures;
   figures.blocked_seconds = Number(phase, "blocked_seconds");
   for (const BytesField& field : kBytesFields) {
-    figures.*field.member = Count(phase, field.name);
+    figures.*field.member = Size(phase, field.name);
   }
   return figures;
 }
@@ -179,7 +183,7 @@ FrameIo FrameIoOf(const Value& report) {
     if (const Value* const load = Child(node, "load")) {
       AccumulatePhase(frame.load, PhaseIoOf(*load));
     }
-    AddTo(frame.received_bytes, Count(node, "received_bytes"));
+    AddTo(frame.received_bytes, Size(node, "received_bytes"));
   }
   for (const Value& product : Elements(report, "products")) {
     if (const Value* const write = Child(product, "write")) {

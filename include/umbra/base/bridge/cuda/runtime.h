@@ -18,6 +18,7 @@
 #include "umbra/base/bridge/cuda/errors.h"
 #include "umbra/base/core/lazy_format.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -107,20 +108,21 @@ template <typename... Args>
       stream, core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// A pitched copy: `rows` rows of `row_bytes` bytes each, from `from` into
-// `to`. A pitch is the bytes from the start of one row to the start of the
-// next. `kind` says which memory each side is in. A pitched copy moves a
+// A pitched copy: `rows` rows of `row_bytes` each, from `from` into `to`. A
+// pitch is the bytes from the start of one row to the start of the next.
+// `kind` says which memory each side is in. cudaMemcpy2DAsync takes each
+// size as a size_t of bytes. A pitched copy moves a
 // rectangle out of a larger one. Examples are a plane of a film, row by
 // row, or one field out of an array of records.
 struct Copy2D {
   // The first byte written, and the bytes from one written row to the next.
   void* UMBRA_NULLABLE to = nullptr;
-  std::size_t to_pitch = 0;
+  quantity::Bytes to_pitch{0};
   // The first byte read, and the bytes from one read row to the next.
   const void* UMBRA_NULLABLE from = nullptr;
-  std::size_t from_pitch = 0;
+  quantity::Bytes from_pitch{0};
   // The bytes of each row, at most either pitch, and the number of rows.
-  std::size_t row_bytes = 0;
+  quantity::Bytes row_bytes{0};
   std::size_t rows = 0;
   // Host to GPU, GPU to host, or GPU to GPU.
   cudaMemcpyKind kind = cudaMemcpyDefault;

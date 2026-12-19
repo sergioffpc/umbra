@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -76,12 +77,12 @@ struct LiveFigures {
   std::optional<quantity::Bytes> memory_total;
   // Why its clocks are slowed down, or kNone.
   std::optional<Slowdown> slowdown;
-  // A GPU's shares of the last second, each from 0 to 1: the time a kernel
-  // ran, the time it ran slowed by its power or thermal limit, and the time
-  // other processes than umbra took.
-  std::optional<double> busy;
-  std::optional<double> throttled;
-  std::optional<double> others;
+  // A GPU's shares of the last second: the time a kernel ran, the time it
+  // ran slowed by its power or thermal limit, and the time other processes
+  // than umbra took.
+  std::optional<quantity::Fraction> busy;
+  std::optional<quantity::Fraction> throttled;
+  std::optional<quantity::Fraction> others;
 };
 
 // The time a device waited for passes, summed over every product it

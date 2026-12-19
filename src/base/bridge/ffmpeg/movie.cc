@@ -592,7 +592,7 @@ std::expected<MovieWritten, Error> Movie::Encoder::Close() {
   if (error) {
     return std::unexpected(CannotWrite(file, error.message()));
   }
-  return MovieWritten{.bytes = bytes, .pictures = pictures};
+  return MovieWritten{.bytes = quantity::Bytes(bytes), .pictures = pictures};
 }
 
 Movie::Movie(std::unique_ptr<Encoder> encoder) : encoder_(std::move(encoder)) {}

@@ -101,6 +101,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -119,7 +120,8 @@ namespace umbra::network::protocol {
 // time a heartbeat may wait for the chunk to leave. A chunk carries fewer
 // bytes when the next whole pixel does not fit. A chunk carries one pixel
 // when even that one pixel does not fit.
-inline constexpr std::uint64_t kFilmChunkBytes = std::uint64_t{1} << 18U;
+inline constexpr std::uint64_t kFilmChunkBytes =
+    (256U * base::quantity::kKiB).Value();
 
 // T before a render node's first block. It is the shortest T the
 // coordinator node chooses (include/umbra/coordinator/run/film_interval.h). So
@@ -158,8 +160,8 @@ struct NodeDevice {
   std::string name;
   // What the device is.
   contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
-  // The device's memory, in bytes; 0 when unknown.
-  std::uint64_t memory_bytes = 0;
+  // The device's memory; 0 when unknown.
+  base::quantity::Bytes memory_bytes{0};
 };
 
 // `figures` as the board holds them for `device`
@@ -234,7 +236,7 @@ struct DeviceCommit {
   // See DeviceFit.
   DeviceFit fit = DeviceFit::kFits;
   // The bytes the device holds after the commit; 0 when unknown.
-  std::uint64_t held_bytes = 0;
+  base::quantity::Bytes held_bytes{0};
 };
 
 // How a product's camera saw the frame, as the render node's sync

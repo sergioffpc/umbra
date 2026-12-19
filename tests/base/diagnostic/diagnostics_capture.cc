@@ -27,10 +27,12 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/quantity_format.h"
 
 namespace umbra::base::diagnostic::testing {
 namespace {
@@ -161,7 +163,11 @@ void ProgressCapture::Finished(const ProgressPhase& phase,
                                std::span<const PhaseSize> sizes) {
   std::vector<std::string> shown;
   for (const PhaseSize& size : sizes) {
-    shown.push_back(std::format("{} {}", size.value, size.noun));
+    shown.push_back(std::visit(
+        [&size](const auto& value) {
+          return std::format("{} {}", value, size.noun);
+        },
+        size.value));
   }
   Record({.kind = ProgressEvent::Kind::kFinished,
           .text = std::string(phase.name()),

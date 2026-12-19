@@ -31,6 +31,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::device::gpu::backend {
@@ -79,8 +80,6 @@ std::optional<NvmlCalls> LoadNvml() {
   return calls;
 }
 
-// The share of a whole in percent.
-constexpr double kPercent = 100.0;
 // The span of the shares of other processes: the last second.
 constexpr std::chrono::seconds kOthersWindow{1};
 
@@ -112,15 +111,15 @@ void ReadMemoryAndSlowdown(const NvmlCalls& calls, NvmlGpu* UMBRA_NULLABLE gpu,
   }
 }
 
-// The share of the time a kernel ran, from 0 to 1, or none.
-std::optional<double> BusyShare(const NvmlCalls& calls,
-                                NvmlGpu* UMBRA_NULLABLE gpu) {
+// The share of the time a kernel ran, or none. NVML gives it in percent.
+std::optional<base::quantity::Fraction> BusyShare(const NvmlCalls& calls,
+                                                  NvmlGpu* UMBRA_NULLABLE gpu) {
   NvmlUtilization utilization;
   if (calls.utilization == nullptr ||
       calls.utilization(gpu, &utilization) != kNvmlSuccess) {
     return std::nullopt;
   }
-  return std::min(1.0, static_cast<double>(utilization.gpu) / kPercent);
+  return base::quantity::FromHundredths(utilization.gpu);
 }
 
 // The time the limit `policy` held `gpu`, or none.
@@ -195,11 +194,11 @@ std::optional<std::vector<NvmlProcessSample>> ProcessSamples(
 }
 
 // The share of the last second before `now` that processes other than
-// `pid` took of `gpu`, from 0 to 1. None when NVML cannot tell the
-// processes apart, or cannot say.
-std::optional<double> OthersShare(const NvmlCalls& calls,
-                                  NvmlGpu* UMBRA_NULLABLE gpu, unsigned int pid,
-                                  std::chrono::system_clock::time_point now) {
+// `pid` took of `gpu`. None when NVML cannot tell the processes apart, or
+// cannot say. NVML gives each sample's share in percent.
+std::optional<base::quantity::Fraction> OthersShare(
+    const NvmlCalls& calls, NvmlGpu* UMBRA_NULLABLE gpu, unsigned int pid,
+    std::chrono::system_clock::time_point now) {
   if (calls.process_utilization == nullptr || !IsComputing(calls, gpu, pid)) {
     return std::nullopt;
   }
@@ -225,7 +224,8 @@ std::optional<double> OthersShare(const NvmlCalls& calls,
       others += shares.first / static_cast<double>(shares.second);
     }
   }
-  return std::min(1.0, others / kPercent);
+  return base::quantity::ShareOf(
+      others, static_cast<double>(base::quantity::kHundredths));
 }
 
 }  // namespace
@@ -258,7 +258,7 @@ base::machine::LiveFigures NvmlMeter::Read(
   return figures;
 }
 
-std::optional<double> NvmlMeter::ThrottledShare(
+std::optional<base::quantity::Fraction> NvmlMeter::ThrottledShare(
     const NvmlCalls& calls, NvmlGpu* UMBRA_NULLABLE gpu,
     std::chrono::steady_clock::time_point now) const {
   const Violations read{
@@ -280,7 +280,7 @@ std::optional<double> NvmlMeter::ThrottledShare(
       std::max(power.value_or(std::chrono::nanoseconds(0)),
                thermal.value_or(std::chrono::nanoseconds(0)));
   const std::chrono::duration<double> span = now - last->time;
-  return std::min(1.0, held / span);
+  return base::quantity::ShareOf(held.count(), span.count());
 }
 
 const NvmlCalls* UMBRA_NULLABLE LoadedNvml() {

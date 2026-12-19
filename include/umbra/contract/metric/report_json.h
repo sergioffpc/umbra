@@ -21,7 +21,6 @@
 
 #pragma once
 
-#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,6 +28,7 @@
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 
@@ -42,9 +42,9 @@ namespace umbra::contract::metric {
 // Returns a phase's time as a number of seconds.
 [[nodiscard]] base::bridge::json::Value SecondsOf(PhaseTime time);
 
-// Returns `count`, or null without it.
-[[nodiscard]] base::bridge::json::Value CountOrNull(
-    std::optional<std::uint64_t> count);
+// Returns `size` as its number of bytes, or null without it.
+[[nodiscard]] base::bridge::json::Value BytesOrNull(
+    std::optional<base::quantity::Bytes> size);
 
 // Returns the time a phase was blocked on IO, in seconds. Null without PSI.
 [[nodiscard]] base::bridge::json::Value BlockedOf(

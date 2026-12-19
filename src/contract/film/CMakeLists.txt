@@ -11,4 +11,5 @@ umbra_add_module(
   DEPENDS
   base::core
   base::math
+  base::quantity
   contract::product)

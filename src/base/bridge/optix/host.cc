@@ -35,6 +35,7 @@
 #include "umbra/base/core/lazy_format.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/log_hook.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::bridge::optix {
 namespace {
@@ -140,21 +141,28 @@ Result<void> Launch(OptixPipeline pipeline, CUstream stream,
                     const LaunchRequest& request,
                     const core::LazyFormat& what) {
   return Check(
-      optixLaunch(pipeline, stream, request.params.address, request.params.size,
-                  &request.sbt, request.size.width, request.size.height,
-                  request.size.depth),
+      optixLaunch(pipeline, stream, request.params.address,
+                  request.params.size.Value(), &request.sbt, request.size.width,
+                  request.size.height, request.size.depth),
       what);
 }
 
-Result<OptixAccelBufferSizes> AccelMemoryUsage(
-    OptixDeviceContext context, const OptixAccelBuildOptions& options,
-    std::span<const OptixBuildInput> inputs, const core::LazyFormat& what) {
+Result<AccelMemory> AccelMemoryUsage(OptixDeviceContext context,
+                                     const OptixAccelBuildOptions& options,
+                                     std::span<const OptixBuildInput> inputs,
+                                     const core::LazyFormat& what) {
   OptixAccelBufferSizes sizes{};
   return Check(optixAccelComputeMemoryUsage(
                    context, &options, inputs.data(),
                    static_cast<unsigned>(inputs.size()), &sizes),
                what)
-      .transform([&] { return sizes; });
+      .transform([&] {
+        return AccelMemory{
+            .output = quantity::Bytes(sizes.outputSizeInBytes),
+            .temp = quantity::Bytes(sizes.tempSizeInBytes),
+            .temp_update = quantity::Bytes(sizes.tempUpdateSizeInBytes),
+        };
+      });
 }
 
 Result<OptixTraversableHandle> AccelBuild(OptixDeviceContext context,
@@ -162,12 +170,12 @@ Result<OptixTraversableHandle> AccelBuild(OptixDeviceContext context,
                                           const AccelBuildRequest& request,
                                           const core::LazyFormat& what) {
   OptixTraversableHandle handle = 0;
-  return Check(optixAccelBuild(context, stream, &request.options,
-                               request.inputs.data(),
-                               static_cast<unsigned>(request.inputs.size()),
-                               request.temp.address, request.temp.size,
-                               request.output.address, request.output.size,
-                               &handle, nullptr, 0),
+  return Check(optixAccelBuild(
+                   context, stream, &request.options, request.inputs.data(),
+                   static_cast<unsigned>(request.inputs.size()),
+                   request.temp.address, request.temp.size.Value(),
+                   request.output.address, request.output.size.Value(), &handle,
+                   nullptr, 0),
                what)
       .transform([&] { return handle; });
 }
