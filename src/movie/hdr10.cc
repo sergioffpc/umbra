@@ -21,13 +21,13 @@
 #include <span>
 #include <vector>
 
-#include "umbra/ext/ffmpeg/movie.h"
-#include "umbra/math/scalar.h"
+#include "umbra/base/bridge/ffmpeg/movie.h"
+#include "umbra/base/math/scalar.h"
 
 namespace umbra::movie {
 namespace {
 
-// SMPTE ST 2084's constants; see include/umbra/ext/ffmpeg/movie.h.
+// SMPTE ST 2084's constants; see include/umbra/base/bridge/ffmpeg/movie.h.
 constexpr double kM1 = 2610.0 / 16384.0;
 constexpr double kM2 = 2523.0 / 4096.0 * 128.0;
 constexpr double kC1 = 3424.0 / 4096.0;
@@ -52,7 +52,7 @@ constexpr float kChromaOffset = 512.0F;
 
 // `value` clamped to [0, 1], or 0 when `value` is a NaN.
 float Unit(float value) {
-  return std::isnan(value) ? 0.0F : math::Clamp(value, 0.0F, 1.0F);
+  return std::isnan(value) ? 0.0F : base::math::Clamp(value, 0.0F, 1.0F);
 }
 
 // `signal` with each component through Unit.
@@ -105,8 +105,8 @@ ColorDifferences CodePixel(std::span<const std::array<float, 3>> signal,
 }  // namespace
 
 float PqDecode(float signal) {
-  const double power =
-      std::pow(math::Clamp(static_cast<double>(signal), 0.0, 1.0), 1.0 / kM2);
+  const double power = std::pow(
+      base::math::Clamp(static_cast<double>(signal), 0.0, 1.0), 1.0 / kM2);
   const double numerator = std::max(power - kC1, 0.0);
   return static_cast<float>(
       kPqPeak * std::pow(numerator / (kC2 - (kC3 * power)), 1.0 / kM1));
@@ -156,7 +156,7 @@ void LightLevels::Add(std::span<const std::array<float, 3>> signal) {
       std::max(max_frame_average_, sum / static_cast<double>(signal.size()));
 }
 
-ext::ffmpeg::ContentLightLevel LightLevels::Measured() const {
+base::bridge::ffmpeg::ContentLightLevel LightLevels::Measured() const {
   // Within PQ's peak, whole cd/m² fit 16 bits.
   return {
       .max_content_light_level =

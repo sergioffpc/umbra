@@ -29,13 +29,13 @@
 #include "bvh.h"
 #include "copies.h"
 #include "held.h"
-#include "umbra/core/log.h"
-#include "umbra/core/number_format.h"
-#include "umbra/device/accel_update.h"
-#include "umbra/device/change_set.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/number_format.h"
+#include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/id_table.h"
-#include "umbra/device/render_data.h"
+#include "umbra/device/memory/accel_update.h"
+#include "umbra/device/memory/id_table.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -47,19 +47,19 @@ std::string DescribeEvent(const PrototypeRecord& record) {
     return "built";
   }
   switch (*record.event) {
-    case device::AccelUpdate::kKeep:
+    case memory::AccelUpdate::kKeep:
       return "kept";
-    case device::AccelUpdate::kRebuildTopology:
+    case memory::AccelUpdate::kRebuildTopology:
       return "rebuilt, its topology changed";
-    case device::AccelUpdate::kRebuildToRefit:
+    case memory::AccelUpdate::kRebuildToRefit:
       return "rebuilt to be refitted, its points changed";
-    case device::AccelUpdate::kRebuildPoints:
+    case memory::AccelUpdate::kRebuildPoints:
       return "rebuilt, its motion samples or points changed";
-    case device::AccelUpdate::kRebuildAfterRefits:
-      return std::format("rebuilt after {} refits", device::kMaxRefits);
-    case device::AccelUpdate::kRefit:
+    case memory::AccelUpdate::kRebuildAfterRefits:
+      return std::format("rebuilt after {} refits", memory::kMaxRefits);
+    case memory::AccelUpdate::kRefit:
       return std::format("refitted, {} of {}", record.refits,
-                         device::kMaxRefits);
+                         memory::kMaxRefits);
   }
   return {};
 }
@@ -68,7 +68,7 @@ std::string DescribeEvent(const PrototypeRecord& record) {
 // its triangles and its time steps (motion samples). It logs nothing when
 // the prototype is not held.
 void LogPrototype(std::string_view name, const Held& held,
-                  device::PrototypeId prim) {
+                  contract::prim::PrototypeId prim) {
   const PrototypeRecord* const record = held.prototypes.Find(prim);
   if (record == nullptr) {
     return;
@@ -78,18 +78,19 @@ void LogPrototype(std::string_view name, const Held& held,
   UMBRA_LOG_TRACE(kDevice,
                   "{}: prototype {}: BVH {} ({} triangle{}, {} time step{})",
                   name, record->copy.view.path, DescribeEvent(*record),
-                  core::FormatCount(triangles), triangles == 1 ? "" : "s",
-                  samples, samples == 1 ? "" : "s");
+                  base::diagnostic::FormatCount(triangles),
+                  triangles == 1 ? "" : "s", samples, samples == 1 ? "" : "s");
 }
 
 // Logs light `prim` of `held`, by path, with its shape's name. It logs only
 // a light that has a shape, and so a BVH.
-void LogLight(std::string_view name, const Held& held, device::LightId prim) {
+void LogLight(std::string_view name, const Held& held,
+              contract::prim::LightId prim) {
   const LightRecord* const record = held.lights.Find(prim);
   if (record != nullptr && record->shape.has_value()) {
     UMBRA_LOG_TRACE(
         kDevice, "{}: light {}: BVH built ({})", name, record->copy.view.path,
-        device::kLightShapeNames.at(record->copy.view.shape.index()));
+        contract::prim::kLightShapeNames.at(record->copy.view.shape.index()));
   }
 }
 
@@ -101,15 +102,15 @@ void LogTlas(std::string_view name, const Held& held) {
   UMBRA_LOG_TRACE(kDevice,
                   "{}: TLAS rebuilt: {} prototype instances, {} light "
                   "instances",
-                  name, core::FormatCount(prototypes),
-                  core::FormatCount(lights));
+                  name, base::diagnostic::FormatCount(prototypes),
+                  base::diagnostic::FormatCount(lights));
 }
 
 }  // namespace
 
 void LogDropped(std::string_view name, const Held& held,
-                std::span<const device::PrototypeId> removed) {
-  for (const device::PrototypeId prim : removed) {
+                std::span<const contract::prim::PrototypeId> removed) {
+  for (const contract::prim::PrototypeId prim : removed) {
     if (const PrototypeRecord* const record = held.prototypes.Find(prim);
         record != nullptr) {
       UMBRA_LOG_TRACE(kDevice, "{}: prototype {}: BVH dropped", name,
@@ -119,20 +120,21 @@ void LogDropped(std::string_view name, const Held& held,
 }
 
 void LogCommit(std::string_view name, const Held& held,
-               const device::ChangeSet& changes) {
-  if (!core::IsLogEnabled(core::LogComponent::kDevice,
-                          core::LogLevel::kTrace)) {
+               const contract::prim::ChangeSet& changes) {
+  if (!base::diagnostic::IsLogEnabled(base::diagnostic::LogComponent::kDevice,
+                                      base::diagnostic::LogLevel::kTrace)) {
     return;
   }
-  for (const device::Prototype& prototype : changes.prototypes.added) {
+  for (const contract::prim::Prototype& prototype : changes.prototypes.added) {
     LogPrototype(name, held, prototype.id);
   }
-  for (const device::UpdatedPrototype& updated : changes.prototypes.updated) {
+  for (const contract::prim::UpdatedPrototype& updated :
+       changes.prototypes.updated) {
     LogPrototype(name, held, updated.prototype.id);
   }
-  for (const std::span<const device::Light> lights :
+  for (const std::span<const contract::prim::Light> lights :
        {changes.lights.added, changes.lights.updated}) {
-    for (const device::Light& light : lights) {
+    for (const contract::prim::Light& light : lights) {
       LogLight(name, held, light.id);
     }
   }

@@ -7,8 +7,8 @@
 //   member's name. It gives nothing when the member is absent, null, or of
 //   another kind (apps/umbra/diagnostics.md lists the fields);
 // - the parts of a line, with the numbers formatted as the log formats them
-//   (include/umbra/core/number_format.h). A part that lacks its figure is
-//   empty, and Joined leaves it out;
+//   (include/umbra/base/diagnostic/number_format.h). A part that lacks its
+//   figure is empty, and Joined leaves it out;
 // - the text, laid out a line at a time.
 
 #pragma once
@@ -23,34 +23,34 @@
 #include <string_view>
 #include <utility>
 
-#include "umbra/core/safety.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::stats {
 
 // The number of the member `name` of `object`.
-[[nodiscard]] std::optional<double> Number(const ext::json::Value& object,
-                                           std::string_view name);
+[[nodiscard]] std::optional<double> Number(
+    const base::bridge::json::Value& object, std::string_view name);
 
 // The count of the member `name` of `object`: a whole number that is not
 // negative.
-[[nodiscard]] std::optional<std::uint64_t> Count(const ext::json::Value& object,
-                                                 std::string_view name);
+[[nodiscard]] std::optional<std::uint64_t> Count(
+    const base::bridge::json::Value& object, std::string_view name);
 
 // The string of the member `name` of `object`, or empty.
-[[nodiscard]] std::string_view Text(const ext::json::Value& object,
+[[nodiscard]] std::string_view Text(const base::bridge::json::Value& object,
                                     std::string_view name);
 
 // The elements of the array `name` of `object`, or none.
-[[nodiscard]] std::span<const ext::json::Value> Elements(
-    const ext::json::Value& object, std::string_view name);
+[[nodiscard]] std::span<const base::bridge::json::Value> Elements(
+    const base::bridge::json::Value& object, std::string_view name);
 
 // The object `name` of `object`, or null when it is absent or not an
 // object.
-[[nodiscard]] const ext::json::Value* UMBRA_NULLABLE
-Child(const ext::json::Value& object, std::string_view name);
+[[nodiscard]] const base::bridge::json::Value* UMBRA_NULLABLE
+Child(const base::bridge::json::Value& object, std::string_view name);
 
 // A time in seconds.
 [[nodiscard]] std::string Duration(double seconds);
@@ -91,11 +91,11 @@ Child(const ext::json::Value& object, std::string_view name);
 
 // The scene and the render settings of the run that `report` measured:
 // "examples/cornell_box.usda, /Render/final", or "unknown".
-[[nodiscard]] std::string SceneOf(const ext::json::Value& report);
+[[nodiscard]] std::string SceneOf(const base::bridge::json::Value& report);
 
 // The build of umbra that measured `report`: "umbra 0.5.0 (a1b2c3d4e5f6)",
 // without the commit when the report lacks it.
-[[nodiscard]] std::string BuildOf(const ext::json::Value& report);
+[[nodiscard]] std::string BuildOf(const base::bridge::json::Value& report);
 
 // The text being laid out, one line at a time.
 class Lines {
@@ -136,7 +136,8 @@ struct ProductTimes {
 };
 
 // The denoise and the write of `report`'s products, summed.
-[[nodiscard]] ProductTimes ProductTimesOf(const ext::json::Value& report);
+[[nodiscard]] ProductTimes ProductTimesOf(
+    const base::bridge::json::Value& report);
 
 }  // namespace umbra::stats
 

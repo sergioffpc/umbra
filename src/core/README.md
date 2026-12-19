@@ -76,7 +76,7 @@ Public headers (`include/umbra/core/`):
     (`docs/adr/0074-the-progress-shows-the-machines-io.md`). Its parsers
     take each file's text, so that tests give them fixtures.
 
-    `src/core/cgroup.h` finds and parses the cgroup's files once, for
+    `src/base/machine/cgroup.h` finds and parses the cgroup's files once, for
     `system_figures.h`, `io_wait.h` and `machine_sample.h`.
   - `live_devices.h`: the board of the render devices' live figures: the
     time each waited for passes, its memory, its slowdown and a GPU's

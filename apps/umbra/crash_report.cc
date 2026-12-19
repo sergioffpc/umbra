@@ -16,7 +16,7 @@
 //    (PrepareStackTraces, stack_trace.h). That is the version text, the
 //    program's path, the symbolizer and the unwinder's tables.
 // 2. Give the calling thread its alternate stack
-//    (include/umbra/core/signal_stack.h).
+//    (include/umbra/base/thread/signal_stack.h).
 // 3. Install the handler on each fatal signal:
 //    a. SA_ONSTACK makes the handler run on the alternate stack.
 //    b. Every fatal signal is blocked while the handler runs. A fault
@@ -59,8 +59,8 @@
 #include <system_error>
 
 #include "stack_trace.h"
-#include "umbra/core/error.h"
-#include "umbra/core/signal_stack.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/thread/signal_stack.h"
 
 namespace umbra {
 namespace {
@@ -285,9 +285,9 @@ void Report(int signal, siginfo_t* info, void* context) {
 
 }  // namespace
 
-std::expected<void, core::Error> InstallCrashReport() {
+std::expected<void, base::core::Error> InstallCrashReport() {
   PrepareStackTraces();
-  core::ConfigureThreadSignalStack();
+  base::thread::ConfigureThreadSignalStack();
   struct sigaction action{};
   action.sa_sigaction = Report;
   action.sa_flags = SA_SIGINFO | SA_ONSTACK;
@@ -297,10 +297,10 @@ std::expected<void, core::Error> InstallCrashReport() {
   }
   for (const int signal : kFatalSignals) {
     if (sigaction(signal, &action, nullptr) != 0) {
-      return std::unexpected(
-          core::Error(core::ErrorCode::kUnavailable,
-                      std::format("cannot install the crash report: {}",
-                                  std::generic_category().message(errno))));
+      return std::unexpected(base::core::Error(
+          base::core::ErrorCode::kUnavailable,
+          std::format("cannot install the crash report: {}",
+                      std::generic_category().message(errno))));
     }
   }
   return {};

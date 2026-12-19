@@ -38,9 +38,9 @@ Public headers (`include/umbra/device/gpu/`):
     copies its film to the host. It gives the figures of a device's last
     commit.
   - The change set crosses as the view of plain data that
-    `umbra/device/change_set.h` describes. The module reads it only during
+    `umbra/contract/prim/change_set.h` describes. The module reads it only during
     the call. The figures cross as the plain `CommitFigures` of
-    `umbra/device/commit_figures.h`, into the loader's memory.
+    `umbra/contract/metric/commit_figures.h`, into the loader's memory.
   - A call's status is a message and an outcome. The outcome tells out of
     memory (`kOutOfMemory`, as the CUDA and OptiX bridges word it) from
     other failures. The loader turns out of memory into
@@ -82,7 +82,7 @@ headers of its clang, and Imath includes them outside the device pass.
 
 Each device that the module creates has its own stream and OptiX context. It
 holds what the commits gave it in the GPU's memory, by id, in the id tables
-of `umbra/device/id_table.h`:
+of `umbra/device/memory/id_table.h`:
 
 - the arrays of each prototype: points as `float3` at a 16-byte stride, one
   array per motion key;
@@ -100,7 +100,7 @@ The acceleration structures are these:
   static geometry never pays for it.
 - One GAS per light with a shape (sphere, rect, disk, cylinder). It is a
   single custom primitive that bounds the shape in light space. `BoundsOf`
-  of `umbra/light/light_shapes.h` gives every device the bounds. The device
+  of `umbra/render/backend/light/light_shapes.h` gives every device the bounds. The device
   builds the GAS whenever the light is committed.
 - One IAS, rebuilt at every commit. It has a record per instance of each
   prototype and of each light with a shape, which points to its GAS. An
@@ -123,7 +123,7 @@ level.
 Motion keys span the shutter as times 0 to 1. Each call makes the device's
 GPU current on the calling thread, so every device commits on a host thread
 of its own. Of each material, a device holds its base color
-(`umbra/material/base_color.h`). Of each texture, it holds only the id. It
+(`umbra/render/backend/material/base_color.h`). Of each texture, it holds only the id. It
 applies the ids as every device does. So a texture id that does not apply
 fails the GPU device's commit as it fails a CPU device's.
 
@@ -131,8 +131,8 @@ A device renders with the OptiX pipeline of the placeholder integrator
 (`placeholder.cu`). The pipeline has these programs:
 
 - A ray generation program, one thread per pixel of the data window. It runs
-  the single-source placeholder pixel of `umbra/integrator/placeholder.h`,
-  and the film's accumulation of `umbra/film/accumulation.h`. It uses the
+  the single-source placeholder pixel of `umbra/render/backend/integrator/placeholder.h`,
+  and the film's accumulation of `umbra/render/backend/pixel/accumulation.h`. It uses the
   camera model, the pixel filter, the sampler and the spectral tables. Each
   thread draws the batch's samples of its pixel. It takes their mean into
   the film's running mean.

@@ -10,29 +10,29 @@
 #   umbra_add_module(<module> [EXCEPTIONS] [SOURCES <file>...]
 #                    [DEPENDS <module>...] [LINK <target>...])
 #
-# Adds the static library umbra_<module> (alias umbra::<module>) from the
-# sources in src/<module>/; a module without SOURCES is header-only, an
-# interface library that compiles nothing of its own. Its public headers are
-# include/umbra/<module>/, included as "umbra/<module>/<header>.h". A module
-# sees its own headers and those of the modules in DEPENDS, which it links
-# publicly, since its public headers include theirs: so it sees their
-# dependencies' headers too, and includes only those of DEPENDS by review. LINK
-# names other (third-party) targets.
-# A module nested in another is named by its path, as device/cpu: its target
-# is umbra_device_cpu and its alias umbra::device::cpu, and the modules that
-# see its parent's headers see its own too, since they lie under them.
+# Adds a static library from the sources in src/<module>/. A module is named
+# by its path, its group first, as render/backend/sampler: its target is
+# umbra_render_backend_sampler and its alias umbra::render::backend::sampler.
+# A module without SOURCES is header-only, an interface library that compiles
+# nothing of its own. Its public headers are include/umbra/<module>/, included
+# as "umbra/<module>/<header>.h". A module sees its own headers and those of
+# the modules in DEPENDS, which it links publicly, since its public headers
+# include theirs: so it sees their dependencies' headers too, and includes
+# only those of DEPENDS by review. LINK names other (third-party) targets.
 # EXCEPTIONS builds it as a bridge is built, with exceptions and RTTI and
-# default visibility in Release: only the render delegate, which derives from
-# Hydra's classes (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+# default visibility in Release: only the modules of render/frontend that
+# include Hydra's or OpenUSD's headers, or catch what a dependency throws
+# (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 #
-#   umbra_add_ext_module(<dependency> [LOADABLE] SOURCES <file>...
-#                        [DEPENDS <module>...] [HEADERS <module>...]
-#                        [LINK <target>...])
+#   umbra_add_bridge(<dependency> [LOADABLE] SOURCES <file>...
+#                    [DEPENDS <module>...] [HEADERS <module>...]
+#                    [LINK <target>...])
 #
-# Adds the bridge module umbra_ext_<dependency> (alias umbra::ext::<dependency>)
-# from src/ext/<dependency>/, with headers in include/umbra/ext/<dependency>/.
+# Adds the bridge umbra_base_bridge_<dependency> (alias
+# umbra::base::bridge::<dependency>) from src/base/bridge/<dependency>/, with
+# headers in include/umbra/base/bridge/<dependency>/.
 # It is built with exceptions and RTTI, and with default visibility in
-# Release; see src/ext/README.md. LOADABLE builds a bridge that only a
+# Release; see src/base/bridge/README.md. LOADABLE builds a bridge that only a
 # loadable module links: it is position-independent, and sees the public
 # headers of the modules in HEADERS but links none of them, as the loadable
 # module does.
@@ -77,8 +77,9 @@
 #   umbra_add_test_support(<module> SOURCES <file>... [DEPENDS <module>...])
 #
 # Adds the static library umbra_<module>_test_support from sources under
-# tests/<module>/: a test double or helper that the tests of several modules,
-# or the benchmarks, share, such as cluster's transport in memory. Its
+# tests/<module>/, named by the module's path as its target is: a test double
+# or helper that the tests of several modules, or the benchmarks, share, such
+# as the transport in memory of network/transport. Its
 # headers are included by name, from tests/<module>/. Only tests and
 # benchmarks link it: no code in src/, include/ or apps/ exists only for the
 # tests (Testing policy in CONTRIBUTING.md), and `forge lint --only modules`
@@ -155,8 +156,8 @@ function(umbra_enable_exceptions target)
 endfunction()
 
 function(umbra_add_module module)
-  if(module MATCHES "^ext(/|$)")
-    message(FATAL_ERROR "use umbra_add_ext_module for bridge modules")
+  if(module MATCHES "^base/bridge(/|$)")
+    message(FATAL_ERROR "use umbra_add_bridge for the bridges")
   endif()
   cmake_parse_arguments(PARSE_ARGV 1 arg "EXCEPTIONS" "" "SOURCES;DEPENDS;LINK")
   string(REPLACE "/" "_" name "${module}")
@@ -183,18 +184,19 @@ function(umbra_see_headers target scope)
   endforeach()
 endfunction()
 
-function(umbra_add_ext_module dependency)
+function(umbra_add_bridge dependency)
   cmake_path(GET CMAKE_CURRENT_SOURCE_DIR PARENT_PATH parent)
-  if(NOT parent STREQUAL "${PROJECT_SOURCE_DIR}/src/ext")
-    message(FATAL_ERROR "bridge modules live in src/ext/<dependency>")
+  if(NOT parent STREQUAL "${PROJECT_SOURCE_DIR}/src/base/bridge")
+    message(FATAL_ERROR "a bridge lives in src/base/bridge/<dependency>")
   endif()
   cmake_parse_arguments(PARSE_ARGV 1 arg "LOADABLE" ""
                         "SOURCES;DEPENDS;HEADERS;LINK")
   if(arg_HEADERS AND NOT arg_LOADABLE)
     message(FATAL_ERROR "only a LOADABLE bridge sees HEADERS: link DEPENDS")
   endif()
-  set(target umbra_ext_${dependency})
-  umbra_define_module(${target} umbra::ext::${dependency} ext/${dependency}
+  set(target umbra_base_bridge_${dependency})
+  umbra_define_module(${target} umbra::base::bridge::${dependency}
+                      base/bridge/${dependency}
                       SOURCES ${arg_SOURCES} DEPENDS ${arg_DEPENDS}
                       LINK ${arg_LINK})
   umbra_enable_exceptions(${target})
@@ -251,7 +253,8 @@ function(umbra_define_test_main target)
   endif()
   find_package(GTest CONFIG REQUIRED)
   add_library(${target} OBJECT "${PROJECT_SOURCE_DIR}/tests/main.cc")
-  target_link_libraries(${target} PUBLIC GTest::gtest umbra::core)
+  target_link_libraries(${target} PUBLIC GTest::gtest umbra::base::core
+                                         umbra::base::thread)
   umbra_apply_settings(${target})
   target_compile_definitions(${target} PRIVATE
     UMBRA_TEST_TIMEOUT_SIGNAL=${UMBRA_TEST_TIMEOUT_SIGNAL})

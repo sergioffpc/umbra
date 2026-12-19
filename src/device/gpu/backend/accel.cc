@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // How a GPU builds an OptiX acceleration structure. See accel.h for what
-// the structures are, and include/umbra/device/accel_update.h for when one
-// is built, refitted or rebuilt.
+// the structures are, and include/umbra/device/memory/accel_update.h for when
+// one is built, refitted or rebuilt.
 //
 // 1. Ask OptiX how much memory the build needs. It needs the output, and
 //    a temporary buffer. An update needs a smaller temporary buffer.
@@ -25,13 +25,13 @@
 #include <utility>
 
 #include "support.h"
-#include "umbra/ext/cuda/owners.h"
-#include "umbra/ext/cuda/runtime.h"
-#include "umbra/ext/optix/host.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/bridge/cuda/runtime.h"
+#include "umbra/base/bridge/optix/host.h"
 
 namespace umbra::device::gpu::backend {
 
-using ext::cuda::DeviceBuffer;
+using base::bridge::cuda::DeviceBuffer;
 
 namespace {
 
@@ -43,7 +43,7 @@ Result<OptixTraversableHandle> Run(const Gpu& gpu,
                                    std::span<const OptixBuildInput> inputs,
                                    const DeviceBuffer& temp,
                                    const DeviceBuffer& output) {
-  auto handle = ext::optix::AccelBuild(
+  auto handle = base::bridge::optix::AccelBuild(
       gpu.context, gpu.stream,
       {
           .options = options,
@@ -55,7 +55,7 @@ Result<OptixTraversableHandle> Run(const Gpu& gpu,
   if (!handle.has_value()) {
     return handle;
   }
-  if (auto done = ext::cuda::Synchronize(
+  if (auto done = base::bridge::cuda::Synchronize(
           gpu.stream, "an acceleration structure build failed");
       !done.has_value()) {
     return std::unexpected(done.error());
@@ -68,7 +68,7 @@ Result<void> BuildUncounted(const Gpu& gpu,
                             const OptixAccelBuildOptions& options,
                             std::span<const OptixBuildInput> inputs,
                             AccelStructure& accel) {
-  const auto sizes = ext::optix::AccelMemoryUsage(
+  const auto sizes = base::bridge::optix::AccelMemoryUsage(
       gpu.context, options, inputs, "cannot size an acceleration structure");
   if (!sizes.has_value()) {
     return std::unexpected(sizes.error());

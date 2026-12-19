@@ -29,9 +29,9 @@
 //
 // Stages 2 to 4 run once per bounce, until no path goes on. A path ends
 // when it meets nothing, or meets a light. A path ends too when Russian
-// roulette ends it (include/umbra/integrator/path_throughput.h). A path that
-// ends keeps its slot, with its light, until stage 5. The next wave starts
-// every slot anew.
+// roulette ends it (include/umbra/render/backend/integrator/path_throughput.h).
+// A path that ends keeps its slot, with its light, until stage 5. The next wave
+// starts every slot anew.
 //
 // A path that meets nothing leaves no hit. A hit that no light reaches
 // leaves no shadow ray. So the hits and the shadow rays are path queues:
@@ -52,7 +52,7 @@
 // a little over half: 9/16. That leaves the BVH nodes 224 KiB. It holds
 // kPathsPerWave paths of about 280 bytes each. A path keeps its first
 // surface to the end, so that its sample is judged whole
-// (include/umbra/integrator/pixel_sums.h).
+// (include/umbra/render/backend/integrator/pixel_sums.h).
 //
 // A thread renders a block of pixels at a time, at most kPixelsPerBlock of
 // them. A wave is one filling of the buffer: every pixel of the block, over
@@ -70,14 +70,14 @@
 #include <cstdint>
 #include <span>
 
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/integrator/direct_light.h"
-#include "umbra/integrator/path_throughput.h"
-#include "umbra/integrator/pixel_sums.h"
-#include "umbra/sampling/sampler.h"
-#include "umbra/spectrum/sampled_spectrum.h"
-#include "umbra/spectrum/wavelengths.h"
+#include "umbra/render/backend/integrator/direct_light.h"
+#include "umbra/render/backend/integrator/path_throughput.h"
+#include "umbra/render/backend/integrator/pixel_sums.h"
+#include "umbra/render/backend/sampler/sampler.h"
+#include "umbra/render/backend/spectrum/sampled_spectrum.h"
+#include "umbra/render/backend/spectrum/wavelengths.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -112,31 +112,34 @@ struct PathQueue {
 // meets nothing.
 struct PendingLight {
   // The ray from the surface to the light.
-  integrator::ShadowRay ray;
+  render::backend::integrator::ShadowRay ray;
   // The light, at the wavelengths of the path.
-  spectrum::SampledSpectrum light;
+  render::backend::spectrum::SampledSpectrum light;
 };
 
 // The paths of one thread (see the file's description).
 struct PathBuffer {
   // The sampler of each path.
-  std::array<sampling::Sampler, kPathsPerWave> samplers{};
+  std::array<render::backend::sampler::Sampler, kPathsPerWave> samplers{};
   // The ray each path follows: from the camera, or from the path's last
   // vertex.
   std::array<Ray, kPathsPerWave> rays{};
   // The wavelengths each path carries.
-  std::array<spectrum::PathWavelengths, kPathsPerWave> wavelengths{};
+  std::array<render::backend::spectrum::PathWavelengths, kPathsPerWave>
+      wavelengths{};
   // The light each path has gathered.
-  std::array<spectrum::SampledSpectrum, kPathsPerWave> light{};
+  std::array<render::backend::spectrum::SampledSpectrum, kPathsPerWave> light{};
   // What each path's camera ray met first, which stage 5 sums with the
   // path's light. A path's sample is judged whole there, so stage 2 keeps it
   // until then.
-  std::array<integrator::FirstSurface, kPathsPerWave> first{};
+  std::array<render::backend::integrator::FirstSurface, kPathsPerWave> first{};
   // What each path carries to the end of its ray, β.
-  std::array<spectrum::SampledSpectrum, kPathsPerWave> throughputs{};
+  std::array<render::backend::spectrum::SampledSpectrum, kPathsPerWave>
+      throughputs{};
   // How each path's ray was drawn, for the light the ray may meet. The
-  // path's ratios follow from it (integrator::RatiosAfter).
-  std::array<integrator::Scattering, kPathsPerWave> scatterings{};
+  // path's ratios follow from it (render::backend::integrator::RatiosAfter).
+  std::array<render::backend::integrator::Scattering, kPathsPerWave>
+      scatterings{};
   // What the rays met. From stage 3 to the next bounce's stage 2, the
   // queue's paths are those that go on. Stage 2 puts what each meets in
   // their place.
@@ -144,7 +147,7 @@ struct PathBuffer {
   // The light that waits for a shadow ray.
   PathQueue<PendingLight> pending;
   // The sums of each pixel of the block, over the batch.
-  std::array<integrator::PixelSums, kPixelsPerBlock> sums{};
+  std::array<render::backend::integrator::PixelSums, kPixelsPerBlock> sums{};
   // The samples the thread dropped as not finite since the device last
   // read the count. Each thread counts its own, so no count is shared.
   std::uint64_t dropped = 0;

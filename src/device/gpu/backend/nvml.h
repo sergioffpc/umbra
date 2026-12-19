@@ -3,7 +3,7 @@
 //
 // The GPU's live figures, read from NVML, the NVIDIA Management Library
 // that the driver installs as libnvidia-ml.so.1
-// (include/umbra/core/live_devices.h):
+// (include/umbra/base/machine/live_devices.h):
 //
 // - the VRAM in use and the VRAM there is (nvmlDeviceGetMemoryInfo);
 // - why the GPU's clocks are slowed down, from the reasons NVML gives
@@ -39,8 +39,8 @@
 #include <optional>
 #include <string_view>
 
-#include "umbra/core/live_devices.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/machine/live_devices.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -161,7 +161,7 @@ struct NvmlCalls {
 
 // The slowdown that the clock event reasons `reasons` say. Thermal wins
 // when both a thermal and a power reason hold.
-[[nodiscard]] core::Slowdown SlowdownOf(std::uint64_t reasons);
+[[nodiscard]] base::machine::Slowdown SlowdownOf(std::uint64_t reasons);
 
 // When a read of a GPU's figures happens.
 struct NvmlReadTime {
@@ -184,9 +184,9 @@ class NvmlMeter {
   // for a GPU NVML does not find, no figure is read. A call that fails
   // leaves its figure absent. The first read leaves the throttled share
   // absent too. The time waited is no figure of NVML's.
-  [[nodiscard]] core::LiveFigures Read(const NvmlCalls* UMBRA_NULLABLE calls,
-                                       std::string_view bus_id,
-                                       const NvmlReadTime& now) const;
+  [[nodiscard]] base::machine::LiveFigures Read(
+      const NvmlCalls* UMBRA_NULLABLE calls, std::string_view bus_id,
+      const NvmlReadTime& now) const;
 
  private:
   // The time each limit held the GPU, at one read.

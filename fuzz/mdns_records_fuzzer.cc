@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The fuzz target of the mDNS records decoder of the mjansson/mdns bridge
-// (include/umbra/ext/mdns/records.h). The input is one UDP payload from the
-// multicast group. Any machine on the link may send one. See fuzz/fuzz.h
+// (include/umbra/base/bridge/mdns/records.h). The input is one UDP payload from
+// the multicast group. Any machine on the link may send one. See fuzz/fuzz.h
 // for fuzzing.
 //
 // The contract. On any message, Decode gives the message or fails with
@@ -36,22 +36,22 @@
 #include <vector>
 
 #include "fuzz.h"
-#include "umbra/core/error.h"
-#include "umbra/ext/mdns/records.h"
+#include "umbra/base/bridge/mdns/records.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra::fuzz {
 namespace {
 
-using core::ErrorCode;
-using ext::mdns::AData;
-using ext::mdns::Instance;
-using ext::mdns::Ipv4Address;
-using ext::mdns::Message;
-using ext::mdns::MessageKind;
-using ext::mdns::Record;
-using ext::mdns::SrvData;
-using ext::mdns::TxtData;
-using ext::mdns::TxtEntry;
+using base::bridge::mdns::AData;
+using base::bridge::mdns::Instance;
+using base::bridge::mdns::Ipv4Address;
+using base::bridge::mdns::Message;
+using base::bridge::mdns::MessageKind;
+using base::bridge::mdns::Record;
+using base::bridge::mdns::SrvData;
+using base::bridge::mdns::TxtData;
+using base::bridge::mdns::TxtEntry;
+using base::core::ErrorCode;
 
 // umbra's service type, written out. Discovery owns it, but the target
 // links only the bridge.
@@ -164,7 +164,7 @@ bool SameEntries(std::span<const TxtEntry> first,
 
 // Announces `instance` and checks that its announcement decodes back to it.
 void RoundTrip(const Instance& instance) {
-  const auto encoded = ext::mdns::EncodeAnnouncement(instance);
+  const auto encoded = base::bridge::mdns::EncodeAnnouncement(instance);
   if (!encoded.has_value()) {
     const ErrorCode code = encoded.error().code();
     Require(
@@ -173,7 +173,7 @@ void RoundTrip(const Instance& instance) {
         "kInvalidArgument or kOutOfRange");
     return;
   }
-  const auto decoded = ext::mdns::Decode(*encoded);
+  const auto decoded = base::bridge::mdns::Decode(*encoded);
   Require(decoded.has_value(), "an announcement decodes");
   const std::string name = instance.name + "." + std::string(kServiceType);
   const std::string host = instance.host + std::string(kLocalSuffix);
@@ -197,10 +197,11 @@ void RoundTrip(const Instance& instance) {
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   const std::span<const std::byte> bytes = umbra::fuzz::InputBytes(data, size);
-  const auto message = umbra::ext::mdns::Decode(bytes);
+  const auto message = umbra::base::bridge::mdns::Decode(bytes);
   if (!message.has_value()) {
     umbra::fuzz::Require(
-        message.error().code() == umbra::core::ErrorCode::kInvalidArgument,
+        message.error().code() ==
+            umbra::base::core::ErrorCode::kInvalidArgument,
         "a message that does not decode fails with kInvalidArgument");
     return 0;
   }

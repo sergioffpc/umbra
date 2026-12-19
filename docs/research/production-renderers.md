@@ -338,7 +338,7 @@ values, with no extra time samples. OpenUSD's
 `HdsiVelocityMotionResolvingSceneIndex` turns them into time-sampled points
 and transforms, but only Storm registers it
 (`pxr/imaging/hdSt/velocityMotionResolvingSceneIndexPlugin.cpp`), so it is
-missing from umbra's chain (`src/delegate/session.cc`, `ChainSceneIndices`).
+missing from umbra's chain (`src/render/frontend/session/session.cc`, `ChainSceneIndices`).
 Volume velocity grids blur volumes the same way.
 **Who has it.** RenderMan ([volumes][rm-273]), Arnold ([volumes][a-volumes]).
 **Depends on.** Nothing for meshes and instancers, which already blur from

@@ -16,17 +16,17 @@
 #include <string_view>
 #include <variant>
 
-#include "umbra/core/number_format.h"
-#include "umbra/core/plural.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/diagnostic/plural.h"
 
 namespace umbra::stats {
 
-using ::umbra::ext::json::Array;
-using ::umbra::ext::json::Find;
-using ::umbra::ext::json::Object;
-using ::umbra::ext::json::Value;
+using ::umbra::base::bridge::json::Array;
+using ::umbra::base::bridge::json::Find;
+using ::umbra::base::bridge::json::Object;
+using ::umbra::base::bridge::json::Value;
 
 namespace {
 
@@ -86,7 +86,8 @@ const Value* UMBRA_NULLABLE Child(const Value& object, std::string_view name) {
 }
 
 std::string Duration(double seconds) {
-  return core::FormatDuration(std::chrono::duration<double>(seconds));
+  return base::diagnostic::FormatDuration(
+      std::chrono::duration<double>(seconds));
 }
 
 std::string Percent(double part, double whole) {
@@ -95,8 +96,8 @@ std::string Percent(double part, double whole) {
 
 std::string Counted(std::uint64_t count, std::string_view singular,
                     std::string_view plural) {
-  return std::format("{} {}", core::FormatCount(count),
-                     core::Plural(count, singular, plural));
+  return std::format("{} {}", base::diagnostic::FormatCount(count),
+                     base::diagnostic::Plural(count, singular, plural));
 }
 
 std::string Joined(std::initializer_list<std::string> parts) {
@@ -115,7 +116,8 @@ std::string CountPart(std::optional<std::uint64_t> count,
 }
 
 std::string NumberPart(std::optional<std::uint64_t> count) {
-  return count.has_value() ? core::FormatCount(*count) : std::string();
+  return count.has_value() ? base::diagnostic::FormatCount(*count)
+                           : std::string();
 }
 
 std::string DurationPart(std::optional<double> seconds,
@@ -132,8 +134,10 @@ std::string BytesPart(std::optional<std::uint64_t> bytes,
   if (!bytes.has_value()) {
     return {};
   }
-  return label.empty() ? core::FormatBytes(*bytes)
-                       : std::format("{} {}", core::FormatBytes(*bytes), label);
+  return label.empty()
+             ? base::diagnostic::FormatBytes(*bytes)
+             : std::format("{} {}", base::diagnostic::FormatBytes(*bytes),
+                           label);
 }
 
 std::string BytesRatePart(std::optional<std::uint64_t> bytes,
@@ -143,7 +147,7 @@ std::string BytesRatePart(std::optional<std::uint64_t> bytes,
     return {};
   }
   const std::string rate =
-      core::FormatRate(static_cast<double>(*bytes) / *seconds, "B");
+      base::diagnostic::FormatRate(static_cast<double>(*bytes) / *seconds, "B");
   return label.empty() ? rate : std::format("{} {}", rate, label);
 }
 

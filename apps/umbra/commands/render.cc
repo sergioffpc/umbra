@@ -21,7 +21,7 @@
 // The stop signals reach the run through one global, run_control. A
 // signal handler reaches nothing but a global. The handler counts SIGINT.
 // The coordinator node cancels the run once a second SIGINT follows the first
-// within 5 s (include/umbra/coordinator/cancel_confirmation.h). SIGTERM and
+// within 5 s (include/umbra/coordinator/run/cancel_confirmation.h). SIGTERM and
 // SIGTSTP ask the run to suspend. Once the run stops, by suspend or
 // cancel, a signal changes nothing. The handler then says so on stderr
 // itself, with write(2), which is async-signal-safe. Its line names
@@ -65,39 +65,39 @@
 #include "stats_files.h"
 #include "stats_report.h"
 #include "tev.h"
-#include "umbra/cluster/tcp_transport.h"
-#include "umbra/cluster/transport.h"
-#include "umbra/coordinator/coordinator_node.h"
-#include "umbra/coordinator/frame_report.h"
-#include "umbra/core/build_info.h"
-#include "umbra/core/error.h"
-#include "umbra/core/log.h"
-#include "umbra/core/safety.h"
-#include "umbra/core/thread_setup.h"
-#include "umbra/core/version.h"
-#include "umbra/discovery/announcer.h"
-#include "umbra/ext/mdns/socket.h"
-#include "umbra/remote/liveness.h"
-#include "umbra/render/checkpoint.h"
-#include "umbra/render/display.h"
-#include "umbra/resume/run_directory.h"
+#include "umbra/base/bridge/mdns/socket.h"
+#include "umbra/base/core/build_info.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/core/version.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/thread/thread_setup.h"
+#include "umbra/coordinator/checkpoint/checkpoint.h"
+#include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/coordinator/image/display.h"
+#include "umbra/coordinator/run/coordinator_node.h"
+#include "umbra/coordinator/run/frame_report.h"
+#include "umbra/network/discovery/announcer.h"
+#include "umbra/network/protocol/liveness.h"
+#include "umbra/network/transport/tcp_transport.h"
+#include "umbra/network/transport/transport.h"
 
 namespace umbra::commands {
 namespace {
 
-using core::Error;
-using core::ErrorCode;
+using base::core::Error;
+using base::core::ErrorCode;
 
 // Where the coordinator node listens for render nodes: its TCP sockets, and,
 // with --cluster, the mDNS sockets that carry its announcement.
 struct Listening {
   // The sockets the render nodes connect to
-  // (include/umbra/cluster/tcp_transport.h). Without --cluster, they are
-  // on the loopback alone. With --cluster, they are on the loopback and on
+  // (include/umbra/network/transport/tcp_transport.h). Without --cluster, they
+  // are on the loopback alone. With --cluster, they are on the loopback and on
   // --interface's address, or on every address.
-  std::unique_ptr<cluster::TcpListener> listener;
+  std::unique_ptr<network::transport::TcpListener> listener;
   // The mDNS sockets of the announcement, with --cluster.
-  std::vector<ext::mdns::Socket> sockets;
+  std::vector<base::bridge::mdns::Socket> sockets;
 
   // Closes every socket.
   void Close() {
@@ -116,9 +116,12 @@ struct Listening {
 // Fails when no socket opens, or the port is in use.
 std::expected<Listening, Error> Listen(const ClusterOptions& options) {
   Listening listening;
-  cluster::Endpoint where{.address = cluster::kLoopback, .port = 0};
+  network::transport::Endpoint where{
+      .address = network::transport::kLoopback,
+      .port = 0,
+  };
   if (options.cluster.has_value()) {
-    auto sockets = ext::mdns::OpenSockets(options.interface);
+    auto sockets = base::bridge::mdns::OpenSockets(options.interface);
     if (!sockets.has_value()) {
       return std::unexpected(sockets.error());
     }
@@ -126,10 +129,10 @@ std::expected<Listening, Error> Listen(const ClusterOptions& options) {
     // On the interface's address, or on every address (0.0.0.0).
     where.address = options.interface.has_value()
                         ? listening.sockets.front().address().octets
-                        : cluster::Endpoint().address;
+                        : network::transport::Endpoint().address;
     where.port = options.port.value_or(0);
   }
-  auto listener = cluster::TcpListener::Open(where, options.token);
+  auto listener = network::transport::TcpListener::Open(where, options.token);
   if (!listener.has_value()) {
     return std::unexpected(listener.error());
   }
@@ -155,9 +158,9 @@ class ForkedRenderNode {
   // Whether the child may still join the run. It is kGone once the child
   // has ended and is reaped. A child that ends before it joins closes no
   // connection the coordinator node holds, so the coordinator node asks here.
-  [[nodiscard]] coordinator::Awaited JoinOutlook() {
-    return HasEnded() ? coordinator::Awaited::kGone
-                      : coordinator::Awaited::kMayJoin;
+  [[nodiscard]] coordinator::run::Awaited JoinOutlook() {
+    return HasEnded() ? coordinator::run::Awaited::kGone
+                      : coordinator::run::Awaited::kMayJoin;
   }
 
   // Waits at most `patience` for the child to end. The child's run is over
@@ -227,8 +230,8 @@ struct BuildIdentity {
 // This build of umbra, as the checkpoint and the report record it.
 BuildIdentity ThisBuildIdentity() {
   return {
-      .version = std::string(core::Version()),
-      .commit = ShortCommit(core::GetBuildInfo().commit),
+      .version = std::string(base::core::Version()),
+      .commit = ShortCommit(base::core::GetBuildInfo().commit),
   };
 }
 
@@ -239,7 +242,7 @@ BuildIdentity ThisBuildIdentity() {
 // created, StartRun reports the error and returns kExitFailure.
 std::expected<umbra::StatsReport, int> StartRun(const RunPlan& plan) {
   const std::filesystem::path directory(plan.directory);
-  if (auto created = resume::CreateRunDirectory(directory);
+  if (auto created = coordinator::directory::CreateRunDirectory(directory);
       !created.has_value()) {
     return std::unexpected(Failure(created.error()));
   }
@@ -249,7 +252,7 @@ std::expected<umbra::StatsReport, int> StartRun(const RunPlan& plan) {
 // What asks the render to stop, once its run has started: the process's
 // signals. A signal handler reaches nothing but a global.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
-render::RunControl run_control;
+coordinator::checkpoint::RunControl run_control;
 
 // Whether stderr is a terminal. HandleRunSignals reads it as it installs
 // the handlers, so the handler asks the system nothing.
@@ -260,7 +263,7 @@ bool stderr_is_terminal = false;
 // says. The line says the run goes on stopping, and only Ctrl-\ ends umbra
 // at once. When stderr is a terminal, the line first clears the progress
 // line. The next redraw draws the progress line again below.
-std::string_view AlreadyStopping(render::RunStop stopping) {
+std::string_view AlreadyStopping(coordinator::checkpoint::RunStop stopping) {
   // Returns to the start of the line, and clears it with ESC [ K.
   static constexpr std::string_view kSuspending =
       "\r\x1b[Kalready suspending; Ctrl-\\ ends at once\n";
@@ -269,7 +272,8 @@ std::string_view AlreadyStopping(render::RunStop stopping) {
   // The "\r\x1b[K" before the text.
   static constexpr std::size_t kClear = 4;
   const std::string_view line =
-      stopping == render::RunStop::kCancel ? kCancelling : kSuspending;
+      stopping == coordinator::checkpoint::RunStop::kCancel ? kCancelling
+                                                            : kSuspending;
   return stderr_is_terminal ? line : line.substr(kClear);
 }
 
@@ -281,10 +285,10 @@ std::string_view AlreadyStopping(render::RunStop stopping) {
 // thread it interrupts.
 void RequestRunStop(int signal) {
   const int saved = errno;
-  const render::SignalTaken taken =
-      run_control.Signal(signal == SIGINT ? render::StopSignal::kInterrupt
-                                          : render::StopSignal::kSuspend);
-  if (taken == render::SignalTaken::kIgnored) {
+  const coordinator::checkpoint::SignalTaken taken = run_control.Signal(
+      signal == SIGINT ? coordinator::checkpoint::StopSignal::kInterrupt
+                       : coordinator::checkpoint::StopSignal::kSuspend);
+  if (taken == coordinator::checkpoint::SignalTaken::kIgnored) {
     const std::string_view line = AlreadyStopping(run_control.requested());
     // Nothing is left to do if the line cannot be written.
     [[maybe_unused]] const auto written =
@@ -315,14 +319,15 @@ std::expected<void, Error> HandleRunSignals() {
 }
 
 // The checkpoints of the run whose plan is `plan`. The coordinator node writes
-// one every coordinator::kCheckpointInterval, to `checkpoint` in the run
+// one every coordinator::run::kCheckpointInterval, to `checkpoint` in the run
 // directory. The run resumes from it when the plan says so.
-coordinator::RunCheckpoints CheckpointsOf(const RunPlan& plan) {
+coordinator::run::RunCheckpoints CheckpointsOf(const RunPlan& plan) {
   BuildIdentity build = ThisBuildIdentity();
   return {
-      .path = (std::filesystem::path(plan.directory) / resume::kCheckpointFile)
+      .path = (std::filesystem::path(plan.directory) /
+               coordinator::directory::kCheckpointFile)
                   .string(),
-      .interval = coordinator::kCheckpointInterval,
+      .interval = coordinator::run::kCheckpointInterval,
       .version = std::move(build.version),
       .commit = std::move(build.commit),
       .start = plan.start,
@@ -340,7 +345,7 @@ coordinator::RunCheckpoints CheckpointsOf(const RunPlan& plan) {
 // or is of a run that changed. umbra keeps it, and the error says to
 // remove it with the run directory. Any other error is a failure.
 int ExitOf(const RunPlan& plan,
-           const std::expected<coordinator::RunFigures, Error>& figures) {
+           const std::expected<coordinator::run::RunFigures, Error>& figures) {
   if (!figures.has_value()) {
     const Error& error = figures.error();
     return error.code() == ErrorCode::kFailedPrecondition
@@ -348,15 +353,16 @@ int ExitOf(const RunPlan& plan,
                      ErrorCode::kInvalidArgument,
                      std::format("render: {}; umbra keeps it: {}",
                                  error.message(),
-                                 resume::RemoveToRenderAgain(plan.directory))))
+                                 coordinator::directory::RemoveToRenderAgain(
+                                     plan.directory))))
                : Failure(error);
   }
   switch (figures->stopped) {
-    case render::RunStop::kSuspend:
+    case coordinator::checkpoint::RunStop::kSuspend:
       return kExitSuspended;
-    case render::RunStop::kCancel:
+    case coordinator::checkpoint::RunStop::kCancel:
       return kExitCancelled;
-    case render::RunStop::kNone:
+    case coordinator::checkpoint::RunStop::kNone:
       break;
   }
   return kExitSuccess;
@@ -366,17 +372,17 @@ int ExitOf(const RunPlan& plan,
 // the cluster's name on the mDNS sockets of `listening`, with the
 // listener's port. It is null without a cluster. Fails when another machine
 // announces the cluster.
-std::expected<std::unique_ptr<discovery::Announcer>, Error> Announce(
+std::expected<std::unique_ptr<network::discovery::Announcer>, Error> Announce(
     const ClusterOptions& options, Listening& listening) {
   if (!options.cluster.has_value()) {
     return nullptr;
   }
-  const discovery::Service service{
+  const network::discovery::Service service{
       .cluster = *options.cluster,
       .port = listening.listener->port(),
   };
-  auto announcer =
-      discovery::Announcer::Start(std::move(listening.sockets), service);
+  auto announcer = network::discovery::Announcer::Start(
+      std::move(listening.sockets), service);
   if (!announcer.has_value()) {
     return std::unexpected(announcer.error());
   }
@@ -389,9 +395,9 @@ std::expected<std::unique_ptr<discovery::Announcer>, Error> Announce(
 // `report`. Both `report` and `identity` outlive the callback. A file that
 // cannot be written is logged, and the render goes on. The images matter
 // more than the figures.
-coordinator::FrameEnded FilesTo(const umbra::StatsReport& report,
-                                const umbra::RunIdentity& identity) {
-  return [&report, &identity](const coordinator::FrameReport& frame) {
+coordinator::run::FrameEnded FilesTo(const umbra::StatsReport& report,
+                                     const umbra::RunIdentity& identity) {
+  return [&report, &identity](const coordinator::run::FrameReport& frame) {
     if (auto written = report.Write(identity, frame); !written.has_value()) {
       UMBRA_LOG_ERROR(kCore, "{}", written.error().message());
     }
@@ -401,11 +407,10 @@ coordinator::FrameEnded FilesTo(const umbra::StatsReport& report,
 // The run that `request` asks for, whose plan is `plan`. The run shows on
 // `display`, if any. `report` writes its frames' files, as of the run
 // `identity`. run_control asks the run to stop.
-coordinator::RunRequest RunRequestOf(const RenderRequest& request,
-                                     const RunPlan& plan,
-                                     render::Display* UMBRA_NULLABLE display,
-                                     const umbra::StatsReport& report,
-                                     const umbra::RunIdentity& identity) {
+coordinator::run::RunRequest RunRequestOf(
+    const RenderRequest& request, const RunPlan& plan,
+    coordinator::image::Display* UMBRA_NULLABLE display,
+    const umbra::StatsReport& report, const umbra::RunIdentity& identity) {
   return {
       .scene = plan.scene,
       .settings = request.settings,
@@ -415,8 +420,8 @@ coordinator::RunRequest RunRequestOf(const RenderRequest& request,
       .writing = {},
       .frame_ended = FilesTo(report, identity),
       .cluster = request.cluster.cluster.has_value()
-                     ? coordinator::Cluster::kYes
-                     : coordinator::Cluster::kNo,
+                     ? coordinator::run::Cluster::kYes
+                     : coordinator::run::Cluster::kNo,
       .checkpoints = CheckpointsOf(plan),
       .control = &run_control,
   };
@@ -459,8 +464,8 @@ std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
   if (global.Count("quiet") > 0) {
     return {};
   }
-  const core::BuildInfo build = core::GetBuildInfo();
-  std::print(stderr, "umbra version {} ({}, {})\n{}", core::Version(),
+  const base::core::BuildInfo build = base::core::GetBuildInfo();
+  std::print(stderr, "umbra version {} ({}, {})\n{}", base::core::Version(),
              build.build_type, build.arch,
              hardware.has_value()
                  ? devices::FormatRenderDevices(*hardware, chosen)
@@ -505,7 +510,7 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
       .scene = std::string(request.scene),
       .settings = plan->settings_path,
   };
-  coordinator::RunRequest run =
+  coordinator::run::RunRequest run =
       RunRequestOf(request, *plan, display.has_value() ? &*display : nullptr,
                    *report, identity);
   if (HasOwnRenderNode(request)) {
@@ -513,7 +518,7 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
     // it ends.
     run.awaited = [&child] { return child.JoinOutlook(); };
   }
-  const auto figures = coordinator::Coordinate(*listening.listener, run);
+  const auto figures = coordinator::run::Coordinate(*listening.listener, run);
   LogStatsCommand(plan->directory);
   return ExitOf(*plan, figures);
 }
@@ -540,8 +545,8 @@ std::expected<std::optional<int>, Error> ForkRenderNode(
     child.Adopt(forked);
     return std::nullopt;
   }
-  const cluster::Endpoint coordinator_node{
-      .address = cluster::kLoopback,
+  const network::transport::Endpoint coordinator_node{
+      .address = network::transport::kLoopback,
       .port = listening.listener->port(),
   };
   // The coordinator node's sockets belong to the coordinator node, so the child
@@ -570,7 +575,7 @@ int RenderOn(const cli::ParsedCommand& global, const RenderRequest& request) {
   if (forked->has_value()) {
     return **forked;
   }
-  core::NameThreadPoolWorkers();
+  base::thread::NameThreadPoolWorkers();
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
   }
@@ -583,7 +588,7 @@ int RenderOn(const cli::ParsedCommand& global, const RenderRequest& request) {
   // that is still starting finds no coordinator node.
   listening->Close();
   child.Reap(std::chrono::duration_cast<std::chrono::milliseconds>(
-      2 * remote::kSilence));
+      2 * network::protocol::kSilence));
   return status;
 }
 

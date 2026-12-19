@@ -24,15 +24,15 @@
 #include <string>
 
 #include "stderr_capture.h"
-#include "umbra/core/error.h"
-#include "umbra/core/log.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/log.h"
 
 namespace umbra::umbra {
 namespace {
 
-using ::umbra::core::ErrorCode;
-using ::umbra::core::LogComponent;
-using ::umbra::core::LogLevel;
+using ::umbra::base::core::ErrorCode;
+using ::umbra::base::diagnostic::LogComponent;
+using ::umbra::base::diagnostic::LogLevel;
 using ::umbra::diagnostics::ConfigureLogging;
 using ::umbra::diagnostics::LogSettings;
 using ::umbra::diagnostics::ParseLogSettings;
@@ -53,8 +53,8 @@ class LogOutputTest : public testing::Test {
 TEST_F(LogOutputTest, EachLineCarriesItsLevelsPrefix) {
   ASSERT_TRUE(ConfigureLogging(LogSettings(LogLevel::kDebug)).has_value());
   const StderrCapture capture;
-  core::Log(LogLevel::kFatal, LogComponent::kCore,
-            "cannot open 'scene.usda': No such file or directory");
+  base::diagnostic::Log(LogLevel::kFatal, LogComponent::kCore,
+                        "cannot open 'scene.usda': No such file or directory");
   UMBRA_LOG_ERROR(kCore, "unknown device '{}'", "gpu3");
   UMBRA_LOG_WARNING(kUsd, "two lines\nof warning\n");
   UMBRA_LOG_INFO(kCore, "Rendering 1920x1080 on cpu0");
@@ -87,10 +87,11 @@ TEST_F(LogOutputTest, QuietShowsErrorsOnly) {
 TEST_F(LogOutputTest, ATraceLineNamesItsTimeAndOrigin) {
   ASSERT_TRUE(ConfigureLogging(LogSettings(LogLevel::kTrace)).has_value());
   const StderrCapture capture;
-  core::LogAt(LogLevel::kTrace, LogComponent::kGpu, "short",
-              {.file = "src/a.cc", .line = 7});
-  core::LogAt(LogLevel::kTrace, LogComponent::kGpu, "frame 12: 38.2 ms",
-              {.file = "src/device/gpu/module.cc", .line = 161});
+  base::diagnostic::LogAt(LogLevel::kTrace, LogComponent::kGpu, "short",
+                          {.file = "src/a.cc", .line = 7});
+  base::diagnostic::LogAt(LogLevel::kTrace, LogComponent::kGpu,
+                          "frame 12: 38.2 ms",
+                          {.file = "src/device/gpu/module.cc", .line = 161});
 
   // 15 columns of time, a space and 10 of origin, then spaces to 40.
   const std::regex line(
@@ -160,7 +161,8 @@ TEST_F(LogOutputTest, AFileThatCannotBeOpenedChangesNothing) {
   EXPECT_TRUE(configured.error().message().contains(
       "cannot open the log file '/nonexistent/dir/x.log'"))
       << configured.error().message();
-  EXPECT_FALSE(core::IsLogEnabled(LogComponent::kCore, LogLevel::kDebug));
+  EXPECT_FALSE(
+      base::diagnostic::IsLogEnabled(LogComponent::kCore, LogLevel::kDebug));
 }
 
 }  // namespace

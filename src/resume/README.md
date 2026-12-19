@@ -23,11 +23,11 @@ The module does these things:
 - It refuses a resume whose run changed, and names what changed.
 
 The render module owns what a checkpoint holds
-(`include/umbra/render/checkpoint.h`). This module owns the file. It writes
+(`include/umbra/coordinator/checkpoint/checkpoint.h`). This module owns the file. It writes
 and reads the file through `ext::oiio`. It depends on `core`, `device`,
 `render` and that bridge, and not on the render delegate. So the
 coordinator node of a distributed render, which links no Hydra, writes and
-reads the file too (`include/umbra/coordinator/coordinator_node.h`). The
+reads the file too (`include/umbra/coordinator/run/coordinator_node.h`). The
 `umbra` program calls the module from `umbra render` and `umbra encode`.
 
 Public headers (`include/umbra/resume/`):
@@ -56,7 +56,7 @@ Public headers (`include/umbra/resume/`):
   - `RemoveCheckpoint` removes the file.
   - `CanonicalScenePath` is the part of the identity the program gathers.
     The layers' digests come from the render module's `DigestLayers`
-    (`include/umbra/render/stage_identity.h`).
+    (`include/umbra/contract/provenance/stage_identity.h`).
 - `resume.h` reads a checkpoint back and checks it.
   - `ReadCheckpoint` reads the file.
   - `CheckSameRun` compares the identity with the run's identity now, part

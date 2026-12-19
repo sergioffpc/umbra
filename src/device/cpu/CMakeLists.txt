@@ -15,14 +15,25 @@ umbra_add_module(
   stages.cc
   trace.cc
   DEPENDS
-  camera
-  core
-  device
-  ext::embree
-  film
-  integrator
-  light
-  material
-  math
-  sampling
-  spectrum)
+  base::bridge::embree
+  base::colorimetry
+  base::core
+  base::diagnostic
+  base::machine
+  base::math
+  base::thread
+  contract::film
+  contract::metric
+  contract::pass
+  contract::prim
+  contract::product
+  device::memory
+  device::pipeline
+  render::backend::camera
+  render::backend::density
+  render::backend::integrator
+  render::backend::light
+  render::backend::material
+  render::backend::pixel
+  render::backend::sampler
+  render::backend::spectrum)

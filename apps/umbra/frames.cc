@@ -28,13 +28,13 @@
 #include <string_view>
 #include <system_error>
 
-#include "umbra/core/error.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
 
 // Parses a time code: an integer or a decimal fraction without an exponent
 // ("12", "12.5", "-3"). Fails naming `what` and `text`.

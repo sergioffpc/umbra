@@ -41,12 +41,12 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/core/error.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra::cli {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
 
 int ParsedCommand::Count(std::string_view long_name) const {
   return static_cast<int>(

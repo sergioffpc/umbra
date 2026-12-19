@@ -14,9 +14,9 @@
 #include "commands/command.h"
 #include "frames.h"
 #include "tev.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/resume/run_directory.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/coordinator/directory/run_directory.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -40,7 +40,7 @@ struct RenderRequest {
   std::optional<umbra::TevAddress> display;
   // The root of the run directories, from --root, or kDefaultRoot. It views
   // argv or static storage.
-  std::string_view root = resume::kDefaultRoot;
+  std::string_view root = coordinator::directory::kDefaultRoot;
   // The cluster that the coordinator node orchestrates, if any.
   ClusterOptions cluster;
 };
@@ -52,7 +52,7 @@ struct RenderRequest {
 // Reads the scene and options of `umbra render`. Fails with
 // kInvalidArgument when the command line has no scene or more than one,
 // or an option is malformed.
-[[nodiscard]] std::expected<RenderRequest, core::Error> ParseRender(
+[[nodiscard]] std::expected<RenderRequest, base::core::Error> ParseRender(
     const cli::ParsedCommand& render);
 
 }  // namespace umbra::commands

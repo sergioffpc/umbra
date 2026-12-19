@@ -26,19 +26,19 @@
 #include <vector>
 
 #include "fuzz.h"
-#include "umbra/core/error.h"
-#include "umbra/ext/oiio/oiio.h"
+#include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra::fuzz {
 namespace {
 
-using core::Error;
-using core::ErrorCode;
-using ext::oiio::ExrAttribute;
-using ext::oiio::ExrLayer;
-using ext::oiio::ExrPart;
-using ext::oiio::ExrReadAttribute;
-using ext::oiio::ExrReadPart;
+using base::bridge::oiio::ExrAttribute;
+using base::bridge::oiio::ExrLayer;
+using base::bridge::oiio::ExrPart;
+using base::bridge::oiio::ExrReadAttribute;
+using base::bridge::oiio::ExrReadPart;
+using base::core::Error;
+using base::core::ErrorCode;
 
 static_assert(std::endian::native == std::endian::little,
               "the corpus is little-endian, as the machines umbra runs on");
@@ -286,9 +286,9 @@ std::span<const std::byte> ExrFile() { return File(); }
 
 }  // namespace umbra::fuzz
 
-namespace umbra::ext::oiio {
+namespace umbra::base::bridge::oiio {
 
-std::expected<std::vector<ExrReadPart>, core::Error> ReadMultipartExr(
+std::expected<std::vector<ExrReadPart>, Error> ReadMultipartExr(
     std::string_view file) {
   fuzz::FieldReader reader(fuzz::ExrFile());
   std::vector<ExrReadPart> parts;
@@ -297,16 +297,16 @@ std::expected<std::vector<ExrReadPart>, core::Error> ReadMultipartExr(
     auto part = fuzz::ReadPart(reader);
     if (!part.has_value()) {
       return std::unexpected(
-          core::Error(core::ErrorCode::kUnavailable,
-                      std::format("cannot read '{}': its part {} is not whole",
-                                  file, index)));
+          Error(ErrorCode::kUnavailable,
+                std::format("cannot read '{}': its part {} is not whole", file,
+                            index)));
     }
     parts.push_back(*std::move(part));
   }
   return parts;
 }
 
-std::expected<ExrWritten, core::Error> WriteMultipartExr(
+std::expected<ExrWritten, Error> WriteMultipartExr(
     std::string_view file, std::span<const ExrPart> parts) {
   static_cast<void>(file);  // Whatever the path, the file is the one.
   fuzz::FieldWriter writer;
@@ -322,4 +322,4 @@ std::expected<ExrWritten, core::Error> WriteMultipartExr(
   return ExrWritten{.bytes = fuzz::File().size(), .channels = channels};
 }
 
-}  // namespace umbra::ext::oiio
+}  // namespace umbra::base::bridge::oiio

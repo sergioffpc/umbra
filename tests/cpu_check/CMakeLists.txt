@@ -7,7 +7,7 @@
 
 set(umbra_cpu_check "${PROJECT_SOURCE_DIR}/apps/umbra/cpu_check.cc")
 umbra_add_test(umbra_cpu_check_tests SOURCES cpu_check_test.cc
-               "${umbra_cpu_check}" DEPENDS core)
+               "${umbra_cpu_check}" DEPENDS base::core)
 set_source_files_properties("${umbra_cpu_check}" PROPERTIES
                             COMPILE_OPTIONS
                               "-march=${UMBRA_ARCH_BASELINE}"

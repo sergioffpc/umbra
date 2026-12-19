@@ -124,7 +124,7 @@ on which thread takes it.
 A device asks the pass counter for sample passes in batches. A short batch wastes its fixed costs. A long one leaves the
 other devices waiting at the end of the product, and delays a suspend or a partial film. So a batch lasts about
 <code>kBatchTarget</code> = 100 ms on any device
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/device/batch_size.h"><code>batch_size.h</code></a>,
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/contract/pass/batch_size.h"><code>batch_size.h</code></a>,
 <a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md">ADR 0071</a>):
 </p>
 <ol class="flow">
@@ -144,7 +144,7 @@ left. Batches shrink, and the devices finish nearly together.</li>
 <tr><td>The tiles handed to the threads</td><td><code>src/device/cpu/render.cc</code></td></tr>
 <tr><td>The arena pinned to the NUMA node</td><td><code>src/device/cpu/arena.h</code></td></tr>
 <tr><td><code>kTileSize</code></td><td><code>include/umbra/device/cpu/cpu_device.h</code></td></tr>
-<tr><td>The size of each batch</td><td><code>include/umbra/device/batch_size.h</code></td></tr>
+<tr><td>The size of each batch</td><td><code>include/umbra/contract/pass/batch_size.h</code></td></tr>
 </table>
 
 <h2>Exercise</h2>

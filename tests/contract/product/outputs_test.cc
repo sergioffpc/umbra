@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of the names of a frame's files
+// (include/umbra/contract/product/outputs.h). They cover the number that a
+// frame's files carry, and the expansion of a productName's frame tokens. The
+// implicit product and the stats report both carry the same number. So
+// `beauty.0012.exr` and `stats.0012.json` sit side by side.
+
+#include "umbra/contract/product/outputs.h"
+
+#include <gtest/gtest.h>
+
+#include <optional>
+
+namespace umbra::contract::product {
+namespace {
+
+// A frame number pads the whole part to at least 4 digits and keeps the
+// fraction: 1 gives 0001, 12.5 gives 0012.5, and 123456 stays whole.
+TEST(FrameNumberTest, PadsTheWholePartAndKeepsTheFraction) {
+  EXPECT_EQ(FrameNumber(1.0), "0001");
+  EXPECT_EQ(FrameNumber(1001.0), "1001");
+  EXPECT_EQ(FrameNumber(12.5), "0012.5");
+  EXPECT_EQ(FrameNumber(123456.0), "123456");
+}
+
+// The implicit product's file carries the frame number after the scene's
+// stem, and no number at the default time.
+TEST(FrameNumberTest, IsTheNumberOfTheImplicitProduct) {
+  EXPECT_EQ(ImplicitProductFile("shots/shot010.usda", 12.5),
+            "shot010.0012.5.exr");
+  EXPECT_EQ(ImplicitProductFile("shots/shot010.usda", 7.0), "shot010.0007.exr");
+  EXPECT_EQ(ImplicitProductFile("shots/shot010.usda", std::nullopt),
+            "shot010.exr");
+}
+
+// Each frame token expands as it says: $F4 padded, $F whole, $FF as given.
+// At the default time the tokens expand to frame 0.
+TEST(ExpandFrameTest, ExpandsEachToken) {
+  EXPECT_EQ(ExpandFrame("beauty.$F4.exr", 12.0), "beauty.0012.exr");
+  EXPECT_EQ(ExpandFrame("beauty.$F.exr", 12.5), "beauty.12.exr");
+  EXPECT_EQ(ExpandFrame("beauty.$FF.exr", 12.5), "beauty.12.5.exr");
+  EXPECT_EQ(ExpandFrame("beauty.$F4.exr", std::nullopt), "beauty.0000.exr");
+}
+
+}  // namespace
+}  // namespace umbra::contract::product

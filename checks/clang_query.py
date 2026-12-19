@@ -17,8 +17,8 @@ carry raw numbers for their quantities
 (docs/adr/0069-quantities-carry-their-unit.md, rule 10). umbra-unit-geometry
 covers the angles and the lengths. It fails in the migrated modules,
 GEOMETRY_MODULES, whose angles and lengths carry their units. The unit rules
-exempt the bridges of ext/ and the encoders of the wire and of the files. A
-raw number is what those boundaries take.
+exempt the bridges of base/bridge/ and the encoders of the wire and of the
+files. A raw number is what those boundaries take.
 
 Usage: python3 -m checks.clang_query [-p BUILD_DIR] TU...
 """
@@ -56,7 +56,7 @@ MESSAGES = {
     "umbra-unit-return": "function named for a unit or a role returns a raw "
     "number or string; return a Quantity, an Index, a Count or an enum class",
     "umbra-unit-geometry": "raw number named for an angle or a length; use "
-    "core::Radians, core::Meters or math::RayParameter",
+    "quantity::Radians, quantity::Meters or math::RayParameter",
 }
 # The rule of the angles and the lengths.
 GEOMETRY_RULE = "umbra-unit-geometry"
@@ -72,34 +72,40 @@ UNIT_RULES = frozenset(
 )
 # The migrated modules: their angles and lengths carry their units, and
 # GEOMETRY_RULE fails in them.
+# The render frontend is migrated whole, with every module of its group.
 GEOMETRY_MODULES = (
-    "camera",
-    "delegate",
-    "film",
-    "integrator",
-    "light",
-    "math",
-    "sampling",
-    "spectrum",
+    "base/math",
+    "render/backend/camera",
+    "render/backend/density",
+    "render/backend/integrator",
+    "render/backend/light",
+    "render/backend/pixel",
+    "render/backend/sampler",
+    "render/backend/spectrum",
+    "render/frontend",
 )
-# The directories of those modules' sources and public headers.
+# The directories of those modules' sources and public headers, and the one
+# migrated file of device/pipeline, the frame render.
 GEOMETRY_PATHS = tuple(
     f"{parent}/{module}/"
     for module in GEOMETRY_MODULES
     for parent in ("src", "include/umbra")
+) + (
+    "src/device/pipeline/frame_render.",
+    "include/umbra/device/pipeline/frame_render.",
 )
 # What the unit rules exempt: the bridges, and the encoders of the wire and
 # of the files, where a raw number is what the boundary takes.
 UNIT_EXEMPT = (
-    "src/ext/",
-    "include/umbra/ext/",
-    "include/umbra/cluster/frame.h",
-    "src/cluster/bytes.h",
-    "src/cluster/frame.cc",
-    "src/remote/figures_wire.",
-    "src/remote/protocol.cc",
-    "src/remote/wire.h",
-    "src/resume/checkpoint_file.cc",
+    "src/base/bridge/",
+    "include/umbra/base/bridge/",
+    "include/umbra/network/transport/frame.h",
+    "src/network/transport/bytes.h",
+    "src/network/transport/frame.cc",
+    "src/network/protocol/figures_wire.",
+    "src/network/protocol/protocol.cc",
+    "src/network/protocol/wire.h",
+    "src/coordinator/checkpoint/checkpoint_file.cc",
 )
 # Code that is not umbra's own: the build trees and the dependencies.
 FOREIGN_DIRS = ("build/", "third_party/")

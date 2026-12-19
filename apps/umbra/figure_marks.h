@@ -35,7 +35,7 @@
 #include <string>
 #include <string_view>
 
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

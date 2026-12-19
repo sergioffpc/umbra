@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The values that include/umbra/base/bridge/usd/render_settings.h reads of a
+// stage's RenderSettings prim, as umbra's plain types. No OpenUSD type is
+// among them. So a module built without exceptions and RTTI can read them
+// through include/umbra/base/bridge/usd/scene.h. That module cannot include
+// OpenUSD's headers. render_settings.h explains what the values mean.
+
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "umbra/base/core/safety.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::base::bridge::usd {
+
+// The time codes that a stage's animation spans, both ends included.
+struct TimeCodes {
+  // The first time code; at most end.
+  double start = 0.0;
+  // The last time code.
+  double end = 0.0;
+};
+
+// How a prim authors a value of umbra's namespace, such as the samples per
+// pixel.
+enum class Authored : std::uint8_t {
+  // No value: the attribute is absent, or declared without a value.
+  kNo,
+  // A value of the expected type.
+  kValue,
+  // A value of another type.
+  kOtherType,
+};
+
+// A value of umbra's namespace as a prim authors it at a time code.
+template <typename T>
+struct AuthoredValue {
+  // Whether the prim authors the value, and with which type.
+  Authored authored = Authored::kNo;
+  // The value when authored is kValue; T's zero value otherwise.
+  T value{};
+};
+
+// Whether a camera integrates over its shutter interval. It is the prim's
+// disableMotionBlur, inverted.
+enum class MotionBlur : std::uint8_t {
+  // The camera sees the scene over its shutter interval. This is the
+  // fallback.
+  kEnabled,
+  // The camera sees one instant.
+  kDisabled,
+};
+
+// Whether a camera renders its lens's depth of field. It is the prim's
+// disableDepthOfField, inverted.
+enum class DepthOfField : std::uint8_t {
+  // Points away from the focus distance blur. This is the fallback.
+  kEnabled,
+  // The camera is a pinhole.
+  kDisabled,
+};
+
+// The attributes that a RenderProduct shares with its RenderSettings, those
+// of UsdRenderSettingsBase, as resolved for one prim.
+struct Framing {
+  // The image size in pixels, width then height. UsdRender's fallback is
+  // 2048 × 1080.
+  std::array<std::int32_t, 2> resolution{2048, 1080};
+  // A pixel's width over its height.
+  float pixel_aspect_ratio = 1.0F;
+  // The aspectRatioConformPolicy token ("expandAperture", "cropAperture",
+  // ...), as authored, or the schema's fallback. How the policy fits the
+  // camera's aperture is explained in include/umbra/contract/product/image.h.
+  std::string aspect_ratio_conform_policy = "expandAperture";
+  // The part of the aperture that the image covers: xmin, ymin, xmax, ymax
+  // in the aperture's normalized device coordinates (NDC). The default is
+  // the whole aperture.
+  std::array<float, 4> data_window_ndc{0.0F, 0.0F, 1.0F, 1.0F};
+  // Whether the shutter is integrated.
+  MotionBlur motion_blur = MotionBlur::kEnabled;
+  // Whether the lens's depth of field is rendered.
+  DepthOfField depth_of_field = DepthOfField::kEnabled;
+};
+
+// A RenderVar prim a product orders.
+struct SettingsVar {
+  // The prim's path ("/Render/Vars/color").
+  std::string path;
+  // The prim's name, the last element of the path ("color").
+  std::string name;
+  // The var's sourceType: "raw", "primvar", "lpe" or "intrinsic".
+  std::string source_type;
+  // The var's sourceName; empty when unauthored.
+  std::string source_name;
+  // The var's dataType, or the schema's fallback, color3f.
+  std::string data_type;
+  // kValue when the prim authors its dataType. kNo when the dataType is the
+  // fallback.
+  Authored data_type_authored = Authored::kNo;
+};
+
+// A RenderProduct prim that the render settings name, with its inherited
+// framing resolved.
+struct SettingsProduct {
+  // The prim's path ("/Render/beauty").
+  std::string path;
+  // The product's productName: its file, with the frame tokens unexpanded.
+  // Empty when unauthored.
+  std::string name;
+  // The path of the camera the product sees through: its own, or the
+  // settings'. Empty for none.
+  std::string camera;
+  // The product's framing: each attribute it authors, else the settings'.
+  Framing framing;
+  // The product's samples per pixel, from the attribute its reader names.
+  AuthoredValue<std::int32_t> samples_per_pixel;
+  // The product's orderedVars, in their order.
+  std::vector<SettingsVar> vars;
+};
+
+// A RenderSettings prim, read at one time code.
+struct SettingsPrim {
+  // The prim's path ("/Render/final").
+  std::string path;
+  // The path of the camera the settings name; empty for none.
+  std::string camera;
+  // The settings' own framing, which their products inherit. When the
+  // settings name no product, a render implies one, which takes this
+  // framing.
+  Framing framing;
+  // The settings' samples per pixel, from the attribute their reader names.
+  // A product's own samples per pixel take precedence.
+  AuthoredValue<std::int32_t> samples_per_pixel;
+  // The settings' products, in their order; empty when they name none.
+  std::vector<SettingsProduct> products;
+};
+
+}  // namespace umbra::base::bridge::usd
+
+UMBRA_ASSUME_NONNULL_END

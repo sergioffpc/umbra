@@ -20,15 +20,16 @@
 //    sysfs says: the kernel driver's version, and each GPU's NUMA node from
 //    its PCI address.
 // 3. CreateDevice has the module make a device on a GPU. It wraps that
-//    device in a device::Device, which destroys it through the module. After
+//    device in a pipeline::Device, which destroys it through the module. After
 //    each commit, the device has the module hand back the commit's figures.
 //    It keeps them for the render delegate to read. It has the module read
 //    the GPU's live figures from NVML when the live progress asks.
 // 4. The device renders a product:
 //    a. It prepares the product once.
-//    b. It takes batches of about device::kBatchTarget from the counter.
-//    c. It renders each batch in one launch over the whole data window.
-//    d. It has the module copy the device film into the host's copy after a
+//    b. It takes batches of about contract::pass::kBatchTarget from the
+//    counter. c. It renders each batch in one launch over the whole data
+//    window. d. It has the module copy the device film into the host's copy
+//    after a
 //       batch when a copy request asks, and once after the last batch.
 
 #include "umbra/device/gpu/module.h"
@@ -52,27 +53,28 @@
 #include <system_error>
 #include <utility>
 
-#include "umbra/core/cpu_topology.h"
-#include "umbra/core/error.h"
-#include "umbra/core/live_devices.h"
-#include "umbra/core/log.h"
-#include "umbra/core/quantity.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/batch_log.h"
-#include "umbra/device/batch_size.h"
-#include "umbra/device/change_set.h"
-#include "umbra/device/commit_figures.h"
-#include "umbra/device/device.h"
-#include "umbra/device/film_layout.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/host_film.h"
+#include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
-#include "umbra/device/host_film.h"
-#include "umbra/device/pass_counter.h"
+#include "umbra/device/pipeline/device.h"
 
 namespace umbra::device::gpu {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
 
 // The last dlopen or dlsym error, or "unknown error" when there is none.
 std::string DlError() {
@@ -84,24 +86,26 @@ std::string DlError() {
 // The log function handed to the module. It logs the module's diagnostics
 // under the gpu component, from the source line in the module that logged
 // them.
-void LogFromModule(core::LogLevel level, std::string_view message,
-                   core::LogOrigin origin) {
-  core::LogAt(level, core::LogComponent::kGpu, message, origin);
+void LogFromModule(base::diagnostic::LogLevel level, std::string_view message,
+                   base::diagnostic::LogOrigin origin) {
+  base::diagnostic::LogAt(level, base::diagnostic::LogComponent::kGpu, message,
+                          origin);
 }
 
 // The lowest level of the gpu component that is shown, from trace to error.
 // The module skips formatting any message below it.
-core::LogLevel GpuThreshold() {
+base::diagnostic::LogLevel GpuThreshold() {
   constexpr std::array kLevels = {
-      core::LogLevel::kTrace,
-      core::LogLevel::kDebug,
-      core::LogLevel::kInfo,
-      core::LogLevel::kWarning,
+      base::diagnostic::LogLevel::kTrace,
+      base::diagnostic::LogLevel::kDebug,
+      base::diagnostic::LogLevel::kInfo,
+      base::diagnostic::LogLevel::kWarning,
   };
   const auto* const shown = std::ranges::find_if(kLevels, [](auto level) {
-    return core::IsLogEnabled(core::LogComponent::kGpu, level);
+    return base::diagnostic::IsLogEnabled(base::diagnostic::LogComponent::kGpu,
+                                          level);
   });
-  return shown == kLevels.end() ? core::LogLevel::kError : *shown;
+  return shown == kLevels.end() ? base::diagnostic::LogLevel::kError : *shown;
 }
 
 // A module status as the result of a loader call. It is ok, or an error
@@ -143,7 +147,7 @@ std::optional<int> NumaNodeOf(std::string bus_id) {
   if (bus_id.size() > kSysfsLength) {
     bus_id.erase(0, bus_id.size() - kSysfsLength);
   }
-  return core::ParseNumaNode(FirstLine(
+  return base::machine::ParseNumaNode(FirstLine(
       std::filesystem::path("/sys/bus/pci/devices") / bus_id / "numa_node"));
 }
 
@@ -167,14 +171,16 @@ std::optional<double> ShareOf(const ModuleShare& read) {
 }
 
 // The figures `read` gives, each absent when the module could not read it.
-core::LiveFigures LiveFiguresOf(const ModuleLiveFigures& read) {
+base::machine::LiveFigures LiveFiguresOf(const ModuleLiveFigures& read) {
   const bool has_memory = read.memory_state == FigureRead::kRead;
   return {
       .waited = std::nullopt,
-      .memory_used = has_memory ? std::optional(core::Bytes(read.memory_used))
-                                : std::nullopt,
-      .memory_total = has_memory ? std::optional(core::Bytes(read.memory_total))
-                                 : std::nullopt,
+      .memory_used =
+          has_memory ? std::optional(base::quantity::Bytes(read.memory_used))
+                     : std::nullopt,
+      .memory_total =
+          has_memory ? std::optional(base::quantity::Bytes(read.memory_total))
+                     : std::nullopt,
       .slowdown = read.slowdown_state == FigureRead::kRead
                       ? std::optional(read.slowdown)
                       : std::nullopt,
@@ -186,7 +192,7 @@ core::LiveFigures LiveFiguresOf(const ModuleLiveFigures& read) {
 
 // A device on a GPU that the module holds. Each call goes through the
 // module's functions.
-class ModuleBackedDevice final : public device::Device {
+class ModuleBackedDevice final : public pipeline::Device {
  public:
   // The device `held`, which the module made through `api` on the GPU of
   // CUDA ordinal `ordinal`. It takes `held`, and destroys it.
@@ -194,7 +200,8 @@ class ModuleBackedDevice final : public device::Device {
                      ModuleDevice& held, int ordinal)
       : api_(&api),
         held_(&held),
-        name_(device::DeviceName(device::DeviceKind::kGpu, ordinal)) {}
+        name_(contract::metric::DeviceName(contract::metric::DeviceKind::kGpu,
+                                           ordinal)) {}
   ModuleBackedDevice(const ModuleBackedDevice&) = delete;
   ModuleBackedDevice& operator=(const ModuleBackedDevice&) = delete;
   ModuleBackedDevice(ModuleBackedDevice&&) = delete;
@@ -207,13 +214,13 @@ class ModuleBackedDevice final : public device::Device {
   // commit's figures, the bytes held among them, whether the commit failed
   // or not.
   [[nodiscard]] std::expected<void, Error> Commit(
-      const device::ChangeSet& changes) override {
+      const contract::prim::ChangeSet& changes) override {
     auto committed = ResultOf(api_->commit(held_, &changes));
     api_->commit_figures(held_, &last_commit_);
     return committed;
   }
 
-  [[nodiscard]] device::CommitFigures last_commit() const override {
+  [[nodiscard]] contract::metric::CommitFigures last_commit() const override {
     return last_commit_;
   }
 
@@ -227,23 +234,25 @@ class ModuleBackedDevice final : public device::Device {
   // is thus recorded into `batches` on this side of the module, and no
   // record crosses the boundary.
   [[nodiscard]] std::expected<void, Error> Render(
-      const device::FrameParameters& frame, device::PassCounter& passes,
-      device::HostFilm& film, device::BatchLog& batches) override {
+      const contract::product::FrameParameters& frame,
+      contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+      contract::pass::BatchLog& batches) override {
     if (auto prepared = ResultOf(api_->prepare_render(held_, &frame));
         !prepared.has_value()) {
       return prepared;
     }
     // The module planned the same layout. prepare_render fails without one.
-    const device::FilmLayout layout =
-        device::PlanFilm(frame).value_or(device::FilmLayout());
-    device::FilmHandOff hand_off(frame, layout, film);
+    const contract::film::FilmLayout layout =
+        contract::film::PlanFilm(frame).value_or(contract::film::FilmLayout());
+    contract::film::FilmHandOff hand_off(frame, layout, film);
     // Has the module copy its film into the span it is given.
     const auto copy = [this](std::span<float> into) {
       return ResultOf(api_->copy_film(held_, into));
     };
     auto result = passes.ForEachBatch(
-        device::BatchSize(), batches,
-        [&](const device::PassBatch& batch) -> std::expected<void, Error> {
+        contract::pass::BatchSize(), batches,
+        [&](const contract::film::PassBatch& batch)
+            -> std::expected<void, Error> {
           std::uint64_t dropped = 0;
           if (auto launched = ResultOf(api_->render_passes(
                   held_, batch, hand_off.passes(), &dropped));
@@ -262,7 +271,7 @@ class ModuleBackedDevice final : public device::Device {
 
  protected:
   // The GPU's VRAM, slowdown and load, as the module reads them from NVML.
-  [[nodiscard]] core::LiveFigures HardwareFigures() const override {
+  [[nodiscard]] base::machine::LiveFigures HardwareFigures() const override {
     ModuleLiveFigures read;
     api_->live_figures(held_, &read);
     return LiveFiguresOf(read);
@@ -276,7 +285,7 @@ class ModuleBackedDevice final : public device::Device {
   // "gpu<ordinal>".
   std::string name_;
   // What the module counted of the last commit.
-  device::CommitFigures last_commit_;
+  contract::metric::CommitFigures last_commit_;
 };
 
 }  // namespace
@@ -380,7 +389,7 @@ std::expected<GpuDevices, Error> Module::DescribeDevices() const {
   return devices;
 }
 
-std::expected<std::unique_ptr<device::Device>, Error> Module::CreateDevice(
+std::expected<std::unique_ptr<pipeline::Device>, Error> Module::CreateDevice(
     int ordinal) const {
   ModuleStatus status;
   // A failed status and a null device both mean no device. Either is
@@ -391,10 +400,11 @@ std::expected<std::unique_ptr<device::Device>, Error> Module::CreateDevice(
     return std::unexpected(created.error());
   }
   if (held == nullptr) {
-    return std::unexpected(Error(
-        ErrorCode::kUnavailable,
-        std::format("{}: the module created no device",
-                    device::DeviceName(device::DeviceKind::kGpu, ordinal))));
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("{}: the module created no device",
+                          contract::metric::DeviceName(
+                              contract::metric::DeviceKind::kGpu, ordinal))));
   }
   return std::make_unique<ModuleBackedDevice>(*api_, *held, ordinal);
 }

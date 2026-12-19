@@ -5,8 +5,8 @@
 // encodes the frames of a scene's runs into one movie per render product.
 // The command reads the scene's render settings. It finds each product's
 // frames in every completed run directory of that scene and those settings
-// (include/umbra/resume/run_directory.h). The `1-24/` and `25-48/` of two
-// render farm tasks count alike. Each movie is HDR10 AV1, named
+// (include/umbra/coordinator/directory/run_directory.h). The `1-24/` and
+// `25-48/` of two render farm tasks count alike. Each movie is HDR10 AV1, named
 // `<product>.mp4`. It goes in the settings' directory, beside the run
 // directories (apps/umbra/movies.h, include/umbra/movie/encode.h).
 //
@@ -24,7 +24,7 @@
 
 #include "command_line.h"
 #include "commands/command.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

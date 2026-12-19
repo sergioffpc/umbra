@@ -3,8 +3,8 @@
 //
 // How umbra shows the messages that the libraries log
 // (docs/adr/0002-cli-diagnostics-on-stderr.md). This file holds the sink of
-// core's log (include/umbra/core/log.h), and the UMBRA_LOG variable that
-// sets which levels show and where.
+// diagnostic's log (include/umbra/base/diagnostic/log.h), and the UMBRA_LOG
+// variable that sets which levels show and where.
 //
 // The sink writes each line of a message as one line on stderr:
 //
@@ -27,9 +27,9 @@
 #include <string>
 #include <string_view>
 
-#include "umbra/core/error.h"
-#include "umbra/core/log.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/log.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -44,31 +44,35 @@ namespace umbra::diagnostics {
 class LogSettings {
  public:
   // Sets every component to `threshold`, with its messages on stderr.
-  explicit LogSettings(core::LogLevel threshold = core::LogLevel::kInfo);
+  explicit LogSettings(
+      base::diagnostic::LogLevel threshold = base::diagnostic::LogLevel::kInfo);
 
-  // The threshold of each component, in the form core's log takes.
-  [[nodiscard]] const core::LogFilter& filter() const { return filter_; }
+  // The threshold of each component, in the form diagnostic's log takes.
+  [[nodiscard]] const base::diagnostic::LogFilter& filter() const {
+    return filter_;
+  }
   // Where `component`'s debug and trace messages go. See the class. The
   // view lives until the destination is set again.
   [[nodiscard]] std::string_view destination(
-      core::LogComponent component) const;
+      base::diagnostic::LogComponent component) const;
 
   // Sets the threshold of every component.
-  void SetThreshold(core::LogLevel threshold);
+  void SetThreshold(base::diagnostic::LogLevel threshold);
   // Sets the threshold of one component.
-  void SetThreshold(core::LogComponent component, core::LogLevel threshold);
+  void SetThreshold(base::diagnostic::LogComponent component,
+                    base::diagnostic::LogLevel threshold);
   // Sets the destination of every component.
   void SetDestination(std::string_view destination);
   // Sets the destination of one component.
-  void SetDestination(core::LogComponent component,
+  void SetDestination(base::diagnostic::LogComponent component,
                       std::string_view destination);
 
  private:
   // The threshold of each component.
-  core::LogFilter filter_;
+  base::diagnostic::LogFilter filter_;
   // The destination of each component, indexed by LogComponent; empty for
   // stderr.
-  std::array<std::string, core::kLogComponentCount> destinations_{};
+  std::array<std::string, base::diagnostic::kLogComponentCount> destinations_{};
 };
 
 // Parses settings in UMBRA_LOG's syntax, a list of entries split by commas.
@@ -79,22 +83,22 @@ class LogSettings {
 // The entries apply in order onto `base`, and empty entries are ignored.
 // The levels are debug and trace, because the others show by default. Fails
 // with kInvalidArgument, naming the bad entry.
-[[nodiscard]] std::expected<LogSettings, core::Error> ParseLogSettings(
+[[nodiscard]] std::expected<LogSettings, base::core::Error> ParseLogSettings(
     std::string_view spec, const LogSettings& base = LogSettings());
 
-// Shows the messages that core's log reports from this call on, at the
+// Shows the messages that diagnostic's log reports from this call on, at the
 // default settings. Info and the more severe levels go to stderr. The
 // default settings open no file, so this call cannot fail. They are what
 // umbra shows before it reads -q and UMBRA_LOG. Call it first at startup.
 void InstallLogging();
 
-// Shows the messages that core's log reports from this call on, as
-// `settings` asks. It opens the files that the settings name, sets core's
+// Shows the messages that diagnostic's log reports from this call on, as
+// `settings` asks. It opens the files that the settings name, sets diagnostic's
 // filter, and installs the sink that writes there or on stderr. Call it at
 // startup with the settings of -q and UMBRA_LOG, before other threads log.
 // Fails with kUnavailable when a file cannot be opened. The settings in
 // force then stay as they were.
-[[nodiscard]] std::expected<void, core::Error> ConfigureLogging(
+[[nodiscard]] std::expected<void, base::core::Error> ConfigureLogging(
     const LogSettings& settings);
 
 }  // namespace umbra::diagnostics

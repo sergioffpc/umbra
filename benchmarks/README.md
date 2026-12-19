@@ -46,16 +46,16 @@ policy.
 - A case whose buffers do not fit in half the available memory is skipped
   with a message, never failed (`fixtures::Affordable`). An example is an
   8K merge of dozens of films.
-- `benchmarks/device/render_throughput.h` holds the `BM_Render` cases that
+- `benchmarks/device/pipeline/render_throughput.h` holds the `BM_Render` cases that
   the CPU and the GPU devices share. They time `Device::Render` of the
   plane and the cloud, committed once, over windows, passes and vars. They
   report samples per second. Their warm-up of 1 s covers the OptiX JIT.
   `umbra_gpu_benchmarks` skips them without a usable GPU.
-- `BM_RenderTiles` (`benchmarks/device/cpu_device_benchmark.cc`) runs in
+- `BM_RenderTiles` (`benchmarks/device/cpu/cpu_device_benchmark.cc`) runs in
   the full suite only. It is `BM_Render` of a CPU device with tiles of 8,
   16, 32 and 64 pixels a side, at 1080p and 4K. `kTileSize` is set from it,
   on a machine with nothing else running.
-- `BM_PassTail` (`benchmarks/device/device_benchmark.cc`) times the tail of
+- `BM_PassTail` (`benchmarks/device/pipeline/device_benchmark.cc`) times the tail of
   a product's passes:
   - It simulates 2 to 64 devices of different speeds, as threads that sleep
     for each batch.

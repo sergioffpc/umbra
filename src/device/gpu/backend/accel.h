@@ -5,9 +5,9 @@
 // builds them. A GAS holds the geometry of a prototype or of a light's shape.
 // The IAS holds their instances. Every ray of a launch traverses the IAS. An
 // acceleration structure is a BVH over bounding boxes. See
-// include/umbra/device/accel_update.h for BVHs, and for when one is built,
-// refitted or rebuilt. See pipeline.h for the traversable graph a ray walks,
-// and for how motion keys are interpolated.
+// include/umbra/device/memory/accel_update.h for BVHs, and for when one is
+// built, refitted or rebuilt. See pipeline.h for the traversable graph a ray
+// walks, and for how motion keys are interpolated.
 
 #pragma once
 
@@ -20,8 +20,8 @@
 #include <string_view>
 
 #include "support.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/cuda/owners.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -29,7 +29,7 @@ namespace umbra::device::gpu::backend {
 
 // The builds and refits of a device's GASes during one commit. BuildAccel
 // counts them here, for the commit's figures
-// (include/umbra/device/commit_figures.h).
+// (include/umbra/contract/metric/commit_figures.h).
 struct BuildTally {
   // The GASes built anew.
   std::uint64_t builds = 0;
@@ -80,7 +80,7 @@ inline constexpr float kMotionEnd = 1.0F;
 // holds the structure. A build anew replaces both. A refit keeps both.
 struct AccelStructure {
   // The built structure, of the size OptiX asked for.
-  ext::cuda::DeviceBuffer memory;
+  base::bridge::cuda::DeviceBuffer memory;
   // What an instance or motion transform points to, and what optixTrace
   // starts from for the IAS.
   OptixTraversableHandle handle = 0;

@@ -55,7 +55,7 @@
 #include <string_view>
 #include <vector>
 
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
 
 namespace umbra::diagnostics {
 namespace {

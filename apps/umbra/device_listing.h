@@ -8,7 +8,8 @@
 //
 // The listing shows the cache sizes and NUMA nodes that a device's renders
 // depend on. A CPU device renders from the memory of its own node. See
-// include/umbra/device/device.h and include/umbra/core/cpu_topology.h.
+// include/umbra/device/pipeline/device.h and
+// include/umbra/base/machine/cpu_topology.h.
 
 #pragma once
 
@@ -16,7 +17,7 @@
 #include <string>
 
 #include "devices.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

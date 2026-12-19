@@ -29,8 +29,8 @@
 #include <string>
 #include <string_view>
 
-#include "umbra/core/safety.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -78,10 +78,10 @@ struct IoFigure {
 inline constexpr std::size_t kIoFigures = 11;
 
 // The IO of one load or write.
-[[nodiscard]] PhaseIo PhaseIoOf(const ext::json::Value& phase);
+[[nodiscard]] PhaseIo PhaseIoOf(const base::bridge::json::Value& phase);
 
 // The IO of the frame that `report` reports.
-[[nodiscard]] FrameIo FrameIoOf(const ext::json::Value& report);
+[[nodiscard]] FrameIo FrameIoOf(const base::bridge::json::Value& report);
 
 // Adds `frame` to `sum`. A figure absent from `frame` leaves `sum`'s as it
 // is.
@@ -93,7 +93,7 @@ void Accumulate(FrameIo& sum, const FrameIo& frame);
 
 // The members of a JSON object for the figures `frame` holds, named as in
 // IoFiguresOf.
-[[nodiscard]] ext::json::Object IoMembers(const FrameIo& frame);
+[[nodiscard]] base::bridge::json::Object IoMembers(const FrameIo& frame);
 
 // The line of a load's or a write's IO: its time blocked, its major faults
 // when given, the bytes it read and wrote, and their rate while blocked.

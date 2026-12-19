@@ -12,7 +12,7 @@ Most of that module, though, is OptiX: the pipeline and its programs, the
 acceleration structures and the launch. Only the single-source code
 compiles for both the CPU and CUDA. That code lives in the headers of the
 rendering modules, such as camera rays, the film, the sampler and the
-placeholder pixel. `include/umbra/core/single_source.h` defines how it is
+placeholder pixel. `include/umbra/base/core/single_source.h` defines how it is
 marked. Each other vendor needs a backend of its own:
 
 - **AMD**, through HIP and HIPRT. HIP is close to CUDA, so the

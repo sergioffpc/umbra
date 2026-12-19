@@ -17,9 +17,9 @@
 #include <type_traits>
 #include <utility>
 
-#include "umbra/core/log.h"
-#include "umbra/core/log_hook.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/log_hook.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -29,7 +29,7 @@ namespace umbra::device::gpu::backend {
 // The loader hands them over before any other call (ModuleApi::set_log).
 // There is one log per process, for every device of the module. Nothing is
 // logged until it is set.
-core::LogHook& Logging();
+base::diagnostic::LogHook& Logging();
 
 // A format string and the source line it is written on. It is captured
 // where Log is called, so each message names the module's own file and line.
@@ -59,9 +59,10 @@ struct LocatedFormat {
 // the gpu component's threshold, or before the log is set, it costs a
 // comparison and no allocation.
 template <typename... Args>
-void Log(core::LogLevel level,
+void Log(base::diagnostic::LogLevel level,
          LocatedFormat<std::type_identity_t<Args>...> format, Args&&... args) {
-  if (const core::LogFunction UMBRA_NULLABLE log = Logging().For(level);
+  if (const base::diagnostic::LogFunction UMBRA_NULLABLE log =
+          Logging().For(level);
       log != nullptr) {
     log(level, std::format(format.format, std::forward<Args>(args)...),
         {.file = format.location.file_name(), .line = format.location.line()});

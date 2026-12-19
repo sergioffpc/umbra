@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+
+umbra_add_module(
+  network/protocol
+  SOURCES
+  figures_wire.cc
+  protocol.cc
+  DEPENDS
+  base::core
+  base::machine
+  base::math
+  base::quantity
+  contract::film
+  contract::metric
+  contract::product
+  contract::provenance
+  network::transport)

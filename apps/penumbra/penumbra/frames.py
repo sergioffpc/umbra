@@ -3,17 +3,18 @@
 """Time codes as umbra writes them, and the command line of a task's run.
 
 umbra names a run directory after its frames: ``<first>-<last>``, then
-``x<step>`` when the step is not 1 (include/umbra/resume/run_directory.h).
-Each time code is in fixed notation, the shortest decimal that reads back
-to the same double: ``1``, ``2.5``, ``-5``. penumbra names its tasks, and
-so their run directories, the same way. A task's run directory is then the
-one ``umbra render`` writes into.
+``x<step>`` when the step is not 1
+(include/umbra/coordinator/directory/run_directory.h). Each time code is in
+fixed notation, the shortest decimal that reads back to the same double:
+``1``, ``2.5``, ``-5``. penumbra names its tasks, and so their run
+directories, the same way. A task's run directory is then the one
+``umbra render`` writes into.
 
 umbra's frame files carry the frame's number
-(include/umbra/render/outputs.h). The number is the whole part padded to
-four digits, then the fraction as the shortest text gives it: ``0001``,
-``0012.5``. The stats files, ``stats.<frame>.json``, carry it too. A stats
-file says that its frame was written in full
+(include/umbra/contract/product/outputs.h). The number is the whole part
+padded to four digits, then the fraction as the shortest text gives it:
+``0001``, ``0012.5``. The stats files, ``stats.<frame>.json``, carry it too.
+A stats file says that its frame was written in full
 (docs/adr/0056-a-tasks-run-directory-decides-its-state.md).
 """
 

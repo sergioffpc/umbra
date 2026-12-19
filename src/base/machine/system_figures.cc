@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// This file reads the figures of the system. What they mean is in
+// include/umbra/base/machine/system_figures.h.
+//
+// 1. At construction, the meter finds the directory of umbra's cgroup v2
+//    (src/base/machine/cgroup.h). It takes a sample of the counters:
+//    - getrusage's major faults;
+//    - the `some` total of memory.pressure;
+//    - the `max` count of memory.events;
+//    - the `throttled_usec` and `usage_usec` of cpu.stat;
+//    - the `some` total of cpu.pressure.
+//    A file the meter cannot read counts 0, or none for the PSI and the
+//    usage.
+// 2. Read() takes a second sample and subtracts. Then it reads the limits
+//    as they are:
+//    - memory.max, a number of bytes or "max";
+//    - cpu.max, "<quota> <period>" or "max <period>";
+//    - the affinity's count of CPUs.
+
+#include "umbra/base/machine/system_figures.h"
+
+#include <sys/resource.h>
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "cgroup.h"
+#include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/quantity.h"
+
+namespace umbra::base::machine {
+namespace {
+
+// Returns `end` − `start`, or 0 when the counter fell.
+std::uint64_t Growth(std::uint64_t start, std::uint64_t end) {
+  return end >= start ? end - start : 0;
+}
+
+// Returns the page faults of umbra's threads that read from the disk, since
+// umbra started. It returns 0 when they cannot be read.
+std::uint64_t MajorFaults() {
+  // NOLINTNEXTLINE(misc-include-cleaner): <sys/resource.h> declares it.
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) != 0) {
+    return 0;
+  }
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access): glibc's ABI.
+  const auto faults = usage.ru_majflt;
+  return faults < 0 ? 0 : static_cast<std::uint64_t>(faults);
+}
+
+// Returns the growth from `start` to `end` as a duration, from counts of
+// µs. None when either is.
+std::optional<std::chrono::duration<double>> GrowthOf(
+    std::optional<std::uint64_t> start, std::optional<std::uint64_t> end) {
+  if (!start.has_value() || !end.has_value()) {
+    return std::nullopt;
+  }
+  return std::chrono::microseconds(Growth(*start, *end));
+}
+
+// Returns the path of file `name` of the cgroup at `directory`. It returns
+// empty when the directory is unknown.
+std::string FileOf(const std::string& directory, std::string_view name) {
+  return directory.empty() ? std::string()
+                           : directory + "/" + std::string(name);
+}
+
+// Returns the memory limit in memory.max, in bytes. It returns none for
+// "max" or when the file cannot be read.
+std::optional<std::uint64_t> MemoryLimit(const std::string& directory) {
+  const std::optional<quantity::Bytes> limit =
+      internal::FileText(FileOf(directory, "memory.max"))
+          .and_then(ParseMemoryMax);
+  return limit.has_value() ? std::optional(limit->Value()) : std::nullopt;
+}
+
+// Returns the cgroup's CPU limit, in CPUs, or none without one.
+std::optional<double> CpuLimit(const std::string& directory) {
+  return internal::FileText(FileOf(directory, "cpu.max")).and_then(ParseCpuMax);
+}
+
+}  // namespace
+
+SystemMeter::SystemMeter()
+    : directory_(internal::CgroupDirectory()), start_(Take(directory_)) {}
+
+SystemFigures SystemMeter::Read() const {
+  const Sample end = Take(directory_);
+  SystemFigures figures{
+      .major_faults = Growth(start_.major_faults, end.major_faults),
+      .memory_stalled = std::nullopt,
+      .memory_limit = MemoryLimit(directory_),
+      .memory_limit_reached =
+          Growth(start_.memory_limit_reached, end.memory_limit_reached),
+      .cpu_limit = CpuLimit(directory_),
+      .throttled = std::chrono::microseconds(
+          Growth(start_.throttled_us, end.throttled_us)),
+      .cpus = internal::AffinityCpus(),
+      .cpu_pressure = GrowthOf(start_.cpu_pressure_us, end.cpu_pressure_us),
+      .cpu_usage = GrowthOf(start_.cpu_usage_us, end.cpu_usage_us),
+  };
+  figures.memory_stalled =
+      GrowthOf(start_.memory_stalled_us, end.memory_stalled_us);
+  return figures;
+}
+
+SystemMeter::Sample SystemMeter::Take(const std::string& directory) {
+  return {
+      .major_faults = MajorFaults(),
+      .memory_stalled_us =
+          internal::PsiSomeTotal(FileOf(directory, "memory.pressure")),
+      .memory_limit_reached =
+          internal::KeyedValue(FileOf(directory, "memory.events"), "max")
+              .value_or(0),
+      .throttled_us =
+          internal::KeyedValue(FileOf(directory, "cpu.stat"), "throttled_usec")
+              .value_or(0),
+      .cpu_pressure_us =
+          internal::PsiSomeTotal(FileOf(directory, "cpu.pressure")),
+      .cpu_usage_us =
+          internal::KeyedValue(FileOf(directory, "cpu.stat"), "usage_usec"),
+  };
+}
+
+}  // namespace umbra::base::machine

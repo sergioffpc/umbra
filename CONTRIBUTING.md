@@ -606,7 +606,7 @@ enforce these rules.
 
 - `-Wunsafe-buffer-usage` is an error: no pointer arithmetic or raw
   indexing. Unsafe buffer access is allowed only between the unsafe-buffer
-  begin/end macros of the safety header (`include/umbra/core/safety.h`).
+  begin/end macros of the safety header (`include/umbra/base/core/safety.h`).
   The region is **immediately preceded by a `// SAFETY:` comment**, which
   explains why the access is sound. The hooks and CI verify the comment.
 - No raw `new`/`delete`/`malloc`/`free`, no C arrays.
@@ -658,7 +658,7 @@ enforce these rules.
 - Test builds abort on signed and unsigned overflow, implicit conversion,
   shift, divide-by-zero and float-cast overflow. Intentional overflow (RNG,
   hashing) uses the wrapping arithmetic helpers of
-  `include/umbra/core/wrapping.h` only.
+  `include/umbra/base/quantity/wrapping.h` only.
 - `bool` parameters and `bool` members are forbidden. So are
   `std::optional<bool>`, `std::vector<bool>` and `std::bitset` used as
   flags. Use an `enum class` with an explicit underlying type.
@@ -669,10 +669,10 @@ enforce these rules.
 - A value with a unit or an identity is typed by it
   (`docs/adr/0069-quantities-carry-their-unit.md`):
   - a quantity is a `core::Quantity<Unit, Rep>`
-    (`include/umbra/core/quantity.h`);
+    (`include/umbra/base/quantity/quantity.h`);
   - an index or a count is an `Index<Tag>` or a `Count<Tag>`
-    (`include/umbra/core/index.h`);
-  - a share is a `Fraction` (`include/umbra/core/fraction.h`);
+    (`include/umbra/base/quantity/index.h`);
+  - a share is a `Fraction` (`include/umbra/base/quantity/fraction.h`);
   - an identity is an `enum class`.
 - A raw number or string stands only as a local, at a boundary, or where
   the value has no dimension by nature. A boundary is a dependency, or the
@@ -798,7 +798,7 @@ give. Review checks these rules; no tool does
      would give a wrong result that looks like a right one.
 - It ensures:
   1. a direction or a normal it computed is of unit length:
-     `math::IsUnitLength` (`include/umbra/math/direction.h`), which owns the
+     `math::IsUnitLength` (`include/umbra/base/math/direction.h`), which owns the
      tolerance;
   2. the density of a sample it drew is above 0, and finite, unless
      `ToSolidAngle` gave it for a light seen edge on
@@ -1021,7 +1021,7 @@ Review checks these rules; no tool does.
 - OpenUSD's Gf types stay at the Hydra boundary. The render delegate
   converts them to umbra's math types where it reads them from Hydra, a
   quaternion to a `Rotation`. Past that read, it computes only with umbra's
-  types (`src/delegate/gf.h`).
+  types (`include/umbra/render/frontend/delegate/gf.h`).
 - Imath's throwing parts are not used: `Frustum` and the `exc`/`singExc`
   variants of the matrix functions. umbra checks degenerate input itself
   and returns `std::expected`.
@@ -1051,7 +1051,7 @@ description block. How to write the prose is in [Writing](#writing).
   units of light, the color spaces, ...) has one owner file, usually where
   it is implemented, which explains it in full. Every other file summarizes
   it in one or two sentences and points at the owner by path
-  (`See include/umbra/camera/camera_rays.h.`).
+  (`See include/umbra/render/backend/camera/camera_rays.h.`).
 - **Header and source.** The `.h` says *what and why*: the theory, the
   module's role in a render, and the contract of every public class,
   function and field. The `.cc` says *how*: the algorithm step by step,
@@ -1358,9 +1358,9 @@ and the same step, plain:
     `umbra_<module>_test_support`
     (`umbra_add_test_support` in `cmake/UmbraModules.cmake`). The test and
     benchmark targets that need it link it. An example is cluster's
-    transport in memory (`tests/cluster/in_memory_transport.h`).
+    transport in memory (`tests/network/transport/in_memory_transport.h`).
   - Support that one test executable compiles in stays beside its tests,
-    such as `tests/delegate/stage_render.h`.
+    such as `tests/render/frontend/session/stage_render.h`.
   - `python3 -m forge lint --only modules` fails when any other target
     reaches a test-support library.
 - A pull request that adds major new functionality adds tests of it to the
@@ -1387,7 +1387,7 @@ and the same step, plain:
   with `--gtest_filter=<Suite>.<Test>`.
 - A property test states once what holds for every input of a domain. An
   example is "`WrappingMul` is the product modulo 2ᴺ"
-  (`tests/core/wrapping_test.cc`).
+  (`tests/base/quantity/wrapping_test.cc`).
   - FuzzTest generates the inputs it checks. The test is a `FUZZ_TEST` in a
     test file, in an executable that `umbra_add_test(... FUZZTEST ...)`
     links to FuzzTest. Its `main()` (`tests/main.cc`) registers each one as
@@ -1434,7 +1434,7 @@ and the same step, plain:
     executable can reach.
 
   A library's test that checks what it logs or reports installs the sinks
-  of `tests/core/diagnostics_capture.h`, since `core` writes nothing
+  of `tests/base/diagnostic/diagnostics_capture.h`, since `core` writes nothing
   without a sink.
 
   `tests/end_to_end/` (`umbra_end_to_end_tests`) tests what only the glue
@@ -1549,14 +1549,14 @@ the link can reach:
 - `cluster_connection_fuzzer`: the framing and handshake of a cluster
   connection;
 - `remote_protocol_fuzzer`: the decoders of the messages of a run that cross
-  that connection, the `Read*` functions of `include/umbra/remote/protocol.h`.
+  that connection, the `Read*` functions of `include/umbra/network/protocol/protocol.h`.
 
 Three parse files, which come with a scene's assets or outlive the build that
 wrote them:
 
 - `ies_profile_fuzzer`: the photometry of an IES profile
-  (`src/delegate/ies_photometry.h`), through OpenUSD's pxrIES;
-- `ies_tilt_fuzzer`: its TILT line and TILT files (`src/delegate/ies_tilt.h`);
+  (`include/umbra/render/frontend/ies/ies_photometry.h`), through OpenUSD's pxrIES;
+- `ies_tilt_fuzzer`: its TILT line and TILT files (`include/umbra/render/frontend/ies/ies_tilt.h`);
 - `checkpoint_fuzzer`: what `resume::ReadCheckpoint` makes of the parts of a
   checkpoint. The parts come from a file in memory behind the OpenImageIO
   bridge's functions (`fuzz/memory_exr.h`). So the decoding of OpenEXR,
@@ -1565,7 +1565,7 @@ wrote them:
 These targets are the one exception to the rules above, granted for these
 parsers only. They are added unrequested. They call each parser through the
 entry point umbra calls it through, even where that is a private header of
-its module (`src/cluster/handshake.h`, `src/delegate/ies_photometry.h`). No
+its module (`src/network/transport/handshake.h`, `include/umbra/render/frontend/ies/ies_photometry.h`). No
 other fuzz target is added, and no other parser gets unit tests.
 `fuzz/fuzz.h` explains what a target checks.
 

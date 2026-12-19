@@ -31,7 +31,7 @@ Public headers (`include/umbra/delegate/`):
 - `render_settings.h`: `RenderSettings`, the render settings the render
   uses, as the render delegate reads them from the stage. Their render
   products and render vars are `render`'s types
-  (`include/umbra/render/render_product.h`).
+  (`include/umbra/contract/product/render_product.h`).
 
 Sources (`src/delegate/`):
 
@@ -118,7 +118,7 @@ Sources (`src/delegate/`):
   - `commit.h`, `views.h`: the commit of the host copies to the devices, as
     the change set. When the device component logs at debug level, the
     change set is checked before any device commits it
-    (`include/umbra/device/change_set_check.h`).
+    (`include/umbra/device/validation/change_set_check.h`).
   - `ledger.h`: the ledger, what the devices hold after a commit. The next
     commit starts from it. It holds a table per kind of prim, by key, with
     dense ids. It runs the change set check when the device component logs
@@ -131,7 +131,7 @@ Sources (`src/delegate/`):
   - `commit_products.h`: the render products the render settings commit, as
     the coordinator node writes them. It describes the settings prim to
     `render`, which converts it
-    (`include/umbra/render/settings_products.h`). It indexes each product's
+    (`include/umbra/contract/product/settings_products.h`). It indexes each product's
     camera and places it at the frame.
   - `commit_warnings.h`: the warnings of the commits, each logged once.
   - `commit_description.h`: the debug description of a commit.

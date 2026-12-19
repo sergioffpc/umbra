@@ -26,7 +26,7 @@ Sources (`src/device/cpu/`):
 - `embree_memory.h`: the bytes Embree holds for the device. Embree's memory
   monitor charges them to the device whose arena allocates them.
 - `held.h`: what the device holds of the commits, in the id tables of
-  `umbra/device/id_table.h`: its copies, its BVHs, its TLAS and the table of
+  `umbra/device/memory/id_table.h`: its copies, its BVHs, its TLAS and the table of
   the lights it samples.
 - `commit.h`: the device's commit, which counts its figures as it goes:
   1. It applies the ids of the change set with `ApplyIds`.

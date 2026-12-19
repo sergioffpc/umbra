@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+
+umbra_add_module(
+  coordinator/run
+  SOURCES
+  cancel_confirmation.cc
+  checkpoints.cc
+  cluster_map.cc
+  coordinator_node.cc
+  film_display.cc
+  film_interval.cc
+  frame_measures.cc
+  frame_passes.cc
+  frame_report.cc
+  frame_run.cc
+  frame_write.cc
+  members.cc
+  product_frame_state.cc
+  product_progress.cc
+  products.cc
+  run.cc
+  DEPENDS
+  base::bridge::json
+  base::bridge::oiio
+  base::bridge::usd
+  base::core
+  base::diagnostic
+  base::machine
+  base::math
+  base::quantity
+  base::thread
+  contract::film
+  contract::metric
+  contract::pass
+  contract::product
+  contract::provenance
+  coordinator::checkpoint
+  coordinator::image
+  network::protocol
+  network::transport)

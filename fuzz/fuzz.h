@@ -8,18 +8,18 @@
 // Fuzzing. umbra fuzzes its own parsers of bytes that come from outside the
 // build. Three parsers read the network:
 //
-// - the mDNS messages of any machine on the link (src/ext/mdns);
+// - the mDNS messages of any machine on the link (src/base/bridge/mdns);
 // - the frames and greetings of a connection between a coordinator node and a
-//   render node (src/cluster);
+//   render node (src/network/transport);
 // - the messages of a run that cross that connection once its greetings are
-//   done (src/remote/protocol.cc).
+//   done (src/network/protocol/protocol.cc).
 //
 // Three parsers read files:
 //
 // - the photometry of an IES profile, which comes with a scene's assets
-//   (src/delegate/ies_photometry.h);
-// - the profile's TILT data (src/delegate/ies_tilt.h);
-// - the checkpoint of a run directory (src/resume/resume.cc).
+//   (include/umbra/render/frontend/ies/ies_photometry.h);
+// - the profile's TILT data (include/umbra/render/frontend/ies/ies_tilt.h);
+// - the checkpoint of a run directory (src/coordinator/checkpoint/resume.cc).
 //
 // The contract. A parser of such bytes must take any input. It gives a value
 // or an error. It never reads out of bounds, overflows or leaks. It never
@@ -54,7 +54,7 @@
 #include <span>
 #include <string_view>
 
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

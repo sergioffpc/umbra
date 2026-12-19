@@ -44,17 +44,17 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/core/error.h"
-#include "umbra/core/log.h"
-#include "umbra/delegate/render_settings.h"
-#include "umbra/delegate/session.h"
-#include "umbra/resume/run_directory.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/render/frontend/session/session.h"
 
 namespace umbra {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
 
 // What a piece of a product's name matches.
 enum class Match : std::uint8_t {
@@ -280,13 +280,15 @@ struct Product {
 
 // The layer that the movie of a product with `vars` shows by default. It is
 // the first denoised var, else the first color var, else none.
-std::string DefaultLayer(std::span<const delegate::PlannedVar> vars) {
+std::string DefaultLayer(
+    std::span<const render::frontend::session::PlannedVar> vars) {
   for (const auto source : {
-           delegate::RenderVarSource::kDenoisedColor,
-           delegate::RenderVarSource::kColor,
+           render::frontend::delegate::RenderVarSource::kDenoisedColor,
+           render::frontend::delegate::RenderVarSource::kColor,
        }) {
-    const auto found = std::ranges::find(vars, std::optional(source),
-                                         &delegate::PlannedVar::source);
+    const auto found =
+        std::ranges::find(vars, std::optional(source),
+                          &render::frontend::session::PlannedVar::source);
     if (found != vars.end()) {
       return found->name;
     }
@@ -297,8 +299,8 @@ std::string DefaultLayer(std::span<const delegate::PlannedVar> vars) {
 // The products of `plan` that have a frame token, for a run of `scene`. The
 // implicit product of settings without products, `<scene>.<frame>.exr`, has
 // one. Warns of each product without one.
-std::vector<Product> ProductsWithFrames(const delegate::RenderPlan& plan,
-                                        std::string_view scene) {
+std::vector<Product> ProductsWithFrames(
+    const render::frontend::session::RenderPlan& plan, std::string_view scene) {
   std::vector<Product> products;
   if (plan.products.empty()) {
     // The implicit product's frame is $F4 with the fraction kept, which $FF
@@ -310,7 +312,8 @@ std::vector<Product> ProductsWithFrames(const delegate::RenderPlan& plan,
         .layer = "color",
     });
   }
-  for (const delegate::PlannedProduct& product : plan.products) {
+  for (const render::frontend::session::PlannedProduct& product :
+       plan.products) {
     if (!product.name.contains("$F")) {
       UMBRA_LOG_WARNING(kCore,
                         "encode: the productName of {}, '{}', has no frame "
@@ -470,8 +473,8 @@ std::expected<void, Error> CheckMovieFile(
 
 // Checks that none of `movies` exists, since a movie is never replaced.
 // Fails with kInvalidArgument, naming every movie that exists and saying to
-// remove it in resume::RemoveToEncodeAgain's words. Fails with kUnavailable
-// when a movie's file cannot be checked.
+// remove it in coordinator::directory::RemoveToEncodeAgain's words. Fails with
+// kUnavailable when a movie's file cannot be checked.
 std::expected<void, Error> CheckNoMovieExists(
     const std::vector<PlannedMovie>& movies) {
   std::vector<std::filesystem::path> existing;
@@ -491,16 +494,16 @@ std::expected<void, Error> CheckNoMovieExists(
   if (existing.empty()) {
     return {};
   }
-  return std::unexpected(
-      Error(ErrorCode::kInvalidArgument,
-            std::format("encode: umbra never replaces a movie; {}",
-                        resume::RemoveToEncodeAgain(existing))));
+  return std::unexpected(Error(
+      ErrorCode::kInvalidArgument,
+      std::format("encode: umbra never replaces a movie; {}",
+                  coordinator::directory::RemoveToEncodeAgain(existing))));
 }
 
 }  // namespace
 
 std::expected<std::vector<PlannedMovie>, Error> PlanMovies(
-    const delegate::RenderPlan& plan, std::string_view scene,
+    const render::frontend::session::RenderPlan& plan, std::string_view scene,
     const std::filesystem::path& settings,
     std::span<const std::filesystem::path> runs) {
   const std::vector<Product> products = ProductsWithFrames(plan, scene);

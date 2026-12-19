@@ -33,14 +33,14 @@
 #include "stats_compare.h"
 #include "stats_files.h"
 #include "stats_view.h"
-#include "umbra/core/error.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra::commands {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
 using ::umbra::stats::FrameFile;
 
 // How `umbra stats` writes the figures.
@@ -126,7 +126,7 @@ std::expected<StatsRequest, Error> ParseStats(const cli::ParsedCommand& stats) {
 
 // Prints the JSON of `frames`. Fails as the serializer does.
 std::expected<void, Error> PrintJson(std::span<const FrameFile> frames) {
-  const auto text = ext::json::Serialize(stats::JoinedReport(frames));
+  const auto text = base::bridge::json::Serialize(stats::JoinedReport(frames));
   if (!text.has_value()) {
     return std::unexpected(text.error());
   }
@@ -167,7 +167,7 @@ std::expected<void, Error> PrintComparison(const StatsRequest& request,
     if (!report.has_value()) {
       return std::unexpected(report.error());
     }
-    const auto text = ext::json::Serialize(*report);
+    const auto text = base::bridge::json::Serialize(*report);
     if (!text.has_value()) {
       return std::unexpected(text.error());
     }

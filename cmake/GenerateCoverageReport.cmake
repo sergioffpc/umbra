@@ -9,12 +9,12 @@
 #
 # Merges the raw profiles of PROFILE_DIR into REPORT_DIR/umbra.profdata and
 # deletes them, so that the next test run starts afresh. Then writes, to
-# REPORT_DIR, the reports of every umbra source file in OBJECTS, those no
-# test reaches at 0%: the summary (printed, in summary.txt, and per file in
+# REPORT_DIR, the reports of every umbra source file in OBJECTS, those no test
+# reaches at 0%: the summary (printed, in summary.txt, and per file in
 # summary.json, which `python3 -m forge coverage --summary` reads) and the
 # annotated sources (html/index.html). The tests, the generated sources, the
-# dependencies and their bridges (src/ext) are left out, and so is the GPU
-# module, which needs a GPU: its own summary, from GPU_OBJECTS, is in
+# dependencies and their bridges (src/base/bridge) are left out, and so is the
+# GPU module, which needs a GPU: its own summary, from GPU_OBJECTS, is in
 # gpu-summary.txt and gpu-summary.json.
 
 cmake_minimum_required(VERSION 4.2)
@@ -65,7 +65,7 @@ list(JOIN gpu_dirs "|" gpu_regex)
 # Only the modules' sources: not the tests, the umbra executable, the build
 # tree (generated sources), the dependencies or their bridges, nor the GPU
 # module.
-set(ignored "^${source_regex}/(tests|apps|build|src/ext|include/umbra/ext|${gpu_regex})/|/opt/|/usr/")
+set(ignored "^${source_regex}/(tests|apps|build|src/base/bridge|include/umbra/base/bridge|${gpu_regex})/|/opt/|/usr/")
 set(options "-instr-profile=${profile}" "-ignore-filename-regex=${ignored}")
 
 object_arguments(objects "${OBJECTS}")

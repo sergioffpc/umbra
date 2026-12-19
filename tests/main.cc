@@ -4,8 +4,8 @@
 // The entry point of every test executable (see umbra_add_test). It runs
 // the GoogleTest cases linked into the executable on a main thread. That
 // thread has the floating-point state umbra renders with, so a test sees the
-// results a render computes. include/umbra/core/floating_point.h explains
-// the subnormal flushing.
+// results a render computes. include/umbra/base/thread/floating_point.h
+// explains the subnormal flushing.
 //
 // A test that hangs fails with the stacks of its threads:
 //
@@ -47,7 +47,7 @@
 #include <thread>
 #include <vector>
 
-#include "umbra/core/thread_setup.h"
+#include "umbra/base/thread/thread_setup.h"
 
 #ifdef UMBRA_TEST_FUZZTEST
 #include <fuzztest/init_fuzztest.h>
@@ -119,7 +119,7 @@ void PrintStacksOnTimeout() {
   std::thread([signals] {
     // Every thread configures itself first. This one does too, though it
     // computes nothing in floating point and runs no crash report.
-    umbra::core::ConfigureThread();
+    umbra::base::thread::ConfigureThread();
     int signal = 0;
     if (sigwait(&signals, &signal) != 0) {
       return;
@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
   // The thread is configured before any test runs. A value that underflows
   // must flush to zero here as it does in a render. Otherwise a test could
   // pass on results a render never gets.
-  umbra::core::ConfigureThread();
+  umbra::base::thread::ConfigureThread();
   testing::InitGoogleTest(&argc, argv);
 #ifdef UMBRA_TEST_FUZZTEST
   fuzztest::InitFuzzTest(&argc, &argv);

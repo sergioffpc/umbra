@@ -3,9 +3,9 @@
 //
 // The fuzz target of the decoders of the messages that a coordinator node and a
 // render node exchange once their greetings are done
-// (include/umbra/remote/protocol.h). The input is one message's payload,
-// from a peer that nobody vouches for. In a cluster without a token, any
-// machine on the network may join as a render node. A render node reads
+// (include/umbra/network/protocol/protocol.h). The input is one message's
+// payload, from a peer that nobody vouches for. In a cluster without a token,
+// any machine on the network may join as a render node. A render node reads
 // whatever answers at its coordinator node's address. See fuzz/fuzz.h for
 // fuzzing.
 //
@@ -16,7 +16,8 @@
 //
 // - an input whose first byte is of no kind that a decoder reads;
 // - a payload longer than its kind's MaxPayload. The framing refuses such a
-//   payload before any decoder sees it (include/umbra/cluster/message.h).
+//   payload before any decoder sees it
+//   (include/umbra/network/transport/message.h).
 //
 // The contract, on any payload:
 //
@@ -41,34 +42,36 @@
 
 #include "fuzz.h"
 #include "replay_connection.h"
-#include "umbra/cluster/connection.h"
-#include "umbra/cluster/message.h"
-#include "umbra/core/error.h"
-#include "umbra/remote/protocol.h"
+#include "umbra/base/core/error.h"
+#include "umbra/network/protocol/protocol.h"
+#include "umbra/network/transport/connection.h"
+#include "umbra/network/transport/message.h"
 
 namespace umbra::fuzz {
 namespace {
 
-using cluster::MessageKind;
-using core::ErrorCode;
+using base::core::ErrorCode;
+using network::transport::MessageKind;
 
 // A decoder of the protocol. It takes the payload of a message of its kind
 // to the message, or to an error.
 template <typename T>
-using Reader = std::expected<T, core::Error> (*)(std::span<const std::byte>);
+using Reader =
+    std::expected<T, base::core::Error> (*)(std::span<const std::byte>);
 
-// A message that the protocol has an encoder for, remote::Send.
+// A message that the protocol has an encoder for, network::protocol::Send.
 template <typename T>
 concept Encodable =
-    requires(cluster::Connection& connection, const T& message) {
-      remote::Send(connection, message);
+    requires(network::transport::Connection& connection, const T& message) {
+      network::protocol::Send(connection, message);
     };
 
-// The payload that remote::Send gives `message`. The send must succeed.
+// The payload that network::protocol::Send gives `message`. The send must
+// succeed.
 template <Encodable T>
 std::vector<std::byte> Encode(const T& message) {
   ReplayConnection connection;
-  Require(remote::Send(connection, message).has_value(),
+  Require(network::protocol::Send(connection, message).has_value(),
           "a decoded message can be sent again");
   const std::span<const std::byte> payload = connection.SentPayload();
   return {payload.begin(), payload.end()};
@@ -78,7 +81,7 @@ std::vector<std::byte> Encode(const T& message) {
 // above says what holds.
 template <typename T, Reader<T> kRead>
 void Check(std::span<const std::byte> payload) {
-  const std::expected<T, core::Error> decoded = kRead(payload);
+  const std::expected<T, base::core::Error> decoded = kRead(payload);
   if (!decoded.has_value()) {
     Require(decoded.error().code() == ErrorCode::kInvalidArgument,
             "a payload that does not decode fails with kInvalidArgument");
@@ -86,7 +89,7 @@ void Check(std::span<const std::byte> payload) {
   }
   if constexpr (Encodable<T>) {
     const std::vector<std::byte> encoded = Encode(*decoded);
-    const std::expected<T, core::Error> again = kRead(encoded);
+    const std::expected<T, base::core::Error> again = kRead(encoded);
     Require(again.has_value(), "a message encoded decodes");
     Require(Encode(*again) == encoded,
             "a message decoded from its encoding encodes the same");
@@ -96,7 +99,7 @@ void Check(std::span<const std::byte> payload) {
 // Checks ReadFilmChunk on `payload`. A chunk is whole floats, the payload's
 // last bytes.
 void CheckChunk(std::span<const std::byte> payload) {
-  const auto chunk = remote::ReadFilmChunk(payload);
+  const auto chunk = network::protocol::ReadFilmChunk(payload);
   if (!chunk.has_value()) {
     Require(chunk.error().code() == ErrorCode::kInvalidArgument,
             "a payload that does not decode fails with kInvalidArgument");
@@ -118,27 +121,36 @@ struct Decoder {
 
 // Every decoder of the protocol, in the order of protocol.h.
 constexpr std::array kDecoders = {
-    Decoder{MessageKind::kRun, Check<remote::RunMessage, remote::ReadRun>},
-    Decoder{MessageKind::kJoin, Check<remote::NodeJoin, remote::ReadJoin>},
-    Decoder{MessageKind::kRefused, Check<remote::Refusal, remote::ReadRefusal>},
-    Decoder{MessageKind::kFrame,
-            Check<remote::FrameAnnouncement, remote::ReadFrame>},
-    Decoder{MessageKind::kCommitted,
-            Check<remote::CommittedFrame, remote::ReadCommitted>},
+    Decoder{MessageKind::kRun,
+            Check<network::protocol::RunMessage, network::protocol::ReadRun>},
+    Decoder{MessageKind::kJoin,
+            Check<network::protocol::NodeJoin, network::protocol::ReadJoin>},
+    Decoder{MessageKind::kRefused,
+            Check<network::protocol::Refusal, network::protocol::ReadRefusal>},
+    Decoder{MessageKind::kFrame, Check<network::protocol::FrameAnnouncement,
+                                       network::protocol::ReadFrame>},
+    Decoder{MessageKind::kCommitted, Check<network::protocol::CommittedFrame,
+                                           network::protocol::ReadCommitted>},
     Decoder{MessageKind::kBlockRequest,
-            Check<remote::PassRequest, remote::ReadPassRequest>},
-    Decoder{MessageKind::kBlock, Check<remote::PassBlock, remote::ReadBlock>},
-    Decoder{MessageKind::kFilmReady,
-            Check<remote::FilmReady, remote::ReadFilmReady>},
-    Decoder{MessageKind::kFilmSend,
-            Check<remote::FilmGrant, remote::ReadFilmGrant>},
-    Decoder{MessageKind::kLeave, Check<remote::NodeLeave, remote::ReadLeave>},
-    Decoder{MessageKind::kHeartbeat,
-            Check<remote::NodeHeartbeat, remote::ReadHeartbeat>},
-    Decoder{MessageKind::kFigures,
-            Check<remote::RenderNodeFigures, remote::ReadFigures>},
-    Decoder{MessageKind::kFilmHeader,
-            Check<remote::FilmHead, remote::ReadFilmHead>},
+            Check<network::protocol::PassRequest,
+                  network::protocol::ReadPassRequest>},
+    Decoder{MessageKind::kBlock,
+            Check<network::protocol::PassBlock, network::protocol::ReadBlock>},
+    Decoder{
+        MessageKind::kFilmReady,
+        Check<network::protocol::FilmReady, network::protocol::ReadFilmReady>},
+    Decoder{
+        MessageKind::kFilmSend,
+        Check<network::protocol::FilmGrant, network::protocol::ReadFilmGrant>},
+    Decoder{MessageKind::kLeave,
+            Check<network::protocol::NodeLeave, network::protocol::ReadLeave>},
+    Decoder{MessageKind::kHeartbeat, Check<network::protocol::NodeHeartbeat,
+                                           network::protocol::ReadHeartbeat>},
+    Decoder{MessageKind::kFigures, Check<network::protocol::RenderNodeFigures,
+                                         network::protocol::ReadFigures>},
+    Decoder{
+        MessageKind::kFilmHeader,
+        Check<network::protocol::FilmHead, network::protocol::ReadFilmHead>},
     Decoder{MessageKind::kFilmChunk, CheckChunk},
 };
 
@@ -162,7 +174,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     return 0;
   }
   const std::span<const std::byte> payload = input.subspan(1);
-  const auto limit = umbra::cluster::MaxPayload(decoder->kind);
+  const auto limit = umbra::network::transport::MaxPayload(decoder->kind);
   if (!limit.has_value() || payload.size() > *limit) {
     return 0;
   }

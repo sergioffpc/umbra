@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+
+umbra_add_module(
+  contract/pass
+  SOURCES
+  blocks.cc
+  pass_counter.cc
+  pass_ledger.cc
+  product_passes.cc
+  DEPENDS
+  base::core
+  base::diagnostic
+  base::machine
+  contract::film
+  contract::product)

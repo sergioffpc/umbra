@@ -5,15 +5,21 @@
 CMake accepts cycles between static libraries. So this command checks the
 graph that the debug configure writes with --graphviz, in build/graph/. It
 prints every edge of the graph, and reports a cycle with the targets along
-it. It makes two more checks:
+it. It makes three more checks:
 
-- No module reaches a target that it must stay apart from. APART holds the
-  rules that docs/architecture.md (Level 1) states and explains. Examples
-  are no OpenUSD below the render delegate, and no bridge under `device`.
+- No module reaches a group that its own group does not stand on. GROUPS
+  and BELOW hold the groups and their order, which docs/architecture.md
+  (Level 1) draws and explains.
+- No module reaches a target that it must stay apart from. APART holds
+  those rules, which the same section states. Examples are Hydra in the
+  render frontend alone, and no bridge under the render backend.
 - Only tests and benchmarks reach test-only code. That is a test-support
   library (umbra_add_test_support), FuzzTest, or RE2. FuzzTest is the
   framework of the property tests, and links RE2. No code that umbra ships
   exists only for the tests (Testing policy in CONTRIBUTING.md).
+
+A rule that names no target of the graph is an error: a rule about a
+renamed target would hold of nothing, and pass.
 
 Usage: python3 -m forge lint --only modules
 """
@@ -33,11 +39,11 @@ EDGE = re.compile(
 )
 
 
-# Hydra's libraries, which only the render delegate links.
+# Hydra's libraries, which only the render frontend links.
 HYDRA = ("hd", "hdsi", "hdx", "hf", "usdImaging")
-# OpenUSD's libraries, Hydra's among them, and umbra's bridge to OpenUSD.
-# The list holds the pxr targets that umbra links and those below them. A
-# pxr target that umbra starts to link joins the list.
+# OpenUSD's libraries, Hydra's among them. The list holds the pxr targets
+# that umbra links and those below them. A pxr target that umbra starts to
+# link joins the list.
 OPENUSD = HYDRA + (
     "ar",
     "arch",
@@ -61,65 +67,81 @@ OPENUSD = HYDRA + (
     "usdVol",
     "vt",
     "work",
-    "umbra_ext_usd",
 )
-# What a module below the render delegate must not reach.
-BELOW_DELEGATE = OPENUSD + ("umbra_delegate",)
-# The devices' backends, which only a render node creates.
-DEVICE_BACKENDS = ("umbra_device_cpu", "umbra_device_gpu")
 # Every bridge module, as an fnmatch pattern.
-BRIDGES = ("umbra_ext_*",)
-# The single-source rendering modules. They lie between `device` and the
-# devices' backends
-# (docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md).
-RENDERING = (
-    "umbra_camera",
-    "umbra_film",
-    "umbra_integrator",
-    "umbra_light",
-    "umbra_material",
-    "umbra_sampling",
-    "umbra_spectrum",
-)
+BRIDGES = ("umbra_base_bridge_*",)
 
-# The targets that each module must not reach, directly or through others,
-# by name or fnmatch pattern.
+# The groups of modules, each with the fnmatch pattern of its modules'
+# targets. A module's target is named for its directory:
+# src/render/backend/sampler builds umbra_render_backend_sampler.
+GROUPS: dict[str, str] = {
+    "base": "umbra_base_*",
+    "contract": "umbra_contract_*",
+    "network": "umbra_network_*",
+    "coordinator": "umbra_coordinator_*",
+    "render/backend": "umbra_render_backend_*",
+    "device": "umbra_device_*",
+    "render/frontend": "umbra_render_frontend_*",
+    "movie": "umbra_movie",
+}
+# The groups each group stands on. A module reaches its own group and these
+# alone. The render frontend stands on the devices, and the devices on the
+# render backend. The coordinator stands on the network. Neither side
+# reaches the other.
+BELOW: dict[str, tuple[str, ...]] = {
+    "base": (),
+    "contract": ("base",),
+    "network": ("contract", "base"),
+    "coordinator": ("network", "contract", "base"),
+    "render/backend": ("contract", "base"),
+    "device": ("render/backend", "contract", "base"),
+    "render/frontend": ("device", "render/backend", "contract", "base"),
+    "movie": ("base",),
+}
+
+# The targets that modules must not reach, directly or through others,
+# beyond the order of the groups. A key and a value are each a name or an
+# fnmatch pattern. A rule holds of every module that its key matches.
 APART: dict[str, tuple[str, ...]] = {
-    "umbra_coordinator": HYDRA
-    + ("umbra_delegate",)
-    + DEVICE_BACKENDS
-    + RENDERING,
-    "umbra_delegate": ("umbra_remote",),
-    "umbra_remote": HYDRA + ("umbra_delegate",),
-    "umbra_resume": HYDRA + ("umbra_delegate",),
-    "umbra_core": BELOW_DELEGATE,
-    # umbra's math types, under every module: Imath and core only.
-    "umbra_math": BELOW_DELEGATE
-    + BRIDGES
-    + (
-        "umbra_cluster",
-        "umbra_coordinator",
-        "umbra_device*",
-        "umbra_discovery",
-        "umbra_movie",
-        "umbra_remote",
-        "umbra_render",
-        "umbra_resume",
-    )
-    + RENDERING,
-    "umbra_render": BELOW_DELEGATE + RENDERING,
-    "umbra_device": BELOW_DELEGATE + BRIDGES + RENDERING,
-    # The rendering modules lie below the devices' backends, and over no
-    # bridge. Both clang and nvcc compile their code.
+    # Hydra is linked by the render delegate, and by the commit and the
+    # session that stand on it. The rest of the render frontend holds none.
+    "umbra_render_frontend_ies": HYDRA,
+    "umbra_render_frontend_scene": HYDRA,
+    "umbra_render_frontend_subdivision": HYDRA,
+    # OpenUSD is under the render frontend, the bridge to it, and the run of
+    # a coordinator node, which reads the stage's render settings. The
+    # modules of base other than the bridges stand on no bridge.
     **{
-        module: BELOW_DELEGATE + BRIDGES + DEVICE_BACKENDS
-        for module in RENDERING
+        f"umbra_base_{module}": OPENUSD + BRIDGES
+        for module in (
+            "colorimetry",
+            "core",
+            "diagnostic",
+            "machine",
+            "math",
+            "quantity",
+            "thread",
+        )
     },
-    "umbra_device_cpu": BELOW_DELEGATE,
-    "umbra_device_gpu": BELOW_DELEGATE,
-    # The Embree bridge stands on core and math alone. The CPU device
-    # converts the light shapes' rays and hits itself.
-    "umbra_ext_embree": ("umbra_device*",) + RENDERING,
+    "umbra_contract_*": OPENUSD,
+    "umbra_network_*": OPENUSD,
+    "umbra_coordinator_checkpoint": OPENUSD,
+    "umbra_coordinator_directory": OPENUSD,
+    "umbra_coordinator_image": OPENUSD,
+    "umbra_coordinator_run": HYDRA,
+    "umbra_device_*": OPENUSD,
+    "umbra_movie": OPENUSD,
+    # The render backend stands on no bridge. Both clang and nvcc compile
+    # its code.
+    "umbra_render_backend_*": OPENUSD + BRIDGES,
+    # What a device's code reads of the contract stands on no bridge, and
+    # neither do a device's check and its memory.
+    "umbra_contract_film": BRIDGES,
+    "umbra_contract_pass": BRIDGES,
+    "umbra_contract_prim": BRIDGES,
+    "umbra_contract_product": BRIDGES,
+    "umbra_device_memory": BRIDGES,
+    "umbra_device_validation": BRIDGES,
 }
 
 
@@ -252,6 +274,91 @@ def crossing(targets: Iterable[str], apart: Iterable[str]) -> list[str]:
     )
 
 
+def is_test_target(target: str) -> bool:
+    """Says whether a target is a test, a benchmark or their support."""
+    return any(fnmatch.fnmatchcase(target, test) for test in TEST_TARGETS)
+
+
+def modules_of(targets: Iterable[str], pattern: str) -> list[str]:
+    """Returns the module targets that a name or fnmatch pattern matches.
+
+    Args:
+        targets: The targets of the graph.
+        pattern: A target's name, or an fnmatch pattern of names.
+
+    Returns:
+        The matching targets, sorted, without the tests, the benchmarks and
+        their support.
+    """
+    return sorted(
+        target
+        for target in targets
+        if fnmatch.fnmatchcase(target, pattern) and not is_test_target(target)
+    )
+
+
+def group_of(target: str) -> str | None:
+    """Returns the group whose pattern a target matches, if any."""
+    for group, pattern in GROUPS.items():
+        if fnmatch.fnmatchcase(target, pattern):
+            return group
+    return None
+
+
+def above(group: str) -> tuple[str, ...]:
+    """Returns the patterns of the groups that `group` does not stand on."""
+    return tuple(
+        pattern
+        for other, pattern in GROUPS.items()
+        if other != group and other not in BELOW[group]
+    )
+
+
+def rules(targets: Iterable[str]) -> dict[str, tuple[str, ...]]:
+    """Returns what each module of the graph must not reach.
+
+    Args:
+        targets: The targets of the graph.
+
+    Returns:
+        Each module target that a group or a key of APART matches, with the
+        names and patterns of the targets it must stay apart from: the
+        groups its own does not stand on, and what APART adds.
+    """
+    names = sorted(set(targets))
+    found: dict[str, tuple[str, ...]] = {}
+    for group, pattern in GROUPS.items():
+        for module in modules_of(names, pattern):
+            found[module] = above(group)
+    for key, apart in APART.items():
+        for module in modules_of(names, key):
+            found[module] = found.get(module, ()) + apart
+    return found
+
+
+def naming_nothing(targets: Iterable[str]) -> list[str]:
+    """Returns the names and patterns of the rules that match no target.
+
+    A rule about a target that the graph does not hold passes whatever the
+    graph is. The names of OpenUSD's libraries are left out: a build links
+    those it needs.
+
+    Args:
+        targets: The targets of the graph.
+
+    Returns:
+        The patterns of GROUPS, the keys of APART and the umbra targets in
+        its values that match no module target, sorted.
+    """
+    names = sorted(set(targets))
+    patterns = set(GROUPS.values()) | set(APART)
+    for apart in APART.values():
+        patterns.update(name for name in apart if name.startswith("umbra_"))
+    return sorted(
+        pattern for pattern in patterns if not modules_of(names, pattern)
+    )
+
+
 def reaching_test_only(
     pairs: Sequence[tuple[str, str]],
 ) -> dict[str, list[str]]:
@@ -267,7 +374,7 @@ def reaching_test_only(
     """
     found = {}
     for target in sorted({source for source, _ in pairs}):
-        if any(fnmatch.fnmatchcase(target, test) for test in TEST_TARGETS):
+        if is_test_target(target):
             continue
         crossed = crossing(reached(pairs, target), TEST_ONLY)
         if crossed:
@@ -284,9 +391,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         The process exit status:
         - 0 when the graph is acyclic, every module stays apart from what
-          APART says, and only tests and benchmarks reach test-only code;
+          the order of the groups and APART say, and only tests and
+          benchmarks reach test-only code;
         - the configure's status when the configure fails;
-        - 1 on a cycle, or on a target that reaches what it must not.
+        - 1 on a cycle, on a target that reaches what it must not, or on a
+          rule that names no target.
     """
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
         argv
@@ -310,7 +419,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     print("The target graph is acyclic.")
     status = 0
-    for module, apart in APART.items():
+    targets = {target for pair in pairs for target in pair}
+    for pattern in naming_nothing(targets):
+        github.error(
+            f"{pattern} names no module of the target graph",
+            title="Module boundary",
+        )
+        status = 1
+    for module, apart in rules(targets).items():
         crossed = " ".join(crossing(reached(pairs, module), apart))
         if crossed:
             github.error(

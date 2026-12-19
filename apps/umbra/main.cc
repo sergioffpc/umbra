@@ -27,21 +27,21 @@
 // umbra shows errors, warnings and info, and -q shows errors only. The
 // UMBRA_LOG variable shows debug and trace messages, on stderr or in a file.
 // The progress of each phase of a render goes to stderr too, and -q hides
-// it. The libraries report diagnostics through core, and umbra presents them
+// it. The libraries report diagnostics through base, and umbra presents them
 // (log_output.h, progress_output.h). umbra exits with 0 on success, 1 on
 // failure and 2 on a usage error. A render also exits with 75 when
 // suspended and 130 when cancelled.
 //
 // 1. Configure the main thread as every umbra thread is configured
-//    (include/umbra/core/thread_setup.h), before it computes. Subnormals
+//    (include/umbra/base/thread/thread_setup.h), before it computes. Subnormals
 //    flush to zero, and the thread has a crash stack. Then show the log at
 //    its default settings, so that an error of the command line shows.
 // 2. Parse the command line against the global options and the commands'
 //    tables (program.h). A malformed command line is a usage error.
 // 3. Configure diagnostics and progress from -q and UMBRA_LOG. Every later
 //    message is filtered, the libraries' messages included. On a terminal,
-//    the progress shows the machine's counters under a phase's line: core
-//    samples the machine, and the cluster module sums the process's
+//    the progress shows the machine's counters under a phase's line: machine
+//    samples the machine, and the transport module sums the process's
 //    connections (docs/adr/0074-the-progress-shows-the-machines-io.md).
 // 4. Install the diagnostic signals:
 //    a. The crash report (crash_report.h). A fatal signal in any command
@@ -89,25 +89,25 @@
 #include "program.h"
 #include "progress_output.h"
 #include "thread_stacks.h"
-#include "umbra/cluster/connection.h"
-#include "umbra/core/error.h"
-#include "umbra/core/live_devices.h"
-#include "umbra/core/log.h"
-#include "umbra/core/machine_sample.h"
-#include "umbra/core/quantity.h"
-#include "umbra/core/safety.h"
-#include "umbra/core/thread_setup.h"
-#include "umbra/discovery/cluster.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/thread/thread_setup.h"
+#include "umbra/network/discovery/cluster.h"
+#include "umbra/network/transport/connection.h"
 
 namespace {
 
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
+using ::umbra::base::diagnostic::LogLevel;
 using ::umbra::cli::CommandSpec;
 using ::umbra::cli::ParsedCommand;
 using ::umbra::commands::kCommands;
 using ::umbra::commands::kProgram;
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
-using ::umbra::core::LogLevel;
 using ::umbra::diagnostics::LogSettings;
 
 // The value of an environment variable, or empty when it is unset.
@@ -127,10 +127,11 @@ std::expected<LogSettings, Error> LoggingSettings(const ParsedCommand& global) {
 
 // Whether `settings` ask for trace messages from any component.
 bool HasTraceThreshold(const LogSettings& settings) {
-  for (std::size_t index = 0; index < umbra::core::kLogComponentCount;
-       ++index) {
-    if (settings.filter().threshold(static_cast<umbra::core::LogComponent>(
-            index)) == LogLevel::kTrace) {
+  for (std::size_t index = 0;
+       index < umbra::base::diagnostic::kLogComponentCount; ++index) {
+    if (settings.filter().threshold(
+            static_cast<umbra::base::diagnostic::LogComponent>(index)) ==
+        LogLevel::kTrace) {
       return true;
     }
   }
@@ -143,22 +144,22 @@ bool HasTraceThreshold(const LogSettings& settings) {
 // devices are those on the board: every render node's for the coordinator node,
 // and its own for a render node. The host is the name a render node of this
 // machine takes, which picks the machine's GPU devices among them.
-umbra::core::MachineSample ReadMachine() {
+umbra::base::machine::MachineSample ReadMachine() {
   // The sampler finds its files at the first read, on the progress's
   // thread.
-  static const umbra::core::MachineSampler kSampler;
+  static const umbra::base::machine::MachineSampler kSampler;
   static const std::string kHost =
-      umbra::discovery::HostLabel().value_or(std::string());
-  umbra::core::MachineSample sample = kSampler.Sample();
-  const umbra::cluster::ProcessLinkFigures link =
-      umbra::cluster::ReadProcessLinkFigures();
+      umbra::network::discovery::HostLabel().value_or(std::string());
+  umbra::base::machine::MachineSample sample = kSampler.Sample();
+  const umbra::network::transport::ProcessLinkFigures link =
+      umbra::network::transport::ReadProcessLinkFigures();
   sample.cluster_link = {
-      .in = umbra::core::Bytes(link.received_bytes),
-      .out = umbra::core::Bytes(link.sent_bytes),
+      .in = umbra::base::quantity::Bytes(link.received_bytes),
+      .out = umbra::base::quantity::Bytes(link.sent_bytes),
       .blocked = std::chrono::duration_cast<std::chrono::microseconds>(
           link.send_stalled),
   };
-  sample.devices = umbra::core::ReadLiveDevices();
+  sample.devices = umbra::base::machine::ReadLiveDevices();
   sample.host = kHost;
   return sample;
 }
@@ -177,7 +178,8 @@ std::expected<void, Error> ConfigureLogging(const ParsedCommand& global) {
       global.Count("quiet") > 0 ? umbra::diagnostics::ProgressDisplay::kHidden
                                 : umbra::diagnostics::ProgressDisplay::kShown,
       &ReadMachine);
-  if (HasTraceThreshold(*settings) && !umbra::core::IsTraceCompiled()) {
+  if (HasTraceThreshold(*settings) &&
+      !umbra::base::diagnostic::IsTraceCompiled()) {
     UMBRA_LOG_WARNING(kCore,
                       "trace messages exist in debug builds only; this is a "
                       "release build");
@@ -271,7 +273,7 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
   if (command.name() == "render") {
     return umbra::commands::Render(global, command);
   }
-  umbra::core::NameThreadPoolWorkers();
+  umbra::base::thread::NameThreadPoolWorkers();
   if (command.name() == "join") {
     return umbra::commands::Join(global, command);
   }
@@ -286,7 +288,7 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
 int main(int argc, char** const argv) {
   // Sets the main thread's floating point and crash stack before it computes
   // anything.
-  umbra::core::ConfigureThread();
+  umbra::base::thread::ConfigureThread();
   // Shows the log at its default settings, so that an error of the command
   // line shows.
   umbra::diagnostics::InstallLogging();

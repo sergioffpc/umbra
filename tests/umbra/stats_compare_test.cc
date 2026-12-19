@@ -35,14 +35,14 @@
 #include <vector>
 
 #include "stats_files.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
 
 namespace umbra::umbra {
 namespace {
 
-using ::umbra::core::ErrorCode;
+using ::umbra::base::core::ErrorCode;
 using ::umbra::stats::ComparedReport;
 using ::umbra::stats::CompareText;
 using ::umbra::stats::FrameFile;
@@ -103,11 +103,11 @@ FrameFile Frame(const Figures& figures) {
       figures.write, figures.write_members, figures.node_members, figures.sync,
       figures.commit_seconds, figures.passes, figures.passes,
       figures.device_seconds, figures.waiting);
-  auto report = ext::json::Parse(text);
+  auto report = base::bridge::json::Parse(text);
   EXPECT_TRUE(report.has_value()) << report.error().message();
-  return {
-      .path = {},
-      .report = report.has_value() ? std::move(*report) : ext::json::Value()};
+  return {.path = {},
+          .report = report.has_value() ? std::move(*report)
+                                       : base::bridge::json::Value()};
 }
 
 // The frame of the base run, and the same frame of a run that renders it
@@ -248,11 +248,11 @@ FrameFile TwoRenderNodes(std::uint64_t passes, std::string_view device) {
       R"("render_nodes":[{{"number":1,"devices":[{0}{1}]}},)"
       R"({{"number":2,"devices":[{0}]}}]}})",
       cpu, other);
-  auto report = ext::json::Parse(text);
+  auto report = base::bridge::json::Parse(text);
   EXPECT_TRUE(report.has_value()) << report.error().message();
-  return {
-      .path = {},
-      .report = report.has_value() ? std::move(*report) : ext::json::Value()};
+  return {.path = {},
+          .report = report.has_value() ? std::move(*report)
+                                       : base::bridge::json::Value()};
 }
 
 TEST(StatsCompareTest, DevicesAreSummedOverTheRenderNodesByTheirName) {
@@ -356,11 +356,11 @@ TEST(StatsCompareTest, TheTotalsCompareTheIoSummed) {
 }
 
 // `value` as one line of compact JSON, or empty when it is null.
-std::string JsonOf(const ext::json::Value* UMBRA_NULLABLE value) {
+std::string JsonOf(const base::bridge::json::Value* UMBRA_NULLABLE value) {
   if (value == nullptr) {
     return {};
   }
-  const auto text = ext::json::Serialize(*value);
+  const auto text = base::bridge::json::Serialize(*value);
   return text.has_value() ? *text : std::string();
 }
 
@@ -378,27 +378,28 @@ TEST(StatsCompareTest, TheJsonHoldsTotalsPairsAndTheFramesOfOneRun) {
   const auto report = ComparedReport(base, current);
   ASSERT_TRUE(report.has_value()) << report.error().message();
   EXPECT_EQ(
-      JsonOf(ext::json::Find(*report, "base")),
+      JsonOf(base::bridge::json::Find(*report, "base")),
       R"({"run":{"umbra":"0.5.0","commit":"a1b2c3d4e5f6",)"
       R"("scene":"examples/cornell_box.usda","settings":"/Render/final"},)"
       R"("frames":2,"seconds":22.0,"render_seconds":17.0,)"
       R"("denoise_seconds":1.0,"write_seconds":0.2,"sync_seconds":4.62,)"
       R"("commit_seconds":6.24,"peak_rss_bytes":1073741824})");
   EXPECT_EQ(
-      JsonOf(ext::json::Find(*report, "new")),
+      JsonOf(base::bridge::json::Find(*report, "new")),
       R"({"run":{"umbra":"0.5.0","commit":"a1b2c3d4e5f6",)"
       R"("scene":"examples/cornell_box.usda","settings":"/Render/final"},)"
       R"("frames":2,"seconds":19.0,"render_seconds":15.0,)"
       R"("denoise_seconds":1.0,"write_seconds":0.2,"sync_seconds":4.62,)"
       R"("commit_seconds":6.24,"peak_rss_bytes":1073741824})");
-  EXPECT_EQ(JsonOf(ext::json::Find(*report, "only_in_base")), "[3]");
+  EXPECT_EQ(JsonOf(base::bridge::json::Find(*report, "only_in_base")), "[3]");
   // Reports without IO figures give none.
   EXPECT_FALSE(JsonOf(&*report).contains("load_"));
   EXPECT_FALSE(JsonOf(&*report).contains("received_bytes"));
-  EXPECT_EQ(JsonOf(ext::json::Find(*report, "only_in_new")), "[4]");
-  const ext::json::Value* const frames = ext::json::Find(*report, "frames");
+  EXPECT_EQ(JsonOf(base::bridge::json::Find(*report, "only_in_new")), "[4]");
+  const base::bridge::json::Value* const frames =
+      base::bridge::json::Find(*report, "frames");
   ASSERT_NE(frames, nullptr);
-  const auto& pairs = std::get<ext::json::Array>(frames->data());
+  const auto& pairs = std::get<base::bridge::json::Array>(frames->data());
   ASSERT_EQ(pairs.size(), 2U);
   EXPECT_EQ(JsonOf(&pairs.back()),
             R"({"frame":2,)"
@@ -418,7 +419,7 @@ TEST(StatsCompareTest, TheJsonHoldsTheIoOfEachRun) {
   const auto report = ComparedReport(base, current);
   ASSERT_TRUE(report.has_value()) << report.error().message();
   EXPECT_TRUE(
-      JsonOf(ext::json::Find(*report, "new"))
+      JsonOf(base::bridge::json::Find(*report, "new"))
           .ends_with(R"("peak_rss_bytes":1073741824,)"
                      R"("load_blocked_seconds":0.5,"load_read_bytes":0,)"
                      R"("load_written_bytes":0,)"
@@ -428,11 +429,13 @@ TEST(StatsCompareTest, TheJsonHoldsTheIoOfEachRun) {
                      R"("write_read_bytes":0,)"
                      R"("write_written_bytes":33185792,)"
                      R"("received_bytes":2097152})"))
-      << JsonOf(ext::json::Find(*report, "new"));
-  const ext::json::Value* const frames = ext::json::Find(*report, "frames");
+      << JsonOf(base::bridge::json::Find(*report, "new"));
+  const base::bridge::json::Value* const frames =
+      base::bridge::json::Find(*report, "frames");
   ASSERT_NE(frames, nullptr);
-  EXPECT_TRUE(JsonOf(&std::get<ext::json::Array>(frames->data()).front())
-                  .contains(R"("load_network_read_bytes":1073741824,)"));
+  EXPECT_TRUE(
+      JsonOf(&std::get<base::bridge::json::Array>(frames->data()).front())
+          .contains(R"("load_network_read_bytes":1073741824,)"));
 }
 
 }  // namespace

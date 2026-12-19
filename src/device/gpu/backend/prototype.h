@@ -5,9 +5,10 @@
 // instances in the IAS. The GAS is a BVH over the prototype's triangles, in
 // object space. A prototype that deforms within the shutter has one array
 // of points per motion key. An update keeps, refits or rebuilds the GAS, as
-// include/umbra/device/accel_update.h decides. That file explains BVHs, and
-// why a refit loosens them. See src/delegate/mesh.h for triangles and
-// primvars, and pipeline.h for how rays meet the GAS.
+// include/umbra/device/memory/accel_update.h decides. That file explains BVHs,
+// and why a refit loosens them. See
+// include/umbra/render/frontend/delegate/mesh.h for triangles and primvars, and
+// pipeline.h for how rays meet the GAS.
 
 #pragma once
 
@@ -22,10 +23,10 @@
 #include "held.h"
 #include "instances.h"
 #include "support.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/change_set.h"
-#include "umbra/device/render_data.h"
-#include "umbra/ext/cuda/owners.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -43,37 +44,37 @@ enum class Deformation : std::uint8_t {
   kDeforms,
 };
 
-// A prototype in a GPU's memory. See device::Prototype
-// (include/umbra/device/prototype.h) for what each array means.
+// A prototype in a GPU's memory. See contract::prim::Prototype
+// (include/umbra/contract/prim/prototype.h) for what each array means.
 struct GpuPrototype {
   // The prototype's id among the prototypes, and its instance id in the
   // IAS.
-  device::PrototypeId id{};
+  contract::prim::PrototypeId id{};
   // The prototype's path, for the messages.
   std::string path;
   // Every motion key's points, one after another. Each key holds
   // point_count Float3, in meters, in object space, at a 16-byte stride.
-  ext::cuda::DeviceBuffer points;
+  base::bridge::cuda::DeviceBuffer points;
   std::uint32_t point_count = 0;
   // The count of motion keys of the points, equally spaced over the
   // shutter. It is 1 when the prototype does not deform.
   std::uint32_t motion_keys = 0;
   // Three point indices per triangle.
-  ext::cuda::DeviceBuffer triangles;
+  base::bridge::cuda::DeviceBuffer triangles;
   std::uint32_t triangle_count = 0;
   // The face of the mesh each triangle comes from.
-  ext::cuda::DeviceBuffer source_faces;
+  base::bridge::cuda::DeviceBuffer source_faces;
   // The count of vertices of each of the mesh's faces.
-  ext::cuda::DeviceBuffer face_vertex_counts;
+  base::bridge::cuda::DeviceBuffer face_vertex_counts;
   // Whether the back of the triangles is seen.
-  device::Sidedness sidedness = device::Sidedness::kSingleSided;
+  contract::prim::Sidedness sidedness = contract::prim::Sidedness::kSingleSided;
   // The prototype's normals, and its other primvars, by name.
   HeldPrimvar normals;
   std::vector<HeldPrimvar> primvars;
   // The ids of the prototype's materials, and for each triangle the index
   // of its material among them.
-  ext::cuda::DeviceBuffer materials;
-  ext::cuda::DeviceBuffer triangle_materials;
+  base::bridge::cuda::DeviceBuffer materials;
+  base::bridge::cuda::DeviceBuffer triangle_materials;
   // The prototype's GAS, or none while it has no triangles.
   AccelStructure gas;
   // Whether `gas` was built to refit.
@@ -93,7 +94,7 @@ struct GpuPrototype {
 // The new GAS is rigid. It is built to refit only once its points change
 // alone.
 [[nodiscard]] Result<GpuPrototype> AddPrototype(
-    const device::Prototype& prototype, const Gpu& gpu);
+    const contract::prim::Prototype& prototype, const Gpu& gpu);
 
 // Applies `update` to `held`, and waits for all of it:
 // 1. uploads the members that the update's flags name;
@@ -101,7 +102,8 @@ struct GpuPrototype {
 // 3. rewrites the instance records, or only their pointers when the GAS
 //    moved.
 [[nodiscard]] Result<void> UpdatePrototype(
-    const device::UpdatedPrototype& update, GpuPrototype& held, const Gpu& gpu);
+    const contract::prim::UpdatedPrototype& update, GpuPrototype& held,
+    const Gpu& gpu);
 
 // The count of records `held` adds to the IAS: none while it has no
 // triangles.
@@ -109,10 +111,9 @@ struct GpuPrototype {
 
 // Copies the records of `held` into `input`, an array of OptixInstance, from
 // the record `first` on.
-[[nodiscard]] Result<void> CopyInstances(const GpuPrototype& held,
-                                         ext::cuda::DeviceBuffer& input,
-                                         std::uint32_t first,
-                                         cudaStream_t stream);
+[[nodiscard]] Result<void> CopyInstances(
+    const GpuPrototype& held, base::bridge::cuda::DeviceBuffer& input,
+    std::uint32_t first, cudaStream_t stream);
 
 }  // namespace umbra::device::gpu::backend
 

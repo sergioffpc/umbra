@@ -116,7 +116,7 @@ fold of films, the choice of T and the cluster map. A run through
   coordinator node writes them. The RenderSettings prim is read without
   Hydra, and described to the render module. The render module converts it
   as it converts the render delegate's
-  (`include/umbra/render/settings_products.h`). Each file is then resolved
+  (`include/umbra/contract/product/settings_products.h`). Each file is then resolved
   against the run's directory, and prepared for writing.
 
 Private headers (`src/coordinator/`):

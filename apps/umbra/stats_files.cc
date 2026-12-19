@@ -31,16 +31,16 @@
 #include <vector>
 
 #include "stats_report.h"
-#include "umbra/core/error.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra::stats {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
-using ::umbra::ext::json::Find;
-using ::umbra::ext::json::Value;
+using ::umbra::base::bridge::json::Find;
+using ::umbra::base::bridge::json::Value;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
 
 // The time code of the frame that `report` reports, or none for the
 // default time. The file writes it as an integer when it is whole.
@@ -97,7 +97,7 @@ std::expected<FrameFile, Error> ReadFrame(const std::filesystem::path& path) {
   if (!text.has_value()) {
     return std::unexpected(text.error());
   }
-  auto report = ext::json::Parse(*text);
+  auto report = base::bridge::json::Parse(*text);
   if (!report.has_value()) {
     return std::unexpected(Error(report.error().code(),
                                  std::format("stats: '{}' is {}", path.string(),

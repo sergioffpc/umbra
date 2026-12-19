@@ -32,7 +32,7 @@
 #include <mutex>
 #include <unordered_map>
 
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
 
 namespace umbra::device::cpu::internal {
 namespace {

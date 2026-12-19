@@ -42,14 +42,14 @@
 
 #include "launch.h"
 #include "support.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/cuda/owners.h"
-#include "umbra/ext/optix/host.h"
-#include "umbra/ext/optix/owners.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/bridge/optix/host.h"
+#include "umbra/base/bridge/optix/owners.h"
+#include "umbra/base/core/safety.h"
 
 namespace umbra::device::gpu::backend {
 
-using ext::cuda::DeviceBuffer;
+using base::bridge::cuda::DeviceBuffer;
 
 // The PTX of placeholder.cu, as text, not NUL-terminated. The build embeds
 // it into the module through umbra_add_optix_programs (cmake/UmbraCuda.cmake).
@@ -104,16 +104,16 @@ OptixPipelineCompileOptions PipelineOptions() {
 
 // The module of the placeholder integrator's programs, compiled from their
 // PTX on the GPU of `context`. It is optimized, or compiled for debugging.
-Result<ext::optix::Module> CreateModule(OptixDeviceContext context) {
+Result<base::bridge::optix::Module> CreateModule(OptixDeviceContext context) {
   OptixModuleCompileOptions options{};
   options.maxRegisterCount = OPTIX_COMPILE_DEFAULT_MAX_REGISTER_COUNT;
   options.optLevel = kDeviceDebug ? OPTIX_COMPILE_OPTIMIZATION_LEVEL_0
                                   : OPTIX_COMPILE_OPTIMIZATION_DEFAULT;
   options.debugLevel = kDeviceDebug ? OPTIX_COMPILE_DEBUG_LEVEL_FULL
                                     : OPTIX_COMPILE_DEBUG_LEVEL_MINIMAL;
-  return ext::optix::CreateModule(context, options, PipelineOptions(),
-                                  PlaceholderPrograms(),
-                                  "cannot compile the programs");
+  return base::bridge::optix::CreateModule(context, options, PipelineOptions(),
+                                           PlaceholderPrograms(),
+                                           "cannot compile the programs");
 }
 
 // The description of a hit group of `module`'s closest-hit program
@@ -171,11 +171,11 @@ std::array<OptixProgramGroupDesc, kProgramGroups> GroupDescriptions(
 // fails, and are destroyed with `owned`.
 Result<void> CreateGroups(
     OptixDeviceContext context, OptixModule module,
-    std::array<ext::optix::ProgramGroup, kProgramGroups>& owned) {
+    std::array<base::bridge::optix::ProgramGroup, kProgramGroups>& owned) {
   const auto descriptions = GroupDescriptions(module);
-  return ext::optix::CreateProgramGroups(context, descriptions,
-                                         OptixProgramGroupOptions{}, owned,
-                                         "cannot create the program groups");
+  return base::bridge::optix::CreateProgramGroups(
+      context, descriptions, OptixProgramGroupOptions{}, owned,
+      "cannot create the program groups");
 }
 
 // Links the program groups `owned` into a pipeline on `context`, and sizes
@@ -183,31 +183,33 @@ Result<void> CreateGroups(
 // optixTrace, and no hit or miss program does. The stacks are sized from the
 // call depths: one level of tracing, no callable programs, and the depth of
 // the traversable graph.
-Result<ext::optix::Pipeline> CreatePipeline(
+Result<base::bridge::optix::Pipeline> CreatePipeline(
     OptixDeviceContext context,
-    const std::array<ext::optix::ProgramGroup, kProgramGroups>& owned) {
+    const std::array<base::bridge::optix::ProgramGroup, kProgramGroups>&
+        owned) {
   std::array<OptixProgramGroup, kProgramGroups> groups{};
-  std::ranges::transform(
-      owned, groups.begin(),
-      [](const ext::optix::ProgramGroup& group) { return group.get(); });
+  std::ranges::transform(owned, groups.begin(),
+                         [](const base::bridge::optix::ProgramGroup& group) {
+                           return group.get();
+                         });
   OptixPipelineLinkOptions link{};
   link.maxTraceDepth = 1;
-  return ext::optix::CreatePipeline(context, PipelineOptions(), link, groups,
-                                    "cannot link the pipeline")
-      .and_then(
-          [&](ext::optix::Pipeline pipeline) -> Result<ext::optix::Pipeline> {
-            return ext::optix::SetStackSizes(
-                       pipeline.get(),
-                       {
-                           .trace = 1,
-                           .continuation_callable = 0,
-                           .direct_callable_from_state = 0,
-                           .direct_callable_from_traversal = 0,
-                           .traversable_graph = kTraversableGraphDepth,
-                       },
-                       "cannot size the pipeline's stacks")
-                .transform([&] { return std::move(pipeline); });
-          });
+  return base::bridge::optix::CreatePipeline(context, PipelineOptions(), link,
+                                             groups, "cannot link the pipeline")
+      .and_then([&](base::bridge::optix::Pipeline pipeline)
+                    -> Result<base::bridge::optix::Pipeline> {
+        return base::bridge::optix::SetStackSizes(
+                   pipeline.get(),
+                   {
+                       .trace = 1,
+                       .continuation_callable = 0,
+                       .direct_callable_from_state = 0,
+                       .direct_callable_from_traversal = 0,
+                       .traversable_graph = kTraversableGraphDepth,
+                   },
+                   "cannot size the pipeline's stacks")
+            .transform([&] { return std::move(pipeline); });
+      });
 }
 
 // An SBT record with no data: its header only, which names its program
@@ -220,11 +222,12 @@ struct alignas(OPTIX_SBT_RECORD_ALIGNMENT) Record {
 // The records of `groups`, one each, in their order. OptiX writes the
 // header that identifies each group.
 Result<std::array<Record, kProgramGroups>> PackRecords(
-    const std::array<ext::optix::ProgramGroup, kProgramGroups>& groups) {
+    const std::array<base::bridge::optix::ProgramGroup, kProgramGroups>&
+        groups) {
   std::array<Record, kProgramGroups> records{};
   for (auto [group, record] : std::views::zip(groups, records)) {
-    if (auto packed = ext::optix::PackHeader(group.get(), record.header,
-                                             "cannot pack an SBT record");
+    if (auto packed = base::bridge::optix::PackHeader(
+            group.get(), record.header, "cannot pack an SBT record");
         !packed.has_value()) {
       return std::unexpected(packed.error());
     }
@@ -265,7 +268,7 @@ Result<Pipeline> Pipeline::Create(OptixDeviceContext context,
   auto built =
       CreateGroups(context, made.module_.get(), made.groups_)
           .and_then([&] { return CreatePipeline(context, made.groups_); })
-          .and_then([&](ext::optix::Pipeline pipeline) {
+          .and_then([&](base::bridge::optix::Pipeline pipeline) {
             made.pipeline_ = std::move(pipeline);
             return PackRecords(made.groups_);
           })
@@ -285,7 +288,7 @@ Result<Pipeline> Pipeline::Create(OptixDeviceContext context,
 Result<void> Pipeline::Launch(CUdeviceptr params, std::uint32_t width,
                               std::uint32_t height, std::uint32_t depth,
                               cudaStream_t stream) const {
-  return ext::optix::Launch(
+  return base::bridge::optix::Launch(
       pipeline_.get(), stream,
       {
           .params = {.address = params, .size = sizeof(LaunchParams)},

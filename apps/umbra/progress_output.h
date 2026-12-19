@@ -3,8 +3,8 @@
 //
 // How umbra shows the progress of its work on stderr
 // (docs/adr/0002-cli-diagnostics-on-stderr.md). This file holds the sink of
-// core's phases (include/umbra/core/progress.h). The sink draws one line
-// per phase:
+// diagnostic's phases (include/umbra/base/diagnostic/progress.h). The sink
+// draws one line per phase:
 //
 //   Loading stage: 100% (3/3 layers), 412 ms, 1,204 prims, done.
 //   Syncing scene:  42% (2,100,000/5,000,000 prims) | 1.2 Mprims/s, ETA 2.40 s
@@ -32,18 +32,18 @@
 // video (apps/umbra/figure_marks.h). Off a terminal, and with progress
 // hidden, they never show.
 //
-// A notice is a message of core's (core::SetProgressNotice), such as the
-// countdown of a cancel. On a terminal, it ends the line drawn in place,
-// after " | ", whichever phase draws the line. Log lines then cannot scroll
-// it away. Off a terminal, or with progress hidden, a notice is one info
+// A notice is a message of diagnostic's (base::diagnostic::SetProgressNotice),
+// such as the countdown of a cancel. On a terminal, it ends the line drawn in
+// place, after " | ", whichever phase draws the line. Log lines then cannot
+// scroll it away. Off a terminal, or with progress hidden, a notice is one info
 // line of the cluster component, once each time a notice is set.
 
 #pragma once
 
 #include <cstdint>
 
-#include "umbra/core/machine_sample.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/machine/machine_sample.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -61,11 +61,11 @@ enum class ProgressDisplay : std::uint8_t {
 
 // Reads the machine's counters now, for the lines under a phase's line.
 // The timer thread of the phase shown calls it every 100 ms.
-using MachineReader = core::MachineSample (*)();
+using MachineReader = base::machine::MachineSample (*)();
 
-// Installs the sink that shows the progress of core's phases, as `display`
-// asks. The line is drawn in place when stderr is a terminal, and at every
-// 10% elsewhere. On a terminal, `machine` gives the counters of the lines
+// Installs the sink that shows the progress of diagnostic's phases, as
+// `display` asks. The line is drawn in place when stderr is a terminal, and at
+// every 10% elsewhere. On a terminal, `machine` gives the counters of the lines
 // under the phase's line. Without it, no such line shows. Call it at
 // startup, before a phase begins. Until then nothing is shown, not even a
 // notice.

@@ -64,13 +64,13 @@ a imagem tem ruído.
 <p>
 A regra de ouro de qualquer estimador de Monte Carlo: <strong>divide o que encontraste pela densidade com que o
 sorteaste</strong>, <code>f(X) / p(X)</code>. O que é raro de sortear pesa mais, e a média fica certa
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/sampler.h"><code>sampler.h</code></a>).
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/sampler/sampler.h"><code>sampler.h</code></a>).
 </p>
 
 <h2>A equação de rendering</h2>
 <p>
 O que a câmara vê num ponto é a luz que ele emite, mais a que recebe e reflete na direção da câmara
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/direct_light.h"><code>direct_light.h</code></a>,
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/integrator/direct_light.h"><code>direct_light.h</code></a>,
 que é o dono desta teoria):
 </p>
 <pre><code>L_o(x, ωₒ) = L_e(x, ωₒ) + ∫ f(ωᵢ, ωₒ) L_i(x, ωᵢ) |cos θᵢ| dωᵢ</code></pre>
@@ -102,7 +102,7 @@ sampling</em> pesa-os para nenhuma luz contar a dobrar.</li>
 <p>
 O que um path leva de vértice em vértice é o <em>path throughput</em> β: o produto do que cada vértice passa adiante,
 <code>f |cos θ| / p</code>
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/path_throughput.h"><code>path_throughput.h</code></a>).
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/integrator/path_throughput.h"><code>path_throughput.h</code></a>).
 Uma superfície mate de albedo 0,5 passa metade: depois de dois ressaltos, β = 0,25. A luz direta de cada vértice entra
 multiplicada pelo β que lá chega.
 </p>
@@ -115,7 +115,7 @@ acerta-lhe sempre, mas ignora o material. Uma estratégia má dá <em>fireflies<
 </p>
 <p>
 A <strong>balance heuristic</strong> dá a cada estratégia a sua parte das duas densidades
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/mis_weight.h"><code>mis_weight.h</code></a>):
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/density/mis_weight.h"><code>mis_weight.h</code></a>):
 </p>
 <pre><code>w₁(x) = p₁(x) / (p₁(x) + p₂(x))        e então   w₁ f / p₁ = f / (p₁ + p₂)</code></pre>
 <p>Com p₁ = 1 e p₂ = 3: w₁ = 1/4 e w₂ = 3/4. Os pesos somam 1, por isso a média continua certa.</p>
@@ -135,7 +135,7 @@ vez em cinco, e passa a ter β = 1. Os paths fracos acabam cedo, e o trabalho va
 <p>
 Duas paredes mate de albedo 0,5, e uma luz que dá a cada vértice a luz direta D = 1. O primeiro vértice dá D; o ray dele
 bate na outra parede, que dá D × 0,5; e assim por diante. O valor certo é D (1 + 0,5 + 0,25 + …) = 2
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/indirect_light.h"><code>indirect_light.h</code></a>).
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/integrator/indirect_light.h"><code>indirect_light.h</code></a>).
 Compara cortar o path com a roulette: a média de cada um, o ruído, e quantos vértices custa cada path.
 </p>
 <div class="estimator-sim"></div>
@@ -143,11 +143,11 @@ Compara cortar o path com a roulette: a média de cada um, o ruído, e quantos v
 <h2>Onde vive cada passo</h2>
 <table>
 <tr><th>Passo</th><th>Ficheiro</th></tr>
-<tr><td>A equação de rendering; a luz direta num vértice</td><td><code>include/umbra/integrator/direct_light.h</code></td></tr>
-<tr><td>Escolher uma luz e um ponto nela</td><td><code>include/umbra/light/light_sampling.h</code></td></tr>
-<tr><td>A direção seguinte; o path a continuar</td><td><code>include/umbra/integrator/indirect_light.h</code></td></tr>
-<tr><td>β, MIS em cada vértice, Russian roulette</td><td><code>include/umbra/integrator/path_throughput.h</code></td></tr>
-<tr><td>A teoria do MIS</td><td><code>include/umbra/sampling/mis_weight.h</code></td></tr>
+<tr><td>A equação de rendering; a luz direta num vértice</td><td><code>include/umbra/render/backend/integrator/direct_light.h</code></td></tr>
+<tr><td>Escolher uma luz e um ponto nela</td><td><code>include/umbra/render/backend/light/light_sampling.h</code></td></tr>
+<tr><td>A direção seguinte; o path a continuar</td><td><code>include/umbra/render/backend/integrator/indirect_light.h</code></td></tr>
+<tr><td>β, MIS em cada vértice, Russian roulette</td><td><code>include/umbra/render/backend/integrator/path_throughput.h</code></td></tr>
+<tr><td>A teoria do MIS</td><td><code>include/umbra/render/backend/density/mis_weight.h</code></td></tr>
 </table>
 
 <h2>Exercício · faz as contas</h2>
@@ -222,7 +222,7 @@ dobrar. A roulette acaba os paths fracos ao acaso, e divide os que sobrevivem po
 
 <div class="source">
 <strong>Fonte primária para ler a seguir:</strong>
-<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/integrator/path_throughput.h"><code>path_throughput.h</code></a>,
+<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/integrator/path_throughput.h"><code>path_throughput.h</code></a>,
 o bloco de comentário do início. São 5 minutos. Para a teoria completa, as secções 13.1 a 13.4 do
 <a href="https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection">pbrt-v4, “Light Transport I”</a>.
 </div>

@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Accumulation: how a device takes the samples of a pixel into its device
+// film. A batch of a pixel's samples gives a value to each render var. The
+// device takes those values into the film's planes. The code is
+// single-source, runs on the hot path and never allocates
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+// The film layout says where the planes lie in the film. The layout's file
+// also owns the running mean that each pixel holds
+// (include/umbra/contract/film/film_layout.h). The host's merge and the
+// coordinator node's fold read that file too. This file holds what only a
+// device renders with.
+//
+// A device accumulates a pixel in three steps:
+//
+// 1. The integrator renders the pixel over a batch of sample passes. It
+//    sums the pixel's samples in registers. It drops a sample that is not
+//    finite, and keeps the other m
+//    (include/umbra/render/backend/integrator/pixel_sums.h).
+// 2. The integrator hands the mean of the m over as a PixelValue. A PixelValue
+//    holds one value per quantity a render var can hold
+//    (include/umbra/contract/product/image.h).
+// 3. AccumulatePixel takes the PixelValue into every plane of the film at
+//    once. Each plane takes the channels its var holds. Each update is the
+//    running mean's (UpdateMean), weighted by the pixel's own count. So a
+//    pixel's planes and its count always agree
+//    (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+//
+// A NaN, once taken in, stays in a pixel's mean for good. So does an
+// infinity, except the depth of a ray that meets nothing. So the integrator
+// drops such a sample before it sums it, and AccumulatePixel expects finite
+// values, apart from such a depth.
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <span>
+#include <tuple>
+
+#include "umbra/base/colorimetry/colorimetry.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/core/single_source.h"
+#include "umbra/base/math/scalar.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/product/image.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::render::backend::pixel {
+
+// The values of a pixel over a batch. Each value is the mean of the batch's
+// samples (include/umbra/render/backend/integrator/pixel_sums.h).
+struct PixelValue {
+  // The mean of what the observer sees of the samples' light. A sample whose
+  // ray meets nothing counts as 0.
+  base::colorimetry::Xyz color;
+  // The coverage of that light.
+  float alpha = 0.0F;
+  // The mean of the base colors of the samples' first hits: the albedo that
+  // the denoiser reads. It is linear RGB in ACEScg. A sample whose ray meets
+  // nothing counts as 0.
+  std::array<float, 3> albedo{};
+  // The mean distance to the first hit, along the ray. It is infinite when
+  // any sample's ray meets nothing.
+  base::quantity::Meters<float> depth{0.0F};
+  // The sum of the hits' geometric normals, in world space, over the number
+  // of samples. Each normal faces its ray. The result is not renormalized.
+  // So it is shorter than 1 where the normals differ or some rays miss, and
+  // 0 where all rays miss.
+  std::array<float, 3> normal{};
+};
+
+// What a pixel's value gives one var, as the film holds it. The channels
+// are plain numbers, in the unit that the var is documented in
+// (include/umbra/contract/product/image.h).
+struct PixelChannels {
+  // The channels, `count` of them, then zeros.
+  std::array<float, 4> values{};
+  // How many channels the var has.
+  std::uint32_t count = 0;
+};
+
+// The channels that `value` gives a var of `source`. Here the quantities
+// become the film's plain numbers. A depth becomes its meters.
+UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
+    const PixelValue& value,
+    contract::product::VarSource source) UMBRA_NONBLOCKING {
+  const auto three = [](const std::array<float, 3>& values) {
+    return PixelChannels{
+        .values =
+            {
+                std::get<0>(values),
+                std::get<1>(values),
+                std::get<2>(values),
+            },
+        .count = 3,
+    };
+  };
+  switch (source) {
+    case contract::product::VarSource::kColor:
+      return {
+          .values =
+              {
+                  std::get<0>(value.color.xyz),
+                  std::get<1>(value.color.xyz),
+                  std::get<2>(value.color.xyz),
+                  value.alpha,
+              },
+          .count = 4,
+      };
+    case contract::product::VarSource::kDepth:
+      return {.values = {value.depth.Value()}, .count = 1};
+    case contract::product::VarSource::kNormal:
+      return three(value.normal);
+    case contract::product::VarSource::kAlbedo:
+      return three(value.albedo);
+  }
+  return {};
+}
+
+// `value` as a camera of exposure scale `exposure_scale` records it. The
+// exposure scales the light that reaches the film, and nothing else. So it
+// scales the color, the one quantity of a PixelValue that holds light. The
+// alpha, the albedo, the depth and the normal describe the scene, and stay
+// as they are. Every var of light then scales alike, so light vars that
+// split the color still sum to it.
+//
+// The scale is finite and positive. The render delegate gives 1 for a
+// camera whose exposure is not
+// (include/umbra/render/frontend/delegate/camera_prim.h).
+UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue Exposed(
+    PixelValue value, float exposure_scale) UMBRA_NONBLOCKING {
+  UMBRA_EXPECTS(base::math::IsFinite(exposure_scale) && exposure_scale > 0.0F,
+                "the render delegate gives a camera of an invalid exposure a "
+                "scale of 1");
+  for (float& channel : value.color.xyz) {
+    channel *= exposure_scale;
+  }
+  return value;
+}
+
+namespace accumulation_internal {
+
+// Whether every one of `numbers` is finite.
+template <std::size_t kCount>
+UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsFinite(
+    const std::array<float, kCount>& numbers) UMBRA_NONBLOCKING {
+  return std::apply(
+      [](const auto... number) {
+        return (base::math::IsFinite(number) && ...);
+      },
+      numbers);
+}
+
+// Whether `depth` is one a pixel may have: finite, or +∞ when a ray meets
+// nothing. A depth is never NaN.
+UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsDepth(
+    base::quantity::Meters<float> depth) UMBRA_NONBLOCKING {
+  return base::math::IsFinite(depth.Value()) ||
+         depth > base::quantity::Meters<float>();
+}
+
+// Takes `channels`, the mean of a batch, into `pixel`, the floats a pixel
+// has in a plane, weighted as `counts` says. The plane takes the first
+// channels, as many as it has floats. It takes 0 into any float beyond them.
+UMBRA_HOST_DEVICE inline void UpdatePixel(
+    const PixelChannels& channels, const contract::film::PassCounts& counts,
+    std::span<float> pixel) UMBRA_NONBLOCKING {
+  const std::span<const float> given =
+      std::span(channels.values).first(channels.count);
+  auto next = pixel.begin();
+  for (const float channel :
+       given.first(given.size() < pixel.size() ? given.size() : pixel.size())) {
+    *next = contract::film::UpdateMean(*next, channel, counts);
+    ++next;
+  }
+  for (; next != pixel.end(); ++next) {
+    *next = contract::film::UpdateMean(*next, 0.0F, counts);
+  }
+}
+
+// The weights of a pixel's update, from its `own` counts. A pixel of no
+// sample at all takes the value whole, as one of 1 would.
+UMBRA_HOST_DEVICE [[nodiscard]] inline contract::film::PassCounts WeightsOf(
+    const contract::film::PassCounts& own) UMBRA_NONBLOCKING {
+  return own.before + own.batch == 0
+             ? contract::film::PassCounts{.before = 0, .batch = 1}
+             : own;
+}
+
+}  // namespace accumulation_internal
+
+// Takes `value`, the mean of a batch, into each plane of `layout` in
+// `film`, by UpdateMean. `pixel` is the pixel's index in the data window
+// (PixelIndex).
+//
+// Each plane takes the first channels of its source, as many as the plane
+// has. It takes 0 into the channels it has beyond them. So a plane of three
+// channels drops a color's alpha, and a depth plane of two channels holds 0
+// in its second.
+//
+// `counts.before` is the passes that the whole film holds before the batch.
+// `counts.batch` is m, the batch's samples of the pixel that the integrator
+// kept. The pixel's own n is its count, or 0 when the film holds no pass.
+// The pixel's count becomes n + m, at most kMostSamplesCounted. A pixel of
+// n + m = 0 takes the value, the zeros of no sample, so that it holds nothing
+// of an earlier product.
+//
+// Preconditions:
+// - `value` is finite, except a depth of +∞;
+// - the pixel lies in the film;
+// - `film` holds at least the floats of `layout`.
+UMBRA_HOST_DEVICE inline void AccumulatePixel(
+    const PixelValue& value, const contract::film::PassCounts& counts,
+    std::uint64_t pixel, const contract::film::FilmLayout& layout,
+    std::span<float> film) UMBRA_NONBLOCKING {
+  UMBRA_EXPECTS(accumulation_internal::IsFinite(value.color.xyz) &&
+                    base::math::IsFinite(value.alpha) &&
+                    accumulation_internal::IsFinite(value.albedo) &&
+                    accumulation_internal::IsFinite(value.normal) &&
+                    accumulation_internal::IsDepth(value.depth),
+                "a pixel's values are finite, but for the depth of a ray that "
+                "meets nothing");
+  UMBRA_EXPECTS(pixel < layout.pixels && film.size() >= layout.floats,
+                "a device renders the pixels of the window its film is "
+                "planned and allocated for");
+  UMBRA_EXPECTS(layout.count <= contract::film::kMaxFilmPlanes,
+                "PlanFilm refuses more vars than a layout has room for");
+  // The count plane starts the film: the pixel's count lies at its index.
+  float& count = film.subspan(pixel, 1).front();
+  const contract::film::PassCounts own{
+      .before = counts.before == 0 ? 0U : contract::film::SamplesOf(count),
+      .batch = counts.batch,
+  };
+  UMBRA_EXPECTS(own.before + own.batch <= contract::film::kMostSamplesCounted,
+                "PlanFilm refuses more samples per pixel than a film counts");
+  // The loop runs by index up to `count`. On a GPU, `layout` lies in
+  // constant memory (src/device/gpu/backend/placeholder.cu). OptiX
+  // miscompiles a loop that ends when a pointer reaches the end of the
+  // planes, as a range-for over Planes() does. The PTX of nvcc runs over
+  // every plane, but the program OptiX makes stops after the first one.
+  // Every other var stays at zero. A loop that ends on a count works.
+  for (std::uint32_t index = 0; index < layout.count; ++index) {
+    // Device code has no at(). The index stays below `count`, which is at
+    // most kMaxFilmPlanes, the size of storage.
+    const contract::film::FilmPlane& plane =
+        *std::next(layout.storage.begin(), index);
+    // Every plane that a device renders holds means. PlanFilm refuses a
+    // plane of ranked entries.
+    accumulation_internal::UpdatePixel(
+        ChannelsOf(value, plane.source), accumulation_internal::WeightsOf(own),
+        film.subspan(plane.offset + (pixel * plane.channels), plane.channels));
+  }
+  count = static_cast<float>(own.before + own.batch);
+}
+
+}  // namespace umbra::render::backend::pixel
+
+UMBRA_ASSUME_NONNULL_END

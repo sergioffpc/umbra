@@ -86,7 +86,7 @@ CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 
 # Lines that keep their wording, by file, each with the reason.
 ALLOWED: dict[str, dict[str, str]] = {
-    "src/delegate/commit_warnings.h": {
+    "include/umbra/render/frontend/commit/commit_warnings.h": {
         (
             '// "warning: usd: 2 volume prims not supported yet;'
             " left out (first"

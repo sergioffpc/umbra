@@ -14,9 +14,9 @@
 // Each launch renders one batch over the whole data window. The GPU copies
 // the device film into host memory when the host asks
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). See
-// include/umbra/device/film_layout.h for the film and its planes,
-// include/umbra/device/pass_counter.h for sample passes, and pipeline.h for
-// the launch.
+// include/umbra/contract/film/film_layout.h for the film and its planes,
+// include/umbra/contract/pass/pass_counter.h for sample passes, and pipeline.h
+// for the launch.
 
 #pragma once
 
@@ -30,11 +30,11 @@
 #include "launch.h"
 #include "pipeline.h"
 #include "support.h"
-#include "umbra/camera/camera_rays.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/film_layout.h"
-#include "umbra/device/frame_parameters.h"
-#include "umbra/ext/cuda/owners.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/product/frame_parameters.h"
+#include "umbra/render/backend/camera/camera_rays.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -44,12 +44,12 @@ namespace umbra::device::gpu::backend {
 // is what the device holds, as the launch reads it.
 struct Scene {
   // The camera model of the product's camera at the frame
-  // (include/umbra/camera/camera_rays.h).
-  camera::CameraModel camera;
+  // (include/umbra/render/backend/camera/camera_rays.h).
+  render::backend::camera::CameraModel camera;
   // The IAS, or 0 when the IAS is empty.
   OptixTraversableHandle top = 0;
   // The shape of each light, by light id, in the GPU's memory. Each shape
-  // is a light::LightShape.
+  // is a render::backend::light::LightShape.
   CUdeviceptr light_shapes = 0;
   // The colors of the lights, the materials of the prototypes and the base
   // colors of the materials, as LaunchParams holds them.
@@ -69,10 +69,9 @@ class Renderer {
   // At its first render, it makes the pipeline and uploads the sampler's
   // cache and the spectral tables. It lays out the device film for the vars
   // of `frame`.
-  [[nodiscard]] Result<void> Prepare(const device::FrameParameters& frame,
-                                     const Scene& scene,
-                                     OptixDeviceContext context,
-                                     cudaStream_t stream);
+  [[nodiscard]] Result<void> Prepare(
+      const contract::product::FrameParameters& frame, const Scene& scene,
+      OptixDeviceContext context, cudaStream_t stream);
 
   // Renders the passes of `batch` into the device film, and waits for the
   // launch. The launch runs one thread per pixel of the data window. Each
@@ -81,7 +80,7 @@ class Renderer {
   // device film holds. Gives the samples the launch dropped as not finite.
   // Fails when no product is prepared.
   [[nodiscard]] Result<std::uint64_t> RenderPasses(
-      const device::PassBatch& batch, std::uint32_t rendered,
+      const contract::film::PassBatch& batch, std::uint32_t rendered,
       cudaStream_t stream);
 
   // Copies the device film into `film`, in host memory, plane after plane,
@@ -99,21 +98,22 @@ class Renderer {
   // The pipeline, made at the first render. It is empty before.
   std::optional<Pipeline> pipeline_;
   // The sampler's cache, uploaded at the first render
-  // (include/umbra/sampling/sampler.h). It is empty before.
-  ext::cuda::DeviceBuffer sampler_cache_;
+  // (include/umbra/render/backend/sampler/sampler.h). It is empty before.
+  base::bridge::cuda::DeviceBuffer sampler_cache_;
   // The spectral tables, uploaded at the first render
-  // (include/umbra/spectrum/spectral_tables.h). They are empty before.
-  ext::cuda::DeviceBuffer spectral_tables_;
+  // (include/umbra/render/backend/spectrum/spectral_tables.h). They are empty
+  // before.
+  base::bridge::cuda::DeviceBuffer spectral_tables_;
   // The device film of the product prepared. launch_ holds its layout.
-  ext::cuda::DeviceBuffer film_;
+  base::bridge::cuda::DeviceBuffer film_;
   // The count of the samples a launch drops, an unsigned long long,
   // allocated at the first render.
-  ext::cuda::DeviceBuffer dropped_;
+  base::bridge::cuda::DeviceBuffer dropped_;
   // The LaunchParams of the product prepared, and the GPU's copy of them.
   // The host writes launch_ before each launch, with the batch's passes.
   // The launch reads params_.
   LaunchParams launch_{};
-  ext::cuda::DeviceBuffer params_;
+  base::bridge::cuda::DeviceBuffer params_;
 };
 
 }  // namespace umbra::device::gpu::backend

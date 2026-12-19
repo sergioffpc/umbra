@@ -4,7 +4,7 @@
 // Checks the phases of a render as a user sees them on stderr
 // (apps/umbra/progress_output.h). The tests check that:
 // - a phase's "done." line shows its counts, its sizes, and the time that
-//   core measured (docs/adr/0023-phases-are-timed-and-reported.md);
+//   the phase measured (docs/adr/0023-phases-are-timed-and-reported.md);
 // - one phase shows its line at a time;
 // - a phase finished after its work ended shows when the work ended;
 // - a notice ends the line drawn on a terminal, and is one line elsewhere;
@@ -45,19 +45,19 @@
 
 #include "log_output.h"
 #include "stderr_capture.h"
-#include "umbra/core/live_devices.h"
-#include "umbra/core/machine_sample.h"
-#include "umbra/core/progress.h"
-#include "umbra/core/quantity.h"
+#include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::umbra {
 namespace {
 
-using ::umbra::core::LogLevel;
-using ::umbra::core::ProgressLine;
-using ::umbra::core::ProgressPhase;
-using ::umbra::core::ProgressRate;
-using ::umbra::core::SizeUnit;
+using ::umbra::base::diagnostic::LogLevel;
+using ::umbra::base::diagnostic::ProgressLine;
+using ::umbra::base::diagnostic::ProgressPhase;
+using ::umbra::base::diagnostic::ProgressRate;
+using ::umbra::base::diagnostic::SizeUnit;
 using ::umbra::diagnostics::ConfigureLogging;
 using ::umbra::diagnostics::ConfigureProgress;
 using ::umbra::diagnostics::LogSettings;
@@ -208,18 +208,18 @@ TEST_F(ProgressOutputTest, FinishAtReportsTheTimeTheWorkEnded) {
 // set again after it was taken away is written again.
 TEST_F(ProgressOutputTest, ANoticeIsOneLineOffATerminal) {
   ASSERT_TRUE(ConfigureLogging(LogSettings()).has_value());
-  core::SetProgressNotice("Ctrl-C again within 5 s to cancel");
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 5 s to cancel");
   ProgressPhase phase("Rendering a.exr", "passes", 10);
-  core::SetProgressNotice("Ctrl-C again within 4 s to cancel");
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 4 s to cancel");
   phase.Add(5);
   ASSERT_TRUE(Capture().HasWrittenWithin(
       "Rendering a.exr:  50% (5/10 passes)\n", kLineDeadline))
       << Capture().Text();
   phase.Add(5);
   static_cast<void>(phase.Finish());
-  core::SetProgressNotice({});
-  core::SetProgressNotice("Ctrl-C again within 5 s to cancel");
-  core::SetProgressNotice({});
+  base::diagnostic::SetProgressNotice({});
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 5 s to cancel");
+  base::diagnostic::SetProgressNotice({});
 
   const std::regex lines(
       R"(^Ctrl-C again within 5 s to cancel\n)"
@@ -253,8 +253,8 @@ TEST(HiddenProgressTest, WritesNothing) {
   phase.Add(2);
   std::this_thread::sleep_for(milliseconds{150});
   EXPECT_GT(phase.Finish(), milliseconds{100});
-  core::SetProgressNotice("Ctrl-C again within 5 s to cancel");
-  core::SetProgressNotice({});
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 5 s to cancel");
+  base::diagnostic::SetProgressNotice({});
   EXPECT_EQ(capture.Text(), "");
   ASSERT_TRUE(ConfigureLogging(LogSettings()).has_value());
 }
@@ -274,9 +274,9 @@ TEST(HiddenProgressTest, ANoticeIsTheClustersInfoLine) {
     phase.Add(2);
     static_cast<void>(phase.Finish());
   }
-  core::SetProgressNotice("Ctrl-C again within 5 s to cancel");
-  core::SetProgressNotice("Ctrl-C again within 4 s to cancel");
-  core::SetProgressNotice({});
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 5 s to cancel");
+  base::diagnostic::SetProgressNotice("Ctrl-C again within 4 s to cancel");
+  base::diagnostic::SetProgressNotice({});
   EXPECT_EQ(capture.Text(), "Ctrl-C again within 5 s to cancel\n");
   ASSERT_TRUE(ConfigureLogging(LogSettings()).has_value());
 }
@@ -380,7 +380,7 @@ TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
   {
     ProgressPhase phase("Rendering a.exr", "passes", 64);
     phase.Add(8);
-    core::SetProgressNotice("Ctrl-C again within 3 s to cancel");
+    base::diagnostic::SetProgressNotice("Ctrl-C again within 3 s to cancel");
     EXPECT_TRUE(terminal.HasDrawnWithin(
         "\rRendering a.e | Ctrl-C again within 3 s to cancel\x1b[K",
         kLineDeadline))
@@ -388,7 +388,7 @@ TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
     EXPECT_FALSE(
         terminal.drawn().contains("Ctrl-C again within 3 s to cancel\n"))
         << terminal.drawn();
-    core::SetProgressNotice({});
+    base::diagnostic::SetProgressNotice({});
     terminal.Forget();
     EXPECT_TRUE(terminal.HasDrawnWithin(
         "\rRendering a.exr:  12% (8/64 passes)\x1b[K", kLineDeadline))
@@ -402,24 +402,24 @@ TEST(ProgressOnATerminalTest, ANoticeEndsTheLineDrawnWhole) {
 
 // A machine whose disk reads 10 MB at each sample, taken every 100 ms. Its
 // cgroup holds half of its memory.
-core::MachineSample BusyDisk() {
+base::machine::MachineSample BusyDisk() {
   static std::atomic<std::uint64_t> read{0};
-  core::MachineSample sample{.time = Clock::now(),
-                             .disk = {},
-                             .network_mounts = {},
-                             .cluster_link = {},
-                             .cpu = {},
-                             .memory = {},
-                             .devices = {},
-                             .host = {}};
+  base::machine::MachineSample sample{.time = Clock::now(),
+                                      .disk = {},
+                                      .network_mounts = {},
+                                      .cluster_link = {},
+                                      .cpu = {},
+                                      .memory = {},
+                                      .devices = {},
+                                      .host = {}};
   sample.disk = {
-      .in = core::Bytes(read.fetch_add(10'000'000) + 10'000'000),
-      .out = core::Bytes(0),
+      .in = base::quantity::Bytes(read.fetch_add(10'000'000) + 10'000'000),
+      .out = base::quantity::Bytes(0),
       .blocked = std::nullopt,
   };
   sample.memory = {
-      .held = core::Bytes(500),
-      .limit = core::Bytes(1000),
+      .held = base::quantity::Bytes(500),
+      .limit = base::quantity::Bytes(1000),
       .stalled = std::nullopt,
   };
   return sample;
@@ -457,14 +457,14 @@ TEST(ProgressOnATerminalTest, TheMachinesLinesFollowThePhasesLineUntilItsEnd) {
 
 // A machine with one render device, heard every 100 ms, that waits all the
 // time.
-core::MachineSample WaitingDevice() {
+base::machine::MachineSample WaitingDevice() {
   static std::atomic<std::int64_t> waited{0};
-  core::MachineSample sample = BusyDisk();
+  base::machine::MachineSample sample = BusyDisk();
   sample.devices = {{
       .node = "render-01",
       .node_number = 1,
       .named = {.device = "cpu0",
-                .memory = core::DeviceMemory::kRam,
+                .memory = base::machine::DeviceMemory::kRam,
                 .figures = {.waited = std::chrono::nanoseconds(
                                 waited.fetch_add(100'000'000) + 100'000'000),
                             .memory_used = std::nullopt,
@@ -481,17 +481,17 @@ core::MachineSample WaitingDevice() {
 
 // A machine of host render-01 whose one GPU device is half busy, with a
 // quarter of its VRAM in use.
-core::MachineSample HalfBusyGpu() {
-  core::MachineSample sample = BusyDisk();
+base::machine::MachineSample HalfBusyGpu() {
+  base::machine::MachineSample sample = BusyDisk();
   sample.host = "render-01";
   sample.devices = {{
       .node = "render-01",
       .node_number = 0,
       .named = {.device = "gpu0",
-                .memory = core::DeviceMemory::kVram,
+                .memory = base::machine::DeviceMemory::kVram,
                 .figures = {.waited = std::nullopt,
-                            .memory_used = core::Bytes(25),
-                            .memory_total = core::Bytes(100),
+                            .memory_used = base::quantity::Bytes(25),
+                            .memory_total = base::quantity::Bytes(100),
                             .slowdown = std::nullopt,
                             .busy = 0.5,
                             .throttled = std::nullopt,
@@ -552,10 +552,10 @@ TEST(ProgressOnATerminalTest, ARenderPhaseDrawsTheDevicesLines) {
 }
 
 // A render device that waited all of the time since its heartbeat before.
-core::MachineSample StarvedDevice() {
-  core::MachineSample sample = WaitingDevice();
-  core::LiveDevice& device = sample.devices.front();
-  device.before = core::HeardWait{
+base::machine::MachineSample StarvedDevice() {
+  base::machine::MachineSample sample = WaitingDevice();
+  base::machine::LiveDevice& device = sample.devices.front();
+  device.before = base::machine::HeardWait{
       .waited = *device.named.figures.waited - milliseconds{100},
       .heard = device.heard - milliseconds{100},
   };

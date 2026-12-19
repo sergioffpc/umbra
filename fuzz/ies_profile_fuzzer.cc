@@ -2,9 +2,9 @@
 // Copyright The Umbra Authors
 //
 // The fuzz target of the parse of an IES profile's photometry
-// (src/delegate/ies_photometry.h), through OpenUSD's pxrIES. The input is
-// the text of an IES file. Such a file comes with a scene's assets, from
-// anyone. See fuzz/fuzz.h for fuzzing.
+// (include/umbra/render/frontend/ies/ies_photometry.h), through OpenUSD's
+// pxrIES. The input is the text of an IES file. Such a file comes with a
+// scene's assets, from anyone. See fuzz/fuzz.h for fuzzing.
 //
 // The contract. On any text, ParseIesPhotometry gives a photometry, or
 // fails and says why. A photometry that it gives is what a light's lookup
@@ -27,14 +27,14 @@
 #include <string_view>
 
 #include "fuzz.h"
-#include "ies_photometry.h"
-#include "umbra/core/quantity.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/render/frontend/ies/ies_photometry.h"
 
 namespace umbra::fuzz {
 namespace {
 
-using core::Radians;
-using delegate::internal::IesPhotometry;
+using base::quantity::Radians;
+using render::frontend::ies::IesPhotometry;
 
 // How far outside its range an angle may be. The parser allows this much.
 constexpr Radians<float> kTolerance(1e-4F);
@@ -74,7 +74,8 @@ void CheckPhotometry(const IesPhotometry& photometry) {
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   const std::string text(umbra::fuzz::InputText(data, size));
-  const auto photometry = umbra::delegate::internal::ParseIesPhotometry(text);
+  const auto photometry =
+      umbra::render::frontend::ies::ParseIesPhotometry(text);
   if (!photometry.has_value()) {
     umbra::fuzz::Require(!photometry.error().empty(),
                          "a text that is no profile fails with why");

@@ -25,9 +25,9 @@
 #include <string_view>
 
 #include "command_line.h"
-#include "umbra/cluster/token.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/network/transport/token.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -69,20 +69,20 @@ inline constexpr cli::OptionSpec kClusterTokenFileOption = cli::ValueOption(
 inline constexpr const char* kClusterTokenVariable = "UMBRA_CLUSTER_TOKEN";
 
 // Reports a usage error as "error:", and returns kExitUsage.
-int UsageError(const core::Error& error);
+int UsageError(const base::core::Error& error);
 
 // Reports a failure that umbra gives up on as "fatal:", and returns
 // kExitFailure.
-int Failure(const core::Error& error);
+int Failure(const base::core::Error& error);
 
 // Reports `error` and returns its exit status. An error of
 // kInvalidArgument is a usage error. Any other error is a failure.
-int Refused(const core::Error& error);
+int Refused(const base::core::Error& error);
 
 // Initializes the libraries that umbra uses, in order. A command calls it
 // after it configures the diagnostics. So the libraries' messages reach
 // umbra's log (docs/adr/0002-cli-diagnostics-on-stderr.md).
-[[nodiscard]] std::expected<void, core::Error> InitializeLibraries();
+[[nodiscard]] std::expected<void, base::core::Error> InitializeLibraries();
 
 // Shortens the commit that umbra is built from to 12 hex digits. A
 // "-dirty" suffix stays. The result is empty when the commit is unknown.
@@ -91,7 +91,7 @@ int Refused(const core::Error& error);
 // The scene that `command` works on, which is its one argument. The
 // command is `render` or `encode`. Fails with kInvalidArgument when the
 // command has no argument, or more than one.
-[[nodiscard]] std::expected<std::string_view, core::Error> SceneOf(
+[[nodiscard]] std::expected<std::string_view, base::core::Error> SceneOf(
     const cli::ParsedCommand& command);
 
 // The cluster that a coordinator node orchestrates, or that a render node
@@ -106,11 +106,11 @@ struct ClusterOptions {
   // The TCP port that the coordinator node listens on, from --port, in
   // [1, 65535]. It is none when the system chooses the port.
   std::optional<std::uint16_t> port;
-  // The cluster token (include/umbra/cluster/token.h), from
+  // The cluster token (include/umbra/network/transport/token.h), from
   // --cluster-token-file or UMBRA_CLUSTER_TOKEN. It is none for a cluster
   // open to any machine. The child that `umbra render` forks holds its
   // parent's cluster token.
-  std::optional<cluster::ClusterToken> token;
+  std::optional<network::transport::ClusterToken> token;
 };
 
 // Reads the --cluster, --interface, --port and --cluster-token-file of
@@ -122,8 +122,8 @@ struct ClusterOptions {
 // - both the variable and the file give a cluster token;
 // - the file cannot be read, or others than its owner may access it;
 // - the text is not a valid cluster token.
-[[nodiscard]] std::expected<ClusterOptions, core::Error> ParseClusterOptions(
-    const cli::ParsedCommand& command);
+[[nodiscard]] std::expected<ClusterOptions, base::core::Error>
+ParseClusterOptions(const cli::ParsedCommand& command);
 
 // Which end of a cluster a command is.
 enum class ClusterEnd : std::uint8_t {

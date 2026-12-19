@@ -36,28 +36,29 @@
 #include "device.h"
 #include "nvml.h"
 #include "support.h"
-#include "umbra/core/live_devices.h"
-#include "umbra/core/log.h"
-#include "umbra/core/quantity.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/change_set.h"
-#include "umbra/device/commit_figures.h"
-#include "umbra/device/film_layout.h"
+#include "umbra/base/bridge/cuda/errors.h"
+#include "umbra/base/bridge/cuda/runtime.h"
+#include "umbra/base/bridge/optix/errors.h"
+#include "umbra/base/bridge/optix/optix.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
-#include "umbra/ext/cuda/errors.h"
-#include "umbra/ext/cuda/runtime.h"
-#include "umbra/ext/optix/errors.h"
-#include "umbra/ext/optix/optix.h"
 
 namespace umbra::device::gpu::backend {
 namespace {
 
 // Sets the log of the module and of its CUDA and OptiX bridges. The log is
 // the loader's function, with the gpu component's threshold.
-void SetLog(ModuleLogFunction log, core::LogLevel threshold) {
+void SetLog(ModuleLogFunction log, base::diagnostic::LogLevel threshold) {
   Logging().Set(log, threshold);
-  ext::cuda::SetLog(log, threshold);
-  ext::optix::SetLog(log, threshold);
+  base::bridge::cuda::SetLog(log, threshold);
+  base::bridge::optix::SetLog(log, threshold);
 }
 
 // Copies `text` into `out`, NUL-terminated and truncated to fit.
@@ -72,20 +73,20 @@ void LogDevice(const GpuDescription& gpu) {
   const std::string_view name = TextOf(gpu.name);
   switch (gpu.usability) {
     case GpuUsability::kUsable:
-      Log(core::LogLevel::kDebug, "device {}: {} (sm_{}{})", gpu.ordinal, name,
-          gpu.sm_major, gpu.sm_minor);
+      Log(base::diagnostic::LogLevel::kDebug, "device {}: {} (sm_{}{})",
+          gpu.ordinal, name, gpu.sm_major, gpu.sm_minor);
       return;
     case GpuUsability::kTooOld:
-      Log(core::LogLevel::kDebug,
+      Log(base::diagnostic::LogLevel::kDebug,
           "device {}: {} (sm_{}{}), skipped: older than sm_{}0", gpu.ordinal,
           name, gpu.sm_major, gpu.sm_minor, kMinComputeCapabilityMajor);
       return;
     case GpuUsability::kNoOptix:
-      Log(core::LogLevel::kDebug, "device {}: {}, skipped: no OptiX",
-          gpu.ordinal, name);
+      Log(base::diagnostic::LogLevel::kDebug,
+          "device {}: {}, skipped: no OptiX", gpu.ordinal, name);
       return;
     case GpuUsability::kUnreadable:
-      Log(core::LogLevel::kWarning,
+      Log(base::diagnostic::LogLevel::kWarning,
           "device {}: skipped: the CUDA runtime cannot describe it",
           gpu.ordinal);
       return;
@@ -95,7 +96,8 @@ void LogDevice(const GpuDescription& gpu) {
 // The GPU at `ordinal`, as the CUDA runtime describes it. The GPU is
 // kUnreadable when the runtime cannot describe it.
 GpuDescription Describe(int ordinal) {
-  const auto read = ext::cuda::DeviceProperties(ordinal, "cannot describe it");
+  const auto read =
+      base::bridge::cuda::DeviceProperties(ordinal, "cannot describe it");
   if (!read.has_value()) {
     return {.ordinal = ordinal, .usability = GpuUsability::kUnreadable};
   }
@@ -114,7 +116,8 @@ GpuDescription Describe(int ordinal) {
   CopyText(std::string_view(std::ranges::begin(properties.name),
                             std::ranges::find(properties.name, '\0')),
            gpu.name);
-  if (!ext::cuda::PciBusId(ordinal, gpu.pci_bus_id, "cannot read its bus id")
+  if (!base::bridge::cuda::PciBusId(ordinal, gpu.pci_bus_id,
+                                    "cannot read its bus id")
            .has_value()) {
     gpu.pci_bus_id.fill('\0');
   }
@@ -126,8 +129,9 @@ GpuDescription Describe(int ordinal) {
 // 10000 × major + 100 × minor + micro.
 void LogVersions() {
   const int driver =
-      ext::cuda::DriverVersion("cannot read the driver's version").value_or(0);
-  Log(core::LogLevel::kDebug, "CUDA driver {}.{}, OptiX {}.{}.{}",
+      base::bridge::cuda::DriverVersion("cannot read the driver's version")
+          .value_or(0);
+  Log(base::diagnostic::LogLevel::kDebug, "CUDA driver {}.{}, OptiX {}.{}.{}",
       driver / 1000, driver % 1000 / 10, OPTIX_VERSION / 10000,
       OPTIX_VERSION / 100 % 100, OPTIX_VERSION % 100);
 }
@@ -148,7 +152,7 @@ void CheckOptix(GpuInventory& inventory) {
   if (std::ranges::none_of(GpusOf(inventory), usable)) {
     return;
   }
-  const Result<void> optix = ext::optix::Initialize();
+  const Result<void> optix = base::bridge::optix::Initialize();
   if (optix.has_value()) {
     LogVersions();
     return;
@@ -166,14 +170,14 @@ void CheckOptix(GpuInventory& inventory) {
 // count the GPUs.
 ModuleStatus DescribeDevices(GpuInventory* const inventory) {
   *inventory = {};
-  const auto counted = ext::cuda::DeviceCount("no device");
+  const auto counted = base::bridge::cuda::DeviceCount("no device");
   if (!counted.has_value()) {
     return FailedStatus(counted.error());
   }
   int count = *counted;
   if (std::cmp_greater(count, kMaxGpus)) {
-    Log(core::LogLevel::kWarning, "{} devices; describing the first {}", count,
-        kMaxGpus);
+    Log(base::diagnostic::LogLevel::kWarning,
+        "{} devices; describing the first {}", count, kMaxGpus);
     count = static_cast<int>(kMaxGpus);
   }
   for (int ordinal = 0; ordinal < count; ++ordinal) {
@@ -185,7 +189,8 @@ ModuleStatus DescribeDevices(GpuInventory* const inventory) {
     LogDevice(gpu);
   }
   inventory->cuda_driver_version =
-      ext::cuda::DriverVersion("cannot read the driver's version").value_or(0);
+      base::bridge::cuda::DriverVersion("cannot read the driver's version")
+          .value_or(0);
   inventory->optix_version = OPTIX_VERSION;
   return {};
 }
@@ -211,16 +216,17 @@ void DestroyDevice(ModuleDevice* const destroyed) {
 // A failed status of `message`. It is kOutOfMemory when CUDA or OptiX ran
 // out of memory, as their bridges word it, and kFailed otherwise.
 ModuleStatus FailedStatusOf(std::string_view message) {
-  return FailedStatus(message, ext::cuda::IsOutOfMemory(message) ||
-                                       ext::optix::IsOutOfMemory(message)
-                                   ? ModuleOutcome::kOutOfMemory
-                                   : ModuleOutcome::kFailed);
+  return FailedStatus(message,
+                      base::bridge::cuda::IsOutOfMemory(message) ||
+                              base::bridge::optix::IsOutOfMemory(message)
+                          ? ModuleOutcome::kOutOfMemory
+                          : ModuleOutcome::kFailed);
 }
 
 // Commits `changes` to `gpu`. See ModuleDevice::Commit. Only a commit tells
 // out of memory apart. The device then sits out the rest of the run.
 ModuleStatus Commit(ModuleDevice* const gpu,
-                    const device::ChangeSet* const changes) {
+                    const contract::prim::ChangeSet* const changes) {
   if (auto committed = gpu->Commit(*changes); !committed.has_value()) {
     return FailedStatusOf(committed.error());
   }
@@ -233,13 +239,15 @@ ModuleStatus StatusOf(const Result<void>& result) {
 }
 
 // See ModuleDevice::PrepareRender.
-ModuleStatus PrepareRender(ModuleDevice* const gpu,
-                           const device::FrameParameters* const frame) {
+ModuleStatus PrepareRender(
+    ModuleDevice* const gpu,
+    const contract::product::FrameParameters* const frame) {
   return StatusOf(gpu->PrepareRender(*frame));
 }
 
 // See ModuleDevice::RenderPasses.
-ModuleStatus RenderPasses(ModuleDevice* const gpu, device::PassBatch batch,
+ModuleStatus RenderPasses(ModuleDevice* const gpu,
+                          contract::film::PassBatch batch,
                           std::uint32_t rendered,
                           std::uint64_t* const dropped) {
   const auto dropped_samples = gpu->RenderPasses(batch, rendered);
@@ -257,7 +265,7 @@ ModuleStatus CopyFilm(ModuleDevice* const gpu, std::span<float> film) {
 
 // See ModuleDevice::last_commit.
 void LastCommit(const ModuleDevice* const gpu,
-                device::CommitFigures* const figures) {
+                contract::metric::CommitFigures* const figures) {
   *figures = gpu->last_commit();
 }
 
@@ -275,12 +283,13 @@ ModuleShare ModuleShareOf(std::optional<double> read) {
 void LiveFigures(const ModuleDevice* const gpu,
                  ModuleLiveFigures* const figures) {
   decltype(GpuDescription::pci_bus_id) bus_id{};
-  if (!ext::cuda::PciBusId(gpu->ordinal(), bus_id, "cannot read its bus id")
+  if (!base::bridge::cuda::PciBusId(gpu->ordinal(), bus_id,
+                                    "cannot read its bus id")
            .has_value()) {
     *figures = {};
     return;
   }
-  const core::LiveFigures read =
+  const base::machine::LiveFigures read =
       gpu->meter().Read(LoadedNvml(), TextOf(bus_id),
                         {
                             .steady = std::chrono::steady_clock::now(),
@@ -289,11 +298,13 @@ void LiveFigures(const ModuleDevice* const gpu,
   *figures = {
       .memory_state = read.memory_used.has_value() ? FigureRead::kRead
                                                    : FigureRead::kUnread,
-      .memory_used = read.memory_used.value_or(core::Bytes(0)).Value(),
-      .memory_total = read.memory_total.value_or(core::Bytes(0)).Value(),
+      .memory_used =
+          read.memory_used.value_or(base::quantity::Bytes(0)).Value(),
+      .memory_total =
+          read.memory_total.value_or(base::quantity::Bytes(0)).Value(),
       .slowdown_state =
           read.slowdown.has_value() ? FigureRead::kRead : FigureRead::kUnread,
-      .slowdown = read.slowdown.value_or(core::Slowdown::kNone),
+      .slowdown = read.slowdown.value_or(base::machine::Slowdown::kNone),
       .busy = ModuleShareOf(read.busy),
       .throttled = ModuleShareOf(read.throttled),
       .others = ModuleShareOf(read.others),

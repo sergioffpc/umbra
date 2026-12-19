@@ -4,9 +4,9 @@
 // `umbra join --cluster=<name> [--devices=<list>] [--interface=<name>]
 // [--cluster-token-file=<path>]` makes the machine a render node of a
 // cluster. The render node searches the network for its cluster's
-// coordinator node (include/umbra/discovery/finder.h). It joins the coordinator
-// node and renders its run on the machine's devices
-// (include/umbra/remote/render_node.h). Then it searches for the next
+// coordinator node (include/umbra/network/discovery/finder.h). It joins the
+// coordinator node and renders its run on the machine's devices
+// (include/umbra/network/service/render_node.h). Then it searches for the next
 // coordinator node.
 //
 // SIGINT or SIGTERM stops the render node. During a run, the render node
@@ -15,7 +15,7 @@
 //
 // --interface limits the search and the connection to one network
 // interface. A cluster token comes from --cluster-token-file or
-// UMBRA_CLUSTER_TOKEN (include/umbra/cluster/token.h). With one, the
+// UMBRA_CLUSTER_TOKEN (include/umbra/network/transport/token.h). With one, the
 // render node joins only a coordinator node that proves it holds the same
 // cluster token. The render node proves it holds the cluster token too.
 // Without one, the render node warns that any machine may pose as its
@@ -58,9 +58,9 @@
 
 #include "command_line.h"
 #include "commands/command.h"
-#include "umbra/cluster/token.h"
-#include "umbra/cluster/transport.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/network/transport/token.h"
+#include "umbra/network/transport/transport.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -96,16 +96,17 @@ int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command);
 // - `devices`, the devices to render on, written as --devices writes them;
 // - `coordinator_node`, the coordinator node's endpoint on the loopback;
 // - `token`, the parent's cluster token, if any
-//   (include/umbra/cluster/token.h).
+//   (include/umbra/network/transport/token.h).
 //
 // The child ignores SIGINT, SIGTERM and SIGTSTP, and hides the progress.
 // It names oneTBB's pool threads, and initializes the libraries. Then it
 // connects, and serves the one run until its connection closes. The parent
 // shows the child's devices. Returns the child's exit status, which is
 // success only when the run ends.
-int ServeForkedRenderNode(std::string_view devices,
-                          const cluster::Endpoint& coordinator_node,
-                          const std::optional<cluster::ClusterToken>& token);
+int ServeForkedRenderNode(
+    std::string_view devices,
+    const network::transport::Endpoint& coordinator_node,
+    const std::optional<network::transport::ClusterToken>& token);
 
 }  // namespace umbra::commands
 

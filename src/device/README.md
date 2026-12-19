@@ -123,7 +123,7 @@ Public headers (`include/umbra/device/`):
   - A `PassFeed` can stand between the counter and the devices. A counter
     made over a feed hands out the feed's passes instead of its own. A
     render node feeds its devices the blocks of passes it receives this way
-    (`include/umbra/remote/blocks.h`).
+    (`include/umbra/contract/pass/blocks.h`).
   - A counter made from the passes a checkpoint holds hands out only the
     other passes.
   - Before a feed waits for passes, the device hands its device film over
@@ -219,7 +219,7 @@ Public headers (`include/umbra/device/`):
     samples. `PassBatch` is such a batch, and `PassCounts` its counts.
 
   How a device takes its samples into the film is owned by
-  `include/umbra/film/accumulation.h`.
+  `include/umbra/render/backend/pixel/accumulation.h`.
 - `change_set_check.h`: `ChangeSetCheck`, which checks each change set
   before any device commits it. The render delegate's committer runs it when
   the `device` component logs at debug level. It checks the change set

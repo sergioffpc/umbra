@@ -4,13 +4,13 @@
 // The stats report that every `umbra render` writes
 // (docs/adr/0023-phases-are-timed-and-reported.md). It is one file per
 // frame, `stats.<frame>.json`, in the run directory beside the frame's
-// images (include/umbra/resume/run_directory.h). Each file holds the
-// coordinator node's report of its frame as one JSON object
-// (include/umbra/coordinator/frame_report.h). The file is written when the
+// images (include/umbra/coordinator/directory/run_directory.h). Each file holds
+// the coordinator node's report of its frame as one JSON object
+// (include/umbra/coordinator/run/frame_report.h). The file is written when the
 // frame's report is made.
 //
 // `<frame>` is the number that the frame's files carry, such as `0012` or
-// `0012.5` (see FrameNumber in include/umbra/render/outputs.h). So
+// `0012.5` (see FrameNumber in include/umbra/contract/product/outputs.h). So
 // `stats.0012.json` sorts beside `beauty.0012.exr`. A run of the default
 // time alone writes `stats.json`. This file owns the report's schema.
 // apps/umbra/diagnostics.md documents the schema for its readers.
@@ -47,9 +47,9 @@
 #include <string>
 #include <utility>
 
-#include "umbra/coordinator/frame_report.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/coordinator/run/frame_report.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -92,8 +92,9 @@ class StatsReport {
   // cannot be written fails with kUnavailable. A file that cannot be built
   // keeps the serializer's error code. On failure, no temporary file is
   // left.
-  [[nodiscard]] std::expected<void, core::Error> Write(
-      const RunIdentity& run, const coordinator::FrameReport& report) const;
+  [[nodiscard]] std::expected<void, base::core::Error> Write(
+      const RunIdentity& run,
+      const coordinator::run::FrameReport& report) const;
 
  private:
   // The run directory, where each frame's file goes.

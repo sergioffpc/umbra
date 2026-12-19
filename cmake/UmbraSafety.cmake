@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 #
 # Compiler-enforced safety rules of every umbra target: the warnings that
-# back the macros of include/umbra/core/safety.h (unsafe buffer usage,
+# back the macros of include/umbra/base/core/safety.h (unsafe buffer usage,
 # lifetimes, thread safety, nullability), the implicit conversion warnings and
 # the uninitialized warnings, all of them errors (UmbraWarnings.cmake turns
 # every warning into an error).
