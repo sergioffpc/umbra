@@ -60,7 +60,6 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/product/render_product.h"

@@ -48,8 +48,6 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/network.h"
-#include "umbra/base/quantity/quantity.h"
-#include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
