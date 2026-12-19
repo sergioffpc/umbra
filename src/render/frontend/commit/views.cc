@@ -22,7 +22,7 @@
 //    flags name (scene::kMeshMembers). The others stay empty spans, which the
 //    device reads as "keep what you hold".
 // 5. Build gathers the lists into one contract::prim::ChangeSet of spans over
-// them.
+//    them.
 
 #include "umbra/render/frontend/commit/views.h"
 

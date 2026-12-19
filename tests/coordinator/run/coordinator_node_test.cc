@@ -4,12 +4,11 @@
 // Tests of a distributed render, with both of its sides in one process. The
 // two sides talk over an InMemoryNetwork:
 // - A coordinator node (include/umbra/coordinator/run/coordinator_node.h) reads
-// the
-//   render settings, hands out the sample passes and folds the partial films.
+//   the render settings, hands out the sample passes and folds the partial
+//   films.
 // - A render node (include/umbra/network/service/render_node.h) opens the same
-// stage
-//   through the render delegate. It renders the passes it is handed on its
-//   device, and sends back its partial films.
+//   stage through the render delegate. It renders the passes it is handed on
+//   its device, and sends back its partial films.
 //
 // The results do not depend on how fast each side runs. The test steps the
 // render node's clock by hand. The coordinator node's clock stands still, so

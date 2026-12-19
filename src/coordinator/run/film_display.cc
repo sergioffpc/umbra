@@ -36,8 +36,9 @@ FilmDisplay::FilmDisplay(image::Display& display,
                          std::span<const contract::product::BufferSlot> slots,
                          const contract::film::FilmLayout& layout)
     : display_(&display), product_(&product) {
-  UMBRA_EXPECTS(slots.size() >= product.vars.size(),
-                "every var has a slot, the first ones (render::LayoutOf)");
+  UMBRA_EXPECTS(
+      slots.size() >= product.vars.size(),
+      "every var has a slot, the first ones (contract::product::LayoutOf)");
   const auto pixels = static_cast<std::size_t>(product.window.width()) *
                       static_cast<std::size_t>(product.window.height());
   std::size_t plane = 0;

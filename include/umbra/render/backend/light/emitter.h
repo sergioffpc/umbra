@@ -42,7 +42,7 @@
 // - s is the light's size when the light normalizes its power. Otherwise s is
 //   1. A shape's size is its area in the world.
 // - C is the spectrum of the light's color
-// (include/umbra/render/backend/spectrum/uplift.h).
+//   (include/umbra/render/backend/spectrum/uplift.h).
 // - K is the tint of the light's color temperature
 //   (include/umbra/render/backend/spectrum/blackbody.h).
 //

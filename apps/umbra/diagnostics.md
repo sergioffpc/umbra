@@ -718,7 +718,7 @@ The report reads from top to bottom:
 2. Then come umbra's version and build.
 3. Then comes the stack, innermost first. Each frame gives the file it lies
    in, its offset there, and the function with the frame's offset in it:
-   `umbra::film::SamplePixelFilter()+0x3e`.
+   `umbra::render::backend::pixel::SamplePixelFilter()+0x3e`.
 
 Function names leave out their parameters and template arguments (`<>`). A
 frame in a library that keeps no symbols has no function. At most, it has
@@ -750,7 +750,7 @@ thread 4242 (umbra):
   #0 0xffff8a1b2c3c (/usr/lib/aarch64-linux-gnu/libc.so.6+0x95aac)
   #1 0xffff8a1b5f1f (/usr/lib/aarch64-linux-gnu/libc.so.6+0x98f1f) pthread_cond_wait+0x1ff
   #2 0xffff8a3c1a7b (/opt/umbra/lib/libc++.so.1+0xa1a7b) std::__1::condition_variable::wait()+0x1b
-  #3 0xaaaab1c2d3e3 (/opt/umbra/bin/umbra+0x1d3e3) umbra::delegate::internal::(anonymous namespace)::FrameSchedule::AwaitLeft()+0x64
+  #3 0xaaaab1c2d3e3 (/opt/umbra/bin/umbra+0x1d3e3) umbra::device::pipeline::(anonymous namespace)::FrameSchedule::AwaitLeft()+0x64
   ...
 thread 4250 (tbb-worker-3):
   #0 0xffff7e123456 (/opt/umbra/lib/libOpenImageDenoise_device_cpu.so.2.5.1+0x24448)

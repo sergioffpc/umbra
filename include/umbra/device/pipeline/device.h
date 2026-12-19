@@ -5,14 +5,11 @@
 // (docs/adr/0013-devices-render-from-their-own-memory.md). This file owns
 // the theory of devices and frames. Other files hold the details:
 // - include/umbra/contract/metric/device_kind.h: the kinds of device, and the
-// name
-//   each device goes by;
+//   name each device goes by;
 // - include/umbra/contract/product/frame_parameters.h: what a device renders
-// each
-//   render product with;
+//   each render product with;
 // - include/umbra/contract/pass/pass_counter.h: the sample passes a device
-// renders,
-//   and the counter it takes them from;
+//   renders, and the counter it takes them from;
 // - include/umbra/contract/film/host_film.h: the film a device hands the host.
 //
 // A device is what a render runs on: the cores of one NUMA node, or one GPU.

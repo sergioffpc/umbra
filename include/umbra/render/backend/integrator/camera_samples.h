@@ -50,7 +50,8 @@ struct PixelSampling {
   // include/umbra/render/backend/spectrum/spectral_tables.h).
   const spectrum::SpectralTables* spectral_tables;
   // The frame's number in the run (see contract::product::FrameParameters). It
-  // has no default, so no backend can leave it out and draw every frame alike.
+  // has no default, so no device backend can leave it out and draw every frame
+  // alike.
   std::uint32_t frame;
   // The passes of the batch: each pixel draws one sample per pass.
   contract::film::PassBatch passes;

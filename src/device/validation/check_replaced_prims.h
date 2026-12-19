@@ -26,7 +26,7 @@ Checked CheckMaterial(const contract::prim::MaterialNetwork& material,
 // - its instances have no primvars;
 // - its IES profile is consistent;
 // - it has one tilt factor per instance
-// (include/umbra/render/frontend/ies/ies_tilt.h);
+//   (include/umbra/render/frontend/ies/ies_tilt.h);
 // - its instances are valid.
 //
 // CheckHeldPortals checks the light's portals once every light is recorded.

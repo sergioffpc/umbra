@@ -4,12 +4,12 @@ This decision revises four records, in the names they use and in one order:
 
 - docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md,
   in its list of modules and in its order. `sampling` is now `sampler` and
-  `density`, and `film` is `pixel`. The module `device` divides into
-  `validation`, `memory` and `pipeline`. Its film layout, pass counter, frame
-  parameters and render data go to `contract`. Its order, `core, math ←
-  device ← the rendering modules ← device/cpu, device/gpu`, becomes `base ←
-  contract ← render/backend ← device`. The decision itself stands: the
-  rendering code stays apart from the devices.
+  `density`, and `film` is `pixel`. The module `device` divides into `prim`,
+  `validation`, `memory` and `pipeline`. Its render data, as `prim`, and its
+  film layout, pass counter and frame parameters go to `contract`. Its
+  order, `core, math ← device ← the rendering modules ← device/cpu,
+  device/gpu`, becomes `base ← contract ← render/backend ← device`. The
+  decision itself stands: the rendering code stays apart from the devices.
 - docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md and
   docs/adr/0032-a-bridge-is-not-a-gateway.md, by name. `src/ext/<dep>` and
   `umbra::ext::<dep>` become `src/base/bridge/<dep>` and

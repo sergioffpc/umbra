@@ -9,8 +9,8 @@
 //
 // This file is host code for the devices. It reads a device's id table
 // (include/umbra/device/memory/id_table.h) and the frame parameters
-// (include/umbra/contract/product/frame_parameters.h). It is the one file of
-// the module that reads an id table. No single-source file includes it.
+// (include/umbra/contract/product/frame_parameters.h). No single-source file
+// includes it.
 
 #pragma once
 

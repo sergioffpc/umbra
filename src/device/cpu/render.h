@@ -42,7 +42,7 @@
 // - the device film;
 // - the sampler's cache;
 // - the spectral tables
-// (include/umbra/render/backend/spectrum/spectral_tables.h);
+//   (include/umbra/render/backend/spectrum/spectral_tables.h);
 // - a copy of what the product and the batch give the device.
 
 #pragma once

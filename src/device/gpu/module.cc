@@ -27,9 +27,9 @@
 // 4. The device renders a product:
 //    a. It prepares the product once.
 //    b. It takes batches of about contract::pass::kBatchTarget from the
-//    counter. c. It renders each batch in one launch over the whole data
-//    window. d. It has the module copy the device film into the host's copy
-//    after a
+//       counter.
+//    c. It renders each batch in one launch over the whole data window.
+//    d. It has the module copy the device film into the host's copy after a
 //       batch when a copy request asks, and once after the last batch.
 
 #include "umbra/device/gpu/module.h"

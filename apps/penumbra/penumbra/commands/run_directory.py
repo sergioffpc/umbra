@@ -6,7 +6,7 @@
 umbra decides what a run does by what its run directory holds
 (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md). A
 missing or empty run directory starts the run. A checkpoint resumes it.
-Anything else refuses it. umbra's resume::ClassifyRunDirectory owns this
+Anything else refuses it. umbra's directory::ClassifyRunDirectory owns this
 rule. penumbra reads the directory the same way, in Python.
 
 A task tells more, since its frames are known. umbra writes each frame's

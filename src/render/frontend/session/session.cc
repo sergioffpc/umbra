@@ -23,8 +23,8 @@
 //    which dirties what varies over time.
 // 3. StartFrame begins the frame in progress
 //    (src/render/frontend/session/frames_in_progress.h). The frame in progress
-//    owns everything of the frame from here to its write. a. Beginning first
-//    waits until every device has committed the frame
+//    owns everything of the frame from here to its write.
+//    a. Beginning first waits until every device has committed the frame
 //       started before, if any. It frees that frame's host copies, if they
 //       are not freed yet.
 //    b. StartFrame queues one collection of every rprim and runs

@@ -19,9 +19,9 @@
 // owns lives exactly that long, except the host copies. It owns:
 //
 // - Its commit (include/umbra/render/frontend/delegate/hydra.h). The commit
-// holds the change set that
-//   every device commits as it moves to the frame. It holds the commit's
-//   phase and figures, and the host copies that the change set views.
+//   holds the change set that every device commits as it moves to the frame. It
+//   holds the commit's phase and figures, and the host copies that the change
+//   set views.
 // - The render settings and the frame parameters that its commit gave. The
 //   frame's render passes read them.
 // - Its products (FrameProduct). Each product has its render pass, its render

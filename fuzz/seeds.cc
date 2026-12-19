@@ -7,8 +7,7 @@
 // - The messages that a peer really sends, and the checkpoints that a run
 //   writes. The encoder that each parser answers writes them.
 // - IES files: those of the tests of ies (tests/render/frontend/ies/), and one
-// of
-//   each symmetry. They are written out here, since umbra writes none.
+//   of each symmetry. They are written out here, since umbra writes none.
 //
 // The fuzz-seeds target of fuzz/CMakeLists.txt runs this program on
 // fuzz/corpus/. Run it again when an encoder changes.

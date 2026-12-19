@@ -5,10 +5,9 @@
 // src/render/frontend/session/sync_lines.h says what each line says.
 //
 // 1. Counts go through base::diagnostic::FormatCount, bytes through
-// FormatBytes, and
-//    times through FormatDuration. Those formats are fixed by
-//    docs/adr/0023-phases-are-timed-and-reported.md. The load's IO goes
-//    through base::machine::FormatIoFigures, which uses the same formats.
+//    FormatBytes, and times through FormatDuration. Those formats are fixed by
+//    docs/adr/0023-phases-are-timed-and-reported.md. The load's IO goes through
+//    base::machine::FormatIoFigures, which uses the same formats.
 // 2. The counts line names the types of prim in the order of
 //    kPrimTypeNames. A type that may be left out at zero appears only when
 //    any of it synced.

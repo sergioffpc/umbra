@@ -9,8 +9,8 @@
 //
 // 1. Open the resolved asset through Ar and read all its text.
 // 2. Parse the photometry from the text
-// (include/umbra/render/frontend/ies/ies_photometry.h),
-//    and fill the profile's host copy from it.
+//    (include/umbra/render/frontend/ies/ies_photometry.h), and fill the
+//    profile's host copy from it.
 // 3. Read the TILT line from the same text. It gives no TILT data, the
 //    included data, or a TILT file that Ar resolves next to the profile.
 //    TILT data that does not read is reported, and the profile is kept

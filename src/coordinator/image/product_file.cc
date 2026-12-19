@@ -14,9 +14,9 @@
 //    FrameRateOf finds a rate. So a sequence of files tells how fast it
 //    plays.
 // 5. It hands the image to OpenImageIO through
-// umbra::base::bridge::oiio::WriteExr.
-//    WriteExr writes a .tmp file beside the file, then replaces the file. So
-//    a failed write leaves the previous file as it was.
+//    umbra::base::bridge::oiio::WriteExr. WriteExr writes a .tmp file beside
+//    the file, then replaces the file. So a failed write leaves the previous
+//    file as it was.
 
 #include "umbra/coordinator/image/product_file.h"
 

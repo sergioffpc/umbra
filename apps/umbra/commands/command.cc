@@ -17,8 +17,8 @@
 // 2. Otherwise, read UMBRA_CLUSTER_TOKEN. Both at once are refused. So a
 //    stray variable never silently replaces the file, or conflicts with it.
 // 3. Turn the text into a cluster token
-// (network::transport::ClusterToken::FromText),
-//    and wipe the buffer that held the file's text.
+//    (network::transport::ClusterToken::FromText), and wipe the buffer that
+//    held the file's text.
 
 #include "commands/command.h"
 

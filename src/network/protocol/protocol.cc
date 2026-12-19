@@ -21,8 +21,8 @@
 // 3. A reader fails the whole message as soon as one field does not read.
 //    It also fails when bytes are left over.
 // 4. A render node's figures are laid out as
-// src/network/protocol/figures_wire.cc
-//    says. kLeave carries them after its message, as an optional.
+//    src/network/protocol/figures_wire.cc says. kLeave carries them after its
+//    message, as an optional.
 
 #include "umbra/network/protocol/protocol.h"
 

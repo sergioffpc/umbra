@@ -1,9 +1,10 @@
 # The bridges as a strict layer under the modules
 
 umbra does not treat `src/base/bridge/` as a layer that every call to a
-dependency must pass through. Nor are the bridges a layer that may know
-nothing of umbra's own modules. umbra keeps no list of the modules allowed
-to include a third-party library, and checks includes against no such list.
+dependency must pass through. Nor are the bridges a layer that knows
+nothing of umbra: a bridge may depend on modules of `base`. umbra keeps no
+list of the modules allowed to include a third-party library, and checks
+includes against no such list.
 
 ## Why this is out of scope
 
@@ -31,7 +32,7 @@ umbra's demands hold wherever the call is:
 
 These are properties of the calling code. The compiler's effect analysis,
 the sanitizers and review check them. The headers a file includes say
-nothing about them. The render delegate calls OpenSubdiv and reads the
+nothing about them. The render frontend calls OpenSubdiv and reads the
 stage through OpenUSD. The devices call oneTBB and OpenQMC. Each does so
 within the rules.
 

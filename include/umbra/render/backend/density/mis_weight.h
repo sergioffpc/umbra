@@ -64,9 +64,8 @@
 // - A light seen edge on has an infinite density, and gives nothing. Its sample
 //   weighs 0, and so does the direction that meets the light there.
 // - A delta (include/umbra/render/backend/density/sampled_density.h) has no
-// density, and no
-//   other strategy can draw its sample. Its weight is 1, and never comes from
-//   here.
+//   density, and no other strategy can draw its sample. Its weight is 1, and
+//   never comes from here.
 //
 // Source:
 // - Eric Veach and Leonidas J. Guibas, "Optimally Combining Sampling

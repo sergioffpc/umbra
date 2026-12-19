@@ -669,7 +669,7 @@ enforce these rules.
 - Implicit conversions to `bool` are errors: compare explicitly.
 - A value with a unit or an identity is typed by it
   (`docs/adr/0069-quantities-carry-their-unit.md`):
-  - a quantity is a `core::Quantity<Unit, Rep>`
+  - a quantity is a `quantity::Quantity<Unit, Rep>`
     (`include/umbra/base/quantity/quantity.h`);
   - an index or a count is an `Index<Tag>` or a `Count<Tag>`
     (`include/umbra/base/quantity/index.h`);
@@ -685,7 +685,8 @@ enforce these rules.
   or a length. `umbra-unit-field`, `umbra-unit-parameter` and
   `umbra-unit-return` warn of the others. They exempt the bridges and the
   encoders. They do not fail `forge lint`, except `umbra-unit-geometry` in
-  `math`, the render backend but `material`, and the render frontend. An
+  `math`, the render backend but `material`, the render frontend, and the
+  frame render of `pipeline`. An
   exception is a `NOLINT` with its reason.
 
 #### Shadowed names
@@ -992,7 +993,7 @@ it is different: `#pragma once` below.
 Review checks these rules; no tool does.
 
 - umbra's code names umbra's math types, `umbra::base::math`
-  (`include/umbra/math/`). A `Point`, a `Vector`, a `Direction` and a
+  (`include/umbra/base/math/`). A `Point`, a `Vector`, a `Direction` and a
   `Normal` are typed by their coordinate space and scalar
   (`Pointf<World>`, `Vectord<Object>`). A `Transform<From, To>` maps
   between two spaces.
@@ -1015,7 +1016,7 @@ Review checks these rules; no tool does.
   - `Lerp`, `Clamp` and `IsFinite` are `umbra::base::math`'s.
 
   A value with a meaning but no space, such as a color or a chromaticity,
-  is a type of the module it belongs to (`device::Color`). A new 2D value,
+  is a type of the module it belongs to (`colorimetry::Color`). A new 2D value,
   box, rotation or projection states its space, with a new tag if none
   fits.
 - The conversions to and from Imath are private to `umbra::base::math`. The
@@ -1258,7 +1259,7 @@ say what the code used to do.
     // - its commit, and each device's commit with its fit;
     // - each product's render, with the passes, the time and the waits of
     //   each device.
-    virtual render::FrameStatistics FrameFigures() const;
+    virtual contract::metric::FrameStatistics FrameFigures() const;
   ```
 - **Sub-steps.** Letter the sub-steps of a numbered step: a, b, c. Other
   comments can then cite "step 2b". When a step's number changes, every
@@ -1573,7 +1574,7 @@ wrote them:
   pxrIES;
 - `ies_tilt_fuzzer`: its TILT line and TILT files
   (`include/umbra/render/frontend/ies/ies_tilt.h`);
-- `checkpoint_fuzzer`: what `resume::ReadCheckpoint` makes of the parts of a
+- `checkpoint_fuzzer`: what `checkpoint::ReadCheckpoint` makes of the parts of a
   checkpoint. The parts come from a file in memory behind the OpenImageIO
   bridge's functions (`fuzz/memory_exr.h`). So the decoding of OpenEXR,
   which is OpenImageIO's and OpenEXR's, is not fuzzed here.
@@ -1705,7 +1706,7 @@ request.
 - **Types**: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`,
   `style`, `chore`, `revert`.
 - **Scope** is optional. When present it is the name of an existing
-  module (a directory directly under `src/`), or one of:
+  group or module (a directory of `src/`; `bridge` for a bridge), or one of:
   - `deps`, `ci`, `devcontainer` and `lint`;
   - `penumbra` (`apps/penumbra/`);
   - `release` (the release's images and assets).

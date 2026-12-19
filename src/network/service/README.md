@@ -10,7 +10,7 @@ The module runs over a render node's one connection of `transport`. It
 speaks the messages of `protocol`. It depends on these modules:
 
 - `transport` and `protocol`, of `network`;
-- `film`, `pass`, `metric` and `provenance`, of `contract`;
+- `film`, `pass`, `product`, `metric` and `provenance`, of `contract`;
 - `core`, `diagnostic`, `machine` and `thread`, of `base`.
 
 A render node joins with the stage identity of `provenance`. The module
@@ -33,9 +33,9 @@ Public headers (`include/umbra/network/service/`):
     finishes each frame.
   - `RenderNode` and `RunEnd`: how the render node introduces itself, and
     how its run ended.
-  - **Level 2: a coordinator node and its render nodes** of
-    `docs/architecture.md` gives what the render node exchanges with the
-    coordinator node, message by message, and when a partial film is due.
+  - `docs/architecture.md` gives the exchange message by message, under
+    **Level 2: a coordinator node and its render nodes**. It also says when
+    a partial film is due.
 
 Private headers (`src/network/service/`):
 

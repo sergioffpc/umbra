@@ -139,7 +139,7 @@
 // - A CPU device turns them into radiance at each commit, for the lights
 //   with a shape (include/umbra/render/backend/light/emitter.h).
 // - include/umbra/render/backend/spectrum/blackbody.h owns the tint of the
-// blackbody.
+//   blackbody.
 //
 // Sources:
 // - Pixar, the UsdLux schema, third_party/OpenUSD/pxr/usd/usdLux/

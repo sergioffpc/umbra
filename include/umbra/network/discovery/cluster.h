@@ -85,8 +85,7 @@ inline constexpr std::string_view kServiceType = "_umbra._tcp.local.";
 //
 // - `version` holds umbra's version, such as "0.5.0".
 // - `commit` holds the commit of the build, as base::core::BuildInfo gives it.
-// It
-//   is a full hash, then "-dirty" when tracked files had changes. It is
+//   It is a full hash, then "-dirty" when tracked files had changes. It is
 //   "unknown" when the binary was built outside a git checkout.
 inline constexpr std::string_view kVersionKey = "version";
 inline constexpr std::string_view kCommitKey = "commit";

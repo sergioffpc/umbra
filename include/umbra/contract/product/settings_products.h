@@ -23,7 +23,7 @@
 // - the samples per pixel, the N of a pixel's Monte Carlo estimate
 //   (include/umbra/render/backend/sampler/sampler.h);
 // - the pixels of each product's data window
-// (include/umbra/contract/product/image.h).
+//   (include/umbra/contract/product/image.h).
 //
 // Some values only the camera model gives: a product's camera id,
 // worldToCamera, worldToNDC, and its file's pixel aspect ratio under its

@@ -170,7 +170,7 @@
 //
 // - the render node's connection closes or fails;
 // - the render node is silent for kSilence
-// (include/umbra/network/protocol/liveness.h);
+//   (include/umbra/network/protocol/liveness.h);
 // - a send to the render node makes no progress for kSilence;
 // - a message of the render node does not decode, or a film of it does not
 //   fit its product.

@@ -8,8 +8,7 @@
 // (include/umbra/contract/product/settings_products.h).
 //
 // 1. The coordinator node copies each value the OpenUSD bridge reads into the
-// render
-//    description:
+//    render description:
 //    a. the framing's motion blur and depth of field, as the devices' enums;
 //    b. umbra:samplesPerPixel, unchecked, with whether it is an int.
 // 2. contract::product::ProductsOf converts the description.

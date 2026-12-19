@@ -17,11 +17,10 @@
 //    b. Elsewhere, it writes a line when the work reaches a further tenth of
 //       the total, below 100%.
 // 3. When the library ends the phase, finished or failed, the sink stops the
-// timer
-//    thread. The thread wakes at once through its stop token. Then the sink
-//    writes the phase's last line. Core may end a phase that it never began,
-//    one whose line was to show later. That phase has no timer thread, and
-//    writes only its last line.
+//    timer thread. The thread wakes at once through its stop token. Then the
+//    sink writes the phase's last line. Core may end a phase that it never
+//    began, one whose line was to show later. That phase has no timer thread,
+//    and writes only its last line.
 // 4. On a terminal, a notice ends the line drawn in place, through the
 //    writer's suffix. Off a terminal or with progress hidden, a notice set
 //    where none was set is logged once, at info.

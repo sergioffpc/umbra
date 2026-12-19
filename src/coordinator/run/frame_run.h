@@ -94,8 +94,7 @@ using Settle = std::function<std::expected<void, base::core::Error>()>;
 
 // What a frame shares with its run:
 // - `product_films`: the product film of each product, by index, reserved for
-// the
-//   run;
+//   the run;
 // - `previous`: which of them the write of the frame before still holds;
 // - `pace`: what sizes the blocks, from frame to frame;
 // - `cluster`: whether render nodes may join from a cluster. With one, the

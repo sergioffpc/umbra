@@ -227,13 +227,13 @@ of the three films is meant whenever it matters.
 A device film holds the samples that one device has rendered of a render
 product since its last hand-over. It records the ranges of passes it holds.
 The device film lives in the device's own memory, and the host holds a copy of
-it (`device::HostFilm`, include/umbra/contract/film/host_film.h).
+it (`film::HostFilm`, include/umbra/contract/film/host_film.h).
 _Avoid:_ the device's film, local film
 
 **Partial film**:
 A partial film is the device films of one render node, merged with each pixel
 weighted by its counts. The render node sends one to its coordinator node
-every film interval T (`device::PartialFilms`,
+every film interval T (`pass::PartialFilms`,
 include/umbra/contract/pass/product_passes.h). The render node first says that a
 partial film is ready. It sends the partial film once the coordinator node
 grants it (`kFilmSend`). The coordinator node grants one partial film of a
@@ -243,7 +243,7 @@ _Avoid:_ let a film go
 **Product film**:
 The product film is the fold of every partial film of one product frame. The
 coordinator node holds it, denoises it and writes it
-(`coordinator::ProductFilm`, include/umbra/contract/film/product_film.h).
+(`film::ProductFilm`, include/umbra/contract/film/product_film.h).
 _Avoid:_ the product's film, global film, coordinator film
 
 **Fold kind**:

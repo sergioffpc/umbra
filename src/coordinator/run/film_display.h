@@ -12,7 +12,7 @@
 //
 // - one buffer per render var of the product;
 // - light converted to ACEScg on the way
-// (include/umbra/coordinator/image/film_color.h).
+//   (include/umbra/coordinator/image/film_color.h).
 //
 // The display shows those pixels until the next copy. The coordinator node
 // copies once per folded film. That is at most one copy every film interval T

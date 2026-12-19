@@ -8,10 +8,9 @@
 //
 // - this file holds the run's entry points, step 1;
 // - src/network/service/frame_service.cc serves the frames, steps 2, 3, 7 and
-// 8;
+//   8;
 // - src/network/service/frame_feeds.cc holds the feeds, steps 4 to 6 and the
-// film
-//   wait of step 8.
+//   film wait of step 8.
 //
 // 1. Wait for the run. Open the stage, with the feeds of FrameFeeds as its
 //    products' passes, and time the load. Join with the stage identity, and

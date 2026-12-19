@@ -53,7 +53,7 @@
 // - a symmetric stretch S, the scale and shear, unitless;
 // - a rotation R;
 // - a translation t, a length (see
-// include/umbra/render/frontend/delegate/meters.h).
+//   include/umbra/render/frontend/delegate/meters.h).
 //
 // include/umbra/base/math/decomposition.h owns the decomposition. It also says
 // how a mirror and a singular transform are handled. Between two

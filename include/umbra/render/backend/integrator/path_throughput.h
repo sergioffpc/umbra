@@ -30,8 +30,8 @@
 //
 // Both ways can find the same light. So multiple importance sampling (MIS)
 // weighs the two estimates (include/umbra/render/backend/density/mis_weight.h).
-// Let r be the ratios of the path's densities up to x, and D̃ the densities that
-// the ratios mix. A light L found by either way adds
+// Let r be the ratios of the path's densities up to x, and D̃ the densities
+// that the ratios mix. A light L found by either way adds
 //
 //   β f |cos θ| L / (D̃_light + D̃_bsdf)
 //

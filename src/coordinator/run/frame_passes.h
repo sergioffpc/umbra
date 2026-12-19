@@ -61,8 +61,7 @@ class FramePasses {
   // The passes of frame `frame`, whose product frames are `product_frames`:
   // - the render nodes of `members` render them;
   // - each product film comes from `product_films` once `previous`, the write
-  // of
-  //   the frame before, frees it;
+  //   of the frame before, frees it;
   // - `pace` sizes the blocks;
   // - `control`, if any, stops the hand-out when the run is asked to stop;
   // - `display`, if any, shows the films;

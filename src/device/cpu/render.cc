@@ -29,8 +29,7 @@
 //    the buffer by its index in the arena. StartProduct made one buffer per
 //    thread, so a batch allocates nothing.
 // 6. contract::film::FilmHandOff decides when the device film, and the ranges
-// of
-//    the passes it holds, go to the host's film:
+//    of the passes it holds, go to the host's film:
 //    a. after the batch that follows a copy request;
 //    b. on a render node, before the device waits for passes;
 //    c. once after the last batch, when no copy holds the film yet.
