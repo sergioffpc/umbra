@@ -45,28 +45,23 @@
 #include "trace.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/direction.h"
-#include "umbra/base/math/ray.h"
-#include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
-#include "umbra/render/backend/density/spectral_density.h"
 #include "umbra/render/backend/integrator/camera_samples.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/indirect_light.h"
+#include "umbra/render/backend/integrator/light_met.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
 #include "umbra/render/backend/integrator/pixel_sums.h"
+#include "umbra/render/backend/integrator/surface_met.h"
 #include "umbra/render/backend/light/emitter.h"
-#include "umbra/render/backend/light/light_sampling.h"
-#include "umbra/render/backend/material/lambert.h"
 #include "umbra/render/backend/pixel/accumulation.h"
 #include "umbra/render/backend/sampler/sampler.h"
-#include "umbra/render/backend/spectrum/observer.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
@@ -182,64 +177,34 @@ base::math::Directionf<base::math::World> DirectionOf(const Ray& ray)
   return base::math::Directionf<base::math::World>::FromUnit(ray.direction);
 }
 
-// The first surface that the camera ray `ray` met at `hit`: its distance,
-// normal and base color.
-render::backend::integrator::FirstSurface FirstSurfaceOf(
-    const RenderState& state, const Ray& ray, const Hit& hit)
+// The surface that `ray` met at `hit`, as the rendering modules take it.
+render::backend::integrator::SurfaceMet SurfaceMetOf(const RenderState& state,
+                                                     const Ray& ray,
+                                                     const Hit& hit)
     [[clang::nonblocking]] {
   return {
-      .distance = base::math::DistanceAlong(DirectionOf(ray), hit.parameter),
-      .normal = hit.normal.AsVector(),
+      .origin = ray.origin,
+      .direction = DirectionOf(ray),
+      .time = ray.time,
+      .parameter = hit.parameter,
+      .normal = hit.normal,
+      .placement = PlacementOf(state.held, hit).reach,
       .base_color = BaseColorOf(state.held, hit),
   };
 }
 
-// The weight of `path`: its throughput, and the ratios its scattering
-// leaves.
-render::backend::integrator::PathWeight WeightOf(const PathBuffer& paths,
-                                                 std::uint32_t path)
+// The ray of `path`, after `bounces` bounces, as the light it meets weighs
+// it.
+render::backend::integrator::ArrivingPath ArrivingOf(const PathBuffer& paths,
+                                                     std::uint32_t path,
+                                                     std::uint32_t bounces)
     [[clang::nonblocking]] {
   return {
       .throughput = At(paths.throughputs, path),
-      .ratios =
-          render::backend::integrator::RatiosAfter(At(paths.scatterings, path)),
+      .scattering = At(paths.scatterings, path),
+      .wavelengths = At(paths.wavelengths, path),
+      .bounces = bounces,
   };
-}
-
-// The light that the infinite emitters send back along the ray of `path`,
-// which left the scene after `bounces` bounces. A camera's ray sees the light
-// whole. A ray that a BSDF drew weighs it against next event estimation from
-// the vertex the ray left.
-render::backend::spectrum::SampledSpectrum LightOfEscape(
-    const RenderState& state, const PathBuffer& paths, std::uint32_t path,
-    std::uint32_t bounces) [[clang::nonblocking]] {
-  const render::backend::light::EmitterTable table = state.held.emitters.View();
-  const Ray& ray = At(paths.rays, path);
-  const render::backend::light::Escape escape{
-      .direction = DirectionOf(ray),
-      .time = ray.time,
-  };
-  render::backend::spectrum::SampledSpectrum light;
-  for (const std::uint32_t emitter : table.infinite) {
-    const render::backend::spectrum::SampledSpectrum radiance =
-        render::backend::light::InfiniteEmissionOf(table, emitter, escape,
-                                                   At(paths.wavelengths, path),
-                                                   TablesOf(state));
-    if (render::backend::integrator::IsBlack(radiance)) {
-      continue;
-    }
-    const render::backend::density::SpectralDensity<
-        render::backend::integrator::DirectionDensity>
-        density =
-            bounces == 0 ? render::backend::density::SpectralDensity(
-                               render::backend::integrator::DirectionDensity())
-                         : render::backend::light::DensityToward(
-                               table, emitter, ray.time, escape.direction);
-    light = light + render::backend::integrator::LightMet(
-                        WeightOf(paths, path), At(paths.scatterings, path),
-                        radiance, density);
-  }
-  return light;
 }
 
 // Stage 2: traces the ray of each path that goes on, after `bounces`
@@ -257,60 +222,20 @@ void IntersectPaths(const RenderState& state, PathBuffer& paths,
     const std::optional<Hit> hit =
         Intersect(state.held.top.get(), state.held.placements, ray);
     if (bounces == 0 && hit.has_value()) {
-      At(paths.first, path) = FirstSurfaceOf(state, ray, *hit);
+      At(paths.first, path) = render::backend::integrator::FirstSurfaceAt(
+          SurfaceMetOf(state, ray, *hit));
     }
     if (hit.has_value()) {
       Push(paths.hits, path, *hit);
     } else {
       render::backend::spectrum::SampledSpectrum& light = At(paths.light, path);
-      light = light + LightOfEscape(state, paths, path, bounces);
+      light = light + render::backend::integrator::EscapedLight(
+                          state.held.emitters.View(),
+                          ArrivingOf(paths, path, bounces),
+                          {.direction = DirectionOf(ray), .time = ray.time},
+                          TablesOf(state));
     }
   }
-}
-
-// The light that the emitter `hit` met sends back along `ray`, at
-// `wavelengths`. It is none from the side that does not emit.
-render::backend::spectrum::SampledSpectrum EmissionMet(
-    const RenderState& state, const Ray& ray, const Hit& hit,
-    const render::backend::spectrum::PathWavelengths& wavelengths)
-    [[clang::nonblocking]] {
-  if (hit.side == HitSide::kBack) {
-    return {};
-  }
-  return render::backend::light::EmissionOf(
-      state.held.emitters.View(),
-      {
-          .emitter = PlacementOf(state.held, hit).emitter,
-          .time = ray.time,
-          .departure = {.normal = hit.normal, .toward = -DirectionOf(ray)},
-      },
-      wavelengths, TablesOf(state));
-}
-
-// The point of the surface that `ray` met at `hit`, ready for sampling its
-// light.
-render::backend::integrator::ShadedPoint ShadedPointOf(const RenderState& state,
-                                                       const Ray& ray,
-                                                       const Hit& hit)
-    [[clang::nonblocking]] {
-  const base::math::Vectorf<base::math::World> step =
-      hit.parameter * ray.direction;
-  // The numbers that placed the point are the instance's and the ray's: the
-  // ray's origin, and the step along it.
-  const base::math::Reach reach =
-      PlacementOf(state.held, hit).reach + base::math::Reach(ray.origin) +
-      base::math::Reach(base::math::Pointf<base::math::World>() + step);
-  return {
-      .surface =
-          {
-              .point = ray.origin + step,
-              .normal = hit.normal,
-              .reach = reach,
-          },
-      .outgoing = -DirectionOf(ray),
-      .base_color = BaseColorOf(state.held, hit),
-      .time = ray.time,
-  };
 }
 
 // Whether a path goes on from the vertex a stage shades.
@@ -323,30 +248,25 @@ enum class PathFate : std::uint8_t {
 };
 
 // What the emitter that the ray of `path` met at `hit` adds to the path's
-// light, after `bounces` bounces. A camera's ray sees the light whole. A ray
-// that a BSDF drew weighs it against next event estimation from the vertex
-// the ray left.
+// light, after `bounces` bounces.
 render::backend::spectrum::SampledSpectrum LightOfEmitter(
     const RenderState& state, const PathBuffer& paths, std::uint32_t path,
     const Hit& hit, std::uint32_t bounces) [[clang::nonblocking]] {
   const Ray& ray = At(paths.rays, path);
-  const render::backend::spectrum::SampledSpectrum radiance =
-      EmissionMet(state, ray, hit, At(paths.wavelengths, path));
-  if (render::backend::integrator::IsBlack(radiance)) {
-    return {};
-  }
-  const render::backend::density::SpectralDensity<
-      render::backend::integrator::DirectionDensity>
-      density =
-          bounces == 0 ? render::backend::density::SpectralDensity(
-                             render::backend::integrator::DirectionDensity())
-                       : render::backend::light::DensityOf(
-                             state.held.emitters.View(),
-                             {.point = ray.origin, .time = ray.time},
-                             PlacementOf(state.held, hit).emitter,
-                             ray.origin + (hit.parameter * ray.direction));
-  return render::backend::integrator::LightMet(
-      WeightOf(paths, path), At(paths.scatterings, path), radiance, density);
+  return render::backend::integrator::EmitterLight(
+      state.held.emitters.View(), ArrivingOf(paths, path, bounces),
+      {
+          .emitter = PlacementOf(state.held, hit).emitter,
+          .side = hit.side == HitSide::kBack
+                      ? render::backend::light::EmitterSide::kBack
+                      : render::backend::light::EmitterSide::kFront,
+          .normal = hit.normal,
+          .origin = ray.origin,
+          .direction = DirectionOf(ray),
+          .time = ray.time,
+          .parameter = hit.parameter,
+      },
+      TablesOf(state));
 }
 
 // Shades the surface that the ray of `path` met at `hit`, after `bounces`
@@ -357,26 +277,28 @@ PathFate ShadeSurface(const RenderState& state, PathBuffer& paths,
                       std::uint32_t path, const Hit& hit, std::uint32_t bounces)
     [[clang::nonblocking]] {
   const Ray& ray = At(paths.rays, path);
-  const render::backend::integrator::PathVertex vertex{
-      .shaded = ShadedPointOf(state, ray, hit),
-      .wavelengths = At(paths.wavelengths, path),
-      .path = WeightOf(paths, path),
-  };
-  const render::backend::material::Lambert<base::math::World> bsdf =
-      render::backend::integrator::BsdfAt(vertex, TablesOf(state));
   render::backend::sampler::Sampler& sampler = At(paths.samplers, path);
-  const render::backend::integrator::DirectLight direct =
-      render::backend::integrator::SampleDirectLight(
-          vertex, bsdf, render::backend::integrator::DrawLightUniforms(sampler),
-          state.held.emitters.View(), TablesOf(state));
+  const render::backend::integrator::VertexShading shading =
+      render::backend::integrator::ShadeVertex(
+          {
+              .shaded = render::backend::integrator::ShadedPointAt(
+                  SurfaceMetOf(state, ray, hit)),
+              .wavelengths = At(paths.wavelengths, path),
+              .path =
+                  {
+                      .throughput = At(paths.throughputs, path),
+                      .ratios = render::backend::integrator::RatiosAfter(
+                          At(paths.scatterings, path)),
+                  },
+          },
+          sampler, state.held.emitters.View(), TablesOf(state), bounces);
+  const render::backend::integrator::DirectLight& direct = shading.direct;
   if (!render::backend::integrator::IsBlack(direct.light)) {
     Push(paths.pending, path,
          {.ray = direct.shadow_ray, .light = direct.light});
   }
-  const std::optional<render::backend::integrator::Continuation> next =
-      render::backend::integrator::ContinuePath(
-          vertex, bsdf,
-          render::backend::integrator::DrawBounceUniforms(sampler), bounces);
+  const std::optional<render::backend::integrator::Continuation>& next =
+      shading.next;
   if (!next.has_value()) {
     return PathFate::kEnds;
   }
@@ -439,12 +361,9 @@ void GatherSamples(const RenderState& state, const Wave& wave,
                    PathBuffer& paths) [[clang::nonblocking]] {
   for (std::uint32_t path = 0; path < wave.paths(); ++path) {
     At(paths.sums, path % wave.block.pixels)
-        .Add({
-            .seen = render::backend::spectrum::ToXyz(
-                At(paths.light, path), At(paths.wavelengths, path),
-                TablesOf(state)),
-            .first = At(paths.first, path),
-        });
+        .Add(render::backend::integrator::PathSampleOf(
+            At(paths.light, path), At(paths.wavelengths, path),
+            At(paths.first, path), TablesOf(state)));
   }
 }
 

@@ -345,6 +345,38 @@ EmittingSide(const Placement& to_world,
   return base::math::Determinant(to_world) < 0.0F ? -image : image;
 }
 
+// Which side of an emitter's shape a ray meets.
+enum class EmitterSide : std::uint8_t {
+  // The side the emitter emits from: the outside of a sphere or a cylinder,
+  // and the side a rect or a disk faces.
+  kFront,
+  // The other side, which emits nothing.
+  kBack,
+};
+
+// How the shape of an emitter faces a ray that meets it.
+struct EmitterFacing {
+  // The normal of the side met, facing the ray.
+  base::math::Normalf<base::math::World> normal;
+  // The side met.
+  EmitterSide side = EmitterSide::kFront;
+};
+
+// How the shape of an emitter at `to_world` faces a ray along `direction`
+// that meets it where the shape's normal is `normal`. The ray meets the back
+// when it goes the way of the emitting side's normal (EmittingSide). Every
+// device's trace turns its hit on a light's shape into this.
+UMBRA_HOST_DEVICE [[nodiscard]] inline EmitterFacing FacingOf(
+    const Placement& to_world,
+    const base::math::Normalf<base::math::Light>& normal,
+    const base::math::Vectorf<base::math::World>& direction) UMBRA_NONBLOCKING {
+  const base::math::Normalf<base::math::World> emitting =
+      EmittingSide(to_world, normal);
+  return base::math::Dot(emitting, direction) > 0.0F
+             ? EmitterFacing{.normal = -emitting, .side = EmitterSide::kBack}
+             : EmitterFacing{.normal = emitting, .side = EmitterSide::kFront};
+}
+
 // How light leaves a point of an emitter's surface, in the world.
 struct Departure {
   // The normal of the side the emitter emits from (EmittingSide).

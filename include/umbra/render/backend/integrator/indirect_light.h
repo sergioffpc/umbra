@@ -49,8 +49,11 @@
 #include "umbra/base/math/values.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
+#include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/material/bsdf_sample.h"
+#include "umbra/render/backend/material/lambert.h"
 #include "umbra/render/backend/sampler/sampler.h"
+#include "umbra/render/backend/spectrum/spectral_tables.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -129,6 +132,33 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Continuation> ContinuePath(
           shaded.surface.point, above ? normal : -normal, shaded.surface.reach),
       .direction = sample->incoming,
       .bounce = {.path = *survivor, .scattering = scattered->scattering},
+  };
+}
+
+// What a path does at a vertex: the light it draws there, and the ray along
+// which it goes on.
+struct VertexShading {
+  // The light of a point drawn on a light, and the shadow ray it waits for.
+  // The light is black when no light gives any, and needs no shadow ray.
+  DirectLight direct;
+  // The ray along which the path goes on, or none when the path ends there.
+  std::optional<Continuation> next;
+};
+
+// Shades `vertex`, after `bounces` bounces. The surface has the fallback
+// material's BSDF (BsdfAt). `sampler`, the sampler of the vertex, draws the
+// point on one of `lights`, and then the BSDF's direction. The caller traces
+// the shadow ray of the light, and moves the path to the sampler of the next
+// vertex (NextVertex) when it goes on.
+UMBRA_HOST_DEVICE [[nodiscard]] inline VertexShading ShadeVertex(
+    const PathVertex& vertex, const sampler::Sampler& sampler,
+    const light::EmitterTable& lights, const spectrum::SpectralTables& tables,
+    std::uint32_t bounces) UMBRA_NONBLOCKING {
+  const material::Lambert<base::math::World> bsdf = BsdfAt(vertex, tables);
+  return {
+      .direct = SampleDirectLight(vertex, bsdf, DrawLightUniforms(sampler),
+                                  lights, tables),
+      .next = ContinuePath(vertex, bsdf, DrawBounceUniforms(sampler), bounces),
   };
 }
 

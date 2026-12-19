@@ -20,8 +20,8 @@
 // - pixel: the pixel filter and the film's accumulation;
 // - light: the light shapes, the emitters and how they are sampled;
 // - material: the fallback BSDF;
-// - integrator: direct and indirect light, the weights of a path, and the
-//   placeholder integrator;
+// - integrator: direct and indirect light, the weights of a path, the steps
+//   of a path between its traces, and the placeholder integrator;
 // - film, of contract: the film's layout;
 // - math: the directions that no other entry point calls;
 // - quantity: the quantities, indices, counts and fractions.
@@ -57,8 +57,11 @@
 #include "umbra/render/backend/integrator/camera_samples.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/indirect_light.h"
+#include "umbra/render/backend/integrator/light_met.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
+#include "umbra/render/backend/integrator/pixel_sums.h"
 #include "umbra/render/backend/integrator/placeholder.h"
+#include "umbra/render/backend/integrator/surface_met.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_sampling.h"
 #include "umbra/render/backend/light/light_shapes.h"
@@ -353,6 +356,74 @@ __global__ void CallDirectLight(
   out[threadIdx.x] = base::math::Length(direct.shadow_ray.direction) +
                      std::get<0>((direct.light + seen).Lanes()) + met.Value() +
                      sky + onward;
+}
+
+// Calls the steps of a path that a device takes between its traces, once per
+// thread, and writes a number they give at `out`. A ray from the camera meets
+// a surface, which the kernel shades. Its ray then meets the shape of the
+// first emitter, from the front. A ray that leaves the scene upward sees the
+// infinite emitters. The path's sample sums the light of all three.
+__global__ void CallPathSteps(const light::EmitterTable* lights,
+                              const void* cache,
+                              const spectrum::SpectralTables* tables,
+                              float* out) {
+  const sampler::Sampler sampler(static_cast<std::int32_t>(threadIdx.x), 0,
+                                 sampler::SamplerNumber(0U),
+                                 sampler::SamplerNumber(0U), cache);
+  const auto up =
+      base::math::Directionf<base::math::World>::FromUnit({0.0F, 0.0F, 1.0F});
+  const auto down = -up;
+  const base::math::Transformf<base::math::Object, base::math::World> placed;
+  const SurfaceMet surface{
+      .origin = base::math::Pointf<base::math::World>(0.0F, 0.0F, 2.0F),
+      .direction = down,
+      .time = base::quantity::ShutterFraction(0.5F),
+      .parameter = base::math::RayParameter<float>(2.0F),
+      .normal = base::math::Normalf<base::math::World>::Along(up.AsVector()),
+      .placement =
+          base::math::ReachOf(base::math::Boxf<base::math::Object>(
+                                  {-1.0F, -1.0F, -1.0F}, {1.0F, 1.0F, 1.0F}),
+                              placed),
+      .base_color = {.rgb = {0.5F, 0.5F, 0.5F}},
+  };
+  const ArrivingPath arriving{
+      .wavelengths = DrawWavelengths(sampler),
+      .bounces = 1,
+  };
+  const VertexShading shading = ShadeVertex(
+      {
+          .shaded = ShadedPointAt(surface),
+          .wavelengths = arriving.wavelengths,
+          .path = {},
+      },
+      sampler, *lights, *tables, 0);
+  const light::EmitterFacing facing = light::FacingOf(
+      light::Placement(),
+      base::math::Normalf<base::math::Light>::Along({0.0F, 0.0F, -1.0F}),
+      up.AsVector());
+  spectrum::SampledSpectrum light = shading.direct.light;
+  if (!lights->emitters.empty()) {
+    light = light + EmitterLight(*lights, arriving,
+                                 {
+                                     .emitter = 0,
+                                     .side = facing.side,
+                                     .normal = facing.normal,
+                                     .origin = surface.origin,
+                                     .direction = up,
+                                     .time = surface.time,
+                                     .parameter = surface.parameter,
+                                 },
+                                 *tables);
+  }
+  light =
+      light + EscapedLight(*lights, arriving,
+                           {.direction = up, .time = surface.time}, *tables);
+  PixelSums sums;
+  sums.Add(PathSampleOf(light, arriving.wavelengths, FirstSurfaceAt(surface),
+                        *tables));
+  out[threadIdx.x] =
+      std::get<1>(sums.Mean().color.xyz) +
+      (shading.next.has_value() ? shading.next->direction.z() : 0.0F);
 }
 
 }  // namespace umbra::render::backend::integrator

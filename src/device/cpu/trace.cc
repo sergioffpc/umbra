@@ -110,8 +110,8 @@ struct Facing {
 //
 // A transform that mirrors turns a normal over in step 2. That does not
 // matter to a prototype, whose two sides look alike. It matters to a light,
-// which emits from one side. So render::backend::light::EmittingSide turns the
-// normal back first.
+// which emits from one side. So render::backend::light::FacingOf turns the
+// normal back first, and tells the side met.
 template <typename Space>
 Facing FacingOf(RTCScene top, const RTCRayHit& ray_hit, const Ray& ray)
     [[clang::nonblocking]] {
@@ -121,11 +121,14 @@ Facing FacingOf(RTCScene top, const RTCRayHit& ray_hit, const Ray& ray)
       base::bridge::embree::InstanceToWorld<Space>(top, ray_hit.hit.instID[0],
                                                    ray.time);
   if constexpr (std::is_same_v<Space, base::math::Light>) {
-    const base::math::Normalf<base::math::World> emitting =
-        render::backend::light::EmittingSide(to_world, normal);
-    return base::math::Dot(emitting, ray.direction) > 0.0F
-               ? Facing{.normal = -emitting, .side = HitSide::kBack}
-               : Facing{.normal = emitting, .side = HitSide::kFront};
+    const render::backend::light::EmitterFacing facing =
+        render::backend::light::FacingOf(to_world, normal, ray.direction);
+    return {
+        .normal = facing.normal,
+        .side = facing.side == render::backend::light::EmitterSide::kBack
+                    ? HitSide::kBack
+                    : HitSide::kFront,
+    };
   } else {
     const base::math::Normalf<base::math::World> world = to_world(normal);
     return {
