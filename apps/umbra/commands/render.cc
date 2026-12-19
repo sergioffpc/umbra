@@ -18,6 +18,20 @@
 // (apps/umbra/commands/join.h) without exec. The arguments are already
 // read, and the child closes its copies of the listening sockets.
 //
+// One process writes on the terminal while a progress line is drawn in
+// place (apps/umbra/stderr_output.h). So when the parent draws its progress
+// on a terminal, the child writes through it:
+// 1. The parent opens a pipe before the fork. A pipe starts no thread.
+// 2. The child makes the write end its stderr, and closes the read end.
+// 3. The parent closes the write end, and relays the read end from a
+//    thread of its own (apps/umbra/stderr_relay.h). The thread starts after
+//    the fork. It writes each line of the child above the progress line.
+// 4. At the run's end, the parent waits for the child to end, or kills it.
+//    Then it writes what the pipe still holds.
+//
+// Off a terminal, and with -q, no line is drawn in place. The child then
+// inherits the parent's stderr, and both write there.
+//
 // The stop signals reach the run through one global, run_control. A
 // signal handler reaches nothing but a global. The handler counts SIGINT.
 // The coordinator node cancels the run once a second SIGINT follows the first
@@ -32,6 +46,7 @@
 
 #include "commands/render.h"
 
+#include <fcntl.h>
 // sigaction and its flags are POSIX's, which <csignal> does not declare.
 // NOLINTNEXTLINE(modernize-deprecated-headers): see above.
 #include <signal.h>
@@ -39,6 +54,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -63,8 +79,10 @@
 #include "commands/run_plan.h"
 #include "device_listing.h"
 #include "devices.h"
+#include "progress_output.h"
 #include "stats_files.h"
 #include "stats_report.h"
+#include "stderr_relay.h"
 #include "tev.h"
 #include "umbra/base/bridge/mdns/socket.h"
 #include "umbra/base/core/build.h"
@@ -142,7 +160,36 @@ std::expected<Listening, Error> Listen(const ClusterOptions& options) {
   return listening;
 }
 
-// The render node of the fork, as its parent sees it.
+// The two ends of the pipe that carries the stderr of the render node of
+// the fork to its coordinator node.
+struct StderrPipe {
+  // The end that the coordinator node relays.
+  int read = -1;
+  // The end that becomes the render node's stderr.
+  int write = -1;
+};
+
+// Opens the pipe of the render node's stderr, when the coordinator node
+// draws its progress in place, on a terminal. Otherwise there is none, and
+// the render node keeps the stderr it inherits. Neither end outlives an
+// exec. Fails with kUnavailable when the system refuses the pipe.
+std::expected<std::optional<StderrPipe>, Error> OpenStderrPipe() {
+  if (!diagnostics::IsProgressDrawnInPlace()) {
+    return std::nullopt;
+  }
+  std::array<int, 2> ends{};
+  if (pipe2(ends.data(), O_CLOEXEC) != 0) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("cannot open the pipe of the render node's "
+                          "stderr: {}",
+                          std::system_category().message(errno))));
+  }
+  return StderrPipe{.read = ends.front(), .write = ends.back()};
+}
+
+// The render node of the fork, as its parent sees it: the child process,
+// and the relay of its stderr, if the child writes through its parent.
 class ForkedRenderNode {
  public:
   // Holds no child until Adopt.
@@ -151,11 +198,22 @@ class ForkedRenderNode {
   ForkedRenderNode& operator=(const ForkedRenderNode&) = delete;
   ForkedRenderNode(ForkedRenderNode&&) = delete;
   ForkedRenderNode& operator=(ForkedRenderNode&&) = delete;
-  // Kills the child, if it still runs, since it has no run to serve.
+  // Kills the child, if it still runs, since it has no run to serve. The
+  // relay then writes what the child wrote last, as it is destroyed.
   ~ForkedRenderNode() { Kill(); }
 
-  // Takes the forked process `child` as the render node.
-  void Adopt(pid_t child) { child_ = child; }
+  // Takes the forked process `child` as the render node. With `pipe`, the
+  // pipe of the child's stderr, it starts the relay's thread on the read
+  // end. So the caller is the parent, after the fork.
+  void Adopt(pid_t child, const std::optional<StderrPipe>& pipe) {
+    child_ = child;
+    if (pipe.has_value()) {
+      // The write end is the child's alone. The pipe then ends as the
+      // child ends.
+      close(pipe->write);
+      relay_.emplace(pipe->read);
+    }
+  }
 
   // Whether the child may still join the run. It is kGone once the child
   // has ended and is reaped. A child that ends before it joins closes no
@@ -167,8 +225,23 @@ class ForkedRenderNode {
 
   // Waits at most `patience` for the child to end. The child's run is over
   // and its connection closed, so the child ends by itself. Reap kills a
-  // child that takes longer.
+  // child that takes longer. Then the relay, if any, writes what the child
+  // wrote last. Nothing more comes from a child that has ended.
   void Reap(std::chrono::milliseconds patience) {
+    EndWithin(patience);
+    if (relay_.has_value()) {
+      relay_->Finish();
+    }
+  }
+
+ private:
+  // How often EndWithin looks at the child. waitpid has no timeout, so
+  // EndWithin polls with WNOHANG. It runs once per run, and the child ends
+  // within moments of its connection's close.
+  static constexpr std::chrono::milliseconds kReapPoll{10};
+
+  // Waits at most `patience` for the child to end, then kills it.
+  void EndWithin(std::chrono::milliseconds patience) {
     if (child_ < 0) {
       return;
     }
@@ -184,12 +257,6 @@ class ForkedRenderNode {
                     "end; killed");
     Kill();
   }
-
- private:
-  // How often Reap looks at the child. waitpid has no timeout, so Reap
-  // polls with WNOHANG. Reap runs once per run, and the child ends within
-  // moments of its connection's close.
-  static constexpr std::chrono::milliseconds kReapPoll{10};
 
   // Whether the child has ended, or there is none. Reaps an ended child
   // without waiting. An interrupted look answers no, and the next look
@@ -220,6 +287,9 @@ class ForkedRenderNode {
 
   // The child's process id, or -1 for none.
   pid_t child_ = -1;
+  // The relay of the child's stderr, when the child writes through its
+  // parent.
+  std::optional<diagnostics::StderrRelay> relay_;
 };
 
 // Starts the run of `plan` in its run directory, once only the frames can
@@ -506,28 +576,13 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
   return ExitOf(*plan, figures);
 }
 
-// Forks the render node of `request`, unless --devices=none, for the
-// coordinator node that listens on `listening`. In the parent, `child` holds
-// the render node, and the result is none. In the child, the result is the
-// child's exit status, once its run is over. Fails when the system refuses
-// the fork.
-std::expected<std::optional<int>, Error> ForkRenderNode(
-    const RenderRequest& request, Listening& listening,
-    ForkedRenderNode& child) {
-  if (!HasOwnRenderNode(request)) {
-    return std::nullopt;
-  }
-  const pid_t forked = fork();
-  if (forked < 0) {
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("cannot fork the render node: {}",
-                          std::system_category().message(errno))));
-  }
-  if (forked > 0) {
-    child.Adopt(forked);
-    return std::nullopt;
-  }
+// Runs the render node of `request` in the child of the fork, for the
+// coordinator node that listens on `listening`. The child closes what is
+// its parent's: the listening sockets, and the read end of `pipe`, if any.
+// The write end becomes its stderr. Returns the child's exit status, once
+// its run is over.
+int ServeAsForkedChild(const RenderRequest& request, Listening& listening,
+                       const std::optional<StderrPipe>& pipe) {
   const network::transport::Endpoint coordinator_node{
       .address = network::transport::kLoopback,
       .port = listening.listener->port(),
@@ -535,13 +590,55 @@ std::expected<std::optional<int>, Error> ForkRenderNode(
   // The coordinator node's sockets belong to the coordinator node, so the child
   // closes its copies.
   listening.Close();
+  std::optional<int> relayed_stderr;
+  if (pipe.has_value()) {
+    // A read end left open would keep the pipe readable once the parent is
+    // gone. A write would then wait for a reader that never reads.
+    close(pipe->read);
+    relayed_stderr = pipe->write;
+  }
   return ServeForkedRenderNode(request.devices, coordinator_node,
-                               request.cluster.token);
+                               request.cluster.token, relayed_stderr);
+}
+
+// Forks the render node of `request`, unless --devices=none, for the
+// coordinator node that listens on `listening`. The pipe of the child's
+// stderr, if any, opens before the fork (OpenStderrPipe). In the parent,
+// `child` holds the render node, and the result is none. In the child, the
+// result is the child's exit status, once its run is over. Fails when the
+// system refuses the pipe or the fork.
+std::expected<std::optional<int>, Error> ForkRenderNode(
+    const RenderRequest& request, Listening& listening,
+    ForkedRenderNode& child) {
+  if (!HasOwnRenderNode(request)) {
+    return std::nullopt;
+  }
+  const auto pipe = OpenStderrPipe();
+  if (!pipe.has_value()) {
+    return std::unexpected(pipe.error());
+  }
+  const pid_t forked = fork();
+  if (forked < 0) {
+    Error refused(ErrorCode::kUnavailable,
+                  std::format("cannot fork the render node: {}",
+                              std::system_category().message(errno)));
+    if (pipe->has_value()) {
+      close((*pipe)->read);
+      close((*pipe)->write);
+    }
+    return std::unexpected(std::move(refused));
+  }
+  if (forked > 0) {
+    child.Adopt(forked, *pipe);
+    return std::nullopt;
+  }
+  return ServeAsForkedChild(request, listening, *pipe);
 }
 
 // Renders `request`, whose options are read. `global` holds umbra's
 // global options. RenderOn listens, forks the render node, initializes
-// the libraries and coordinates the run. Then it reaps the render node.
+// the libraries and coordinates the run. Then it reaps the render node,
+// and writes what that one wrote last through it.
 // Returns umbra's exit status. In the child of the fork, it returns the
 // child's own exit status.
 int RenderOn(const cli::ParsedCommand& global, const RenderRequest& request) {

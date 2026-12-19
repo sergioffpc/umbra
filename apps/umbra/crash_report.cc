@@ -228,7 +228,7 @@ void WriteReport(int signal, const siginfo_t& info, const ucontext_t& context) {
   // Static, since the alternate stack is small and only one thread reports.
   static Walk walk;
   static ObjectList objects;
-  ReportText text;
+  ReportText text(STDERR_FILENO);
   WriteHeader(text, signal, info, context);
   WalkStack(walk, context);
   text.Append("stack, innermost first:\n");

@@ -397,4 +397,6 @@ void ConfigureProgress(ProgressDisplay display,
   base::diagnostic::SetProgressSink(&sink);
 }
 
+bool IsProgressDrawnInPlace() { return Sink().IsLineDrawn(); }
+
 }  // namespace umbra::diagnostics

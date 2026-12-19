@@ -72,6 +72,12 @@ using MachineReader = base::machine::MachineSample (*)();
 void ConfigureProgress(ProgressDisplay display,
                        MachineReader UMBRA_NULLABLE machine = nullptr);
 
+// Whether the progress is drawn in place, as ConfigureProgress found: it is
+// shown, and stderr is a terminal. The process then keeps its lines on the
+// terminal's last lines, and no other process may write there
+// (stderr_output.h).
+[[nodiscard]] bool IsProgressDrawnInPlace();
+
 }  // namespace umbra::diagnostics
 
 UMBRA_ASSUME_NONNULL_END

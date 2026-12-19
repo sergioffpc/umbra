@@ -60,7 +60,17 @@ Rendering output/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 
 ```
 
 The render node that `umbra render` starts shows no phases. Its coordinator
-node shows the render's progress on the same terminal.
+node shows the render's progress. On a terminal, the coordinator node alone
+writes: two processes that write there move each other's lines. So the
+render node's stderr is a pipe to the coordinator node. The coordinator node
+writes each line that comes through it above the progress lines, whole, as
+it writes its own. That holds for everything the render node writes on
+stderr, a library's own messages included. Off a terminal, and with `-q`,
+nothing is drawn in place, and both processes write on the same stderr.
+
+A coordinator node that dies leaves no one to show its render node's lines.
+The render node then ends as its connection closes, and what it writes
+meanwhile is dropped.
 
 A render ends with its cluster map (see [Clusters](README.md#clusters)). A
 render may wait on something outside umbra: the disk, the network, or the
@@ -795,6 +805,11 @@ The shell says so (`Illegal instruction (core dumped)`). The exit status is
 128 + the signal. A render's run is left failed, and running the render
 again resumes it.
 
+The render node that `umbra render` starts reports its own crash. On a
+terminal, its report takes the pipe to the coordinator node, which shows it
+whole above the progress lines. The coordinator node then says that it lost
+the render node.
+
 ## Where umbra is working
 
 Send SIGUSR1 to a running umbra to see where it is working, such as in a
@@ -836,3 +851,14 @@ In the terminal, Ctrl-\ (SIGQUIT) writes the same report, then ends umbra.
 umbra dies of SIGQUIT, with a core dump, and the shell's exit status
 is 131. Ctrl-\ ends an umbra that no longer answers Ctrl-C. Its report
 tells where umbra hung: copy it into a bug report.
+
+`umbra render` is two processes, and each reports its own threads. The
+first line of a report names its process:
+
+- SIGUSR1 reaches the process it is sent to. `pkill -USR1 -x umbra` reaches
+  both. On a terminal, the report of the render node shows above the
+  progress lines, as its other lines do.
+- Ctrl-\ reaches both. The coordinator node writes its report and dies.
+  Its render node writes its own on the terminal itself, since no one is
+  left to show it. It first waits for the coordinator node to end, five
+  seconds at most, so the two reports follow each other.

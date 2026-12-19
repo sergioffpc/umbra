@@ -17,12 +17,31 @@
 // sends. It also ignores SIGTERM, which a scheduler may send. These
 // signals reach its coordinator node in the same process group. The coordinator
 // node alone decides what the run does.
+//
+// The child of the fork may get a pipe to write through its coordinator
+// node (apps/umbra/commands/join.h). It then does four things, before it
+// writes anything:
+// 1. Keep the terminal, as a copy of the stderr it inherits, for SIGQUIT's
+//    thread stacks. The copy's number is 10 or more. UMBRA_LOG names the
+//    descriptors 2 to 9 (apps/umbra/log_output.h), so no destination of the
+//    log is taken.
+// 2. Make the pipe its stderr, with dup2(2). Every writer of stderr then
+//    takes the pipe, a library's own included.
+// 3. Have the stderr writer ask again what stderr is. The parent may have
+//    asked before the fork, and found a terminal.
+// 4. Ignore SIGPIPE. A write on a pipe with no reader raises it, and its
+//    default action ends the process. Ignored, the write fails with EPIPE.
+//    The writers of stderr drop what they cannot write. So a child whose
+//    coordinator node died goes on to its connection's close, and ends
+//    there.
 
 #include "commands/join.h"
 
+#include <fcntl.h>
 // sigaction and its flags are POSIX's, which <csignal> does not declare.
 // NOLINTNEXTLINE(modernize-deprecated-headers): see above.
 #include <signal.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -49,6 +68,8 @@
 #include "devices.h"
 #include "node_stage.h"
 #include "progress_output.h"
+#include "stderr_output.h"
+#include "thread_stacks.h"
 #include "umbra/base/bridge/mdns/socket.h"
 #include "umbra/base/core/build_info.h"
 #include "umbra/base/core/error.h"
@@ -137,6 +158,39 @@ std::expected<void, Error> IgnoreTerminalSignals() {
                             std::system_category().message(errno))));
     }
   }
+  return {};
+}
+
+// The lowest number of the descriptor that keeps the terminal, a copy of
+// the stderr inherited. UMBRA_LOG names the descriptors below it.
+constexpr int kLowestTerminalCopy = 10;
+
+// Has the child of the fork write through its coordinator node, which
+// relays `pipe`, the write end of a pipe. The pipe becomes stderr, and
+// `pipe` itself is closed. The stderr inherited stays open under another
+// number, for SIGQUIT's thread stacks. SIGPIPE is ignored from then on.
+// Fails with kUnavailable when the system refuses a step. stderr is then
+// the one inherited, and the copy is closed.
+std::expected<void, Error> WriteThroughCoordinatorNode(int pipe) {
+  const int terminal =
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fcntl is variadic.
+      fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, kLowestTerminalCopy);
+  struct sigaction ignored{};
+  ignored.sa_handler = SIG_IGN;
+  sigemptyset(&ignored.sa_mask);
+  if (terminal < 0 || sigaction(SIGPIPE, &ignored, nullptr) != 0 ||
+      dup2(pipe, STDERR_FILENO) < 0) {
+    Error refused(ErrorCode::kUnavailable,
+                  std::format("cannot write through the coordinator node: {}",
+                              std::system_category().message(errno)));
+    if (terminal >= 0) {
+      close(terminal);
+    }
+    return std::unexpected(std::move(refused));
+  }
+  close(pipe);
+  diagnostics::ForgetStderr();
+  WriteQuitStacksTo(terminal);
   return {};
 }
 
@@ -417,16 +471,43 @@ std::expected<network::discovery::Finder, Error> OpenFinder(
 
 // Says on stderr why the render node of the fork did not join its
 // coordinator node. `error` is the dialer's error. A coordinator node that is
-// gone, or that closed the connection, says why itself, on the same stderr. The
-// render node's line is then for debugging alone. Otherwise the coordinator
-// node did not answer in time, or refused the render node. The coordinator node
-// then fails the run, since its render node is gone, and this warning says why.
+// gone, or that closed the connection, says why itself, where the render
+// node's lines show too. The render node's line is then for debugging alone.
+// Otherwise the coordinator node did not answer in time, or refused the render
+// node. The coordinator node then fails the run, since its render node is gone,
+// and this warning says why.
 void ReportNotJoined(const Error& error) {
   if (error.code() == ErrorCode::kPeerGone) {
     UMBRA_LOG_DEBUG(kCluster, "{}", error.message());
     return;
   }
   UMBRA_LOG_WARNING(kCluster, "{}", error.message());
+}
+
+// Starts the child of the fork as a render node, before it reads its
+// devices. The child:
+// 1. writes through its coordinator node, when given `relayed_stderr`
+//    (WriteThroughCoordinatorNode). It does so first, so that everything it
+//    writes takes the pipe;
+// 2. ignores the terminal's signals;
+// 3. hides its progress, which would only repeat its coordinator node's;
+// 4. names oneTBB's pool threads, and initializes the libraries.
+//
+// Fails as each step does.
+std::expected<void, Error> StartForkedRenderNode(
+    std::optional<int> relayed_stderr) {
+  if (relayed_stderr.has_value()) {
+    if (auto relayed = WriteThroughCoordinatorNode(*relayed_stderr);
+        !relayed.has_value()) {
+      return relayed;
+    }
+  }
+  if (auto ignored = IgnoreTerminalSignals(); !ignored.has_value()) {
+    return ignored;
+  }
+  diagnostics::ConfigureProgress(diagnostics::ProgressDisplay::kHidden);
+  base::thread::NameThreadPoolWorkers();
+  return InitializeLibraries();
 }
 
 // The options of `umbra join`: its cluster options, and the cluster's
@@ -498,16 +579,11 @@ int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command) {
 int ServeForkedRenderNode(
     std::string_view devices,
     const network::transport::Endpoint& coordinator_node,
-    const std::optional<network::transport::ClusterToken>& token) {
-  if (auto ignored = IgnoreTerminalSignals(); !ignored.has_value()) {
-    return Failure(ignored.error());
-  }
-  // The coordinator node shows the run's progress on the same terminal. The
-  // render node's own lines would only repeat it.
-  diagnostics::ConfigureProgress(diagnostics::ProgressDisplay::kHidden);
-  base::thread::NameThreadPoolWorkers();
-  if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
-    return Failure(initialized.error());
+    const std::optional<network::transport::ClusterToken>& token,
+    std::optional<int> relayed_stderr) {
+  if (auto started = StartForkedRenderNode(relayed_stderr);
+      !started.has_value()) {
+    return Failure(started.error());
   }
   const auto node = ResolveNodeDevices(devices);
   if (!node.has_value()) {

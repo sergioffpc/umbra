@@ -31,13 +31,27 @@
 // 7. Another process's line. On a terminal, a diagnostic still returns to
 //    the start of the line and clears it, even when this process shows no
 //    progress line:
-//    a. Another process on the same terminal may show its progress line
-//       there, with no newline at its end. An example is the
-//       `umbra render` whose render node this process is.
-//    b. The diagnostic then takes that line whole. The other process draws
-//       its progress line again below it, at its next draw.
+//    a. Another process on the same terminal may show a line there, with no
+//       newline at its end.
+//    b. The diagnostic then takes that line whole.
 //    c. When no line is shown, the cursor is at the start of an empty line.
 //       The clear then changes nothing.
+// 8. One writer for a block. Point 7 holds for a progress line alone.
+//    With lines below it, another process's diagnostic takes the last of
+//    them, and leaves the cursor one line lower. The owner's next redraw
+//    then lands one line low: it leaves a stale progress line above, and
+//    covers the diagnostic. So while a process draws its progress on a
+//    terminal, it alone writes there. An example is `umbra render` and the
+//    render node it forks:
+//    a. The render node's stderr is a pipe to the coordinator node, not
+//       the terminal.
+//    b. The coordinator node relays the pipe: it writes each line of the
+//       render node as a diagnostic of its own (stderr_relay.h).
+//    c. The render node's writer finds no terminal. So it writes its lines
+//       plain, with no carriage return and no clear.
+// 9. What stderr is. The writer asks once whether stderr is a terminal, at
+//    its first diagnostic. ForgetStderr has it ask again, for a process
+//    that points its stderr at another file.
 
 #include "stderr_output.h"
 
@@ -47,6 +61,7 @@
 
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <mutex>
 #include <optional>
@@ -137,12 +152,16 @@ std::optional<std::size_t> UsableColumns() {
   return size.ws_col - std::size_t{1};
 }
 
-// Whether stderr is a terminal, asked once. Only a terminal gives a meaning
-// to a carriage return and the clear of a line.
-bool IsTerminal() {
-  static const bool kTerminal = isatty(STDERR_FILENO) == 1;
-  return kTerminal;
-}
+// What the writer knows of the file that stderr is.
+enum class StderrKind : std::uint8_t {
+  // Nothing: the writer has not asked, or stderr may be another file since.
+  kUnknown,
+  // A terminal, which gives a meaning to a carriage return and the clear of
+  // a line.
+  kTerminal,
+  // A file or a pipe, which keeps every byte as written.
+  kPlain,
+};
 
 // The columns UTF-8 `text` takes: its code points, out of its escape
 // sequences.
@@ -200,6 +219,12 @@ class ProgressLine {
     WriteAll(STDERR_FILENO, output);
   }
 
+  // See ForgetStderr.
+  void ForgetStderr() UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    stderr_ = StderrKind::kUnknown;
+  }
+
   // See DrawProgressLine. The clear after the line erases the tail of a
   // longer line drawn before.
   void Draw(std::string_view line, std::span<const std::string> below)
@@ -234,6 +259,16 @@ class ProgressLine {
   }
 
  private:
+  // Whether stderr is a terminal. Asks the system when the writer does not
+  // know, and keeps the answer.
+  [[nodiscard]] bool IsTerminal() UMBRA_REQUIRES(mutex_) {
+    if (stderr_ == StderrKind::kUnknown) {
+      stderr_ = isatty(STDERR_FILENO) == 1 ? StderrKind::kTerminal
+                                           : StderrKind::kPlain;
+    }
+    return stderr_ == StderrKind::kTerminal;
+  }
+
   // Draws the phase's line, with the suffix, and the lines below it, in
   // place of those shown.
   void Redraw() UMBRA_REQUIRES(mutex_) {
@@ -268,6 +303,8 @@ class ProgressLine {
   // Held for every write, so writes from different threads never
   // interleave.
   std::mutex mutex_;
+  // What stderr is, as far as the writer knows.
+  StderrKind stderr_ UMBRA_GUARDED_BY(mutex_) = StderrKind::kUnknown;
   // The line of the phase drawn, as the phase gave it. It is empty when no
   // line is drawn.
   std::string base_ UMBRA_GUARDED_BY(mutex_);
@@ -321,6 +358,8 @@ void WriteAll(int output, std::string_view text) {
 }
 
 void WriteAboveProgressLine(std::string_view text) { Shown().Write(text); }
+
+void ForgetStderr() { Shown().ForgetStderr(); }
 
 void DrawProgressLine(std::string_view line,
                       std::span<const std::string> below) {

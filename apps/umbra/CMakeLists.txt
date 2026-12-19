@@ -10,12 +10,13 @@ find_package(absl CONFIG REQUIRED)
 
 # How umbra presents the diagnostics base reports: the log's lines, the
 # progress lines and the stderr writer they share
-# (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md). A
+# (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md), and the
+# relay that writes a forked render node's stderr through that writer. A
 # library of its own, so that tests/umbra/ checks the presentation.
 add_library(umbra_app_diagnostics STATIC figure_marks.cc log_output.cc
                                          machine_lines.cc
                                          progress_output.cc
-                                         stderr_output.cc)
+                                         stderr_output.cc stderr_relay.cc)
 target_include_directories(umbra_app_diagnostics PUBLIC
                            "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(umbra_app_diagnostics PUBLIC
