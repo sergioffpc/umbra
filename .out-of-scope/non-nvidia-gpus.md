@@ -12,7 +12,7 @@ Most of that module, though, is OptiX: the pipeline and its programs, the
 acceleration structures and the launch. Only the single-source code
 compiles for both the CPU and CUDA. That code lives in the headers of the
 rendering modules, such as camera rays, the film, the sampler and the
-placeholder pixel. `include/umbra/base/core/single_source.h` defines how it is
+steps of a path. `include/umbra/base/core/single_source.h` defines how it is
 marked. Each other vendor needs a backend of its own:
 
 - **AMD**, through HIP and HIPRT. HIP is close to CUDA, so the
@@ -34,8 +34,8 @@ marked. Each other vendor needs a backend of its own:
 
 Every backend also brings its own dependency stack into the images of both
 architectures. Each backend needs hardware to be tested on, and CI has no
-GPU at all. Each backend follows every change to the integrator, which is a
-placeholder on the GPU. The cost is several times the GPU device's, for
+GPU at all. Each backend follows every change to the integrator, and lays
+out its own wavefront over it. The cost is several times the GPU device's, for
 vendors no user of umbra has asked for.
 
 The module boundary and the single-source code keep the door open. Shading

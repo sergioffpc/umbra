@@ -6,11 +6,11 @@ lays out its paths in memory, and walks them through the wavefront stages, in
 its own way
 (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
 
-- A CPU device renders the path tracer. Its camera rays show the lights they
-  meet. At each surface, a path draws a point on a light. Its BSDF draws a
-  direction for the path to go on. Russian roulette ends the path.
-- A GPU device renders a placeholder: the base color of the first surface each
-  camera ray meets, without any light.
+Every device renders the path tracer. Its camera rays show the lights they
+meet. At each surface, a path draws a point on a light. Its BSDF draws a
+direction for the path to go on. Russian roulette ends the path. A CPU device
+and a GPU device call the same functions of this module, so they render the
+same light.
 
 The module is header-only and single-source. Clang compiles it into the CPU
 devices, and nvcc into the GPU devices' kernels. It is the one rendering
@@ -59,13 +59,10 @@ Public headers (`include/umbra/render/backend/integrator/`):
   `PathSample` that `PathSampleOf` makes of a path's light. It drops a sample that is not finite, whole, and counts it.
   It gives the mean of the samples kept, the value that the film takes, and
   their count.
-- `placeholder.h`: what a GPU device renders. `FirstHit` is what a camera ray
-  meets first. `PlaceholderPixel` gives the sums of a pixel over a batch. It
-  is a template over the trace.
 
-`single_source_check.cu` calls the single-source functions of every rendering
-module from kernels. So nvcc compiles them whenever the GPU module builds.
-Nothing runs the kernels. `single_source.h` of `core` marks the
+The GPU's path tracer calls most single-source functions, so nvcc compiles
+them whenever the GPU module builds. `single_source_check.cu` calls the rest
+from kernels that nothing runs. `single_source.h` of `core` marks the
 single-source functions.
 
 The test support of `tests/render/backend/integrator/` tests the physical

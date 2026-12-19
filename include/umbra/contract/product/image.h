@@ -99,9 +99,7 @@ enum class VarSource : std::uint8_t {
   // (include/umbra/base/colorimetry/colorimetry.h). Radiance is the flux a ray
   // carries per unit projected area and solid angle, in W/(m²·sr) (see
   // include/umbra/render/frontend/delegate/light.h). An alpha follows: the
-  // pixel's coverage. A GPU
-  // device writes the base color of the first hit in its place
-  // (include/umbra/render/backend/integrator/placeholder.h).
+  // pixel's coverage.
   kColor,
   // The distance along the camera ray to the first hit, in meters.
   kDepth,

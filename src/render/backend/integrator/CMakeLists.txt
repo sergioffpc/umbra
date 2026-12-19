@@ -3,8 +3,8 @@
 
 find_package(OpenQMC CONFIG REQUIRED)
 
-# Header-only: direct light and the placeholder integrator. It uses every other
-# rendering module.
+# Header-only: the path tracer's steps, which both devices call. It uses every
+# other rendering module.
 umbra_add_module(
   render/backend/integrator
   DEPENDS
@@ -22,8 +22,8 @@ umbra_add_module(
   render::backend::sampler
   render::backend::spectrum)
 
-# The single-source code, compiled by nvcc too, though nothing runs it yet:
-# a kernel that calls it, built and never linked. std::array's members are
+# The single-source code that no GPU program calls, compiled by nvcc too:
+# kernels that call it, built and never linked. std::array's members are
 # constexpr host functions, which device code calls under
 # --expt-relaxed-constexpr.
 if(UMBRA_GPU_ENABLED)
