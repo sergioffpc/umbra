@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# umbra-unit-identity: no raw integer whose name says an identity, an index
+# or a count of the run. The rule reads members, parameters and return types.
+# It reads an array, a span, a vector and an optional of raw integers too.
+# The names are a frame, a pass, a product, the samples per pixel, an index,
+# an ordinal, a session, a render node and a NUMA node. Use an Index or a
+# Count of its tag, or an enum class identity
+# (docs/adr/0069-quantities-carry-their-unit.md, rule 3). A name says one
+# when one of its words is one of them. A word stands between underscores in
+# snake_case, and is capitalized in CamelCase. A name that also says a unit of
+# its own, such as frame_bytes, is that unit's, and the rule leaves it out.
+# A raw integer that is a position in a container, as Index::Position gives
+# it, is named a position. An error in the modules checks/clang_query.py
+# lists. The other modules are not migrated: umbra-unit-field,
+# umbra-unit-parameter and umbra-unit-return warn of the same names there.
+set traversal IgnoreUnlessSpelledInSource
+set bind-root false
+set output diag
+let integer qualType(hasCanonicalType(builtinType()), isInteger(), unless(hasCanonicalType(booleanType())), unless(isAnyCharacter()))
+let integers qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::array", "::std::span", "::std::vector", "::std::optional"), hasTemplateArgument(0, refersToType(integer))))))
+let raw qualType(anyOf(integer, integers))
+let typed qualType(anyOf(raw, references(raw)))
+let named matchesName("::(([^:]*_)?(frames?|pass|passes|products?|samples_per_pixel|index|indices|ordinals?|sessions?|render_node|numa_node)(_[^:]*)?|[^:]*((Frame|Pass|Product|Index|Indices|Ordinal|Session)(s|es)?|SamplesPerPixel|RenderNode|NumaNode)([^a-z:][^:]*)?)$")
+let united matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent)(s|es)?([^a-z:][^:]*)?)$")
+match fieldDecl(hasType(typed), named, unless(united), unless(isExpansionInSystemHeader())).bind("umbra-unit-identity")
+match parmVarDecl(hasType(typed), named, unless(united), unless(isExpansionInSystemHeader())).bind("umbra-unit-identity")
+match functionDecl(returns(typed), named, unless(united), unless(isImplicit()), unless(isExpansionInSystemHeader())).bind("umbra-unit-identity")

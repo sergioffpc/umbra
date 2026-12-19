@@ -11,14 +11,20 @@ a NOLINT suppresses it:
 
 A suppression without a reason does not count.
 
-The unit rules are umbra-unit-field, umbra-unit-parameter, umbra-unit-return
-and umbra-unit-geometry. They warn instead of failing while some modules
-carry raw numbers for their quantities
+The unit rules are umbra-unit-field, umbra-unit-parameter, umbra-unit-return,
+umbra-unit-geometry and umbra-unit-identity. They warn instead of failing
+while some modules carry raw numbers for their quantities
 (docs/adr/0069-quantities-carry-their-unit.md, rule 10). umbra-unit-geometry
 covers the angles and the lengths. It fails in the migrated modules,
-GEOMETRY_MODULES, whose angles and lengths carry their units. The unit rules
-exempt the bridges of base/bridge/ and the encoders of the wire and of the
-files. A raw number is what those boundaries take.
+GEOMETRY_MODULES, whose angles and lengths carry their units.
+umbra-unit-identity covers the raw integers named for a frame, a pass, a
+product, the samples per pixel, an index, an ordinal, a session, a render
+node or a NUMA node. It fails in IDENTITY_MODULES, whose
+identities, indices and counts are typed, and it replaces the three general
+rules for those declarations there. It says nothing in the other modules,
+where the general rules warn of the same names. The unit rules exempt the
+bridges of base/bridge/ and the encoders of the wire and of the files. A raw
+number is what those boundaries take.
 
 Usage: python3 -m checks.clang_query [-p BUILD_DIR] TU...
 """
@@ -57,19 +63,26 @@ MESSAGES = {
     "number or string; return a Quantity, an Index, a Count or an enum class",
     "umbra-unit-geometry": "raw number named for an angle or a length; use "
     "quantity::Radians, quantity::Meters or math::RayParameter",
+    "umbra-unit-identity": "raw integer named for an identity, an index or a "
+    "count of the run; use an Index or a Count of its tag, or an enum class "
+    "identity",
 }
 # The rule of the angles and the lengths.
 GEOMETRY_RULE = "umbra-unit-geometry"
-# The unit rules. They warn rather than fail, except GEOMETRY_RULE in the
-# migrated modules.
-UNIT_RULES = frozenset(
+# The rule of the identities, the indices and the counts.
+IDENTITY_RULE = "umbra-unit-identity"
+# The rules of every other unit and role. IDENTITY_RULE replaces them, for
+# the declarations it matches, in the modules where it fails.
+GENERAL_RULES = frozenset(
     {
         "umbra-unit-field",
         "umbra-unit-parameter",
         "umbra-unit-return",
-        GEOMETRY_RULE,
     }
 )
+# The unit rules. They warn rather than fail, except GEOMETRY_RULE and
+# IDENTITY_RULE in their migrated modules.
+UNIT_RULES = GENERAL_RULES | {GEOMETRY_RULE, IDENTITY_RULE}
 # The migrated modules: their angles and lengths carry their units, and
 # GEOMETRY_RULE fails in them.
 # The render frontend is migrated whole, with every module of its group.
@@ -93,6 +106,30 @@ GEOMETRY_PATHS = tuple(
 ) + (
     "src/device/pipeline/frame_render.",
     "include/umbra/device/pipeline/frame_render.",
+)
+# The modules whose identities, indices and counts are typed: IDENTITY_RULE
+# fails in them. The devices are migrated whole, with every module of their
+# group.
+IDENTITY_MODULES = (
+    "contract/film",
+    "contract/metric",
+    "contract/pass",
+    "contract/prim",
+    "contract/product",
+    "coordinator/checkpoint",
+    "coordinator/directory",
+    "coordinator/image",
+    "coordinator/run",
+    "device",
+    "network/protocol",
+    "network/service",
+    "network/transport",
+)
+# The directories of those modules' sources and public headers.
+IDENTITY_PATHS = tuple(
+    f"{parent}/{module}/"
+    for module in IDENTITY_MODULES
+    for parent in ("src", "include/umbra")
 )
 # What the unit rules exempt: the bridges, and the encoders of the wire and
 # of the files, where a raw number is what the boundary takes.
@@ -176,14 +213,33 @@ def is_exempt(path: str, rule: str) -> bool:
     return rule in UNIT_RULES and path.startswith(UNIT_EXEMPT)
 
 
+def is_replaced(path: str, rule: str, is_identity: bool) -> bool:
+    """Returns whether another rule speaks for a match.
+
+    One declaration named for an identity matches IDENTITY_RULE and a
+    general rule. IDENTITY_RULE speaks for it in IDENTITY_MODULES, and the
+    general rule in the other modules.
+
+    Args:
+        path: The matched file, relative to the repository root.
+        rule: The rule that matched.
+        is_identity: Whether IDENTITY_RULE matched at the same place.
+    """
+    migrated = path.startswith(IDENTITY_PATHS)
+    if rule == IDENTITY_RULE:
+        return not migrated
+    return rule in GENERAL_RULES and migrated and is_identity
+
+
 def is_warning(failure: report.Failure) -> bool:
     """Returns whether a match warns rather than fails."""
     if failure.rule not in UNIT_RULES:
         return False
-    migrated = failure.file is not None and failure.file.startswith(
-        GEOMETRY_PATHS
-    )
-    return not (failure.rule == GEOMETRY_RULE and migrated)
+    file = failure.file or ""
+    if failure.rule == GEOMETRY_RULE:
+        return not file.startswith(GEOMETRY_PATHS)
+    # is_replaced leaves IDENTITY_RULE only where it fails.
+    return failure.rule != IDENTITY_RULE
 
 
 def partition(
@@ -207,14 +263,24 @@ def violations(output: str) -> set[report.Failure]:
         ``path:line:column: message [rule]``.
     """
     errors = set()
-    for match in MATCH.finditer(output):
-        path = own_path(match.group("file"))
+    matches = [
+        (own_path(match.group("file")), match)
+        for match in MATCH.finditer(output)
+    ]
+    # Where IDENTITY_RULE matched, whether or not a NOLINT suppresses it.
+    identities = {
+        (path, int(match.group("line")), int(match.group("column")))
+        for path, match in matches
+        if match.group("rule") == IDENTITY_RULE
+    }
+    for path, match in matches:
         line = int(match.group("line"))
         rule = match.group("rule")
         column = int(match.group("column"))
         if (
             path is None
             or is_exempt(path, rule)
+            or is_replaced(path, rule, (path, line, column) in identities)
             or is_suppressed(path, line, rule)
         ):
             continue
