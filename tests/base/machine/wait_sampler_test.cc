@@ -443,23 +443,31 @@ std::size_t ThreadsNamed(std::string_view name) {
   return count;
 }
 
+// Returns ThreadsNamed(`name`) once it is `wanted`, or after kPatience. /proc
+// trails the threads both ways. A thread names itself as it starts. A joined
+// thread stays listed until the kernel takes its task out of /proc.
+std::size_t AwaitThreadsNamed(std::string_view name, std::size_t wanted) {
+  const steady_clock::time_point deadline = steady_clock::now() + kPatience;
+  std::size_t count = ThreadsNamed(name);
+  while (count != wanted && steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(milliseconds(1));
+    count = ThreadsNamed(name);
+  }
+  return count;
+}
+
 // The process's own sampler reads the machine's /proc, so it has a source.
 // Its thread, named "wait sampler", runs while a span is open, and is gone
 // once the span closes: the sampler stops with what it measures.
 TEST(ProcessWaitSampler, RunsItsThreadOnlyWhileASpanIsOpen) {
   WaitSampler& sampler = ProcessWaitSampler();
   EXPECT_TRUE(sampler.Read().has_value());
-  EXPECT_EQ(ThreadsNamed("wait sampler"), 0U);
+  EXPECT_EQ(AwaitThreadsNamed("wait sampler", 0), 0U);
   {
     const WaitSampler::Span span(sampler, SamplingPace::kRender);
-    const steady_clock::time_point deadline = steady_clock::now() + kPatience;
-    while (ThreadsNamed("wait sampler") == 0 &&
-           steady_clock::now() < deadline) {
-      std::this_thread::sleep_for(milliseconds(1));
-    }
-    EXPECT_EQ(ThreadsNamed("wait sampler"), 1U);
+    EXPECT_EQ(AwaitThreadsNamed("wait sampler", 1), 1U);
   }
-  EXPECT_EQ(ThreadsNamed("wait sampler"), 0U);
+  EXPECT_EQ(AwaitThreadsNamed("wait sampler", 0), 0U);
 }
 
 }  // namespace
