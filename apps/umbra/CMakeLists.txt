@@ -13,7 +13,7 @@ find_package(absl CONFIG REQUIRED)
 # (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md). A
 # library of its own, so that tests/umbra/ checks the presentation.
 add_library(umbra_app_diagnostics STATIC figure_marks.cc log_output.cc
-                                         machine_lines.cc
+                                         machine_lines.cc node_shares.cc
                                          progress_output.cc
                                          stderr_output.cc)
 target_include_directories(umbra_app_diagnostics PUBLIC

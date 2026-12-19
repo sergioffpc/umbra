@@ -48,10 +48,18 @@
 // The kernel's counters miss a wait on a FUSE mount, virtiofs included. So
 // each resource has a sampled share too: the time the wait sampler caught
 // a thread of umbra's process waiting on such a mount
-// (include/umbra/base/machine/wait_sampler.h). "N% blocked" is the larger of
-// the sampled share and the share above. No counter holds the bytes of
-// such a mount, so a resource with a sampled wait since the phase began is
-// listed too.
+// (include/umbra/base/machine/wait_sampler.h). A process's sampler sees its
+// own threads alone. So the render nodes of the same host count too: the
+// one `umbra render` forks, and any `umbra join` of the machine. Their
+// heartbeats carry what their samplers caught
+// (include/umbra/base/machine/live_waits.h). A render node's share is the
+// growth of its sampled time between its last two heartbeats, over the time
+// between them. "N% blocked" is the largest of the share above, the
+// process's sampled share, and each such render node's share. Shares that
+// may overlap are never added. No counter holds the bytes of such a mount,
+// so a resource with a sampled wait since the phase began, the process's
+// or such a render node's, is listed too. A render node of another host
+// waits on another machine, and changes nothing here.
 //
 // The figures of waiting are marked in reverse video while they hold the
 // phase back (apps/umbra/figure_marks.h). They are "throttled",

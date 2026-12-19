@@ -24,13 +24,17 @@
 //    sampled time grew by. The disk has one source. The network has two,
 //    the mounts and umbra's connections: their bytes add up, and the
 //    larger of their shares blocked stands for both.
-// 2. Skip the resource unless its bytes, or its sampled time, grew from
-//    the phase's first sample to the newest.
-// 3. Divide the bytes by the time between the window's samples. Write the
+// 2. Take the largest share of the newest sample's render nodes of its host
+//    (apps/umbra/node_shares.h). The larger of it and the share of step 1
+//    stands for the resource.
+// 3. Skip the resource unless its bytes, or a sampled time, grew from the
+//    phase's first sample to the newest. A render node first heard after
+//    that sample counts from its first heartbeat.
+// 4. Divide the bytes by the time between the window's samples. Write the
 //    rates that are not zero, after their arrows. Two rates of the same
 //    unit share it: "↓150.0 ↑30.0 MB/s".
-// 4. Add the share of the time blocked, when a source holds it in both
-//    samples.
+// 5. Add the share of the time blocked, when a source holds it in both
+//    samples, or a render node in its last two heartbeats.
 
 #include "machine_lines.h"
 
@@ -51,8 +55,10 @@
 #include <vector>
 
 #include "figure_marks.h"
+#include "node_shares.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/live_waits.h"
 #include "umbra/base/machine/machine_sample.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
@@ -184,12 +190,22 @@ struct Resource {
   // Reads the resource's flow between two samples.
   Flow (*flow)(const MachineSample&, const MachineSample&,
                std::chrono::duration<double>);
+  // The time a render node's sampler caught on the resource.
+  NodeTime node_time;
 };
 
 // The IO resources, in the order the line shows them.
 constexpr std::array kResources = {
-    Resource{.name = "disk", .flow = &DiskFlow},
-    Resource{.name = "network", .flow = &NetworkFlow},
+    Resource{
+        .name = "disk",
+        .flow = &DiskFlow,
+        .node_time = &base::machine::NodeWaits::disk,
+    },
+    Resource{
+        .name = "network",
+        .flow = &NetworkFlow,
+        .node_time = &base::machine::NodeWaits::network,
+    },
 };
 
 // A rate split into its number and its unit: "150.0" and "MB/s".
@@ -670,14 +686,16 @@ std::string IoLine(const SampleWindow& window, FigureMarks& marks) {
     const Flow since_begin = resource.flow(window.first(), newer, phase);
     if (since_begin.in == base::quantity::Bytes(0) &&
         since_begin.out == base::quantity::Bytes(0) &&
-        since_begin.sampled == std::chrono::microseconds(0)) {
+        since_begin.sampled == std::chrono::microseconds(0) &&
+        !HasNodeWaitedSince(window.first(), newer, resource.node_time)) {
       continue;
     }
     if (!line.empty()) {
       line += kSeparator;
     }
-    line += ResourceText(resource.name, resource.flow(older, newer, span), span,
-                         marks);
+    Flow flow = resource.flow(older, newer, span);
+    flow.blocked = Larger(flow.blocked, NodesShare(newer, resource.node_time));
+    line += ResourceText(resource.name, flow, span, marks);
   }
   return line;
 }

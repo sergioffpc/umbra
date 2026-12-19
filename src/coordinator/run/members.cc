@@ -14,10 +14,14 @@
 //    b. A joining render node's join is checked against the coordinator node's
 //       stage identity, and accepted or refused.
 //    c. A joining render node's heartbeat is heard. It beats while it opens
-//       its stage, and stays out of the run.
+//       its stage, and stays out of the run. A heartbeat that does not read
+//       turns it away.
 //    d. A joining render node's leave, or any other message of it, turns
 //       it away.
 //    e. A joining render node that is lost is forgotten.
+//    Every heartbeat's sampled waits, a joining or an accepted render
+//    node's, go on the process's board of waits for the IO line. A render
+//    node that leaves the members leaves that board too.
 // 4. When no connection has anything, Next rests kIdle, and then gives no
 //    event. It polls each connection in turn with a Receive that waits for
 //    nothing. A network::transport::Connection can wait only on itself. A wait
@@ -73,6 +77,7 @@
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/live_waits.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
@@ -126,6 +131,33 @@ std::string JoinOf(const Member& member) {
                      base::diagnostic::Plural(devices, "device", "devices"));
 }
 
+// Puts the sampled waits that `member`'s `heartbeat` carries on the
+// process's board, for the IO line
+// (include/umbra/base/machine/live_waits.h).
+void PostWaits(const Member& member,
+               const network::protocol::NodeHeartbeat& heartbeat) {
+  base::machine::PostLiveWaits(member.figures.number, member.figures.host,
+                               {
+                                   .disk = heartbeat.sampled_disk,
+                                   .network = heartbeat.sampled_network,
+                               },
+                               std::chrono::steady_clock::now());
+}
+
+// Puts the sampled waits on the process's board when `received` is a
+// heartbeat of the accepted `member` that reads. The run reads the rest of
+// the heartbeat, and faults one that does not read.
+void PostHeartbeatWaits(const Member& member,
+                        const network::transport::Received& received) {
+  if (received.kind != MessageKind::kHeartbeat) {
+    return;
+  }
+  if (const auto heartbeat = network::protocol::ReadHeartbeat(received.payload);
+      heartbeat.has_value()) {
+    PostWaits(member, *heartbeat);
+  }
+}
+
 }  // namespace
 
 std::string Member::Name() const {
@@ -159,6 +191,7 @@ Members::~Members() {
   }
   for (const std::unique_ptr<Member>& member : members_) {
     member->link.control->Close();
+    base::machine::ForgetLiveWaits(member->figures.number);
   }
 }
 
@@ -249,6 +282,7 @@ MemberEvent Members::Lost(std::size_t position) {
     };
   }
   UMBRA_LOG_WARNING(kCluster, "Lost {} before it joined", member.Name());
+  base::machine::ForgetLiveWaits(member.figures.number);
   members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(position));
   return {};
 }
@@ -257,6 +291,7 @@ MemberEvent Members::Received(std::size_t position,
                               const network::transport::Received& received) {
   Member& member = *members_.at(position);
   if (member.state == Member::State::kAccepted) {
+    PostHeartbeatWaits(member, received);
     return {
         .kind = MemberEvent::Kind::kMessage,
         .member = &member,
@@ -296,8 +331,8 @@ MemberEvent Members::Joining(std::size_t position,
     return {};
   }
   if (received.kind == MessageKind::kHeartbeat) {
-    // A render node beats while it opens its stage. It stays out of the run.
-    return {};
+    // A render node beats while it opens its stage, and stays out of the run.
+    return HearJoining(position, received);
   }
   if (received.kind != MessageKind::kReady) {
     std::string reason =
@@ -317,6 +352,20 @@ MemberEvent Members::Joining(std::size_t position,
   return Join(position, *std::move(ready));
 }
 
+MemberEvent Members::HearJoining(
+    std::size_t position, const network::transport::Received& heartbeat) {
+  const Member& member = *members_.at(position);
+  const auto heard = network::protocol::ReadHeartbeat(heartbeat.payload);
+  if (!heard.has_value()) {
+    UMBRA_LOG_WARNING(kCluster, "Turned {} away: {}", member.Name(),
+                      heard.error().message());
+    TurnAway(position, std::string(heard.error().message()));
+    return {};
+  }
+  PostWaits(member, *heard);
+  return {};
+}
+
 MemberEvent Members::Join(std::size_t position,
                           network::protocol::NodeReady ready) {
   Member& member = *members_.at(position);
@@ -334,6 +383,7 @@ MemberEvent Members::Join(std::size_t position,
       !sent.has_value()) {
     UMBRA_LOG_WARNING(kCluster, "Lost {} as it joined: {}", member.Name(),
                       sent.error().message());
+    base::machine::ForgetLiveWaits(member.figures.number);
     members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(position));
     return {};
   }
@@ -378,6 +428,7 @@ void Members::TurnAway(std::size_t position, std::string reason) {
       .reason = std::move(reason),
   });
   member.link.control->Close();
+  base::machine::ForgetLiveWaits(member.figures.number);
   members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(position));
 }
 
@@ -420,6 +471,7 @@ void Members::Remove(Member& member) {
   member.state = Member::State::kGone;
   member.link.control->Close();
   base::machine::ForgetLiveDevices(member.figures.number);
+  base::machine::ForgetLiveWaits(member.figures.number);
 }
 
 void Members::Beat(const std::stop_token& stop) {

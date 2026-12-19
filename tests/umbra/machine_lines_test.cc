@@ -12,6 +12,9 @@
 //   source;
 // - the larger of a resource's share blocked and its sampled share, for the
 //   disk and for the network;
+// - the largest of those and the sampled shares of the render nodes of the
+//   machine, never their sum, and no share of a render node of another
+//   host;
 // - a resource left out until it has had traffic, or a sampled wait, since
 //   the phase began;
 // - the window of the last second, over a ring of samples;
@@ -38,6 +41,7 @@
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/identity/network.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/live_waits.h"
 #include "umbra/base/machine/machine_sample.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
@@ -49,10 +53,13 @@ using std::chrono::microseconds;
 using std::chrono::milliseconds;
 using ::umbra::base::machine::CpuCounters;
 using ::umbra::base::machine::DeviceMemory;
+using ::umbra::base::machine::HeardWaits;
 using ::umbra::base::machine::IoCounters;
 using ::umbra::base::machine::LiveDevice;
+using ::umbra::base::machine::LiveWaits;
 using ::umbra::base::machine::MachineSample;
 using ::umbra::base::machine::MemoryCounters;
+using ::umbra::base::machine::NodeWaits;
 using ::umbra::base::machine::Slowdown;
 using ::umbra::base::quantity::Fraction;
 using ::umbra::diagnostics::FigureMarks;
@@ -117,7 +124,8 @@ MachineSample At(milliseconds after) {
           .cpu = {},
           .memory = {},
           .devices = {},
-          .host = {}};
+          .host = {},
+          .node_waits = {}};
 }
 
 TEST(IoLine, ShowsEachResourceWithItsRatesAndItsShareBlocked) {
@@ -325,6 +333,121 @@ TEST(IoLine, ShowsAResourceIdleInTheLastSecondAtZero) {
   }
 
   EXPECT_EQ(IoLine(window), "disk 0.0 B/s, 0% blocked");
+}
+
+// A render node `id` of host `host`, whose sampler caught `before` on the
+// disk at the heartbeat a second before `heard`, and `latest` at `heard`.
+// It caught nothing on the network. Its first heartbeat was the one before.
+LiveWaits NodeWaited(std::string_view host, std::uint32_t id,
+                     milliseconds before, milliseconds latest,
+                     Clock::time_point heard) {
+  const NodeWaits then{.disk = before, .network = microseconds(0)};
+  return {
+      .node = base::identity::HostName(std::string(host)),
+      .render_node = base::identity::RenderNodeId{id},
+      .latest = {.waits = {.disk = latest, .network = microseconds(0)},
+                 .heard = heard},
+      .before =
+          HeardWaits{.waits = then, .heard = heard - std::chrono::seconds(1)},
+      .first = then,
+  };
+}
+
+// A render node of the machine, first heard after the phase began, waited
+// half of the second between its last two heartbeats on the disk. The
+// process waited on nothing and moved no byte. The disk shows the render
+// node's share.
+TEST(IoLine, TheDiskShowsTheShareOfARenderNodeOfTheMachine) {
+  MachineSample first = At(milliseconds(0));
+  first.host = base::identity::HostName("render-01");
+  first.disk = Sampled(Io(500, 0, microseconds(0)), microseconds(0));
+  MachineSample last = At(milliseconds(1000));
+  last.host = first.host;
+  last.disk = Sampled(Io(500, 0, microseconds(0)), microseconds(0));
+  last.node_waits = {NodeWaited("render-01", 1, milliseconds(100),
+                                milliseconds(600), last.time)};
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(IoLine(window), "disk 0.0 B/s, " + Marked("50% blocked"));
+}
+
+// The process's own sampled share is 30% and a render node's of the machine
+// is 50%. The two may overlap, so the line shows the larger, not their sum.
+TEST(IoLine, TakesTheLargerOfTheProcesssShareAndARenderNodesNeverTheSum) {
+  MachineSample first = At(milliseconds(0));
+  first.host = base::identity::HostName("render-01");
+  first.disk = Sampled(Io(0, 0, microseconds(0)), microseconds(0));
+  first.node_waits = {NodeWaited("render-01", 1, milliseconds(0),
+                                 milliseconds(100), first.time)};
+  MachineSample last = At(milliseconds(1000));
+  last.host = first.host;
+  last.disk = Sampled(Io(1'000'000, 0, microseconds(0)), microseconds(300'000));
+  last.node_waits = {NodeWaited("render-01", 1, milliseconds(100),
+                                milliseconds(600), last.time)};
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(IoLine(window), "disk ↓1.0 MB/s, " + Marked("50% blocked"));
+}
+
+// With several render nodes of the machine, the largest share stands for
+// them all: 45% against 20%.
+TEST(IoLine, TakesTheLargestShareOfTheRenderNodesOfTheMachine) {
+  MachineSample first = At(milliseconds(0));
+  first.host = base::identity::HostName("render-01");
+  MachineSample last = At(milliseconds(1000));
+  last.host = first.host;
+  last.node_waits = {
+      NodeWaited("render-01", 1, milliseconds(0), milliseconds(200), last.time),
+      NodeWaited("render-01", 2, milliseconds(0), milliseconds(450), last.time),
+  };
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(IoLine(window), "disk 0.0 B/s, " + Marked("45% blocked"));
+}
+
+// A render node of another machine waits on that machine's disk. The line
+// is the same as without it: the disk's PSI share alone, and no network.
+TEST(IoLine, ARenderNodeOfAnotherHostChangesNothing) {
+  MachineSample first = At(milliseconds(0));
+  first.host = base::identity::HostName("render-01");
+  first.disk = Io(0, 0, microseconds(0));
+  MachineSample last = At(milliseconds(1000));
+  last.host = first.host;
+  last.disk = Io(1'000'000, 0, microseconds(100'000));
+  SampleWindow without(first);
+  without.Add(last);
+  last.node_waits = {NodeWaited("render-02", 1, milliseconds(0),
+                                milliseconds(900), last.time)};
+  last.node_waits.front().latest.waits.network = milliseconds(800);
+  SampleWindow with(first);
+  with.Add(last);
+
+  EXPECT_EQ(IoLine(with), "disk ↓1.0 MB/s, 10% blocked");
+  EXPECT_EQ(IoLine(with), IoLine(without));
+}
+
+// A render node at its first heartbeat has no share yet, and one whose
+// sampler has no source has none at all. Neither shows a resource.
+TEST(IoLine, ARenderNodeWithoutTwoTimesShowsNothing) {
+  MachineSample first = At(milliseconds(0));
+  first.host = base::identity::HostName("render-01");
+  MachineSample last = At(milliseconds(1000));
+  last.host = first.host;
+  LiveWaits once =
+      NodeWaited("render-01", 1, milliseconds(0), milliseconds(0), last.time);
+  once.before = std::nullopt;
+  LiveWaits without_source =
+      NodeWaited("render-01", 2, milliseconds(0), milliseconds(0), last.time);
+  without_source.latest.waits = {.disk = std::nullopt, .network = std::nullopt};
+  without_source.first = without_source.latest.waits;
+  last.node_waits = {once, without_source};
+  SampleWindow window(first);
+  window.Add(last);
+
+  EXPECT_EQ(IoLine(window), "");
 }
 
 // The rates are over the last second: the window drops the samples older

@@ -247,6 +247,12 @@ class Members {
   // message. Gives kJoined when it accepts the render node.
   [[nodiscard]] MemberEvent Joining(
       std::size_t position, const network::transport::Received& received);
+  // Hears `heartbeat`, which the joining render node at `position` of
+  // members_ sent while it opens its stage. Puts its sampled waits on the
+  // process's board. Turns the render node away when the heartbeat does not
+  // read.
+  [[nodiscard]] MemberEvent HearJoining(
+      std::size_t position, const network::transport::Received& heartbeat);
   // Accepts the joining render node at `position`, which sent `ready`. Refuses
   // it when its stage identity is not the coordinator node's.
   [[nodiscard]] MemberEvent Join(std::size_t position,

@@ -94,6 +94,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/network.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/live_waits.h"
 #include "umbra/base/machine/machine_sample.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/network/discovery/cluster.h"
@@ -142,8 +143,10 @@ bool HasTraceThreshold(const LogSettings& settings) {
 // connections' counters are the sums over this process's connections: to its
 // render nodes, the forked one included, or to its coordinator node. The render
 // devices are those on the board: every render node's for the coordinator node,
-// and its own for a render node. The host is the name a render node of this
-// machine takes, which picks the machine's GPU devices among them.
+// and its own for a render node. The render nodes' sampled waits are those
+// their heartbeats carried: none on a render node. The host is the name a
+// render node of this machine takes, which picks the machine's GPU devices
+// and render nodes among them.
 umbra::base::machine::MachineSample ReadMachine() {
   // The sampler finds its files at the first read, on the progress's
   // thread.
@@ -163,6 +166,7 @@ umbra::base::machine::MachineSample ReadMachine() {
   };
   sample.devices = umbra::base::machine::ReadLiveDevices();
   sample.host = kHost;
+  sample.node_waits = umbra::base::machine::ReadLiveWaits();
   return sample;
 }
 
