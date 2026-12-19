@@ -102,6 +102,7 @@
 #include <vector>
 
 #include "micro.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/build_info.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -329,9 +330,9 @@ std::string FileSystemOf(const std::filesystem::path& directory) {
 // it).
 void AddUmbraContext() {
   const umbra::base::core::BuildInfo build = umbra::base::core::GetBuildInfo();
-  benchmark::AddCustomContext("umbra_version",
-                              std::string(umbra::base::core::Version()));
-  benchmark::AddCustomContext("umbra_commit", std::string(build.commit));
+  const umbra::base::core::Build this_build = umbra::base::core::ThisBuild();
+  benchmark::AddCustomContext("umbra_version", this_build.version);
+  benchmark::AddCustomContext("umbra_commit", this_build.commit);
   benchmark::AddCustomContext("umbra_build_type",
                               std::string(build.build_type));
   benchmark::AddCustomContext("umbra_arch", std::string(build.arch));

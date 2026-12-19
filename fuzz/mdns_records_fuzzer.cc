@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -38,13 +39,13 @@
 #include "fuzz.h"
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/network.h"
 
 namespace umbra::fuzz {
 namespace {
 
 using base::bridge::mdns::AData;
 using base::bridge::mdns::Instance;
-using base::bridge::mdns::Ipv4Address;
 using base::bridge::mdns::Message;
 using base::bridge::mdns::MessageKind;
 using base::bridge::mdns::Record;
@@ -114,9 +115,9 @@ const T* UMBRA_NULLABLE FirstOf(const Message& message, std::string_view name) {
 }
 
 // The addresses of the A records of `message` named `host`, in order.
-std::vector<Ipv4Address> AddressesOf(const Message& message,
-                                     std::string_view host) {
-  std::vector<Ipv4Address> addresses;
+std::vector<base::quantity::Ipv4Address> AddressesOf(const Message& message,
+                                                     std::string_view host) {
+  std::vector<base::quantity::Ipv4Address> addresses;
   for (const Record& record : message.records) {
     if (const auto* address = std::get_if<AData>(&record.data);
         address != nullptr && record.name == host) {
@@ -144,7 +145,7 @@ std::optional<Instance> FirstInstance(const Message& message) {
     return Instance{
         .service_type = std::string(kServiceType),
         .name = *std::move(name),
-        .host = *std::move(host),
+        .host = base::quantity::HostName(*std::move(host)),
         .port = srv->port,
         .addresses = AddressesOf(message, srv->target),
         .txt = txt != nullptr ? txt->entries : std::vector<TxtEntry>{},
@@ -176,7 +177,7 @@ void RoundTrip(const Instance& instance) {
   const auto decoded = base::bridge::mdns::Decode(*encoded);
   Require(decoded.has_value(), "an announcement decodes");
   const std::string name = instance.name + "." + std::string(kServiceType);
-  const std::string host = instance.host + std::string(kLocalSuffix);
+  const std::string host = std::format("{}{}", instance.host, kLocalSuffix);
   const auto* srv = FirstOf<SrvData>(*decoded, name);
   Require(srv != nullptr && srv->port == instance.port && srv->target == host,
           "an announcement gives back its instance's port and host");
