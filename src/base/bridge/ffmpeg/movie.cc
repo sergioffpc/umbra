@@ -83,6 +83,7 @@ extern "C" {
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::bridge::ffmpeg {
 namespace {
@@ -108,8 +109,8 @@ constexpr int kChromaticityDenominator = 50000;
 // A luminance is stored in steps of 1/10000 cd/m², or 0.0001 cd/m².
 constexpr int kLuminanceDenominator = 10000;
 
-// PQ's peak, in cd/m².
-constexpr double kPqPeak = 10000.0;
+// The greatest luminance a PQ signal encodes.
+constexpr quantity::Nits<double> kPqPeak(10000.0);
 
 // libaom's greatest cq-level, as FFmpeg accepts it. The least is 0.
 constexpr std::int32_t kMaxQuality = 63;
@@ -271,20 +272,21 @@ std::expected<void, Error> CheckMetadata(const MovieSpec& spec) {
   const bool are_chromaticities =
       std::ranges::all_of(display.primaries, IsChromaticity) &&
       IsChromaticity(display.white_point);
-  if (!are_chromaticities || display.min_luminance < 0.0 ||
+  if (!are_chromaticities || display.min_luminance < quantity::Nits<double>() ||
       display.min_luminance >= display.max_luminance ||
       display.max_luminance > kPqPeak) {
     return std::unexpected(Invalid(
         spec.file, std::format("the mastering display, from {} to {} cd/m², "
                                "is not a display PQ can describe",
-                               display.min_luminance, display.max_luminance)));
+                               display.min_luminance.Value(),
+                               display.max_luminance.Value())));
   }
   const ContentLightLevel& light = spec.content_light_level;
   if (light.max_frame_average_light_level > light.max_content_light_level) {
-    return std::unexpected(
-        Invalid(spec.file, std::format("MaxFALL {} is above MaxCLL {}",
-                                       light.max_frame_average_light_level,
-                                       light.max_content_light_level)));
+    return std::unexpected(Invalid(
+        spec.file, std::format("MaxFALL {} is above MaxCLL {}",
+                               light.max_frame_average_light_level.Value(),
+                               light.max_content_light_level.Value())));
   }
   return {};
 }
@@ -312,10 +314,11 @@ int AddMasteringDisplay(AVCodecParameters& parameters,
       StepsOf(display.white_point.x, kChromaticityDenominator);
   metadata->white_point[1] =
       StepsOf(display.white_point.y, kChromaticityDenominator);
+  // FFmpeg takes a luminance in cd/m², as a fraction.
   metadata->min_luminance =
-      StepsOf(display.min_luminance, kLuminanceDenominator);
+      StepsOf(display.min_luminance.Value(), kLuminanceDenominator);
   metadata->max_luminance =
-      StepsOf(display.max_luminance, kLuminanceDenominator);
+      StepsOf(display.max_luminance.Value(), kLuminanceDenominator);
   metadata->has_primaries = 1;
   metadata->has_luminance = 1;
   // On success the side data owns the metadata.
@@ -339,8 +342,9 @@ int AddContentLightLevel(AVCodecParameters& parameters,
   if (metadata == nullptr) {
     return AVERROR(ENOMEM);
   }
-  metadata->MaxCLL = light.max_content_light_level;
-  metadata->MaxFALL = light.max_frame_average_light_level;
+  // FFmpeg takes both levels in whole cd/m².
+  metadata->MaxCLL = light.max_content_light_level.Value();
+  metadata->MaxFALL = light.max_frame_average_light_level.Value();
   if (av_packet_side_data_add(
           &parameters.coded_side_data, &parameters.nb_coded_side_data,
           AV_PKT_DATA_CONTENT_LIGHT_LEVEL, metadata, size, 0) == nullptr) {

@@ -19,6 +19,7 @@ umbra_add_bridge(
   DEPENDS
   base::core
   base::diagnostic
+  base::quantity
   LINK
   ${umbra_ffmpeg_libraries})
 target_include_directories(umbra_base_bridge_ffmpeg SYSTEM PRIVATE

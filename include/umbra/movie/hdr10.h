@@ -66,14 +66,15 @@
 
 #include "umbra/base/bridge/ffmpeg/movie.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::movie {
 
-// The luminance of the PQ signal `signal`, in cd/m² from 0 to 10000. The
+// The luminance of the PQ signal `signal`, from 0 to 10000 cd/m². The
 // signal lies in [0, 1], and PqDecode clamps a signal outside that range.
-[[nodiscard]] float PqDecode(float signal);
+[[nodiscard]] base::quantity::Nits<float> PqDecode(float signal);
 
 // A picture's three planes of 10-bit limited-range samples, as
 // base::bridge::ffmpeg::Picture views them. Y′ is at full size. Cb and Cr are
@@ -118,10 +119,10 @@ class LightLevels {
   [[nodiscard]] base::bridge::ffmpeg::ContentLightLevel Measured() const;
 
  private:
-  // The greatest light level of a pixel so far, in cd/m².
-  double max_content_ = 0.0;
-  // The greatest mean light level of a picture so far, in cd/m².
-  double max_frame_average_ = 0.0;
+  // The greatest light level of a pixel so far.
+  base::quantity::Nits<double> max_content_;
+  // The greatest mean light level of a picture so far.
+  base::quantity::Nits<double> max_frame_average_;
 };
 
 }  // namespace umbra::movie

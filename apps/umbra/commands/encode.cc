@@ -23,6 +23,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/movie/encode.h"
 #include "umbra/render/frontend/session/session.h"
@@ -87,8 +88,8 @@ void LogEncoded(const std::filesystem::path& file,
                 const umbra::movie::Encoded& encoded) {
   UMBRA_LOG_INFO(
       kFfmpeg,
-      "Encoded {} in {}: {} frames of {} at {} fps, {}×{}, MaxCLL {} cd/m², "
-      "MaxFALL {} cd/m², {}",
+      "Encoded {} in {}: {} frames of {} at {} fps, {}×{}, MaxCLL {:cd/m²}, "
+      "MaxFALL {:cd/m²}, {}",
       file.string(), base::diagnostic::FormatDuration(encoded.time),
       base::diagnostic::FormatCount(encoded.written.pictures), sequence.layer,
       RateText(sequence.frame_rate), sequence.size.at(0), sequence.size.at(1),

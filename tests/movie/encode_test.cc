@@ -47,6 +47,7 @@
 #include "umbra/base/bridge/ocio/ocio.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::movie {
 namespace {
@@ -459,7 +460,8 @@ TEST_F(EncodeTest, MeasuresTheLightOfTheFrames) {
   ASSERT_TRUE(bright.has_value()) << bright.error().message();
 
   const auto& levels = dim->light_level;
-  EXPECT_GT(levels.max_content_light_level, 0);
+  EXPECT_GT(levels.max_content_light_level,
+            base::quantity::Nits<std::uint16_t>());
   EXPECT_EQ(levels.max_frame_average_light_level,
             levels.max_content_light_level);
   EXPECT_GT(bright->light_level.max_content_light_level,
@@ -477,8 +479,10 @@ TEST_F(EncodeTest, MeasuresNoLightInBlackFrames) {
   const auto encoded = Encode(*sequence, PathOf("black.mp4"));
 
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
-  EXPECT_EQ(encoded->light_level.max_content_light_level, 0);
-  EXPECT_EQ(encoded->light_level.max_frame_average_light_level, 0);
+  EXPECT_EQ(encoded->light_level.max_content_light_level,
+            base::quantity::Nits<std::uint16_t>());
+  EXPECT_EQ(encoded->light_level.max_frame_average_light_level,
+            base::quantity::Nits<std::uint16_t>());
 }
 
 // The display window outside the data window is black. A data window of a
@@ -525,7 +529,8 @@ TEST_F(EncodeTest, EncodesADataWindowOutsideThePictureAsBlack) {
   const auto encoded = Encode(*sequence, PathOf("outside.mp4"));
 
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
-  EXPECT_EQ(encoded->light_level.max_content_light_level, 0);
+  EXPECT_EQ(encoded->light_level.max_content_light_level,
+            base::quantity::Nits<std::uint16_t>());
 }
 
 // A failure leaves no file behind. A frame removed after ReadSequence makes

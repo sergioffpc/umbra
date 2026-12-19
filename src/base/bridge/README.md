@@ -167,8 +167,9 @@ and configuration (`ffmpeg.h`). It writes a movie (`movie.h`) in three steps:
    movie's file.
 
 `umbra::movie` computes the pictures and the metadata that the bridge
-writes. umbra links FFmpeg as its shared LGPL libraries: libavcodec,
-libavformat and libavutil. It links libaom through libavcodec
+writes. The metadata's luminances are `quantity::Nits`, and the bridge hands
+FFmpeg their cd/m². umbra links FFmpeg as its shared LGPL libraries:
+libavcodec, libavformat and libavutil. It links libaom through libavcodec
 (`docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md`).
 
 ## Formats and network
