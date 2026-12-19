@@ -106,6 +106,8 @@ constexpr std::uint16_t kClassInFlush = MDNS_CLASS_IN | MDNS_CACHE_FLUSH;
 
 // `ttl` as the library takes a TTL: a count of seconds in 32 bits.
 std::uint32_t SecondsOf(std::chrono::seconds ttl) {
+  UMBRA_EXPECTS(std::in_range<std::uint32_t>(ttl.count()),
+                "a TTL fits the 32 bits of a record");
   return static_cast<std::uint32_t>(ttl.count());
 }
 

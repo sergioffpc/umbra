@@ -105,11 +105,7 @@ IoFigures IoMeter::Read() const {
 
 IoMeter::Sample IoMeter::Take(const std::string& pressure_path) {
   Sample sample{
-      // The kernel counts the stall in µs.
-      .stalled = internal::PsiSomeTotal(pressure_path)
-                     .transform([](std::uint64_t count) {
-                       return std::chrono::microseconds(count);
-                     }),
+      .stalled = internal::PsiSomeTotal(pressure_path),
       .major_faults = 0,
       .read_blocks = 0,
       .written_blocks = 0,

@@ -51,6 +51,7 @@
 #include <atomic>
 #include <bit>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -75,10 +76,9 @@ constexpr std::array kFatalSignals = {
 // of 10 ms. The 200 steps make two seconds.
 constexpr int kWaitSteps = 200;
 
-// How long a report may take before its watchdog ends the process anyway,
-// in seconds. The report may wait for a dlopen in another thread
-// (stack_trace.h).
-constexpr unsigned kWatchdogSeconds = 10;
+// How long a report may take before its watchdog ends the process anyway.
+// The report may wait for a dlopen in another thread (stack_trace.h).
+constexpr std::chrono::seconds kWatchdog{10};
 
 // Whether a thread has claimed the report. The first thread that reports
 // sets it. It is global, since the handler reaches nothing but globals.
@@ -247,15 +247,16 @@ void EndReport(int /*alarm*/) {
   RaiseDefault(reported_signal.load(std::memory_order_acquire));
 }
 
-// Arms SIGALRM to end the process with `signal` in kWatchdogSeconds. The
-// alarm fires only if the report has not ended the process by then.
+// Arms SIGALRM to end the process with `signal` in kWatchdog. The alarm
+// fires only if the report has not ended the process by then.
 void StartWatchdog(int signal) {
   reported_signal.store(signal, std::memory_order_release);
   struct sigaction action{};
   action.sa_handler = EndReport;
   sigemptyset(&action.sa_mask);
   sigaction(SIGALRM, &action, nullptr);
-  alarm(kWatchdogSeconds);
+  // alarm takes its time as whole seconds.
+  alarm(static_cast<unsigned>(kWatchdog.count()));
 }
 
 // Waits up to two seconds for the reporting thread to end the process.

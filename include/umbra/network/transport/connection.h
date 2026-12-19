@@ -282,14 +282,17 @@ class Connection {
   // See ConnectionFigures.
   std::atomic<std::uint64_t> sent_bytes_{0};
   // See ConnectionFigures.
+  // NOLINTNEXTLINE(umbra-unit-time): std::atomic sums a count.
   std::atomic<std::int64_t> send_nanoseconds_{0};
   // See ConnectionFigures.
   std::atomic<std::uint64_t> received_messages_{0};
   // See ConnectionFigures.
   std::atomic<std::uint64_t> received_bytes_{0};
   // See ConnectionFigures.
+  // NOLINTNEXTLINE(umbra-unit-time): std::atomic sums a count.
   std::atomic<std::int64_t> receive_nanoseconds_{0};
   // See ConnectionFigures.
+  // NOLINTNEXTLINE(umbra-unit-time): std::atomic sums a count.
   std::atomic<std::int64_t> stalled_nanoseconds_{0};
 };
 
