@@ -72,6 +72,8 @@ void PutIo(WireWriter& out, const base::machine::IoFigures& figures) {
   out.Put(figures.written_bytes);
   PutOptional(out, figures.network_read_bytes);
   PutOptional(out, figures.network_written_bytes);
+  PutOptionalTime(out, figures.sampled_disk_blocked);
+  PutOptionalTime(out, figures.sampled_network_blocked);
 }
 
 base::machine::IoFigures GetIo(WireReader& wire) {
@@ -82,6 +84,8 @@ base::machine::IoFigures GetIo(WireReader& wire) {
   figures.written_bytes = wire.Get<std::uint64_t>();
   figures.network_read_bytes = GetOptional<std::uint64_t>(wire);
   figures.network_written_bytes = GetOptional<std::uint64_t>(wire);
+  figures.sampled_disk_blocked = GetOptionalTime(wire);
+  figures.sampled_network_blocked = GetOptionalTime(wire);
   return figures;
 }
 

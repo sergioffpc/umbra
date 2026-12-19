@@ -16,8 +16,8 @@
 // Sizes and counts are integers, and times are seconds as numbers. A
 // field's name gives its unit (`…_bytes`, `seconds`). A blocked time is
 // null when the PSI of umbra's cgroup could not be read, and the network
-// bytes when the machine has no NFS or SMB mount
-// (include/umbra/base/machine/io_wait.h).
+// bytes when the machine has no NFS or SMB mount. A sampled time is null
+// when the wait sampler has no source (include/umbra/base/machine/io_wait.h).
 
 #pragma once
 

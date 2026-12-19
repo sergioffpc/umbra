@@ -76,8 +76,14 @@ Value HostCopiesOf(const HostCopyStatistics& bytes) {
   };
 }
 
+// Returns `time` as a number of seconds, or null without it.
+Value SecondsOrNull(const std::optional<PhaseTime>& time) {
+  return time.has_value() ? SecondsOf(*time) : Value();
+}
+
 // Returns the members of the IO of a phase that reads or writes a file: its
-// time blocked, its major faults, its block bytes and its network bytes.
+// time blocked, its major faults, its block bytes, its network bytes, and
+// the times sampled on FUSE mounts of the disk and of the network.
 Object IoMembersOf(const base::machine::IoFigures& figures) {
   return Object{
       {.name = "blocked_seconds", .value = BlockedOf(figures)},
@@ -91,6 +97,14 @@ Object IoMembersOf(const base::machine::IoFigures& figures) {
       {
           .name = "network_written_bytes",
           .value = CountOrNull(figures.network_written_bytes),
+      },
+      {
+          .name = "sampled_disk_blocked_seconds",
+          .value = SecondsOrNull(figures.sampled_disk_blocked),
+      },
+      {
+          .name = "sampled_network_blocked_seconds",
+          .value = SecondsOrNull(figures.sampled_network_blocked),
       },
   };
 }
