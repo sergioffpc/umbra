@@ -177,9 +177,7 @@ std::expected<T, Error> Whole(const WireReader& wire, T value,
 // shares busy, throttled and taken by others, as doubles.
 void PutLiveFigures(WireWriter& out,
                     const base::machine::LiveFigures& figures) {
-  PutOptional(out, figures.waited.transform([](std::chrono::nanoseconds time) {
-    return std::int64_t{time.count()};
-  }));
+  PutOptionalDuration(out, figures.waited);
   PutOptionalBytes(out, figures.memory_used);
   PutOptionalBytes(out, figures.memory_total);
   PutOptional(out,
@@ -212,8 +210,7 @@ std::optional<base::quantity::Fraction> GetShare(WireReader& wire) {
 // read.
 base::machine::LiveFigures GetLiveFigures(WireReader& wire) {
   base::machine::LiveFigures figures;
-  figures.waited = GetOptional<std::int64_t>(wire).transform(
-      [](std::int64_t count) { return std::chrono::nanoseconds(count); });
+  figures.waited = GetOptionalDuration(wire);
   figures.memory_used = GetOptionalBytes(wire);
   figures.memory_total = GetOptionalBytes(wire);
   const std::optional<std::uint8_t> slowdown = GetOptional<std::uint8_t>(wire);
@@ -262,7 +259,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   }
   out.PutString(join.identity.color_config.source);
   out.PutString(join.identity.color_config.sha1);
-  out.Put<std::int64_t>(join.load_time.count());
+  PutDuration(out, join.load_time);
   return SendWritten(connection, MessageKind::kJoin, out);
 }
 
@@ -316,7 +313,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   PutProduct(out, block.product);
   out.Put(block.passes.first);
   out.Put(block.passes.end);
-  out.Put(block.film_interval.count());
+  PutDuration(out, block.film_interval);
   return SendWritten(connection, MessageKind::kBlock, out);
 }
 
@@ -474,7 +471,7 @@ std::expected<NodeJoin, Error> ReadJoin(std::span<const std::byte> payload) {
   }
   join.identity.color_config.source = wire.GetString();
   join.identity.color_config.sha1 = wire.GetString();
-  join.load_time = std::chrono::nanoseconds(wire.Get<std::int64_t>());
+  join.load_time = GetDuration(wire);
   return Whole(wire, std::move(join), MessageKind::kJoin);
 }
 
@@ -536,12 +533,14 @@ std::expected<PassBlock, Error> ReadBlock(std::span<const std::byte> payload) {
   block.product = GetProduct(wire);
   block.passes.first = wire.Get<std::uint32_t>();
   block.passes.end = wire.Get<std::uint32_t>();
-  block.film_interval = std::chrono::duration<double>(wire.Get<double>());
-  // T must be a finite number above 0. Otherwise the render node would
-  // send a film after every batch, or never.
+  const std::chrono::nanoseconds film_interval = GetDuration(wire);
+  block.film_interval = film_interval;
+  // T must be above 0, and a time that a count of nanoseconds holds. The
+  // largest count stands for a longer T, an infinite one among them.
+  // Otherwise the render node would send a film after every batch, or never.
   if (block.passes.end < block.passes.first ||
-      !(block.film_interval.count() > 0.0) ||
-      !std::isfinite(block.film_interval.count())) {
+      film_interval <= std::chrono::nanoseconds::zero() ||
+      film_interval == std::chrono::nanoseconds::max()) {
     wire.Fail();
   }
   return Whole(wire, block, MessageKind::kBlock);

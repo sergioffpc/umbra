@@ -59,6 +59,8 @@ The encoding does not depend on how a compiler lays out a struct. So a
 coordinator node and its render nodes may be of different architectures,
 amd64 and arm64. Every field is a number of fixed width, an enum, a string
 or an array. Every struct crosses member by member. The planes of a
-partial film cross where they lie, as their bytes.
+partial film cross where they lie, as their bytes. Every duration crosses
+as its nanoseconds, a signed count of 64 bits
+(`docs/adr/0057-the-protocol-has-no-version-of-its-own.md`).
 
 The tests are in `tests/network/protocol/`.
