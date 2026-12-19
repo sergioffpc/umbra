@@ -184,7 +184,7 @@ summary. The command exits 0 whatever the verdicts, and 1 only when a run
 cannot be read. `forge clean` keeps the results. `forge clean --all`
 removes them with the build trees.
 
-CI's `bench` job runs in the `nightly` and `release` profiles (see
+CI's `bench-umbra` job runs in the `nightly` and `release` profiles (see
 [Continuous integration](../docs/maintaining.md#continuous-integration)).
 Those are the nightly run on `develop`, a release or hotfix pull request
 into `main`, and the dispatched runs of both profiles. It runs on no pull

@@ -1076,7 +1076,7 @@ Review checks these rules; no tool does.
 umbra's C++ teaches the rendering theory it implements
 (docs/adr/0020-code-teaches-rendering-theory.md, revised by
 docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md). Review
-checks these rules; the `descriptions` job checks only that every file has a
+checks these rules; the `lint-cpp` job checks only that every file has a
 description block. How to write the prose is in [Writing](#writing).
 
 - **Reader.** The reader knows modern C++. They know nothing of computer
@@ -1422,8 +1422,8 @@ and the same step, plain:
     out. The GPU module, which needs a GPU, is reported apart
     (`gpu-summary.txt`).
   - `python3 -m forge coverage --summary` prints the coverage per module.
-  - CI's `coverage` job runs both in the nightly run on `develop`, for
-    information only.
+  - CI's `coverage-umbra` job runs both in the nightly run on `develop`,
+    for information only.
 - A tested source file gets one test file under `tests/<group>/<module>/`,
   mirroring the module tree. A module's tests build into one executable,
   `build/<preset>/tests/<group>/<module>/umbra_<group>_<module>_tests`, such
@@ -1533,8 +1533,8 @@ and the same step, plain:
   has tests of its own. They are unittest modules `*_test.py` in
   `apps/penumbra/tests/`. `python3 -m forge check --penumbra` runs them
   against penumbra's pinned dependencies, installed in
-  `build/penumbra/site-packages`. CI's `penumbra` job runs them on every
-  pull request that changes penumbra, and in the nightly run.
+  `build/penumbra/site-packages`. CI's `check-penumbra` job runs them on
+  every pull request that changes penumbra, and in the nightly run.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
   no tests: use validates it. The validators of `checks/` are infrastructure
   too.
@@ -1839,16 +1839,17 @@ share their validators (in `checks/`) with CI, so local feedback matches CI:
   release or hotfix branch.
 - **pre-push** validates branch names and rejects unsigned commits. It then
   checks what the new commits change, those on no branch of the remote
-  yet. `python3 -m forge ci --changes` gives the kinds of their files, and
-  each kind selects checks:
+  yet. Each file takes the checks of the components that name its path, as
+  in CI (see [Continuous
+  integration](docs/maintaining.md#continuous-integration)):
   - the shared validators, on every changed file;
-  - pylint on every Python file, when one is `python`;
-  - actionlint on every workflow, when one is `workflows`;
-  - a debug build and every test (`python3 -m forge check`), when one is
-    `cpp`.
+  - pylint on every Python file, when one needs `lint-python`;
+  - actionlint on every workflow, when one needs `lint-workflows`;
+  - a debug build and every test (`python3 -m forge check`), when one needs
+    `check-umbra-debug`.
 
-  The build is skipped when the commits change only documentation, Python
-  or workflows. It is also skipped when the tree of every pushed commit
+  The build is skipped when no changed file needs it, such as documents,
+  most of `forge/` and `checks/`, or workflows other than `ci.yml`. It is also skipped when the tree of every pushed commit
   passed it already. A build and test that pass on a clean working tree
   record the tree of HEAD in `.git/umbra-checked-trees`. A clean tree has
   nothing changed, staged or untracked. Pushing the same tree again then
@@ -1962,36 +1963,39 @@ A pull request keeps the documents in step with the code it changes:
   - Rewrite the reference images with
     `python3 -m forge check --references`, and look at each before
     committing it.
-  - The `title-and-description` check fails a pull request that changes a
+  - The `ci-title-and-description` check fails a pull request that changes a
     reference image its description does not name. It fails a title that
     is not a Conventional Commit too.
   - Editing the title or the description runs that check again, and no
     other. The builds neither run again nor stop.
 
-Every pull request must pass the checks the rulesets require: conventions,
-title-and-description, image, third-party and `gate`. conventions checks
-the branch name, the commits and the image pin. `gate` passes only when the
-jobs the pull request needs passed or were skipped (see
-[Continuous integration](docs/maintaining.md#continuous-integration)).
-CI runs these checks, by event:
+Every pull request must pass the checks the rulesets require: `ci-gate`
+and `ci-title-and-description`. `ci-gate` passes only when the jobs the
+pull request needs passed or were skipped, `ci-conventions` among them,
+which checks the branch name, the commits and the image pin (see
+[Continuous integration](docs/maintaining.md#continuous-integration)). A
+change runs only the checks of the components it touches: a change of
+documents runs `lint-docs` alone. CI runs these checks, by event:
 
-- **A pull request into `develop`** needs lint, which checks the formatting
-  and the target graph too, penumbra's tests, and the debug build with
-  every test. They run on amd64, on what the pull request changes. No
-  sanitizer runs.
+- **A pull request into `develop`** needs the lint jobs of the kinds of
+  file it changes (`lint-cpp`, `lint-python`, `lint-workflows` and
+  `lint-docs`), penumbra's tests, and the debug build with every test. They
+  run on amd64, on what the pull request changes. No sanitizer runs.
 - **A push to `develop` or `main`** runs the debug build with every test,
-  on amd64 and arm64.
-- **The nightly run on `develop`** runs every check. On both
-  architectures, it runs every test in the debug build, in the release
-  build and under ASan, TSan and RTSan. It lints every file on both too,
-  and builds the release image. It also runs penumbra's tests, coverage,
-  bench, repeatable, fuzz and vulnerabilities. A night that fails opens an
+  on amd64 and arm64, when the merge changes a component that needs it.
+- **The nightly run on `develop`** runs every check, on a night when
+  `develop` holds more than documents since the last night that passed. On
+  both architectures, it runs every test in the debug build, in the release
+  build and under ASan, TSan and RTSan. It lints every file, and builds the
+  release images. It also runs penumbra's tests, coverage, bench, the
+  repeatable build, fuzz and vulnerabilities. A night that fails opens an
   issue labelled `nightly`. The issue names the failed jobs and the commits
   since the last night that passed.
 - **A release or hotfix pull request into `main`** needs every job of CI:
-  `gate` then waits for the checks of the nightly run and for release. Its
-  ruleset requires release and release-image on both architectures by name
-  too.
+  `ci-gate` then waits for the checks of the nightly run and for
+  `release-branch`. Its ruleset requires `release-branch`, and
+  `release-umbra-image` and `release-penumbra-image` on both architectures,
+  by name too.
 
 ## Releases
 
