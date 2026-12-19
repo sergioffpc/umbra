@@ -418,9 +418,9 @@ TEST(ResponderTest, DefendsItsNameAgainstAProbeWithinAQuarterSecond) {
 
 // Returns a query for the PTR records of `_umbra._tcp.local.` that lists a
 // known answer (section 7.1). The known answer is the PTR record that
-// points at the instance, with `ttl` seconds left. The full TTL of the
-// record is 4500 s.
-Message QueryKnowing(std::uint32_t ttl) {
+// points at the instance, with `ttl` left. The full TTL of the record is
+// 4500 s.
+Message QueryKnowing(std::chrono::seconds ttl) {
   Message query = Question(std::string(kServiceType), RecordType::kPtr);
   query.records.push_back({
       .section = Section::kAnswer,
@@ -439,8 +439,8 @@ TEST(ResponderTest, DoesNotAnswerAQueryThatKnowsTheAnswer) {
   Announced announced = Announce(7);
   const Clock::time_point asked = LastSent(announced) + seconds(5);
 
-  static_cast<void>(
-      announced.responder.Receive(QueryKnowing(4500), kRivalAddress, asked));
+  static_cast<void>(announced.responder.Receive(QueryKnowing(seconds(4500)),
+                                                kRivalAddress, asked));
 
   EXPECT_EQ(announced.responder.Deadline(), Clock::time_point::max());
   EXPECT_FALSE(announced.responder.Poll(asked + seconds(1)).has_value());
@@ -454,8 +454,8 @@ TEST(ResponderTest, AnswersAQueryWhoseKnownAnswerIsStale) {
   Announced announced = Announce(7);
   const Clock::time_point asked = LastSent(announced) + seconds(5);
 
-  static_cast<void>(
-      announced.responder.Receive(QueryKnowing(2000), kRivalAddress, asked));
+  static_cast<void>(announced.responder.Receive(QueryKnowing(seconds(2000)),
+                                                kRivalAddress, asked));
 
   const Clock::time_point due = announced.responder.Deadline();
   EXPECT_LE(due, asked + milliseconds(120));

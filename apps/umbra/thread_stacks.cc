@@ -92,6 +92,7 @@
 #include <atomic>
 #include <bit>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -114,9 +115,8 @@ namespace {
 // The most threads a report lists. The report counts the rest.
 constexpr std::size_t kMaxThreads = 256;
 
-// How long the reporter waits for every thread to answer, in all, in
-// nanoseconds. That is three seconds.
-constexpr std::int64_t kAnswerWait = 3'000'000'000;
+// How long the reporter waits for every thread to answer, in all.
+constexpr std::chrono::nanoseconds kAnswerWait = std::chrono::seconds(3);
 
 // How often the reporter looks for answers, every millisecond.
 constexpr timespec kAnswerStep{.tv_sec = 0, .tv_nsec = 1'000'000};
@@ -196,11 +196,13 @@ std::string_view SignalName(int signal) {
   return signal == SIGQUIT ? "SIGQUIT" : "SIGUSR1";
 }
 
-// The monotonic clock, in nanoseconds.
-std::int64_t Now() {
+// The monotonic clock's time. clock_gettime is safe in a signal handler,
+// and gives seconds and nanoseconds.
+std::chrono::nanoseconds Now() {
   timespec now{};
   clock_gettime(CLOCK_MONOTONIC, &now);
-  return (static_cast<std::int64_t>(now.tv_sec) * 1'000'000'000) + now.tv_nsec;
+  return std::chrono::seconds(now.tv_sec) +
+         std::chrono::nanoseconds(now.tv_nsec);
 }
 
 // The thread ID that `name`, an entry of /proc/self/task, gives. Returns
@@ -373,7 +375,7 @@ bool HasEveryThreadAnswered() {
 // Waits up to kAnswerWait for every asked thread to answer. Then moves the
 // requests left unanswered back to idle.
 void AwaitAnswers() {
-  const std::int64_t deadline = Now() + kAnswerWait;
+  const std::chrono::nanoseconds deadline = Now() + kAnswerWait;
   while (!HasEveryThreadAnswered() && Now() < deadline) {
     nanosleep(&kAnswerStep, nullptr);
   }

@@ -96,6 +96,8 @@
 
 #pragma once
 
+#include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -272,9 +274,9 @@ struct Record {
   Section section = Section::kAnswer;
   // The name the record belongs to, written as Question::name is.
   std::string name;
-  // How long a cache may keep the record, in seconds. A TTL of 0 withdraws
-  // it.
-  std::uint32_t ttl = 0;
+  // How long a cache may keep the record: its TTL, which the message holds
+  // in whole seconds. A TTL of 0 withdraws it.
+  std::chrono::seconds ttl{};
   // The record's type and data.
   std::variant<PtrData, SrvData, AData, TxtData> data;
 };

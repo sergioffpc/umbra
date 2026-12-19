@@ -48,6 +48,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -96,15 +97,20 @@ constexpr std::size_t kMaxTxtString = 255;
 constexpr std::size_t kMaxNameText = 4096;
 // The most TXT strings Decode reads from one record. It drops the rest.
 constexpr std::size_t kMaxTxtEntries = 64;
-// The TTL of the records that name a host, SRV and A, in seconds (RFC 6762,
-// section 10).
-constexpr std::uint32_t kHostTtl = 120;
-// The TTL of the other records, PTR and TXT, in seconds: 75 minutes.
-constexpr std::uint32_t kOtherTtl = 4500;
+// The TTL of the records that name a host, SRV and A (RFC 6762, section
+// 10).
+constexpr std::chrono::seconds kHostTtl{120};
+// The TTL of the other records, PTR and TXT: 75 minutes.
+constexpr std::chrono::seconds kOtherTtl{4500};
 // The class of every record: Internet.
 constexpr std::uint16_t kClassIn = MDNS_CLASS_IN;
 // The class of a unique record: Internet, with the cache-flush bit.
 constexpr std::uint16_t kClassInFlush = MDNS_CLASS_IN | MDNS_CACHE_FLUSH;
+
+// `ttl` as the library takes a TTL: a count of seconds in 32 bits.
+std::uint32_t SecondsOf(std::chrono::seconds ttl) {
+  return static_cast<std::uint32_t>(ttl.count());
+}
 
 // Whether a message announces its records or withdraws them.
 enum class Lifetime : std::uint8_t {
@@ -269,7 +275,7 @@ class Writer {
   // `rclass` with TTL `ttl`. When `txt` is empty, the record holds one
   // empty string.
   void Txt(std::string_view name, std::span<const TxtEntry> txt,
-           std::uint16_t rclass, std::uint32_t ttl);
+           std::uint16_t rclass, std::chrono::seconds ttl);
 
   // Returns the message written, or an error when it outgrew the buffer.
   std::expected<std::vector<std::byte>, Error> Finish() && {
@@ -304,7 +310,8 @@ class Writer {
   }
 
   // Writes the TXT record of `name` holding one empty string.
-  void EmptyTxt(std::string_view name, std::uint16_t rclass, std::uint32_t ttl);
+  void EmptyTxt(std::string_view name, std::uint16_t rclass,
+                std::chrono::seconds ttl);
 
   // The message: kMaxMessageSize bytes, until Finish trims it.
   std::vector<std::byte> buffer_;
@@ -315,7 +322,7 @@ class Writer {
 };
 
 void Writer::Txt(std::string_view name, std::span<const TxtEntry> txt,
-                 std::uint16_t rclass, std::uint32_t ttl) {
+                 std::uint16_t rclass, std::chrono::seconds ttl) {
   if (position_ == nullptr) {
     return;
   }
@@ -338,22 +345,22 @@ void Writer::Txt(std::string_view name, std::span<const TxtEntry> txt,
                     },
             },
         .rclass = rclass,
-        .ttl = ttl,
+        .ttl = SecondsOf(ttl),
     });
   }
-  position_ = mdns_answer_add_txt_record(buffer_.data(), buffer_.size(),
-                                         position_, records.data(),
-                                         records.size(), rclass, ttl, &names_);
+  position_ = mdns_answer_add_txt_record(
+      buffer_.data(), buffer_.size(), position_, records.data(), records.size(),
+      rclass, SecondsOf(ttl), &names_);
 }
 
 void Writer::EmptyTxt(std::string_view name, std::uint16_t rclass,
-                      std::uint32_t ttl) {
+                      std::chrono::seconds ttl) {
   const mdns_record_t record{
       .name = StringOf(name),
       .type = MDNS_RECORDTYPE_TXT,
       .data = {},
       .rclass = rclass,
-      .ttl = ttl,
+      .ttl = SecondsOf(ttl),
   };
   position_ = mdns_answer_add_record_header(buffer_.data(), buffer_.size(),
                                             position_, record, &names_);
@@ -372,20 +379,20 @@ void Writer::EmptyTxt(std::string_view name, std::uint16_t rclass,
 // The PTR record of `service_type` that points at `names.instance`. The
 // record is shared, so it never has the cache-flush bit.
 mdns_record_t PtrRecord(std::string_view service_type, const Names& names,
-                        std::uint32_t ttl) {
+                        std::chrono::seconds ttl) {
   return {
       .name = StringOf(service_type),
       .type = MDNS_RECORDTYPE_PTR,
       .data = {.ptr = {.name = StringOf(names.instance)}},
       .rclass = kClassIn,
-      .ttl = ttl,
+      .ttl = SecondsOf(ttl),
   };
 }
 
 // The SRV record of `names.instance`: `port` on `names.host`. Its priority
 // and weight are 0, since it is the only server of the name.
 mdns_record_t SrvRecord(const Names& names, Port port, std::uint16_t rclass,
-                        std::uint32_t ttl) {
+                        std::chrono::seconds ttl) {
   return {
       .name = StringOf(names.instance),
       .type = MDNS_RECORDTYPE_SRV,
@@ -400,13 +407,13 @@ mdns_record_t SrvRecord(const Names& names, Port port, std::uint16_t rclass,
                   },
           },
       .rclass = rclass,
-      .ttl = ttl,
+      .ttl = SecondsOf(ttl),
   };
 }
 
 // The A record of `names.host` for `address`.
 mdns_record_t ARecord(const Names& names, Ipv4Address address,
-                      std::uint16_t rclass, std::uint32_t ttl) {
+                      std::uint16_t rclass, std::chrono::seconds ttl) {
   sockaddr_in socket_address{};
   socket_address.sin_family = AF_INET;
   socket_address.sin_addr.s_addr = std::bit_cast<in_addr_t>(address.octets);
@@ -415,7 +422,7 @@ mdns_record_t ARecord(const Names& names, Ipv4Address address,
       .type = MDNS_RECORDTYPE_A,
       .data = {.a = {.addr = socket_address}},
       .rclass = rclass,
-      .ttl = ttl,
+      .ttl = SecondsOf(ttl),
   };
 }
 
@@ -435,8 +442,10 @@ std::expected<std::vector<std::byte>, Error> EncodeResponse(
   }
   const bool announce = lifetime == Lifetime::kAnnounce;
   const std::uint16_t unique = announce ? kClassInFlush : kClassIn;
-  const std::uint32_t host_ttl = announce ? kHostTtl : 0;
-  const std::uint32_t other_ttl = announce ? kOtherTtl : 0;
+  const std::chrono::seconds host_ttl =
+      announce ? kHostTtl : std::chrono::seconds::zero();
+  const std::chrono::seconds other_ttl =
+      announce ? kOtherTtl : std::chrono::seconds::zero();
   // The A records belong to the host name, which the machine may own
   // through another responder. So they go without the cache-flush bit, and
   // a goodbye never withdraws them.
@@ -632,7 +641,8 @@ std::expected<std::optional<Record>, Error> ReadRecord(Reader& reader,
     return std::unexpected(Malformed("a record runs past the end"));
   }
   const std::uint16_t type = ReadU16(reader.bytes, reader.offset);
-  const std::uint32_t ttl = ReadU32(reader.bytes, reader.offset + 4);
+  // A message holds a TTL as 32 bits of seconds.
+  const std::chrono::seconds ttl(ReadU32(reader.bytes, reader.offset + 4));
   const std::size_t length = ReadU16(reader.bytes, reader.offset + 8);
   reader.offset += kRecordFixedSize;
   if (reader.bytes.size() - reader.offset < length) {

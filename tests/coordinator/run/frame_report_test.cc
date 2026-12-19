@@ -80,9 +80,9 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   node.measures.films = 3;
   node.measures.received_bytes = 3U * 64U * kKiB;
   node.measures.rate = static_cast<double>(passes * devices) / 30.0;
-  node.measures.film_interval_seconds = 12.0;
-  node.measures.film_seconds = 0.25;
-  node.measures.folding_seconds = 0.05;
+  node.measures.film_interval = std::chrono::duration<double>(12.0);
+  node.measures.film_cost = std::chrono::duration<double>(0.25);
+  node.measures.folding_cost = std::chrono::duration<double>(0.05);
   node.figures = figures;
   return node;
 }
@@ -298,7 +298,8 @@ TEST(FrameReportTest, AFilmIntervalHeldAtTheLongestFires) {
   FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
   report.run_frames = 24;
-  report.render_nodes.front().measures.film_seconds = 2.0;
+  report.render_nodes.front().measures.film_cost =
+      std::chrono::duration<double>(2.0);
   report.render_nodes.front().measures.film_interval_held =
       FilmIntervalOf(PhaseTime(2.0), 4);
   const std::vector<contract::metric::Hint> hints = ReportHints(report);

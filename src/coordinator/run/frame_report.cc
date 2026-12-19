@@ -214,15 +214,14 @@ std::optional<contract::metric::Hint> FilmIntervalHintOf(
     const RenderNodeFrame& node, std::uint64_t frames) {
   const NodeMeasures& measures = node.measures;
   if (!measures.film_interval_held.has_value() ||
-      !measures.film_seconds.has_value()) {
+      !measures.film_cost.has_value()) {
     return std::nullopt;
   }
   const FilmInterval& held = *measures.film_interval_held;
   return contract::metric::FilmIntervalHint({
       .render_node = node.host,
-      .film = contract::metric::PhaseTime(*measures.film_seconds),
-      .fold =
-          contract::metric::PhaseTime(measures.folding_seconds.value_or(0.0)),
+      .film = *measures.film_cost,
+      .fold = measures.folding_cost.value_or(contract::metric::PhaseTime()),
       .wanted = held.wanted,
       .render_nodes = held.render_nodes,
       .longest = kLongestFilmInterval,
@@ -428,14 +427,14 @@ Object MeasuresOf(const RenderNodeFrame& node) {
       {.name = "passes_returned", .value = measures.passes_returned},
       {
           .name = "film_interval_seconds",
-          .value = measures.film_interval_seconds.has_value()
-                       ? Value(*measures.film_interval_seconds)
+          .value = measures.film_interval.has_value()
+                       ? Value(measures.film_interval->count())
                        : Value(),
       },
       {
           .name = "film_seconds",
-          .value = measures.film_seconds.has_value()
-                       ? Value(*measures.film_seconds)
+          .value = measures.film_cost.has_value()
+                       ? Value(measures.film_cost->count())
                        : Value(),
       },
   };

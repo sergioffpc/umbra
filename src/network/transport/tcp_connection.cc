@@ -9,7 +9,7 @@
 //
 // WriteSome sends what the socket's buffer takes. When the buffer is full,
 // WriteSome polls until it has room, as long as it takes, then sends again.
-// It polls a slice of kStallSliceMs at a time, and counts each slice's wait
+// It polls a slice of kStallSlice at a time, and counts each slice's wait
 // as a stall. So a stall shows in the figures while it lasts.
 // A Close in another thread shuts the socket down. That ends the poll, and
 // the next send fails. MSG_NOSIGNAL turns a peer that closed into an error.
@@ -90,7 +90,7 @@ constexpr int kOn = 1;
 
 // The longest a send waits for room in one poll, before it counts the wait
 // as a stall and polls again.
-constexpr int kStallSliceMs = 100;
+constexpr std::chrono::milliseconds kStallSlice{100};
 
 // The seconds a connection is idle before TCP keepalive sends its first
 // probe. Keepalive is the backstop under the heartbeats
@@ -149,6 +149,7 @@ Endpoint ToEndpoint(const sockaddr_in& address) {
 
 // The milliseconds poll waits for `wait`, rounded up. A wait of less than a
 // millisecond then still waits.
+// NOLINTNEXTLINE(umbra-unit-time): poll takes its timeout as an int.
 int PollMilliseconds(std::chrono::nanoseconds wait) {
   const auto milliseconds =
       std::chrono::ceil<std::chrono::milliseconds>(wait).count();
@@ -156,16 +157,16 @@ int PollMilliseconds(std::chrono::nanoseconds wait) {
       milliseconds, 0, std::numeric_limits<int>::max()));
 }
 
-// Waits at most `milliseconds` for `events` on `socket`. Returns whether
+// Waits at most `wait` for `events` on `socket`. Returns whether
 // something happened: one of the events, an error or a hang-up. Returns the
 // errno when the poll fails. The function retries an interrupted wait for the
 // whole time, so a signal may lengthen the wait.
 std::expected<bool, int> HasEventWithin(int socket,
                                         decltype(pollfd::events) events,
-                                        int milliseconds) {
+                                        std::chrono::nanoseconds wait) {
   pollfd ready{.fd = socket, .events = events, .revents = 0};
   for (;;) {
-    const int count = poll(&ready, 1, milliseconds);
+    const int count = poll(&ready, 1, PollMilliseconds(wait));
     if (count >= 0) {
       return count > 0;
     }
@@ -278,7 +279,7 @@ std::expected<void, Error> SizeBuffers(int socket) {
 // Waits at most `timeout` for the connect of `socket` in progress. Returns
 // its errno, 0 when it connected, or ETIMEDOUT when the time runs out.
 int AwaitConnect(int socket, std::chrono::milliseconds timeout) {
-  const auto ready = HasEventWithin(socket, POLLOUT, PollMilliseconds(timeout));
+  const auto ready = HasEventWithin(socket, POLLOUT, timeout);
   if (!ready.has_value()) {
     return ready.error();
   }
@@ -352,7 +353,7 @@ std::expected<Port, Error> Listen(int socket, const Endpoint& where) {
 
 std::expected<bool, Error> IsReadableWithin(int socket,
                                             std::chrono::nanoseconds wait) {
-  const auto ready = HasEventWithin(socket, POLLIN, PollMilliseconds(wait));
+  const auto ready = HasEventWithin(socket, POLLIN, wait);
   if (!ready.has_value()) {
     return std::unexpected(SocketError("poll", ready.error()));
   }
@@ -467,7 +468,7 @@ std::expected<std::size_t, Error> TcpConnection::WriteSome(
       return std::unexpected(SocketError("send", errno));
     }
     const auto stall_start = std::chrono::steady_clock::now();
-    const auto room = HasEventWithin(socket_, POLLOUT, kStallSliceMs);
+    const auto room = HasEventWithin(socket_, POLLOUT, kStallSlice);
     CountStall(std::chrono::steady_clock::now() - stall_start);
     if (!room.has_value()) {
       return std::unexpected(SocketError("poll", room.error()));

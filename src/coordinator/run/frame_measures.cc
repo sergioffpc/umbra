@@ -110,11 +110,11 @@ void FrameMeasures::StartTaking(const Member& member) {
                           .link = connection.link(),
                           .measures = {},
                           .rated_passes = 0,
-                          .rated_seconds = 0.0,
-                          .interval_seconds = 0.0,
+                          .rated = {},
+                          .intervals = {},
                           .blocks = 0,
-                          .film_seconds = 0.0,
-                          .fold_seconds = 0.0,
+                          .film_costs = {},
+                          .fold_costs = {},
                           .films_timed = 0,
                           .heard = (*pace_->clock)(),
                           .open = Open::kYes,
@@ -135,18 +135,19 @@ void FrameMeasures::StopTaking(const Member& member, Taking& taking) {
         link->segments_retransmitted - before.segments_retransmitted;
     measures.receive_buffer_ceiling = link->receive_buffer_ceiling;
   }
-  if (taking.rated_seconds > 0.0) {
+  if (taking.rated > std::chrono::duration<double>::zero()) {
+    // A rate is passes per second.
     measures.rate =
-        static_cast<double>(taking.rated_passes) / taking.rated_seconds;
+        static_cast<double>(taking.rated_passes) / taking.rated.count();
   }
   if (taking.blocks > 0) {
-    measures.film_interval_seconds =
-        taking.interval_seconds / static_cast<double>(taking.blocks);
+    measures.film_interval =
+        taking.intervals / static_cast<double>(taking.blocks);
   }
   if (taking.films_timed > 0) {
     const auto films = static_cast<double>(taking.films_timed);
-    measures.film_seconds = taking.film_seconds / films;
-    measures.folding_seconds = taking.fold_seconds / films;
+    measures.film_cost = taking.film_costs / films;
+    measures.folding_cost = taking.fold_costs / films;
   }
   taking.open = Open::kNo;
 }
@@ -188,7 +189,7 @@ void FrameMeasures::Heard(const Member& member,
 
 void FrameMeasures::CountInterval(Taking& taking,
                                   const FilmInterval& interval) {
-  taking.interval_seconds += interval.interval.count();
+  taking.intervals += interval.interval;
   ++taking.blocks;
   NoteHeld(taking, interval);
 }
@@ -216,7 +217,7 @@ void FrameMeasures::Measure(const Member& member,
   pace_->rates[{member.figures.number, product_frame.figures.product}] = rate;
   Taking& taking = TakingOf(member);
   taking.rated_passes += product_frame.arriving.passes();
-  taking.rated_seconds += elapsed.count();
+  taking.rated += elapsed;
   UMBRA_LOG_DEBUG(kCluster, "rate: {}, product {}, {:.3g} passes/s",
                   member.Name(), product_frame.figures.product, rate);
 }
@@ -227,8 +228,8 @@ void FrameMeasures::Cost(Member& member,
       (*pace_->clock)() - product_frame.granted;
   member.film_costs.Add(product_frame.figures.product, cost);
   Taking& taking = TakingOf(member);
-  taking.film_seconds += cost.count();
-  taking.fold_seconds += product_frame.folding.count();
+  taking.film_costs += cost;
+  taking.fold_costs += product_frame.folding;
   ++taking.films_timed;
   Retime();
 }

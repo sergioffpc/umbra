@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -31,8 +32,15 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::stats {
 
+// A time of a report. A report holds a time as a number of seconds.
+using Seconds = std::chrono::duration<double>;
+
 // The number of the member `name` of `object`.
 [[nodiscard]] std::optional<double> Number(
+    const base::bridge::json::Value& object, std::string_view name);
+
+// The time of the member `name` of `object`, a number of seconds.
+[[nodiscard]] std::optional<Seconds> TimeOf(
     const base::bridge::json::Value& object, std::string_view name);
 
 // The count of the member `name` of `object`: a whole number that is not
@@ -57,11 +65,11 @@ namespace umbra::stats {
 [[nodiscard]] const base::bridge::json::Value* UMBRA_NULLABLE
 Child(const base::bridge::json::Value& object, std::string_view name);
 
-// A time in seconds.
-[[nodiscard]] std::string Duration(double seconds);
+// The text of `time`, as the diagnostics write a duration.
+[[nodiscard]] std::string Duration(Seconds time);
 
-// The share `part` is of `whole`, as a whole percentage, or 0% of nothing.
-[[nodiscard]] std::string Percentage(double part, double whole);
+// The share `part` is of `whole`, as a whole percentage, or 0% of no time.
+[[nodiscard]] std::string Percentage(Seconds part, Seconds whole);
 
 // A count of `singular` or `plural` things: "1 layer", "35 prims".
 [[nodiscard]] std::string Counted(std::uint64_t count,
@@ -80,18 +88,18 @@ Child(const base::bridge::json::Value& object, std::string_view name);
 [[nodiscard]] std::string NumberPart(std::optional<std::uint64_t> count);
 
 // The part of a line that a time makes, after `label` when there is one.
-[[nodiscard]] std::string DurationPart(std::optional<double> seconds,
+[[nodiscard]] std::string DurationPart(std::optional<Seconds> time,
                                        std::string_view label = {});
 
 // The part of a line that a size makes, before `label` when there is one.
 [[nodiscard]] std::string BytesPart(std::optional<base::quantity::Bytes> bytes,
                                     std::string_view label = {});
 
-// The part of a line that `bytes` over `seconds` makes, a rate before
-// `label` when there is one: "13.3 MB/s". Empty without either figure, or
-// over no time.
+// The part of a line that `bytes` over `time` makes, a rate before `label`
+// when there is one: "13.3 MB/s". Empty without either figure, or over no
+// time.
 [[nodiscard]] std::string BytesRatePart(
-    std::optional<base::quantity::Bytes> bytes, std::optional<double> seconds,
+    std::optional<base::quantity::Bytes> bytes, std::optional<Seconds> time,
     std::string_view label = {});
 
 // The scene and the render settings of the run that `report` measured:
@@ -133,11 +141,11 @@ class Lines {
 // The denoise and the write of a frame's products, summed.
 struct ProductTimes {
   // The time of the products' denoises.
-  double denoise = 0.0;
+  Seconds denoise{};
   // The products that denoise.
   std::uint64_t denoised = 0;
   // The time of the products' writes.
-  double write = 0.0;
+  Seconds write{};
 };
 
 // The denoise and the write of `report`'s products, summed.

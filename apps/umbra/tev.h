@@ -19,6 +19,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -39,7 +40,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra {
 
 // The longest a display waits on tev, to connect or for room to send.
-inline constexpr int kTevTimeoutMs = 1000;
+inline constexpr std::chrono::milliseconds kTevTimeout{1000};
 
 // The address where tev listens.
 struct TevAddress {
@@ -123,8 +124,8 @@ class Packet {
 
 // Shows the products in the tev at an address. The display connects as the
 // first product begins. It warns once and shows nothing more when it cannot
-// connect, or when the connection drops or stalls for kTevTimeoutMs. It
-// never waits longer than kTevTimeoutMs on tev.
+// connect, or when the connection drops or stalls for kTevTimeout. It
+// never waits longer than kTevTimeout on tev.
 class TevDisplay final : public coordinator::image::Display {
  public:
   // A display for the tev at `address`. It connects only at the first Begin.
