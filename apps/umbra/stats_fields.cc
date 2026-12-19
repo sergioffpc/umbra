@@ -98,7 +98,7 @@ std::string Duration(Seconds time) {
 
 std::string Percent(Seconds part, Seconds whole) {
   return std::format("{:.0f}%",
-                     whole > Seconds::zero() ? 100.0 * (part / whole) : 0.0);
+                     whole > Seconds::zero() ? 100.0 * part / whole : 0.0);
 }
 
 std::string Counted(std::uint64_t count, std::string_view singular,

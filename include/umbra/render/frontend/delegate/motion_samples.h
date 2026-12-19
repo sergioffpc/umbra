@@ -45,7 +45,7 @@
 //
 // Every time here is a quantity::FrameOffset, in frames relative to the frame
 // (include/umbra/base/quantity/shutter_time.h). Hydra holds its times as
-// floats. HydraTimeOf and FrameOffsetOf convert at Hydra's calls.
+// floats. HydraTimeOf and FrameOffsetOf convert between the two.
 
 #pragma once
 
