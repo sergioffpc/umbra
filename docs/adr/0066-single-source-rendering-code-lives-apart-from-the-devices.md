@@ -1,5 +1,10 @@
 # Single-source rendering code lives apart from the devices
 
+Revised by docs/adr/0075-modules-are-grouped-by-component.md, in its names and its order.
+`sampling` is `sampler` and `density`, and `film` is `pixel`. The module
+`device` divides, and the order is `base ← contract ← render/backend ←
+device`. The rendering code stays apart from the devices.
+
 Revised by docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md.
 Under that revision, the rendering modules hold the math of a path. Each
 backend holds the trace of its rays, and how its paths are laid out, queued

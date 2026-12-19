@@ -302,10 +302,10 @@ cgroup v2 or its pressure stall information, there is no `blocked` for
 The figures are the machine's, not umbra's alone. So a disk that another
 process keeps busy shows too. In a container, the disks and the mounts are
 those the container sees, and the cgroup is the container's. Each terminal
-shows its own machine: `umbra render` shows the coordinator node's machine, which
-runs the render node it starts. `umbra join` shows the render node's
-machine. The line refreshes every 100 ms, and goes when the phase writes
-its last line. Off a terminal, and with `-q`, it never shows.
+shows its own machine: `umbra render` shows the coordinator node's machine,
+which runs the render node it starts. `umbra join` shows the render node's
+machine. The line refreshes every 100 ms, and goes when the phase writes its
+last line. Off a terminal, and with `-q`, it never shows.
 
 ### The render devices under a render phase
 

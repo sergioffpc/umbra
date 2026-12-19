@@ -16,13 +16,13 @@ module builds `base_color.cc` in. The BSDF is header-only and single-source.
 
 The module depends on these modules:
 
-- `device`, for the material networks that the render data describe;
-- `sampling`, for the densities of the directions that a BSDF draws;
-- `spectrum`, `math` and `core`.
+- `prim`, for the material networks that the render data describe;
+- `density`, for the densities of the directions that a BSDF draws;
+- `spectrum`, `colorimetry`, `math`, `quantity` and `core`.
 
 See `docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`.
 
-Public headers (`include/umbra/material/`):
+Public headers (`include/umbra/render/backend/material/`):
 
 - `base_color.h`: `BaseColorOf` gives the base color of a material network.
   The base color is the surface's color input times its weight.

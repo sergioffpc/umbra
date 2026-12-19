@@ -8,26 +8,26 @@ other on the network
 - The coordinator node claims its cluster's name by mDNS. It announces the
   name, and answers the queries for it until its run ends.
 - A render node looks for its cluster's coordinator node. It ignores a
-  coordinator node that refused it at the handshake, such as one of another build.
-  It backs off while it cannot connect to the coordinator node.
+  coordinator node that refused it at the handshake, such as one of another
+  build. It backs off while it cannot connect to the coordinator node.
 
-The module speaks mDNS through the bridge `umbra::ext::mdns`. It holds what
-the bridge leaves out:
+The module speaks mDNS through the bridge `umbra::base::bridge::mdns`. It
+holds what the bridge leaves out:
 
 - umbra's service type, `_umbra._tcp.local.`;
 - the policy: when to probe, query, answer and withdraw;
 - what a conflict is;
 - when to try a coordinator node again.
 
-It depends on `core` and `ext::mdns`.
+It depends on `core`, `diagnostic`, `thread` and `bridge::mdns`.
 
 Each half of discovery has two parts. A state machine takes the time and the
 messages heard as arguments, and says what to send and when. So it runs
 without a network or a clock. A driver runs the state machine over the
-sockets. The tests in `tests/discovery/` drive both state machines without a
-network.
+sockets. The tests in `tests/network/discovery/` drive both state machines
+without a network.
 
-Public headers (`include/umbra/discovery/`):
+Public headers (`include/umbra/network/discovery/`):
 
 - `cluster.h`: the service type, the cluster's name and its check, and the
   TXT record of the coordinator node's build. It also holds the coordinator
@@ -46,7 +46,7 @@ Public headers (`include/umbra/discovery/`):
 - `finder.h`: the render node's driver. It searches until a coordinator node
   is ready to be connected to, and logs what it learns.
 
-Private headers (`src/discovery/`):
+Private headers (`src/network/discovery/`):
 
 - `names.h`: the comparison of DNS names without regard to case;
 - `exchange.h`: the wait and the receive that both drivers share.

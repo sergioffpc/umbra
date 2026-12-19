@@ -1,34 +1,24 @@
-# sampling
+# density
 
-The Monte Carlo sampling every device draws its samples from. It is
-OpenQMC's progressive multi-jittered (0,2) sequences, with blue noise
-between pixels, behind one alias. This module explains Monte Carlo
-estimation, the estimator, importance sampling, stratification and
-quasi-Monte Carlo points. Every other module that samples points to it for
-that theory.
-
-The module also holds the densities that samples are drawn with. Each
-density is typed by its measure, what it is per unit of, and by its
-coordinate space. So adding, comparing or weighing two densities that mean
-different things does not compile
+The densities that samples are drawn with, and the weights they give a
+sample. Each density is typed by its measure, what it is per unit of, and by
+its coordinate space. So adding, comparing or weighing two densities that
+mean different things does not compile
 (`docs/adr/0068-densities-are-typed-by-their-measure.md`).
 
 The module is header-only and single-source. clang compiles it into the CPU
-devices, and nvcc into the GPU devices' kernels. It depends on `core`,
-`math` and OpenQMC only. It knows nothing of cameras, films or devices: the
-caller decides what each sample is for
+devices, and nvcc into the GPU devices' kernels. It depends on `core` and
+`math` only. It knows nothing of cameras, films or devices: the caller
+decides what each sample is for
 (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
 
-Public headers (`include/umbra/sampling/`):
+The module draws no sample points: `sampler` gives them, and owns the
+theory of Monte Carlo estimation
+(`include/umbra/render/backend/sampler/sampler.h`). `spectrum`, `light`,
+`material` and `integrator` type their densities with this module.
 
-- `sampler.h`:
-  - `Sampler`: the sampler of one sample of one pixel at one frame.
-  - `SamplerNumber`: the checked conversion of a frame's or a pass's number
-    into the one a `Sampler` takes.
-  - `kSamplerCacheSize` and `InitializeSamplerCache`: the tables each
-    device initializes once, in its own memory.
-  - `SampleDomain`: the domains a path's samples are drawn in. Each
-    domain gives its quantity a pattern independent of the others.
+Public headers (`include/umbra/render/backend/density/`):
+
 - `density.h`:
   - `SolidAngleDensity<Space>`, `AreaDensity<Space>` and
     `WavelengthDensity`: the densities per steradian, per square meter and
@@ -42,6 +32,7 @@ Public headers (`include/umbra/sampling/`):
   - `Choose`: draws one element of a finite set, a heavier one more often,
     and returns its probability.
   - `CumulativeOf`: makes the table `Choose` reads.
+  - `ProbabilityOf`: the probability with which `Choose` draws one element.
 - `spectral_density.h`:
   - `SpectralDensity`: the densities the four wavelengths of a path give
     one sample, and their mean. The sample's contribution is divided by
@@ -58,3 +49,5 @@ Public headers (`include/umbra/sampling/`):
 - `mis_weight.h`: `MisWeight`, the weight of multiple importance sampling by
   the balance heuristic. It counts the ratios of the path before the
   sample. The file owns the theory of the weight.
+
+The tests are in `tests/render/backend/density/`.

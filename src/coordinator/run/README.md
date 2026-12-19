@@ -1,34 +1,46 @@
-# coordinator
+# run
 
-The coordinator node of a distributed render
-(`docs/adr/0035-only-the-render-node-renders.md`). It orchestrates the
-render, and holds no scene, no render index and no device. It reads the
-render settings through the USD bridge, `umbra::ext::usd`, without Hydra. It
-hands out the passes of each product frame to the render nodes of `remote`.
-It folds their partial films into one product film per product frame. It
-denoises and writes the products through `render`.
+The `run` module is the coordinator node of a distributed render
+(`docs/adr/0035-only-the-render-node-renders.md`). It carries a run from
+its first frame to its last. The coordinator node orchestrates the render,
+and holds no scene, no render index and no device. It reads the render
+settings through the USD bridge, `umbra::base::bridge::usd`, without Hydra.
+It hands out the passes of each product frame to its render nodes, in the
+messages of `protocol`. It folds their partial films into one product film
+per product frame. It denoises and writes the products through `image`.
 
-The coordinator node runs over the connections of `cluster`. It depends on `core`,
-`cluster`, `device`, `remote`, `render`, `resume` and `ext::usd`. It also
-depends on `ext::json`, for the report's line, and on `ext::oiio`, for the
-compression its writes report.
+The coordinator node runs over the connections of `transport`. The module
+depends on these modules:
 
-The coordinator node opens the stage through the `Scene` of `ext::usd`. It
-reads the render settings at every frame, and the layers the stage used, for
-their digests. It closes the stage before the run begins, so it holds no
+- `transport` and `protocol`, of `network`;
+- `checkpoint` and `image`, of `coordinator`;
+- `film`, `pass`, `product`, `metric` and `provenance`, of `contract`;
+- `core`, `quantity`, `diagnostic`, `machine`, `thread` and `math`, of
+  `base`;
+- `bridge::usd`, for the stage;
+- `bridge::json`, for the report's line;
+- `bridge::oiio`, for the compression its writes report.
+
+`contract` holds the two types the run folds with. `PassLedger` says where
+each pass of a product frame is (`include/umbra/contract/pass/pass_ledger.h`).
+`ProductFilm` is the product film
+(`include/umbra/contract/film/product_film.h`).
+
+The coordinator node opens the stage through the `Scene` of `bridge::usd`.
+It reads the render settings at every frame, and the layers the stage used,
+for their digests. It closes the stage before the run begins, so it holds no
 scene while the run renders. `Scene` keeps OpenUSD's headers inside the
 bridge. The coordinator node is thus built without exceptions and RTTI, like
-every module but the bridges and the render delegate. It reaches no Hydra
-library, no render delegate and no device's backend. `forge lint --only
-modules` checks this.
+every module but the bridges and four modules of `render/frontend`. It
+reaches no Hydra library, no render delegate and no device backend. `forge
+lint --only modules` checks this.
 
-Public headers (`include/umbra/coordinator/`). Code outside the module
+Public headers (`include/umbra/coordinator/run/`). Code outside the module
 includes only `coordinator_node.h` and `frame_report.h`, from `apps/umbra`.
 The other headers but `products.h` are public so that their tests reach
 them. A test exercises a module's public interface only (**Testing policy**
-in `CONTRIBUTING.md`). Each part is checked apart: the ledger of passes, the
-fold of films, the choice of T and the cluster map. A run through
-`Coordinate` could not reach their edges.
+in `CONTRIBUTING.md`). Each part is checked apart, such as the choice of T
+and the cluster map. A run through `Coordinate` could not reach their edges.
 
 - `coordinator_node.h` owns the coordinator node's theory: joining, handing
   out passes, folding films, frames one after another, losses, checkpoints
@@ -36,7 +48,8 @@ fold of films, the choice of T and the cluster map. A run through
   - `Coordinate`: the run of a distributed render with the render nodes
     that connect to it at any time. It accepts a render node only when the
     stage identity of the stage it opened is the coordinator node's
-    (`render::StageIdentity`). It refuses the others, naming what differs.
+    (`provenance::StageIdentity`). It refuses the others, naming what
+    differs.
   - Blocks of passes: each comes from a product frame's ledger. The render
     node's rate, measured from its partial films, and its T size the block.
   - Films: the coordinator node grants one film at a time per product, and
@@ -59,7 +72,7 @@ fold of films, the choice of T and the cluster map. A run through
   - `FrameEnded`: each frame's report, once its write has ended and its
     render nodes' figures are in.
   - The tests run against a render node of the render delegate in the same
-    process, in `tests/coordinator/`.
+    process.
 - `cancel_confirmation.h`: `CancelConfirmation`, the confirmation of a
   run's cancel. `RunControl` counts a first SIGINT. It starts a cancel that
   stays pending for 5 s of the coordinator node's clock. The countdown shows
@@ -71,16 +84,6 @@ fold of films, the choice of T and the cluster map. A run through
   once the run ends. It gives the passes, their share of the render's
   passes and of the render node's, the rates and the time spent waiting for
   work.
-- `product_film.h`: `ProductFilm`, the product film.
-  - It holds two buffers of a product, reserved at the start of the run for
-    the product's largest frame.
-  - Each partial film folds into it chunk by chunk, from the current buffer
-    into the second. The two swap at the fold's end. A resumed product film
-    starts from its checkpoint's film.
-  - A film cut short is discarded with the second buffer, and gives back its
-    passes.
-  - It grants one render node at a time the right to send a film of the
-    product. The others wait in the order they asked.
 - `film_interval.h`: `FilmIntervalOf` and `FilmCosts`, how the coordinator
   node chooses each render node's film interval T.
   - Each film's cost runs from its grant to its fold, and is smoothed per
@@ -101,25 +104,18 @@ fold of films, the choice of T and the cluster map. A run through
   - It gives the frame's line of the report. `render_nodes` holds every
     render node's raw figures. A lost render node has only what the
     coordinator node measured.
-- `pass_ledger.h`: `PassLedger`, where each pass of a product frame is.
-  - Not yet handed out.
-  - Held by the render node it was handed to, until a film of it folds.
-  - Returned by a render node lost or gone. The next block takes returned
-    passes first.
-  - Folded. A resumed product frame starts with its checkpoint's passes
-    folded.
 - `product_progress.h`: `ProductProgress`, the passes that a product
   frame's progress line counts. It counts the passes folded. It adds, per
   render node, the passes its heartbeats report finished that no product
   film holds yet. A lost render node's passes are taken back off.
 - `products.h`: `ProductsOf`, the render products of a frame as the
   coordinator node writes them. The RenderSettings prim is read without
-  Hydra, and described to the render module. The render module converts it
-  as it converts the render delegate's
-  (`include/umbra/contract/product/settings_products.h`). Each file is then resolved
-  against the run's directory, and prepared for writing.
+  Hydra, and described to `product`. `product` converts it as it converts
+  the render delegate's
+  (`include/umbra/contract/product/settings_products.h`). Each file is then
+  resolved against the run's directory, and prepared for writing.
 
-Private headers (`src/coordinator/`):
+Private headers (`src/coordinator/run/`):
 
 - `members.h`: `Members`, the render nodes of a run, joining and accepted.
   - The listener's thread accepts their connections. Each render node is
@@ -160,3 +156,5 @@ Private headers (`src/coordinator/`):
 and reads the stage, reserves the films, and finds where the run starts.
 `frame_run.cc`, `frame_passes.cc` and `frame_measures.cc` each define the
 class of the header with their name.
+
+The tests are in `tests/coordinator/run/`.

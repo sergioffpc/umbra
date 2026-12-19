@@ -556,15 +556,14 @@ Render node 1 (render-01)
 
 The frame's time comes first, split by phase. Then come each product, each
 render node and each of its devices, and last the frame's hints. A lost
-render node shows only what the coordinator node measured of it. A line whose
-figures the file lacks is left out. NFS and SMB mounts that moved bytes
-end the `load IO` and `write IO` lines:
-`1.2 GiB read from network mounts, 4.0 MiB written to network mounts`. An IO line
-ends with its rate: the bytes it moved over its time blocked on IO. The
-network bytes are the machine's, so another process's traffic on the same
-mounts counts too. The films line gives the bytes received over the
-render's time, except for a lost render node. A rate over
-no time is left out. [Reporting a render's
+render node shows only what the coordinator node measured of it. A line
+whose figures the file lacks is left out. NFS and SMB mounts that moved
+bytes end the `load IO` and `write IO` lines: `1.2 GiB read from network
+mounts, 4.0 MiB written to network mounts`. An IO line ends with its rate:
+the bytes it moved over its time blocked on IO. The network bytes are the
+machine's, so another process's traffic on the same mounts counts too. The
+films line gives the bytes received over the render's time, except for a
+lost render node. A rate over no time is left out. [Reporting a render's
 figures](diagnostics.md#reporting-a-renders-figures) says what each figure
 means.
 
@@ -655,18 +654,18 @@ consecutive frames make a range, as in `frames 25 to 30`. A base of another
 scene or other render settings is named beside its build, with a warning,
 and the comparison goes on.
 
-The IO lines compare the loads' and the writes' time blocked and bytes,
-and the bytes received in films, each summed over the render nodes and
-the products. A figure that either run lacks, or that is zero in both, is
-left out. A `*` marks a phase that took a second or more in either run,
-and whose time changed by more than 5%. Over several frames, the mean time a frame
-decides. A smaller change is within the noise of one render. `--json`
-writes one JSON object. `base` and `new` hold each run's `run`, as its
-reports name it, and its totals, with the IO named as in the totals of
-`--json` alone. `frames` holds each frame's figures in
-both runs. `only_in_base` and `only_in_new` give the time codes of the
-frames one run alone holds. `--against` takes no `--node`. Two runs that
-share no frame are a usage error (exit status 2).
+The IO lines compare the loads' and the writes' time blocked and bytes, and
+the bytes received in films, each summed over the render nodes and the
+products. A figure that either run lacks, or that is zero in both, is left
+out. A `*` marks a phase that took a second or more in either run, and whose
+time changed by more than 5%. Over several frames, the mean time a frame
+decides. A smaller change is within the noise of one render. `--json` writes
+one JSON object. `base` and `new` hold each run's `run`, as its reports name
+it, and its totals, with the IO named as in the totals of `--json` alone.
+`frames` holds each frame's figures in both runs. `only_in_base` and
+`only_in_new` give the time codes of the frames one run alone holds.
+`--against` takes no `--node`. Two runs that share no frame are a usage
+error (exit status 2).
 
 ## Watching a render
 

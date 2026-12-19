@@ -28,11 +28,11 @@ holds the device's acceleration structures and the buffers it shades from
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 _Avoid:_ scene
 
-**Render delegate**:
-The render delegate is umbra's Hydra render delegate, `src/delegate`. It is
-the renderer of a render node. Its prims sync the stage into host copies. The
-render delegate commits the host copies to every device of the render node.
-It renders each render product through a render pass of its own
+**Render delegate**: The render delegate is umbra's Hydra render delegate,
+`src/render/frontend/delegate`. It is the renderer of a render node. Its
+prims sync the stage into host copies. The render delegate commits the host
+copies to every device of the render node. It renders each render product
+through a render pass of its own
 (docs/adr/0012-umbra-is-a-hydra-renderer.md,
 docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md,
 docs/adr/0035-only-the-render-node-renders.md).
@@ -48,7 +48,26 @@ A host copy is what a prim of the render delegate converts its sync into, in
 umbra's types. The prim holds the host copy until every device has committed
 the frame it was synced for
 (docs/adr/0013-devices-render-from-their-own-memory.md).
-_Avoid:_ scene, render data
+_Avoid:_ render data
+
+**Scene**:
+The scene is the host copies taken together: what the stage becomes on the
+host, in umbra's types. It is the module `src/render/frontend/scene`. A
+coordinator node holds none
+(docs/adr/0075-modules-are-grouped-by-component.md).
+
+**Render backend**:
+The render backend is the single-source rendering code, the group
+`src/render/backend`. clang compiles it for the CPU devices and nvcc for the
+GPU devices (docs/adr/0075-modules-are-grouped-by-component.md).
+_Avoid:_ backend alone
+
+**Device backend**:
+A device backend is the code of one kind of device: the module `cpu` or
+`gpu` of `src/device`. It traces the rays, and decides how its paths are
+laid out, queued and scheduled
+(docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+_Avoid:_ backend alone
 
 **Change set**:
 A change set lists the prims added, updated and removed since the last
@@ -125,13 +144,13 @@ is the same code on both
 docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Avoid:_ megakernel, which runs a path's every step in one function
 
-**Wavefront stage**:
-A wavefront stage is one step of the wavefront path tracer, run over a whole
-path queue. The wavefront stages generate camera rays, intersect, shade, trace
-shadow rays, and accumulate into the device film. What a wavefront stage
-computes for one path is written once for CPU and GPU devices. Intersection
-(Embree, OptiX) and OSL shading are the exceptions. Each backend decides how a
-wavefront stage runs over the path queue
+**Wavefront stage**: A wavefront stage is one step of the wavefront path
+tracer, run over a whole path queue. The wavefront stages generate camera
+rays, intersect, shade, trace shadow rays, and accumulate into the device
+film. What a wavefront stage computes for one path is written once for CPU
+and GPU devices. Intersection (Embree, OptiX) and OSL shading are the
+exceptions. Each device backend decides how a wavefront stage runs over the
+path queue
 (docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md,
 docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 _Avoid:_ stage alone, which is the USD stage; kernel, which is a GPU's
@@ -191,15 +210,15 @@ luminance, added up over its area and over the directions. A device chooses
 which light to sample in proportion to power
 (include/umbra/render/backend/light/emitter.h).
 
-**Film**:
-A film holds the running mean of a render product's samples, pixel by pixel.
-umbra has three films: the device film, the partial film and the product film.
-Every film holds, in float32, the mean of the samples of every render var over
-the product's data window. It holds each pixel's count of those samples too. A
-film layout sets out its planes (include/umbra/contract/film/film_layout.h). A film
-holds light as CIE XYZ. The light becomes ACEScg once the product film is
-folded (include/umbra/coordinator/image/film_color.h). Films merge and fold each pixel
-weighted by its counts. Each render var folds as its fold kind says
+**Film**: A film holds the running mean of a render product's samples, pixel
+by pixel. umbra has three films: the device film, the partial film and the
+product film. Every film holds, in float32, the mean of the samples of every
+render var over the product's data window. It holds each pixel's count of
+those samples too. A film layout sets out its planes
+(include/umbra/contract/film/film_layout.h). A film holds light as CIE XYZ.
+The light becomes ACEScg once the product film is folded
+(include/umbra/coordinator/image/film_color.h). Films merge and fold each
+pixel weighted by its counts. Each render var folds as its fold kind says
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
 docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md). Say which
 of the three films is meant whenever it matters.
@@ -635,14 +654,13 @@ the four densities that a path's wavelengths give one sample
 _Avoid:_ PDF, for this, outside citations; pdf; probability, which is a
 discrete choice's
 
-**Probability**:
-A probability says how likely a discrete choice is, such as the choice of a
-light or of a lobe. It is a number in [0, 1], per unit of nothing. A
-probability times the density of what is drawn after the choice gives the
-sample's density (include/umbra/render/backend/density/density.h). Choosing one of 4 lights
-with probability 0.25, then a direction of density 2 per steradian, gives a
-density of 0.5 per steradian.
-_Avoid:_ density, for this
+**Probability**: A probability says how likely a discrete choice is, such as
+the choice of a light or of a lobe. It is a number in [0, 1], per unit of
+nothing. A probability times the density of what is drawn after the choice
+gives the sample's density (include/umbra/render/backend/density/density.h).
+Choosing one of 4 lights with probability 0.25, then a direction of density
+2 per steradian, gives a density of 0.5 per steradian. _Avoid:_ density, for
+this
 
 **Delta**:
 A delta is what a strategy has instead of a density when it draws a single
@@ -831,12 +849,11 @@ libaom encodes it. It is the codec of a movie.
 Advanced Vector Extensions 2 and 512: x86 SIMD instruction sets on 256-bit and
 512-bit registers.
 
-**BLAS**:
-Bottom-level acceleration structure: the BVH over one prototype's triangles,
-or over one shaped light's single primitive, in its object space. The TLAS
-places it once per instance. At a commit, a device keeps, refits or rebuilds
-each BLAS (include/umbra/device/memory/accel_update.h). A CPU device's BLASes are
-Embree's geometry scenes. A GPU's are OptiX's GASes.
+**BLAS**: Bottom-level acceleration structure: the BVH over one prototype's
+triangles, or over one shaped light's single primitive, in its object space.
+The TLAS places it once per instance. At a commit, a device keeps, refits or
+rebuilds each BLAS (include/umbra/device/memory/accel_update.h). A CPU
+device's BLASes are Embree's geometry scenes. A GPU's are OptiX's GASes.
 
 **BMI2**:
 Bit Manipulation Instruction Set 2: x86 instructions on the bits of an
@@ -850,10 +867,10 @@ of a linked binary from a profile of its runs.
 Bidirectional reflectance distribution function: the reflective half of a
 BSDF (include/umbra/render/frontend/delegate/material.h).
 
-**BSDF**:
-Bidirectional scattering distribution function: how much of the light that
-arrives at a surface point from one direction leaves it in another. The light
-leaves by reflection or transmission (include/umbra/render/frontend/delegate/material.h).
+**BSDF**: Bidirectional scattering distribution function: how much of the
+light that arrives at a surface point from one direction leaves it in
+another. The light leaves by reflection or transmission
+(include/umbra/render/frontend/delegate/material.h).
 
 **BT.709, BT.2020, BT.2100**:
 ITU-R Recommendations of the BT series (broadcasting service, television),
@@ -1075,11 +1092,10 @@ the machines of a cluster.
 The control and status register of x86 SSE. It sets a thread's rounding and
 its FTZ and DAZ modes (include/umbra/base/thread/floating_point.h).
 
-**NDC**:
-Normalized device coordinates: positions on an image or a screen window,
-scaled so that the window spans 0 to 1 on each axis
-(include/umbra/render/backend/camera/camera_rays.h). NDC is not a coordinate space, since the
-camera's projection onto its image is not affine.
+**NDC**: Normalized device coordinates: positions on an image or a screen
+window, scaled so that the window spans 0 to 1 on each axis
+(include/umbra/render/backend/camera/camera_rays.h). NDC is not a coordinate
+space, since the camera's projection onto its image is not affine.
 
 **NEON**:
 Arm's SIMD instruction set on 128-bit registers, Advanced SIMD. NEON is a

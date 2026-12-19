@@ -1,18 +1,18 @@
-# device/gpu
+# gpu
 
 The GPU device, `umbra::device::gpu`, is kept out of the umbra binary. umbra
-links only the loader. The backend is a separate module, `libumbra-gpu.so`.
-umbra loads it at run time when it is installed and a usable GPU exists. The
-GPU device implements the `Device` interface of `umbra::device`, which never
-depends on it.
+links only the loader. The device backend is a separate module,
+`libumbra-gpu.so`. umbra loads it at run time when it is installed and a
+usable GPU exists. The GPU device implements the `Device` interface of
+`umbra::device::pipeline`, which never depends on it.
 
 Public headers (`include/umbra/device/gpu/`):
 
 - `module.h`: the loader.
   - `Module` loads the module with `dlopen`, and calls it.
   - `DescribeGpus` gives what `umbra devices` lists.
-  - `CreateDevice` makes the `device::Device` of a GPU, `gpu<ordinal>`. The
-    device commits and renders through the module.
+  - `CreateDevice` makes the `pipeline::Device` of a GPU, `gpu<ordinal>`.
+    The device commits and renders through the module.
   - The device's host thread takes a product's sample passes from the
     counter, in batches of about `kBatchTarget`. The module renders each
     batch in one launch over the whole data window. The host thread waits
@@ -38,8 +38,8 @@ Public headers (`include/umbra/device/gpu/`):
     copies its film to the host. It gives the figures of a device's last
     commit.
   - The change set crosses as the view of plain data that
-    `umbra/contract/prim/change_set.h` describes. The module reads it only during
-    the call. The figures cross as the plain `CommitFigures` of
+    `umbra/contract/prim/change_set.h` describes. The module reads it only
+    during the call. The figures cross as the plain `CommitFigures` of
     `umbra/contract/metric/commit_figures.h`, into the loader's memory.
   - A call's status is a message and an outcome. The outcome tells out of
     memory (`kOutOfMemory`, as the CUDA and OptiX bridges word it) from
@@ -56,17 +56,18 @@ GPUs, and which of them are usable: `sm_120` or newer, with a driver whose
 OptiX the module can use.
 
 The host code calls the CUDA runtime and OptiX only through their bridges,
-`umbra::ext::cuda` and `umbra::ext::optix`. The CUDA runtime is linked
-statically (`cudart_static`). The module links the bridges, and hands them
-its log function. The programs call OptiX's device intrinsics directly
+`umbra::base::bridge::cuda` and `umbra::base::bridge::optix`. The CUDA
+runtime is linked statically (`cudart_static`). The module links the
+bridges, and hands them its log function. The programs call OptiX's device
+intrinsics directly
 (`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`).
 
 CUDA sources are compiled with a workaround for Imath's intrinsics
 (`cmake/UmbraCuda.cmake`):
 
-- The single-source code calls Imath, under `umbra::math`. Imath's `half.h`
-  includes `<x86intrin.h>` in nvcc's host pass, or `<immintrin.h>` with
-  F16C. The host pass compiles a `.cu` file's host code with clang.
+- The single-source code calls Imath, under `umbra::base::math`. Imath's
+  `half.h` includes `<x86intrin.h>` in nvcc's host pass, or `<immintrin.h>`
+  with F16C. The host pass compiles a `.cu` file's host code with clang.
 - clang 23's intrinsic headers call builtins that nvcc's front end does not
   know.
 - So every CUDA source predefines the headers' include guards,
@@ -100,8 +101,8 @@ The acceleration structures are these:
   static geometry never pays for it.
 - One GAS per light with a shape (sphere, rect, disk, cylinder). It is a
   single custom primitive that bounds the shape in light space. `BoundsOf`
-  of `umbra/render/backend/light/light_shapes.h` gives every device the bounds. The device
-  builds the GAS whenever the light is committed.
+  of `umbra/render/backend/light/light_shapes.h` gives every device the
+  bounds. The device builds the GAS whenever the light is committed.
 - One IAS, rebuilt at every commit. It has a record per instance of each
   prototype and of each light with a shape, which points to its GAS. An
   instance that moves within the shutter sits behind an
@@ -123,16 +124,17 @@ level.
 Motion keys span the shutter as times 0 to 1. Each call makes the device's
 GPU current on the calling thread, so every device commits on a host thread
 of its own. Of each material, a device holds its base color
-(`umbra/render/backend/material/base_color.h`). Of each texture, it holds only the id. It
-applies the ids as every device does. So a texture id that does not apply
-fails the GPU device's commit as it fails a CPU device's.
+(`umbra/render/backend/material/base_color.h`). Of each texture, it holds
+only the id. It applies the ids as every device does. So a texture id that
+does not apply fails the GPU device's commit as it fails a CPU device's.
 
 A device renders with the OptiX pipeline of the placeholder integrator
 (`placeholder.cu`). The pipeline has these programs:
 
 - A ray generation program, one thread per pixel of the data window. It runs
-  the single-source placeholder pixel of `umbra/render/backend/integrator/placeholder.h`,
-  and the film's accumulation of `umbra/render/backend/pixel/accumulation.h`. It uses the
+  the single-source placeholder pixel of
+  `umbra/render/backend/integrator/placeholder.h`, and the film's
+  accumulation of `umbra/render/backend/pixel/accumulation.h`. It uses the
   camera model, the pixel filter, the sampler and the spectral tables. Each
   thread draws the batch's samples of its pixel. It takes their mean into
   the film's running mean.
@@ -146,9 +148,9 @@ deep. It writes the color, depth, normal and albedo that the CPU devices
 write.
 
 The module makes each product's camera model on the host, from the device's
-copy of the camera. It uses the camera code of `src/device`, which it builds
-in. At its first render, a device compiles the pipeline. It uploads the
-sampler's cache and the spectral tables. Its film, in its memory, grows to
-the largest product it renders. The film code of `src/device`, also built
-in, plans the film's layout on the host. The layout travels in each launch's
-parameters.
+copy of the camera. It uses the camera code of `src/render/backend/camera`,
+which it builds in. At its first render, a device compiles the pipeline. It
+uploads the sampler's cache and the spectral tables. Its film, in its
+memory, grows to the largest product it renders. The film code of
+`src/contract/film`, also built in, plans the film's layout on the host. The
+layout travels in each launch's parameters.

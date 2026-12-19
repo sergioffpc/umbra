@@ -14,9 +14,10 @@ Imath's.
 
 The module is header-only and single-source. Clang compiles it into the
 CPU devices, and nvcc compiles it into the kernels of the GPU devices.
-`math` depends only on Imath and `core`. Every module may depend on `math`.
+`math` depends only on Imath, `core` and `quantity`. Every module may
+depend on `math`.
 
-Public headers (`include/umbra/math/`):
+Public headers (`include/umbra/base/math/`):
 
 - `spaces.h`: the coordinate spaces, as tags.
   - `World`, `Object`, `Camera`, `Light` and `Dome` are the spaces in
@@ -29,7 +30,7 @@ Public headers (`include/umbra/math/`):
   - Their algebra: what adds to what, dot and cross products, lengths, and
     the points between two points.
   - Each type is laid out as the Imath type it stands for. Only
-    `umbra::math` converts it, through `imath_internal::Access`.
+    `umbra::base::math` converts it, through `imath_internal::Access`.
 - `direction.h`: `Direction`, a vector of unit length.
   - The normalization makes a direction, and also returns the length it
     divided by. A construction checked in debug builds makes one too.
@@ -44,7 +45,7 @@ Public headers (`include/umbra/math/`):
   placed the point are. That size bounds the rounding the offset must
   cover.
 - `trigonometry.h`: `Sin`, `Cos` and `Acos`, which take and return
-  `core::Radians`.
+  `quantity::Radians`.
 - `transform.h`: `Transform<From, To>`, an affine transform for row
   vectors.
   - A transform is made from its numbers row by row, or as a translation, a
@@ -80,7 +81,7 @@ Public headers (`include/umbra/math/`):
 - `random.h`: `Random48`, Imath's 48-bit generator, for the scenes of the
   benchmarks. It is host code.
 
-No module other than `math` and the bridges of `ext` names Imath.
+No module other than `math` and the bridges of `bridge` names Imath.
 `checks/imath.py` fails a file that does. `forge lint` and the pre-commit
 hook run it. `docs/adr/0067-the-rest-of-imath-carries-its-space.md` gives
 the reasons.

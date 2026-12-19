@@ -1,8 +1,6 @@
----
-name: architecture-review
-description: Review umbra's architecture as a whole and write one report to docs/reviews/architecture-review.md.
-disable-model-invocation: true
----
+--- name: architecture-review description: Review umbra's architecture as a
+whole and write one report to docs/reviews/architecture-review.md.
+disable-model-invocation: true ---
 
 # Architecture review
 
@@ -34,9 +32,9 @@ words in their design sense throughout.
 
 Then read the code to check what the documents claim:
 
-- `include/umbra/<module>/` holds the public interfaces.
-- `src/<module>/` holds the implementations.
-- The modules are the directories you find there.
+- `include/umbra/<group>/<module>/` holds the public interfaces.
+- `src/<group>/<module>/` holds the implementations.
+- The groups and their modules are the directories you find there.
 
 Read deeply where a question needs it. Don't skim every file evenly.
 
@@ -48,11 +46,11 @@ Find the work in flight: the open issues and pull requests
 
 1. **Module boundaries.** Does each module have one reason to change? Does
    any dependency run the wrong way, against the ADRs that decide them? For
-   example: `device` reaching into `delegate`; a bridge in `ext` holding
-   umbra's logic; a call to a third-party library that lets an exception, an
-   error or an allocation past umbra's rules. Are there shallow modules, whose
-   interface is nearly as complex as what they hide? Are there concepts split
-   across modules that belong together?
+   example: a module of `device` reaching into `render/frontend`; a bridge
+   holding umbra's logic; a call to a third-party library that lets an
+   exception, an error or an allocation past umbra's rules. Are there
+   shallow modules, whose interface is nearly as complex as what they hide?
+   Are there concepts split across modules that belong together?
 2. **Documents against code.** Where do `docs/architecture.md` or an ADR
    describe something the code no longer does, or the code do something no
    document records? Name ADRs that contradict each other, or that a later

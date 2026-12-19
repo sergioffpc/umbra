@@ -1,9 +1,10 @@
 # integrator
 
 The integrator is the light transport that the devices run. This module holds
-what one path computes at each of its wavefront stages. Each backend lays out
-its paths in memory, and walks them through the wavefront stages, in its own
-way (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
+what one path computes at each of its wavefront stages. Each device backend
+lays out its paths in memory, and walks them through the wavefront stages, in
+its own way
+(`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
 
 - A CPU device renders the path tracer. Its camera rays show the lights they
   meet. At each surface, a path draws a point on a light. Its BSDF draws a
@@ -13,13 +14,14 @@ way (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`).
 
 The module is header-only and single-source. Clang compiles it into the CPU
 devices, and nvcc into the GPU devices' kernels. It is the one rendering
-module that depends on the others: `sampling`, `spectrum`, `camera`, `film`,
-`light` and `material`. It also depends on `device` and `math`. The devices'
-backends depend on it. They supply the trace of a ray: Embree on a CPU, and
-OptiX on a GPU. See
+module that depends on the others: `sampler`, `density`, `spectrum`,
+`camera`, `pixel`, `light` and `material`. It also depends on `film`,
+`product`, `colorimetry`, `math`, `quantity` and `core`. The device backends
+depend on it. They supply the trace of a ray: Embree on a CPU, and OptiX on a
+GPU. See
 `docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`.
 
-Public headers (`include/umbra/integrator/`):
+Public headers (`include/umbra/render/backend/integrator/`):
 
 - `camera_samples.h`: how a path starts. `PixelSampling` says what a batch
   samples its pixels with. `SamplerOf` gives the random numbers of one sample.
@@ -54,12 +56,12 @@ Public headers (`include/umbra/integrator/`):
 
 `single_source_check.cu` calls the single-source functions of every rendering
 module from kernels. So nvcc compiles them whenever the GPU module builds.
-Nothing runs the kernels. Core's `single_source.h` marks the single-source
-functions.
+Nothing runs the kernels. `single_source.h` of `core` marks the
+single-source functions.
 
-The test support of `tests/integrator/` tests the physical properties of the
-rendering modules. The tests of the other rendering modules share it (see
-**Testing policy** in `CONTRIBUTING.md`). It holds:
+The test support of `tests/render/backend/integrator/` tests the physical
+properties of the rendering modules. The tests of the other rendering modules
+share it (see **Testing policy** in `CONTRIBUTING.md`). It holds:
 
 - the chi-square test of a sampling routine;
 - the white furnace;

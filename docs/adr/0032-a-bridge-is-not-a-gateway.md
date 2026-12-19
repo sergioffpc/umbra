@@ -27,6 +27,9 @@ Revised by docs/adr/0063-points-vectors-and-transforms-carry-their-space.md:
 Imath is a declared exception, for Imath alone, to direct calls. A module
 names Imath only through `umbra::math`.
 
+Revised by docs/adr/0075-modules-are-grouped-by-component.md, by name. A bridge
+is `umbra::base::bridge::<dep>` under `src/base/bridge/<dep>`.
+
 A bridge, `umbra::ext::<dep>` under `src/ext/<dep>`, is an extension point
 over one dependency. It makes the dependency ergonomic to integrate into
 umbra:

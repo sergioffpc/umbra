@@ -1,6 +1,6 @@
-# cluster
+# transport
 
-The cluster module is the transport between a coordinator node and its
+The `transport` module is the transport between a coordinator node and its
 render nodes. It holds three things:
 
 - the one connection that a render node opens to its coordinator node;
@@ -13,12 +13,14 @@ end proves that it holds the cluster token.
 
 The transport runs over TCP between machines. The tests also run it in
 memory, in one process, with no network. That transport in memory is a test
-double that lives with the tests, in `tests/network/transport/in_memory_transport.h`.
-The tests of `cluster`, `remote` and `coordinator` link it as
-`umbra_cluster_test_support`, and so does the connection benchmark.
+double that lives with the tests, in
+`tests/network/transport/in_memory_transport.h`. The tests of `transport`,
+`protocol`, `service` and `run` link it as
+`umbra_network_transport_test_support`, and so does the connection
+benchmark.
 
-The module depends on `core`. It depends on `ext::sodium` too, for the
-token's HMAC-SHA-256 and its random nonces.
+The module depends on `core` and `diagnostic`. It depends on
+`bridge::sodium` too, for the token's HMAC-SHA-256 and its random nonces.
 
 The decisions behind it:
 
@@ -31,7 +33,7 @@ The decisions behind it:
 
 ## Public headers
 
-In `include/umbra/cluster/`:
+In `include/umbra/network/transport/`:
 
 - `message.h`: the kinds of message, and the largest payload of each. A
   receiver checks the payload's length before it reads the payload. The file
@@ -54,14 +56,14 @@ In `include/umbra/cluster/`:
 - `token.h`: the cluster token. It says how the token's text is checked and
   its bytes wiped. It owns the challenge and response with which both ends
   prove that they hold the token.
-- `tcp_transport.h`: the transport over TCP on IPv4. The coordinator node's end is
-  `TcpListener`, and the render node's end is `TcpDialer`. Their connections
-  set `TCP_NODELAY` and keepalive. Their socket buffers are sized for the
-  bandwidth times the round trip, for the films.
+- `tcp_transport.h`: the transport over TCP on IPv4. The coordinator node's
+  end is `TcpListener`, and the render node's end is `TcpDialer`. Their
+  connections set `TCP_NODELAY` and keepalive. Their socket buffers are
+  sized for the bandwidth times the round trip, for the films.
 
 ## Private headers
 
-In `src/cluster/`:
+In `src/network/transport/`:
 
 - `handshake.h`: the greetings, and the token's challenge, answer and
   verdict, which both transports exchange. It reads and writes them with no

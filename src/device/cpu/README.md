@@ -1,14 +1,14 @@
-# device/cpu
+# cpu
 
 The CPU device, `umbra::device::cpu`, renders on one NUMA node. Each NUMA
 node has one CPU device. It renders from Embree's BVHs, built in the node's
 own memory (`docs/adr/0004-render-devices.md`,
 `docs/adr/0013-devices-render-from-their-own-memory.md`). It implements the
-`Device` interface of `umbra::device`, which never depends on it.
+`Device` interface of `umbra::device::pipeline`, which never depends on it.
 
 The CPU device calls Embree's API directly. It uses the handles, errors and
-conversions of the Embree bridge, `umbra::ext::embree`. On its hot path it
-calls only the functions that the bridge redeclares nonblocking
+conversions of the Embree bridge, `umbra::base::bridge::embree`. On its hot
+path it calls only the functions that the bridge redeclares nonblocking
 (`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`).
 
 Public headers (`include/umbra/device/cpu/`):
@@ -26,8 +26,8 @@ Sources (`src/device/cpu/`):
 - `embree_memory.h`: the bytes Embree holds for the device. Embree's memory
   monitor charges them to the device whose arena allocates them.
 - `held.h`: what the device holds of the commits, in the id tables of
-  `umbra/device/memory/id_table.h`: its copies, its BVHs, its TLAS and the table of
-  the lights it samples.
+  `umbra/device/memory/id_table.h`: its copies, its BVHs, its TLAS and the
+  table of the lights it samples.
 - `commit.h`: the device's commit, which counts its figures as it goes:
   1. It applies the ids of the change set with `ApplyIds`.
   2. It makes the copies, and builds, refits or rebuilds the BVHs.

@@ -4,16 +4,18 @@ The rays a camera casts through the pixels of a render product. The module
 covers the pinhole, the thin lens and the orthographic projection. A ray
 goes from pixel to screen, to camera space, to world space.
 
-The module depends on `device`, for the camera and the image that the
-render data describe. It also depends on `math` and `core`. The devices'
-backends depend on it
+The module depends on `prim`, for the camera that the render data describe.
+It depends on `product`, for the image and the frame parameters. It also
+depends on `math`, `quantity` and `core`. It includes nothing of the group
+`device`. The device backends `cpu` and `gpu` depend on it, and so do
+`integrator`, `memory` and `commit`
 (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
 
 The camera model and the rays are single-source. clang compiles them into
 the CPU devices, and nvcc into the GPU devices' kernels. The GPU module
 builds `camera_rays.cc` in.
 
-Public headers (`include/umbra/camera/`):
+Public headers (`include/umbra/render/backend/camera/`):
 
 - `camera_rays.h`:
   - `CameraModel`: the camera as a device reads it for one product. Its
@@ -27,7 +29,9 @@ Public headers (`include/umbra/camera/`):
 - `camera_model.h`, host code, once per product:
   - `MakeCameraModel`: the camera model of a camera, for the product that
     the frame parameters describe.
-- `frame_camera.h`, host code for the devices, once per product. It finds
-  the frame's camera among the cameras a device holds by id, and makes
-  that camera's model. It is the module's one file that reads a device's
-  id table.
+
+`memory` finds the frame's camera among the cameras a device holds by id.
+It makes that camera's model with `MakeCameraModel`
+(`include/umbra/device/memory/frame_camera.h`).
+
+The tests are in `tests/render/backend/camera/`.

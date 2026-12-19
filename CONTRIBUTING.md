@@ -145,20 +145,21 @@ step links to the reference section that explains it in full.
 
 ## Repository layout
 
-Each directory under `src/` is a module. Its public headers are under
-`include/umbra/<module>/`, and its README states its responsibility.
+A directory under `src/` is a group of modules, and `movie` is a module of
+its own. A module's public headers are under
+`include/umbra/<group>/<module>/`, and its README states its responsibility.
 [docs/architecture.md](docs/architecture.md#5-building-block-view)
 describes the modules and how they fit together. The rest of the
 repository:
 
 | Path | Contents |
 | --- | --- |
-| `apps/umbra/` | The `umbra` executable. `main.cc` holds the global options and the dispatch to a command. `command_line.{h,cc}` is the parser. `commands/` has one file per command, with its options and its run. `render` has its request (`render_request`) and its plan (`run_plan`) beside it. Beside them are the parts the commands share: devices, frames, report, tev, movies and the render node's stage. The run directory and the checkpoint file belong to the module `resume` (`src/resume/`) |
+| `apps/umbra/` | The `umbra` executable. `main.cc` holds the global options and the dispatch to a command. `command_line.{h,cc}` is the parser. `commands/` has one file per command, with its options and its run. `render` has its request (`render_request`) and its plan (`run_plan`) beside it. Beside them are the parts the commands share: devices, frames, report, tev, movies and the render node's stage. The run directory belongs to the module `directory` (`src/coordinator/directory/`), and the checkpoint file to `checkpoint` (`src/coordinator/checkpoint/`) |
 | `apps/penumbra/` | penumbra, umbra's render farm manager. It is a Python project (`pyproject.toml`) with its package `penumbra/`. Its dependencies are pinned by hash (`requirements.txt`). Its tests are in `tests/`, as unittest modules `*_test.py`. CMake does not configure it, and the C++ checks leave it out |
-| `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`. The test doubles and helpers they share live here too, never in `src/`, `include/` or `apps/` (see [Testing policy](#testing-policy)). Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. Code of a bridge that two modules share is tested under `tests/ext/<dependency>/`, such as the OpenUSD bridge's render settings reader. `tests/references/` holds the reference scenes, their reference images and the tests that compare them |
+| `tests/<group>/<module>/` | GoogleTest tests, mirroring the module tree of `src/`. The test doubles and helpers they share live here too, never in `src/`, `include/` or `apps/` (see [Testing policy](#testing-policy)). Most bridges of `src/base/bridge/` have no tests of their own: the tests of the modules that call them exercise them. Code of a bridge that two modules share is tested under `tests/base/bridge/<dependency>/`, such as the OpenUSD bridge's render settings reader. `tests/references/` holds the reference scenes, their reference images and the tests that compare them |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of umbra's own parsers, with their seed corpora |
-| `benchmarks/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree. `benchmarks/fixtures/` holds their synthetic scenes. `benchmarks/README.md` says how they are run and compared |
+| `benchmarks/<group>/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree. `benchmarks/fixtures/` holds their synthetic scenes. `benchmarks/README.md` says how they are run and compared |
 | `cmake/` | CMake modules (compiler, warnings, safety, sanitizers, hardening, build info) |
 | `checks/` | Validators shared by the git hooks and CI, and clang-query rules |
 | `forge/` | Developer and CI commands over the CMake presets and the checks |
@@ -593,13 +594,13 @@ enforce these rules.
   (`bugprone-unused-return-value`), and a cast to `void` does not silence
   it.
 - Only two kinds of module are built with RTTI and exceptions:
-  - the `umbra::ext::<dep>` bridge modules (under `src/ext/` and
-    `include/umbra/ext/`);
-  - the render delegate, `umbra::delegate` (under `src/delegate/` and
-    `include/umbra/delegate/`).
+  - the bridges, `umbra::base::bridge::<dep>` (under `src/base/bridge/` and
+    `include/umbra/base/bridge/`);
+  - the modules of the render frontend that include OpenUSD: `delegate`,
+    `ies`, `commit` and `session` (under `src/render/frontend/`).
 - docs/adr/0032-a-bridge-is-not-a-gateway.md decides who may call a
   dependency. docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md
-  decides what a bridge holds. `src/ext/README.md` describes the bridges
+  decides what a bridge holds. `src/base/bridge/README.md` describes the bridges
   and their rules. Review checks them.
 
 #### Memory and ownership
@@ -677,15 +678,15 @@ enforce these rules.
 - A raw number or string stands only as a local, at a boundary, or where
   the value has no dimension by nature. A boundary is a dependency, or the
   encoders of the wire and of the files.
-- A dependency with a bridge in `ext/` is fed typed values, which the
-  bridge converts. No module outside `ext/` calls `.Value()` for it.
+- A dependency with a bridge is fed typed values, which the bridge
+  converts. No module but the bridges calls `.Value()` for it.
 - The clang-query rules warn of a raw member, parameter or return type
   whose name says a unit or a role. `umbra-unit-geometry` warns of an angle
   or a length. `umbra-unit-field`, `umbra-unit-parameter` and
-  `umbra-unit-return` warn of the others. They exempt `ext/` and the
+  `umbra-unit-return` warn of the others. They exempt the bridges and the
   encoders. They do not fail `forge lint`, except `umbra-unit-geometry` in
-  `math`, `camera`, `light`, `film`, `integrator`, `sampling` and
-  `delegate`. An exception is a `NOLINT` with its reason.
+  `math`, the render backend but `material`, and the render frontend. An
+  exception is a `NOLINT` with its reason.
 
 #### Shadowed names
 
@@ -766,8 +767,8 @@ wrong, or one pixel is. So its functions say what they take and what they
 give. Review checks these rules; no tool does
 ([0059](docs/adr/0059-invariants-no-type-expresses-are-asserted.md)).
 
-- A public function of a rendering module (`sampling`, `spectrum`,
-  `camera`, `film`, `light`, `material`, `integrator`) states its contract.
+- A public function of a module of the render backend
+  (`src/render/backend/`) states its contract.
   The contract covers what no type expresses, with two macros of the
   safety header:
   - `UMBRA_EXPECTS(condition, "why it holds")`, on entry, for what its
@@ -798,8 +799,8 @@ give. Review checks these rules; no tool does
      would give a wrong result that looks like a right one.
 - It ensures:
   1. a direction or a normal it computed is of unit length:
-     `math::IsUnitLength` (`include/umbra/base/math/direction.h`), which owns the
-     tolerance;
+     `math::IsUnitLength` (`include/umbra/base/math/direction.h`), which
+     owns the tolerance;
   2. the density of a sample it drew is above 0, and finite, unless
      `ToSolidAngle` gave it for a light seen edge on
      ([0068](docs/adr/0068-densities-are-typed-by-their-measure.md));
@@ -894,9 +895,12 @@ it is different: `#pragma once` below.
   files out of the rules' scope. Some lines must keep their wording, such
   as a comment that quotes a message umbra prints. Such a line goes in
   `ALLOWED` with its reason.
-- The namespace matches the directory: `umbra::<module>` in
-  `include/umbra/<module>/`, `src/<module>/` and `tests/<module>/`
-  (`umbra::ext::<dep>` for bridges), or a namespace nested in it.
+- The namespace matches the directory: `umbra::<group>::<module>` in
+  `include/umbra/<group>/<module>/`, `src/<group>/<module>/` and
+  `tests/<group>/<module>/`, or a namespace nested in it. A bridge is
+  `umbra::base::bridge::<dep>`, and `movie` is `umbra::movie`.
+- A qualifier starts at the innermost namespace that the code and the name
+  share: `core::Error` inside `base`, and `base::core::Error` outside it.
 - Python is enforced like C++. It lives in `checks/`, `forge/`,
   `apps/penumbra/` and the extensionless scripts in `.githooks/`.
   - [Pyink](https://github.com/google/pyink) formats it: 80 columns,
@@ -911,8 +915,8 @@ it is different: `#pragma once` below.
   [Google's Shell Style Guide](https://google.github.io/styleguide/shellguide.html),
   in scripts, workflow steps and the `RUN` instructions of the Dockerfiles:
   - bash only, with errexit, nounset and pipefail. A Dockerfile stage sets
-    `SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]`
-    before its first `RUN`;
+    `SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail",
+    "-c"]` before its first `RUN`;
   - 2-space indent and 80 columns;
   - `[[ ]]` and `$(...)`;
   - every expansion quoted and braced (`"${name}"`);
@@ -941,20 +945,25 @@ it is different: `#pragma once` below.
   of the modules it depends on. It links them publicly, so it also sees,
   through them, the headers of their dependencies. Include only the
   headers of the modules it names in `DEPENDS`, which review checks.
-- The module graph is acyclic. No module reaches a target that the rules
-  of `docs/architecture.md` (*Level 1*) keep it apart from:
-  - no OpenUSD below the render delegate;
-  - no bridge under `device`;
-  - no Hydra in `coordinator`, `remote` or `resume`;
-  - no edge between `delegate` and `remote`;
-  - no single-source rendering module (`sampling`, `spectrum`, `camera`,
-    `film`, `light`, `material`, `integrator`) reached by `device`,
-    `render`, `coordinator` or `math`, nor reaching a bridge or a
-    device's backend.
+- A module belongs to a group, a directory of `src/`. Its directory, its
+  namespace and its target are one name: `src/render/backend/sampler`,
+  `umbra::render::backend::sampler` and `umbra_render_backend_sampler`
+  (docs/adr/0075-modules-are-grouped-by-component.md).
+- The module graph is acyclic. A module reaches its own group and the
+  groups under it: `render/frontend` over `device` over `render/backend`,
+  `coordinator` over `network`, and all over `contract` over `base`. No
+  module reaches a target that the rules of `docs/architecture.md`
+  (*Level 1*) keep it apart from:
+  - no Hydra but in `delegate`, `commit` and `session`;
+  - no OpenUSD under the render frontend, but in `bridge::usd` and `run`;
+  - no bridge under the render backend, `validation`, `memory`, or what a
+    device reads of `contract`;
+  - nothing of `render` or `device` under `network` and `coordinator`.
 - `python3 -m forge lint --only modules` checks both, and CI runs it. Its
-  table of rules is `APART` in `forge/modules.py`. It also fails when a
-  target other than a test or a benchmark reaches a test-support library
-  (see [Testing policy](#testing-policy)).
+  tables are `BELOW`, the order of the groups, and `APART`, in
+  `forge/modules.py`. A rule that names no target fails it. It also fails
+  when a target other than a test or a benchmark reaches a test-support
+  library (see [Testing policy](#testing-policy)).
 - Each module has a short README stating its single responsibility.
 
 #### Licensing
@@ -982,7 +991,7 @@ it is different: `#pragma once` below.
 
 Review checks these rules; no tool does.
 
-- umbra's code names umbra's math types, `umbra::math`
+- umbra's code names umbra's math types, `umbra::base::math`
   (`include/umbra/math/`). A `Point`, a `Vector`, a `Direction` and a
   `Normal` are typed by their coordinate space and scalar
   (`Pointf<World>`, `Vectord<Object>`). A `Transform<From, To>` maps
@@ -992,7 +1001,7 @@ Review checks these rules; no tool does.
   - A cosine is `Cosine`, between directions and normals, never a `Dot` of
     vectors.
   - A value of the wrong space, or of the wrong kind, does not compile.
-  - Imath is the framework underneath, named only in `umbra::math` and in
+  - Imath is the framework underneath, named only in `umbra::base::math` and in
     the bridges
     (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 - The rest of Imath carries its space too
@@ -1003,21 +1012,21 @@ Review checks these rules; no tool does.
   - a bounding box is a `Box<Space>`;
   - a rotation is a `Rotation<From, To>`;
   - a polar decomposition is `Decompose`'s;
-  - `Lerp`, `Clamp` and `IsFinite` are `umbra::math`'s.
+  - `Lerp`, `Clamp` and `IsFinite` are `umbra::base::math`'s.
 
   A value with a meaning but no space, such as a color or a chromaticity,
   is a type of the module it belongs to (`device::Color`). A new 2D value,
   box, rotation or projection states its space, with a new tag if none
   fits.
-- The conversions to and from Imath are private to `umbra::math`. The
+- The conversions to and from Imath are private to `umbra::base::math`. The
   bridges read a value's numbers by name. `checks/imath.py` fails a file
-  outside `umbra::math` and the bridges that names Imath or
+  outside `umbra::base::math` and the bridges that names Imath or
   `imath_internal`. `forge lint` and the pre-commit hook run it.
 - Never write a math function or type that Imath already has: dot and
   cross products, normalization, `Imath::lerp`, `Imath::clamp`, transforms
   of points and vectors, inverses, bounds. Every operation of
-  `umbra::math` forwards to Imath's. A helper Imath lacks is built on
-  Imath's types, in `umbra::math`.
+  `umbra::base::math` forwards to Imath's. A helper Imath lacks is built on
+  Imath's types, in `umbra::base::math`.
 - OpenUSD's Gf types stay at the Hydra boundary. The render delegate
   converts them to umbra's math types where it reads them from Hydra, a
   quaternion to a `Rotation`. Past that read, it computes only with umbra's
@@ -1064,12 +1073,13 @@ description block. How to write the prose is in [Writing](#writing).
   `≤`, `√`, `∫`, `π` (`2⁵³`, `θ ≤ π/2`, `√3`), never ASCII stand-ins
   (`2^53`, `theta <= pi/2`, `sqrt(3)`). C++ quoted in backticks stays C++.
 - **What gets documented.** Every named declaration outside a function body
-  is documented. That covers classes, structs, enums and each enumerator.
-  It covers functions and methods: public, private and in anonymous
-  namespaces. It covers fields, type aliases, constants, macros and concepts.
-  Exempt: local variables, overrides that only fulfill the base's contract
-  (say which base when it is not obvious), and special members that do nothing special (`= default`). Inside a
-  function, every step of the algorithm that is not obvious is commented.
+  is documented. That covers classes, structs, enums and each enumerator. It
+  covers functions and methods: public, private and in anonymous namespaces.
+  It covers fields, type aliases, constants, macros and concepts. Exempt:
+  local variables, overrides that only fulfill the base's contract (say
+  which base when it is not obvious), and special members that do nothing
+  special (`= default`). Inside a function, every step of the algorithm that
+  is not obvious is commented.
 - **Tests, benchmarks, apps.** The same bar. A test's description says which
   property of the algorithm it checks and why that property shows the
   algorithm is right (a white furnace returns exactly the environment's
@@ -1087,9 +1097,9 @@ description block. How to write the prose is in [Writing](#writing).
 - **Sources are cited.** When the code implements a published method, the
   owner file cites it at the end of the explanation. The citation names the
   section or equation used (`eq. 14 of Walter et al. 2007`). Where the code
-  departs from the source, it says how and why. Textbook theory (Snell's law) needs
-  no citation.
-  The citations form a Sources block, the last block of the description:
+  departs from the source, it says how and why. Textbook theory (Snell's
+  law) needs no citation. The citations form a Sources block, the last block
+  of the description:
   - it follows a bare `//` line, and opens with `Sources:`, or `Source:`
     for one citation;
   - each citation is a `// - ` item, its continuation lines indented two
@@ -1129,7 +1139,7 @@ description block. How to write the prose is in [Writing](#writing).
   3. *How* (`.cc` only): the algorithm in numbered steps.
   4. *Sources*: the citations, when there are any.
 
-  A file with no theory (`apps/`, the utilities of `core`) keeps only 1 and,
+  A file with no theory (`apps/`, the utilities of `base`) keeps only 1 and,
   in a `.cc`, 3.
 
   A paragraph of the block may open with a run-in heading, on the same
@@ -1354,10 +1364,10 @@ and the same step, plain:
     the tests check the way production computes it. Production never
     changes its behavior only to give a function a caller.
   - Test support that the tests of several modules or the benchmarks share
-    is a static library of `tests/<module>/`,
-    `umbra_<module>_test_support`
+    is a static library of `tests/<group>/<module>/`,
+    `umbra_<group>_<module>_test_support`
     (`umbra_add_test_support` in `cmake/UmbraModules.cmake`). The test and
-    benchmark targets that need it link it. An example is cluster's
+    benchmark targets that need it link it. An example is the
     transport in memory (`tests/network/transport/in_memory_transport.h`).
   - Support that one test executable compiles in stays beside its tests,
     such as `tests/render/frontend/session/stage_render.h`.
@@ -1375,15 +1385,17 @@ and the same step, plain:
   - It writes llvm-cov reports of every source file of `src/` to
     `build/coverage/report/` (`summary.txt` and `html/index.html`). A file
     no test reaches is listed at 0%.
-  - The tests and the bridges to the dependencies (`src/ext/`) are left
+  - The tests and the bridges to the dependencies (`src/base/bridge/`) are left
     out. The GPU module, which needs a GPU, is reported apart
     (`gpu-summary.txt`).
   - `python3 -m forge coverage --summary` prints the coverage per module.
   - CI's `coverage` job runs both on every push to `develop`, for
     information only.
-- A tested source file gets one test file under `tests/<module>/`, mirroring
-  the module tree. A module's tests build into one executable,
-  `build/<preset>/tests/<module>/umbra_<module>_tests`. Run one test of it
+- A tested source file gets one test file under `tests/<group>/<module>/`,
+  mirroring the module tree. A module's tests build into one executable,
+  `build/<preset>/tests/<group>/<module>/umbra_<group>_<module>_tests`, such
+  as `tests/render/backend/light/umbra_render_backend_light_tests`. Run one
+  test of it
   with `--gtest_filter=<Suite>.<Test>`.
 - A property test states once what holds for every input of a domain. An
   example is "`WrappingMul` is the product modulo 2ᴺ"
@@ -1406,8 +1418,9 @@ and the same step, plain:
     only tests link. `python3 -m forge lint --only modules` fails when any
     other target reaches either.
 - A rendering algorithm is checked by the physical property that shows it
-  right. The test support of `tests/integrator/`
-  (`umbra_integrator_test_support`) has one entry point per property:
+  right. The test support of `tests/render/backend/integrator/`
+  (`umbra_render_backend_integrator_test_support`) has one entry point per
+  property:
   - a sampling routine's density integrates to 1, and its samples follow
     it, by a chi-square test (`chi_square.h`);
   - a white furnace renders the environment's radiance at every pixel,
@@ -1424,7 +1437,7 @@ and the same step, plain:
 - Tests cover the libraries of `src/`. The umbra program of `apps/umbra/`
   mostly glues what they offer together. So it has no benchmarks of its own
   parts. It has unit tests only of the parts it owns beyond the glue:
-  - how it presents the diagnostics the libraries report through `core`
+  - how it presents the diagnostics the libraries report through `diagnostic`
     (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md). Its
     log and progress outputs on stderr are built as the library
     `umbra_app_diagnostics`, and tested in `tests/umbra/`
@@ -1433,9 +1446,9 @@ and the same step, plain:
     on the features of CPUs other than the host's, which no run of the
     executable can reach.
 
-  A library's test that checks what it logs or reports installs the sinks
-  of `tests/base/diagnostic/diagnostics_capture.h`, since `core` writes nothing
-  without a sink.
+  A library's test that checks what it logs or reports installs the sinks of
+  `tests/base/diagnostic/diagnostics_capture.h`, since `diagnostic` writes
+  nothing without a sink.
 
   `tests/end_to_end/` (`umbra_end_to_end_tests`) tests what only the glue
   does, against the built executable. That is the fork of `umbra render`'s
@@ -1549,14 +1562,17 @@ the link can reach:
 - `cluster_connection_fuzzer`: the framing and handshake of a cluster
   connection;
 - `remote_protocol_fuzzer`: the decoders of the messages of a run that cross
-  that connection, the `Read*` functions of `include/umbra/network/protocol/protocol.h`.
+  that connection, the `Read*` functions of
+  `include/umbra/network/protocol/protocol.h`.
 
 Three parse files, which come with a scene's assets or outlive the build that
 wrote them:
 
 - `ies_profile_fuzzer`: the photometry of an IES profile
-  (`include/umbra/render/frontend/ies/ies_photometry.h`), through OpenUSD's pxrIES;
-- `ies_tilt_fuzzer`: its TILT line and TILT files (`include/umbra/render/frontend/ies/ies_tilt.h`);
+  (`include/umbra/render/frontend/ies/ies_photometry.h`), through OpenUSD's
+  pxrIES;
+- `ies_tilt_fuzzer`: its TILT line and TILT files
+  (`include/umbra/render/frontend/ies/ies_tilt.h`);
 - `checkpoint_fuzzer`: what `resume::ReadCheckpoint` makes of the parts of a
   checkpoint. The parts come from a file in memory behind the OpenImageIO
   bridge's functions (`fuzz/memory_exr.h`). So the decoding of OpenEXR,
@@ -1565,9 +1581,10 @@ wrote them:
 These targets are the one exception to the rules above, granted for these
 parsers only. They are added unrequested. They call each parser through the
 entry point umbra calls it through, even where that is a private header of
-its module (`src/network/transport/handshake.h`, `include/umbra/render/frontend/ies/ies_photometry.h`). No
-other fuzz target is added, and no other parser gets unit tests.
-`fuzz/fuzz.h` explains what a target checks.
+its module (`src/network/transport/handshake.h`,
+`include/umbra/render/frontend/ies/ies_photometry.h`). No other fuzz target
+is added, and no other parser gets unit tests. `fuzz/fuzz.h` explains what a
+target checks.
 
 A `FUZZ_TEST` of the tests is not a fuzz target. It is a property test, run
 in FuzzTest's unit-test mode from a fixed seed (see

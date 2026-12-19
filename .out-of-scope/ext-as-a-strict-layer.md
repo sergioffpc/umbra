@@ -1,13 +1,13 @@
-# `ext` as a strict layer under the modules
+# The bridges as a strict layer under the modules
 
-umbra does not treat `src/ext/` as a layer that every call to a dependency
-must pass through. Nor is `src/ext/` a layer that may know nothing of
-umbra's own modules. umbra keeps no list of the modules allowed to include
-a third-party library, and checks includes against no such list.
+umbra does not treat `src/base/bridge/` as a layer that every call to a
+dependency must pass through. Nor are the bridges a layer that may know
+nothing of umbra's own modules. umbra keeps no list of the modules allowed
+to include a third-party library, and checks includes against no such list.
 
 ## Why this is out of scope
 
-A bridge under `src/ext/` makes one dependency ergonomic for umbra. The
+A bridge under `src/base/bridge/` makes one dependency ergonomic for umbra. The
 bridge does four things:
 
 - it owns the dependency's handles;
@@ -19,7 +19,7 @@ bridge does four things:
 A bridge is not the only way to its dependency. Any module may call a
 dependency's API directly. A module uses the bridge when the bridge offers
 what the module needs. Imath alone is the exception: a module names Imath
-only through `umbra::math`
+only through `umbra::base::math`
 (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
 
 umbra's demands hold wherever the call is:
@@ -35,7 +35,7 @@ nothing about them. The render delegate calls OpenSubdiv and reads the
 stage through OpenUSD. The devices call oneTBB and OpenQMC. Each does so
 within the rules.
 
-One request follows from reading `ext` as a strict layer. umbra declines
+One request follows from reading the bridges as a strict layer. umbra declines
 it:
 
 - **A check of each module's third-party includes against an allow-list.**

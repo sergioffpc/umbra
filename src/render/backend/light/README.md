@@ -13,16 +13,17 @@ questions about each light:
 4. What does a ray that leaves the scene see?
 
 The code is single-source: the CPU and the GPU devices share it. A CPU device
-intersects the shapes through Embree's user geometry (`umbra::ext::embree`).
-A GPU device intersects them through an OptiX intersection program. Host code
-in `emitter.cc` makes the table of emitters, and a device runs it at each
-commit.
+intersects the shapes through Embree's user geometry
+(`umbra::base::bridge::embree`). A GPU device intersects them through an
+OptiX intersection program. Host code in `emitter.cc` makes the table of
+emitters, and a device runs it at each commit.
 
-The module depends on `device`, for the lights that the render data describe.
-It also depends on `sampling`, `spectrum`, `math` and `core`. See
+The module depends on `prim`, for the lights that the render data describe.
+It also depends on `density`, `spectrum`, `colorimetry`, `math`, `quantity`
+and `core`. See
 `docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`.
 
-Public headers (`include/umbra/light/`):
+Public headers (`include/umbra/render/backend/light/`):
 
 - `light_shapes.h`: `LightShape` is a light's shape as a device holds it, and
   `ShapeOf` makes it. `BoundsOf` is the box around the shape. `Intersect`
@@ -50,4 +51,4 @@ Public headers (`include/umbra/light/`):
   `InfiniteEmissionOf` is what that ray sees. Multiple importance sampling
   weighs the ray by these densities.
 
-The module's tests are in `tests/light/`.
+The module's tests are in `tests/render/backend/light/`.

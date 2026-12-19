@@ -1,0 +1,64 @@
+# protocol
+
+The `protocol` module is the protocol between a coordinator node and its
+render nodes (`docs/adr/0035-only-the-render-node-renders.md`,
+`docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`). The
+module holds the messages of a render node's run and their layout. It also
+holds how each end knows the other is still there.
+
+The messages cross a render node's one connection of `transport`. Both ends
+use the module: the render node's `service`, and the coordinator node of
+`run`. The module depends on these modules:
+
+- `transport`, of `network`;
+- `film`, `product`, `metric` and `provenance`, of `contract`;
+- `core`, `quantity`, `machine` and `math`, of `base`.
+
+A render node joins with the stage identity of `provenance`. The module
+holds no Hydra, and includes nothing of `render` or `device`.
+
+Public headers (`include/umbra/network/protocol/`):
+
+- `liveness.h`: how each end knows the other is still there.
+  - `kHeartbeatInterval` and `kSilence`: how often each end sends a
+    heartbeat, and the silence after which either end holds the other
+    failed.
+  - `Clock` and `SteadyClock`: what the heartbeats and the silence are
+    timed with.
+  - `SilenceWatch`: how long one end has heard nothing from the other.
+  - `ProgressWatch`: how long a send has made no progress.
+- `render_node_figures.h`: `RenderNodeFigures`, what a render node measured
+  of one frame. `kFigures` carries the figures to the coordinator node,
+  which alone sums them up. The figures hold:
+  - the load, with the first frame;
+  - the sync, which ran while the frame before rendered;
+  - the commit;
+  - each device's fit and commit, its passes and render per product frame,
+    and its time waiting for work;
+  - the film wait, the peak RSS, the machine's state and the scene's file
+    system.
+- `protocol.h`: the messages of a render node's run, one connection per
+  render node, and their layout.
+  - The messages of joining: the run, the join with the stage identity,
+    the refusal, and the leave.
+  - The messages of a frame: the frames, each device's commit, the
+    requests and blocks of passes, the grants of partial films, and the
+    partial films.
+  - A render node's heartbeat, and its figures of a frame.
+  - `FilmSender`: sends a partial film a message at a time, header then
+    chunks of its planes.
+
+Private headers (`src/network/protocol/`):
+
+- `figures_wire.h`: how a render node's figures of a frame are laid out in
+  a payload, for the two messages that carry them.
+- `wire.h`: the little-endian writer and reader that build the payloads.
+  They view large arrays in place instead of copying them.
+
+The encoding does not depend on how a compiler lays out a struct. So a
+coordinator node and its render nodes may be of different architectures,
+amd64 and arm64. Every field is a number of fixed width, an enum, a string
+or an array. Every struct crosses member by member. The planes of a
+partial film cross where they lie, as their bytes.
+
+The tests are in `tests/network/protocol/`.

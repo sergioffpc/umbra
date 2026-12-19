@@ -1,5 +1,8 @@
 # Core reports diagnostics; the app presents them
 
+Revised by docs/adr/0075-modules-are-grouped-by-component.md, by name: `diagnostic`,
+a module of `base`, holds what this decision gives `core`.
+
 This decision revises docs/adr/0002-cli-diagnostics-on-stderr.md. Its rules
 for what the user sees on stderr stay as they are. They are now the rules of
 `apps/umbra`, not of `core`. ADR 0023 measures each phase's time once

@@ -4,10 +4,11 @@ The movie module encodes a sequence of umbra's OpenEXR frames into one HDR10
 AV1 movie (`docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md`). It
 decides which files make a sequence and at what rate the sequence plays. It
 sets the color of the pictures, and runs the two passes that measure and
-encode them. It reads the frames through `ext::oiio`, converts their colors
-through `ext::ocio`, and writes the movie through `ext::ffmpeg`. It depends
-on `core` and those three bridges. `apps/umbra` decides which frames belong
-to which render product of a run (`apps/umbra/movies.h`).
+encode them. It reads the frames through `bridge::oiio`, converts their
+colors through `bridge::ocio`, and writes the movie through
+`bridge::ffmpeg`. It depends on `core`, `diagnostic`, `math` and those three
+bridges. `apps/umbra` decides which frames belong to which render product of
+a run (`apps/umbra/movies.h`).
 
 Public headers (`include/umbra/movie/`):
 

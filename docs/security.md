@@ -133,10 +133,10 @@ which argues why umbra meets them. Other documents cover the rest:
 1. **The user**: the command line and the environment are trusted. umbra
    still validates them, so that a mistake fails clearly.
 2. **Files**: the stage and its assets cross into umbra through Hydra and
-   the third-party readers. The checkpoint crosses through `resume`, which
+   the third-party readers. The checkpoint crosses through `checkpoint`, which
    refuses one that does not match its run.
 3. **The network**: every byte from a peer crosses through the framing, the
-   handshake and the decoders of `cluster`, `remote` and `discovery`. They
+   handshake and the decoders of `transport`, `protocol` and `discovery`. They
    check each byte before use. With a cluster token, a peer joins only once
    it has proven it holds the token. Once joined, the peer is trusted (see
    [What umbra does not provide](#what-umbra-does-not-provide)).

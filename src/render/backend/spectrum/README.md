@@ -8,16 +8,16 @@ carries. It gives a color's spectrum at them, and the color that they make
 The module is single-source. clang compiles its headers into the CPU
 devices, and nvcc into the GPU devices' kernels
 (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
-It depends on four modules:
+It depends on five modules:
 
-- `core` and `math`.
-- `sampling`, which types the densities that draw the wavelengths.
-- `device`, whose colors the module reads and gives.
+- `core`, `quantity` and `math`.
+- `density`, which types the densities that draw the wavelengths.
+- `colorimetry`, whose colors the module reads and gives.
 
 The module knows nothing of cameras, surfaces or films. Its caller decides
 which kind each quantity is.
 
-Public headers (`include/umbra/spectrum/`):
+Public headers (`include/umbra/render/backend/spectrum/`):
 
 - `wavelengths.h`: `SampleWavelengths` draws the hero wavelength of a path
   and the three that follow it, as `PathWavelengths`, with the density of
@@ -44,4 +44,4 @@ takes a few seconds:
 4. It writes 1.1 MiB. A generated source embeds them in umbra and in the GPU
    module.
 
-Its tests are in `tests/spectrum/`.
+Its tests are in `tests/render/backend/spectrum/`.
