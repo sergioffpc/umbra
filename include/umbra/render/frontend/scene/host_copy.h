@@ -462,6 +462,7 @@ struct Camera {
   base::quantity::Meters<double> focus_distance{0.0};
   // The linear scale of its physical exposure at the frame. It is 1 with
   // the default exposure attributes.
+  // NOLINTNEXTLINE(umbra-unit-field): a linear scale has no unit.
   float exposure_scale = 1.0F;
 };
 

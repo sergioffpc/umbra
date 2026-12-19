@@ -224,6 +224,7 @@ struct CameraModel {
   float frame_time = 0.0F;
   // The linear scale of the camera's physical exposure, finite and positive.
   // The film scales the light of every sample by it. The rays ignore it.
+  // NOLINTNEXTLINE(umbra-unit-field): a linear scale has no unit.
   float exposure_scale = 1.0F;
 };
 // A GPU program reads the model's bytes as the host writes them, so the
