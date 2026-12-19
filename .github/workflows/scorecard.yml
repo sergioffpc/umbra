@@ -7,6 +7,12 @@ name: scorecard
 # which serves the README badge. Scorecard only analyzes the default branch,
 # develop.
 #
+# This workflow runs every week, when a branch protection rule changes, and
+# on demand. No push starts the workflow: the score rates how the repository
+# is kept, and a merge seldom changes the score. Each run makes many calls to
+# the GitHub API. Every workflow of the repository shares the rate limit of
+# GITHUB_TOKEN.
+#
 # Publishing restricts this workflow: no top-level env or defaults, no
 # workflow-level write permission, and the analysis job runs on a hosted
 # Ubuntu runner, with no env, defaults, containers, services or run steps,
@@ -20,8 +26,6 @@ on:
   # Keeps the Maintained check current.
   schedule:
     - cron: '27 4 * * 1'
-  push:
-    branches: [develop]
   workflow_dispatch:
 
 permissions: {}
@@ -32,6 +36,7 @@ concurrency:
 
 jobs:
   analysis:
+    # A run dispatched on a branch other than the default one skips the job.
     if: github.event.repository.default_branch == github.ref_name
     runs-on: ubuntu-26.04
     permissions:

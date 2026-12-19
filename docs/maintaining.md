@@ -290,6 +290,11 @@ A push to `develop` or `main` runs every job over every file.
   - It analyzes C++ without a build (`build-mode: none`), as the default
     setup does. The workflow then needs neither the deps image nor a
     compiler cache.
+- The `scorecard` workflow rates the supply-chain practices of the
+  repository with OpenSSF Scorecard. It runs every week, when a branch
+  protection rule changes, and on demand. No push starts it: a merge seldom
+  changes the score. Each finding is a code scanning alert. The results
+  published to api.scorecard.dev serve the README badge.
 - The deps workflow rebuilds the dependency images only when third-party,
   Docker or dependency build inputs change. It builds each image twice,
   natively, on an amd64 and on an arm64 runner, each with its own build
