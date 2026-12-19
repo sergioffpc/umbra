@@ -3,13 +3,16 @@
 name: ci
 
 on:
+  # The edited type is left out: an edit of the title or of the description
+  # runs only the pull-request workflow, which checks them.
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main, develop]
   # The deps workflow dispatches CI on a branch after committing its image
-  # pin, since that commit starts no run. The pull request jobs then look up
-  # the open pull request of the branch.
+  # pin, since that commit starts no run. The pull-request workflow dispatches
+  # it when the base branch of a pull request changes, which is an edit. The
+  # pull request jobs then look up the open pull request of the branch.
   workflow_dispatch:
 
 permissions:
@@ -41,7 +44,8 @@ concurrency:
 jobs:
   # Runs directly on the runner: it needs only Python 3 and the GitHub API,
   # not the deps image. On a dispatched run (after the deps workflow pins
-  # the image) it checks the open pull request of the branch, if any.
+  # the image, or after the base branch changes) it checks the open pull
+  # request of the branch, if any.
   conventions:
     if: >-
       github.event_name == 'pull_request'
@@ -68,17 +72,16 @@ jobs:
           REF: ${{ steps.deps-image.outputs.ref }}
         run: python3 -m forge deps --pin "$REF"
 
-      # The pull request of the event, or on a dispatched run the open pull
-      # request whose head is the branch: its branch name (Dependabot's
-      # dependabot/<ecosystem>/<dependency> branches are exempt), its title
-      # (features and bugfixes are squash-merged: the title becomes the commit
-      # header on develop), its commits, and its description, which names
-      # every reference image it changes (tests/references/*.exr). Without
-      # one, the checks are skipped.
-      - name: Pull request
+      # The step checks the pull request of the event. On a dispatched run,
+      # it checks the open pull request whose head is the branch. It checks
+      # the branch name and the commits. Dependabot's
+      # dependabot/<ecosystem>/<dependency> branches are exempt from the
+      # first. Without a pull request, the checks are skipped. The
+      # pull-request workflow checks the title and the description.
+      - name: Branch name and commits
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m forge ci --pull-request
+        run: python3 -m forge ci --branch-and-commits
 
   # Checks third_party/versions.md against the submodule commits recorded in
   # the tree and against the upstream release tags, and every license against

@@ -456,7 +456,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
-      actions: write # dispatches CI on the pin commit
+      actions: write # dispatches the workflows on the pin commit
       contents: write # the devcontainer pin commit
       packages: write
     env:
@@ -504,11 +504,12 @@ jobs:
       # so GitHub signs it. It goes on top of the branch's current head and
       # edits the file as it is there; a deps run for a newer head re-pins
       # after this one (the runs of a branch never overlap). Commits made with
-      # this token start no workflow runs, except workflow_dispatch, so the
-      # step dispatches CI on the branch: its jobs then report on the pin
-      # commit, the head of the branch's pull request. When the branch already
-      # pins the image, CI is dispatched all the same: the image may have been
-      # missing when CI ran for this head.
+      # this token start no workflow runs, except workflow_dispatch. So the
+      # step dispatches the ci and pull-request workflows on the branch. Their
+      # jobs then report on the pin commit, the head of the branch's pull
+      # request. When the branch already pins the image, they are dispatched
+      # all the same: the image may have been missing when CI ran for this
+      # head.
       - name: Pin the devcontainer image
         if: github.ref_type == 'branch' && env.CAN_WRITE == 'true'
         env:

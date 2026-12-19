@@ -39,7 +39,9 @@ The jobs run these forge commands:
 | `lint` | `lint --json`, which checks the formatting too, and `lint --only modules`. When the lint fails, `lint --summary`, and the records as an artifact. |
 | `penumbra` | `check --penumbra` |
 | The build jobs, and the `caches` job and workflow | `ci --trim-ccache`, `ci --prune-caches` and `ci --drop-caches`, which keep the compiler caches |
-| The other jobs | the commands that check what CI checks, such as `deps --pin`, `deps --third-party`, `lint --only descriptions`, `ci --gate` and `release --image` |
+| `conventions` | `deps --pin`, and `ci --branch-and-commits` |
+| The `pull-request` workflow | `ci --title-and-description`, and `ci --dispatch` when the base branch changes |
+| The other jobs | the commands that check what CI checks, such as `deps --third-party`, `lint --only descriptions`, `ci --gate` and `release --image` |
 
 The build and sanitizer jobs, `lint` and `release-image` run once per
 architecture. They form a matrix over an amd64 runner (`ubuntu-26.04`) and
@@ -88,6 +90,25 @@ request that changes only documentation. A ruleset that named
 after `changes`, `image`, the build and sanitizer jobs, `lint` and
 `penumbra`. `python3 -m forge ci --gate` passes when each of them passed or
 was skipped. It fails when one failed or was cancelled.
+
+The rulesets also require `title-and-description`, the check of the
+`pull-request` workflow. It checks what the author writes on GitHub. The
+title is a Conventional Commit. The description names every reference image
+that the pull request changes (see [Pull
+requests](../CONTRIBUTING.md#pull-requests)). `conventions`, of the `ci`
+workflow, checks the branch name, the commits and the image pin.
+
+- The workflow runs when a pull request opens, reopens, gets a push or is
+  edited. The `ci` workflow does not run on an edit.
+- So an edit of the title or of the description runs `title-and-description`
+  alone. It builds nothing again, and cancels no run in progress.
+- An edit may also change the base branch. GitHub changes the base of a
+  stacked pull request when its base merges. The pull request then merges
+  into another branch, and no push comes.
+- So the workflow's `retarget` job dispatches the `ci` workflow on the head
+  branch, with `ci --dispatch`. The `retarget` job alone has
+  `actions: write`. A fork's or Dependabot's pull request has a read-only
+  token and skips the job.
 
 Each build job keeps its preset's ccache between runs, with
 `actions/cache`, under its architecture and the image it ran in:
@@ -252,9 +273,9 @@ A push to `develop` or `main` runs every job over every file.
     proves only that the GPU module compiles.
   - Pull requests opened by the workflow start no workflow runs. Run the
     deps workflow on the branch. It builds and pins the image, then
-    dispatches CI on the branch (see below). The workflow needs the
-    repository setting "Allow GitHub Actions to create and approve pull
-    requests".
+    dispatches the ci and pull-request workflows on the branch (see below).
+    The workflow needs the repository setting "Allow GitHub Actions to
+    create and approve pull requests".
 - The `vulnerabilities` workflow looks for known vulnerabilities, every
   week and on demand. A pull request that changes what it ignores runs only
   the check of the ignores.
@@ -311,14 +332,17 @@ A push to `develop` or `main` runs every job over every file.
   while the pin is stale.
 - A commit made by a workflow starts no workflow run. CI for a push that
   changes an image input fails until the deps workflow publishes the image.
-  So at the end of every run, the deps workflow dispatches the ci workflow
-  on the branch (`gh workflow run ci.yml --ref <branch>`). It does so after
-  committing the pin, when the pin changed. The dispatched jobs have the
+  So at the end of every run, the deps workflow dispatches the ci and
+  pull-request workflows on the branch. It runs
+  `gh workflow run ci.yml --ref <branch>`, and the same with
+  `pull-request.yml`. It does so after committing the pin, when the pin
+  changed. The dispatched jobs have the
   same names as on a pull request. They report on the branch's head, which
-  heads the pull request. The dispatched `conventions` job checks the
-  branch's open pull request (found with `gh pr list --head <branch>`). When
-  there is none, it checks only the image pin. Dispatch CI the same way
-  whenever a branch's head has no CI run.
+  heads the pull request. The dispatched `conventions` and
+  `title-and-description` jobs check the branch's open pull request (found
+  with `gh pr list --head <branch>`). When there is none, `conventions`
+  checks only the image pin. Dispatch both workflows the same way whenever
+  a branch's head has no run of them.
 - Runs with a read-only token (Dependabot branches) build and verify the
   images, but neither publish nor pin them. Branches pushed by another
   workflow do not trigger the deps workflow at all. Run it manually on such

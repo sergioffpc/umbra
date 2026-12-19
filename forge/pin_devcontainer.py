@@ -7,11 +7,11 @@ pushing it, so GitHub signs it. The commit goes on top of the branch's
 current head, and edits the file as it is there.
 
 Commits made with the workflow's token start no workflow runs, except
-workflow_dispatch. So the command then dispatches the ci workflow on the
-branch, and its jobs report on the pin commit. When the branch already pins
-the image, the command dispatches CI all the same. The image may have been
-missing when CI last ran on the branch. The command needs gh, authenticated
-with ``GH_TOKEN``.
+workflow_dispatch. So the command then dispatches the ci and pull-request
+workflows on the branch, and their jobs report on the pin commit
+(forge/dispatch.py). When the branch already pins the image, the command
+dispatches them all the same. The image may have been missing when CI last
+ran on the branch. The command needs gh, authenticated with ``GH_TOKEN``.
 
 Usage: python3 -m forge deps --pin-devcontainer IMAGE --tag TAG --branch NAME
 """
@@ -21,6 +21,7 @@ import base64
 from collections.abc import Sequence
 import re
 
+from forge import dispatch
 from forge import github
 from forge import image
 
@@ -44,16 +45,8 @@ mutation($repository: String!, $branch: String!, $head: GitObjectID!,
 """
 
 
-def dispatch_ci(repository: str, branch: str) -> None:
-    """Dispatches the ci workflow on a branch."""
-    github.gh(
-        "workflow", "run", "ci.yml", "--repo", repository, "--ref", branch
-    )
-    print(f"Dispatched the ci workflow on {branch}.")
-
-
 def main(argv: Sequence[str] | None = None) -> int:
-    """Pins the image on the branch, then dispatches CI on it.
+    """Pins the image on the branch, then dispatches its workflows.
 
     Args:
         argv: The arguments without the program name: ``--ref IMAGE --tag
@@ -90,7 +83,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     if pinned == args.ref:
         print(f"{image.PIN_FILE} already pins {args.ref}.")
-        dispatch_ci(repository, args.branch)
+        dispatch.pull_request_workflows(repository, args.branch)
         return 0
     pin = IMAGE_LINE.sub(
         lambda line: line.group("start") + args.ref + line.group("end"),
@@ -122,5 +115,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
         end="",
     )
-    dispatch_ci(repository, args.branch)
+    dispatch.pull_request_workflows(repository, args.branch)
     return 0

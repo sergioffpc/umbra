@@ -4,8 +4,7 @@
 
 forge is a layer over the CMake presets (CMakePresets.json) and the shared
 checks. It runs as ``python3 -m forge <command>`` from the repository root.
-It runs inside the devcontainer, and in the steps of the ci, deps and
-submodules workflows.
+It runs inside the devcontainer, and in the steps of the workflows.
 
 The command line:
 
@@ -22,7 +21,8 @@ Each module that CI calls has a ``main(argv)``. The checks of CI call
 these:
 
 - ``pin``: the devcontainer's image pin;
-- ``pull_request``: the branch name, title and commits of a pull request;
+- ``pull_request``: the branch name, commits, title and description of a
+  pull request;
 - ``third_party``: the versions manifest and the licenses;
 - ``release``: the version, changelog and tags of a release branch;
 - ``changes``: the jobs that a pull request needs;
@@ -43,6 +43,8 @@ The deps and submodules workflows call these:
 - ``buildkit_cache``: the BuildKit cache mounts;
 - ``verify_toolchain``: the toolchain image;
 - ``pin_devcontainer``: the pin commit;
+- ``dispatch``: the ci and pull-request workflows, dispatched on a branch.
+  The pull-request workflow calls it too;
 - ``bump_submodules``: the pull requests that bump the submodules;
 - ``check_downloads``: the report of the pinned downloads behind upstream.
 

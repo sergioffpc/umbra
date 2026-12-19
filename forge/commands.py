@@ -208,8 +208,9 @@ class Options:
         pin_devcontainer: The deps image that deps --pin-devcontainer pins.
         pin_tag: Its tag.
         branch: The branch that deps --pin-devcontainer pins the image on.
-            For release --branch, the release or hotfix branch to check;
-            None checks that of the GitHub Actions run.
+            For ci --dispatch, the branch that the ci workflow runs on. For
+            release --branch, the release or hotfix branch to check; None
+            checks that of the GitHub Actions run.
         base: The base branch of the pull requests of deps
             --bump-submodules.
         pr_label: Their label.
@@ -1206,10 +1207,21 @@ def stats(options: Options) -> list[Step]:
     return [Program(["scc", "--exclude-dir", ",".join(STATS_EXCLUDED), "."])]
 
 
-def pull_request(options: Options) -> list[Step]:
-    """Returns the step that checks the pull request of the run."""
-    del options  # Unused: --pull-request takes no options.
-    return [Call("forge.pull_request")]
+def branch_and_commits(options: Options) -> list[Step]:
+    """Returns the step that checks the run's branch name and commits."""
+    del options  # Unused: --branch-and-commits takes no options.
+    return [Call("forge.pull_request", ["--branch-and-commits"])]
+
+
+def title_and_description(options: Options) -> list[Step]:
+    """Returns the step that checks the run's title and description."""
+    del options  # Unused: --title-and-description takes no options.
+    return [Call("forge.pull_request", ["--title-and-description"])]
+
+
+def dispatch_ci(options: Options) -> list[Step]:
+    """Returns the step that dispatches the ci workflow on a branch."""
+    return [Call("forge.dispatch", ["--branch", options.branch or ""])]
 
 
 def changes(options: Options) -> list[Step]:
@@ -2359,15 +2371,50 @@ AUDIT = Command(
 CI = Command(
     "ci",
     "Check what CI checks of its run: the pull request, the jobs it needs"
-    " and their results; keep its compiler caches.",
+    " and their results; dispatch a run; keep its compiler caches.",
     (
         Flavor(
-            "Check the branch name, title and commits of the run's pull"
-            " request, and that its description names every reference image"
-            " it changes.",
-            pull_request,
-            "--pull-request",
-            flag=switch("--pull-request", "", "check the pull request"),
+            "Check the branch name and the commits of the run's pull"
+            " request.",
+            branch_and_commits,
+            "--branch-and-commits",
+            flag=switch(
+                "--branch-and-commits",
+                "",
+                "check the branch name and the commits",
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Check the title of the run's pull request, and that its"
+            " description names every reference image it changes.",
+            title_and_description,
+            "--title-and-description",
+            flag=switch(
+                "--title-and-description",
+                "",
+                "check the title and the description",
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Dispatch the ci workflow on a branch, for a pull request whose"
+            " base branch changes.",
+            dispatch_ci,
+            "--dispatch --branch feature/1-x",
+            flag=switch("--dispatch", "", "dispatch the ci workflow"),
+            args=(
+                value(
+                    "--branch",
+                    "branch",
+                    "the branch to dispatch on",
+                    "NAME",
+                    required=True,
+                ),
+            ),
+            details=(
+                "gh authenticates with GH_TOKEN, which needs actions: write."
+            ),
             ci=True,
         ),
         Flavor(
@@ -2457,7 +2504,7 @@ DEPS = Command(
         ),
         Flavor(
             "Pin the deps image in the devcontainer configuration of a"
-            " branch, then dispatch CI on it.",
+            " branch, then dispatch its workflows.",
             pin_devcontainer,
             "--pin-devcontainer ghcr.io/o/umbra-deps:0123456789abcdef"
             " --tag 0123456789abcdef --branch feature/1-x",
