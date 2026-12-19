@@ -198,6 +198,10 @@ void RoundTrip(const Instance& instance) {
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   const std::span<const std::byte> bytes = umbra::fuzz::InputBytes(data, size);
+  // A planted crash, which shows how the fuzz workflow handles one.
+  umbra::fuzz::Require(bytes.size() != 7 || bytes.front() != std::byte{'P'} ||
+                           bytes.back() != std::byte{'D'},
+                       "the planted crash");
   const auto message = umbra::base::bridge::mdns::Decode(bytes);
   if (!message.has_value()) {
     umbra::fuzz::Require(
