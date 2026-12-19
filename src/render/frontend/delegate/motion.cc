@@ -42,6 +42,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
 #include "umbra/render/frontend/scene/host_copy.h"
@@ -74,9 +75,9 @@ TimedSamples<base::math::Transformd<From, To>> Unit(
   TimedSamples<base::math::Transformd<From, To>> samples;
   const std::size_t count = motion.size();
   for (std::size_t index = 0; index < count; ++index) {
-    samples.times.push_back(count == 1 ? 0.0F
-                                       : static_cast<float>(index) /
-                                             static_cast<float>(count - 1));
+    samples.times.emplace_back(count == 1 ? 0.0
+                                          : static_cast<double>(index) /
+                                                static_cast<double>(count - 1));
   }
   samples.values = motion;
   return samples;
@@ -92,7 +93,11 @@ TransformMotion<From, To> ResampleUniform(
   if (motion.size() == count) {
     return motion;
   }
-  return Resample(Unit(motion), scene::Shutter{.open = 0.0, .close = 1.0},
+  return Resample(Unit(motion),
+                  scene::Shutter{
+                      .open = base::quantity::FrameOffset(0.0),
+                      .close = base::quantity::FrameOffset(1.0),
+                  },
                   count, BlendTransforms<From, To>);
 }
 
@@ -174,8 +179,8 @@ TimedSamples<base::math::Transformd<From, To>> SampleTransform(
     const scene::Shutter& shutter) {
   if (IsMotionBlurred(shutter)) {
     pxr::HdTimeSampleArray<pxr::GfMatrix4d, kMaxMotionSamples> sampled;
-    delegate.SampleTransform(prim_id, static_cast<float>(shutter.open),
-                             static_cast<float>(shutter.close), &sampled);
+    delegate.SampleTransform(prim_id, HydraTimeOf(shutter.open),
+                             HydraTimeOf(shutter.close), &sampled);
     TimedSamples<base::math::Transformd<From, To>> samples =
         TransformsOf<From, To>(FromArray(sampled));
     // A prim with no transform of its own gives no samples. It is still.
@@ -183,7 +188,7 @@ TimedSamples<base::math::Transformd<From, To>> SampleTransform(
       return samples;
     }
   }
-  return {.times = {0.0F}, .values = {frame}};
+  return {.times = {base::quantity::FrameOffset()}, .values = {frame}};
 }
 
 TimedSamples<pxr::VtValue> SamplePrimvar(pxr::HdSceneDelegate& delegate,
@@ -191,8 +196,8 @@ TimedSamples<pxr::VtValue> SamplePrimvar(pxr::HdSceneDelegate& delegate,
                                          const pxr::TfToken& name,
                                          const scene::Shutter& shutter) {
   pxr::HdTimeSampleArray<pxr::VtValue, kMaxMotionSamples> sampled;
-  delegate.SamplePrimvar(prim_id, name, static_cast<float>(shutter.open),
-                         static_cast<float>(shutter.close), &sampled);
+  delegate.SamplePrimvar(prim_id, name, HydraTimeOf(shutter.open),
+                         HydraTimeOf(shutter.close), &sampled);
   return FromArray(sampled);
 }
 
@@ -229,17 +234,17 @@ base::math::Transformd<From, To> TransformAtFrame(
     return motion.front();
   }
   // Place the samples back at their times within the shutter. Then read the
-  // motion at the frame, time 0.
+  // motion at the frame, at no offset.
   TimedSamples<base::math::Transformd<From, To>> samples{
       .times = {},
       .values = motion,
   };
   samples.times.reserve(motion.size());
   for (std::size_t index = 0; index < motion.size(); ++index) {
-    samples.times.push_back(
-        static_cast<float>(UniformTime(shutter, index, motion.size())));
+    samples.times.push_back(UniformTime(shutter, index, motion.size()));
   }
-  return ValueAt(samples, 0.0, BlendTransforms<From, To>);
+  return ValueAt(samples, base::quantity::FrameOffset(),
+                 BlendTransforms<From, To>);
 }
 
 // The transforms the render delegate samples and blends. They are a

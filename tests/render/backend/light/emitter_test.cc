@@ -37,6 +37,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/emission.h"
 #include "umbra/contract/prim/light.h"
 #include "umbra/render/backend/spectrum/observer.h"
@@ -87,7 +88,7 @@ float LuminanceOf(const contract::prim::Light& light) {
 // from its center, over the light of white. For a white light, that is its
 // luminance there.
 float SentAlong(const contract::prim::Light& light, const Direction& toward,
-                float time = 0.0F) {
+                base::quantity::ShutterFraction time = {}) {
   const auto tables = std::make_unique<spectrum::SpectralTables>();
   spectrum::InitializeSpectralTables(*tables);
   const EmitterArrays arrays = ArraysOf({&light});
@@ -210,9 +211,9 @@ TEST(EmitterTest, MovesWithinTheShutter) {
   const EmitterArrays arrays = ArraysOf({&rect.light});
   const EmitterTable table = arrays.View();
   const auto x_and_y_at = [&](float time) {
-    const base::math::Pointf<base::math::World> center =
-        PlacementAt(table, EmitterAt(table, 0),
-                    time)(base::math::Pointf<base::math::Light>());
+    const base::math::Pointf<base::math::World> center = PlacementAt(
+        table, EmitterAt(table, 0), base::quantity::ShutterFraction(time))(
+        base::math::Pointf<base::math::Light>());
     return std::array{center.x(), center.y()};
   };
   EXPECT_EQ(x_and_y_at(0.0F), (std::array{0.0F, 0.0F}));

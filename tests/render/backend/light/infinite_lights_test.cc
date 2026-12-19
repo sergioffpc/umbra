@@ -87,7 +87,7 @@ class OneEmitter {
   }
   // Where it is.
   [[nodiscard]] Placement to_world() const {
-    return PlacementAt(arrays_.View(), emitter(), 0.0F);
+    return PlacementAt(arrays_.View(), emitter(), {});
   }
 
  private:

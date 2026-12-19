@@ -16,19 +16,39 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
 #include <vector>
 
 #include "umbra/base/math/scalar.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
 
+using base::quantity::FrameOffset;
+
 // A shutter centered on the frame.
-constexpr scene::Shutter kCentered{.open = -0.25, .close = 0.25};
+constexpr scene::Shutter kCentered{
+    .open = FrameOffset(-0.25),
+    .close = FrameOffset(0.25),
+};
+// A shutter that opens at the frame and closes a frame later.
+constexpr scene::Shutter kUnit{
+    .open = FrameOffset(0.0),
+    .close = FrameOffset(1.0),
+};
+
+// `times`, floats as Hydra gives them, as frame offsets.
+template <std::size_t N>
+std::array<FrameOffset, N> OffsetsOf(const std::array<float, N>& times) {
+  std::array<FrameOffset, N> offsets;
+  std::ranges::transform(times, offsets.begin(), FrameOffsetOf);
+  return offsets;
+}
 
 // Each authored time inside the shutter adds one sample to the two ends.
 // Here one time is inside, and the two outside add nothing: 3 samples.
@@ -37,7 +57,8 @@ TEST(CountMotionSamplesTest, KeepsTheTimeWithinTheShutterBetweenItsEnds) {
   // frames that bracket the shutter.
   constexpr std::array<float, 3> kTimes{-1.0F, 0.0F, 1.0F};
 
-  const MotionSampleCount count = CountMotionSamples(kTimes, kCentered);
+  const MotionSampleCount count =
+      CountMotionSamples(OffsetsOf(kTimes), kCentered);
 
   EXPECT_EQ(count.count, 3U);
   EXPECT_EQ(count.outcome, MotionOutcome::kSampled);
@@ -49,7 +70,7 @@ TEST(CountMotionSamplesTest, GivesTheShuttersEndsWithNoTimeWithinIt) {
   // Hydra gives the shutter's ends as sample times for some values.
   constexpr std::array<float, 2> kTimes{-0.25F, 0.25F};
 
-  EXPECT_EQ(CountMotionSamples(kTimes, kCentered).count, 2U);
+  EXPECT_EQ(CountMotionSamples(OffsetsOf(kTimes), kCentered).count, 2U);
 }
 
 // A shutter of one instant has no motion blur, so a value gets 1 sample.
@@ -57,18 +78,18 @@ TEST(CountMotionSamplesTest, GivesTheShuttersEndsWithNoTimeWithinIt) {
 TEST(CountMotionSamplesTest, GivesOneWithoutMotionBlur) {
   constexpr std::array<float, 3> kTimes{-1.0F, 0.0F, 1.0F};
 
-  EXPECT_EQ(CountMotionSamples(kTimes, scene::Shutter{}).count, 1U);
+  EXPECT_EQ(CountMotionSamples(OffsetsOf(kTimes), scene::Shutter{}).count, 1U);
 }
 
 // Times over the shutter [0, 1]: `within` times equally spaced strictly
 // inside it, bracketed by 0 and 1.
-std::array<float, kMaxMotionSamples + 1> TimesWithin(std::size_t within) {
+std::array<FrameOffset, kMaxMotionSamples + 1> TimesWithin(std::size_t within) {
   std::array<float, kMaxMotionSamples + 1> times{};
   for (std::size_t index = 0; index < within + 2; ++index) {
     times.at(index) =
         static_cast<float>(index) / static_cast<float>(within + 1);
   }
-  return times;
+  return OffsetsOf(times);
 }
 
 // The cap is inclusive. Exactly kMaxMotionSamples − 2 inner times reach the
@@ -78,8 +99,7 @@ TEST(CountMotionSamplesTest, KeepsTheMostTimesWithinTheShutterThatFit) {
   const auto times = TimesWithin(kWithin);
 
   const MotionSampleCount count =
-      CountMotionSamples(std::span(times).first(kWithin + 2),
-                         scene::Shutter{.open = 0.0, .close = 1.0});
+      CountMotionSamples(std::span(times).first(kWithin + 2), kUnit);
 
   EXPECT_EQ(count.count, kMaxMotionSamples);
   EXPECT_EQ(count.outcome, MotionOutcome::kSampled);
@@ -92,8 +112,7 @@ TEST(CountMotionSamplesTest, ResamplesDownMoreTimesWithinTheShutter) {
   constexpr std::size_t kWithin = kMaxMotionSamples - 1;
   const auto times = TimesWithin(kWithin);
 
-  const MotionSampleCount count =
-      CountMotionSamples(times, scene::Shutter{.open = 0.0, .close = 1.0});
+  const MotionSampleCount count = CountMotionSamples(times, kUnit);
 
   EXPECT_EQ(count.count, kMaxMotionSamples);
   EXPECT_EQ(count.outcome, MotionOutcome::kResampledDown);
@@ -110,7 +129,7 @@ constexpr auto kLerp = [](double start, double end, double weight) {
 TEST(MotionOfTest, HasTheValueAtTheFrameAmongItsSamples) {
   // A value authored on whole frames that peaks at the frame.
   const TimedSamples<double> samples{
-      .times = {-1.0F, 0.0F, 1.0F},
+      .times = {FrameOffset(-1.0), FrameOffset(0.0), FrameOffset(1.0)},
       .values = {0.0, 1.0, 0.0},
   };
 
@@ -123,7 +142,7 @@ TEST(MotionOfTest, HasTheValueAtTheFrameAmongItsSamples) {
 // time collapse to none.
 TEST(MotionOfTest, HasNoSamplesForAStillValue) {
   const TimedSamples<double> samples{
-      .times = {-1.0F, 0.0F, 1.0F},
+      .times = {FrameOffset(-1.0), FrameOffset(0.0), FrameOffset(1.0)},
       .values = {2.0, 2.0, 2.0},
   };
 

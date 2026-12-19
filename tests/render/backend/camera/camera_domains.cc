@@ -18,6 +18,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/camera.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/render/backend/camera/camera_rays.h"
@@ -74,8 +75,8 @@ struct Shutter {
   // Whether motion blur is enabled or disabled.
   contract::product::MotionBlur motion_blur =
       contract::product::MotionBlur::kEnabled;
-  // The frame's time within the shutter, a uniform in [0, 1).
-  float frame_time = 0.0F;
+  // Where the frame is within the shutter, a uniform in [0, 1).
+  float uniform = 0.0F;
 };
 
 // A length from `min` to `max` meters.
@@ -188,7 +189,7 @@ fuzztest::Domain<CameraModel> CameraModels() {
             .near = clipping.near,
             .far = clipping.far,
             .motion_blur = shutter.motion_blur,
-            .frame_time = shutter.frame_time,
+            .frame_time = base::quantity::ShutterFraction(shutter.uniform),
         };
       },
       OpticalSetups(), Screens(), Clippings(), Motions(), Shutters());
@@ -201,7 +202,7 @@ fuzztest::Domain<CameraSamples> CameraSampleSets() {
         return CameraSamples{
             .filter = pixel::SamplePixelFilter({filter_x, filter_y}),
             .lens = {lens_x, lens_y},
-            .time = time,
+            .time = base::quantity::ShutterFraction(time),
         };
       },
       Uniforms(), Uniforms(), Uniforms(), Uniforms(), Uniforms());

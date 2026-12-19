@@ -30,6 +30,7 @@
 #include "umbra/base/math/ray.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
@@ -52,9 +53,9 @@ struct Ray {
   base::math::Pointf<base::math::World> origin;
   // The way the ray goes. It is never zero.
   base::math::Vectorf<base::math::World> direction;
-  // The time the ray is cast, from 0 as the shutter opens to 1 as it
-  // closes. Moving instances and points are interpolated at this time.
-  float time = 0.0F;
+  // The time the ray is cast, within the shutter. Moving instances and
+  // points are interpolated at this time.
+  base::quantity::ShutterFraction time{0.0F};
   // The nearest and the farthest t the ray meets something at, both
   // included. A t_min above 0 keeps a ray that leaves a surface from meeting
   // that surface again at its origin.

@@ -81,6 +81,11 @@ class CameraPrim final : public pxr::HdCamera {
             pxr::HdRenderParam* UMBRA_NULLABLE render_param,
             pxr::HdDirtyBits* dirty_bits) override;
 
+  // The camera's own shutter, shutter:open to shutter:close. USD authors
+  // both in frames relative to the frame, and Hydra gives them as raw
+  // numbers. They become frame offsets here.
+  [[nodiscard]] scene::Shutter OwnShutter() const;
+
   // Converts the camera into its host copy, with its transform resampled
   // over `shutter`.
   void Place(const scene::Shutter& shutter);
