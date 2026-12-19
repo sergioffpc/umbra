@@ -101,6 +101,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
@@ -196,7 +197,7 @@ struct NodeDevice {
 // kJoin: the render node, once it has opened the stage.
 struct NodeJoin {
   // The host name of the render node's machine.
-  std::string host;
+  base::quantity::HostName host;
   // The devices the render node renders on, in its order.
   std::vector<NodeDevice> devices;
   // The identity of the stage the render node opened. The coordinator node

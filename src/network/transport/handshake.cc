@@ -44,6 +44,7 @@
 #include <vector>
 
 #include "bytes.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/network/transport/connection.h"
@@ -53,8 +54,10 @@
 namespace umbra::network::transport {
 namespace {
 
+using base::core::Build;
 using base::core::Error;
 using base::core::ErrorCode;
+using base::core::FormatBuild;
 
 // The first four bytes of every greeting.
 constexpr std::array<std::byte, 4> kMagic = {

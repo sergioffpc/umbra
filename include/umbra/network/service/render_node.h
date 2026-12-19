@@ -192,6 +192,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -302,7 +303,7 @@ using StageOpener =
 // The render node, as it introduces itself.
 struct RenderNode {
   // Its machine's host name.
-  std::string host;
+  base::quantity::HostName host;
   // The devices its stage renders on, in their order. There is at least
   // one.
   std::vector<protocol::NodeDevice> devices;

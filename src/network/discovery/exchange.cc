@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdint>
 #include <expected>
 #include <span>
 
@@ -16,13 +15,14 @@
 #include "umbra/base/bridge/mdns/socket.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery::internal {
 namespace {
 
 // The port of every mDNS responder (RFC 6762, section 6).
-constexpr std::uint16_t kMdnsPort = 5353;
+constexpr base::quantity::Port kMdnsPort{5353};
 
 // Hands `datagram` to `sink` as a message, if the datagram is a
 // responder's and decodes. Drops it otherwise.
@@ -34,8 +34,7 @@ void Take(const base::bridge::mdns::Datagram& datagram,
   const auto message = base::bridge::mdns::Decode(datagram.bytes);
   if (!message.has_value()) {
     UMBRA_LOG_TRACE(kCluster, "mdns: dropped a datagram from {}: {}",
-                    base::bridge::mdns::ToString(datagram.source),
-                    message.error().message());
+                    datagram.source, message.error().message());
     return;
   }
   sink(*message, datagram.source);
