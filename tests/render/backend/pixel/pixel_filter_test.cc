@@ -12,18 +12,19 @@
 // themselves, by a midpoint rule over the Blackman-Harris window.
 //
 // Property tests run over every uniform of tests/base/math/property_domains.h,
-// 0 and the largest float below 1 among them. They check the three
-// properties that make SamplePixelFilter the inverse of a cumulative
-// distribution:
+// 0 and the largest float below 1 among them. They check the properties
+// that make SamplePixelFilter the inverse of a cumulative distribution:
 //
 // - The offset stays within the filter's width, where the density lives.
 // - The offset is monotonic in u, within kMonotonicTolerance. A cumulative
 //   distribution increases, so a larger uniform never lands left of a
 //   smaller one.
 // - The cumulative at the offset is the uniform that gave the offset.
+// - The offset is the exact root, solved in double, within the error the
+//   header states.
 //
-// Inversion draws from the density only if all three hold for every
-// uniform, not only for hand-picked ones.
+// Inversion draws from the density only if these hold for every uniform,
+// not only for hand-picked ones.
 //
 // A chi-square test (tests/render/backend/integrator/chi_square.h) checks both
 // axes together, as the integrator's tests check every sampling routine. A
@@ -80,6 +81,39 @@ double Integral(float offset) {
     sum += Density(low + ((index + 0.5) * step));
   }
   return sum * step;
+}
+
+// The cumulative distribution C(s) of the filter along one axis, in
+// double, by its closed form. Here s runs from 0 to 1 across the width. The
+// coefficients are Harris's, as float holds them. The header's C integrates
+// those floats, and near s = 0 they cancel to w(0) ≈ 6·10⁻⁵. So their
+// rounding moves C⁻¹ there by up to 5·10⁻⁴ of itself.
+double ExactCumulative(double across) {
+  constexpr auto kA0 = static_cast<double>(0.35875F);
+  constexpr auto kA1 = static_cast<double>(0.48829F);
+  constexpr auto kA2 = static_cast<double>(0.14128F);
+  constexpr auto kA3 = static_cast<double>(0.01168F);
+  const double phase = 2.0 * std::numbers::pi * across;
+  return ((kA0 * across) - (kA1 / (2.0 * std::numbers::pi) * std::sin(phase)) +
+          (kA2 / (4.0 * std::numbers::pi) * std::sin(2.0 * phase)) -
+          (kA3 / (6.0 * std::numbers::pi) * std::sin(3.0 * phase))) /
+         kA0;
+}
+
+// The exact offset of `uniform`, in pixels: W (C⁻¹(u) − 1/2), with C⁻¹
+// solved in double by 64 bisections of [0, 1].
+double ExactOffset(float uniform) {
+  double low = 0.0;
+  double high = 1.0;
+  for (int step = 0; step < 64; ++step) {
+    const double middle = 0.5 * (low + high);
+    if (ExactCumulative(middle) < static_cast<double>(uniform)) {
+      low = middle;
+    } else {
+      high = middle;
+    }
+  }
+  return (0.5 * (low + high) - 0.5) * static_cast<double>(kPixelFilterWidth);
 }
 
 // The filter is 1.5 pixels wide. That width bounds a camera sample's
@@ -209,6 +243,42 @@ TEST(SamplePixelFilterTest, KeepsNeighborsInOrderNearZero) {
   }
 }
 
+// How far, in pixels, an offset may lie from the exact one. The tolerance
+// is twice the largest error measured over every float of [0, 1/2], with
+// and without FMA contraction: 1.13·10⁻⁷ pixels. The header states that
+// bound (SamplePixelFilter in
+// include/umbra/render/backend/pixel/pixel_filter.h).
+constexpr double kRootTolerance = 2.3e-7;
+
+// The offset is the exact root within kRootTolerance, across [0, 1]. The
+// test checks 2¹⁶ + 1 uniforms evenly spaced from 0 to 1. They cross every
+// interval of the solver's starting table, and both of C's forms.
+TEST(SamplePixelFilterTest, MatchesTheExactRoot) {
+  constexpr int kCount = 1 << 16;
+  for (int index = 0; index <= kCount; ++index) {
+    const float uniform = std::min(static_cast<float>(index) / kCount,
+                                   std::nextafter(1.0F, 0.0F));
+    EXPECT_NEAR(SamplePixelFilter(uniform), ExactOffset(uniform),
+                kRootTolerance)
+        << uniform;
+  }
+}
+
+// Neighboring uniforms land in order across the nodes of the solver's
+// starting table. There the start's slope changes, and so do the Newton
+// steps that follow it. The test checks the 2¹⁶ floats around four nodes:
+// 1/512 and 2/512, where C⁻¹ bends the most, then 1/4 and 255/512.
+TEST(SamplePixelFilterTest, KeepsNeighborsInOrderAcrossTheStartTable) {
+  for (const float node :
+       {1.0F / 512.0F, 2.0F / 512.0F, 0.25F, 255.0F / 512.0F}) {
+    float from = node;
+    for (int step = 0; step < (1 << 15); ++step) {
+      from = std::nextafter(from, 0.0F);
+    }
+    EXPECT_LE(LargestCrossing(from), kMonotonicTolerance) << node;
+  }
+}
+
 // How far, in u, the density's integral up to a sampled offset may lie
 // from the uniform. The solver stops once a step moves s by less than 10⁻⁷.
 // Such a step moves C by at most 10⁻⁷ / a₀ ≈ 2.8·10⁻⁷, since
@@ -250,6 +320,13 @@ void InvertsTheCumulative(float uniform) {
               static_cast<double>(uniform), kInversionTolerance);
 }
 FUZZ_TEST(SamplePixelFilterTest, InvertsTheCumulative)
+    .WithDomains(base::math::testing::Uniforms());
+
+// The offset of any `uniform` is the exact root within kRootTolerance.
+void MatchesTheExactRootEverywhere(float uniform) {
+  EXPECT_NEAR(SamplePixelFilter(uniform), ExactOffset(uniform), kRootTolerance);
+}
+FUZZ_TEST(SamplePixelFilterTest, MatchesTheExactRootEverywhere)
     .WithDomains(base::math::testing::Uniforms());
 
 }  // namespace

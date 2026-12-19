@@ -49,14 +49,25 @@ UMBRA_ASSUME_NONNULL_BEGIN
 // thread that waits on the allocator or on a lock stalls its own pixels.
 // It also holds up the other threads. clang and the RealtimeSanitizer hold
 // the function to the mark. Under nvcc the mark is empty.
+//
+// UMBRA_CONSTANT_TABLE marks a constant table at namespace scope that
+// single-source code reads at indices known only as it runs. The compiler
+// computes the table, so no device makes it or copies it. Under clang it is
+// `inline`, one table for the program. Under nvcc it is `static __device__`.
+// Each translation unit then holds a copy in the GPU's global memory. nvcc
+// may read it through the GPU's read-only cache. nvcc compiles a module whole,
+// and accepts no inline device variable there. A constant read only at
+// indices known while compiling needs no mark.
 // NOLINTBEGIN(cppcoreguidelines-macro-usage): CUDA's execution space
 // specifiers are keywords that only nvcc knows.
 #ifdef __CUDACC__
 #define UMBRA_HOST_DEVICE __host__ __device__
 #define UMBRA_NONBLOCKING
+#define UMBRA_CONSTANT_TABLE static __device__
 #else
 #define UMBRA_HOST_DEVICE
 #define UMBRA_NONBLOCKING [[clang::nonblocking]]
+#define UMBRA_CONSTANT_TABLE inline
 #endif
 // NOLINTEND(cppcoreguidelines-macro-usage)
 

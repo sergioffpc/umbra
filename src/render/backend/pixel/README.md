@@ -17,7 +17,14 @@ Public headers (`include/umbra/render/backend/pixel/`):
 
 - `pixel_filter.h`: the pixel filter. It is a Blackman-Harris window, 1.5
   pixels wide. Filter importance sampling draws from it, so every sample
-  weighs the same.
+  weighs the same. `SamplePixelFilter` inverts the filter's cumulative
+  distribution by Newton's method, from a table of the inverse that the
+  compiler computes. The table is a constant of the program on the CPU, and
+  of the GPU module's global memory on a GPU.
+- `pixel_filter_cumulative.h`: the filter's cumulative distribution and its
+  slope, which each Newton step takes. Below a quarter of the width they
+  come from Taylor series. Beyond, they come from one sine and one cosine.
+  The file states their error.
 - `accumulation.h`: `PixelValue`, the mean of a batch of a pixel's samples.
   A `PixelValue` holds one value per quantity a render var holds, with its
   light in CIE XYZ. Its albedo is a `Color`. Its normal is the mean of the

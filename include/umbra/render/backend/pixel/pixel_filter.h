@@ -80,6 +80,18 @@
 // times smaller than themselves. Float would round that value to a few
 // digits. So there C comes from its Taylor series about 0 instead. The roots
 // of neighboring uniforms then stay in order.
+// include/umbra/render/backend/pixel/pixel_filter_cumulative.h computes C,
+// and states its error.
+//
+// Every camera ray solves C(s) = u twice, once per axis, so the solver is
+// kept cheap:
+//
+// - It starts close to the root, from a table of C⁻¹ that the compiler
+//   computes. The table holds 257 roots over u in [0, 1/2], and the solver
+//   interpolates linearly between them.
+// - Each of its Newton steps needs C and its slope C'. From s = 1/4, both
+//   come from one sine and one cosine of 2πs, by the multiple-angle
+//   identities. Below, both come from series, with no sine or cosine.
 //
 // The filter is separable, so each axis is sampled on its own, from its own
 // uniform.
@@ -99,16 +111,16 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <iterator>
 #include <limits>
-#include <numbers>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/scalar.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/base/math/trigonometry.h"
-#include "umbra/base/quantity/quantity.h"
+#include "umbra/render/backend/pixel/pixel_filter_cumulative.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -121,130 +133,95 @@ inline constexpr float kPixelFilterWidth = 1.5F;
 
 namespace pixel_filter_internal {
 
-// The coefficients a₀ to a₃ of the four-term Blackman-Harris window. They
-// sum to 1, the window's value at its center. a₀ is also the window's
-// integral over its width, s from 0 to 1.
-inline constexpr float kA0 = 0.35875F;
-// See kA0.
-inline constexpr float kA1 = 0.48829F;
-// See kA0.
-inline constexpr float kA2 = 0.14128F;
-// See kA0.
-inline constexpr float kA3 = 0.01168F;
-// 2π. The window's cosines have periods of 1, 1/2 and 1/3 in s.
-inline constexpr float kTwoPi = 2.0F * std::numbers::pi_v<float>;
+// The number of intervals of the table of InverseCumulative's start, over
+// u in [0, 1/2]. Each is 1/512 of u wide. The table holds C⁻¹ at their 257
+// ends, the nodes uᵢ = i / 512.
+inline constexpr int kStartIntervals = 256;
+// The number of terms of the series in double that the table's roots
+// solve. The first term left out, of s⁶⁵, is under 10⁻³⁰ up to s = 1/2.
+inline constexpr std::size_t kStartSeriesTerms = 32;
 
-// The window w(s) at s = `across`, which runs from 0 to 1 across the width.
-// The window is 1 at its center and about 6·10⁻⁵ at either edge. Unitless.
-UMBRA_HOST_DEVICE inline float Window(float across) UMBRA_NONBLOCKING {
-  return kA0 -
-         (kA1 *
-          base::math::Cos(base::quantity::Radians<float>(kTwoPi * across))) +
-         (kA2 * base::math::Cos(
-                    base::quantity::Radians<float>(2.0F * kTwoPi * across))) -
-         (kA3 * base::math::Cos(
-                    base::quantity::Radians<float>(3.0F * kTwoPi * across)));
-}
-
-// Where Cumulative hands over from its series about s = 0 to the closed
-// form. That is s = 1/4, an offset of 3/8 of a pixel left of the center.
-inline constexpr float kSeriesEnd = 0.25F;
-// The number of terms of that series, d₀ to d₁₁. The first term left out,
-// of s²⁵, is at most 2.2·10⁻¹⁰ of C below s = 1/4. That is far under
-// float's rounding.
-inline constexpr int kSeriesTerms = 12;
-
-// The coefficients dₖ of C's Taylor series about s = 0, from the window's
-// coefficients. The series is C(s) = Σₖ dₖ s²ᵏ⁺¹. The coefficients come
-// highest first, d₁₁ to d₀, the order Horner's rule takes them in.
-//
-// Each cosine has the series cos(x) = Σₖ (−1)ᵏ x²ᵏ / (2k)!. Put x = 2πms
-// for the term of period 1/m. Then w(s) = Σₖ cₖ s²ᵏ, with
-//
-//   c₀ = a₀ − a₁ + a₂ − a₃ = w(0)
-//   cₖ = (−1)ᵏ (2π)²ᵏ / (2k)! · (−a₁ + 4ᵏ a₂ − 9ᵏ a₃)   for k ≥ 1
-//
-// Integrating term by term from 0, and dividing by a₀, gives
-// dₖ = cₖ / ((2k + 1) a₀).
-//
-// The function computes the coefficients in double, from the float
-// coefficients of the closed form, and rounds each once. So w(0) ≈ 6·10⁻⁵
-// does not keep the rounding of the four coefficients that cancel to it.
-constexpr std::array<float, kSeriesTerms> CumulativeSeries() {
-  const auto a_0 = static_cast<double>(kA0);
-  const auto a_1 = static_cast<double>(kA1);
-  const auto a_2 = static_cast<double>(kA2);
-  const auto a_3 = static_cast<double>(kA3);
-  const double two_pi_squared = 4.0 * std::numbers::pi * std::numbers::pi;
-  // The k of the coefficient being filled. Then the factors of its cₖ:
-  // (−1)ᵏ (2π)²ᵏ / (2k)!, 4ᵏ and 9ᵏ.
-  int order = 0;
-  double factor = 1.0;
-  double four_power = 1.0;
-  double nine_power = 1.0;
-  std::array<float, kSeriesTerms> series{};
-  for (float& coefficient : series) {
-    // At k = 0 the factors are all 1, and cₖ is c₀.
-    const double window_coefficient =
-        (order == 0 ? a_0 : 0.0) +
-        (factor * (-a_1 + (four_power * a_2) - (nine_power * a_3)));
-    coefficient =
-        static_cast<float>(window_coefficient / (((2.0 * order) + 1.0) * a_0));
-    ++order;
-    factor *= -two_pi_squared / (((2.0 * order) - 1.0) * (2.0 * order));
-    four_power *= 4.0;
-    nine_power *= 9.0;
-  }
-  std::ranges::reverse(series);
-  return series;
-}
-
-// The fraction C(s) of the window's integral from 0 to s = `across`. C is
-// the filter's cumulative distribution along one axis. It rises from 0 at
-// s = 0 to 1 at s = 1. C always increases, since its derivative w(s) / a₀
-// is positive.
-//
-// The closed form is a sum of terms of about 0.1:
-//
-//   C(s) = [a₀ s − a₁/(2π) sin(2πs) + a₂/(4π) sin(4πs)
-//           − a₃/(6π) sin(6πs)] / a₀
-//
-// Near s = 0, those terms cancel to a value thousands of times smaller. C
-// grows there only as fast as the window, from w(0) ≈ 6·10⁻⁵. The sum keeps
-// the terms' absolute rounding, a few times 10⁻⁸. So the sum loses C's
-// relative precision where C is small. The root of C(s) = u then moves by
-// a₀/w(s) times that rounding. That is up to 1.5·10⁻⁵ of a pixel, enough to
-// put neighboring uniforms out of order.
-//
-// So below s = 1/4, C is the Taylor series of CumulativeSeries instead. The
-// function sums the series by Horner's rule in s². The magnitudes of its
-// terms sum to less than 1.2 times C, so the terms hardly cancel. Measured
-// over every float below 1/4, the series lies within 3.2·10⁻⁷ of C. Its
-// truncation lies within 2.2·10⁻¹⁰.
-//
-// From s = 1/4, where C ≈ 0.035, the closed form lies within 1.1·10⁻⁶ of C.
-// The error shrinks as C grows. It moves the root by about 10⁻⁷ of a pixel
-// at most. The two forms differ by no more at the handover.
-UMBRA_HOST_DEVICE inline float Cumulative(float across) UMBRA_NONBLOCKING {
-  if (across < kSeriesEnd) {
-    constexpr std::array<float, kSeriesTerms> kSeries = CumulativeSeries();
-    const float square = across * across;
-    float sum = 0.0F;
-    for (const float coefficient : kSeries) {
-      sum = (sum * square) + coefficient;
+// The root s of C(s) = `uniform`, in double, at most 1/2. The root lies
+// at or above `low`. The function runs Newton's method on C's series
+// (`series`), within the bracket [`low`, 1/2]. A step that would leave
+// the bracket bisects it instead. The function stops on the root itself,
+// once a step moves s by less than 10⁻¹⁵, or after 64 steps.
+constexpr double SeriesInverse(
+    const CumulativeSeries<double, kStartSeriesTerms>& series, double uniform,
+    double low) {
+  double high = 0.5;
+  double across = low;
+  for (int iteration = 0; iteration < 64; ++iteration) {
+    const CumulativeValue<double> cumulative = SumSeries(series, across);
+    const double error = cumulative.value - uniform;
+    if (error == 0.0) {
+      break;
     }
-    return across * sum;
+    if (error > 0.0) {
+      high = across;
+    } else {
+      low = across;
+    }
+    const double newton = across - (error / cumulative.slope);
+    const double next =
+        newton > low && newton < high ? newton : 0.5 * (low + high);
+    const double step = next > across ? next - across : across - next;
+    across = next;
+    if (step < 1e-15) {
+      break;
+    }
   }
-  const float integral =
-      (kA0 * across) -
-      (kA1 / kTwoPi *
-       base::math::Sin(base::quantity::Radians<float>(kTwoPi * across))) +
-      (kA2 / (2.0F * kTwoPi) *
-       base::math::Sin(
-           base::quantity::Radians<float>(2.0F * kTwoPi * across))) -
-      (kA3 / (3.0F * kTwoPi) *
-       base::math::Sin(base::quantity::Radians<float>(3.0F * kTwoPi * across)));
-  return integral / kA0;
+  return across;
+}
+
+// The table of InverseCumulative's start: C⁻¹ at the nodes uᵢ = i / 512, for
+// i from 0 to 256. The function solves each root in double, from C's series
+// of kStartSeriesTerms terms (SeriesInverse), and rounds it once to float.
+// Each root starts from the one before, which lies below it.
+constexpr std::array<float, kStartIntervals + 1> StartTable() {
+  constexpr CumulativeSeries<double, kStartSeriesTerms> kSeries =
+      CumulativeSeriesOf<double, kStartSeriesTerms>();
+  std::array<float, kStartIntervals + 1> table{};
+  int node = 0;
+  double root = 0.0;
+  for (float& start : table) {
+    const double uniform = static_cast<double>(node) / (2.0 * kStartIntervals);
+    root = SeriesInverse(kSeries, uniform, root);
+    start = static_cast<float>(root);
+    ++node;
+  }
+  return table;
+}
+
+// The table of InverseCumulative's start (StartTable). The compiler computes
+// it, so no device makes it or copies it as it renders. It is 1 KiB. The CPU
+// devices read it from the program's constants. A GPU reads it from its
+// module's global memory (UMBRA_CONSTANT_TABLE).
+UMBRA_CONSTANT_TABLE constexpr std::array<float, kStartIntervals + 1>
+    kStartTable = StartTable();
+// C⁻¹ rises from 0 to 1/2 across the table, so every start lies within
+// the bracket [0, 1] that InverseCumulative starts from.
+static_assert(kStartTable.front() == 0.0F && kStartTable.back() == 0.5F);
+static_assert(std::ranges::is_sorted(kStartTable));
+
+// Where InverseCumulative starts for `uniform`, at most 1/2: C⁻¹(u) linear
+// between the two nodes of kStartTable around u. For example, u = 1/1024
+// starts halfway between C⁻¹(0) = 0 and C⁻¹(1/512) ≈ 0.125.
+//
+// The start lies within 0.056 of the root in the first interval, where C⁻¹
+// rises as the cube root of u. Beyond it, the start lies within 1.7·10⁻³.
+// From there the solver evaluates C 1.7 times on average, and 12 times at
+// most, over 2²² uniforms spread evenly across [0, 1).
+UMBRA_HOST_DEVICE inline float Start(float uniform) UMBRA_NONBLOCKING {
+  const float position = base::math::Clamp(uniform, 0.0F, 0.5F) *
+                         static_cast<float>(2 * kStartIntervals);
+  // The last node ends the last interval, and starts none.
+  constexpr int kLastInterval = kStartIntervals - 1;
+  const auto below = static_cast<int>(position);
+  const int interval = below < kLastInterval ? below : kLastInterval;
+  const auto* const node = std::next(kStartTable.begin(), interval);
+  return base::math::Lerp(*node, *std::next(node),
+                          position - static_cast<float>(interval));
 }
 
 // The step length below which InverseCumulative stops: 10⁻⁷ in s, a
@@ -278,11 +255,12 @@ UMBRA_HOST_DEVICE inline float NextIterate(float across, float newton,
 //
 // The function runs Newton's method kept within a bracket:
 //
-// 1. It starts from s₀ = u.
+// 1. It starts close to the root, from the table of C⁻¹ (Start).
 // 2. Each Newton step is s ← s − (C(s) − u) / C'(s), with
-//    C'(s) = w(s) / a₀. The steps converge quadratically near the root.
-// 3. The bracket [low, high] always holds the root, since C increases. The
-//    bracket shrinks at every step.
+//    C'(s) = w(s) / a₀. Cumulative gives C and C' together. The steps
+//    converge quadratically near the root.
+// 3. The bracket [low, high] always holds the root, since C increases. It
+//    starts as [0, 1], and shrinks at every step.
 // 4. A Newton step that would leave the bracket becomes bisection
 //    (NextIterate). Bisection keeps the iteration safe near the edges. There
 //    w is close to 0, and a Newton step would overshoot.
@@ -295,9 +273,10 @@ UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
   float low = 0.0F;
   float high = 1.0F;
   // Where the sample lies, from 0 to 1 across the filter's width.
-  float across = base::math::Clamp(uniform, 0.0F, 1.0F);
+  float across = Start(uniform);
   for (int iteration = 0; iteration < kIterations; ++iteration) {
-    const float error = Cumulative(across) - uniform;
+    const CumulativeValue<float> cumulative = Cumulative(across);
+    const float error = cumulative.value - uniform;
     // `across` is the root. A Newton step would stay on it, at the
     // bracket's end, and bisection would leave it.
     if (error == 0.0F) {
@@ -310,11 +289,11 @@ UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
     } else {
       low = across;
     }
-    // The Newton step along C'(s) = w(s) / a₀. Where the slope vanishes,
-    // the step is infinite. It leaves every bracket, and NextIterate bisects.
-    const float slope = Window(across) / kA0;
-    const float newton = slope > 0.0F ? across - (error / slope)
-                                      : std::numeric_limits<float>::infinity();
+    // The Newton step along C'. Where the slope vanishes, the step is
+    // infinite. It leaves every bracket, and NextIterate bisects.
+    const float newton = cumulative.slope > 0.0F
+                             ? across - (error / cumulative.slope)
+                             : std::numeric_limits<float>::infinity();
     const float next = NextIterate(across, newton, low, high);
     const float step = std::fabs(next - across);
     across = next;
@@ -339,6 +318,12 @@ UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
 // close to 0. Near 1, C rounds to ulps of 1, as coarse as the uniforms
 // themselves. Where the window is flat, the root would move by several of
 // those ulps. Neighboring uniforms could then land out of order.
+//
+// The offset lies within 1.2·10⁻⁷ pixels of the exact root. A larger
+// uniform's offset lies at most 1.2·10⁻⁷ pixels left of a smaller one's.
+// Both bounds are measured over every float of [0, 1/2], with and without
+// FMA contraction. The exact root is C⁻¹ in long double, from the same
+// float coefficients.
 UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
     UMBRA_NONBLOCKING {
   using pixel_filter_internal::InverseCumulative;
