@@ -1902,13 +1902,16 @@ A pull request keeps the documents in step with the code it changes:
   - Rewrite the reference images with
     `python3 -m forge check --references`, and look at each before
     committing it.
-  - CI's `conventions` job fails a pull request that changes a reference
-    image its description does not name. Editing the description runs the
-    job again.
+  - The `title-and-description` check fails a pull request that changes a
+    reference image its description does not name. It fails a title that
+    is not a Conventional Commit too.
+  - Editing the title or the description runs that check again, and no
+    other. The builds neither run again nor stop.
 
 Every pull request must pass the checks the rulesets require: conventions,
-image, third-party and `gate`. `gate` passes only when the jobs the pull
-request needs passed or were skipped (see
+title-and-description, image, third-party and `gate`. conventions checks
+the branch name, the commits and the image pin. `gate` passes only when the
+jobs the pull request needs passed or were skipped (see
 [Continuous integration](docs/maintaining.md#continuous-integration)).
 These jobs are lint, which checks the formatting and the target graph too,
 penumbra's tests, and the build and sanitizer jobs. Release and hotfix pull
