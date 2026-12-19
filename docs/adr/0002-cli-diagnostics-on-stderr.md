@@ -4,6 +4,11 @@ Revised by docs/adr/0023-phases-are-timed-and-reported.md: the rules of ADR
 0023 replace this record's rules for durations and counts on stderr. Those
 are in the paragraph on the numbers on stderr.
 
+Revised by docs/adr/0069-quantities-carry-their-unit.md: a size is written
+by the formatter of its unit, with three significant digits and no trailing
+zeros (`6.21 GiB`, `512 MiB`). That replaces this record's one decimal for
+sizes, in the paragraph on the numbers on stderr.
+
 Revised by docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md:
 the rules below for what the user sees on stderr stay, and are the rules of
 `apps/umbra`. `core` reports the messages and the phases through sinks, and
@@ -136,7 +141,8 @@ The numbers on stderr follow one set of rules:
 - Durations are in seconds with one decimal under a minute (`38.2 s`), then
   `m:ss`, then `h:mm:ss`.
 - Rates have an SI prefix and one decimal (`3.1 Gsamples/s`).
-- Sizes have a binary prefix and one decimal (`6.2 GiB`).
+- Sizes have a binary prefix and three significant digits, with no
+  trailing zeros (`6.21 GiB`, `512 MiB`).
 - Counts are in full up to 10 000. Above that, they have three significant
   digits and k, M or G (`1.24M prims`).
 

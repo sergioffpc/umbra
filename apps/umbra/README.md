@@ -525,26 +525,26 @@ Frame default: 9.34 s
   render: 8.50 s (91%)
   denoise: 753 ms (8%)
   write: 88 ms (1%)
-  peak RSS: 542.0 MiB, coordinator node
+  peak RSS: 542 MiB, coordinator node
 Product renders/cornell_box/final/default/cornell_box.exr
   pixels: 262,144
   samples per pixel: 256
   films: 9
   denoise: 753 ms, cpu
-  write: 88 ms, 1.8 MiB, 5 vars, 15 channels, zip
-  write IO: blocked 0 ms, 0 major faults, 0 B read, 1.8 MiB written
+  write: 88 ms, 1.84 MiB, 5 vars, 15 channels, zip
+  write IO: blocked 0 ms, 0 major faults, 0 B read, 1.84 MiB written
 Render node 1 (render-01)
   passes: 256, 30.2 passes/s
-  films: 9 films, 108.0 MiB received, 13.3 MB/s, every 1.00 s, cost 21 ms
+  films: 9 films, 108 MiB received, 13.3 MB/s, every 1.00 s, cost 21 ms
   film wait: 5 ms
   time: 9.33 s
-  load: 4 ms, 1 layer, 35 prims, 8.8 KiB
+  load: 4 ms, 1 layer, 35 prims, 8.79 KiB
   load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written
-  sync: 12 ms, 17 prims, 30 triangles, 6.5 KiB copied
+  sync: 12 ms, 17 prims, 30 triangles, 6.52 KiB copied
     meshes: 7 prims, 4 ms
     materials: 7 prims, 1 ms
   commit: 2 ms
-  peak RSS: 172.9 MiB
+  peak RSS: 173 MiB
   system: 12 CPUs, 1 major fault, memory stalled 0 ms, throttled 0 ms
   Device cpu0 (cpu): fits
     commit: 2 ms, 35.9 KiB held, 16.2 KiB copied, copy 0 ms
@@ -559,7 +559,7 @@ render node and each of its devices, and last the frame's hints. A lost
 render node shows only what the coordinator node measured of it. A line
 whose figures the file lacks is left out. NFS and SMB mounts that moved
 bytes end the `load IO` and `write IO` lines: `1.2 GiB read from network
-mounts, 4.0 MiB written to network mounts`. An IO line ends with its rate:
+mounts, 4 MiB written to network mounts`. An IO line ends with its rate:
 the bytes it moved over its time blocked on IO. The network bytes are the
 machine's, so another process's traffic on the same mounts counts too. The
 films line gives the bytes received over the render's time, except for a
@@ -579,10 +579,10 @@ Frames 1 to 3: 3 frames in 2.72 s
   denoise: 651 ms (24%), 217 ms a frame
   write: 101 ms (4%), 34 ms a frame
   slowest frame: 1, 1.10 s
-  peak RSS: 307.0 MiB, coordinator node, frame 3
+  peak RSS: 307 MiB, coordinator node, frame 3
   load IO: blocked 2 ms, 0 B read, 0 B written
-  write IO: blocked 3 ms, 0 B read, 5.4 MiB written, 1.9 GB/s while blocked
-  films: 324.0 MiB received, 174.2 MB/s
+  write IO: blocked 3 ms, 0 B read, 5.41 MiB written, 1.9 GB/s while blocked
+  films: 324 MiB received, 174.2 MB/s
 Frame 1: 1.10 s, render 671 ms
 Frame 2: 922 ms, render 667 ms
 Frame 3: 700 ms, render 614 ms
@@ -628,11 +628,11 @@ Frame 1001: 27.80 s (was 31.20 s, −11%)
   write: 94 ms (was 96 ms, −2%)
   sync: 2.28 s (was 2.31 s, −1%)
   commit: 1.40 s (was 3.12 s, −55%) *
-  peak RSS: 1.1 GiB (was 1.0 GiB, +10%), coordinator node
+  peak RSS: 1.1 GiB (was 1 GiB, +10%), coordinator node
   load blocked: 412 ms (was 301 ms, +37%)
-  load network read: 1.2 GiB (was 1.0 GiB, +20%)
+  load network read: 1.2 GiB (was 1 GiB, +20%)
   write written: 31.6 MiB (was 31.6 MiB)
-  films received: 982.0 MiB (was 1.1 GiB, −13%)
+  films received: 982 MiB (was 1.1 GiB, −13%)
 Device cpu0
   rate: 14.4 passes/s (was 12.5 passes/s, +15%)
   waiting: 300 ms (was 700 ms, −57%)
@@ -1137,14 +1137,14 @@ Cluster map: 4,096 passes on 2 render nodes
   render node 1 (render-01), 2 devices
     passes: 3,072 (75%), 102.4 passes/s
     per frame: sync 2.31 s, commit 312 ms
-    peak RSS: 9.8 GiB, 3.2 GiB at most on a device
+    peak RSS: 9.77 GiB, 3.21 GiB at most on a device
     waiting: 1.20 s (2%)
     cpu0 (cpu): 1,024 passes (25%), 34.1 passes/s, waiting 1.20 s (4%)
     cpu1 (cpu): 2,048 passes (50%), 68.3 passes/s, waiting 0 ms (0%)
   render node 2 (render-02), 1 device, lost
     passes: 1,024 (25%), 34.1 passes/s
     per frame: sync 2.12 s, commit 305 ms
-    peak RSS: 9.6 GiB, 3.1 GiB at most on a device
+    peak RSS: 9.58 GiB, 3.05 GiB at most on a device
     waiting: 2.40 s (8%)
     a device sat out: frame 1003
     cpu1 (cpu): 1,024 passes (25%), 34.1 passes/s, waiting 2.40 s (8%)

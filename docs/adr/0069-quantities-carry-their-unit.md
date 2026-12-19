@@ -11,6 +11,11 @@ conversion. Three records decide that rule for narrower cases:
 This decision revises docs/adr/0057-the-protocol-has-no-version-of-its-own.md
 on one point: the protocol carries every duration as nanoseconds.
 
+It revises docs/adr/0002-cli-diagnostics-on-stderr.md and
+docs/adr/0023-phases-are-timed-and-reported.md on one point too: a size in
+bytes is written with three significant digits, not with one decimal (rule
+11).
+
 It is built module by module. At the decision, umbra's code held about 500
 declarations of a raw `float`, `double`, integer or `std::string` that carry
 a unit or an identity. The angles and the lengths are the first to be typed
@@ -165,19 +170,29 @@ None of this is a bug today. Every one of them compiles when it becomes one.
     it scales:
     - by SI prefixes, a step of 1000: millimeters, meters, kilometers;
       candelas; nits;
-    - by binary prefixes, a step of 1024, for bytes (KiB, MiB, GiB).
-      `core::FormatBytes` becomes this formatter;
+    - by binary prefixes, a step of 1024, for bytes (KiB, MiB, GiB). This
+      formatter is the one way a size is written. `core::FormatBytes` is
+      gone;
     - by the divisions of time, for durations: ns, µs, ms, s, then minutes
       and hours;
     - not at all, for kelvin, nanometers, stops and angles. Angles are
       written in degrees whatever they hold.
 
-    A fraction is written as a percentage. Identities, indices and counts are
-    written as numbers. By default a value has three significant digits. An
-    option of the format fixes its unit, for columns that align. What
-    programs read keeps raw numbers, with the unit in the key's name: JSON,
-    reports for machines, the wire and the files. The text the diagnostics
-    write today does not change where it already shows a unit.
+    A fraction is written as a percentage, with no space before its sign
+    (`12.5%`). An option of its format fixes its decimals and its width:
+    none (`15%`), one (`1.8%`), and a column of three digits (`  5%`). A
+    percentage that is not rounded to the nearest is rounded before it is
+    written. A progress line's is rounded down. Those that add up to 100
+    are shared out by Hamilton's method. Identities, indices and counts are
+    written as numbers. By default a value has three significant digits, and
+    no trailing zeros. An option of the format fixes its unit, for columns
+    that align. What programs read keeps raw numbers, with the unit in the
+    key's name: JSON, reports for machines, the wire and the files.
+
+    The text the diagnostics write does not change where it already shows a
+    unit, with one exception. A size had one decimal (`512.0 MiB`, `9.8
+    GiB`). It has the three significant digits of every quantity (`512 MiB`,
+    `9.77 GiB`).
 
 ## Considered options
 
