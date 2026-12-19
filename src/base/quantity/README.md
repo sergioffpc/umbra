@@ -1,7 +1,7 @@
 # quantity
 
 The `quantity` module holds umbra's typed numbers: a quantity with its
-unit, an index, a count and a fraction
+unit, an index, a count, a fraction and the times of a render
 (`docs/adr/0069-quantities-carry-their-unit.md`). It also holds how each is
 written for a person. Two integer arithmetics go with them: the
 apportionment of shares and the wrapping multiply. It holds an exact ratio
@@ -37,6 +37,14 @@ Public headers (`include/umbra/base/quantity/`):
   - `rational.h`: `Rational`, an exact ratio of two signed integers, such
     as a frame rate of 24000/1001. An assertion keeps its denominator above
     0. The bridges of OpenEXR and FFmpeg convert it to their own.
+  - `shutter_time.h`: the two times of the devices' code. `FrameOffset` is
+    a time relative to a frame, in frames. `ShutterFraction` is a time
+    within the shutter, which an assertion keeps within [0, 1].
+- Typed numbers of the host:
+  - `time_code.h`: `TimeCode`, a position on a stage's timeline, and
+    `TimeCodeInterval`, the time codes between two of them.
+    `TimeCodesPerSecond` times a `std::chrono` duration is an interval. A
+    time code writes itself as its number.
 - Rates, host-only:
   - `byte_rate.h`: `BytesPerSecond`, a rate of bytes, and `BytesIn`, the
     bytes a rate carries in a `std::chrono` duration.
@@ -50,7 +58,9 @@ Public headers (`include/umbra/base/quantity/`):
     divisions of time, or to the unit its format names. It is the one way a
     size in bytes is written: "512 MiB". A fraction shows as a percentage,
     "12.5%", and its format fixes its decimals and its width. An index and
-    a count show as numbers.
+    a count show as numbers. `FormatMinutesAndHours` writes a duration from
+    a minute on. The formatter and `diagnostic`'s `FormatDuration` both
+    call it.
 - Arithmetic:
   - `apportion.h`: shares of a whole, rounded to whole numbers that add up
     to the whole. It uses Hamilton's method. The devices' percentages of a
