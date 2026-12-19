@@ -155,10 +155,22 @@ __global__ void CallQuantities(float* out) {
       size > base::quantity::kKiB && share <= base::quantity::Fraction(1.0F);
   const base::quantity::Radians<float> angle = base::quantity::ToRadians(
       base::quantity::ToDegrees(base::math::Acos(ratio * share.Value())));
+  // The units of light: a luminance exposed by stops, an intensity, and a
+  // temperature beside the wavelength of base/quantity.
+  const base::quantity::Nits<float> luminance =
+      base::quantity::Nits<float>(2.0F) *
+      base::quantity::ToLinearScale(base::quantity::Stops<float>(ratio));
+  const bool lit = base::quantity::Candelas<float>(1.0F) >
+                       base::quantity::Candelas<float>() &&
+                   base::quantity::Kelvins<float>(6500.0F) >
+                       base::quantity::Kelvins<float>() &&
+                   base::quantity::Nanometers<float>(555.0F) >
+                       base::quantity::Nanometers<float>();
   out[thread.Position()] =
-      ordered && shorter
+      ordered && shorter && lit
           ? share.Value() * static_cast<float>(size / base::quantity::kKiB) +
-                ratio + base::math::Sin(angle) + base::math::Cos(angle)
+                ratio + base::math::Sin(angle) + base::math::Cos(angle) +
+                luminance / base::quantity::Nits<float>(1.0F)
           : 0.0F;
 }
 

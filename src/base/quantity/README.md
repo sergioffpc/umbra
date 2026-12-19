@@ -18,7 +18,12 @@ Public headers (`include/umbra/base/quantity/`):
     - `Bytes`, with `kKiB`, `kMiB` and `kGiB`;
     - `Meters`;
     - `Radians` and `Degrees`, with `ToRadians` and `ToDegrees` between
-      them.
+      them;
+    - `Nanometers`, for a wavelength of light;
+    - `Nits`, `Candelas` and `Kelvins`, for a luminance, a luminous
+      intensity and a color temperature;
+    - `Stops`, for an exposure. `ToLinearScale` gives the factor that an
+      exposure scales light by.
   - `index.h`: `Index<Tag>`, a position in a sequence, and `Count<Tag>`,
     how many of a thing there are. The tag says what they number.
   - `fraction.h`: `Fraction`, a share of a whole. An assertion keeps it

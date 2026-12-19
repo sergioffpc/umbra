@@ -32,12 +32,6 @@ struct Second {
   static constexpr std::string_view kSymbol = "s";
 };
 
-// A temperature, which takes no prefix.
-struct Kelvin {
-  static constexpr UnitScaling kScaling = UnitScaling::kFixed;
-  static constexpr std::string_view kSymbol = "K";
-};
-
 // The index and count tag of the frames of a test.
 struct Frame {
   using Rep = std::uint32_t;
@@ -45,7 +39,7 @@ struct Frame {
 
 using Length = Meters<double>;
 using Seconds = Quantity<Second, double>;
-using Temperature = Quantity<Kelvin, float>;
+using Temperature = Kelvins<float>;
 
 // A length takes the SI prefix that gives a number in [1, 1000). 0.001 m
 // is "1 mm", and a negative length keeps its sign.
@@ -89,6 +83,22 @@ TEST(QuantityFormatTest, ScalesDurationsByTheDivisionsOfTime) {
 TEST(QuantityFormatTest, LeavesAFixedUnitUnscaled) {
   EXPECT_EQ(std::format("{}", Temperature(6500.0F)), "6500 K");
   EXPECT_EQ(std::format("{}", Temperature(0.5F)), "0.5 K");
+}
+
+// The units of light are written with their symbols. A luminance and an
+// intensity take SI prefixes: 1600 cd/m² is "1.6 kcd/m²". A temperature, a
+// wavelength and an exposure take none: 2 stops are "2 EV". A format may fix
+// cd/m² as the unit, and whole nits then keep every digit.
+TEST(QuantityFormatTest, WritesTheUnitsOfLight) {
+  EXPECT_EQ(std::format("{}", Nits<float>(1600.0F)), "1.6 kcd/m²");
+  EXPECT_EQ(std::format("{:cd/m²}", Nits<std::uint16_t>(1234)), "1234 cd/m²");
+  EXPECT_EQ(std::format("{:cd/m²}", Nits<std::uint16_t>()), "0 cd/m²");
+  EXPECT_EQ(std::format("{}", Nits<float>(100.0F)), "100 cd/m²");
+  EXPECT_EQ(std::format("{}", Candelas<float>(0.25F)), "250 mcd");
+  EXPECT_EQ(std::format("{}", Kelvins<float>(2700.0F)), "2700 K");
+  EXPECT_EQ(std::format("{}", Nanometers<float>(555.0F)), "555 nm");
+  EXPECT_EQ(std::format("{}", Stops<float>(2.0F)), "2 EV");
+  EXPECT_EQ(std::format("{}", Stops<float>(-0.5F)), "-0.5 EV");
 }
 
 // An angle is written in degrees, whichever unit holds it. π/2 radians is
