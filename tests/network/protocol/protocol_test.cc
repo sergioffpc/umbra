@@ -853,22 +853,40 @@ TEST(ProtocolTest, ABlockCrossesAsFourNumbersAndItsFilmInterval) {
   EXPECT_EQ(block->film_interval, sent.film_interval);
 }
 
-// A block's T reads as a double of seconds. A count of nanoseconds near
-// the largest, 2⁶³ − 17, rounds as a double to 2⁶³. Sent again, it would
-// cross as the largest count, which stands for a longer T. So the block
-// does not read, and every block that reads crosses again as itself.
-TEST(ProtocolTest,
-     ABlockWhoseFilmIntervalRoundsPastTheLargestCountIsMalformed) {
-  const std::vector<std::byte> bytes = BytesOf({
-      0x02, 0x00, 0x00, 0x00,                          // The frame.
-      0x01, 0x00, 0x00, 0x00,                          // The product.
-      0x00, 0x00, 0x00, 0x00,                          // The first pass.
-      0x01, 0x00, 0x00, 0x00,                          // The pass after.
-      0xef, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,  // 2⁶³ − 17 ns.
+// A block's T reads as a double of seconds, and a count past 2⁵¹ may not
+// survive it. 2⁶³ − 17 ns rounds to 2⁶³, and would cross again as the
+// largest count, which stands for a longer T. 2⁶² + 997 ns would cross
+// again as 2⁶² + 1024. Neither block reads, so every block that reads
+// crosses again as itself.
+TEST(ProtocolTest, ABlockWhoseFilmIntervalDoesNotSurviveTheDoubleIsMalformed) {
+  const std::vector<std::byte> header = BytesOf({
+      0x02,
+      0x00,
+      0x00,
+      0x00,  // The frame.
+      0x01,
+      0x00,
+      0x00,
+      0x00,  // The product.
+      0x00,
+      0x00,
+      0x00,
+      0x00,  // The first pass.
+      0x01,
+      0x00,
+      0x00,
+      0x00,  // The pass after.
   });
-  const auto block = ReadBlock(bytes);
-  ASSERT_FALSE(block.has_value());
-  EXPECT_EQ(block.error().code(), base::core::ErrorCode::kInvalidArgument);
+  for (const std::vector<std::byte>& interval : {
+           BytesOf({0xef, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f}),
+           BytesOf({0xe5, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40}),
+       }) {
+    std::vector<std::byte> bytes = header;
+    bytes.insert(bytes.end(), interval.begin(), interval.end());
+    const auto block = ReadBlock(bytes);
+    ASSERT_FALSE(block.has_value());
+    EXPECT_EQ(block.error().code(), base::core::ErrorCode::kInvalidArgument);
+  }
 }
 
 // A heartbeat's payload is its frame, a little-endian 32-bit number, then

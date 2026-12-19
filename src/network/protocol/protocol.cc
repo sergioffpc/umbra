@@ -533,17 +533,13 @@ std::expected<PassBlock, Error> ReadBlock(std::span<const std::byte> payload) {
   block.product = GetProduct(wire);
   block.passes.first = wire.Get<base::quantity::PassIndex>();
   block.passes.end = wire.Get<base::quantity::PassIndex>();
-  const std::chrono::nanoseconds film_interval = GetDuration(wire);
-  block.film_interval = film_interval;
+  block.film_interval = GetSeconds(wire);
   // T must be above 0, and a time that a count of nanoseconds holds. The
   // largest count stands for a longer T, an infinite one among them.
   // Otherwise the render node would send a film after every batch, or never.
-  // A count within 512 of the largest is a double that rounds to 2⁶³, and
-  // would cross again as the largest count: it is refused too.
   if (block.passes.end < block.passes.first ||
-      film_interval <= std::chrono::nanoseconds::zero() ||
-      internal::NanosecondsOf(block.film_interval) ==
-          std::chrono::nanoseconds::max().count()) {
+      block.film_interval <= std::chrono::duration<double>::zero() ||
+      block.film_interval >= std::chrono::nanoseconds::max()) {
     wire.Fail();
   }
   return Whole(wire, block, MessageKind::kBlock);
