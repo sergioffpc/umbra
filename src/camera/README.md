@@ -24,8 +24,10 @@ Public headers (`include/umbra/camera/`):
     a thin lens and the time within the shutter.
   - `CameraToNdc`: the camera's projection to NDC, as OpenEXR's worldToNDC
     takes it.
-- `frame_camera.h`, host code, once per product:
+- `camera_model.h`, host code, once per product:
   - `MakeCameraModel`: the camera model of a camera, for the product that
     the frame parameters describe.
-  - `FrameCameraModel`: how a device makes that model from the cameras it
-    holds by id.
+- `frame_camera.h`, host code for the devices, once per product. It finds
+  the frame's camera among the cameras a device holds by id, and makes
+  that camera's model. It is the module's one file that reads a device's
+  id table.

@@ -4,7 +4,7 @@
 // The rays a camera casts through the pixels of a render product. Every
 // path of a render starts with one of these rays. The host makes a camera
 // model once per product, from the camera and the frame parameters
-// (include/umbra/camera/frame_camera.h). GenerateRay turns a pixel and its
+// (include/umbra/camera/camera_model.h). GenerateRay turns a pixel and its
 // samples into a ray in world space. GenerateRay is single-source, runs on
 // the hot path, and never allocates
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).

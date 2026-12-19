@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The host's half of the camera. It makes the camera model that a render
-// product's rays come from. It also makes the camera's projection to NDC,
-// which the product's file records.
+// product's rays come from (include/umbra/camera/camera_model.h). It also
+// makes the camera's projection to NDC, which the product's file records.
 //
 // include/umbra/camera/camera_rays.h explains the camera model: the
 // pinhole, the thin lens, the orthographic camera, the screen window, the
@@ -48,7 +48,7 @@
 #include <cstdint>
 #include <span>
 
-#include "umbra/camera/frame_camera.h"
+#include "umbra/camera/camera_model.h"
 #include "umbra/core/quantity.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/image.h"

@@ -60,7 +60,7 @@
 #include "camera_domains.h"
 #include "chi_square.h"
 #include "property_domains.h"
-#include "umbra/camera/frame_camera.h"
+#include "umbra/camera/camera_model.h"
 #include "umbra/core/quantity.h"
 #include "umbra/device/device.h"
 #include "umbra/device/image.h"

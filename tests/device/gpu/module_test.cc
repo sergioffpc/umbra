@@ -56,8 +56,8 @@
 #include <vector>
 
 #include "device_agreement.h"
+#include "umbra/camera/camera_model.h"
 #include "umbra/camera/camera_rays.h"
-#include "umbra/camera/frame_camera.h"
 #include "umbra/core/quantity.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/color.h"
