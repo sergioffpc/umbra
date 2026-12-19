@@ -26,6 +26,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -181,7 +182,7 @@ struct ParsedCommandLine {
 // port is a decimal number from 1 to 65535. Port 0 is refused, since it
 // asks the system to choose and names no port. Fails with
 // kInvalidArgument, naming `option`, on any other text.
-[[nodiscard]] std::expected<std::uint16_t, base::core::Error> ParsePort(
+[[nodiscard]] std::expected<base::quantity::Port, base::core::Error> ParsePort(
     std::string_view text, std::string_view option);
 
 }  // namespace umbra::cli

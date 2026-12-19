@@ -7,10 +7,9 @@
 #include "commands/version.h"
 
 #include <print>
-#include <string>
 
 #include "command_line.h"
-#include "commands/command.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/build_info.h"
 #include "umbra/base/core/version.h"
 
@@ -23,11 +22,12 @@ void PrintVersion(const cli::ParsedCommand& version) {
   }
   const base::core::BuildInfo build = base::core::GetBuildInfo();
   std::println("cpu: {}", build.arch);
-  const std::string commit = ShortCommit(build.commit);
-  if (commit.empty()) {
+  const base::core::Build abbreviated =
+      base::core::Abbreviated(base::core::ThisBuild());
+  if (abbreviated.commit.empty()) {
     std::println("no commit associated with this build");
   } else {
-    std::println("built from commit: {}", commit);
+    std::println("built from commit: {}", abbreviated.commit);
   }
   std::println("build type: {}", build.build_type);
   std::println("compiler: {}", build.compiler);

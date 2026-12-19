@@ -24,6 +24,7 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include <array>
@@ -89,17 +90,6 @@ std::expected<void, Error> InitializeLibraries() {
       .and_then(base::bridge::usd::Initialize)
       .and_then(base::bridge::osl::Initialize)
       .and_then(base::bridge::ffmpeg::Initialize);
-}
-
-std::string ShortCommit(std::string_view commit) {
-  constexpr std::size_t kShortLength = 12;
-  constexpr std::string_view kDirty = "-dirty";
-  if (commit == "unknown" || commit.empty()) {
-    return {};
-  }
-  const std::string_view suffix =
-      commit.ends_with(kDirty) ? kDirty : std::string_view();
-  return std::string(commit.substr(0, kShortLength)) + std::string(suffix);
 }
 
 std::expected<std::string_view, Error> SceneOf(
@@ -237,7 +227,7 @@ std::expected<network::transport::ClusterToken, Error> ReadTokenFile(
 // is none. Fails as ParseClusterOptions does.
 std::expected<std::optional<network::transport::ClusterToken>, Error>
 ParseToken(const cli::ParsedCommand& command,
-           const std::optional<std::string_view>& cluster) {
+           const std::optional<network::discovery::ClusterName>& cluster) {
   // NOLINTNEXTLINE(concurrency-mt-unsafe): read at startup, before threads.
   const char* const variable = std::getenv(kClusterTokenVariable);
   if (command.Count("cluster-token-file") > 0) {
@@ -299,13 +289,13 @@ std::expected<ClusterOptions, Error> ParseClusterOptions(
     const cli::ParsedCommand& command) {
   ClusterOptions options;
   if (command.Count("cluster") > 0) {
-    const std::string_view name = command.Value("cluster");
-    if (auto checked = network::discovery::CheckClusterName(name);
-        !checked.has_value()) {
+    auto name =
+        network::discovery::ClusterName::FromText(command.Value("cluster"));
+    if (!name.has_value()) {
       return std::unexpected(OptionError(
-          command, std::format("--cluster: {}", checked.error().message())));
+          command, std::format("--cluster: {}", name.error().message())));
     }
-    options.cluster = name;
+    options.cluster = std::move(*name);
   }
   if (auto parsed = ParseNetworkOptions(command, options);
       !parsed.has_value()) {

@@ -54,6 +54,7 @@
 #include "umbra/base/core/version.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/pass/product_passes.h"
@@ -208,7 +209,7 @@ base::quantity::Bytes MemoryOf(const devices::Hardware& hardware,
 // The render node that `node` is, on `host`, as it joins. It holds each
 // device's name, kind and memory.
 network::service::RenderNode RenderNodeOf(const NodeDevices& node,
-                                          std::string host) {
+                                          base::quantity::HostName host) {
   network::service::RenderNode joined{.host = std::move(host), .devices = {}};
   for (const devices::RenderDevice& chosen : node.chosen) {
     joined.devices.push_back({
@@ -229,7 +230,7 @@ network::service::RenderNode RenderNodeOf(const NodeDevices& node,
 // ended. Fails only when the devices cannot be created.
 std::expected<network::service::RunEnd, Error> ServeOneRun(
     network::transport::Link& link, const NodeDevices& node,
-    const std::string& host, std::stop_token leave) {
+    const base::quantity::HostName& host, std::stop_token leave) {
   const auto created = devices::CreateDevices(node.chosen);
   if (!created.has_value()) {
     return std::unexpected(created.error());
@@ -281,12 +282,12 @@ class StopWatch {
 // endpoint is the coordinator node's address.
 network::transport::Endpoint EndpointOf(
     const network::discovery::CoordinatorNode& coordinator_node) {
-  const bool own = base::bridge::mdns::IsOwnAddress(coordinator_node.address)
-                       .value_or(false);
+  const network::transport::Endpoint& found = coordinator_node.endpoint;
+  const bool own =
+      base::bridge::mdns::IsOwnAddress(found.address).value_or(false);
   return {
-      .address =
-          own ? network::transport::kLoopback : coordinator_node.address.octets,
-      .port = coordinator_node.port,
+      .address = own ? network::transport::kLoopback : found.address,
+      .port = found.port,
   };
 }
 
@@ -329,7 +330,7 @@ std::optional<network::transport::Link> ConnectToCoordinatorNode(
 // node. Fails only when the devices cannot be created.
 std::expected<void, Error> ServeCoordinatorNode(
     const network::discovery::CoordinatorNode& coordinator_node,
-    const NodeDevices& node, const std::string& host,
+    const NodeDevices& node, const base::quantity::HostName& host,
     network::discovery::Finder& finder,
     const std::optional<network::transport::ClusterToken>& token) {
   auto link = ConnectToCoordinatorNode(coordinator_node, finder, token);
@@ -370,7 +371,7 @@ std::expected<void, Error> ServeCoordinatorNode(
 // be created.
 std::expected<void, Error> ServeCoordinatorNodes(
     network::discovery::Finder& finder, const NodeDevices& node,
-    const std::string& host,
+    const base::quantity::HostName& host,
     const std::optional<network::transport::ClusterToken>& token) {
   while (!stop_requested.load()) {
     const auto found = finder.Next([] { return stop_requested.load(); });
@@ -392,7 +393,8 @@ std::expected<void, Error> ServeCoordinatorNodes(
 // every interface with multicast. Also installs the handler of SIGINT and
 // SIGTERM. Fails when no socket opens, or a handler is refused.
 std::expected<network::discovery::Finder, Error> OpenFinder(
-    std::string_view cluster, std::optional<std::string_view> interface) {
+    const network::discovery::ClusterName& cluster,
+    std::optional<std::string_view> interface) {
   auto sockets = base::bridge::mdns::OpenSockets(interface);
   if (!sockets.has_value()) {
     return std::unexpected(sockets.error());
@@ -427,8 +429,8 @@ void ReportNotJoined(const Error& error) {
 struct JoinOptions {
   // --cluster, --interface and the cluster token.
   ClusterOptions options;
-  // The cluster's name, from --cluster. It views argv.
-  std::string_view cluster;
+  // The cluster's name, from --cluster.
+  network::discovery::ClusterName cluster;
 };
 
 // Reads the options of `command`, the command line of `umbra join`, which
@@ -445,8 +447,11 @@ std::expected<JoinOptions, Error> ParseJoinOptions(
                                  "join: missing --cluster=<name>; see "
                                  "'umbra join -h'"));
   }
-  const std::string_view cluster = *options->cluster;
-  return JoinOptions{.options = std::move(*options), .cluster = cluster};
+  network::discovery::ClusterName cluster = *options->cluster;
+  return JoinOptions{
+      .options = std::move(*options),
+      .cluster = std::move(cluster),
+  };
 }
 
 }  // namespace
