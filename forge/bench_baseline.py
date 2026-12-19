@@ -1,16 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Fetches the benchmark results of the last successful develop run of CI.
+"""Fetches the benchmark results of the last successful nightly run of CI.
 
 The bench job keeps the results of each run as the ``bench-results``
 artifact. GitHub keeps an artifact for 90 days, so the artifacts are the
-history of the numbers. This command finds the base of a run's comparison
-among them:
+history of the numbers. On develop, only the nightly run runs the bench
+job, so that history holds at most one point a day. This command finds the
+base of a run's comparison among them:
 
 1. It reads the new run: the newest results file in build/bench/results
    that is not a smoke run.
-2. It walks the successful runs of the same workflow on develop, newest
-   first.
+2. It walks the successful nightly runs of the same workflow on develop,
+   newest first. A schedule or a dispatch starts a nightly run, and the
+   workflow names it (forge/nightly.py). No other run of develop runs the
+   bench job. A night that did not start kept no results, and is passed
+   over.
 3. It downloads the artifact of each run into build/bench/baseline/<run>/.
    It stops at the first run that holds a results file of the new run's
    machine and suite.
@@ -49,6 +53,7 @@ from checks import git
 from forge import bench
 from forge import bench_compare
 from forge import github
+from forge import nightly
 
 BASELINE_DIR = git.REPO_ROOT / "build" / "bench" / "baseline"
 # The artifact that holds the results the bench job uploads.
@@ -122,7 +127,9 @@ class Api:
 
 
 def successful_runs(api: Api, run_id: str) -> list[int]:
-    """Returns the ids of the last successful develop runs, newest first.
+    """Returns the ids of the last successful nightly runs, newest first.
+
+    The runs are those of develop, MAX_RUNS at most.
 
     Args:
         api: The API.
@@ -130,11 +137,24 @@ def successful_runs(api: Api, run_id: str) -> list[int]:
             left out.
     """
     workflow = api.get(f"actions/runs/{run_id}")["workflow_id"]
-    runs = api.get(
-        f"actions/workflows/{workflow}/runs",
-        {"branch": BRANCH, "status": "success", "per_page": str(MAX_RUNS)},
-    )["workflow_runs"]
-    return [run["id"] for run in runs if str(run["id"]) != run_id]
+    found: list[int] = []
+    for event in nightly.EVENTS:
+        runs = api.get(
+            f"actions/workflows/{workflow}/runs",
+            {
+                "branch": BRANCH,
+                "event": event,
+                "status": "success",
+                "per_page": str(nightly.MAX_RUNS),
+            },
+        )["workflow_runs"]
+        found += [
+            run["id"]
+            for run in runs
+            if run["display_title"] == nightly.RUN_NAME
+            and str(run["id"]) != run_id
+        ]
+    return sorted(found, reverse=True)[:MAX_RUNS]
 
 
 def results_artifact(api: Api, run: int) -> str | None:

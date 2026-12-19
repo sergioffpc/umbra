@@ -2,33 +2,34 @@
 # Copyright The Umbra Authors
 name: vulnerabilities
 
-# Checks umbra's dependencies against databases of known vulnerabilities,
-# every week and on demand. A pull request that changes what is ignored, or
-# this workflow, runs only the check of the ignored vulnerabilities. A
-# release or hotfix pull request into main runs the scans too: the ci
-# workflow calls this workflow for it, in its release profile. What it scans:
+# Checks umbra's dependencies against databases of known vulnerabilities.
+# The ci workflow calls this workflow, in its nightly and release profiles.
+# So the nightly run on develop scans every day, and a release or hotfix
+# pull request into main scans too. A dispatch scans on demand. A pull request
+# that changes what is ignored, or this workflow, runs only the check of the
+# ignored vulnerabilities. What it scans:
 #
 # - the submodules of third_party/, by OSV-Scanner, which finds each one's
 #   upstream repository and pinned commit in the repository's git data and
 #   asks OSV.dev for the vulnerabilities that commit carries;
-# - the image of the latest release, by Grype, from the SPDX SBOM its
-#   GitHub Release carries: the Ubuntu packages Chisel cut into it, beside
-#   the submodules. Until the first release there is none, and the job says
-#   so and scans nothing. Called for a release, it scans the image that the
-#   caller's release-image job builds, from the SBOM that job keeps.
+# - an image, by Grype, from its SPDX SBOM: the Ubuntu packages Chisel cut
+#   into it, beside the submodules. Called by the ci workflow, it scans the
+#   image that the caller's release-image job builds, from the SBOM that
+#   job keeps. Dispatched, it scans the image of the latest release, from
+#   the SBOM its GitHub Release carries. Until the first release there is
+#   none, and the job says so and scans nothing.
 #
 # The findings go to GitHub code scanning, one category per scanner and
 # architecture, which keeps one alert per finding across runs and closes it
-# once a run no longer reports it. A weekly run does not fail on a finding:
-# each is an alert for the maintainer to fix, or to verify that umbra is not
-# affected and ignore in .github/vulnerabilities/, with the reason and the
-# date of the check, which the ignores job requires. Called for a release, a
-# finding fails its scan's job, after the upload of its alert: a release
-# ships no known vulnerability that is not ignored. The NVIDIA downloads
-# (CUDA, OptiX) are in no open vulnerability database, and are not scanned.
+# once a run no longer reports it. A dispatched run does not fail on a
+# finding. Each is an alert for the maintainer to fix, or to verify that
+# umbra is not affected and ignore in .github/vulnerabilities/, with the
+# reason and the date of the check, which the ignores job requires. Called
+# by the ci workflow, a finding fails its scan's job, after the upload of
+# its alert: neither develop nor a release holds a known vulnerability that
+# is not ignored. The NVIDIA downloads (CUDA, OptiX) are in no open
+# vulnerability database, and are not scanned.
 on:
-  schedule:
-    - cron: '41 5 * * 2'
   workflow_dispatch:
   pull_request:
     paths:
@@ -39,7 +40,7 @@ on:
   workflow_call:
     inputs:
       release:
-        description: Scan for a release, the image that the caller builds
+        description: Scan as for a release, the image that the caller builds
         type: boolean
         default: false
 
@@ -95,7 +96,7 @@ jobs:
         --config=.github/vulnerabilities/osv-scanner.toml
         ./
       upload-sarif: true
-      # Only a release fails on a finding.
+      # Only a run that the ci workflow calls fails on a finding.
       fail-on-vuln: ${{ inputs.release == true }}
 
   # The image of each architecture has its own SBOM, and its findings their
@@ -145,11 +146,12 @@ jobs:
           grype-version: v0.122.1
           config: .github/vulnerabilities/grype.yaml
           output-format: sarif
-          # Only a release fails on a finding, from Grype's lowest severity.
+          # Only a run that the ci workflow calls fails on a finding, from
+          # Grype's lowest severity.
           fail-build: ${{ inputs.release && 'true' || 'false' }}
           severity-cutoff: ${{ inputs.release && 'negligible' || 'medium' }}
 
-      # The failed scan of a release has written its findings too.
+      # A scan that fails on a finding has written its findings too.
       - name: Upload to code scanning
         if: ${{ !cancelled() && (inputs.release || steps.sbom.outputs.found == 'true') }}
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
