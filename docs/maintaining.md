@@ -261,9 +261,9 @@ unexpanded name. An example is `check-umbra-debug (${{ matrix.arch }})` or
 `lint-cpp (${{ matrix.arch }})` on a pull request that changes only
 documentation. A ruleset that named `check-umbra-debug (amd64)` or
 `lint-cpp (amd64)` would then wait on it forever. `ci-gate` runs on every
-pull request, whatever the jobs before it did. It runs after `ci-changes`,
-`ci-conventions`, `image-deps`, `deps-third-party`, `check-umbra-debug`,
-the four lint jobs and `check-penumbra`. It also runs after the nightly
+pull request, whatever the jobs before it did. It runs after `ci-night`,
+`ci-changes`, `ci-conventions`, `image-deps`, `deps-third-party`,
+`check-umbra-debug`, the four lint jobs and `check-penumbra`. It also runs after the nightly
 jobs and `release-branch`, which only some profiles run.
 `python3 -m forge ci --gate` passes when each of them passed or was
 skipped. It fails when one failed or was cancelled. So `ci-gate` passes on

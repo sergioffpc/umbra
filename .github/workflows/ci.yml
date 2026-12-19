@@ -176,7 +176,6 @@ jobs:
   # of the run.
   ci-changes:
     needs: ci-night
-    if: ${{ !cancelled() && needs.ci-night.result != 'failure' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -260,10 +259,10 @@ jobs:
   # Whether a scheduled run starts (forge/nightly.py). It starts when the
   # last night failed, or when develop holds commits newer than the last
   # night that passed and they change more than documents. Only a scheduled
-  # run asks: a nightly run that is dispatched always starts, and the job is
-  # skipped on any other event.
+  # run asks: a nightly run that is dispatched always starts. On any other
+  # event the job runs no step and starts the run, since a skipped job would
+  # skip every job after it.
   ci-night:
-    if: github.event_name == 'schedule'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -274,12 +273,14 @@ jobs:
       starts: ${{ steps.night.outputs.starts }}
     steps:
       - name: Check out
+        if: github.event_name == 'schedule'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Whether the nightly run starts
         id: night
+        if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m forge ci --nightly-start
@@ -1147,13 +1148,14 @@ jobs:
   # reported under its unexpanded name, never as check-umbra-debug (amd64), so
   # the rulesets cannot name those jobs: a pull request that changes no C++
   # would wait on them forever. It runs whatever they did, and passes when each
-  # passed or was skipped (see forge/gate.py). It also needs ci-changes and
-  # image-deps, so that their failure, which skips the builds, fails it. It
-  # needs ci-conventions and deps-third-party too, so that the rulesets require
-  # it alone of this workflow. A nightly run waits for every check through it.
-  # Only the idle profile skips it.
+  # passed or was skipped (see forge/gate.py). It also needs ci-night,
+  # ci-changes and image-deps, so that their failure, which skips the builds,
+  # fails it. It needs ci-conventions and deps-third-party too, so that the
+  # rulesets require it alone of this workflow. A nightly run waits for every
+  # check through it. Only the idle profile skips it.
   ci-gate:
     needs:
+      - ci-night
       - ci-changes
       - ci-conventions
       - image-deps

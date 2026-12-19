@@ -11,7 +11,7 @@ under its unexpanded name, such as
 ``check-umbra-debug (amd64)``. A ruleset that named the architectures' jobs
 then waits forever on a pull request that changes no C++.
 
-The ci-gate job needs ci-changes, ci-conventions, image-deps,
+The ci-gate job needs ci-night, ci-changes, ci-conventions, image-deps,
 deps-third-party, the check jobs, the four lint jobs, and check-penumbra.
 It also needs the sanitizer jobs, coverage-umbra, bench-umbra,
 release-branch, release-umbra-image, release-penumbra-image,
