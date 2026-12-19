@@ -538,9 +538,12 @@ std::expected<PassBlock, Error> ReadBlock(std::span<const std::byte> payload) {
   // T must be above 0, and a time that a count of nanoseconds holds. The
   // largest count stands for a longer T, an infinite one among them.
   // Otherwise the render node would send a film after every batch, or never.
+  // A count within 512 of the largest is a double that rounds to 2⁶³, and
+  // would cross again as the largest count: it is refused too.
   if (block.passes.end < block.passes.first ||
       film_interval <= std::chrono::nanoseconds::zero() ||
-      film_interval == std::chrono::nanoseconds::max()) {
+      internal::NanosecondsOf(block.film_interval) ==
+          std::chrono::nanoseconds::max().count()) {
     wire.Fail();
   }
   return Whole(wire, block, MessageKind::kBlock);

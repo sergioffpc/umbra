@@ -853,6 +853,24 @@ TEST(ProtocolTest, ABlockCrossesAsFourNumbersAndItsFilmInterval) {
   EXPECT_EQ(block->film_interval, sent.film_interval);
 }
 
+// A block's T reads as a double of seconds. A count of nanoseconds near
+// the largest, 2⁶³ − 17, rounds as a double to 2⁶³. Sent again, it would
+// cross as the largest count, which stands for a longer T. So the block
+// does not read, and every block that reads crosses again as itself.
+TEST(ProtocolTest,
+     ABlockWhoseFilmIntervalRoundsPastTheLargestCountIsMalformed) {
+  const std::vector<std::byte> bytes = BytesOf({
+      0x02, 0x00, 0x00, 0x00,                          // The frame.
+      0x01, 0x00, 0x00, 0x00,                          // The product.
+      0x00, 0x00, 0x00, 0x00,                          // The first pass.
+      0x01, 0x00, 0x00, 0x00,                          // The pass after.
+      0xef, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,  // 2⁶³ − 17 ns.
+  });
+  const auto block = ReadBlock(bytes);
+  ASSERT_FALSE(block.has_value());
+  EXPECT_EQ(block.error().code(), base::core::ErrorCode::kInvalidArgument);
+}
+
 // A heartbeat's payload is its frame, a little-endian 32-bit number, then
 // two arrays. Each array is a 64-bit count, then its elements. The passes
 // finished of each product are 64-bit counts, though a product's passes fit
