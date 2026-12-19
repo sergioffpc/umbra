@@ -49,6 +49,7 @@
 #include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/cpu/cpu_device.h"
@@ -376,7 +377,7 @@ PathFate ShadeSurface(const RenderState& state, PathBuffer& paths,
   if (!next.has_value()) {
     return PathFate::kEnds;
   }
-  const float time = ray.time;
+  const base::quantity::ShutterFraction time = ray.time;
   At(paths.rays, path) = {
       .origin = next->origin,
       .direction = next->direction.AsVector(),

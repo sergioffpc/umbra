@@ -112,6 +112,7 @@
 #include "held.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 
@@ -133,12 +134,13 @@ namespace umbra::device::cpu::internal {
     const Ray& ray) [[clang::nonblocking]];
 
 // Whether `ray` meets anything in the TLAS `top` between its two ends.
-// `time` runs from 0 when the shutter opens to 1 when it closes. Any hit
-// will do, so this costs less than finding the nearest. Returns false when
-// there is no TLAS. Never allocates or locks.
+// `time` is when the ray is cast, within the shutter. Any hit will do, so
+// this costs less than finding the nearest. Returns false when there is no
+// TLAS. Never allocates or locks.
 [[nodiscard]] bool IsOccluded(RTCScene UMBRA_NULLABLE top,
                               const render::backend::integrator::ShadowRay& ray,
-                              float time) [[clang::nonblocking]];
+                              base::quantity::ShutterFraction time)
+    [[clang::nonblocking]];
 
 // The instance that `hit` met, in `held`'s TLAS since its last commit.
 // Never allocates or locks.

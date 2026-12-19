@@ -44,6 +44,7 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/render/backend/camera/camera_rays.h"
@@ -105,9 +106,10 @@ __global__ void CallSingleSource(const camera::CameraModel* model,
   const light::ShapeHit hit = light::Intersect(*shape, local);
   const auto down =
       base::math::Directionf<base::math::World>::FromUnit({0.0F, 0.0F, -1.0F});
-  out[threadIdx.x] = hit.parameter.Value() +
-                     pixel::SamplePixelFilter({ray.time, ray.time}).x() +
-                     base::math::Cosine(ray.direction, -down);
+  out[threadIdx.x] =
+      hit.parameter.Value() +
+      pixel::SamplePixelFilter({ray.time.Value(), ray.time.Value()}).x() +
+      base::math::Cosine(ray.direction, -down);
   const PixelSampling sampling{
       .camera = model,
       .sampler_cache = cache,
@@ -137,8 +139,9 @@ struct LaunchThread {
   using Rep = std::uint32_t;
 };
 
-// Calls the operations of base/quantity's quantities, indices, counts and
-// fractions once per thread, writing a number they give at `out`.
+// Calls the operations of base/quantity's quantities, indices, counts,
+// fractions and shutter times once per thread, writing a number they give
+// at `out`.
 __global__ void CallQuantities(float* out) {
   const base::quantity::Index<LaunchThread> thread(threadIdx.x);
   base::quantity::Index<LaunchThread> next = thread;
@@ -153,12 +156,19 @@ __global__ void CallQuantities(float* out) {
   const bool ordered =
       thread < next && step == base::quantity::Count<LaunchThread>(1U) &&
       size > base::quantity::kKiB && share <= base::quantity::Fraction(1.0F);
+  const base::quantity::FrameOffset open(-0.25);
+  const base::quantity::FrameOffset close(0.25);
+  const base::quantity::ShutterFraction frame(static_cast<float>(
+      (base::quantity::FrameOffset() - open) / (close - open)));
+  const bool blurred =
+      open < close && frame > base::quantity::ShutterFraction();
   const base::quantity::Radians<float> angle = base::quantity::ToRadians(
       base::quantity::ToDegrees(base::math::Acos(ratio * share.Value())));
   out[thread.Position()] =
-      ordered && shorter
+      ordered && shorter && blurred
           ? share.Value() * static_cast<float>(size / base::quantity::kKiB) +
-                ratio + base::math::Sin(angle) + base::math::Cos(angle)
+                ratio + base::math::Sin(angle) + base::math::Cos(angle) +
+                frame.Value()
           : 0.0F;
 }
 
@@ -279,6 +289,8 @@ __global__ void CallDirectLight(
       base::math::Directionf<base::math::World>::FromUnit({0.0F, 0.0F, 1.0F});
   const auto normal =
       base::math::Normalf<base::math::World>::Along(up.AsVector());
+  // The path's time, halfway through the shutter.
+  const base::quantity::ShutterFraction mid_shutter(0.5F);
   const PathVertex vertex{
       .shaded =
           {
@@ -290,7 +302,7 @@ __global__ void CallDirectLight(
                   },
               .outgoing = up,
               .base_color = {.rgb = {0.5F, 0.5F, 0.5F}},
-              .time = 0.5F,
+              .time = mid_shutter,
           },
       .wavelengths = wavelengths,
       .path = {},
@@ -302,22 +314,24 @@ __global__ void CallDirectLight(
       light::EmissionOf(*lights,
                         {
                             .emitter = 0,
-                            .time = 0.5F,
+                            .time = mid_shutter,
                             .departure = {.normal = normal, .toward = up},
                         },
                         wavelengths, *tables);
   const density::SolidAngleDensity<base::math::World> met =
-      light::DensityOf(*lights, {.point = *shaded, .time = 0.5F}, 0,
+      light::DensityOf(*lights, {.point = *shaded, .time = mid_shutter}, 0,
                        *shaded + direct.shadow_ray.direction)
           .Mean();
   float sky = 0.0F;
   if (!lights->infinite.empty()) {
     const std::uint32_t infinite = lights->infinite.front();
-    sky = std::get<0>(light::InfiniteEmissionOf(*lights, infinite,
-                                                {.direction = up, .time = 0.5F},
-                                                wavelengths, *tables)
-                          .Lanes()) +
-          light::DensityToward(*lights, infinite, 0.5F, up).Mean().Value();
+    sky =
+        std::get<0>(
+            light::InfiniteEmissionOf(*lights, infinite,
+                                      {.direction = up, .time = mid_shutter},
+                                      wavelengths, *tables)
+                .Lanes()) +
+        light::DensityToward(*lights, infinite, mid_shutter, up).Mean().Value();
   }
   const std::optional<Continuation> next =
       ContinuePath(vertex, bsdf, DrawBounceUniforms(NextVertex(sampler)), 0);

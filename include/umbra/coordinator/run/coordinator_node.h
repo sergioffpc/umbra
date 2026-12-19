@@ -239,6 +239,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -334,7 +335,7 @@ struct RunRequest {
   std::string directory;
   // The time code of each frame, in the order the frames render. An empty
   // optional means the default time. The vector holds at least one frame.
-  std::vector<std::optional<double>> time_codes;
+  std::vector<std::optional<base::quantity::TimeCode>> time_codes;
   // What shows the products while they render, or null for nothing. See
   // "Display and progress" above.
   image::Display* UMBRA_NULLABLE display = nullptr;

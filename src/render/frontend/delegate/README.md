@@ -81,7 +81,9 @@ Public headers (`include/umbra/render/frontend/delegate/`):
     of a transform or of points, and resamples them over the shutter. It
     owns motion blur and the blend of transforms.
   - `motion_samples.h`: how many motion samples a value gets over the
-    shutter, and the value at each of them.
+    shutter, and the value at each of them. A sample's time is a
+    `FrameOffset`. Hydra's own time, a float, converts at its two named
+    functions.
 
 Sources (`src/render/frontend/delegate/`):
 

@@ -32,6 +32,7 @@
 
 #include "scratch_directory.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 
@@ -75,7 +76,7 @@ FileStamp StampOf(const std::filesystem::path& path) {
 // A checkpoint of the run `identity`. Its frame in progress is at
 // `time_code`, and the devices hold `files`.
 StoredCheckpoint CheckpointOf(const CheckpointIdentity& identity,
-                              std::optional<double> time_code,
+                              std::optional<base::quantity::TimeCode> time_code,
                               const std::vector<FileStamp>& files) {
   return {
       .identity = identity,
@@ -98,8 +99,8 @@ TEST(CheckSameRunTest, AcceptsTheRunAsItWas) {
   const ScratchDirectory scratch;
   const std::filesystem::path texture = scratch.path() / "wood.exr";
   std::ofstream(texture) << "the texture's texels";
-  const StoredCheckpoint stored =
-      CheckpointOf(RunIdentity(), {1001.0}, {StampOf(texture)});
+  const StoredCheckpoint stored = CheckpointOf(
+      RunIdentity(), {base::quantity::TimeCode(1001.0)}, {StampOf(texture)});
 
   const auto same = CheckSameRun(stored, RunIdentity());
 
@@ -112,9 +113,10 @@ TEST(CheckSameRunTest, RefusesAnotherVersionOfUmbra) {
   CheckpointIdentity now = RunIdentity();
   now.umbra = "1.5.0";
 
-  ExpectRefused(CheckpointOf(RunIdentity(), {1001.0}, {}), now,
-                "umbra's version changed: the checkpoint's run had 1.4.0, "
-                "this one has 1.5.0");
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "umbra's version changed: the checkpoint's run had 1.4.0, "
+      "this one has 1.5.0");
 }
 
 // The check refuses another commit of the same version.
@@ -122,8 +124,9 @@ TEST(CheckSameRunTest, RefusesAnotherCommit) {
   CheckpointIdentity now = RunIdentity();
   now.commit = "a3d21a9";
 
-  ExpectRefused(CheckpointOf(RunIdentity(), {1001.0}, {}), now,
-                "the commit umbra was built from changed");
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the commit umbra was built from changed");
 }
 
 // The check refuses another scene.
@@ -131,8 +134,9 @@ TEST(CheckSameRunTest, RefusesAnotherScene) {
   CheckpointIdentity now = RunIdentity();
   now.scene = "/shots/shot020.usda";
 
-  ExpectRefused(CheckpointOf(RunIdentity(), {1001.0}, {}), now,
-                "the scene changed");
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the scene changed");
 }
 
 // The check refuses another render settings prim.
@@ -140,8 +144,9 @@ TEST(CheckSameRunTest, RefusesOtherRenderSettings) {
   CheckpointIdentity now = RunIdentity();
   now.settings = "/Render/preview";
 
-  ExpectRefused(CheckpointOf(RunIdentity(), {1001.0}, {}), now,
-                "the render settings changed");
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the render settings changed");
 }
 
 // The check refuses a layer whose digest changed, and names the layer.
@@ -149,8 +154,9 @@ TEST(CheckSameRunTest, RefusesALayerWhoseContentsChanged) {
   CheckpointIdentity now = RunIdentity();
   now.layers.at(1).sha1 = "84983e441c3bd26ebaae4aa1f95129e5e54670f1";
 
-  ExpectRefused(CheckpointOf(RunIdentity(), {1001.0}, {}), now,
-                "the layer /shots/lights.usda changed");
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the layer /shots/lights.usda changed");
 }
 
 // The check refuses a stage that lost a layer, and names the layer.
@@ -158,8 +164,9 @@ TEST(CheckSameRunTest, RefusesALayerNoLongerInTheStage) {
   CheckpointIdentity now = RunIdentity();
   now.layers.pop_back();
 
-  ExpectRefused(CheckpointOf(RunIdentity(), {1001.0}, {}), now,
-                "the layer /shots/lights.usda is no longer in the stage");
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the layer /shots/lights.usda is no longer in the stage");
 }
 
 // The check refuses a stage that gained a layer, and names the layer.
@@ -167,8 +174,9 @@ TEST(CheckSameRunTest, RefusesALayerTheStageDidNotHave) {
   CheckpointIdentity now = RunIdentity();
   now.layers.push_back({.identifier = "/shots/fx.usda", .sha1 = "0"});
 
-  ExpectRefused(CheckpointOf(RunIdentity(), {1001.0}, {}), now,
-                "the stage has a layer it did not have: /shots/fx.usda");
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the stage has a layer it did not have: /shots/fx.usda");
 }
 
 // The check refuses a texture whose size changed. The case keeps the
@@ -177,8 +185,8 @@ TEST(CheckSameRunTest, RefusesATextureOfAnotherSize) {
   const ScratchDirectory scratch;
   const std::filesystem::path texture = scratch.path() / "wood.exr";
   std::ofstream(texture) << "the texture's texels";
-  const StoredCheckpoint stored =
-      CheckpointOf(RunIdentity(), {1001.0}, {StampOf(texture)});
+  const StoredCheckpoint stored = CheckpointOf(
+      RunIdentity(), {base::quantity::TimeCode(1001.0)}, {StampOf(texture)});
   const auto modified = std::filesystem::last_write_time(texture);
   std::ofstream(texture, std::ios::app) << ", and more";
   // The time stays, so only the size tells.
@@ -194,8 +202,8 @@ TEST(CheckSameRunTest, RefusesATextureModifiedSince) {
   const ScratchDirectory scratch;
   const std::filesystem::path texture = scratch.path() / "wood.exr";
   std::ofstream(texture) << "the texture's texels";
-  const StoredCheckpoint stored =
-      CheckpointOf(RunIdentity(), {1001.0}, {StampOf(texture)});
+  const StoredCheckpoint stored = CheckpointOf(
+      RunIdentity(), {base::quantity::TimeCode(1001.0)}, {StampOf(texture)});
   // The file keeps its bytes, so only the time tells.
   std::filesystem::last_write_time(
       texture,
@@ -210,8 +218,8 @@ TEST(CheckSameRunTest, RefusesATextureGoneSince) {
   const ScratchDirectory scratch;
   const std::filesystem::path texture = scratch.path() / "wood.exr";
   std::ofstream(texture) << "the texture's texels";
-  const StoredCheckpoint stored =
-      CheckpointOf(RunIdentity(), {1001.0}, {StampOf(texture)});
+  const StoredCheckpoint stored = CheckpointOf(
+      RunIdentity(), {base::quantity::TimeCode(1001.0)}, {StampOf(texture)});
   std::filesystem::remove(texture);
 
   ExpectRefused(stored, RunIdentity(),
@@ -220,8 +228,8 @@ TEST(CheckSameRunTest, RefusesATextureGoneSince) {
 
 // The time codes of the frames 1001 to 1010, one apart, as
 // FirstFrameToRender reads them.
-std::optional<double> TenFrames(std::uint64_t index) {
-  return 1001.0 + static_cast<double>(index);
+std::optional<base::quantity::TimeCode> TenFrames(std::uint64_t index) {
+  return base::quantity::TimeCode(1001.0 + static_cast<double>(index));
 }
 // The count of TenFrames' frames. Any index from this count on is past the
 // last frame.
@@ -231,7 +239,8 @@ constexpr std::uint64_t kTenFrames = 10;
 // index 3 of 1001 to 1010.
 TEST(FirstFrameToRenderTest, StartsAtTheFrameInProgress) {
   const auto first = FirstFrameToRender(
-      CheckpointOf(RunIdentity(), {1004.0}, {}), kTenFrames, TenFrames);
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1004.0)}, {}),
+      kTenFrames, TenFrames);
 
   ASSERT_TRUE(first.has_value()) << first.error().message();
   EXPECT_EQ(*first, 3U);
@@ -240,7 +249,8 @@ TEST(FirstFrameToRenderTest, StartsAtTheFrameInProgress) {
 // The search reaches the last frame: 1010 is index 9.
 TEST(FirstFrameToRenderTest, TakesTheLastFrame) {
   const auto first = FirstFrameToRender(
-      CheckpointOf(RunIdentity(), {1010.0}, {}), kTenFrames, TenFrames);
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1010.0)}, {}),
+      kTenFrames, TenFrames);
 
   ASSERT_TRUE(first.has_value()) << first.error().message();
   EXPECT_EQ(*first, 9U);
@@ -248,9 +258,9 @@ TEST(FirstFrameToRenderTest, TakesTheLastFrame) {
 
 // A run of the default time alone starts at its one frame, index 0.
 TEST(FirstFrameToRenderTest, TakesTheDefaultTime) {
-  const auto first =
-      FirstFrameToRender(CheckpointOf(RunIdentity(), {std::nullopt}, {}), 1,
-                         [](std::uint64_t) { return std::optional<double>(); });
+  const auto first = FirstFrameToRender(
+      CheckpointOf(RunIdentity(), {std::nullopt}, {}), 1,
+      [](std::uint64_t) { return std::optional<base::quantity::TimeCode>(); });
 
   ASSERT_TRUE(first.has_value()) << first.error().message();
   EXPECT_EQ(*first, 0U);
@@ -262,7 +272,8 @@ TEST(FirstFrameToRenderTest, RefusesAFrameNotAmongTheFramesToRender) {
   // The run of 1001..1020 suspended at 1012, and resumes with
   // --frames=1001..1010.
   const auto first = FirstFrameToRender(
-      CheckpointOf(RunIdentity(), {1012.0}, {}), kTenFrames, TenFrames);
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1012.0)}, {}),
+      kTenFrames, TenFrames);
 
   ASSERT_FALSE(first.has_value());
   EXPECT_EQ(first.error().code(), ErrorCode::kInvalidArgument);
@@ -276,9 +287,10 @@ TEST(FirstFrameToRenderTest, RefusesAFrameAStepChangedSkips) {
   // The run of step 1 suspended at 1004, and resumes with --step=2. The
   // frames are 1001, 1003, 1005 and so on.
   const auto first = FirstFrameToRender(
-      CheckpointOf(RunIdentity(), {1004.0}, {}), kTenFrames,
-      [](std::uint64_t index) {
-        return std::optional(1001.0 + (2.0 * static_cast<double>(index)));
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1004.0)}, {}),
+      kTenFrames, [](std::uint64_t index) {
+        return std::optional(base::quantity::TimeCode(
+            1001.0 + (2.0 * static_cast<double>(index))));
       });
 
   ASSERT_FALSE(first.has_value());

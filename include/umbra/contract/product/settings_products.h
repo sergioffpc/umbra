@@ -42,6 +42,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
 
@@ -159,7 +160,7 @@ struct ProductNaming {
   std::string_view scene;
   // The frame's time code, which expands the files' frame tokens. None for
   // the default time.
-  std::optional<double> time_code;
+  std::optional<base::quantity::TimeCode> time_code;
 };
 
 // A var that a product orders and umbra does not render. umbra leaves it

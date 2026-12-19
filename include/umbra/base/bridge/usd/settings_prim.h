@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -23,9 +24,9 @@ namespace umbra::base::bridge::usd {
 // The time codes that a stage's animation spans, both ends included.
 struct TimeCodes {
   // The first time code; at most end.
-  double start = 0.0;
+  quantity::TimeCode start{0.0};
   // The last time code.
-  double end = 0.0;
+  quantity::TimeCode end{0.0};
 };
 
 // How a prim authors a value of umbra's namespace, such as the samples per

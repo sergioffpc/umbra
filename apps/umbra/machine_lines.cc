@@ -210,6 +210,7 @@ std::string ResourceText(std::string_view name, const Flow& flow,
 // The share of `span` that a time counter grew by from `older` to
 // `newer`, as a percentage of `span` times `cpus`. None when either sample
 // lacks the counter, or the window holds one sample.
+// NOLINTNEXTLINE(umbra-unit-time): a share of a time, which has no unit.
 std::optional<double> TimeShare(
     const std::optional<std::chrono::microseconds>& older,
     const std::optional<std::chrono::microseconds>& newer,

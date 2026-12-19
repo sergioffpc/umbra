@@ -11,14 +11,16 @@ a NOLINT suppresses it:
 
 A suppression without a reason does not count.
 
-The unit rules are umbra-unit-field, umbra-unit-parameter, umbra-unit-return
-and umbra-unit-geometry. They warn instead of failing while some modules
-carry raw numbers for their quantities
+The unit rules are umbra-unit-field, umbra-unit-parameter, umbra-unit-return,
+umbra-unit-geometry and umbra-unit-time. They warn instead of failing while
+some modules carry raw numbers for their quantities
 (docs/adr/0069-quantities-carry-their-unit.md, rule 10). umbra-unit-geometry
 covers the angles and the lengths. It fails in the migrated modules,
-GEOMETRY_MODULES, whose angles and lengths carry their units. The unit rules
-exempt the bridges of base/bridge/ and the encoders of the wire and of the
-files. A raw number is what those boundaries take.
+GEOMETRY_MODULES, whose angles and lengths carry their units. umbra-unit-time
+covers the durations and the times. It fails in TIME_PATHS, umbra's own
+code, where every duration and time is typed. The unit rules exempt the
+bridges of base/bridge/ and the encoders of the wire and of the files. A raw
+number is what those boundaries take.
 
 Usage: python3 -m checks.clang_query [-p BUILD_DIR] TU...
 """
@@ -57,19 +59,28 @@ MESSAGES = {
     "number or string; return a Quantity, an Index, a Count or an enum class",
     "umbra-unit-geometry": "raw number named for an angle or a length; use "
     "quantity::Radians, quantity::Meters or math::RayParameter",
+    "umbra-unit-time": "raw number named for a duration or a time; use "
+    "std::chrono, quantity::ShutterFraction, quantity::FrameOffset or "
+    "quantity::TimeCode",
 }
 # The rule of the angles and the lengths.
 GEOMETRY_RULE = "umbra-unit-geometry"
+# The rule of the durations and the times.
+TIME_RULE = "umbra-unit-time"
 # The unit rules. They warn rather than fail, except GEOMETRY_RULE in the
-# migrated modules.
+# migrated modules and TIME_RULE in TIME_PATHS.
 UNIT_RULES = frozenset(
     {
         "umbra-unit-field",
         "umbra-unit-parameter",
         "umbra-unit-return",
         GEOMETRY_RULE,
+        TIME_RULE,
     }
 )
+# Where TIME_RULE fails: umbra's own code, every module and app. It warns in
+# the tests, the benchmarks and the fuzz targets.
+TIME_PATHS = ("src/", "include/umbra/", "apps/")
 # The migrated modules: their angles and lengths carry their units, and
 # GEOMETRY_RULE fails in them.
 # The render frontend is migrated whole, with every module of its group.
@@ -180,10 +191,10 @@ def is_warning(failure: report.Failure) -> bool:
     """Returns whether a match warns rather than fails."""
     if failure.rule not in UNIT_RULES:
         return False
-    migrated = failure.file is not None and failure.file.startswith(
-        GEOMETRY_PATHS
+    paths = {GEOMETRY_RULE: GEOMETRY_PATHS, TIME_RULE: TIME_PATHS}.get(
+        failure.rule, ()
     )
-    return not (failure.rule == GEOMETRY_RULE and migrated)
+    return failure.file is None or not failure.file.startswith(paths)
 
 
 def partition(

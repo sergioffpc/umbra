@@ -55,6 +55,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
@@ -63,14 +64,19 @@
 namespace umbra::render::backend::camera {
 namespace {
 
-// When the frame is within `shutter`, from 0 when it opens to 1 when it
-// closes. A frame outside the shutter takes the nearer end. A shutter that
-// spans no interval gives 0.
-float FrameTime(const contract::product::Shutter& shutter) {
-  const double span = shutter.close - shutter.open;
-  return span > 0.0
-             ? static_cast<float>(std::clamp(-shutter.open / span, 0.0, 1.0))
-             : 0.0F;
+// When the frame is within `shutter`: how far through it the frame's own
+// instant, at no offset, lies. This is the one place where a time in frames
+// becomes a fraction of the shutter
+// (include/umbra/base/quantity/shutter_time.h). A frame outside the shutter
+// takes the nearer end. A shutter that spans no interval gives 0.
+base::quantity::ShutterFraction FrameTime(
+    const contract::product::Shutter& shutter) {
+  const base::quantity::FrameOffset frame;
+  const base::quantity::FrameOffset span = shutter.close - shutter.open;
+  return span > base::quantity::FrameOffset()
+             ? base::quantity::ShutterFraction(static_cast<float>(
+                   std::clamp((frame - shutter.open) / span, 0.0, 1.0)))
+             : base::quantity::ShutterFraction();
 }
 
 // A screen window, in screen space.

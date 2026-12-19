@@ -54,6 +54,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/integrator/direct_light.h"
@@ -74,7 +75,7 @@ RTCRay RayOf(const Ray& ray) [[clang::nonblocking]] {
   traced.dir_y = ray.direction.y();
   traced.dir_z = ray.direction.z();
   base::bridge::embree::SetRange(traced, ray.t_min, ray.t_max);
-  traced.time = ray.time;
+  base::bridge::embree::SetTime(traced, ray.time);
   traced.mask = ~0U;
   return traced;
 }
@@ -116,12 +117,9 @@ Facing FacingOf(RTCScene top, const RTCRayHit& ray_hit, const Ray& ray)
     [[clang::nonblocking]] {
   const auto normal = base::math::Normalf<Space>::Along(
       {ray_hit.hit.Ng_x, ray_hit.hit.Ng_y, ray_hit.hit.Ng_z});
-  // Embree's column-major 4×4 matrix for column vectors equals, number for
-  // number, umbra's row-vector matrix row by row. A Transform holds that
-  // matrix as its bytes (include/umbra/base/math/transform.h).
-  base::math::Transformf<Space, base::math::World> to_world;
-  rtcGetGeometryTransformFromScene(top, ray_hit.hit.instID[0], ray.time,
-                                   RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR, &to_world);
+  const base::math::Transformf<Space, base::math::World> to_world =
+      base::bridge::embree::InstanceToWorld<Space>(top, ray_hit.hit.instID[0],
+                                                   ray.time);
   if constexpr (std::is_same_v<Space, base::math::Light>) {
     const base::math::Normalf<base::math::World> emitting =
         render::backend::light::EmittingSide(to_world, normal);
@@ -200,8 +198,8 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
 }
 
 bool IsOccluded(RTCScene UMBRA_NULLABLE top,
-                const render::backend::integrator::ShadowRay& ray, float time)
-    [[clang::nonblocking]] {
+                const render::backend::integrator::ShadowRay& ray,
+                base::quantity::ShutterFraction time) [[clang::nonblocking]] {
   if (top == nullptr) {
     return false;
   }

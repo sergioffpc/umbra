@@ -66,6 +66,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/commit_figures.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -427,7 +428,7 @@ struct ProductStatistics {
 // last write.
 struct FrameStatistics {
   // The frame's time code; none for the default time.
-  std::optional<double> time_code;
+  std::optional<base::quantity::TimeCode> time_code;
   // The frame's whole time, from the start of its sync to the end of its
   // last write: its phases and what runs between them.
   PhaseTime time{};

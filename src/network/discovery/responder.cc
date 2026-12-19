@@ -89,10 +89,10 @@ constexpr milliseconds kProbeAnswerInterval{250};
 // service type.
 constexpr milliseconds kMinSharedDelay{20};
 constexpr milliseconds kMaxSharedDelay{120};
-// The TTL of a PTR record of the service type, in seconds, as the bridge
-// announces it (section 10). A known answer with half of the TTL left
-// suppresses the answer (section 7.1).
-constexpr std::uint32_t kPtrTtl = 4500;
+// The TTL of a PTR record of the service type, as the bridge announces it
+// (section 10). A known answer with half of the TTL left suppresses the
+// answer (section 7.1).
+constexpr seconds kPtrTtl{4500};
 
 // One record proposed for the name, as the tie-break compares it: its type,
 // then its data as on the wire. All records are of class IN.
@@ -207,7 +207,8 @@ std::optional<Claim> ClaimOf(const Message& message, std::string_view name,
                              base::bridge::mdns::Ipv4Address source) {
   std::optional<Claim> claim;
   for (const auto& record : message.records) {
-    if (record.ttl == 0 || !EqualsIgnoringCase(record.name, name)) {
+    if (record.ttl == seconds::zero() ||
+        !EqualsIgnoringCase(record.name, name)) {
       continue;
     }
     if (!claim.has_value()) {

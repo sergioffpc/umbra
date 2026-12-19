@@ -49,7 +49,7 @@ Public headers (`include/umbra/contract/product/`):
 - `frame_parameters.h`: the frame parameters a device receives for each
   render product, besides render data. They hold:
   - the frame's number in the run, which draws its samples;
-  - the shutter, the camera and the image;
+  - the shutter, as two `FrameOffset`s, the camera and the image;
   - the samples per pixel and the render vars to fill;
   - when the device copies its device film to the host.
 

@@ -59,6 +59,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -99,7 +100,8 @@ std::expected<std::vector<contract::product::RenderProduct>, Error>
 FrameProductsOf(const base::bridge::usd::Scene& stage,
                 const std::string& settings, const RunRequest& request,
                 std::uint32_t frame) {
-  const std::optional<double> time_code = request.time_codes.at(frame);
+  const std::optional<base::quantity::TimeCode> time_code =
+      request.time_codes.at(frame);
   return stage
       .ReadSettings(settings, time_code,
                     contract::product::kSamplesPerPixelName)

@@ -64,16 +64,17 @@ The Embree bridge, `umbra::base::bridge::embree`, has five parts:
   the log.
 - `owners.h` owns Embree's scenes and geometries.
 - `errors.h` turns a failed build into a `core::Error`.
-- `conversions.h` converts between Embree's types and math's: matrices,
-  boxes, the range of t a ray is traced over, and a packet's lanes.
+- `conversions.h` converts between Embree's types and umbra's: matrices,
+  boxes, the range of t a ray is traced over, the fraction of the shutter a
+  ray is cast at, and a packet's lanes.
 - `nonblocking.h` declares again, as nonblocking, the functions that the CPU
   device's hot path calls.
 
 The CPU device, `umbra::device::cpu` (`src/device/cpu/`), builds its BVHs with
 these parts. It traces its rays through Embree's API. It converts the rays and
 the hits of the light shapes itself (`src/device/cpu/bvh.cc`). The bridge
-depends on `core`, `diagnostic` and `math` alone, and names no rendering
-module.
+depends on `core`, `diagnostic`, `math` and `quantity` alone, and names no
+rendering module.
 
 The CUDA and OptiX bridges, `umbra::base::bridge::cuda` and
 `umbra::base::bridge::optix`, are linked only into the GPU module
@@ -109,7 +110,8 @@ The OptiX bridge has five parts:
   messages of the context and of its compiles into the log.
 - `programs.h` holds inline functions through which the GPU module's
   programs trace rays and report hits. They take and give umbra's typed ray
-  parameters. The programs call OptiX's other device intrinsics directly.
+  parameters, and take a ray's time as a fraction of the shutter. The
+  programs call OptiX's other device intrinsics directly.
 
 The OSL bridge, `umbra::base::bridge::osl`, creates the error handler that
 routes the messages of OSL's shading systems into the log. It logs OSL's
@@ -192,7 +194,7 @@ and DNS-SD for one service instance. The caller names the service type, and
   announcement and the goodbye of an instance. An instance is given as a
   service type, an instance name, a host, a port, IPv4 addresses and TXT
   key/value pairs. It decodes any mDNS message into questions and PTR, SRV,
-  A and TXT records.
+  A and TXT records. A record's TTL is a `std::chrono` duration of seconds.
 - `socket.h` works on the network. It opens one socket per interface with
   multicast, or on one named interface. The sockets share port 5353 with
   `SO_REUSEPORT`. It sends, receives and waits on them.

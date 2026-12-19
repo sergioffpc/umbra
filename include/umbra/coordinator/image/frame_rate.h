@@ -12,6 +12,7 @@
 #include <optional>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -25,6 +26,7 @@ struct FrameRate {
   // Above 0.
   std::int32_t frames = 24;
   // Above 0.
+  // NOLINTNEXTLINE(umbra-unit-time): the denominator of an exact fraction.
   std::uint32_t seconds = 1;
 };
 
@@ -44,7 +46,7 @@ struct FrameRate {
 // - is below 1/2000 frames per second, whose closest fraction is 0;
 // - is above 10⁶ frames per second, whose fraction would not fit.
 [[nodiscard]] std::optional<FrameRate> FrameRateOf(
-    double time_codes_per_second);
+    base::quantity::TimeCodesPerSecond time_codes_per_second);
 
 }  // namespace umbra::coordinator::image
 

@@ -53,6 +53,7 @@
 #include "umbra/base/bridge/ocio/ocio.h"
 #include "umbra/base/bridge/usd/usd.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -296,7 +297,7 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
 }
 
 std::expected<void, Error> StageRender::RenderFrame(
-    std::optional<double> time_code, std::uint32_t number) {
+    std::optional<base::quantity::TimeCode> time_code, std::uint32_t number) {
   passes_->End();
   if (auto started = session().StartFrame(number, time_code);
       !started.has_value()) {

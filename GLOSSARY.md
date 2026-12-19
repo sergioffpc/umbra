@@ -527,6 +527,23 @@ camera's `shutter:open` to its `shutter:close`, relative to the frame. A frame
 has no shutter when the render settings disable motion blur
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 
+**Frame offset**:
+A frame offset is a time relative to a frame, in frames. The frame itself is
+at 0, and the next frame at 1. The shutter's open and close are frame
+offsets, and so is the time of a motion sample
+(docs/adr/0069-quantities-carry-their-unit.md).
+
+**Shutter fraction**:
+A shutter fraction is a time within the shutter, from 0 at its open to 1 at
+its close. A ray carries the shutter fraction at which it is cast. The
+devices move the scene to it (docs/adr/0069-quantities-carry-their-unit.md).
+
+**Time code**:
+A time code is a position on a stage's timeline, as USD counts it. Each
+frame of a run renders the stage at one time code. The stage's time codes
+per second say how long a time code lasts. A time code is not a frame's
+number in the run (docs/adr/0069-quantities-carry-their-unit.md).
+
 **Motion sample**:
 A motion sample is the value of a transform or of a mesh's points at one time.
 For a prim that moves, the times are equally spaced within the shutter. For

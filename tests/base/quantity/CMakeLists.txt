@@ -12,6 +12,8 @@ umbra_add_test(
   index_test.cc
   quantity_format_test.cc
   quantity_test.cc
+  shutter_time_test.cc
+  time_code_test.cc
   wrapping_test.cc
   DEPENDS
   base::quantity)

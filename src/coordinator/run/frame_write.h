@@ -35,6 +35,7 @@
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/denoiser.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -95,9 +96,9 @@ struct WrittenFrame {
   // The frame's number in the run.
   std::uint32_t frame = 0;
   // The frame's time code. None for the default time.
-  std::optional<double> time_code;
+  std::optional<base::quantity::TimeCode> time_code;
   // The stage's timeCodesPerSecond.
-  double time_codes_per_second = 0.0;
+  base::quantity::TimeCodesPerSecond time_codes_per_second{0.0};
 };
 
 // The denoiser of a run. It is created on the host's CPU the first time a
@@ -169,7 +170,7 @@ class FrameWrite {
   // after it, hold their films folded whole. A resumed run only writes
   // them.
   [[nodiscard]] checkpoint::CheckpointFrame CheckpointOfFailed(
-      std::optional<double> time_code);
+      std::optional<base::quantity::TimeCode> time_code);
 
   // Once the write has ended: when it ended, and the report of each
   // product, in order. Only the products written before an error have a

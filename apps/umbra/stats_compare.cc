@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -44,21 +45,21 @@ using ::umbra::base::bridge::json::Value;
 constexpr double kMarkedShare = 0.05;
 
 // The time a phase must take in either run, a frame, for its mark to count.
-constexpr double kMarkedSeconds = 1.0;
+constexpr Seconds kMarkedTime{1.0};
 
 // The figures of one frame that a comparison shows, or their totals over
 // several frames.
 struct FrameFigures {
-  // The frame's whole time, in seconds.
-  double seconds = 0.0;
-  // The render's time, in seconds.
-  double render = 0.0;
+  // The frame's whole time.
+  Seconds whole{};
+  // The render's time.
+  Seconds render{};
   // The products' denoise and write.
   ProductTimes products;
-  // The sync's time of the slowest render node, in seconds.
-  double sync = 0.0;
-  // The commit's time of the slowest render node, in seconds.
-  double commit = 0.0;
+  // The sync's time of the slowest render node.
+  Seconds sync{};
+  // The commit's time of the slowest render node.
+  Seconds commit{};
   // The coordinator node's peak memory; over several frames, the largest.
   std::optional<std::uint64_t> peak_rss_bytes;
   // The IO of the frame's loads, writes and films.
@@ -72,15 +73,15 @@ struct DeviceFigures {
   std::string name;
   // Its passes a second.
   double rate = 0.0;
-  // Its time waiting for passes, in seconds.
-  double waiting = 0.0;
+  // Its time waiting for passes.
+  Seconds waiting{};
 };
 
 // The figures of the frame that `report` reports.
 FrameFigures FiguresOf(const Value& report) {
   FrameFigures figures{
-      .seconds = Number(report, "seconds").value_or(0.0),
-      .render = Number(report, "render_seconds").value_or(0.0),
+      .whole = TimeOf(report, "seconds").value_or(Seconds()),
+      .render = TimeOf(report, "render_seconds").value_or(Seconds()),
       .products = ProductTimesOf(report),
       .peak_rss_bytes = Count(report, "peak_rss_bytes"),
       .io = FrameIoOf(report),
@@ -88,10 +89,10 @@ FrameFigures FiguresOf(const Value& report) {
   for (const Value& node : Elements(report, "render_nodes")) {
     if (const Value* const sync = Child(node, "sync")) {
       figures.sync =
-          std::max(figures.sync, Number(*sync, "seconds").value_or(0.0));
+          std::max(figures.sync, TimeOf(*sync, "seconds").value_or(Seconds()));
     }
-    figures.commit =
-        std::max(figures.commit, Number(node, "commit_seconds").value_or(0.0));
+    figures.commit = std::max(
+        figures.commit, TimeOf(node, "commit_seconds").value_or(Seconds()));
   }
   return figures;
 }
@@ -99,12 +100,13 @@ FrameFigures FiguresOf(const Value& report) {
 // The passes a second of `device`: its passes over the time it rendered
 // them, summed over its products.
 double RateOf(const Value& device) {
-  double seconds = 0.0;
+  Seconds rendering{};
   for (const Value& product : Elements(device, "products")) {
-    seconds += Number(product, "seconds").value_or(0.0);
+    rendering += TimeOf(product, "seconds").value_or(Seconds());
   }
   const double passes = Number(device, "passes").value_or(0.0);
-  return seconds > 0.0 ? passes / seconds : 0.0;
+  // A rate is passes a second.
+  return rendering > Seconds::zero() ? passes / rendering.count() : 0.0;
 }
 
 // The figures of `device` on one render node.
@@ -112,7 +114,7 @@ DeviceFigures DeviceOf(const Value& device) {
   return {
       .name = std::string(Text(device, "name")),
       .rate = RateOf(device),
-      .waiting = Number(device, "waiting_seconds").value_or(0.0),
+      .waiting = TimeOf(device, "waiting_seconds").value_or(Seconds()),
   };
 }
 
@@ -167,19 +169,20 @@ std::string Was(std::string_view now, std::string_view was,
 }
 
 // Two times compared: "26.70 s (was 30.10 s, −11%)".
-std::string DurationsCompared(double now, double was) {
-  return Was(Duration(now), Duration(was), Change(now, was));
+std::string DurationsCompared(Seconds now, Seconds was) {
+  // The change is a ratio of the two times, whatever their unit.
+  return Was(Duration(now), Duration(was), Change(now.count(), was.count()));
 }
 
-// Whether a phase that took `was` seconds, then `now`, changed beyond the
-// noise: by more than kMarkedShare, over kMarkedSeconds in either run.
-bool IsMarked(double now, double was) {
-  return std::max(now, was) >= kMarkedSeconds && was > 0.0 &&
-         std::abs(now - was) > kMarkedShare * was;
+// Whether a phase that took `was`, then `now`, changed beyond the noise: by
+// more than kMarkedShare, over kMarkedTime in either run.
+bool IsMarked(Seconds now, Seconds was) {
+  return std::max(now, was) >= kMarkedTime && was > Seconds::zero() &&
+         std::chrono::abs(now - was) > kMarkedShare * was;
 }
 
 // A phase's time, compared, with its mark.
-std::string PhaseText(double now, double was) {
+std::string PhaseText(Seconds now, Seconds was) {
   return DurationsCompared(now, was) + (IsMarked(now, was) ? " *" : "");
 }
 
@@ -224,9 +227,9 @@ std::string IoFigureText(const IoFigure& was, const IoFigure& now) {
                Change(static_cast<double>(*now.bytes),
                       static_cast<double>(*was.bytes)));
   }
-  if (now.seconds.has_value() && was.seconds.has_value() &&
-      (*now.seconds > 0.0 || *was.seconds > 0.0)) {
-    return DurationsCompared(*now.seconds, *was.seconds);
+  if (now.time.has_value() && was.time.has_value() &&
+      (*now.time > Seconds::zero() || *was.time > Seconds::zero())) {
+    return DurationsCompared(*now.time, *was.time);
   }
   return {};
 }
@@ -293,7 +296,7 @@ void AddFrame(Lines& lines, const Value& base, const Value& current) {
   const FrameFigures was = FiguresOf(base);
   const FrameFigures now = FiguresOf(current);
   lines.Add(0, std::format("Frame {}: {}", FrameName(current),
-                           DurationsCompared(now.seconds, was.seconds)));
+                           DurationsCompared(now.whole, was.whole)));
   AddPhases(lines, was, now);
   AddDevices(lines, base, current);
 }
@@ -406,7 +409,7 @@ struct PairTotals {
 
 // Adds `frame`'s figures to `sum`. The peak memory keeps the largest.
 void Accumulate(FrameFigures& sum, const FrameFigures& frame) {
-  sum.seconds += frame.seconds;
+  sum.whole += frame.whole;
   sum.render += frame.render;
   sum.products.denoise += frame.products.denoise;
   sum.products.denoised += frame.products.denoised;
@@ -423,13 +426,13 @@ void Accumulate(FrameFigures& sum, const FrameFigures& frame) {
 // The totals of `pairs`.
 PairTotals TotalsOf(std::span<const FramePair> pairs) {
   PairTotals totals;
-  double slowest = -1.0;
+  Seconds slowest(-1.0);
   for (const FramePair& pair : pairs) {
     const FrameFigures now = FiguresOf(*pair.current);
     Accumulate(totals.was, FiguresOf(*pair.base));
     Accumulate(totals.now, now);
-    if (now.seconds > slowest) {
-      slowest = now.seconds;
+    if (now.whole > slowest) {
+      slowest = now.whole;
       totals.slowest = &pair;
     }
   }
@@ -438,7 +441,7 @@ PairTotals TotalsOf(std::span<const FramePair> pairs) {
 
 // A phase's total time over `frames` frames, compared, with its mean a
 // frame. Its mark goes by the mean, as a frame's would.
-std::string TotalText(double now, double was, std::size_t frames) {
+std::string TotalText(Seconds now, Seconds was, std::size_t frames) {
   const double count = static_cast<double>(std::max<std::size_t>(frames, 1));
   return std::format("{}, {} a frame (was {}){}", DurationsCompared(now, was),
                      Duration(now / count), Duration(was / count),
@@ -474,8 +477,8 @@ void AddTotals(Lines& lines, std::span<const FramePair> pairs) {
     const FramePair& slowest = *totals.slowest;
     lines.Add(1, "slowest frame",
               std::format("{}, {}", FrameName(*slowest.current),
-                          DurationsCompared(FiguresOf(*slowest.current).seconds,
-                                            FiguresOf(*slowest.base).seconds)));
+                          DurationsCompared(FiguresOf(*slowest.current).whole,
+                                            FiguresOf(*slowest.base).whole)));
   }
   AddPeakRss(lines, totals.was, totals.now);
   AddIo(lines, totals.was.io, totals.now.io);
@@ -486,8 +489,8 @@ void AddFrames(Lines& lines, std::span<const FramePair> pairs) {
   AddTotals(lines, pairs);
   for (const FramePair& pair : pairs) {
     lines.Add(0, std::format("Frame {}: {}", FrameName(*pair.current),
-                             DurationsCompared(FiguresOf(*pair.current).seconds,
-                                               FiguresOf(*pair.base).seconds)));
+                             DurationsCompared(FiguresOf(*pair.current).whole,
+                                               FiguresOf(*pair.base).whole)));
   }
 }
 
@@ -507,12 +510,12 @@ Value BytesJson(std::optional<std::uint64_t> bytes) {
 // follow, those the frames hold.
 Object FiguresJson(const FrameFigures& figures) {
   Object members{
-      {.name = "seconds", .value = figures.seconds},
-      {.name = "render_seconds", .value = figures.render},
-      {.name = "denoise_seconds", .value = figures.products.denoise},
-      {.name = "write_seconds", .value = figures.products.write},
-      {.name = "sync_seconds", .value = figures.sync},
-      {.name = "commit_seconds", .value = figures.commit},
+      {.name = "seconds", .value = figures.whole.count()},
+      {.name = "render_seconds", .value = figures.render.count()},
+      {.name = "denoise_seconds", .value = figures.products.denoise.count()},
+      {.name = "write_seconds", .value = figures.products.write.count()},
+      {.name = "sync_seconds", .value = figures.sync.count()},
+      {.name = "commit_seconds", .value = figures.commit.count()},
       {.name = "peak_rss_bytes", .value = BytesJson(figures.peak_rss_bytes)},
   };
   for (base::bridge::json::Member& member : IoMembers(figures.io)) {

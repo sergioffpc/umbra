@@ -16,6 +16,7 @@
 #include "tev.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/directory/run_directory.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -32,7 +33,7 @@ struct RenderRequest {
   // The frames from --frames. None means the stage's.
   std::optional<umbra::FrameRange> frames;
   // The time codes between two frames, from --step, above 0.
-  double step = 1.0;
+  base::quantity::TimeCodeInterval step{1.0};
   // The devices of the own render node, from --devices. "all" or empty
   // means every device. "none" means no render node of its own.
   std::string_view devices;

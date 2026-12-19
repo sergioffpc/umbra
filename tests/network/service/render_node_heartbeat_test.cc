@@ -30,6 +30,7 @@
 
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/batch_log.h"
@@ -84,7 +85,8 @@ class TakingStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
-      std::uint32_t /*number*/, std::optional<double> /*time_code*/) override {
+      std::uint32_t /*number*/,
+      std::optional<base::quantity::TimeCode> /*time_code*/) override {
     feed_ = passes_->FeedOf(0);
     return std::vector<std::string>{"/beauty"};
   }

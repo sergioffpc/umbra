@@ -104,16 +104,16 @@ class SystemMeter {
   struct Sample {
     // getrusage's ru_majflt: the major page faults since umbra started.
     std::uint64_t major_faults = 0;
-    // The `some` total of memory.pressure, in µs. None without PSI.
-    std::optional<std::uint64_t> memory_stalled_us;
+    // The `some` total of memory.pressure. None without PSI.
+    std::optional<std::chrono::microseconds> memory_stalled;
     // The `max` count of memory.events.
     std::uint64_t memory_limit_reached = 0;
     // The `throttled_usec` of cpu.stat.
-    std::uint64_t throttled_us = 0;
-    // The `some` total of cpu.pressure, in µs. None without PSI.
-    std::optional<std::uint64_t> cpu_pressure_us;
+    std::chrono::microseconds throttled{};
+    // The `some` total of cpu.pressure. None without PSI.
+    std::optional<std::chrono::microseconds> cpu_pressure;
     // The `usage_usec` of cpu.stat. None without the file.
-    std::optional<std::uint64_t> cpu_usage_us;
+    std::optional<std::chrono::microseconds> cpu_usage;
   };
 
   // Reads the counters now, from the files of the cgroup at `directory`.

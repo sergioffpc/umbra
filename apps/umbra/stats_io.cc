@@ -72,7 +72,7 @@ void AddTo(std::optional<T>& sum, std::optional<T> value) {
 
 // Adds `phase` to `sum`.
 void AccumulatePhase(PhaseIo& sum, const PhaseIo& phase) {
-  AddTo(sum.blocked_seconds, phase.blocked_seconds);
+  AddTo(sum.blocked, phase.blocked);
   for (const BytesField& field : kBytesFields) {
     AddTo(sum.*field.member, phase.*field.member);
   }
@@ -146,14 +146,14 @@ void PhaseFigures(const PhaseNames& names, const PhaseIo& phase,
   figures.front() = {
       .name = names.names.front(),
       .label = names.labels.front(),
-      .seconds = phase.blocked_seconds,
+      .time = phase.blocked,
       .bytes = std::nullopt,
   };
   for (std::size_t field = 0; field < kBytesFields.size(); ++field) {
     figures.subspan(field + 1).front() = {
         .name = names.names.at(field + 1),
         .label = names.labels.at(field + 1),
-        .seconds = std::nullopt,
+        .time = std::nullopt,
         .bytes = phase.*kBytesFields.at(field).member,
     };
   }
@@ -166,7 +166,7 @@ static_assert(kIoFigures == (2 * (kBytesFields.size() + 1)) + 1);
 
 PhaseIo PhaseIoOf(const Value& phase) {
   PhaseIo figures;
-  figures.blocked_seconds = Number(phase, "blocked_seconds");
+  figures.blocked = TimeOf(phase, "blocked_seconds");
   for (const BytesField& field : kBytesFields) {
     figures.*field.member = Count(phase, field.name);
   }
@@ -205,7 +205,7 @@ std::array<IoFigure, kIoFigures> IoFiguresOf(const FrameIo& frame) {
   figures.back() = {
       .name = "received_bytes",
       .label = "films received",
-      .seconds = std::nullopt,
+      .time = std::nullopt,
       .bytes = frame.received_bytes,
   };
   return figures;
@@ -214,9 +214,10 @@ std::array<IoFigure, kIoFigures> IoFiguresOf(const FrameIo& frame) {
 base::bridge::json::Object IoMembers(const FrameIo& frame) {
   base::bridge::json::Object members;
   for (const IoFigure& figure : IoFiguresOf(frame)) {
-    if (figure.seconds.has_value()) {
+    if (figure.time.has_value()) {
+      // The JSON holds a time as a number of seconds.
       members.push_back(
-          {.name = std::string(figure.name), .value = *figure.seconds});
+          {.name = std::string(figure.name), .value = figure.time->count()});
     } else if (figure.bytes.has_value()) {
       members.push_back(
           {.name = std::string(figure.name), .value = *figure.bytes});
@@ -229,14 +230,14 @@ std::string IoLine(const PhaseIo& phase,
                    std::optional<std::uint64_t> major_faults) {
   const auto& [read, written, network_read, network_written] = kBytesFields;
   return Joined({
-      DurationPart(phase.blocked_seconds, "blocked"),
+      DurationPart(phase.blocked, "blocked"),
       CountPart(major_faults, "major fault", "major faults"),
       BytesPart(phase.*read.member, read.line_label),
       BytesPart(phase.*written.member, written.line_label),
       BytesPart(NonZero(phase.*network_read.member), network_read.line_label),
       BytesPart(NonZero(phase.*network_written.member),
                 network_written.line_label),
-      BytesRatePart(MovedBytes(phase), phase.blocked_seconds, "while blocked"),
+      BytesRatePart(MovedBytes(phase), phase.blocked, "while blocked"),
   });
 }
 

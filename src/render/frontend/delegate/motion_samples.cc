@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <span>
 
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 
 namespace umbra::render::frontend::delegate {
@@ -23,17 +24,18 @@ bool IsMotionBlurred(const scene::Shutter& shutter) {
   return shutter.open < shutter.close;
 }
 
-MotionSampleCount CountMotionSamples(std::span<const float> times,
-                                     const scene::Shutter& shutter) {
+MotionSampleCount CountMotionSamples(
+    std::span<const base::quantity::FrameOffset> times,
+    const scene::Shutter& shutter) {
   if (!IsMotionBlurred(shutter) || times.size() < 2) {
     return {};
   }
-  const auto within =
-      static_cast<std::size_t>(std::ranges::count_if(times, [&](float time) {
+  const auto within = static_cast<std::size_t>(
+      std::ranges::count_if(times, [&](base::quantity::FrameOffset time) {
         // Hydra's times are floats, so the shutter's ends are compared in
         // float too.
-        return time > static_cast<float>(shutter.open) &&
-               time < static_cast<float>(shutter.close);
+        return HydraTimeOf(time) > HydraTimeOf(shutter.open) &&
+               HydraTimeOf(time) < HydraTimeOf(shutter.close);
       }));
   // The count is the shutter's two ends plus the times between them.
   const std::size_t count = within + 2;
@@ -54,10 +56,10 @@ MotionSampleCount Merge(const MotionSampleCount& lhs,
   };
 }
 
-double UniformTime(const scene::Shutter& shutter, std::size_t index,
-                   std::size_t count) {
+base::quantity::FrameOffset UniformTime(const scene::Shutter& shutter,
+                                        std::size_t index, std::size_t count) {
   if (count < 2) {
-    return 0.0;
+    return {};
   }
   const double fraction =
       static_cast<double>(index) / static_cast<double>(count - 1);

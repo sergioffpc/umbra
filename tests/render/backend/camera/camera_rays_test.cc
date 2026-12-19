@@ -70,6 +70,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/pipeline/device.h"
@@ -150,14 +151,14 @@ contract::product::FrameParameters FrameOf(
 constexpr CameraSamples kTopLeft{
     .filter = {-0.5F, -0.5F},
     .lens = {0.5F, 0.5F},
-    .time = 0.5F,
+    .time = base::quantity::ShutterFraction(0.5F),
 };
 // The samples of a pixel's bottom right corner, at the lens's center and
 // the shutter's middle.
 constexpr CameraSamples kBottomRight{
     .filter = {0.5F, 0.5F},
     .lens = {0.5F, 0.5F},
-    .time = 0.5F,
+    .time = base::quantity::ShutterFraction(0.5F),
 };
 
 // The three numbers of a world point or direction, as a test expects them.
@@ -380,7 +381,7 @@ TEST(GenerateRayTest, LeavesTheLensForThePointInFocus) {
   const CameraSamples samples{
       .filter = {0.5F, 0.5F},
       .lens = {1.0F, 0.5F},
-      .time = 0.5F,
+      .time = base::quantity::ShutterFraction(0.5F),
   };
 
   const CameraRay ray = RayAt(LensCamera(), frame, 1, 1, samples);
@@ -404,7 +405,7 @@ TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
     const CameraSamples samples{
         .filter = {-0.5F, -0.5F},
         .lens = lens,
-        .time = 0.5F,
+        .time = base::quantity::ShutterFraction(0.5F),
     };
     const CameraRay ray = RayAt(LensCamera(), frame, 0, 0, samples);
     // The pinhole ray of the corner, (-1, 1, -1), meets the plane in focus at
@@ -424,7 +425,7 @@ TEST(GenerateRayTest, IsAPinholeWithoutDepthOfField) {
   const CameraSamples samples{
       .filter = {0.5F, 0.5F},
       .lens = {1.0F, 0.5F},
-      .time = 0.5F,
+      .time = base::quantity::ShutterFraction(0.5F),
   };
 
   const CameraRay ray = RayAt(LensCamera(), frame, 1, 1, samples);
@@ -446,14 +447,17 @@ constexpr std::array<CameraToWorld, 2> kMoving{
 TEST(GenerateRayTest, MovesWithTheCameraOverTheShutter) {
   contract::product::FrameParameters frame = FrameOf(ImageOf(
       {4, 4}, contract::product::AspectRatioConformPolicy::kExpandAperture));
-  frame.shutter = {.open = -0.5, .close = 0.5};
+  frame.shutter = {
+      .open = base::quantity::FrameOffset(-0.5),
+      .close = base::quantity::FrameOffset(0.5),
+  };
   CameraSamples samples = kBottomRight;
-  samples.time = 0.25F;
+  samples.time = base::quantity::ShutterFraction(0.25F);
 
   const CameraRay ray = RayAt(PinholeCamera(kMoving), frame, 1, 1, samples);
 
   ExpectVector(ray.origin, {0.5F, 0.0F, 0.0F});
-  EXPECT_FLOAT_EQ(ray.time, 0.25F);
+  EXPECT_FLOAT_EQ(ray.time.Value(), 0.25F);
 }
 
 // Without motion blur, every ray is cast at the frame's own time within
@@ -463,15 +467,18 @@ TEST(GenerateRayTest, StaysAtTheFrameWithoutMotionBlur) {
   contract::product::FrameParameters frame = FrameOf(ImageOf(
       {4, 4}, contract::product::AspectRatioConformPolicy::kExpandAperture));
   // The frame is a quarter of the way into the shutter.
-  frame.shutter = {.open = -0.25, .close = 0.75};
+  frame.shutter = {
+      .open = base::quantity::FrameOffset(-0.25),
+      .close = base::quantity::FrameOffset(0.75),
+  };
   frame.motion_blur = contract::product::MotionBlur::kDisabled;
   CameraSamples samples = kBottomRight;
-  samples.time = 0.9F;
+  samples.time = base::quantity::ShutterFraction(0.9F);
 
   const CameraRay ray = RayAt(PinholeCamera(kMoving), frame, 1, 1, samples);
 
   ExpectVector(ray.origin, {0.5F, 0.0F, 0.0F});
-  EXPECT_FLOAT_EQ(ray.time, 0.25F);
+  EXPECT_FLOAT_EQ(ray.time.Value(), 0.25F);
 }
 
 // A scaled camera's world direction is normalized again. The clipping

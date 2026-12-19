@@ -29,6 +29,7 @@
 #include <string>
 #include <string_view>
 
+#include "stats_fields.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
 
@@ -40,7 +41,7 @@ namespace umbra::stats {
 // report holds it.
 struct PhaseIo {
   // The time blocked on IO.
-  std::optional<double> blocked_seconds;
+  std::optional<Seconds> blocked;
   // The bytes read from the disk.
   std::optional<std::uint64_t> read_bytes;
   // The bytes written to the disk.
@@ -69,7 +70,7 @@ struct IoFigure {
   // Its label on a line of text: "load read".
   std::string_view label;
   // Its value, when it is a time.
-  std::optional<double> seconds;
+  std::optional<Seconds> time;
   // Its value, when it is a size.
   std::optional<std::uint64_t> bytes;
 };

@@ -69,6 +69,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -130,7 +131,7 @@ struct RenderNodeRow {
   // The time code of each frame in which one of the render node's devices
   // sat out, because the frame's render data was too large for it. None
   // stands for the default time.
-  std::vector<std::optional<double>> sat_out;
+  std::vector<std::optional<base::quantity::TimeCode>> sat_out;
   // Whether the render node is lost: its connection closed, went silent or
   // was at fault. A render node that leaves, or stays to the end, is not
   // lost.

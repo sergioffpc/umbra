@@ -8,4 +8,5 @@ umbra_add_module(
   number_format.cc
   progress.cc
   DEPENDS
-  base::core)
+  base::core
+  base::quantity)

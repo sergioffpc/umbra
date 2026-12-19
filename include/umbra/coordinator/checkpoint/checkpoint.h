@@ -52,6 +52,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/film_value.h"
 
@@ -196,13 +197,14 @@ struct FileStamp {
   // since the epoch. Both are 0 when the file cannot be read, such as a UDIM
   // set's path.
   std::uint64_t bytes = 0;
+  // NOLINTNEXTLINE(umbra-unit-time): the checkpoint's own form, kept as is.
   std::int64_t modified_ns = 0;
 };
 
 // A frame in progress of a run, as a checkpoint holds it.
 struct CheckpointFrame {
   // The frame's time code; none for the default time.
-  std::optional<double> time_code;
+  std::optional<base::quantity::TimeCode> time_code;
   // Each product of the render settings committed last, in their order.
   std::vector<CheckpointProduct> products;
   // The files that the devices hold besides the layers: the textures. There

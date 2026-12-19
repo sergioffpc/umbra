@@ -64,6 +64,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
@@ -439,7 +440,11 @@ Buffers Render(pipeline::Device& device, std::uint32_t number = 0) {
   };
   const contract::product::FrameParameters frame{
       .number = number,
-      .shutter = {.open = -0.25, .close = 0.25},
+      .shutter =
+          {
+              .open = base::quantity::FrameOffset(-0.25),
+              .close = base::quantity::FrameOffset(0.25),
+          },
       .camera = contract::prim::CameraId{0},
       .image =
           {
@@ -513,7 +518,11 @@ std::vector<float> PlaceholderColor(const Buffers& films,
       render::backend::camera::MakeCameraModel(
           changes.cameras.added.front(),
           {
-              .shutter = {.open = -0.25, .close = 0.25},
+              .shutter =
+                  {
+                      .open = base::quantity::FrameOffset(-0.25),
+                      .close = base::quantity::FrameOffset(0.25),
+                  },
               .camera = contract::prim::CameraId{0},
               .image = {.resolution = kResolution, .window = {}},
               .samples_per_pixel = kSamples,
