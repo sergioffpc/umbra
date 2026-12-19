@@ -165,7 +165,7 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
     )
     parser.add_argument(
         "--root",
-        help="the directory of the run directories (default: renders)",
+        help="the directory of the run directories (default: output)",
     )
     parser.add_argument(
         "--chunk",
@@ -329,7 +329,7 @@ def render(arguments: argparse.Namespace) -> int:
     podman = getattr(arguments, "podman", None) or LocalPodman()
     farm = engine.farm()
     scene = os.path.abspath(arguments.scene)
-    root = os.path.abspath(arguments.root or "renders")
+    root = os.path.abspath(arguments.root or "output")
     check_mounts(scene, root, farm.mounts)
     image = podman.resolve(arguments.image or farm.image)
     checked = podman.dry_run(

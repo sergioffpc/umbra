@@ -7,7 +7,7 @@
 // file in it.
 //
 // The parts of the path:
-// - `<root>` is `renders/`, or the directory of --root;
+// - `<root>` is `output/`, or the directory of --root;
 // - `<scene>` is the scene file's name without its extension;
 // - `<settings>` is the name of the RenderSettings prim the run uses;
 // - `<frames>` is the run's frames: its first and last time codes, then its
@@ -82,7 +82,7 @@ namespace umbra::coordinator::directory {
 
 // The root of the run directories when --root is not given. The path is
 // relative to the directory umbra runs in.
-inline constexpr std::string_view kDefaultRoot = "renders";
+inline constexpr std::string_view kDefaultRoot = "output";
 
 // The name of the checkpoint in the run directory. The file's layout is in
 // include/umbra/coordinator/checkpoint/checkpoint_file.h. A checkpoint there
@@ -129,16 +129,16 @@ struct RunFrames {
 // The settings' directory: the directory of the runs of the scene at
 // `scene` with the RenderSettings prim named `settings`, under `root`. It
 // holds their run directories and the movies of `umbra encode`. For
-// example, "renders", "shots/shot010.usda" and "final" give
-// "renders/shot010/final".
+// example, "output", "shots/shot010.usda" and "final" give
+// "output/shot010/final".
 [[nodiscard]] std::filesystem::path SettingsDirectory(
     std::string_view root, std::string_view scene, std::string_view settings);
 
 // The run directory of a run of `frames` of the scene at `scene`, with the
 // RenderSettings prim named `settings`, under `root`. With no frames, the
-// run renders the default time. For example, "renders",
+// run renders the default time. For example, "output",
 // "shots/shot010.usda", "final" and frames 1 to 24 give
-// "renders/shot010/final/1-24".
+// "output/shot010/final/1-24".
 [[nodiscard]] std::filesystem::path RunDirectory(
     std::string_view root, std::string_view scene, std::string_view settings,
     const std::optional<RunFrames>& frames);
@@ -163,7 +163,7 @@ enum class RunDirectoryState : std::uint8_t {
 
 // The advice that ends every refusal of a run directory. Every refusal thus
 // says it in the same words: "remove '<path>' to render again". An example
-// is "remove 'renders/shot010/final/1-24' to render again". umbra never
+// is "remove 'output/shot010/final/1-24' to render again". umbra never
 // deletes what a user must decide to lose.
 [[nodiscard]] std::string RemoveToRenderAgain(
     const std::filesystem::path& directory);

@@ -57,7 +57,7 @@ std::string Report(std::string_view frame, double seconds,
       R"("scene":"examples/cornell_box.usda","settings":"/Render/final"}},)"
       R"("frame":{},"seconds":{},"end_seconds":9.3,"render_seconds":8.5,)"
       R"("peak_rss_bytes":568365056,)"
-      R"("products":[{{"file":"renders/cornell_box.exr","pixels":262144,)"
+      R"("products":[{{"file":"output/cornell_box.exr","pixels":262144,)"
       R"("render":{{"samples_per_pixel":256,"films":9}},)"
       R"("denoise":{{"seconds":0.75,"device":"cpu"}},)"
       R"("write":{{"seconds":0.088,"bytes":1875930,"vars":5,"channels":15,)"
@@ -140,7 +140,7 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
            "  denoise: 750 ms (8%)",
            "  write: 88 ms (1%)",
            "  peak RSS: 542 MiB, coordinator node",
-           "Product renders/cornell_box.exr",
+           "Product output/cornell_box.exr",
            "  pixels: 262,144",
            "  samples per pixel: 256",
            "  films: 9",
