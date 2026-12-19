@@ -34,7 +34,8 @@ Public headers (`include/umbra/base/diagnostic/`):
 - Formatting, host-only:
   - `number_format.h`: the durations, rates and counts umbra shows on
     stderr. The output is the same in every locale. A size in bytes writes
-    itself (`include/umbra/base/quantity/quantity_format.h`).
+    itself (`include/umbra/base/quantity/quantity_format.h`). From a minute
+    on, `quantity` writes a duration.
   - `plural.h`: the words of a count in the logged messages: "1 mesh",
     "3 meshes".
 

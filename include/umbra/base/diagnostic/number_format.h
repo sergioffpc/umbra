@@ -39,7 +39,10 @@ namespace umbra::base::diagnostic {
 // - below an hour, minutes and whole seconds ("1 min 12 s");
 // - from an hour, hours and whole minutes ("2 h 5 min").
 //
-// A negative duration is shown as zero.
+// A negative duration is shown as zero. From a minute on, the text is
+// quantity::FormatMinutesAndHours's
+// (include/umbra/base/quantity/quantity_format.h), as for every quantity
+// of time.
 [[nodiscard]] std::string FormatDuration(std::chrono::duration<double> time);
 
 // Writes a rate of `unit` per second, with an SI prefix and one decimal
