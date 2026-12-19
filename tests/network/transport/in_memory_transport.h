@@ -89,19 +89,20 @@ class InMemoryNetwork final : public Listener {
   explicit InMemoryNetwork(ClusterToken coordinator_node_token)
       : coordinator_node_token_(std::move(coordinator_node_token)) {}
 
-  // Connects a render node of this build that holds the coordinator node's
-  // token, if any. ConnectAs gives the details.
+  // Connects a render node of this build, on `host`, that holds the
+  // coordinator node's token, if any. ConnectAs gives the details.
   [[nodiscard]] std::expected<Link, base::core::Error> Connect(
-      const Endpoint& coordinator_node);
+      const Endpoint& coordinator_node, base::identity::HostName host = {});
 
   // Connects a render node of this build that holds `token`, or none,
   // whatever the coordinator node holds. ConnectAs gives the details.
   [[nodiscard]] std::expected<Link, base::core::Error> ConnectHolding(
       const Endpoint& coordinator_node,
       const std::optional<ClusterToken>& token);
-  // Connects a render node of `build` that holds `token`, or none. The render
-  // node reaches the network's coordinator node, whatever `coordinator_node`
-  // says. `coordinator_node` becomes the peer of the render node's Link. The
+  // Connects a render node of `build` that holds `token`, or none. Its hello
+  // names `host`, which both ends' Links then hold. The render node reaches
+  // the network's coordinator node, whatever `coordinator_node` says.
+  // `coordinator_node` becomes the peer of the render node's Link. The
   // render node's one connection opens. The coordinator node's end of the Link
   // waits for Accept.
   //
@@ -117,7 +118,8 @@ class InMemoryNetwork final : public Listener {
   // On a failure, the coordinator node warns as Listener::Accept does.
   [[nodiscard]] std::expected<Link, base::core::Error> ConnectAs(
       const Endpoint& coordinator_node, const base::core::Build& build,
-      const std::optional<ClusterToken>& token = std::nullopt);
+      const std::optional<ClusterToken>& token = std::nullopt,
+      base::identity::HostName host = {});
 
   // Makes later render nodes seem to connect from `address`. Until the first
   // call, they connect from 127.0.0.1. A test uses it to play a machine

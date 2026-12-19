@@ -121,6 +121,7 @@
 #include "outbox.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/network.h"  // IWYU pragma: keep, for the formatter.
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -231,7 +232,6 @@ std::optional<RunEnd> Join(transport::Link& link, const RenderNode& node,
                            std::chrono::nanoseconds load_time) {
   transport::Connection& connection = *link.control;
   const protocol::NodeReady ready{
-      .host = node.host,
       .devices = node.devices,
       .identity = std::move(identity),
       .load_time = load_time,
@@ -243,7 +243,7 @@ std::optional<RunEnd> Join(transport::Link& link, const RenderNode& node,
     return refused;
   }
   UMBRA_LOG_INFO(kCluster, "Render node {} ({}) joined the run of {}",
-                 link.render_node, node.host, run.scene);
+                 link.render_node, link.host, run.scene);
   return std::nullopt;
 }
 
@@ -290,6 +290,7 @@ RunEnd ServeRun(transport::Link& link, const RenderNode& node,
       .feeds = &feeds,
       .stage = stage->get(),
       .node = &node,
+      .host = &link.host,
   };
   const std::jthread beating(Beat, std::ref(outbox), std::cref(sources),
                              std::cref(clock));

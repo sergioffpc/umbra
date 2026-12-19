@@ -224,7 +224,8 @@ class FakeRenderNode {
   // Connects, reads the run, joins, and waits to be accepted. Returns the
   // run, or nothing when a step fails.
   std::optional<network::protocol::RunMessage> Join() {
-    auto link = network_->Connect(network::transport::Endpoint{});
+    auto link = network_->Connect(network::transport::Endpoint{},
+                                  base::identity::HostName(host_));
     if (!link.has_value()) {
       ADD_FAILURE() << link.error().message();
       return std::nullopt;
@@ -241,10 +242,8 @@ class FakeRenderNode {
       ADD_FAILURE() << identity_.error().message();
       return std::nullopt;
     }
-    network::protocol::NodeReady join{.host = base::identity::HostName(host_),
-                                      .devices = {},
-                                      .identity = *identity_,
-                                      .load_time = {}};
+    network::protocol::NodeReady join{
+        .devices = {}, .identity = *identity_, .load_time = {}};
     for (std::uint32_t index = 0; index < devices_; ++index) {
       join.devices.push_back({.name = CpuName(index),
                               .kind = contract::metric::DeviceKind::kCpu,

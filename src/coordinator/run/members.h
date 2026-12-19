@@ -71,8 +71,8 @@ namespace umbra::coordinator::run {
 struct Member {
   // The render node's connections. The run uses the first.
   network::transport::Link link;
-  // The render node as it joined. Its number is set from the start, and its
-  // host and devices once it is accepted.
+  // The render node as it joined. Its number and its host are set from the
+  // start, as its greetings gave them, and its devices once it is accepted.
   RenderNodeRun figures;
   // Whether the render node has been accepted yet, and whether it is gone
   // since. A gone render node was lost, or left.
@@ -95,7 +95,7 @@ struct Member {
   std::string closed UMBRA_GUARDED_BY(closed_mutex);
 
   // How the coordinator node's log lines name the render node: "render node 2
-  // (render-02)". Before it reports its host: "render node 2 (joining)".
+  // (render-02)". One whose hello named no host: "render node 2 (joining)".
   [[nodiscard]] std::string Name() const;
 
   // Whether the render node renders: it is accepted, and not gone.

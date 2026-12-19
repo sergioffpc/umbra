@@ -35,6 +35,7 @@
 #include "outbox.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -61,11 +62,13 @@ inline constexpr std::chrono::milliseconds kPoll{250};
 enum class FrameState : std::uint8_t { kRendering, kLeft, kFailed };
 
 // What a heartbeat tells, each outliving the beat: how far `feeds` are, and
-// the live figures of the devices of `stage`, which render for `node`.
+// the live figures of the devices of `stage`, which render for `node` on
+// `host`.
 struct BeatSources {
   const FrameFeeds* feeds;
   const NodeStage* stage;
   const RenderNode* node;
+  const base::identity::HostName* host;
 };
 
 // Posts a heartbeat of `sources` through `outbox` every kHeartbeatInterval

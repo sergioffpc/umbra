@@ -6,16 +6,18 @@
 // include/umbra/network/protocol/protocol.h lays out the messages.
 //
 // Joining. A render node renders on its own machine's devices, from a stage
-// it opens itself. No scene crosses the network. A render node joins a run
-// in four steps:
+// it opens itself. No scene crosses the network. The render node's hello has
+// named its host (include/umbra/network/transport/transport.h). A render
+// node joins a run in four steps:
 //
 // 1. The coordinator node sends the run (kRun). The run names the scene's file
 //    and the frame in progress.
 // 2. The render node opens the scene's file by that path, from the same
 //    file system. A render node that cannot open the stage, or cannot digest
 //    its layers, leaves (kBye) and says why.
-// 3. The render node joins (kReady). The join holds its host, its devices,
-//    the identity of the stage it opened, and how long the load took.
+// 3. The render node says it is ready (kReady). The message holds its
+//    devices, the identity of the stage it opened, and how long the load
+//    took.
 // 4. The coordinator node accepts the render node (kAccepted) when the stage
 //    identity is its own. Otherwise the coordinator node refuses it (kRefused)
 //    and says what differs. The render node warns of the refusal.
@@ -191,7 +193,6 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
@@ -303,10 +304,9 @@ using StageOpener =
         std::string_view scene, std::string_view settings,
         contract::pass::ProductPasses& passes)>;
 
-// The render node, as it introduces itself.
+// The render node, as it introduces itself once its stage is open. Its
+// Link holds its machine's host name, which its hello gave.
 struct RenderNode {
-  // Its machine's host name.
-  base::identity::HostName host;
   // The devices its stage renders on, in their order. There is at least
   // one.
   std::vector<protocol::NodeDevice> devices;
@@ -330,7 +330,8 @@ enum class RunEnd : std::uint8_t {
 
 // Serves the coordinator node of `link`, whose greetings are done, until its
 // run ends. Opens the stage with `open`, renders every frame announced on
-// `node`'s devices, and sends back the partial films. The parameters:
+// `node`'s devices, and sends back the partial films. The render node's
+// lines name it by the link's host. The parameters:
 //
 // - `clock` times the load, the film interval and the heartbeats;
 // - `silence` times the coordinator node's silence. It is a clock of its own,

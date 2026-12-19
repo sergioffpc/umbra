@@ -146,14 +146,16 @@ class InMemoryConnection final : public Connection {
 };
 
 // Makes the greeting of an end of `build`, for a connection of `role` and
-// the render node `render_node`.
+// the render node `render_node`. A hello names `host`, and a welcome none.
 Greeting MakeGreeting(std::uint32_t role,
                       base::identity::RenderNodeId render_node,
-                      const base::core::Build& build) {
+                      const base::core::Build& build,
+                      base::identity::HostName host = {}) {
   return {
       .role = role,
       .render_node = render_node,
       .build = build,
+      .host = std::move(host),
   };
 }
 
@@ -254,9 +256,9 @@ ConnectionPair MakeConnectionPair() {
 }
 
 std::expected<Link, Error> InMemoryNetwork::Connect(
-    const Endpoint& coordinator_node) {
+    const Endpoint& coordinator_node, base::identity::HostName host) {
   return ConnectAs(coordinator_node, base::core::ThisBuild(),
-                   coordinator_node_token_);
+                   coordinator_node_token_, std::move(host));
 }
 
 std::expected<Link, Error> InMemoryNetwork::ConnectHolding(
@@ -267,13 +269,13 @@ std::expected<Link, Error> InMemoryNetwork::ConnectHolding(
 
 std::expected<Link, Error> InMemoryNetwork::ConnectAs(
     const Endpoint& coordinator_node, const base::core::Build& build,
-    const std::optional<ClusterToken>& token) {
+    const std::optional<ClusterToken>& token, base::identity::HostName host) {
   const std::scoped_lock lock(mutex_);
   ++render_nodes_;
   const Endpoint peer{.address = peer_address_,
                       .port = base::identity::Port{render_nodes_}};
   const Greeting hello =
-      MakeGreeting(kControlRole, base::identity::kNoRenderNode, build);
+      MakeGreeting(kControlRole, base::identity::kNoRenderNode, build, host);
   const Greeting welcome =
       MakeGreeting(kControlRole, next_render_node_, coordinator_node_build_);
   ConnectionPair control = MakeConnectionPair();
@@ -294,11 +296,13 @@ std::expected<Link, Error> InMemoryNetwork::ConnectAs(
   accepted_.push_back({
       .render_node = *render_node,
       .peer = peer,
+      .host = host,
       .control = std::move(control.coordinator_node),
   });
   return Link{
       .render_node = *render_node,
       .peer = coordinator_node,
+      .host = std::move(host),
       .control = std::move(control.render_node),
   };
 }

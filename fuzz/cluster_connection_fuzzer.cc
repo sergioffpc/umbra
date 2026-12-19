@@ -23,8 +23,9 @@
 //   fails with kUnavailable, with kPeerGone when the stream ends first, or
 //   with kFailedPrecondition for another build.
 // - A greeting that passes is checked further. The coordinator node's hello is
-//   of its build and a role, and encodes back into the bytes it came from.
-//   The render node's id is not that of no render node.
+//   of its build and a role, and encodes back into the bytes it came from,
+//   with its host or without one. The render node's id is not that of no
+//   render node.
 // - The token's challenge, answer and verdict each decode, or fail with
 //   kUnavailable or kPeerGone. Each one that decodes encodes back into the
 //   bytes it came from. The target does not check the proofs, since the
@@ -213,6 +214,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   umbra::fuzz::ReadAsRenderNode(
       stream, {.role = kControlRole,
                .render_node = umbra::base::identity::kNoRenderNode,
-               .build = umbra::fuzz::RecordedBuild()});
+               .build = umbra::fuzz::RecordedBuild(),
+               .host = {}});
   return 0;
 }

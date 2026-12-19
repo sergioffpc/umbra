@@ -39,6 +39,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
@@ -83,12 +84,14 @@ protocol::DeviceProductFigures ProductFiguresOf(
   };
 }
 
-// Puts the live figures of `node`'s devices on the process's board, under
-// the id of no render node: they are the process's own.
+// Puts the live figures of `node`'s devices, on `host`, on the process's
+// board. They go under the id of no render node: they are the process's
+// own.
 void PostOwnDevices(const RenderNode& node,
+                    const base::identity::HostName& host,
                     std::span<const base::machine::LiveFigures> figures) {
   base::machine::PostLiveDevices(
-      base::identity::kNoRenderNode, node.host,
+      base::identity::kNoRenderNode, host,
       protocol::NamedFiguresOf(node.devices, figures),
       std::chrono::steady_clock::now());
 }
@@ -111,7 +114,7 @@ void Beat(const std::stop_token& stop, Outbox& outbox,
     }
     protocol::NodeHeartbeat heartbeat = sources.feeds->Heartbeat();
     heartbeat.devices = sources.stage->LiveFigures();
-    PostOwnDevices(*sources.node, heartbeat.devices);
+    PostOwnDevices(*sources.node, *sources.host, heartbeat.devices);
     outbox.Post(
         [heartbeat = std::move(heartbeat)](transport::Connection& connection) {
           return protocol::Send(connection, heartbeat);

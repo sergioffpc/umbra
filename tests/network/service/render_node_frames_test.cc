@@ -222,13 +222,13 @@ class LoggedRenderNode {
                    std::optional<std::uint32_t> sits_out = std::nullopt)
       : thread_([this, &network, &log, products = std::move(products), finish,
                  sits_out] {
-          auto link = network.Connect(transport::Endpoint{});
+          auto link = network.Connect(transport::Endpoint{},
+                                      base::identity::HostName("render-01"));
           if (!link.has_value()) {
             ADD_FAILURE() << link.error().message();
             return;
           }
           const RenderNode node{
-              .host = base::identity::HostName("render-01"),
               .devices = {{.name = "cpu0",
                            .kind = contract::metric::DeviceKind::kCpu,
                            .memory_bytes = base::quantity::Bytes()},

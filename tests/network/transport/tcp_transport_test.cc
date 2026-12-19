@@ -63,6 +63,7 @@ namespace {
 
 using base::core::Build;
 using base::core::ThisBuild;
+using base::identity::HostName;
 using base::identity::Ipv4Address;
 using base::identity::Port;
 
@@ -205,15 +206,18 @@ std::unique_ptr<TcpListener> OpenListener(Build build = ThisBuild()) {
   return listener.has_value() ? std::move(*listener) : nullptr;
 }
 
-// Connects a render node of `build` to the loopback at `port`, in a thread
-// of its own. The render node holds `token`, or none. The future gives the
-// render node's Link or its error.
+// The host that the tests' render nodes name in their hellos.
+HostName Host() { return HostName("render-01"); }
+
+// Connects a render node of `build`, on Host, to the loopback at `port`, in
+// a thread of its own. The render node holds `token`, or none. The future
+// gives the render node's Link or its error.
 std::future<std::expected<Link, Error>> Dial(
     Port port, Build build = ThisBuild(),
     std::optional<ClusterToken> token = std::nullopt) {
   return std::async(std::launch::async, [port, build = std::move(build),
                                          token = std::move(token)] {
-    TcpDialer dialer(token, kHandshakeTimeout, build);
+    TcpDialer dialer(Host(), token, kHandshakeTimeout, build);
     return dialer.Connect({.address = kLoopback, .port = port});
   });
 }
@@ -277,8 +281,9 @@ void ExpectAcceptsARenderNode(TcpListener& listener) {
 }
 
 // A listener accepts a render node of its own build over TCP. Both ends hold
-// a Link of the first render node id. The render node's peer is the
-// coordinator node's endpoint. The socket carries messages both ways.
+// a Link of the first render node id, and of the host the hello named. The
+// render node's peer is the coordinator node's endpoint. The socket carries
+// messages both ways.
 TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
@@ -294,6 +299,8 @@ TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
 
   EXPECT_EQ(link->render_node, base::identity::RenderNodeId{1});
   EXPECT_EQ(coordinator_node.render_node, link->render_node);
+  EXPECT_EQ(coordinator_node.host, Host());
+  EXPECT_EQ(link->host, Host());
   EXPECT_EQ(link->peer,
             (Endpoint{.address = kLoopback, .port = listener->port()}));
   EXPECT_EQ(coordinator_node.peer.address, kLoopback);
@@ -303,6 +310,19 @@ TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
   ExpectCarried(*coordinator_node.control, *link->control, MessageKind::kRun);
   ExpectCarried(*link->control, *coordinator_node.control,
                 MessageKind::kFilmChunk);
+}
+
+// A dialer whose host no hello can name fails to connect, with
+// kInvalidArgument. The host is one byte over a greeting's limit.
+TEST(TcpTransportTest, FailsToConnectFromAHostNoHelloCanName) {
+  const auto listener = OpenListener();
+  ASSERT_NE(listener, nullptr);
+  TcpDialer dialer(HostName(std::string(kMaxHostBytes + 1, 'h')));
+  const auto link =
+      dialer.Connect({.address = kLoopback, .port = listener->port()});
+  ASSERT_FALSE(link.has_value());
+  EXPECT_EQ(link.error().code(), ErrorCode::kInvalidArgument)
+      << link.error().message();
 }
 
 // A render node with a longer wait than kHandshakeTimeout gets a late
@@ -320,7 +340,7 @@ TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
   ASSERT_NE(listener, nullptr);
   const Port port = listener->port();
   auto render_node = std::async(std::launch::async, [port] {
-    TcpDialer dialer(std::nullopt, 4 * kHandshakeTimeout);
+    TcpDialer dialer(Host(), std::nullopt, 4 * kHandshakeTimeout);
     return dialer.Connect({.address = kLoopback, .port = port});
   });
   EXPECT_EQ(render_node.wait_for(kHandshakeTimeout + kHandshakeTimeout / 5),
@@ -336,7 +356,7 @@ TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
   ASSERT_NE(closed, nullptr);
   const Port closed_port = closed->port();
   auto refused = std::async(std::launch::async, [closed_port] {
-    TcpDialer dialer(std::nullopt, 4 * kHandshakeTimeout);
+    TcpDialer dialer(Host(), std::nullopt, 4 * kHandshakeTimeout);
     return dialer.Connect({.address = kLoopback, .port = closed_port});
   });
   std::this_thread::sleep_for(kPoll * 10);
@@ -563,7 +583,7 @@ TEST(TcpTransportTest, RefusesACoordinatorNodeThatNoLongerListens) {
   ASSERT_GE(listening.get(), 0);
   listening.Close();
 
-  TcpDialer dialer;
+  TcpDialer dialer(Host());
   const auto link = dialer.Connect({.address = kLoopback, .port = port});
   ASSERT_FALSE(link.has_value());
   EXPECT_EQ(link.error().code(), ErrorCode::kPeerGone)
@@ -578,7 +598,7 @@ TEST(TcpTransportTest, GivesUpOnACoordinatorNodeThatNeverAnswers) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
 
-  TcpDialer dialer(std::nullopt, kPoll);
+  TcpDialer dialer(Host(), std::nullopt, kPoll);
   const auto link = dialer.Connect({.address = kLoopback, .port = port});
   ASSERT_FALSE(link.has_value());
   EXPECT_EQ(link.error().code(), ErrorCode::kUnavailable)

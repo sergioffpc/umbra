@@ -269,6 +269,7 @@ void Members::Admit(network::transport::Link link) {
   auto member = std::make_unique<Member>();
   member->link = std::move(link);
   member->figures.number = member->link.render_node;
+  member->figures.host = member->link.host;
   if (auto sent = network::protocol::Send(*member->link.control, run_);
       !sent.has_value()) {
     UMBRA_LOG_DEBUG(kCluster, "join: {}, the run not sent: {}", member->Name(),
@@ -316,7 +317,6 @@ MemberEvent Members::Join(std::size_t position,
   UMBRA_ASSERT(member.state == Member::State::kJoining,
                "Received hands Joining only the messages of a render node "
                "not accepted yet, and Look skips one gone");
-  member.figures.host = std::move(ready.host);
   member.figures.devices = std::move(ready.devices);
   member.figures.load_time = ready.load_time;
   if (auto differs =

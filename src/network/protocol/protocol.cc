@@ -42,7 +42,6 @@
 
 #include "figures_wire.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
@@ -246,7 +245,6 @@ std::expected<void, Error> Send(transport::Connection& connection,
 std::expected<void, Error> Send(transport::Connection& connection,
                                 const NodeReady& ready) {
   WireWriter out;
-  out.PutString(ready.host.Text());
   out.Put<std::uint64_t>(ready.devices.size());
   for (const NodeDevice& device : ready.devices) {
     out.PutString(device.name);
@@ -455,7 +453,6 @@ std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
 std::expected<NodeReady, Error> ReadReady(std::span<const std::byte> payload) {
   WireReader wire(payload);
   NodeReady ready;
-  ready.host = base::identity::HostName(wire.GetString());
   const std::uint64_t devices = wire.GetCount(kDeviceBytes);
   for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
     NodeDevice& device = ready.devices.emplace_back();

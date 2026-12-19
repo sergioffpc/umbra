@@ -44,8 +44,8 @@
 // The coordinator node warns of it as of a refusal. The greetings refuse a
 // render node of another build before any of this
 // (include/umbra/network/transport/transport.h). The coordinator node's log
-// lines name a render node by the number its welcome gave it. They add its host
-// once it has joined: "render node 2 (render-02)".
+// lines name a render node by the number its welcome gave it, and by the
+// host its hello named: "render node 2 (render-02)".
 //
 // Handing out passes. Each product frame keeps a ledger of where each of
 // its passes is (include/umbra/contract/pass/pass_ledger.h). A pass is not yet
@@ -388,7 +388,7 @@ struct RenderNodeRun {
   // The render node's number in the run, from 1. The log names the render
   // node by it.
   base::identity::RenderNodeId number = base::identity::kNoRenderNode;
-  // The render node's host and devices, as it reported them when it joined.
+  // Its host, as its hello named it, and its devices, as it joined with them.
   base::identity::HostName host;
   std::vector<network::protocol::NodeDevice> devices;
   // How long the render node took to open the stage.
@@ -406,8 +406,8 @@ struct RenderNodeRun {
 struct TurnedAway {
   // The render node's number in the run.
   base::identity::RenderNodeId number = base::identity::kNoRenderNode;
-  // The render node's host, once it reported it. Empty when it left before
-  // joining.
+  // The render node's host, as its hello named it. Empty when the hello
+  // named none.
   base::identity::HostName host;
   // Why it took no part, as both ends warned of it.
   std::string reason;

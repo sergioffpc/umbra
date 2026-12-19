@@ -594,9 +594,9 @@ class RenderNodeRun {
       : gate_(!gated), film_interval_(film_interval), frames_(frames) {
     coordinator_node_ = std::move(pair.coordinator_node);
     link_.render_node = base::identity::RenderNodeId{1};
+    link_.host = base::identity::HostName("render-01");
     link_.control = std::move(pair.render_node);
-    RenderNode node{.host = base::identity::HostName("render-01"),
-                    .devices = {}};
+    RenderNode node{.devices = {}};
     for (std::uint32_t index = 0; index < devices; ++index) {
       node.devices.push_back(
           {.name = contract::metric::DeviceName(
@@ -1132,8 +1132,7 @@ class OpenedBy {
       : thread_([this, &link, open = std::move(open)] {
           end_ =
               ServeRun(link,
-                       {.host = base::identity::HostName("render-02"),
-                        .devices = {{.name = "cpu0",
+                       {.devices = {{.name = "cpu0",
                                      .kind = contract::metric::DeviceKind::kCpu,
                                      .memory_bytes = base::quantity::Bytes()}}},
                        open);
@@ -1194,6 +1193,7 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
   transport::Link link{
       .render_node = base::identity::RenderNodeId{2},
       .peer = {},
+      .host = base::identity::HostName("render-02"),
       .control = std::move(pair.render_node),
   };
   const contract::provenance::StageIdentity identity{
@@ -1230,6 +1230,7 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   transport::Link link{
       .render_node = base::identity::RenderNodeId{2},
       .peer = {},
+      .host = base::identity::HostName("render-02"),
       .control = std::move(pair.render_node),
   };
   OpenedBy node(

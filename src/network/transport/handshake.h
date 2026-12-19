@@ -34,6 +34,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -52,9 +53,10 @@ namespace umbra::network::transport {
 inline constexpr std::uint32_t kControlRole = 1;
 
 // A hello or a welcome: the fields that follow the magic. On the wire, each
-// fixed field is a little-endian 32-bit number. Each string of the build is
-// a little-endian 32-bit length, then its bytes. A greeting takes at most
-// kMaxGreetingBytes. Its layout is the same in every build
+// fixed field is a little-endian 32-bit number. Each string is a
+// little-endian 32-bit length, then its bytes. A greeting takes at most
+// kMaxGreetingBytes. Its layout is the same in every build up to the
+// commit, and a hello's host follows it
 // (include/umbra/network/transport/message.h).
 struct Greeting {
   // The role of the connection the greeting opens. It is kControlRole,
@@ -68,6 +70,12 @@ struct Greeting {
   // in a test that another build is refused. Each of its strings is
   // printable ASCII of at most kMaxBuildFieldBytes.
   base::core::Build build;
+  // The host name of the render node's machine, in a hello: printable ASCII
+  // of at most kMaxHostBytes. A welcome names no host, and neither does the
+  // hello of a build released before the host
+  // (docs/adr/0077-a-hello-names-the-render-nodes-host.md). An empty name
+  // takes no byte on the wire: the greeting ends at the commit.
+  base::identity::HostName host;
 };
 
 // A nonce of the token's challenge or answer: random bytes drawn for one
@@ -139,8 +147,9 @@ struct TokenVerdict {
 EncodeGreeting(const Greeting& greeting);
 
 // Sends `greeting` as a message of `kind`, kHello or kWelcome. Fails with
-// kInvalidArgument, and sends nothing, in two cases: a string of the build
-// is not printable ASCII, or is longer than kMaxBuildFieldBytes.
+// kInvalidArgument, and sends nothing, when a string is not printable ASCII
+// or is over its limit: kMaxBuildFieldBytes for a string of the build,
+// kMaxHostBytes for the host.
 [[nodiscard]] std::expected<void, base::core::Error> SendGreeting(
     Connection& connection, MessageKind kind, const Greeting& greeting);
 
@@ -161,7 +170,9 @@ AwaitWelcome(Connection& connection, const Greeting& hello,
 // hello, checks it against `build`, the coordinator node's own, and returns the
 // hello. When the builds differ, the coordinator node sends a welcome of its
 // own build and the id of no render node. It then closes the connection and
-// fails with kFailedPrecondition, naming both builds. It fails with kPeerGone
+// fails with kFailedPrecondition, naming both builds. A hello that ends at
+// the commit is read as one of no host, so a build released before the host
+// is refused this way too. It fails with kPeerGone
 // when the connection closes or resets first. It fails with kUnavailable when
 // no hello comes in time, or the message is not a hello of kControlRole.
 [[nodiscard]] std::expected<Greeting, base::core::Error> AwaitHello(

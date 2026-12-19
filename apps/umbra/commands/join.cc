@@ -210,11 +210,10 @@ base::quantity::Bytes MemoryOf(const devices::Hardware& hardware,
                                           : gpu->memory_bytes;
 }
 
-// The render node that `node` is, on `host`, as it joins. It holds each
-// device's name, kind and memory.
-network::service::RenderNode RenderNodeOf(const NodeDevices& node,
-                                          base::identity::HostName host) {
-  network::service::RenderNode joined{.host = std::move(host), .devices = {}};
+// The render node that `node` is, as it joins. It holds each device's name,
+// kind and memory.
+network::service::RenderNode RenderNodeOf(const NodeDevices& node) {
+  network::service::RenderNode joined{.devices = {}};
   for (const devices::RenderDevice& chosen : node.chosen) {
     joined.devices.push_back({
         .name = chosen.name,
@@ -227,21 +226,21 @@ network::service::RenderNode RenderNodeOf(const NodeDevices& node,
   return joined;
 }
 
-// Serves the run of the coordinator node of `link`, from `host`, on the
-// devices of `node`. ServeOneRun creates the devices for the run, and
-// destroys them as it ends, which frees the run's render data and stage.
-// It leaves the run cleanly once `leave` is requested. Returns how the run
-// ended. Fails only when the devices cannot be created.
+// Serves the run of the coordinator node of `link`, on the devices of
+// `node`. ServeOneRun creates the devices for the run, and destroys them as
+// it ends, which frees the run's render data and stage. It leaves the run
+// cleanly once `leave` is requested. Returns how the run ended. Fails only
+// when the devices cannot be created.
 std::expected<network::service::RunEnd, Error> ServeOneRun(
     network::transport::Link& link, const NodeDevices& node,
-    const base::identity::HostName& host, std::stop_token leave) {
+    std::stop_token leave) {
   const auto created = devices::CreateDevices(node.chosen);
   if (!created.has_value()) {
     return std::unexpected(created.error());
   }
   const std::span<device::pipeline::Device* const> devices = created->devices;
   return network::service::ServeRun(
-      link, RenderNodeOf(node, host),
+      link, RenderNodeOf(node),
       [devices](std::string_view scene, std::string_view settings,
                 contract::pass::ProductPasses& passes) {
         return OpenNodeStage(scene, settings, passes, devices);
@@ -295,16 +294,16 @@ network::transport::Endpoint EndpointOf(
   };
 }
 
-// Connects to `coordinator_node`, which `finder` found, with `token`. Tells
-// `finder` how it went, and says so on stderr. The connection is joined,
-// failed, or refused because the coordinator node has another build or cluster
-// token. `finder` then ignores a coordinator node that refused. Returns the
-// Link, or none when the render node did not join.
+// Connects to `coordinator_node`, which `finder` found, from `host`, with
+// `token`. Tells `finder` how it went, and says so on stderr. The connection
+// is joined, failed, or refused because the coordinator node has another
+// build or cluster token. `finder` then ignores a coordinator node that
+// refused. Returns the Link, or none when the render node did not join.
 std::optional<network::transport::Link> ConnectToCoordinatorNode(
     const network::discovery::CoordinatorNode& coordinator_node,
-    network::discovery::Finder& finder,
+    const base::identity::HostName& host, network::discovery::Finder& finder,
     const std::optional<network::transport::ClusterToken>& token) {
-  network::transport::TcpDialer dialer(token);
+  network::transport::TcpDialer dialer(host, token);
   auto link = dialer.Connect(EndpointOf(coordinator_node));
   if (!link.has_value()) {
     // A coordinator node of another build or cluster token refuses every try.
@@ -338,12 +337,12 @@ std::expected<void, Error> ServeCoordinatorNode(
     const NodeDevices& node, const base::identity::HostName& host,
     network::discovery::Finder& finder,
     const std::optional<network::transport::ClusterToken>& token) {
-  auto link = ConnectToCoordinatorNode(coordinator_node, finder, token);
+  auto link = ConnectToCoordinatorNode(coordinator_node, host, finder, token);
   if (!link.has_value()) {
     return {};
   }
   const StopWatch watch;
-  const auto ended = ServeOneRun(*link, node, host, watch.leave());
+  const auto ended = ServeOneRun(*link, node, watch.leave());
   if (!ended.has_value()) {
     return std::unexpected(ended.error());
   }
@@ -520,7 +519,7 @@ int ServeForkedRenderNode(
   // The parent greets the child once the parent starts accepting, after it
   // reads the stage's plan. The child waits as long as the parent lives,
   // and a reset connection says the parent is gone.
-  network::transport::TcpDialer dialer(token, kForkedWelcomeWait);
+  network::transport::TcpDialer dialer(*host, token, kForkedWelcomeWait);
   auto link = dialer.Connect(coordinator_node);
   if (!link.has_value()) {
     ReportNotJoined(link.error());
@@ -529,7 +528,7 @@ int ServeForkedRenderNode(
   UMBRA_LOG_DEBUG(
       kCluster, "joined the coordinator node at {} as render node {}",
       network::transport::FormatEndpoint(coordinator_node), link->render_node);
-  const auto ended = ServeOneRun(*link, *node, *host, {});
+  const auto ended = ServeOneRun(*link, *node, {});
   if (!ended.has_value()) {
     return Failure(ended.error());
   }

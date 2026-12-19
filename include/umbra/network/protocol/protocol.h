@@ -11,8 +11,8 @@
 //   coordinator node                             render node
 //   kRun: scene, settings, frames,       ──────►  opens the stage
 //         the current frame
-//                                        ◄──────  kReady: host, devices,
-//                                                 the stage's identity, load
+//                                        ◄──────  kReady: devices, the
+//                                                 stage's identity, load
 //                                                 (or kBye: why it cannot
 //                                                 open the stage)
 //   kAccepted, or kRefused: why          ──────►
@@ -97,7 +97,6 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
@@ -196,10 +195,9 @@ struct NodeDevice {
   return named;
 }
 
-// kReady: the render node, once it has opened the stage.
+// kReady: the render node, once it has opened the stage. Its hello named
+// its host (include/umbra/network/transport/transport.h).
 struct NodeReady {
-  // The host name of the render node's machine.
-  base::identity::HostName host;
   // The devices the render node renders on, in its order.
   std::vector<NodeDevice> devices;
   // The identity of the stage the render node opened. The coordinator node

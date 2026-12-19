@@ -189,13 +189,16 @@ class TcpListener final : public Listener {
 // closes.
 class TcpDialer final {
  public:
-  // A dialer that holds `token`, or none. It waits at most `welcome_wait`
-  // for the coordinator node's welcome. It is of `build`, which is ThisBuild
-  // except in a test of the refusal of another build.
-  explicit TcpDialer(std::optional<ClusterToken> token = std::nullopt,
+  // A dialer of the render node on `host`, which its hellos name. It holds
+  // `token`, or none. It waits at most `welcome_wait` for the coordinator
+  // node's welcome. It is of `build`, which is ThisBuild except in a test of
+  // the refusal of another build.
+  explicit TcpDialer(base::identity::HostName host,
+                     std::optional<ClusterToken> token = std::nullopt,
                      std::chrono::milliseconds welcome_wait = kHandshakeTimeout,
                      base::core::Build build = base::core::ThisBuild())
-      : build_(std::move(build)),
+      : host_(std::move(host)),
+        build_(std::move(build)),
         token_(std::move(token)),
         welcome_wait_(welcome_wait) {}
 
@@ -212,10 +215,14 @@ class TcpDialer final {
   //   was over.
   // - kUnavailable when the coordinator node cannot be reached otherwise, does
   //   not answer in time, or answers with what is not umbra's.
+  // - kInvalidArgument when no hello can name the dialer's host: it is not
+  //   printable ASCII of at most kMaxHostBytes.
   [[nodiscard]] std::expected<Link, base::core::Error> Connect(
       const Endpoint& coordinator_node);
 
  private:
+  // The host name of the render node's machine, which its hellos name.
+  base::identity::HostName host_;
   // The dialer's build, which its hellos carry.
   base::core::Build build_ = base::core::ThisBuild();
   // The cluster token that the dialer proves it holds. The coordinator node

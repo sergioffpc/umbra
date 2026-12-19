@@ -22,8 +22,10 @@
 // 2. cluster_connection_fuzzer: what a connection carries from its first
 //    byte. A connection in memory records it (fuzz/replay_connection.h). The
 //    seeds hold each end's greetings:
-//    - the render node's greeting, followed by its answer to the token's
-//      challenge;
+//    - the render node's greeting, which names its host, followed by its
+//      answer to the token's challenge;
+//    - the same greeting without a host, as a build released before the
+//      host sends it;
 //    - the coordinator node's greeting, followed by its challenge and its
 //      verdict, accepted or refused;
 //    - a refusal of another build;
@@ -212,17 +214,26 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
                   MessageKind::kHello,
                   {.role = kControlRole,
                    .render_node = kNoRenderNode,
-                   .build = build}},
+                   .build = build,
+                   .host = base::identity::HostName("render-01")}},
+           Stream{"hello-no-host",
+                  MessageKind::kHello,
+                  {.role = kControlRole,
+                   .render_node = kNoRenderNode,
+                   .build = build,
+                   .host = {}}},
            Stream{"welcome-control",
                   MessageKind::kWelcome,
                   {.role = kControlRole,
                    .render_node = RenderNodeId{1},
-                   .build = build}},
+                   .build = build,
+                   .host = {}}},
            Stream{"refusal-build",
                   MessageKind::kWelcome,
                   {.role = kControlRole,
                    .render_node = kNoRenderNode,
-                   .build = {.version = build.version, .commit = "another"}}},
+                   .build = {.version = build.version, .commit = "another"},
+                   .host = {}}},
        }) {
     ReplayConnection connection;
     Greet(connection, stream.kind, stream.greeting);
@@ -238,7 +249,10 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   }
   ReplayConnection refused;
   Greet(refused, MessageKind::kWelcome,
-        {.role = kControlRole, .render_node = RenderNodeId{1}, .build = build});
+        {.role = kControlRole,
+         .render_node = RenderNodeId{1},
+         .build = build,
+         .host = {}});
   sent(network::transport::SendChallenge(
       refused, {.token = network::transport::TokenHeld::kNo, .nonce = nonce}));
   sent(network::transport::SendVerdict(
@@ -246,7 +260,10 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   WriteStream(dir, "refusal-token", refused);
   ReplayConnection run;
   Greet(run, MessageKind::kHello,
-        {.role = kControlRole, .render_node = kNoRenderNode, .build = build});
+        {.role = kControlRole,
+         .render_node = kNoRenderNode,
+         .build = build,
+         .host = base::identity::HostName("render-01")});
   sent(network::transport::SendAnswer(run, answer));
   Send(run, MessageKind::kReady, small);
   Send(run, MessageKind::kHeartbeat);
@@ -327,7 +344,6 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   WriteRemoteSeed(
       dir, "ready", MessageKind::kReady,
       network::protocol::NodeReady{
-          .host = base::identity::HostName("render-01"),
           .devices = {{.name = "cpu0",
                        .kind = contract::metric::DeviceKind::kCpu,
                        .memory_bytes = base::quantity::kKiB}},

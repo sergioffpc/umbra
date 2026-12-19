@@ -165,6 +165,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   transport::Link link{
       .render_node = base::identity::RenderNodeId{1},
       .peer = {},
+      .host = base::identity::HostName("render-01"),
       .control = std::move(pair.render_node),
   };
   SteppedClock clock;
@@ -172,8 +173,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   std::thread serving([&] {
     end = ServeRun(
         link,
-        {.host = base::identity::HostName("render-01"),
-         .devices = {{.name = "cpu0",
+        {.devices = {{.name = "cpu0",
                       .kind = contract::metric::DeviceKind::kCpu,
                       .memory_bytes = base::quantity::Bytes()}}},
         [](std::string_view, std::string_view,

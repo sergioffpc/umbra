@@ -142,13 +142,12 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
 
 // A join reads back with its devices and its stage identity. A render
 // node of a CPU and a GPU joins with two layers and an OpenColorIO config.
-// The host, the devices, the layers' digests and the load time arrive.
+// The devices, the layers' digests and the load time arrive.
 TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(
       Send(*pair.render_node,
            NodeReady{
-               .host = base::identity::HostName("render-02"),
                .devices = {{.name = "cpu0",
                             .kind = contract::metric::DeviceKind::kCpu,
                             .memory_bytes = base::quantity::Bytes(64)},
@@ -167,7 +166,6 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   const auto join =
       ReadReady(Next(*pair.coordinator_node, MessageKind::kReady));
   ASSERT_TRUE(join.has_value()) << join.error().message();
-  EXPECT_EQ(join->host, base::identity::HostName("render-02"));
   ASSERT_EQ(join->devices.size(), 2U);
   EXPECT_EQ(join->devices.at(1).name, "gpu0");
   EXPECT_EQ(join->devices.at(1).kind, contract::metric::DeviceKind::kGpu);

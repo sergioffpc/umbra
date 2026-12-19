@@ -412,13 +412,13 @@ class TestRenderNode {
     if (after != nullptr) {
       after->AwaitEnd();
     }
-    auto link = network.Connect(network::transport::Endpoint{});
+    auto link = network.Connect(network::transport::Endpoint{},
+                                base::identity::HostName(host_));
     if (!link.has_value()) {
       ADD_FAILURE() << link.error().message();
       return;
     }
-    network::service::RenderNode node{.host = base::identity::HostName(host_),
-                                      .devices = {}};
+    network::service::RenderNode node{.devices = {}};
     for (const device::pipeline::Device* const device : devices_) {
       node.devices.push_back({.name = std::string(device->name()),
                               .kind = contract::metric::DeviceKind::kCpu,
@@ -1191,7 +1191,8 @@ TEST_F(CoordinatorNodeTest,
                          },
                          StillClock());
   });
-  auto link = network.Connect(network::transport::Endpoint{});
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("scripted"));
   ASSERT_TRUE(link.has_value()) << link.error().message();
   network::transport::Connection& connection = *link->control;
 
@@ -1202,7 +1203,6 @@ TEST_F(CoordinatorNodeTest,
   ASSERT_TRUE(network::protocol::Send(
                   connection,
                   network::protocol::NodeReady{
-                      .host = base::identity::HostName("scripted"),
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
@@ -1321,7 +1321,8 @@ TEST_F(CoordinatorNodeTest,
                          },
                          StillClock());
   });
-  auto link = network.Connect(network::transport::Endpoint{});
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("scripted"));
   ASSERT_TRUE(link.has_value()) << link.error().message();
   network::transport::Connection& connection = *link->control;
 
@@ -1329,7 +1330,6 @@ TEST_F(CoordinatorNodeTest,
   ASSERT_TRUE(network::protocol::Send(
                   connection,
                   network::protocol::NodeReady{
-                      .host = base::identity::HostName("scripted"),
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
@@ -2038,7 +2038,8 @@ void ExpectRefused(
   network::transport::InMemoryNetwork network;
   CoordinatorNodeThread coordinating(network, **local, out);
 
-  auto link = network.Connect(network::transport::Endpoint{});
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("render-07"));
   ASSERT_TRUE(link.has_value()) << link.error().message();
   network::transport::Connection& connection = *link->control;
   Expect(connection, network::transport::MessageKind::kRun);
@@ -2049,7 +2050,6 @@ void ExpectRefused(
   ASSERT_TRUE(network::protocol::Send(
                   connection,
                   network::protocol::NodeReady{
-                      .host = base::identity::HostName("render-07"),
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
@@ -2140,8 +2140,9 @@ TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherBuild) {
 }
 
 // A render node that cannot open the scene at the run's path leaves instead
-// of joining, and says why. The coordinator node keeps the reason. The run goes
-// on with a render node that can open the scene.
+// of joining, and says why. The coordinator node keeps the reason, and the
+// host that the render node's hello named. The run goes on with a render
+// node that can open the scene.
 TEST_F(CoordinatorNodeTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
@@ -2150,10 +2151,11 @@ TEST_F(CoordinatorNodeTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
   network::transport::InMemoryNetwork network;
   CoordinatorNodeThread coordinating(network, **local, out);
 
-  auto link = network.Connect(network::transport::Endpoint{});
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("render-09"));
   ASSERT_TRUE(link.has_value()) << link.error().message();
   const network::service::RunEnd end = network::service::ServeRun(
-      *link, {.host = base::identity::HostName("render-09"), .devices = {}},
+      *link, {.devices = {}},
       [](std::string_view, std::string_view, contract::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<network::service::NodeStage>,
                            base::core::Error> {
@@ -2171,6 +2173,8 @@ TEST_F(CoordinatorNodeTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
   EXPECT_EQ(
       figures->turned_away.front().reason,
       std::format("cannot open {}: no such file", (*local)->scene().string()));
+  EXPECT_EQ(figures->turned_away.front().host,
+            base::identity::HostName("render-09"));
   EXPECT_EQ(figures->render_nodes.size(), 1U);
 }
 
