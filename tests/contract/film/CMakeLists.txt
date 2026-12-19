@@ -7,5 +7,6 @@ umbra_add_test(
   film_layout_test.cc
   product_film_test.cc
   DEPENDS
+  base::quantity
   contract::film
   contract::product)

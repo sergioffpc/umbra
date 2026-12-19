@@ -34,6 +34,7 @@
 #include "scratch_directory.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -94,9 +95,11 @@ CheckpointIdentity RunIdentity() {
 CheckpointFrame AFrame() {
   const std::vector<FileStamp> files = {
       {.path = "/textures/wood.exr",
-       .bytes = 1'048'576,
+       .bytes = base::quantity::kMiB,
        .modified_ns = 1'700'000'000'123'456'789},
-      {.path = "/textures/<UDIM>.exr", .bytes = 0, .modified_ns = 0},
+      {.path = "/textures/<UDIM>.exr",
+       .bytes = base::quantity::Bytes(),
+       .modified_ns = 0},
   };
   CheckpointProduct beauty{
       .file = "beauty.1001.exr",
@@ -196,7 +199,8 @@ TEST(CheckpointFileTest, ReadsBackTheFrameInProgressAsWritten) {
 
   const auto written = WriteCheckpoint(path, RunIdentity(), frame);
   ASSERT_TRUE(written.has_value()) << written.error().message();
-  EXPECT_EQ(written->bytes, std::filesystem::file_size(path));
+  EXPECT_EQ(written->bytes,
+            base::quantity::Bytes(std::filesystem::file_size(path)));
   EXPECT_FALSE(std::filesystem::exists(path + ".tmp"));
 
   const auto stored = ReadCheckpoint(path);

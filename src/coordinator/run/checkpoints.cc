@@ -30,6 +30,7 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -39,7 +40,6 @@
 namespace umbra::coordinator::run {
 
 using ::umbra::base::core::Error;
-using ::umbra::base::diagnostic::FormatBytes;
 using ::umbra::base::diagnostic::FormatDuration;
 using ::umbra::base::diagnostic::ProgressLine;
 using ::umbra::base::diagnostic::ProgressPhase;
@@ -119,13 +119,8 @@ std::expected<void, Error> Checkpoints::Write(
   }
   const base::machine::IoFigures io_figures = meter.Read();
   phase.Add(1);
-  const contract::metric::PhaseTime time = phase.Finish({
-      {
-          .value = written->bytes,
-          .noun = "",
-          .unit = base::diagnostic::SizeUnit::kBytes,
-      },
-  });
+  const contract::metric::PhaseTime time =
+      phase.Finish({{.value = written->bytes, .noun = ""}});
   {
     const std::scoped_lock lock(mutex_);
     statistics_.time += time;
@@ -134,14 +129,15 @@ std::expected<void, Error> Checkpoints::Write(
     writes_.push_back(
         {.time = time, .bytes = written->bytes, .io = io_figures});
   }
-  UMBRA_LOG_DEBUG(kCluster, "checkpoint: {}, {}", FormatBytes(written->bytes),
+  UMBRA_LOG_DEBUG(kCluster, "checkpoint: {}, {}", written->bytes,
                   FormatDuration(time));
-  if (line == ProgressLine::kNone && time > kSlowCheckpointShare * interval_) {
+  if (line == ProgressLine::kNone &&
+      time > double{kSlowCheckpointShare.Value()} * interval_) {
     UMBRA_LOG_WARNING(kCluster,
-                      "Writing the checkpoint took {}, more than {:.0f}% of "
+                      "Writing the checkpoint took {}, more than {:.0} of "
                       "its interval of {}: the run directory's disk is slow "
                       "for the size of the frame",
-                      FormatDuration(time), kSlowCheckpointShare * 100.0,
+                      FormatDuration(time), kSlowCheckpointShare,
                       FormatDuration(interval_));
   }
   return {};

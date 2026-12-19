@@ -29,6 +29,7 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 
@@ -354,7 +355,7 @@ TEST(ProductFilmTest, RefusesAFilmThatDoesNotFold) {
 TEST(ProductFilmTest, ReservesTwoFilmsOfTheLargestFrame) {
   auto fold = ProductFilm::Reserve(100);
   ASSERT_TRUE(fold.has_value());
-  EXPECT_EQ(fold->reserved_bytes(), 2U * 100U * sizeof(float));
+  EXPECT_EQ(fold->reserved_bytes(), base::quantity::BytesOf<float>(2U * 100U));
   FilmLayout layout = TwoPixels();
   EXPECT_TRUE(fold->Start(layout).has_value());
   EXPECT_EQ(fold->film().size(), kFloats);

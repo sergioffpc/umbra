@@ -33,6 +33,7 @@
 #include <string_view>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -83,7 +84,8 @@ inline constexpr std::uint64_t kVerdictBytes = 4 + kProofBytes;
 // join, a block of passes, a chunk of a partial film, a frame's figures. It
 // is 1 MiB, far above any of them, since a film crosses in chunks. kEnd,
 // kAccepted and kStop carry no payload.
-inline constexpr std::uint64_t kSmallPayloadBytes = std::uint64_t{1} << 20U;
+inline constexpr std::uint64_t kSmallPayloadBytes =
+    base::quantity::kMiB.Value();
 
 // What a message is. The kind is the second field of a frame's header, a
 // little-endian 32-bit number as wide as the enum.

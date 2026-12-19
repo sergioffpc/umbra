@@ -59,6 +59,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/network_mounts.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -73,23 +74,23 @@ struct IoFigures {
   std::uint64_t major_faults = 0;
   // The bytes umbra's threads read from the block layer. Reads the page
   // cache served do not count.
-  std::uint64_t read_bytes = 0;
+  quantity::Bytes read_bytes{0};
   // The bytes umbra's threads wrote to the block layer, counted as their
   // pages were dirtied.
-  std::uint64_t written_bytes = 0;
+  quantity::Bytes written_bytes{0};
   // The bytes the machine read from its NFS and SMB servers. None when the
   // machine has no such mount.
-  std::optional<std::uint64_t> network_read_bytes;
+  std::optional<quantity::Bytes> network_read_bytes;
   // The bytes the machine wrote to its NFS and SMB servers. None when the
   // machine has no such mount.
-  std::optional<std::uint64_t> network_written_bytes;
+  std::optional<quantity::Bytes> network_written_bytes;
 };
 
 // Formats the figures of a phase's debug line. Without PSI the blocked time
 // reads "unknown". The network bytes follow when the machine has a network
 // mount. An example:
 //
-//   blocked on IO 312 ms; 1,204 major faults, 41.0 MiB read, 0 B written;
+//   blocked on IO 312 ms; 1,204 major faults, 41 MiB read, 0 B written;
 //   1.2 GiB read from network mounts, 0 B written to network mounts
 [[nodiscard]] std::string FormatIoFigures(const IoFigures& figures);
 

@@ -50,6 +50,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -136,8 +137,8 @@ inline constexpr std::string_view kExrCompression = "zip";
 
 // What WriteExr wrote.
 struct ExrWritten {
-  // The file's size on disk, in bytes, after it replaces the old file.
-  std::uint64_t bytes = 0;
+  // The file's size on disk, after it replaces the old file.
+  quantity::Bytes bytes{0};
   // The number of channels, over every layer.
   std::uint64_t channels = 0;
 };

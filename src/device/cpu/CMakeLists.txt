@@ -21,6 +21,7 @@ umbra_add_module(
   base::diagnostic
   base::machine
   base::math
+  base::quantity
   base::thread
   contract::film
   contract::metric

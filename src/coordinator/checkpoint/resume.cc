@@ -56,6 +56,7 @@
 
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -175,7 +176,7 @@ std::optional<std::vector<FileStamp>> FilesOf(std::string_view text) {
     }
     files.push_back({
         .path = std::string(line.substr(second + 1)),
-        .bytes = *bytes,
+        .bytes = base::quantity::Bytes(*bytes),
         .modified_ns = *modified,
     });
   }
@@ -317,12 +318,13 @@ std::expected<StoredCheckpoint, std::string> RunOf(
 FileStamp StampOf(const std::string& path) {
   struct stat status{};
   if (stat(path.c_str(), &status) != 0) {
-    return {.path = path, .bytes = 0, .modified_ns = 0};
+    return {.path = path, .bytes = {}, .modified_ns = 0};
   }
   constexpr std::int64_t kNanosecondsPerSecond = 1'000'000'000;
   return {
       .path = path,
-      .bytes = static_cast<std::uint64_t>(status.st_size),
+      .bytes =
+          base::quantity::Bytes(static_cast<std::uint64_t>(status.st_size)),
       .modified_ns = (static_cast<std::int64_t>(status.st_mtim.tv_sec) *
                       kNanosecondsPerSecond) +
                      static_cast<std::int64_t>(status.st_mtim.tv_nsec),
@@ -380,11 +382,13 @@ std::expected<void, Error> CheckFiles(std::span<const FileStamp> files) {
   for (const FileStamp& file : files) {
     const FileStamp now = StampOf(file.path);
     if (now.bytes != file.bytes || now.modified_ns != file.modified_ns) {
-      return std::unexpected(Changed(std::format("the texture {}", file.path),
-                                     std::format("{} bytes, modified at {} ns",
-                                                 file.bytes, file.modified_ns),
-                                     std::format("{} bytes, modified at {} ns",
-                                                 now.bytes, now.modified_ns)));
+      // The exact counts tell two sizes apart that round to one text.
+      return std::unexpected(
+          Changed(std::format("the texture {}", file.path),
+                  std::format("{} bytes, modified at {} ns", file.bytes.Value(),
+                              file.modified_ns),
+                  std::format("{} bytes, modified at {} ns", now.bytes.Value(),
+                              now.modified_ns)));
     }
   }
   return {};

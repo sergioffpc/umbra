@@ -70,6 +70,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -412,7 +413,7 @@ class TestRenderNode {
     for (const device::pipeline::Device* const device : devices_) {
       node.devices.push_back({.name = std::string(device->name()),
                               .kind = contract::metric::DeviceKind::kCpu,
-                              .memory_bytes = 0});
+                              .memory_bytes = base::quantity::Bytes()});
     }
     end_ = network::service::ServeRun(
         *link, node,
@@ -794,7 +795,7 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
     const network::protocol::DeviceFigures& cpu = own.devices.front();
     EXPECT_EQ(cpu.name, "cpu0");
     EXPECT_EQ(cpu.fit, contract::metric::CommitFit::kFits);
-    EXPECT_GT(cpu.commit.held_bytes, 0U);
+    EXPECT_GT(cpu.commit.held_bytes, base::quantity::Bytes());
     // The render node's one device renders every pass of each product: 6
     // of the beauty and 3 of the aux. The coordinator node folds them all from
     // the render node's films.
@@ -802,12 +803,12 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
     EXPECT_EQ(cpu.products.at(0).passes, 6U);
     EXPECT_EQ(cpu.products.at(1).passes, 3U);
     EXPECT_EQ(part.measures.passes, 9U);
-    EXPECT_GT(part.measures.received_bytes, 0U);
-    EXPECT_GT(own.peak_rss_bytes, 0U);
+    EXPECT_GT(part.measures.received_bytes, base::quantity::Bytes());
+    EXPECT_GT(own.peak_rss_bytes, base::quantity::Bytes());
     ASSERT_EQ(report.products.size(), 2U);
     EXPECT_EQ(report.products.at(0).samples_per_pixel, 6U);
     EXPECT_EQ(report.products.at(0).write.files, 1U);
-    EXPECT_GT(report.products.at(0).write.bytes, 0U);
+    EXPECT_GT(report.products.at(0).write.bytes, base::quantity::Bytes());
   }
   ASSERT_EQ(synced.size(), 2U);
   EXPECT_GT(synced.at(0), synced.at(1));
@@ -1034,9 +1035,10 @@ TEST_F(CoordinatorNodeTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
   // Two films of 32 × 20 pixels of float32 per product. A pixel holds its
   // count, then 4 channels: the beauty's color, or the aux's depth and
   // normal.
-  constexpr std::uint64_t kLargest = 32 * 20 * (1 + 4) * sizeof(float);
+  constexpr base::quantity::Bytes kLargest =
+      base::quantity::BytesOf<float>(32 * 20 * (1 + 4));
   EXPECT_EQ(figures->film_bytes,
-            (std::vector<std::uint64_t>{2 * kLargest, 2 * kLargest}));
+            (std::vector<base::quantity::Bytes>{2U * kLargest, 2U * kLargest}));
 }
 
 // The payload of the next message on `connection`, within a few seconds.
@@ -1176,7 +1178,7 @@ TEST_F(CoordinatorNodeTest,
                       .host = "scripted",
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
-                                   .memory_bytes = 0}},
+                                   .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
                   })
@@ -1298,7 +1300,7 @@ TEST_F(CoordinatorNodeTest,
                       .host = "scripted",
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
-                                   .memory_bytes = 0}},
+                                   .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
                   })
@@ -2014,7 +2016,7 @@ void ExpectRefused(
                       .host = "render-07",
                       .devices = {{.name = "cpu0",
                                    .kind = contract::metric::DeviceKind::kCpu,
-                                   .memory_bytes = 0}},
+                                   .memory_bytes = base::quantity::Bytes()}},
                       .identity = *std::move(identity),
                       .load_time = {},
                   })

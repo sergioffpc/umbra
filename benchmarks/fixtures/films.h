@@ -50,6 +50,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/device/pipeline/device.h"
 
@@ -79,7 +80,7 @@ inline constexpr std::uint32_t k8K = 4320;
 // Whether `bytes` of buffers fit in half the memory that the machine has
 // available now. The other half stays for the system and whatever else
 // runs. Affordable returns true when it cannot read the available memory.
-[[nodiscard]] bool Affordable(std::uint64_t bytes);
+[[nodiscard]] bool Affordable(base::quantity::Bytes bytes);
 
 // The rate of a plain copy of each of `films`, in turn, into `into`. The
 // rate is in bytes of `films` read per second. `into` is as large as each
@@ -93,7 +94,7 @@ inline constexpr std::uint32_t k8K = 4320;
 // - "bytes_per_second";
 // - "roofline": the merge's rate as a percentage of `copy_rate`, the
 //   CopyRate over the same buffers.
-void ReportMergeRates(benchmark::State& state, std::uint64_t bytes,
+void ReportMergeRates(benchmark::State& state, base::quantity::Bytes bytes,
                       std::chrono::duration<double> loop, double copy_rate);
 
 }  // namespace umbra::fixtures

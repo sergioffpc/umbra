@@ -139,29 +139,29 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
            "  render: 8.50 s (91%)",
            "  denoise: 750 ms (8%)",
            "  write: 88 ms (1%)",
-           "  peak RSS: 542.0 MiB, coordinator node",
+           "  peak RSS: 542 MiB, coordinator node",
            "Product renders/cornell_box.exr",
            "  pixels: 262,144",
            "  samples per pixel: 256",
            "  films: 9",
            "  denoise: 750 ms, cpu",
-           "  write: 88 ms, 1.8 MiB, 5 vars, 15 channels, zip",
-           "  write IO: 0 major faults, 0 B read, 1.8 MiB written",
+           "  write: 88 ms, 1.79 MiB, 5 vars, 15 channels, zip",
+           "  write IO: 0 major faults, 0 B read, 1.79 MiB written",
            "Render node 1 (render-01)",
            "  passes: 256, 30.2 passes/s",
-           "  films: 9 films, 108.0 MiB received, 13.3 MB/s, every 1.00 s, "
+           "  films: 9 films, 108 MiB received, 13.3 MB/s, every 1.00 s, "
            "cost 21 ms",
            "  time: 9.33 s",
-           "  load: 4 ms, 1 layer, 35 prims, 8.8 KiB",
+           "  load: 4 ms, 1 layer, 35 prims, 8.79 KiB",
            "  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written",
            "  sync: 12 ms, 17 prims, 30 triangles, 6.5 KiB copied",
            "    meshes: 7 prims, 4 ms",
            "  commit: 2 ms",
-           "  peak RSS: 172.9 MiB",
+           "  peak RSS: 173 MiB",
            "  system: 12 CPUs, 1 major fault, memory stalled 0 ms, "
            "throttled 0 ms",
            "  Device cpu0 (cpu): fits",
-           "    commit: 2 ms, 35.9 KiB held, 16.2 KiB copied, copy 0 ms",
+           "    commit: 2 ms, 35.9 KiB held, 16.3 KiB copied, copy 0 ms",
            "    structures: 8 rebuilt, 0 refit, 0 kept, 2 ms",
            "    TLAS: 8 instances, 0 ms",
            "    passes: 256 passes in 126 batches, each 67 ms",
@@ -202,13 +202,31 @@ TEST(StatsViewTest, TheIoLinesShowTheBytesOfNetworkMounts) {
   for (const std::string_view line : {
            "  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written, "
            "1.2 GiB read from network mounts, "
-           "4.0 MiB written to network mounts",
-           "  write IO: 0 major faults, 0 B read, 1.8 MiB written, "
-           "1.8 MiB written to network mounts",
+           "4 MiB written to network mounts",
+           "  write IO: 0 major faults, 0 B read, 1.79 MiB written, "
+           "1.79 MiB written to network mounts",
        }) {
     EXPECT_TRUE(HasLine(*text, line)) << "no line '" << line << "' in\n"
                                       << *text;
   }
+}
+
+// The dicing line counts the cage's triangles, as it counts the triangles
+// diced from them. A render node that dices 2 meshes of 1,536 cage
+// triangles shows "1,536 cage triangles".
+TEST(StatsViewTest, TheDicingLineCountsTheCageTriangles) {
+  const std::string report =
+      Replaced(Report("null", 9.34),
+               R"("dicing":{"meshes":0,"work_seconds":0.0,"seconds":0.0,)"
+               R"("cpu_seconds":0.0,"cage_triangles":0,"triangles":0})",
+               R"("dicing":{"meshes":2,"work_seconds":0.0,"seconds":0.0,)"
+               R"("cpu_seconds":0.0,"cage_triangles":1536,"triangles":24576})");
+  const auto text = FrameText(Parsed(report), std::nullopt);
+  ASSERT_TRUE(text.has_value()) << text.error().message();
+  EXPECT_NE(text->find("2 meshes"), std::string::npos) << *text;
+  EXPECT_NE(text->find("1,536 cage triangles, 24,576 triangles"),
+            std::string::npos)
+      << *text;
 }
 
 // The scene's file system shows its kind beside its type.
@@ -241,12 +259,12 @@ TEST(StatsViewTest, TheIoLinesLeaveOutNullOrZeroNetworkBytes) {
       << *text;
   EXPECT_TRUE(HasLine(*text,
                       "  write IO: 0 major faults, 0 B read, "
-                      "1.8 MiB written"))
+                      "1.79 MiB written"))
       << *text;
   EXPECT_EQ(text->find("network"), std::string::npos) << *text;
 }
 
-// A write blocked for 500 ms that wrote 1.8 MiB moved 3.8 MB a second
+// A write blocked for 500 ms that wrote 1.79 MiB moved 3.8 MB a second
 // while blocked.
 TEST(StatsViewTest, AnIoLineShowsItsThroughputWhileBlocked) {
   const std::string report = Replaced(
@@ -256,7 +274,7 @@ TEST(StatsViewTest, AnIoLineShowsItsThroughputWhileBlocked) {
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(HasLine(*text,
                       "  write IO: blocked 500 ms, 0 major faults, 0 B read, "
-                      "1.8 MiB written, 3.8 MB/s while blocked"))
+                      "1.79 MiB written, 3.8 MB/s while blocked"))
       << *text;
 }
 
@@ -268,7 +286,7 @@ TEST(StatsViewTest, TheFilmsLineHasNoRateOverNoTime) {
   const auto text = FrameText(Parsed(report), std::nullopt);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_TRUE(HasLine(*text,
-                      "  films: 9 films, 108.0 MiB received, every 1.00 s, "
+                      "  films: 9 films, 108 MiB received, every 1.00 s, "
                       "cost 21 ms"))
       << *text;
 }
@@ -286,7 +304,7 @@ TEST(StatsViewTest, ALostRenderNodeShowsTheCoordinatorNodesMeasuresAlone) {
       text->ends_with("Render node 2 (render-02), lost: its connection closed\n"
                       "  passes: 128, 4.3 passes/s\n"
                       "  returned: 6 passes\n"
-                      "  films: 4 films, 1.0 MiB received\n"))
+                      "  films: 4 films, 1 MiB received\n"))
       << *text;
 }
 
@@ -300,7 +318,7 @@ TEST(StatsViewTest, NodeKeepsOneRenderNode) {
             "Render node 2 (render-02), lost: its connection closed\n"
             "  passes: 128, 4.3 passes/s\n"
             "  returned: 6 passes\n"
-            "  films: 4 films, 1.0 MiB received\n");
+            "  films: 4 films, 1 MiB received\n");
 }
 
 TEST(StatsViewTest, NodeNamesTheRenderNodesThereAre) {
@@ -324,17 +342,17 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndALinePerFrame) {
             "  denoise: 1.50 s (7%), 750 ms a frame\n"
             "  write: 176 ms (1%), 88 ms a frame\n"
             "  slowest frame: 2, 12.00 s\n"
-            "  peak RSS: 542.0 MiB, coordinator node, frame 1\n"
+            "  peak RSS: 542 MiB, coordinator node, frame 1\n"
             "  load IO: blocked 0 ms, 0 B read, 0 B written\n"
-            "  write IO: 0 B read, 3.6 MiB written\n"
-            "  films: 216.0 MiB received, 13.3 MB/s\n"
+            "  write IO: 0 B read, 3.58 MiB written\n"
+            "  films: 216 MiB received, 13.3 MB/s\n"
             "Frame 1: 10.00 s, render 8.50 s\n"
             "Frame 2: 12.00 s, render 8.50 s\n"
             "hint: the CPU limit held umbra back\n"
             "      podman run --cpus=12 ...\n");
 }
 
-// Frame 2 loaded its stage from NFS: 1.2 GiB read and 4.0 MiB written,
+// Frame 2 loaded its stage from NFS: 1.2 GiB read and 4 MiB written,
 // blocked for 500 ms. The totals hold its bytes, which frame 1 lacks.
 std::vector<FrameFile> FramesWithANetworkLoad() {
   return Frames({
@@ -354,7 +372,7 @@ TEST(StatsViewTest, ARunSumsTheBytesOfNetworkMounts) {
   EXPECT_TRUE(HasLine(text,
                       "  load IO: blocked 500 ms, 0 B read, 0 B written, "
                       "1.2 GiB read from network mounts, "
-                      "4.0 MiB written to network mounts, "
+                      "4 MiB written to network mounts, "
                       "2.6 GB/s while blocked"))
       << text;
 }

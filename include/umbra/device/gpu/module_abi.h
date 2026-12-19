@@ -37,6 +37,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
@@ -120,8 +122,8 @@ struct GpuDescription {
   // Its compute capability, sm_<major><minor>.
   std::int32_t sm_major = 0;
   std::int32_t sm_minor = 0;
-  // Its total memory, in bytes.
-  std::uint64_t memory_bytes = 0;
+  // Its total memory.
+  base::quantity::Bytes memory_bytes{0};
   // The product name, NUL-terminated, truncated to fit.
   std::array<char, 256> name{};
   // The PCI address, "0000:01:00.0", NUL-terminated, from which the loader
@@ -168,12 +170,12 @@ inline std::span<const GpuDescription> DescribedGpus(
 // Whether the module read a figure of ModuleLiveFigures.
 enum class FigureRead : std::uint8_t { kUnread, kRead };
 
-// A share of a GPU's time, from 0 to 1, and whether the module read it.
+// A share of a GPU's time, and whether the module read it.
 struct ModuleShare {
   // Whether the share was read.
   FigureRead state = FigureRead::kUnread;
   // The share.
-  double share = 0.0;
+  base::quantity::Fraction share{0.0F};
 };
 
 // A GPU's live figures, as the module reads them from NVML
@@ -182,9 +184,9 @@ struct ModuleShare {
 struct ModuleLiveFigures {
   // Whether the memory figures were read.
   FigureRead memory_state = FigureRead::kUnread;
-  // The VRAM in use and the VRAM there is, in bytes.
-  std::uint64_t memory_used = 0;
-  std::uint64_t memory_total = 0;
+  // The VRAM in use and the VRAM there is.
+  base::quantity::Bytes memory_used{0};
+  base::quantity::Bytes memory_total{0};
   // Whether the slowdown was read.
   FigureRead slowdown_state = FigureRead::kUnread;
   // Why the GPU's clocks are slowed down, or kNone.

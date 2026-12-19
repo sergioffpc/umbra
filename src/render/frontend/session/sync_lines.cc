@@ -4,10 +4,11 @@
 // The debug lines of loading the stage and of the sync are written here.
 // src/render/frontend/session/sync_lines.h says what each line says.
 //
-// 1. Counts go through base::diagnostic::FormatCount, bytes through
-//    FormatBytes, and times through FormatDuration. Those formats are fixed by
-//    docs/adr/0023-phases-are-timed-and-reported.md. The load's IO goes through
-//    base::machine::FormatIoFigures, which uses the same formats.
+// 1. Counts go through base::diagnostic::FormatCount, and times through
+//    FormatDuration. Those formats are fixed by
+//    docs/adr/0023-phases-are-timed-and-reported.md. A size in bytes writes
+//    itself (include/umbra/base/quantity/quantity_format.h). The load's IO goes
+//    through base::machine::FormatIoFigures, which uses the same formats.
 // 2. The counts line names the types of prim in the order of
 //    kPrimTypeNames. A type that may be left out at zero appears only when
 //    any of it synced.
@@ -27,6 +28,7 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::session {
@@ -51,8 +53,7 @@ struct NamedSyncs {
 
 std::string LayersLine(const contract::metric::LoadStatistics& load) {
   return std::format("layers: {}, {} on disk ({} with no file)",
-                     Counted(load.layers, "layer", "layers"),
-                     base::diagnostic::FormatBytes(load.layer_bytes),
+                     Counted(load.layers, "layer", "layers"), load.layer_bytes,
                      base::diagnostic::FormatCount(load.fileless_layers));
 }
 
@@ -127,14 +128,8 @@ std::string HostCopiesLine(const contract::metric::SyncStatistics& sync) {
   return std::format(
       "host copies: {}: points {}, indices {}, primvars {}, instances {}, "
       "materials {}, lights {}, cameras {}",
-      base::diagnostic::FormatBytes(sync.host_copy_bytes),
-      base::diagnostic::FormatBytes(bytes.points),
-      base::diagnostic::FormatBytes(bytes.indices),
-      base::diagnostic::FormatBytes(bytes.primvars),
-      base::diagnostic::FormatBytes(bytes.instances),
-      base::diagnostic::FormatBytes(bytes.materials),
-      base::diagnostic::FormatBytes(bytes.lights),
-      base::diagnostic::FormatBytes(bytes.cameras));
+      sync.host_copy_bytes, bytes.points, bytes.indices, bytes.primvars,
+      bytes.instances, bytes.materials, bytes.lights, bytes.cameras);
 }
 
 }  // namespace umbra::render::frontend::session

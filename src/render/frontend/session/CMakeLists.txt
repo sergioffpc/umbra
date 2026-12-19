@@ -20,6 +20,7 @@ umbra_add_module(
   base::core
   base::diagnostic
   base::machine
+  base::quantity
   contract::metric
   contract::pass
   contract::prim

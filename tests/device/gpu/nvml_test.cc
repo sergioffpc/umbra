@@ -28,6 +28,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::device::gpu::backend {
@@ -212,7 +213,7 @@ TEST(NvmlTest, ReadsTheShareBusyOfTheUtilization) {
   Driver() = {.busy = 88};
   const base::machine::LiveFigures figures = ReadOnce(&kFakes);
 
-  EXPECT_EQ(figures.busy, 0.88);
+  EXPECT_EQ(figures.busy, base::quantity::FromHundredths(88));
 }
 
 // 300 ms held by power and 100 ms by heat in one second: the two may hold
@@ -230,7 +231,7 @@ TEST(NvmlTest, ReadsTheShareThrottledBetweenTwoReads) {
 
   EXPECT_EQ(first.throttled, std::nullopt);
   ASSERT_TRUE(second.throttled.has_value());
-  EXPECT_DOUBLE_EQ(*second.throttled, 0.3);
+  EXPECT_FLOAT_EQ(second.throttled->Value(), 0.3F);
 }
 
 TEST(NvmlTest, LeavesOutTheShareThrottledWithoutTheTimesHeld) {
@@ -252,7 +253,7 @@ TEST(NvmlTest, SumsTheMeanSharesOfTheOtherProcesses) {
   const base::machine::LiveFigures figures = ReadOnce(&kFakes);
 
   ASSERT_TRUE(figures.others.has_value());
-  EXPECT_DOUBLE_EQ(*figures.others, 0.2);
+  EXPECT_FLOAT_EQ(figures.others->Value(), 0.2F);
 }
 
 // NVML says that no process ran in the last second.
@@ -260,7 +261,7 @@ TEST(NvmlTest, ReadsNoOthersWithoutSamples) {
   Driver() = {.samples_result = kNvmlNotFound, .computing = {kUmbra}};
   const base::machine::LiveFigures figures = ReadOnce(&kFakes);
 
-  EXPECT_EQ(figures.others, 0.0);
+  EXPECT_EQ(figures.others, base::quantity::Fraction());
 }
 
 // In a container, NVML names the processes by the host's PIDs, and umbra's

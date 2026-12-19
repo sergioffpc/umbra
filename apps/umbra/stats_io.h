@@ -31,6 +31,7 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -42,13 +43,13 @@ struct PhaseIo {
   // The time blocked on IO.
   std::optional<double> blocked_seconds;
   // The bytes read from the disk.
-  std::optional<std::uint64_t> read_bytes;
+  std::optional<base::quantity::Bytes> read_bytes;
   // The bytes written to the disk.
-  std::optional<std::uint64_t> written_bytes;
+  std::optional<base::quantity::Bytes> written_bytes;
   // The bytes read from the machine's NFS and SMB mounts.
-  std::optional<std::uint64_t> network_read_bytes;
+  std::optional<base::quantity::Bytes> network_read_bytes;
   // The bytes written to the machine's NFS and SMB mounts.
-  std::optional<std::uint64_t> network_written_bytes;
+  std::optional<base::quantity::Bytes> network_written_bytes;
 };
 
 // The IO of a frame, or of several frames summed.
@@ -58,7 +59,7 @@ struct FrameIo {
   // The products' writes, summed.
   PhaseIo write;
   // The bytes the coordinator node received from the render nodes.
-  std::optional<std::uint64_t> received_bytes;
+  std::optional<base::quantity::Bytes> received_bytes;
 };
 
 // One figure of a FrameIo, as the comparison and the JSON name it. It holds
@@ -71,7 +72,7 @@ struct IoFigure {
   // Its value, when it is a time.
   std::optional<double> seconds;
   // Its value, when it is a size.
-  std::optional<std::uint64_t> bytes;
+  std::optional<base::quantity::Bytes> bytes;
 };
 
 // The figures of a FrameIo: each phase's, then the films'.
@@ -99,7 +100,7 @@ void Accumulate(FrameIo& sum, const FrameIo& frame);
 // when given, the bytes it read and wrote, and their rate while blocked.
 // Network bytes that are zero are left out:
 //
-//   blocked 312 ms, 1,204 major faults, 41.0 MiB read, 0 B written,
+//   blocked 312 ms, 1,204 major faults, 41 MiB read, 0 B written,
 //   137.8 MB/s while blocked
 [[nodiscard]] std::string IoLine(const PhaseIo& phase,
                                  std::optional<std::uint64_t> major_faults);

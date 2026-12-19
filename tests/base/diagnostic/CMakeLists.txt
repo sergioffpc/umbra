@@ -11,7 +11,8 @@ umbra_add_test_support(
   diagnostics_capture.cc
   DEPENDS
   base::core
-  base::diagnostic)
+  base::diagnostic
+  base::quantity)
 
 umbra_add_test(
   umbra_base_diagnostic_tests
@@ -20,6 +21,7 @@ umbra_add_test(
   progress_test.cc
   DEPENDS
   base::core
-  base::diagnostic)
+  base::diagnostic
+  base::quantity)
 target_link_libraries(umbra_base_diagnostic_tests PRIVATE
                       umbra_base_diagnostic_test_support)

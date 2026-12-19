@@ -17,11 +17,11 @@ The module does these things:
 - It refuses a resume whose run changed, and names what changed.
 
 The module writes and reads the file through `bridge::oiio`. It depends on
-`core`, on that bridge, and on `film`, `product` and `provenance`, of
-`contract`. It holds no OpenUSD and no Hydra. So the coordinator node of
-`run`, which links no Hydra, writes and reads the file
-(`include/umbra/coordinator/run/coordinator_node.h`). `apps/umbra` hands a
-run's signals to the `RunControl` of `checkpoint.h`.
+`core` and `quantity`, on that bridge, and on `film`, `product` and
+`provenance`, of `contract`. It holds no OpenUSD and no Hydra. So the
+coordinator node of `run`, which links no Hydra, writes and reads the file
+(`include/umbra/coordinator/run/coordinator_node.h`). `apps/umbra` hands a run's
+signals to the `RunControl` of `checkpoint.h`.
 
 Public headers (`include/umbra/coordinator/checkpoint/`):
 

@@ -79,6 +79,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 
@@ -98,7 +99,7 @@ class ProductFilm {
       std::uint64_t floats);
 
   // The bytes both buffers hold.
-  [[nodiscard]] std::uint64_t reserved_bytes() const;
+  [[nodiscard]] base::quantity::Bytes reserved_bytes() const;
 
   // Starts a product frame whose film is laid out as `layout`. No pass is
   // folded, every pixel's count is 0, no film is arriving, and no render node

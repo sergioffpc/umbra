@@ -72,8 +72,9 @@ Result<void> Synchronize(cudaStream_t stream, const core::LazyFormat& what) {
 Result<void> Copy2DAsync(const Copy2D& copy, cudaStream_t stream,
                          const core::LazyFormat& what) {
   return Check(
-      cudaMemcpy2DAsync(copy.to, copy.to_pitch, copy.from, copy.from_pitch,
-                        copy.row_bytes, copy.rows, copy.kind, stream),
+      cudaMemcpy2DAsync(copy.to, copy.to_pitch.Value(), copy.from,
+                        copy.from_pitch.Value(), copy.row_bytes.Value(),
+                        copy.rows, copy.kind, stream),
       what);
 }
 

@@ -41,7 +41,7 @@
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -274,12 +274,10 @@ std::expected<void, Fault> FrameRun::Committed(
     const std::string_view name = index < devices.size()
                                       ? std::string_view(devices.at(index).name)
                                       : std::string_view("?");
-    line += std::format(
-        "{}{} {}", line.empty() ? "" : ", ", name,
-        device.fit == network::protocol::DeviceFit::kFits
-            ? std::format("fit, {} held",
-                          base::diagnostic::FormatBytes(device.held_bytes))
-            : std::string("sat out"));
+    line += std::format("{}{} {}", line.empty() ? "" : ", ", name,
+                        device.fit == network::protocol::DeviceFit::kFits
+                            ? std::format("fit, {} held", device.held_bytes)
+                            : std::string("sat out"));
   }
   UMBRA_LOG_DEBUG(kCluster, "commit: {}, frame {}: {}", member.Name(),
                   committed->frame, line);

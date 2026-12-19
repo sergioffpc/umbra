@@ -9,5 +9,6 @@ umbra_add_bridge(
   json.cc
   DEPENDS
   base::core
+  base::quantity
   LINK
   nlohmann_json::nlohmann_json)

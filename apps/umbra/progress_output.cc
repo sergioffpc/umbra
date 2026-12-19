@@ -45,6 +45,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "figure_marks.h"
@@ -55,6 +56,9 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
 
 namespace umbra::diagnostics {
@@ -67,8 +71,8 @@ using ::umbra::base::diagnostic::ProgressRate;
 // How often the line is drawn on a terminal. Elsewhere, how often the work
 // is checked for the next 10%.
 constexpr std::chrono::milliseconds kInterval{100};
-// The percentage that stands for all the work.
-constexpr std::uint64_t kPercent = 100;
+// The hundredths that stand for all the work.
+constexpr std::uint64_t kAllDone = base::quantity::kHundredths;
 // The lines that a phase writes off a terminal: one at every 10%.
 constexpr std::uint64_t kStepsPerPhase = 10;
 // How the name of a phase that renders a product begins: "Rendering
@@ -86,17 +90,17 @@ enum class Output : std::uint8_t {
   kLines,
 };
 
-// The percent of `total` that `done` is, rounded down. So 100% means all of
-// the work is done.
-std::uint64_t Percent(std::uint64_t done, std::uint64_t total) {
+// The hundredths of `total` that `done` is, rounded down. So 100% means all
+// of the work is done.
+std::uint64_t HundredthsDone(std::uint64_t done, std::uint64_t total) {
   if (done >= total) {
-    return kPercent;
+    return kAllDone;
   }
-  const auto percent = static_cast<std::uint64_t>(
-      static_cast<double>(done) * static_cast<double>(kPercent) /
+  const auto hundredths = static_cast<std::uint64_t>(
+      static_cast<double>(done) * static_cast<double>(kAllDone) /
       static_cast<double>(total));
   // The rounding of a double may still reach 100 just below the total.
-  return std::min(percent, kPercent - 1);
+  return std::min(hundredths, kAllDone - 1);
 }
 
 // The status of a phase: "<Phase>:  75% (9/12 <unit>)", or
@@ -108,10 +112,12 @@ std::string Status(const ProgressPhase& phase, std::uint64_t done,
                        base::diagnostic::FormatCount(done), phase.unit());
   }
   const std::uint64_t shown = std::min(done, total);
-  return std::format("{}: {:3}% ({}/{} {})", phase.name(),
-                     Percent(shown, total),
-                     base::diagnostic::FormatCount(shown),
-                     base::diagnostic::FormatCount(total), phase.unit());
+  // The percentage fills a column of three digits and its sign.
+  return std::format(
+      "{}: {:4.0} ({}/{} {})", phase.name(),
+      base::quantity::FromHundredths(HundredthsDone(shown, total)),
+      base::diagnostic::FormatCount(shown),
+      base::diagnostic::FormatCount(total), phase.unit());
 }
 
 // The line of a running phase. It adds the throughput and the time left
@@ -136,6 +142,16 @@ std::string RunningLine(const ProgressPhase& phase, ProgressRate rate) {
   return line;
 }
 
+// A size of a finished phase: a count with its thousands grouped, or a size
+// in bytes.
+std::string SizeText(const PhaseSize& size) {
+  if (const auto* const bytes = std::get_if<base::quantity::Bytes>(&size.value);
+      bytes != nullptr) {
+    return std::format("{}", *bytes);
+  }
+  return base::diagnostic::FormatCount(std::get<std::uint64_t>(size.value));
+}
+
 // The "done." line of a finished phase. The phase did all its work, so the
 // line shows total/total, or the count when it never knew a total. Then the
 // line shows the phase's time and its sizes.
@@ -146,10 +162,7 @@ std::string FinishedLine(const ProgressPhase& phase,
   std::string line = std::format("{}, {}", Status(phase, all, all),
                                  base::diagnostic::FormatDuration(time));
   for (const PhaseSize& size : sizes) {
-    line +=
-        std::format(", {}", size.unit == base::diagnostic::SizeUnit::kBytes
-                                ? base::diagnostic::FormatBytes(size.value)
-                                : base::diagnostic::FormatCount(size.value));
+    line += ", " + SizeText(size);
     if (!size.noun.empty()) {
       line += std::format(" {}", size.noun);
     }
@@ -209,7 +222,8 @@ class ShownPhase {
     if (total == ProgressPhase::kUnknownTotal) {
       return;
     }
-    const std::uint64_t tenths = Percent(phase_.Done(), total) / kStepsPerPhase;
+    const std::uint64_t tenths =
+        HundredthsDone(phase_.Done(), total) / kStepsPerPhase;
     // The 100% line is the "done." line.
     if (tenths > written_tenths_ && tenths < kStepsPerPhase) {
       written_tenths_ = tenths;

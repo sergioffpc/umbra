@@ -66,6 +66,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -85,7 +86,7 @@ struct LoadStatistics {
   // The prims a render traverses: active, loaded, defined, not abstract.
   std::uint64_t prims = 0;
   // The on-disk sizes of the layers backed by a file, summed.
-  std::uint64_t layer_bytes = 0;
+  base::quantity::Bytes layer_bytes{0};
   // The layers backed by no file (anonymous, in memory). They count 0 in
   // layer_bytes.
   std::uint64_t fileless_layers = 0;
@@ -229,24 +230,24 @@ struct DicingStatistics {
 // changes.
 struct HostCopyStatistics {
   // The meshes' points, every motion sample.
-  std::uint64_t points = 0;
+  base::quantity::Bytes points{0};
   // The meshes' triangles, source faces, polygon sizes, material indices,
   // and the corner indices of their primvars.
-  std::uint64_t indices = 0;
+  base::quantity::Bytes indices{0};
   // The values of the meshes' primvars, their normals included, and of
   // their instances' primvars.
-  std::uint64_t primvars = 0;
+  base::quantity::Bytes primvars{0};
   // The transforms of the meshes' and the lights' instances, every motion
   // sample.
-  std::uint64_t instances = 0;
+  base::quantity::Bytes instances{0};
   // The material networks: their nodes, parameters, connections and
   // strings.
-  std::uint64_t materials = 0;
+  base::quantity::Bytes materials{0};
   // The lights, without their instances: their shapes, IES profiles, tilt
   // factors and portals.
-  std::uint64_t lights = 0;
+  base::quantity::Bytes lights{0};
   // The cameras, with their transforms.
-  std::uint64_t cameras = 0;
+  base::quantity::Bytes cameras{0};
 };
 
 // The sync of a frame: Hydra's prims converting what changed into host
@@ -261,7 +262,7 @@ struct SyncStatistics {
   // after dicing.
   std::uint64_t triangles = 0;
   // The bytes the host copies hold: the sum of host_copies.
-  std::uint64_t host_copy_bytes = 0;
+  base::quantity::Bytes host_copy_bytes{0};
   // host_copy_bytes by kind.
   HostCopyStatistics host_copies;
   // The syncs and work of each type of prim, by its PrimType's value.
@@ -378,7 +379,7 @@ struct WriteStatistics {
   // The files written.
   std::uint64_t files = 0;
   // The bytes of the files written, as they lie on disk: compressed.
-  std::uint64_t bytes = 0;
+  base::quantity::Bytes bytes{0};
   // The product's vars, each a layer of the file.
   std::uint64_t vars = 0;
   // The channels of every layer.
@@ -398,7 +399,7 @@ struct CheckpointStatistics {
   // How many were written.
   std::uint64_t written = 0;
   // The bytes of the files written, as they lie on disk, summed.
-  std::uint64_t bytes = 0;
+  base::quantity::Bytes bytes{0};
 };
 
 // The write of one checkpoint: copied from the product films, written,
@@ -407,7 +408,7 @@ struct CheckpointWriteStatistics {
   // The write's time.
   PhaseTime time{};
   // The bytes of the file written, as it lies on disk.
-  std::uint64_t bytes = 0;
+  base::quantity::Bytes bytes{0};
   // The IO over the write's time, as for a product's write.
   base::machine::IoFigures io;
 };
@@ -437,9 +438,9 @@ struct FrameStatistics {
   CommitStatistics commit;
   // One per render product, in the render settings' order.
   std::vector<ProductStatistics> products;
-  // The host's peak resident set size since umbra started, in bytes. It is
-  // read once as the frame ends, so it is never below an earlier frame's.
-  std::uint64_t peak_rss_bytes = 0;
+  // The host's peak resident set size since umbra started. It is read once
+  // as the frame ends, so it is never below an earlier frame's.
+  base::quantity::Bytes peak_rss_bytes{0};
 };
 
 }  // namespace umbra::contract::metric

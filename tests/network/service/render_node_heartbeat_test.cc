@@ -30,6 +30,7 @@
 
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/batch_log.h"
@@ -146,7 +147,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
         {.host = "render-01",
          .devices = {{.name = "cpu0",
                       .kind = contract::metric::DeviceKind::kCpu,
-                      .memory_bytes = 0}}},
+                      .memory_bytes = base::quantity::Bytes()}}},
         [](std::string_view, std::string_view,
            contract::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {

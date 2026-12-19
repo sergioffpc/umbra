@@ -27,13 +27,14 @@
 #include <cstdint>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::thread {
 namespace {
 
 // The size of each thread's alternate stack. It holds a crash report's
 // frames, the unwinder's cursor and dladdr, with room to spare.
-constexpr std::size_t kSignalStackSize = std::size_t{64} * 1024;
+constexpr quantity::Bytes kSignalStackSize = 64U * quantity::kKiB;
 
 // The calling thread's alternate stack. The thread's first configuration
 // maps it, with a guard page below it, unless the thread has one already.
@@ -58,7 +59,7 @@ class SignalStack {
     const stack_t stack{
         .ss_sp = std::bit_cast<void*>(base),
         .ss_flags = 0,
-        .ss_size = kSignalStackSize,
+        .ss_size = kSignalStackSize.Value(),
     };
     if (sigaltstack(&stack, nullptr) != 0) {
       munmap(mapping, Size());
@@ -91,7 +92,7 @@ class SignalStack {
     return static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
   }
   // The size of the mapping: the guard page and the stack.
-  static std::size_t Size() { return Page() + kSignalStackSize; }
+  static std::size_t Size() { return Page() + kSignalStackSize.Value(); }
 
   // The mapping, or null when the thread kept another stack or no stack
   // could be mapped.

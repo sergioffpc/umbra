@@ -75,6 +75,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/coordinator/run/film_interval.h"
@@ -109,7 +110,7 @@ struct NodeMeasures {
   std::uint64_t films = 0;
   // The bytes received from the render node over the frame, the message
   // headers included. Films make up most of them.
-  std::uint64_t received_bytes = 0;
+  base::quantity::Bytes received_bytes{0};
   // The render node's rate over the frame, in passes per second. It is the
   // passes of its folded films over the times they measured
   // (include/umbra/coordinator/run/coordinator_node.h). None before a film
@@ -141,7 +142,7 @@ struct NodeMeasures {
   std::uint64_t segments_retransmitted = 0;
   // The largest size the coordinator node's kernel lets the connection's
   // receive buffer grow to. None over a transport in memory.
-  std::optional<std::uint64_t> receive_buffer_ceiling;
+  std::optional<base::quantity::Bytes> receive_buffer_ceiling;
   // The slowdowns of each device whose heartbeats say whether it is slowed
   // down. The devices go in the order they first said so. A device that
   // cannot tell has no entry.
@@ -213,7 +214,7 @@ struct FrameReport {
   std::vector<RenderNodeFrame> render_nodes;
   // The coordinator node's peak RSS, read as the coordinator node makes the
   // report.
-  std::uint64_t peak_rss_bytes = 0;
+  base::quantity::Bytes peak_rss_bytes{0};
   // The state of the coordinator node's machine over the frame.
   base::machine::SystemFigures system;
   // The file system of each product's file, in product order.

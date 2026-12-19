@@ -46,6 +46,7 @@
 #include "umbra/base/bridge/optix/host.h"
 #include "umbra/base/bridge/optix/owners.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -291,7 +292,11 @@ Result<void> Pipeline::Launch(CUdeviceptr params, std::uint32_t width,
   return base::bridge::optix::Launch(
       pipeline_.get(), stream,
       {
-          .params = {.address = params, .size = sizeof(LaunchParams)},
+          .params =
+              {
+                  .address = params,
+                  .size = base::quantity::BytesOf<LaunchParams>(1),
+              },
           .sbt = sbt_,
           .size = {.width = width, .height = height, .depth = depth},
       },

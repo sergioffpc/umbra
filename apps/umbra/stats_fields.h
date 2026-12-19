@@ -25,6 +25,7 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -37,6 +38,10 @@ namespace umbra::stats {
 // The count of the member `name` of `object`: a whole number that is not
 // negative.
 [[nodiscard]] std::optional<std::uint64_t> Count(
+    const base::bridge::json::Value& object, std::string_view name);
+
+// The size of the member `name` of `object`, which holds a count of bytes.
+[[nodiscard]] std::optional<base::quantity::Bytes> Size(
     const base::bridge::json::Value& object, std::string_view name);
 
 // The string of the member `name` of `object`, or empty.
@@ -55,8 +60,8 @@ Child(const base::bridge::json::Value& object, std::string_view name);
 // A time in seconds.
 [[nodiscard]] std::string Duration(double seconds);
 
-// `part` as a whole percentage of `whole`, or 0% of nothing.
-[[nodiscard]] std::string Percent(double part, double whole);
+// The share `part` is of `whole`, as a whole percentage, or 0% of nothing.
+[[nodiscard]] std::string Percentage(double part, double whole);
 
 // A count of `singular` or `plural` things: "1 layer", "35 prims".
 [[nodiscard]] std::string Counted(std::uint64_t count,
@@ -79,15 +84,15 @@ Child(const base::bridge::json::Value& object, std::string_view name);
                                        std::string_view label = {});
 
 // The part of a line that a size makes, before `label` when there is one.
-[[nodiscard]] std::string BytesPart(std::optional<std::uint64_t> bytes,
+[[nodiscard]] std::string BytesPart(std::optional<base::quantity::Bytes> bytes,
                                     std::string_view label = {});
 
 // The part of a line that `bytes` over `seconds` makes, a rate before
 // `label` when there is one: "13.3 MB/s". Empty without either figure, or
 // over no time.
-[[nodiscard]] std::string BytesRatePart(std::optional<std::uint64_t> bytes,
-                                        std::optional<double> seconds,
-                                        std::string_view label = {});
+[[nodiscard]] std::string BytesRatePart(
+    std::optional<base::quantity::Bytes> bytes, std::optional<double> seconds,
+    std::string_view label = {});
 
 // The scene and the render settings of the run that `report` measured:
 // "examples/cornell_box.usda, /Render/final", or "unknown".

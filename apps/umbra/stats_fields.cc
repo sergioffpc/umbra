@@ -20,6 +20,9 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/plural.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 
 namespace umbra::stats {
 
@@ -63,6 +66,13 @@ std::optional<std::uint64_t> Count(const Value& object, std::string_view name) {
   return std::nullopt;
 }
 
+std::optional<base::quantity::Bytes> Size(const Value& object,
+                                          std::string_view name) {
+  return Count(object, name).transform([](std::uint64_t count) {
+    return base::quantity::Bytes(count);
+  });
+}
+
 std::string_view Text(const Value& object, std::string_view name) {
   const Value* const member = Find(object, name);
   const auto* const text =
@@ -90,8 +100,8 @@ std::string Duration(double seconds) {
       std::chrono::duration<double>(seconds));
 }
 
-std::string Percent(double part, double whole) {
-  return std::format("{:.0f}%", whole > 0.0 ? 100.0 * part / whole : 0.0);
+std::string Percentage(double part, double whole) {
+  return std::format("{:.0}", base::quantity::ShareOf(part, whole));
 }
 
 std::string Counted(std::uint64_t count, std::string_view singular,
@@ -129,25 +139,23 @@ std::string DurationPart(std::optional<double> seconds,
                        : std::format("{} {}", label, Duration(*seconds));
 }
 
-std::string BytesPart(std::optional<std::uint64_t> bytes,
+std::string BytesPart(std::optional<base::quantity::Bytes> bytes,
                       std::string_view label) {
   if (!bytes.has_value()) {
     return {};
   }
-  return label.empty()
-             ? base::diagnostic::FormatBytes(*bytes)
-             : std::format("{} {}", base::diagnostic::FormatBytes(*bytes),
-                           label);
+  return label.empty() ? std::format("{}", *bytes)
+                       : std::format("{} {}", *bytes, label);
 }
 
-std::string BytesRatePart(std::optional<std::uint64_t> bytes,
+std::string BytesRatePart(std::optional<base::quantity::Bytes> bytes,
                           std::optional<double> seconds,
                           std::string_view label) {
   if (!bytes.has_value() || !seconds.has_value() || *seconds <= 0.0) {
     return {};
   }
-  const std::string rate =
-      base::diagnostic::FormatRate(static_cast<double>(*bytes) / *seconds, "B");
+  const std::string rate = base::diagnostic::FormatRate(
+      static_cast<double>(bytes->Value()) / *seconds, "B");
   return label.empty() ? rate : std::format("{} {}", rate, label);
 }
 

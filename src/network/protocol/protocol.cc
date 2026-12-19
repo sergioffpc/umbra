@@ -46,7 +46,7 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
-#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -172,32 +172,32 @@ void PutLiveFigures(WireWriter& out,
   PutOptional(out, figures.waited.transform([](std::chrono::nanoseconds time) {
     return std::int64_t{time.count()};
   }));
-  for (const std::optional<base::quantity::Bytes>& memory :
-       {figures.memory_used, figures.memory_total}) {
-    PutOptional(out, memory.transform([](base::quantity::Bytes bytes) {
-      return std::uint64_t{bytes.Value()};
-    }));
-  }
+  PutOptionalBytes(out, figures.memory_used);
+  PutOptionalBytes(out, figures.memory_total);
   PutOptional(out,
               figures.slowdown.transform([](base::machine::Slowdown slowdown) {
                 return std::to_underlying(slowdown);
               }));
-  for (const std::optional<double>& share :
+  for (const std::optional<base::quantity::Fraction>& share :
        {figures.busy, figures.throttled, figures.others}) {
-    PutOptional(out, share);
+    PutOptional(out, share.transform([](base::quantity::Fraction held) {
+      return double{held.Value()};
+    }));
   }
 }
 
 // A share of a device's time that PutLiveFigures wrote. A share outside 0
 // to 1, NaN included, fails the read.
-std::optional<double> GetShare(WireReader& wire) {
+std::optional<base::quantity::Fraction> GetShare(WireReader& wire) {
   const std::optional<double> share = GetOptional<double>(wire);
-  if (share.has_value() &&
-      (std::isnan(*share) || *share < 0.0 || *share > 1.0)) {
+  if (!share.has_value()) {
+    return std::nullopt;
+  }
+  if (std::isnan(*share) || *share < 0.0 || *share > 1.0) {
     wire.Fail();
     return std::nullopt;
   }
-  return share;
+  return base::quantity::Fraction(static_cast<float>(*share));
 }
 
 // The live figures PutLiveFigures wrote. A slowdown past kPower fails the
@@ -206,11 +206,8 @@ base::machine::LiveFigures GetLiveFigures(WireReader& wire) {
   base::machine::LiveFigures figures;
   figures.waited = GetOptional<std::int64_t>(wire).transform(
       [](std::int64_t count) { return std::chrono::nanoseconds(count); });
-  const auto bytes = [](std::uint64_t count) {
-    return base::quantity::Bytes(count);
-  };
-  figures.memory_used = GetOptional<std::uint64_t>(wire).transform(bytes);
-  figures.memory_total = GetOptional<std::uint64_t>(wire).transform(bytes);
+  figures.memory_used = GetOptionalBytes(wire);
+  figures.memory_total = GetOptionalBytes(wire);
   const std::optional<std::uint8_t> slowdown = GetOptional<std::uint8_t>(wire);
   if (slowdown.has_value() &&
       *slowdown > std::to_underlying(base::machine::Slowdown::kPower)) {
@@ -247,7 +244,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   for (const NodeDevice& device : join.devices) {
     out.PutString(device.name);
     out.Put(device.kind);
-    out.Put(device.memory_bytes);
+    PutBytes(out, device.memory_bytes);
   }
   out.Put<std::uint64_t>(join.identity.layers.size());
   for (const contract::provenance::LayerDigest& layer : join.identity.layers) {
@@ -286,7 +283,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   out.Put<std::uint64_t>(committed.devices.size());
   for (const DeviceCommit& device : committed.devices) {
     out.Put(device.fit);
-    out.Put(device.held_bytes);
+    PutBytes(out, device.held_bytes);
   }
   out.Put<std::uint64_t>(committed.views.size());
   for (const ProductView& view : committed.views) {
@@ -457,7 +454,7 @@ std::expected<NodeJoin, Error> ReadJoin(std::span<const std::byte> payload) {
     NodeDevice& device = join.devices.emplace_back();
     device.name = wire.GetString();
     device.kind = wire.GetEnum(contract::metric::DeviceKind::kGpu);
-    device.memory_bytes = wire.Get<std::uint64_t>();
+    device.memory_bytes = GetBytes(wire);
   }
   const std::uint64_t layers = wire.GetCount(kLayerBytes);
   for (std::uint64_t index = 0; index < layers && !wire.HasFailed(); ++index) {
@@ -502,7 +499,7 @@ std::expected<CommittedFrame, Error> ReadCommitted(
   for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
     DeviceCommit& device = committed.devices.emplace_back();
     device.fit = wire.GetEnum(DeviceFit::kSatOut);
-    device.held_bytes = wire.Get<std::uint64_t>();
+    device.held_bytes = GetBytes(wire);
   }
   const std::uint64_t views = wire.GetCount(kViewBytes);
   for (std::uint64_t index = 0; index < views && !wire.HasFailed(); ++index) {
