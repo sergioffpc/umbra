@@ -241,7 +241,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -389,7 +389,7 @@ struct RenderNodeRun {
   // node by it.
   base::identity::RenderNodeId number = base::identity::kNoRenderNode;
   // The render node's host and devices, as it reported them when it joined.
-  base::quantity::HostName host;
+  base::identity::HostName host;
   std::vector<network::protocol::NodeDevice> devices;
   // How long the render node took to open the stage.
   std::chrono::nanoseconds load_time{};
@@ -408,7 +408,7 @@ struct TurnedAway {
   base::identity::RenderNodeId number = base::identity::kNoRenderNode;
   // The render node's host, once it reported it. Empty when it left before
   // joining.
-  base::quantity::HostName host;
+  base::identity::HostName host;
   // Why it took no part, as both ends warned of it.
   std::string reason;
 };

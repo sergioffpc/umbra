@@ -54,7 +54,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -595,7 +595,7 @@ class RenderNodeRun {
     coordinator_node_ = std::move(pair.coordinator_node);
     link_.render_node = base::identity::RenderNodeId{1};
     link_.control = std::move(pair.render_node);
-    RenderNode node{.host = base::quantity::HostName("render-01"),
+    RenderNode node{.host = base::identity::HostName("render-01"),
                     .devices = {}};
     for (std::uint32_t index = 0; index < devices; ++index) {
       node.devices.push_back(
@@ -1132,7 +1132,7 @@ class OpenedBy {
       : thread_([this, &link, open = std::move(open)] {
           end_ =
               ServeRun(link,
-                       {.host = base::quantity::HostName("render-02"),
+                       {.host = base::identity::HostName("render-02"),
                         .devices = {{.name = "cpu0",
                                      .kind = contract::metric::DeviceKind::kCpu,
                                      .memory_bytes = base::quantity::Bytes()}}},

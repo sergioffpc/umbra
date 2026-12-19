@@ -140,6 +140,8 @@ None of this is a bug today. Every one of them compiles when it becomes one.
      address stands at its bridge. A port is an identity.
    - A host's name is a `HostName` and a cluster's a `ClusterName`, neither
      a bare string.
+   - The address, the port and the host's name live in the module
+     `identity`, apart from the numbers of `quantity`.
    - A version and a commit travel together as `cluster::Build`, wherever
      they appear.
    - One `Rational`, with a signed numerator and denominator, is every exact

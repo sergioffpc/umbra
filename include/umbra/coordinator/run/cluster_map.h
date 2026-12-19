@@ -70,8 +70,8 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -113,7 +113,7 @@ struct RenderNodeRow {
   // The render node's number in the run, as the coordinator node names it.
   base::identity::RenderNodeId number = base::identity::kNoRenderNode;
   // The render node's host, as the coordinator node names it.
-  base::quantity::HostName host;
+  base::identity::HostName host;
   // The passes folded from the render node's films, over every frame.
   base::quantity::PassTotal passes;
   // Those passes as a share of the render's passes, in whole hundredths.

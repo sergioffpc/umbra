@@ -71,10 +71,10 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -138,16 +138,16 @@ void WriteMdnsSeeds(const std::filesystem::path& dir) {
   const Instance full{
       .service_type = std::string(kServiceType),
       .name = "render-01",
-      .host = base::quantity::HostName("render-01"),
-      .port = base::quantity::Port{7300},
+      .host = base::identity::HostName("render-01"),
+      .port = base::identity::Port{7300},
       .addresses = {{.octets = {10, 0, 0, 5}}, {.octets = {192, 168, 1, 7}}},
       .txt = {{.key = "version", .value = "2"}, {.key = "gpu", .value = ""}},
   };
   const Instance bare{
       .service_type = std::string(kServiceType),
       .name = "worker",
-      .host = base::quantity::HostName("node"),
-      .port = base::quantity::Port{1},
+      .host = base::identity::HostName("node"),
+      .port = base::identity::Port{1},
       .addresses = {},
       .txt = {},
   };
@@ -327,7 +327,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   WriteRemoteSeed(
       dir, "join", MessageKind::kJoin,
       network::protocol::NodeJoin{
-          .host = base::quantity::HostName("render-01"),
+          .host = base::identity::HostName("render-01"),
           .devices = {{.name = "cpu0",
                        .kind = contract::metric::DeviceKind::kCpu,
                        .memory_bytes = base::quantity::kKiB}},

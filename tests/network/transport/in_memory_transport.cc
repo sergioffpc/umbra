@@ -40,7 +40,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -271,7 +271,7 @@ std::expected<Link, Error> InMemoryNetwork::ConnectAs(
   const std::scoped_lock lock(mutex_);
   ++render_nodes_;
   const Endpoint peer{.address = peer_address_,
-                      .port = base::quantity::Port{render_nodes_}};
+                      .port = base::identity::Port{render_nodes_}};
   const Greeting hello =
       MakeGreeting(kControlRole, base::identity::kNoRenderNode, build);
   const Greeting welcome =
@@ -304,7 +304,7 @@ std::expected<Link, Error> InMemoryNetwork::ConnectAs(
 }
 
 void InMemoryNetwork::SetPeerAddress(
-    const base::quantity::Ipv4Address& address) {
+    const base::identity::Ipv4Address& address) {
   const std::scoped_lock lock(mutex_);
   peer_address_ = address;
 }

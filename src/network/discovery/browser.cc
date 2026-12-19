@@ -37,8 +37,8 @@
 
 #include "names.h"
 #include "umbra/base/bridge/mdns/records.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery {
@@ -173,7 +173,7 @@ std::vector<BrowseEvent> Browser::Poll(Clock::time_point now) {
 }
 
 std::vector<BrowseEvent> Browser::Receive(const Message& message,
-                                          base::quantity::Ipv4Address source,
+                                          base::identity::Ipv4Address source,
                                           Clock::time_point now) {
   std::vector<BrowseEvent> events;
   if (message.kind != base::bridge::mdns::MessageKind::kResponse) {
@@ -199,14 +199,14 @@ std::vector<BrowseEvent> Browser::Receive(const Message& message,
 }
 
 std::optional<BrowseEvent> Browser::Fold(const Message& message,
-                                         base::quantity::Ipv4Address source,
+                                         base::identity::Ipv4Address source,
                                          Clock::time_point now) {
   const InstanceRecords records = RecordsOf(message, instance_name_);
   if (!records.srv.has_value()) {
     return std::nullopt;
   }
   CoordinatorNode coordinator_node{
-      .host = base::quantity::HostName(FirstLabel(records.srv->target)),
+      .host = base::identity::HostName(FirstLabel(records.srv->target)),
       .endpoint = {.address = source, .port = records.srv->port},
   };
   // Another coordinator node replaces what is known of the old one.
@@ -237,7 +237,7 @@ std::optional<BrowseEvent> Browser::Fold(const Message& message,
 }
 
 bool Browser::IsFromKnown(const Message& message,
-                          base::quantity::Ipv4Address source) const {
+                          base::identity::Ipv4Address source) const {
   if (!known_.has_value()) {
     return false;
   }

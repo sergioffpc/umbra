@@ -106,10 +106,10 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -134,7 +134,7 @@ struct Hint {
   std::string rule;
   // The render node the hint is about, by its host's name. Empty when the
   // hint is about this machine, or about the whole frame.
-  base::quantity::HostName render_node;
+  base::identity::HostName render_node;
   // The device the hint is about, by its name on its render node ("gpu0").
   // Empty when the hint is about no one device.
   std::string device;
@@ -181,7 +181,7 @@ struct HintContext {
 // A render node's connection over a frame, as the network rules read it.
 struct NodeLink {
   // The render node, by its host's name.
-  base::quantity::HostName render_node;
+  base::identity::HostName render_node;
   // The time the render node's devices spent rendering the frame, summed
   // over its devices.
   PhaseTime rendering{};
@@ -217,7 +217,7 @@ struct NodeLink {
 // them.
 struct DeviceThrottle {
   // The device's render node, by its host's name.
-  base::quantity::HostName render_node;
+  base::identity::HostName render_node;
   // The device, by its name on its render node.
   std::string device;
   // The time the device spent rendering the frame, summed over the
@@ -266,7 +266,7 @@ struct PassSpread {
 // include/umbra/coordinator/run/film_interval.h.
 struct FilmBudget {
   // The render node, by its host's name.
-  base::quantity::HostName render_node;
+  base::identity::HostName render_node;
   // The mean time of the render node's films over the frame, from the
   // coordinator node's grant until the whole film is folded. Then the part of
   // that time spent folding. The rest is receiving the film, over the

@@ -19,7 +19,7 @@
 #include "umbra/base/bridge/mdns/socket.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -34,7 +34,7 @@ inline constexpr std::chrono::milliseconds kLongestWait{100};
 // message came from.
 using MessageSink =
     std::function<void(const base::bridge::mdns::Message& message,
-                       base::quantity::Ipv4Address source)>;
+                       base::identity::Ipv4Address source)>;
 
 // Waits on `sockets` until the first of four events: a datagram arrives,
 // `deadline` passes, kLongestWait passes, or a signal interrupts the wait.

@@ -694,7 +694,7 @@ enforce these rules.
   - an exact ratio is a `Rational`
     (`include/umbra/base/quantity/rational.h`);
   - an IPv4 address, a port and a host's name are an `Ipv4Address`, a
-    `Port` and a `HostName` (`include/umbra/base/quantity/network.h`);
+    `Port` and a `HostName` (`include/umbra/base/identity/network.h`);
   - a version and a commit travel together as a `Build`
     (`include/umbra/base/core/build.h`).
 - A raw integer that subscripts a container is a position, as

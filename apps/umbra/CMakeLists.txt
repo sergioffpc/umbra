@@ -38,6 +38,7 @@ target_link_libraries(umbra_app_stats PUBLIC
                       umbra::base::bridge::json
                       umbra::base::core
                       umbra::base::diagnostic
+                      umbra::base::identity
                       umbra::contract::metric
                       umbra::coordinator::run)
 umbra_apply_settings(umbra_app_stats)

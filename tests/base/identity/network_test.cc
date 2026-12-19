@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks include/umbra/base/quantity/network.h. An address, a port and a
+// Checks include/umbra/base/identity/network.h. An address, a port and a
 // host's name are each a type of its own. No raw value converts to one
 // implicitly, and none converts to another. Each is written as people write
 // it.
 
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 
 #include <gtest/gtest.h>
 
@@ -18,7 +18,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace umbra::base::quantity {
+namespace umbra::base::identity {
 namespace {
 
 // A raw number is not a port, and a port is not a raw number. So a port
@@ -91,4 +91,4 @@ TEST(HostNameTest, IsWrittenAsItsText) {
 }
 
 }  // namespace
-}  // namespace umbra::base::quantity
+}  // namespace umbra::base::identity

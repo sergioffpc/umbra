@@ -28,7 +28,7 @@
 #include "umbra/base/bridge/mdns/socket.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/discovery/browser.h"
 #include "umbra/network/discovery/cluster.h"
 
@@ -64,7 +64,7 @@ std::expected<std::optional<CoordinatorNode>, base::core::Error> Finder::Next(
     }
     auto received = internal::ReceiveAll(
         sockets_, [&](const base::bridge::mdns::Message& message,
-                      base::quantity::Ipv4Address source) {
+                      base::identity::Ipv4Address source) {
           Report(browser_.Receive(message, source, Clock::now()));
         });
     if (!received.has_value()) {

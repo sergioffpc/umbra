@@ -206,8 +206,8 @@ and DNS-SD for one service instance. The caller names the service type, and
   announcement and the goodbye of an instance. An instance is given as a
   service type, an instance name, a host, a port, IPv4 addresses and TXT
   key/value pairs. It decodes any mDNS message into questions and PTR, SRV,
-  A and TXT records. The host, the port and the addresses are `quantity`'s
-  types (`include/umbra/base/quantity/network.h`). A record's TTL is a
+  A and TXT records. The host, the port and the addresses are `identity`'s
+  types (`include/umbra/base/identity/network.h`). A record's TTL is a
   `std::chrono` duration of seconds.
 - `socket.h` works on the network. It opens one socket per interface with
   multicast, or on one named interface. The sockets share port 5353 with

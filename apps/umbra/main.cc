@@ -92,9 +92,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/machine_sample.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/network/discovery/cluster.h"
 #include "umbra/network/transport/connection.h"
@@ -148,9 +148,9 @@ umbra::base::machine::MachineSample ReadMachine() {
   // The sampler finds its files at the first read, on the progress's
   // thread.
   static const umbra::base::machine::MachineSampler kSampler;
-  static const umbra::base::quantity::HostName kHost =
+  static const umbra::base::identity::HostName kHost =
       umbra::network::discovery::HostLabel().value_or(
-          umbra::base::quantity::HostName());
+          umbra::base::identity::HostName());
   umbra::base::machine::MachineSample sample = kSampler.Sample();
   const umbra::network::transport::ProcessLinkFigures link =
       umbra::network::transport::ReadProcessLinkFigures();

@@ -51,7 +51,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -122,7 +122,7 @@ class InMemoryNetwork final : public Listener {
   // Makes later render nodes seem to connect from `address`. Until the first
   // call, they connect from 127.0.0.1. A test uses it to play a machine
   // beyond the loopback.
-  void SetPeerAddress(const base::quantity::Ipv4Address& address);
+  void SetPeerAddress(const base::identity::Ipv4Address& address);
 
   // Gives the next render node that connected, in the order of connection.
   // It gives none at once, whatever `timeout`, when no render node waits.
@@ -142,7 +142,7 @@ class InMemoryNetwork final : public Listener {
   // no render node's.
   base::identity::RenderNodeId next_render_node_ UMBRA_GUARDED_BY(mutex_){1};
   // The address that the coordinator node sees for the next render node.
-  base::quantity::Ipv4Address peer_address_ UMBRA_GUARDED_BY(mutex_) =
+  base::identity::Ipv4Address peer_address_ UMBRA_GUARDED_BY(mutex_) =
       kLoopback;
   // The count of render nodes that tried to connect. It is also the port that
   // the coordinator node sees for the latest one.

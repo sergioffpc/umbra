@@ -43,8 +43,8 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/fraction.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -164,7 +164,7 @@ struct HeardWait {
 struct LiveDevice {
   // The render node's host name, and its id in the run. A render node that
   // posts its own devices has identity::kNoRenderNode.
-  quantity::HostName node;
+  identity::HostName node;
   identity::RenderNodeId render_node = identity::kNoRenderNode;
   // The device and its figures.
   NamedFigures named;
@@ -179,7 +179,7 @@ struct LiveDevice {
 // on host `node`, heard at `heard`. They replace the render node's devices
 // heard before, and keep each device's wait of then as its `before`.
 void PostLiveDevices(identity::RenderNodeId render_node,
-                     const quantity::HostName& node,
+                     const identity::HostName& node,
                      std::span<const NamedFigures> devices,
                      std::chrono::steady_clock::time_point heard);
 

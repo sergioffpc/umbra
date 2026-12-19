@@ -97,11 +97,11 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
-#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -199,7 +199,7 @@ struct NodeDevice {
 // kJoin: the render node, once it has opened the stage.
 struct NodeJoin {
   // The host name of the render node's machine.
-  base::quantity::HostName host;
+  base::identity::HostName host;
   // The devices the render node renders on, in its order.
   std::vector<NodeDevice> devices;
   // The identity of the stage the render node opened. The coordinator node

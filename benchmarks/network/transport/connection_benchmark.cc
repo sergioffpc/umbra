@@ -53,7 +53,7 @@
 #include "in_memory_transport.h"
 #include "micro.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -116,7 +116,7 @@ std::expected<Ends, Error> Open(Medium medium) {
     return std::unexpected(listener.error());
   }
   ends.listener = std::move(*listener);
-  const base::quantity::Port port = ends.listener->port();
+  const base::identity::Port port = ends.listener->port();
   auto dialed = std::async(std::launch::async, [port] {
     TcpDialer dialer;
     return dialer.Connect({.address = kLoopback, .port = port});

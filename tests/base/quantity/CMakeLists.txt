@@ -11,7 +11,6 @@ umbra_add_test(
   byte_rate_test.cc
   fraction_test.cc
   index_test.cc
-  network_test.cc
   numbered_test.cc
   quantity_format_test.cc
   quantity_test.cc

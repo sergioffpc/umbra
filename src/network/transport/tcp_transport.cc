@@ -48,7 +48,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -58,7 +58,7 @@ namespace umbra::network::transport {
 namespace {
 
 using base::core::Error;
-using base::quantity::Port;
+using base::identity::Port;
 using Clock = std::chrono::steady_clock;
 
 // Whether an accept that failed with `error` ran out of descriptors or

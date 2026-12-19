@@ -35,7 +35,7 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -51,7 +51,7 @@ using base::core::ThisBuild;
 // memory has one coordinator node, whatever the endpoint says.
 constexpr Endpoint kCoordinatorNode{
     .address = {.octets = {10, 0, 0, 1}},
-    .port = base::quantity::Port{7300},
+    .port = base::identity::Port{7300},
 };
 
 // Gives a build other than this umbra's, with the same version and another

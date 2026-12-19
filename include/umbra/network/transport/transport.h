@@ -73,7 +73,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/transport/connection.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -93,10 +93,10 @@ inline constexpr std::chrono::milliseconds kHandshakeTimeout{5000};
 struct Endpoint {
   // The address. For a listener, kEveryAddress means every address of the
   // machine.
-  base::quantity::Ipv4Address address;
+  base::identity::Ipv4Address address;
   // The port, from 1 to 65535. For a listener, kAnyPort lets the system
   // choose a free port.
-  base::quantity::Port port{};
+  base::identity::Port port{};
 
   // Whether both the address and the port are equal. A listener's 0.0.0.0
   // equals no other address.
@@ -105,17 +105,17 @@ struct Endpoint {
 
 // The loopback's address, 127.0.0.1. A coordinator node always listens on it,
 // so a render node on the same machine connects without leaving it.
-inline constexpr base::quantity::Ipv4Address kLoopback{
+inline constexpr base::identity::Ipv4Address kLoopback{
     .octets = {127, 0, 0, 1},
 };
 
 // The address 0.0.0.0. A listener given it listens on every address of the
 // machine.
-inline constexpr base::quantity::Ipv4Address kEveryAddress{};
+inline constexpr base::identity::Ipv4Address kEveryAddress{};
 
 // The port 0. A listener given it listens on a free port, which the system
 // chooses.
-inline constexpr base::quantity::Port kAnyPort{0};
+inline constexpr base::identity::Port kAnyPort{0};
 
 // Whether `endpoint` is on the loopback, 127.0.0.0/8: a peer on the same
 // machine. Only the address's first byte decides it (R. Braden (ed.),

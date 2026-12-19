@@ -42,7 +42,7 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 
 namespace umbra::cli {
 
@@ -489,7 +489,7 @@ std::string FormatCommandHelp(const CommandSpec& program,
   return help;
 }
 
-std::expected<base::quantity::Port, Error> ParsePort(std::string_view text,
+std::expected<base::identity::Port, Error> ParsePort(std::string_view text,
                                                      std::string_view option) {
   // Reads into a wider integer, so the range check catches a number above
   // 65535 rather than wrapping it. The whole text must be the number.
@@ -503,7 +503,7 @@ std::expected<base::quantity::Port, Error> ParsePort(std::string_view text,
               std::format("invalid port '{}' for {}: a number from 1 to 65535",
                           text, option)));
   }
-  return base::quantity::Port{static_cast<std::uint16_t>(port)};
+  return base::identity::Port{static_cast<std::uint16_t>(port)};
 }
 
 }  // namespace umbra::cli

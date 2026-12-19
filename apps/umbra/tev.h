@@ -30,7 +30,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/display.h"
@@ -47,9 +47,9 @@ struct TevAddress {
   // A host name or a numeric IPv4 or IPv6 address, resolved when the display
   // connects. An IPv6 address is kept without the brackets that a tev URL
   // puts it in.
-  base::quantity::HostName host{"127.0.0.1"};
+  base::identity::HostName host{"127.0.0.1"};
   // The TCP port, from 1 to 65535. tev's default is 14158.
-  base::quantity::Port port{14158};
+  base::identity::Port port{14158};
 };
 
 // Parses the address that --display's `text` gives. It takes two forms:

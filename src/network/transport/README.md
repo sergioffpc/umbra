@@ -20,10 +20,9 @@ double that lives with the tests, in
 benchmark.
 
 The module depends on `core`, `quantity`, `identity` and `diagnostic`. It
-depends on
-`bridge::sodium` too, for the token's HMAC-SHA-256 and its random nonces.
-An endpoint's address and port are `quantity`'s
-(`include/umbra/base/quantity/network.h`). The build that a greeting
+depends on `bridge::sodium` too, for the token's HMAC-SHA-256 and its
+random nonces. An endpoint's address and port are `identity`'s
+(`include/umbra/base/identity/network.h`). The build that a greeting
 carries is `core`'s `Build` (`include/umbra/base/core/build.h`).
 
 The decisions behind it:

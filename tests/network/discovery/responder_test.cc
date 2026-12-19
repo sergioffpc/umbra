@@ -48,7 +48,7 @@
 
 #include "umbra/base/bridge/mdns/records.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/network/discovery/cluster.h"
 
 namespace umbra::network::discovery {
@@ -62,9 +62,9 @@ using ::umbra::base::bridge::mdns::MessageKind;
 using ::umbra::base::bridge::mdns::PtrData;
 using ::umbra::base::bridge::mdns::RecordType;
 using ::umbra::base::bridge::mdns::Section;
-using ::umbra::base::quantity::HostName;
-using ::umbra::base::quantity::Ipv4Address;
-using ::umbra::base::quantity::Port;
+using ::umbra::base::identity::HostName;
+using ::umbra::base::identity::Ipv4Address;
+using ::umbra::base::identity::Port;
 
 // The name every instance of the tests claims: the cluster `render`.
 constexpr std::string_view kInstanceName = "render._umbra._tcp.local.";

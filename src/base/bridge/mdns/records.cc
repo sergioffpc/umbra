@@ -62,7 +62,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -71,8 +71,8 @@ namespace {
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
-using ::umbra::base::quantity::Ipv4Address;
-using ::umbra::base::quantity::Port;
+using ::umbra::base::identity::Ipv4Address;
+using ::umbra::base::identity::Port;
 
 // The size of a message's header, in bytes: an id, the flags and four
 // counts, 16 bits each (RFC 1035, section 4.1.1).

@@ -36,7 +36,7 @@
 
 #include "fake_render_node.h"
 #include "stage_render.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -181,7 +181,7 @@ TEST_F(FilmIntervalTest, FilmsBeyondTheBudgetAreHeldAtSixtyWithAHint) {
   const auto hint = std::ranges::find(report.hints, "film-interval",
                                       &contract::metric::Hint::rule);
   ASSERT_NE(hint, report.hints.end());
-  EXPECT_EQ(hint->render_node, base::quantity::HostName("render-01"));
+  EXPECT_EQ(hint->render_node, base::identity::HostName("render-01"));
   EXPECT_TRUE(hint->finding.contains("receiving them:")) << hint->finding;
   EXPECT_TRUE(hint->remedy.starts_with("Join fewer render nodes"))
       << hint->remedy;

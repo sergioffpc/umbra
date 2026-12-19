@@ -18,7 +18,7 @@
 #include <vector>
 
 #include "umbra/base/identity/identity.h"
-#include "umbra/base/quantity/network.h"
+#include "umbra/base/identity/network.h"
 
 namespace umbra::base::machine {
 namespace {
@@ -61,14 +61,14 @@ TEST(LiveDevicesTest, ASecondPostKeepsTheWaitOfTheFirst) {
   const std::vector<NamedFigures> before = {Cpu("cpu0", nanoseconds(10))};
   const std::vector<NamedFigures> after = {Cpu("cpu0", nanoseconds(30)),
                                            Cpu("cpu1", nanoseconds(5))};
-  PostLiveDevices(RenderNode(901), base::quantity::HostName("render-01"),
+  PostLiveDevices(RenderNode(901), base::identity::HostName("render-01"),
                   before, first);
-  PostLiveDevices(RenderNode(901), base::quantity::HostName("render-01"), after,
+  PostLiveDevices(RenderNode(901), base::identity::HostName("render-01"), after,
                   second);
 
   const std::vector<LiveDevice> devices = DevicesOf(RenderNode(901));
   ASSERT_EQ(devices.size(), 2U);
-  EXPECT_EQ(devices.at(0).node, base::quantity::HostName("render-01"));
+  EXPECT_EQ(devices.at(0).node, base::identity::HostName("render-01"));
   EXPECT_EQ(devices.at(0).named.figures.waited, nanoseconds(30));
   EXPECT_EQ(devices.at(0).heard, second);
   ASSERT_TRUE(devices.at(0).before.has_value());
@@ -80,9 +80,9 @@ TEST(LiveDevicesTest, ASecondPostKeepsTheWaitOfTheFirst) {
 
 TEST(LiveDevicesTest, ForgettingARenderNodeLeavesTheOthers) {
   const std::vector<NamedFigures> devices = {Cpu("cpu0", nanoseconds(0))};
-  PostLiveDevices(RenderNode(902), base::quantity::HostName("render-02"),
+  PostLiveDevices(RenderNode(902), base::identity::HostName("render-02"),
                   devices, Clock::now());
-  PostLiveDevices(RenderNode(903), base::quantity::HostName("render-03"),
+  PostLiveDevices(RenderNode(903), base::identity::HostName("render-03"),
                   devices, Clock::now());
   ForgetLiveDevices(RenderNode(902));
 
@@ -119,7 +119,7 @@ TEST(WaitClockTest, ADeviceStarvedAcrossHeartbeatsWaitedAllOfTheLastOne) {
   for (const int second : {3, 4, 5}) {
     const Clock::time_point heard = start + std::chrono::seconds(second);
     const std::vector<NamedFigures> devices = {Cpu("cpu0", clock.Total(heard))};
-    PostLiveDevices(RenderNode(904), base::quantity::HostName("render-04"),
+    PostLiveDevices(RenderNode(904), base::identity::HostName("render-04"),
                     devices, heard);
     if (second == 3) {
       continue;
