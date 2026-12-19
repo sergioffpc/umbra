@@ -27,6 +27,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/contract/product/render_product.h"
@@ -62,7 +63,7 @@ struct StageRead {
 // `resumed` is the frame in progress of the checkpoint the run resumes from,
 // which is that first frame. A new run has no `resumed`.
 struct RunStartAt {
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
   std::optional<checkpoint::CheckpointFrame> resumed;
 };
 
@@ -140,13 +141,13 @@ class Run {
   // Fails as FilmsOf and ResumeFrame do.
   [[nodiscard]] std::expected<std::vector<std::unique_ptr<ProductFrameState>>,
                               base::core::Error>
-  ProductFramesOfFrame(std::uint32_t frame);
+  ProductFramesOfFrame(base::quantity::FrameIndex frame);
 
   // Resumes the product frames of `product_frames`, which are frame `frame`'s,
   // from the checkpoint's. It does so only when the run resumes and the frame
   // is the checkpoint's frame in progress. Fails as Resume does.
   [[nodiscard]] std::expected<void, base::core::Error> ResumeFrame(
-      std::uint32_t frame,
+      base::quantity::FrameIndex frame,
       std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
   // Writes the checkpoint of frame `frame`, of `product_frames`, when the run
@@ -154,7 +155,7 @@ class Run {
   // gone, and the frame before is written. Gives kSuspend. Fails as the
   // write does.
   [[nodiscard]] std::expected<checkpoint::RunStop, base::core::Error> Suspend(
-      std::uint32_t frame,
+      base::quantity::FrameIndex frame,
       const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
   // Writes the checkpoint of frame `frame`, of `product_frames`, when the run
@@ -163,7 +164,7 @@ class Run {
   // frame before is written. Gives the run's error: `why`, with where the
   // checkpoint is, or why it could not be written.
   [[nodiscard]] base::core::Error Abandon(
-      std::uint32_t frame,
+      base::quantity::FrameIndex frame,
       const std::vector<std::unique_ptr<ProductFrameState>>& product_frames,
       const base::core::Error& why);
 
@@ -180,7 +181,7 @@ class Run {
   // suspended, cancelled, or abandoned. The frame before is written. Gives how
   // the run stopped, or the run's error.
   [[nodiscard]] std::expected<checkpoint::RunStop, base::core::Error> Stopped(
-      const FrameRan& ran, std::uint32_t frame,
+      const FrameRan& ran, base::quantity::FrameIndex frame,
       const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
   // Handles a frame rendered last that could not be written, for `why`.
@@ -252,7 +253,7 @@ class Run {
   // announced. It holds the frame's number and time code, the run's count of
   // frames, and the file systems that the frame's products are written to.
   [[nodiscard]] PendingReport PendingOf(
-      std::uint32_t frame,
+      base::quantity::FrameIndex frame,
       const std::vector<std::unique_ptr<ProductFrameState>>& product_frames)
       const;
 
@@ -262,14 +263,14 @@ class Run {
   // of the frame before, frees them. Gives how the frame ended, with its
   // report so far.
   [[nodiscard]] std::expected<FrameRan, base::core::Error> RunFrame(
-      std::uint32_t frame,
+      base::quantity::FrameIndex frame,
       std::vector<std::unique_ptr<ProductFrameState>>& product_frames,
       const FilmRelease& previous);
 
   // Starts the write of `product_frames`, the product films of frame `frame`,
   // folded whole.
   [[nodiscard]] std::unique_ptr<FrameWrite> WriteOf(
-      std::uint32_t frame,
+      base::quantity::FrameIndex frame,
       std::vector<std::unique_ptr<ProductFrameState>> product_frames);
 
   // Waits for the write under way, when there is one, to end. It adds the
@@ -289,7 +290,7 @@ class Run {
   // The announcement of frame `frame`. It names the products of
   // `product_frames` by their prims' paths.
   [[nodiscard]] network::protocol::FrameAnnouncement AnnouncementOf(
-      std::uint32_t frame,
+      base::quantity::FrameIndex frame,
       const std::vector<std::unique_ptr<ProductFrameState>>& product_frames)
       const;
 
@@ -317,7 +318,7 @@ class Run {
   // The write of the frame rendered last, that frame's number, and the
   // write once it is joined.
   std::unique_ptr<FrameWrite> writing_;
-  std::uint32_t written_ = 0;
+  base::quantity::FrameIndex written_;
   const FrameWrite* UMBRA_NULLABLE joined_ = nullptr;
   // The figures the render nodes sent, kept until their frames' reports
   // take them. Then the frame rendered last, kept until it is reported.

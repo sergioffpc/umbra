@@ -26,6 +26,7 @@
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/network/protocol/render_node_figures.h"
@@ -227,7 +228,7 @@ void PutDevice(WireWriter& out, const DeviceFigures& device) {
   out.Put<std::uint64_t>(device.products.size());
   for (const DeviceProductFigures& product : device.products) {
     out.PutPasses(product.passes);
-    out.PutPasses(product.batches);
+    out.PutBatches(product.batches);
     PutTime(out, product.batch_time);
     PutTime(out, product.time);
     PutTime(out, product.waiting);
@@ -246,7 +247,7 @@ DeviceFigures GetDevice(WireReader& wire) {
        ++product) {
     DeviceProductFigures& rendered = device.products.emplace_back();
     rendered.passes = wire.GetPasses();
-    rendered.batches = wire.GetPasses();
+    rendered.batches = wire.GetBatches();
     rendered.batch_time = GetTime(wire);
     rendered.time = GetTime(wire);
     rendered.waiting = GetTime(wire);
@@ -281,7 +282,7 @@ void PutFigures(WireWriter& out, const RenderNodeFigures& figures) {
 
 RenderNodeFigures GetFigures(WireReader& wire) {
   RenderNodeFigures figures;
-  figures.frame = wire.Get<std::uint32_t>();
+  figures.frame = wire.Get<base::quantity::FrameIndex>();
   const auto has_load = wire.Get<std::uint8_t>();
   if (has_load > 1) {
     wire.Fail();

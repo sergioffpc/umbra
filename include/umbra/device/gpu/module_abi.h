@@ -37,6 +37,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
@@ -114,7 +116,7 @@ enum class GpuUsability : std::uint8_t {
 // One GPU, as the CUDA runtime describes it.
 struct GpuDescription {
   // The CUDA ordinal.
-  std::int32_t ordinal = 0;
+  base::quantity::CudaOrdinal ordinal{};
   // Whether the module can run on it, or why not.
   GpuUsability usability = GpuUsability::kUsable;
   // Its compute capability, sm_<major><minor>.
@@ -202,7 +204,7 @@ class ModuleDevice;
 // Creates a device on the GPU of a CUDA ordinal. When it cannot, it returns
 // null and sets a failed *status.
 using CreateDeviceFunction = ModuleDevice* UMBRA_NULLABLE (*)(
-    std::int32_t ordinal, ModuleStatus* status);
+    base::quantity::CudaOrdinal ordinal, ModuleStatus* status);
 
 // The functions of the module.
 struct ModuleApi {
@@ -255,7 +257,8 @@ struct ModuleApi {
   // finite (include/umbra/render/backend/integrator/pixel_sums.h).
   ModuleStatus (*render_passes)(ModuleDevice* gpu,
                                 contract::film::PassBatch batch,
-                                std::uint32_t rendered, std::uint64_t* dropped);
+                                base::quantity::PassCount rendered,
+                                std::uint64_t* dropped);
 
   // Copies the device film of the prepared product into `film`, in host
   // memory, plane after plane. `film` holds at least as many floats as the

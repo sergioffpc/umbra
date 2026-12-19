@@ -32,6 +32,7 @@
 #include "support.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/render/backend/camera/camera_rays.h"
@@ -80,8 +81,8 @@ class Renderer {
   // device film holds. Gives the samples the launch dropped as not finite.
   // Fails when no product is prepared.
   [[nodiscard]] Result<std::uint64_t> RenderPasses(
-      const contract::film::PassBatch& batch, std::uint32_t rendered,
-      cudaStream_t stream);
+      const contract::film::PassBatch& batch,
+      base::quantity::PassCount rendered, cudaStream_t stream);
 
   // Copies the device film into `film`, in host memory, plane after plane,
   // and waits for the copies. Fails when no product is prepared, or when

@@ -30,6 +30,7 @@
 #include <span>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -66,7 +67,7 @@ void FoldMeans(std::uint32_t channels, std::span<const float> held,
 void AddCounts(std::span<const float> held, std::span<const float> added,
                std::span<float> into) {
   for (const auto& [out, before, batch] : std::views::zip(into, held, added)) {
-    out = static_cast<float>(SamplesOf(before) + SamplesOf(batch));
+    out = CountOf(SamplesOf(before) + SamplesOf(batch));
   }
 }
 
@@ -103,12 +104,15 @@ void FoldFilm(std::span<float> into, std::span<const float> added,
   AddCounts(counts.held, counts.added, into.first(pixels));
 }
 
-std::uint32_t MergeFilm(const FilmView& film, std::uint32_t merged,
-                        const FilmLayout& layout, const FilmBuffers& into) {
+base::quantity::PassCount MergeFilm(const FilmView& film,
+                                    base::quantity::PassCount merged,
+                                    const FilmLayout& layout,
+                                    const FilmBuffers& into) {
+  constexpr base::quantity::PassCount kNone;
   const auto pixels = static_cast<std::size_t>(layout.pixels);
-  if (film.passes == 0 || film.means.size() < pixels ||
+  if (film.passes == kNone || film.means.size() < pixels ||
       into.counts.size() < pixels) {
-    return 0;
+    return kNone;
   }
   const std::span<const float> counts = film.means.first(pixels);
   for (const auto& [var, plane] : std::views::zip(into.vars, layout.Planes())) {
@@ -117,7 +121,7 @@ std::uint32_t MergeFilm(const FilmView& film, std::uint32_t merged,
     }
     const std::span<const float> means =
         film.means.subspan(plane.offset, var.pixels.size());
-    if (merged == 0) {
+    if (merged == kNone) {
       std::ranges::copy(means, var.pixels.begin());
     } else {
       FoldPixels(plane, var.pixels, means,
@@ -125,7 +129,7 @@ std::uint32_t MergeFilm(const FilmView& film, std::uint32_t merged,
                  var.pixels);
     }
   }
-  if (merged == 0) {
+  if (merged == kNone) {
     std::ranges::copy(counts, into.counts.begin());
   } else {
     AddCounts(into.counts.first(pixels), counts, into.counts.first(pixels));
@@ -133,14 +137,17 @@ std::uint32_t MergeFilm(const FilmView& film, std::uint32_t merged,
   return film.passes;
 }
 
-std::uint32_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
-                        const FilmBuffers& into,
-                        PassRanges* UMBRA_NULLABLE ranges) {
-  std::uint32_t merged = 0;
+base::quantity::PassCount TakeFilms(std::span<HostFilm> films,
+                                    const FilmLayout& layout,
+                                    const FilmBuffers& into,
+                                    PassRanges* UMBRA_NULLABLE ranges) {
+  base::quantity::PassCount merged;
   const auto merge = [&](const FilmView& view) {
-    const std::uint32_t taken = MergeFilm(view, merged, layout, into);
+    const base::quantity::PassCount taken =
+        MergeFilm(view, merged, layout, into);
     merged += taken;
-    if (ranges != nullptr && taken > 0 && view.ranges != nullptr) {
+    if (ranges != nullptr && taken > base::quantity::PassCount() &&
+        view.ranges != nullptr) {
       ranges->Add(*view.ranges);
     }
   };

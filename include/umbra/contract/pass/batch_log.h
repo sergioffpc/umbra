@@ -26,6 +26,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/numbered.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -34,10 +35,10 @@ namespace umbra::contract::pass {
 // One batch of passes a device rendered, as the device recorded it. A trace
 // of the render lists these records once the render returns.
 struct BatchRecord {
-  // The number of the batch's first pass.
-  std::uint32_t first = 0;
+  // The batch's first pass.
+  base::quantity::PassIndex first;
   // The number of passes in the batch.
-  std::uint32_t passes = 0;
+  base::quantity::PassCount passes;
   // The batch's time on the device's thread, from taking the batch to the
   // end of its render. It includes a copy of the film that a copy request
   // asked for after the batch.
@@ -141,7 +142,7 @@ class BatchLog {
   }
 
   // The passes the device rendered of the product, every batch counted.
-  [[nodiscard]] std::uint32_t passes() const { return passes_; }
+  [[nodiscard]] base::quantity::PassCount passes() const { return passes_; }
 
   // The samples the device dropped of the product, as not finite. Each was
   // one pass of one pixel.
@@ -167,7 +168,7 @@ class BatchLog {
   // See time().
   std::chrono::steady_clock::duration time_{};
   // See passes().
-  std::uint32_t passes_ = 0;
+  base::quantity::PassCount passes_;
   // See waited().
   std::chrono::steady_clock::duration waited_{};
   // See dropped().

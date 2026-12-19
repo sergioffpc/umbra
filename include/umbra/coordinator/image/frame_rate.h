@@ -23,6 +23,7 @@ namespace umbra::coordinator::image {
 // holds exactly.
 struct FrameRate {
   // Above 0.
+  // NOLINTNEXTLINE(umbra-unit-identity): the numerator of a rate.
   std::int32_t frames = 24;
   // Above 0.
   std::uint32_t seconds = 1;

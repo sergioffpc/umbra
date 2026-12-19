@@ -7,10 +7,12 @@
 
 #include "commands/run_plan.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <optional>
 #include <print>
 #include <string>
@@ -24,6 +26,7 @@
 #include "frames.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/render/frontend/session/session.h"
@@ -68,8 +71,13 @@ std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
   if (!frames.has_value()) {
     return std::unexpected(Failure(frames.error()));
   }
-  if (auto checked = coordinator::directory::CheckFrameTokens(read->products,
-                                                              frames->count());
+  // The check asks only whether the run has several frames, so a count
+  // beyond 32 bits is clamped.
+  const base::quantity::FrameCount count(
+      static_cast<std::uint32_t>(std::min<std::uint64_t>(
+          frames->count(), std::numeric_limits<std::uint32_t>::max())));
+  if (auto checked =
+          coordinator::directory::CheckFrameTokens(read->products, count);
       !checked.has_value()) {
     return std::unexpected(UsageError(checked.error()));
   }

@@ -35,9 +35,11 @@
 
 #include "outbox.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/blocks.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -58,7 +60,8 @@ class NodeFeed final : public contract::pass::PassFeed,
   // The feed of the `index`th product of the frame. `owner` watches its
   // takes and batches, and outlives it. The feed shares `board` with the
   // frame's other feeds.
-  NodeFeed(FrameFeeds& owner UMBRA_LIFETIME_CAPTURE_BY_THIS, std::size_t index,
+  NodeFeed(FrameFeeds& owner UMBRA_LIFETIME_CAPTURE_BY_THIS,
+           base::quantity::ProductIndex index,
            std::shared_ptr<contract::pass::FeedBoard> board)
       : owner_(&owner),
         index_(index),
@@ -67,12 +70,13 @@ class NodeFeed final : public contract::pass::PassFeed,
 
   // Asks for passes when due, then takes a batch from the blocks. It waits
   // for one when none is at hand, and asks again when due.
-  [[nodiscard]] contract::film::PassBatch Take(std::uint32_t size) override;
+  [[nodiscard]] contract::film::PassBatch Take(
+      base::quantity::PassCount size) override;
 
   // Works as Take. Before it waits, it marks the product frame's next film
   // due as soon as it holds a pass. `idle` hands the device film over.
   [[nodiscard]] contract::film::PassBatch TakeOrIdle(
-      std::uint32_t size, contract::pass::FeedIdle& idle) override;
+      base::quantity::PassCount size, contract::pass::FeedIdle& idle) override;
 
   // Halts the render, as a failing device does. The devices take nothing
   // more.
@@ -80,7 +84,7 @@ class NodeFeed final : public contract::pass::PassFeed,
 
   // See BlockFeed.
   [[nodiscard]] bool IsOver() const override { return blocks_.IsOver(); }
-  [[nodiscard]] std::uint32_t AtHand() const override {
+  [[nodiscard]] base::quantity::PassCount AtHand() const override {
     return blocks_.AtHand();
   }
 
@@ -94,7 +98,7 @@ class NodeFeed final : public contract::pass::PassFeed,
 
   // Counts the passes of `batch` as finished.
   void Rendered(contract::film::PassBatch batch) override {
-    finished_.fetch_add(batch.size(), std::memory_order_relaxed);
+    finished_.fetch_add(batch.size().Value(), std::memory_order_relaxed);
   }
 
   // The blocks the feed holds.
@@ -103,19 +107,19 @@ class NodeFeed final : public contract::pass::PassFeed,
   }
 
   // The passes the feed's devices have finished so far.
-  [[nodiscard]] std::uint32_t finished() const {
-    return finished_.load(std::memory_order_relaxed);
+  [[nodiscard]] base::quantity::PassCount finished() const {
+    return base::quantity::PassCount(finished_.load(std::memory_order_relaxed));
   }
 
  private:
   FrameFeeds* owner_;
-  std::size_t index_;
+  base::quantity::ProductIndex index_;
   // Shared by the frame's feeds, and kept by each. The feeds may outlive
   // the frame.
   std::shared_ptr<contract::pass::FeedBoard> board_;
   contract::pass::BlockFeed blocks_;
-  // See finished(). The order is relaxed: the count serves the heartbeat,
-  // which publishes nothing else.
+  // See finished(), as the raw number an atomic adds to. The order is
+  // relaxed: the count serves the heartbeat, which publishes nothing else.
   std::atomic<std::uint32_t> finished_{0};
 };
 
@@ -142,13 +146,14 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // Prepares the feeds of frame `frame`, which syncs while the frame begun
   // last renders. From now until Begin, FeedOf gives these feeds, one per
   // product it is asked for.
-  void Prepare(std::uint32_t frame) UMBRA_EXCLUDES(mutex_);
+  void Prepare(base::quantity::FrameIndex frame) UMBRA_EXCLUDES(mutex_);
 
   // Begins frame `frame`, the one prepared last, with `products` products.
   // Its feeds replace the last frame's, which no device takes from any
   // more. A frame that was not prepared gets new feeds. The feeds ask for
   // nothing until Committed.
-  void Begin(std::uint32_t frame, std::size_t products) UMBRA_EXCLUDES(mutex_);
+  void Begin(base::quantity::FrameIndex frame,
+             base::quantity::ProductCount products) UMBRA_EXCLUDES(mutex_);
 
   // Records that every device has committed the frame, and `fit` of them
   // fit it. T runs from now. Asks for the first passes, unless no device
@@ -196,7 +201,7 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // older, the coordinator node has moved on from it, and it has no pass left
   // for the render node. Each of its feeds then ends. Its devices leave it
   // once they have rendered what they hold.
-  void Announced(std::uint32_t frame) UMBRA_EXCLUDES(mutex_);
+  void Announced(base::quantity::FrameIndex frame) UMBRA_EXCLUDES(mutex_);
 
   // Makes the render node leave. Every feed hands out nothing more,
   // including those of the frame syncing and those made from now on. The
@@ -208,7 +213,7 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // passes. The product frame's next film is due as soon as it holds a
   // pass, T or not. The waiting devices render nothing more of it
   // meanwhile.
-  void Waiting(std::size_t index) UMBRA_EXCLUDES(mutex_);
+  void Waiting(base::quantity::ProductIndex index) UMBRA_EXCLUDES(mutex_);
 
   // Records that a device of the `index`th product, about to wait for
   // passes, has handed its device film over. It acts as Waiting does. It
@@ -216,7 +221,8 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // Otherwise the films' thread says it once that film is out. A film
   // granted between Waiting and the hand-over took nothing of it. That
   // film cleared the urgency as it was taken.
-  void HandedOverWaiting(std::size_t index) UMBRA_EXCLUDES(mutex_);
+  void HandedOverWaiting(base::quantity::ProductIndex index)
+      UMBRA_EXCLUDES(mutex_);
 
   // Ends every feed at once, including those of the frame syncing and
   // those made from now on. The devices take nothing more. A film waiting
@@ -231,13 +237,14 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // Records that a device has rendered a batch of the `index`th product.
   // Asks the devices to hand their device films over, once T has passed
   // since the last partial film and they are not asked yet.
-  void AfterBatch(std::size_t index) UMBRA_EXCLUDES(mutex_);
+  void AfterBatch(base::quantity::ProductIndex index) UMBRA_EXCLUDES(mutex_);
 
   // Says the partial film of the `index`th product is due, when:
   // - the film is wanted (see PartialFilmFeed::IsWanted);
   // - no film of the product frame is due yet;
   // - the devices have handed a pass over since the last take.
-  void ReadyIfHandedOver(std::size_t index) UMBRA_EXCLUDES(mutex_);
+  void ReadyIfHandedOver(base::quantity::ProductIndex index)
+      UMBRA_EXCLUDES(mutex_);
 
   // Asks for passes when three things hold: the frame is committed, no
   // request waits, and the passes at hand are fewer than the devices that
@@ -245,13 +252,14 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   void AskIfDue() UMBRA_EXCLUDES(mutex_);
 
   [[nodiscard]] contract::pass::PassFeed* UMBRA_NULLABLE
-  FeedOf(std::size_t index) override UMBRA_EXCLUDES(mutex_);
+  FeedOf(base::quantity::ProductIndex index) override UMBRA_EXCLUDES(mutex_);
 
   contract::product::FilmSchedule& Rendering(
-      std::size_t index, contract::pass::PartialFilms& films) override
-      UMBRA_EXCLUDES(mutex_);
+      base::quantity::ProductIndex index,
+      contract::pass::PartialFilms& films) override UMBRA_EXCLUDES(mutex_);
 
-  void Finished(std::size_t index) override UMBRA_EXCLUDES(mutex_);
+  void Finished(base::quantity::ProductIndex index) override
+      UMBRA_EXCLUDES(mutex_);
 
  private:
   // Whether a request waits for its block.
@@ -304,20 +312,21 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // stop. That send reads the partial films and the render buffers in
   // place. The send ends promptly, since the feeds stop as a run's
   // connection is closed, or read.
-  [[nodiscard]] bool IsLastFilmDue(std::size_t index) UMBRA_EXCLUDES(mutex_);
+  [[nodiscard]] bool IsLastFilmDue(base::quantity::ProductIndex index)
+      UMBRA_EXCLUDES(mutex_);
 
   // Has a device waiting in a feed other than the `index`th look at the
   // board again. The `index`th feed has just been given passes.
-  void NudgeBesides(std::size_t index) UMBRA_REQUIRES(mutex_);
+  void NudgeBesides(base::quantity::ProductIndex index) UMBRA_REQUIRES(mutex_);
 
   // Makes the feeds and the film schedules of the frame syncing, up to the
   // `index`th product.
-  void GrowNext(std::size_t index) UMBRA_REQUIRES(mutex_);
+  void GrowNext(base::quantity::ProductIndex index) UMBRA_REQUIRES(mutex_);
 
   // A feed of the `index`th product, on its frame's `board`. It gives
   // nothing once the feeds are stopped or the render node leaves.
   [[nodiscard]] std::unique_ptr<NodeFeed> NewFeed(
-      std::size_t index,
+      base::quantity::ProductIndex index,
       const std::shared_ptr<contract::pass::FeedBoard>& board)
       UMBRA_REQUIRES(mutex_);
 
@@ -327,7 +336,7 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   }
 
   // Says the film of the `index`th product of the frame is due (kFilmReady).
-  void PostReady(std::size_t index) UMBRA_EXCLUDES(mutex_);
+  void PostReady(base::quantity::ProductIndex index) UMBRA_EXCLUDES(mutex_);
 
   // A film the coordinator node granted: its product frame, and what its
   // devices hand their device films over to. Only AwaitGranted makes one,
@@ -349,7 +358,7 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   [[nodiscard]] std::optional<Granted> AwaitGranted() UMBRA_EXCLUDES(mutex_);
 
   // The index of a product whose film the coordinator node granted, or none.
-  [[nodiscard]] std::optional<std::size_t> FirstGranted() const
+  [[nodiscard]] std::optional<base::quantity::ProductIndex> FirstGranted() const
       UMBRA_REQUIRES(mutex_);
 
   // The mark of `when`, on the clock of the films' sends.
@@ -373,7 +382,7 @@ class FrameFeeds final : public contract::pass::ProductPasses {
                   protocol::ProductFrame product);
 
   // The passes received and not yet taken by a device, over every feed.
-  [[nodiscard]] std::uint64_t AtHand() const UMBRA_REQUIRES(mutex_);
+  [[nodiscard]] base::quantity::PassTotal AtHand() const UMBRA_REQUIRES(mutex_);
 
   Outbox* outbox_;
   const protocol::Clock* clock_;
@@ -384,7 +393,7 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   std::chrono::duration<double> film_interval_ UMBRA_GUARDED_BY(mutex_) =
       protocol::kFirstFilmInterval;
   // The frame rendering.
-  std::uint32_t frame_ UMBRA_GUARDED_BY(mutex_) = 0;
+  base::quantity::FrameIndex frame_ UMBRA_GUARDED_BY(mutex_);
   // One per product of the frame, in their order.
   std::vector<std::unique_ptr<NodeFeed>> feeds_ UMBRA_GUARDED_BY(mutex_);
   // What the frame's feeds hold, and what the feeds of the frame syncing
@@ -395,14 +404,14 @@ class FrameFeeds final : public contract::pass::ProductPasses {
       UMBRA_GUARDED_BY(mutex_) = std::make_shared<contract::pass::FeedBoard>();
   // The frame prepared, which syncs, with its feeds and film schedules so
   // far, in its products' order.
-  std::uint32_t next_frame_ UMBRA_GUARDED_BY(mutex_) = 0;
+  base::quantity::FrameIndex next_frame_ UMBRA_GUARDED_BY(mutex_);
   std::vector<std::unique_ptr<NodeFeed>> next_ UMBRA_GUARDED_BY(mutex_);
   std::vector<PartialFilmFeed> next_film_feeds_ UMBRA_GUARDED_BY(mutex_);
   // The devices that fit the frame. The feeds ask for passes when fewer
   // are at hand.
   std::uint32_t fit_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The passes received for each product of the frame, in their order.
-  std::vector<std::uint32_t> given_ UMBRA_GUARDED_BY(mutex_);
+  std::vector<base::quantity::PassCount> given_ UMBRA_GUARDED_BY(mutex_);
   // See Asking.
   Asking asking_ UMBRA_GUARDED_BY(mutex_) = Asking::kNo;
   // Whether the frame is committed. The feeds ask for nothing before.

@@ -41,6 +41,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "command_line.h"
@@ -55,6 +56,7 @@
 #include "umbra/base/core/version.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/cpu_topology.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/gpu/module.h"
@@ -190,16 +192,18 @@ void PrintDevices(const cli::ParsedCommand& global, const NodeDevices& node) {
 // memory of the device's NUMA node or GPU, or 0 when unknown.
 std::uint64_t MemoryOf(const devices::Hardware& hardware,
                        const devices::RenderDevice& chosen) {
-  if (chosen.kind == devices::DeviceKind::kCpu) {
-    const auto cpus = std::ranges::find(hardware.cpus, chosen.index,
-                                        &base::machine::CpuNode::node);
+  if (const auto* const node =
+          std::get_if<base::quantity::NumaNode>(&chosen.id)) {
+    const auto cpus =
+        std::ranges::find(hardware.cpus, *node, &base::machine::CpuNode::node);
     return cpus == hardware.cpus.end() ? 0 : cpus->memory_bytes;
   }
   if (!hardware.gpus.has_value()) {
     return 0;
   }
-  const auto gpu = std::ranges::find(hardware.gpus->gpus, chosen.index,
-                                     &device::gpu::GpuDevice::ordinal);
+  const auto gpu = std::ranges::find(
+      hardware.gpus->gpus, std::get<base::quantity::CudaOrdinal>(chosen.id),
+      &device::gpu::GpuDevice::ordinal);
   return gpu == hardware.gpus->gpus.end() ? 0 : gpu->memory_bytes;
 }
 
@@ -211,7 +215,7 @@ network::service::RenderNode RenderNodeOf(const NodeDevices& node,
   for (const devices::RenderDevice& chosen : node.chosen) {
     joined.devices.push_back({
         .name = chosen.name,
-        .kind = chosen.kind == devices::DeviceKind::kCpu
+        .kind = chosen.kind() == devices::DeviceKind::kCpu
                     ? contract::metric::DeviceKind::kCpu
                     : contract::metric::DeviceKind::kGpu,
         .memory_bytes = MemoryOf(node.hardware, chosen),
@@ -317,7 +321,8 @@ std::optional<network::transport::Link> ConnectToCoordinatorNode(
   }
   finder.Joined(coordinator_node);
   UMBRA_LOG_INFO(kCluster, "Joined {} as render node {}",
-                 network::discovery::Describe(coordinator_node), link->session);
+                 network::discovery::Describe(coordinator_node),
+                 link->render_node);
   return std::move(*link);
 }
 
@@ -516,7 +521,7 @@ int ServeForkedRenderNode(
   }
   UMBRA_LOG_DEBUG(
       kCluster, "joined the coordinator node at {} as render node {}",
-      network::transport::FormatEndpoint(coordinator_node), link->session);
+      network::transport::FormatEndpoint(coordinator_node), link->render_node);
   const auto ended = ServeOneRun(*link, *node, *host, {});
   if (!ended.has_value()) {
     return Failure(ended.error());

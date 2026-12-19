@@ -14,6 +14,7 @@ umbra_add_test_support(
   in_memory_transport.cc
   DEPENDS
   base::core
+  base::quantity
   network::transport)
 target_include_directories(umbra_network_transport_test_support PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/network/transport")
@@ -21,11 +22,13 @@ target_include_directories(umbra_network_transport_test_support PRIVATE
 umbra_add_test(
   umbra_network_transport_tests
   SOURCES
+  handshake_test.cc
   in_memory_transport_test.cc
   tcp_transport_test.cc
   token_test.cc
   DEPENDS
   base::core
+  base::quantity
   network::transport)
 target_link_libraries(umbra_network_transport_tests PRIVATE
                       umbra_base_diagnostic_test_support

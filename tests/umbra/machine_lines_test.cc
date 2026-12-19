@@ -34,6 +34,7 @@
 #include "figure_marks.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::umbra {
@@ -359,7 +360,7 @@ LiveDevice Device(std::string_view node, std::uint32_t number,
                   std::string_view device, milliseconds heard,
                   milliseconds waited) {
   return {.node = std::string(node),
-          .node_number = number,
+          .render_node = base::quantity::RenderNodeId{number},
           .named = {.device = std::string(device),
                     .memory = device.starts_with("gpu") ? DeviceMemory::kVram
                                                         : DeviceMemory::kRam,
@@ -380,7 +381,7 @@ SampleWindow DevicesWindow(const std::vector<LiveDevice>& before,
                            std::vector<LiveDevice> after) {
   for (LiveDevice& device : after) {
     for (const LiveDevice& earlier : before) {
-      if (earlier.node_number == device.node_number &&
+      if (earlier.render_node == device.render_node &&
           earlier.named.device == device.named.device) {
         device.before = base::machine::HeardWait{
             .waited = earlier.named.figures.waited, .heard = earlier.heard};

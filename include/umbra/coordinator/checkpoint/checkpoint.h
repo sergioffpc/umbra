@@ -52,6 +52,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/film_value.h"
 
@@ -173,7 +174,7 @@ struct CheckpointProduct {
   std::array<std::int32_t, 2> data_origin{};
   std::array<std::int32_t, 2> data_size{};
   // The product's samples per pixel: the passes it renders in all.
-  std::uint32_t samples_per_pixel = 0;
+  base::quantity::SampleCount samples_per_pixel;
   // The passes that the product's means average.
   contract::film::PassRanges ranges;
   // The count plane of the product film: each pixel's samples, which weigh

@@ -35,6 +35,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 
@@ -54,7 +55,7 @@ struct CommitInputs {
   std::optional<double> time_code;
   // The frame's number in the run. The devices draw the frame's samples by
   // it (contract::product::FrameParameters).
-  std::uint32_t number = 0;
+  base::quantity::FrameIndex number;
 };
 
 // Builds the change set of what changed in the synced prims since the

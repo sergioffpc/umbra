@@ -43,6 +43,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -95,7 +97,7 @@ void LogDevice(const GpuDescription& gpu) {
 
 // The GPU at `ordinal`, as the CUDA runtime describes it. The GPU is
 // kUnreadable when the runtime cannot describe it.
-GpuDescription Describe(int ordinal) {
+GpuDescription Describe(base::quantity::CudaOrdinal ordinal) {
   const auto read =
       base::bridge::cuda::DeviceProperties(ordinal, "cannot describe it");
   if (!read.has_value()) {
@@ -180,8 +182,11 @@ ModuleStatus DescribeDevices(GpuInventory* const inventory) {
         "{} devices; describing the first {}", count, kMaxGpus);
     count = static_cast<int>(kMaxGpus);
   }
-  for (int ordinal = 0; ordinal < count; ++ordinal) {
-    inventory->gpus.at(static_cast<std::size_t>(ordinal)) = Describe(ordinal);
+  // The CUDA runtime numbers its devices from 0: a device's number is its
+  // ordinal.
+  for (std::int32_t number = 0; number < count; ++number) {
+    inventory->gpus.at(static_cast<std::size_t>(number)) =
+        Describe(base::quantity::CudaOrdinal{number});
   }
   inventory->count = count;
   CheckOptix(*inventory);
@@ -197,7 +202,7 @@ ModuleStatus DescribeDevices(GpuInventory* const inventory) {
 
 // A device on the GPU of `ordinal`, owned by the caller until DestroyDevice.
 // When it cannot be made, it is null, with the reason in `status`.
-ModuleDevice* UMBRA_NULLABLE CreateDevice(std::int32_t ordinal,
+ModuleDevice* UMBRA_NULLABLE CreateDevice(base::quantity::CudaOrdinal ordinal,
                                           ModuleStatus* const status) {
   auto made = ModuleDevice::Create(ordinal);
   if (!made.has_value()) {
@@ -248,7 +253,7 @@ ModuleStatus PrepareRender(
 // See ModuleDevice::RenderPasses.
 ModuleStatus RenderPasses(ModuleDevice* const gpu,
                           contract::film::PassBatch batch,
-                          std::uint32_t rendered,
+                          base::quantity::PassCount rendered,
                           std::uint64_t* const dropped) {
   const auto dropped_samples = gpu->RenderPasses(batch, rendered);
   if (!dropped_samples.has_value()) {

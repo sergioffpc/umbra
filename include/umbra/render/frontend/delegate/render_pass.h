@@ -51,8 +51,10 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
@@ -140,7 +142,7 @@ class RenderBuffer final : public pxr::HdRenderBuffer {
 struct ProductSource {
   // See ProductSource.
   contract::pass::ProductPasses* passes;
-  std::size_t index;
+  base::quantity::ProductIndex index;
   contract::pass::PassFeed* feed;
 };
 

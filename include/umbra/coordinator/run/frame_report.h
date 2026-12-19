@@ -75,6 +75,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/coordinator/run/film_interval.h"
@@ -104,7 +106,7 @@ struct DeviceSlowdowns {
 struct NodeMeasures {
   // The passes folded from the render node's films of the frame, over every
   // product.
-  std::uint64_t passes = 0;
+  base::quantity::PassTotal passes;
   // The render node's films of the frame that are folded.
   std::uint64_t films = 0;
   // The bytes received from the render node over the frame, the message
@@ -117,7 +119,7 @@ struct NodeMeasures {
   std::optional<double> rate;
   // The passes the render node held that returned as it went, to render
   // again.
-  std::uint64_t passes_returned = 0;
+  base::quantity::PassTotal passes_returned;
   // The render node's film interval T, in seconds: the mean T of the blocks
   // handed to it over the frame. None when it was handed no block.
   std::optional<double> film_interval_seconds;
@@ -151,7 +153,7 @@ struct NodeMeasures {
 // One render node's part of a frame.
 struct RenderNodeFrame {
   // The render node's number in the run, from its join.
-  std::uint32_t number = 0;
+  base::quantity::RenderNodeId number = base::quantity::kNoRenderNode;
   // The render node's host, from its join.
   std::string host;
   // The render node's devices, from its join.
@@ -185,7 +187,7 @@ struct ProductReport {
   // The pixels of the product's data window.
   std::uint64_t pixels = 0;
   // The product's samples per pixel.
-  std::uint32_t samples_per_pixel = 0;
+  base::quantity::SampleCount samples_per_pixel;
   // The partial films folded into the product film.
   std::uint64_t films = 0;
   // The product's denoise. None when it has no denoised render var.
@@ -197,7 +199,7 @@ struct ProductReport {
 // A frame of a distributed render, once it is over.
 struct FrameReport {
   // The frame's number in the run.
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
   // The frame's time code. None for the default time.
   std::optional<double> time_code;
   // The frame's render, from its announcement to its last folded film.
@@ -226,7 +228,7 @@ struct FrameReport {
   base::machine::FileSystem checkpoint_file_system;
   // The number of frames in the run. The film-interval hint's remedy reads
   // it.
-  std::uint64_t run_frames = 1;
+  base::quantity::FrameCount run_frames{1};
   // The hints the frame's figures fire, as ReportHints returns them.
   std::vector<contract::metric::Hint> hints;
 };

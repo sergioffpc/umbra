@@ -58,6 +58,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
@@ -134,7 +135,7 @@ std::string FirstLine(const std::filesystem::path& path) {
 
 // The NUMA node of the PCI device at `bus_id` ("0000:01:00.0"), from sysfs.
 // sysfs spells the id in lowercase with a four-digit domain.
-std::optional<int> NumaNodeOf(std::string bus_id) {
+std::optional<base::quantity::NumaNode> NumaNodeOf(std::string bus_id) {
   if (bus_id.empty()) {
     return std::nullopt;
   }
@@ -197,11 +198,10 @@ class ModuleBackedDevice final : public pipeline::Device {
   // The device `held`, which the module made through `api` on the GPU of
   // CUDA ordinal `ordinal`. It takes `held`, and destroys it.
   ModuleBackedDevice(const ModuleApi& api UMBRA_LIFETIMEBOUND,
-                     ModuleDevice& held, int ordinal)
+                     ModuleDevice& held, base::quantity::CudaOrdinal ordinal)
       : api_(&api),
         held_(&held),
-        name_(contract::metric::DeviceName(contract::metric::DeviceKind::kGpu,
-                                           ordinal)) {}
+        name_(contract::metric::DeviceName(ordinal)) {}
   ModuleBackedDevice(const ModuleBackedDevice&) = delete;
   ModuleBackedDevice& operator=(const ModuleBackedDevice&) = delete;
   ModuleBackedDevice(ModuleBackedDevice&&) = delete;
@@ -390,7 +390,7 @@ std::expected<GpuDevices, Error> Module::DescribeDevices() const {
 }
 
 std::expected<std::unique_ptr<pipeline::Device>, Error> Module::CreateDevice(
-    int ordinal) const {
+    base::quantity::CudaOrdinal ordinal) const {
   ModuleStatus status;
   // A failed status and a null device both mean no device. Either is
   // reported.
@@ -403,8 +403,7 @@ std::expected<std::unique_ptr<pipeline::Device>, Error> Module::CreateDevice(
     return std::unexpected(
         Error(ErrorCode::kUnavailable,
               std::format("{}: the module created no device",
-                          contract::metric::DeviceName(
-                              contract::metric::DeviceKind::kGpu, ordinal))));
+                          contract::metric::DeviceName(ordinal))));
   }
   return std::make_unique<ModuleBackedDevice>(*api_, *held, ordinal);
 }

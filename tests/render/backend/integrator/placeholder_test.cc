@@ -30,6 +30,7 @@
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/render/backend/camera/camera_rays.h"
@@ -40,6 +41,12 @@
 
 namespace umbra::render::backend::integrator {
 namespace {
+
+// The batch of the passes from `first` up to, and not including, `end`.
+contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
+  return {.first = base::quantity::PassIndex(first),
+          .end = base::quantity::PassIndex(end)};
+}
 
 // A camera that looks down −Z through an image of 4 × 4 pixels.
 camera::CameraModel TestCamera() {
@@ -93,8 +100,8 @@ TEST(PlaceholderPixelTest, HasNoNormalWhereEveryRayMeetsNothing) {
       .camera = &camera,
       .sampler_cache = cache.data(),
       .spectral_tables = &Tables(),
-      .frame = 0,
-      .passes = {.first = 0, .end = 4},
+      .frame = base::quantity::FrameIndex(0),
+      .passes = Passes(0, 4),
   };
   const auto trace = [](const camera::CameraRay&) { return FirstHit{}; };
   EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).Mean().normal,
@@ -112,8 +119,8 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
       .camera = &camera,
       .sampler_cache = cache.data(),
       .spectral_tables = &Tables(),
-      .frame = 0,
-      .passes = {.first = 0, .end = 4},
+      .frame = base::quantity::FrameIndex(0),
+      .passes = Passes(0, 4),
   };
   int traced = 0;
   float towards = 0.0F;
@@ -155,11 +162,11 @@ TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
       .camera = &camera,
       .sampler_cache = cache.data(),
       .spectral_tables = &Tables(),
-      .frame = 0,
-      .passes = {.first = 0, .end = 4},
+      .frame = base::quantity::FrameIndex(0),
+      .passes = Passes(0, 4),
   };
   PixelSampling first_alone = sampling;
-  first_alone.passes = {.first = 0, .end = 1};
+  first_alone.passes = Passes(0, 1);
   int traced = 0;
   const auto trace = [&traced](const camera::CameraRay&) {
     ++traced;
@@ -193,8 +200,8 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
       .camera = &camera,
       .sampler_cache = cache.data(),
       .spectral_tables = &Tables(),
-      .frame = 0,
-      .passes = {.first = 0, .end = 3},
+      .frame = base::quantity::FrameIndex(0),
+      .passes = Passes(0, 3),
   };
   int traced = 0;
   const auto trace = [&traced](const camera::CameraRay&) {
@@ -238,8 +245,8 @@ TEST(PlaceholderPixelTest, ConvergesToTheBaseColor) {
       .camera = &camera,
       .sampler_cache = cache.data(),
       .spectral_tables = &Tables(),
-      .frame = 0,
-      .passes = {.first = 0, .end = kSamples},
+      .frame = base::quantity::FrameIndex(0),
+      .passes = Passes(0, kSamples),
   };
   for (const Case& test : cases) {
     const auto trace = [&test](const camera::CameraRay&) {
@@ -276,7 +283,7 @@ std::array<float, 3> ColorOver(const contract::film::PassBatch& passes,
       .camera = &camera,
       .sampler_cache = cache.data(),
       .spectral_tables = &Tables(),
-      .frame = frame,
+      .frame = base::quantity::FrameIndex(frame),
       .passes = passes,
   };
   const auto trace = [](const camera::CameraRay& ray) {
@@ -297,24 +304,25 @@ std::array<float, 3> ColorOver(const contract::film::PassBatch& passes,
 // The running mean of two batches, [0, 3) then [3, 8), is the mean of the
 // eight samples drawn in one batch, up to rounding.
 TEST(PlaceholderPixelTest, DrawsTheSamplesOfItsPasses) {
-  const std::array<float, 3> whole = ColorOver({.first = 0, .end = 8});
-  const std::array<float, 3> first = ColorOver({.first = 0, .end = 3});
-  const std::array<float, 3> rest = ColorOver({.first = 3, .end = 8});
+  const std::array<float, 3> whole = ColorOver(Passes(0, 8));
+  const std::array<float, 3> first = ColorOver(Passes(0, 3));
+  const std::array<float, 3> rest = ColorOver(Passes(3, 8));
   for (std::size_t channel = 0; channel < whole.size(); ++channel) {
-    const float merged = contract::film::UpdateMean(
-        first.at(channel), rest.at(channel), {.before = 3, .batch = 5});
+    const float merged =
+        contract::film::UpdateMean(first.at(channel), rest.at(channel),
+                                   {.before = base::quantity::SampleCount(3),
+                                    .batch = base::quantity::SampleCount(5)});
     EXPECT_NEAR(merged, whole.at(channel), 1e-6F);
   }
   // A later batch draws other samples than the first.
-  EXPECT_NE(ColorOver({.first = 0, .end = 1}),
-            ColorOver({.first = 1, .end = 2}));
+  EXPECT_NE(ColorOver(Passes(0, 1)), ColorOver(Passes(1, 2)));
 }
 
 // Consecutive frames of a run draw other samples for the same pixel and the
 // same pass. The case checks passes 0, 1 and 7 at frames 0, 1 and 2.
 TEST(PlaceholderPixelTest, DrawsOtherSamplesAtAnotherFrame) {
   for (const std::uint32_t pass : {0U, 1U, 7U}) {
-    const contract::film::PassBatch passes{.first = pass, .end = pass + 1};
+    const contract::film::PassBatch passes = Passes(pass, pass + 1);
     EXPECT_NE(ColorOver(passes, 0), ColorOver(passes, 1)) << "pass " << pass;
     EXPECT_NE(ColorOver(passes, 1), ColorOver(passes, 2)) << "pass " << pass;
   }
@@ -329,8 +337,8 @@ TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
       .camera = &camera,
       .sampler_cache = cache.data(),
       .spectral_tables = &Tables(),
-      .frame = 0,
-      .passes = {.first = 4, .end = 4},
+      .frame = base::quantity::FrameIndex(0),
+      .passes = Passes(4, 4),
   };
   int traced = 0;
   const auto trace = [&traced](const camera::CameraRay&) {

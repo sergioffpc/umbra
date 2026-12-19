@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -159,10 +160,10 @@ struct HeardWait {
 
 // One device on the board.
 struct LiveDevice {
-  // The render node's host name, and its number in the run. A render node
-  // that posts its own devices has number 0.
+  // The render node's host name, and its id in the run. A render node that
+  // posts its own devices has quantity::kNoRenderNode.
   std::string node;
-  std::uint32_t node_number = 0;
+  quantity::RenderNodeId render_node = quantity::kNoRenderNode;
   // The device and its figures.
   NamedFigures named;
   // When the figures were heard.
@@ -172,15 +173,15 @@ struct LiveDevice {
   std::optional<HeardWait> before;
 };
 
-// Puts `devices` on the board as the devices of render node `node_number`,
+// Puts `devices` on the board as the devices of render node `render_node`,
 // on host `node`, heard at `heard`. They replace the render node's devices
 // heard before, and keep each device's wait of then as its `before`.
-void PostLiveDevices(std::uint32_t node_number, std::string_view node,
+void PostLiveDevices(quantity::RenderNodeId render_node, std::string_view node,
                      std::span<const NamedFigures> devices,
                      std::chrono::steady_clock::time_point heard);
 
-// Takes the devices of render node `node_number` off the board.
-void ForgetLiveDevices(std::uint32_t node_number);
+// Takes the devices of render node `render_node` off the board.
+void ForgetLiveDevices(quantity::RenderNodeId render_node);
 
 // Every device on the board, in no set order.
 [[nodiscard]] std::vector<LiveDevice> ReadLiveDevices();

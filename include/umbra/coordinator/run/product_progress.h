@@ -21,7 +21,8 @@
 //
 // with
 //
-//   folded       the passes of every folded film;
+//   folded       the passes of every folded film, and of the checkpoint
+//                the product frame resumes from;
 //   folded(r)    the passes of the folded films of render node r;
 //   finished(r)  the passes r has finished, from its last heartbeat.
 //
@@ -52,6 +53,8 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -59,7 +62,7 @@ namespace umbra::coordinator::run {
 
 // The passes of one product frame rendered so far, as the file description
 // counts them. The count goes into the product frame's phase, if there is
-// one. A render node is named by its number in the run. The class is not
+// one. A render node is named by its id in the run. The class is not
 // thread-safe. Only the coordinator node's receiving thread calls it.
 class ProductProgress {
  public:
@@ -72,46 +75,54 @@ class ProductProgress {
   // Records a heartbeat: `render_node` has finished `finished` passes of
   // the product frame so far. A heartbeat of a lost render node counts
   // nothing.
-  void Heard(std::uint32_t render_node, std::uint32_t finished);
+  void Heard(base::quantity::RenderNodeId render_node,
+             base::quantity::PassCount finished);
 
   // Records that a partial film of `passes` passes from `render_node` is
   // folded.
-  void Folded(std::uint32_t render_node, std::uint32_t passes);
+  void Folded(base::quantity::RenderNodeId render_node,
+              base::quantity::PassCount passes);
 
   // Records that `render_node` is lost. Its finished passes that no folded
   // film holds no longer count. Its later heartbeats count nothing.
-  void Lost(std::uint32_t render_node);
+  void Lost(base::quantity::RenderNodeId render_node);
+
+  // Records that the product frame resumes from a checkpoint whose film
+  // holds `passes` passes. They count as folded, and belong to no render
+  // node.
+  void Resumed(base::quantity::PassCount passes);
 
  private:
   // What one render node has finished and has had folded.
   struct Sender {
     // The passes the render node has finished, from its latest heartbeat.
-    std::uint32_t finished = 0;
+    base::quantity::PassCount finished;
     // The passes of the render node's folded films.
-    std::uint32_t folded = 0;
+    base::quantity::PassCount folded;
     // Whether the render node is lost. A lost render node counts no unsent
     // pass.
     enum class State : std::uint8_t { kRendering, kLost };
     State state = State::kRendering;
 
     // The render node's finished passes that no folded film holds.
-    [[nodiscard]] std::uint32_t Unsent() const {
-      return state == State::kLost || finished <= folded ? 0
-                                                         : finished - folded;
+    [[nodiscard]] base::quantity::PassCount Unsent() const {
+      return state == State::kLost || finished <= folded
+                 ? base::quantity::PassCount()
+                 : finished - folded;
     }
   };
 
   // Applies `change` to the sender of `render_node`. Then moves the phase by
   // the change in progress.
   template <typename Change>
-  void Update(std::uint32_t render_node, const Change& change);
+  void Update(base::quantity::RenderNodeId render_node, const Change& change);
 
   // The phase the progress counts into, or null for none.
   base::diagnostic::ProgressPhase* UMBRA_NULLABLE phase_;
-  // Each render node's sender, by render node number.
-  std::map<std::uint32_t, Sender> senders_;
-  // The passes of every folded film.
-  std::uint32_t folded_ = 0;
+  // Each render node's sender, by the render node's id.
+  std::map<base::quantity::RenderNodeId, Sender> senders_;
+  // The passes of every folded film, and of the checkpoint resumed from.
+  base::quantity::PassCount folded_;
 };
 
 }  // namespace umbra::coordinator::run

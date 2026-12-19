@@ -20,6 +20,7 @@ umbra_add_test(
   base::bridge::usd
   base::core
   base::diagnostic
+  base::quantity
   contract::film
   contract::pass
   contract::prim
@@ -58,6 +59,7 @@ if(UMBRA_GPU_ENABLED)
     base::bridge::ocio
     base::bridge::usd
     base::core
+    base::quantity
     contract::film
     contract::pass
     contract::product

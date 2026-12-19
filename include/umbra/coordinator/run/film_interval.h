@@ -84,6 +84,7 @@
 #include <optional>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/network/protocol/protocol.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -135,7 +136,8 @@ class FilmCosts {
  public:
   // Adds a film's cost into the smoothed cost of the product of index
   // `product`. The film took `cost` from its grant to its fold.
-  void Add(std::uint32_t product, std::chrono::duration<double> cost);
+  void Add(base::quantity::ProductIndex product,
+           std::chrono::duration<double> cost);
 
   // C: the sum of the smoothed costs over the render node's products. None
   // before the render node's first film.
@@ -145,7 +147,7 @@ class FilmCosts {
  private:
   // ĉ, in seconds, of each product the render node has sent a film of, by
   // the product's index.
-  std::map<std::uint32_t, double> smoothed_;
+  std::map<base::quantity::ProductIndex, double> smoothed_;
 };
 
 }  // namespace umbra::coordinator::run

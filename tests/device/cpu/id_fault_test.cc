@@ -16,6 +16,7 @@
 #include "../validation/faulty_change_sets.h"
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/device/cpu/cpu_device.h"
 
 namespace umbra::device::cpu {
@@ -29,7 +30,7 @@ TEST(CpuIdFaultTest, FailsAFaultyChangeSetWithTheSharedMessage) {
   for (const validation::testing::FaultyChangeSet& faulty :
        validation::testing::kFaultyChangeSets) {
     SCOPED_TRACE(faulty.name);
-    CpuDevice device(0);
+    CpuDevice device(base::quantity::NumaNode{0});
     const auto committed = device.Commit(faulty.changes);
     ASSERT_FALSE(committed.has_value());
     EXPECT_EQ(committed.error().code(), base::core::ErrorCode::kInternal);

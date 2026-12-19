@@ -64,8 +64,10 @@
 #include "frames_in_progress.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
 #include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/buffer_layout.h"
 #include "umbra/device/pipeline/frame_render.h"
@@ -88,8 +90,9 @@ const pxr::SdfPath& TaskPath() {
 // window. An error names it `what`. Its path, under the task's, is unique
 // per product and slot.
 std::expected<std::unique_ptr<delegate::RenderBuffer>, base::core::Error>
-CreateBuffer(const delegate::RenderProduct& product, std::size_t index,
-             std::size_t slot, std::uint32_t channels, std::string_view what) {
+CreateBuffer(const delegate::RenderProduct& product,
+             base::quantity::ProductIndex index, std::size_t slot,
+             std::uint32_t channels, std::string_view what) {
   auto buffer = std::make_unique<delegate::RenderBuffer>(TaskPath().AppendChild(
       pxr::TfToken(std::format("product{}_{}", index, slot))));
   if (!buffer->Allocate(
@@ -109,7 +112,8 @@ CreateBuffer(const delegate::RenderProduct& product, std::size_t index,
 // that it has no var of, named after their AOV names.
 std::expected<ProductBuffers, base::core::Error> CreateBuffers(
     const delegate::RenderProduct& product,
-    const contract::product::BufferLayout& layout, std::size_t index) {
+    const contract::product::BufferLayout& layout,
+    base::quantity::ProductIndex index) {
   ProductBuffers buffers;
   buffers.reserve(layout.slots.size());
   for (const contract::product::BufferSlot& slot : layout.slots) {
@@ -146,7 +150,7 @@ pxr::HdRenderPassAovBindingVector BindingsOf(
 // The feed of `product`, the `index`th product among those of `passes`. It
 // fails with kInvalidArgument when `passes` has no such product.
 std::expected<contract::pass::PassFeed*, base::core::Error> FeedOf(
-    contract::pass::ProductPasses& passes, std::size_t index,
+    contract::pass::ProductPasses& passes, base::quantity::ProductIndex index,
     const delegate::RenderProduct& product) {
   contract::pass::PassFeed* const UMBRA_NULLABLE feed = passes.FeedOf(index);
   if (feed == nullptr) {
@@ -283,12 +287,13 @@ RenderTask::PrepareAll(FrameInProgress& frame) {
   const std::size_t products = frame.products().size();
   std::vector<device::pipeline::ProductRender> renders;
   renders.reserve(products);
-  for (std::size_t index = 0; index < products; ++index) {
+  const base::quantity::ProductIndex end(static_cast<std::uint32_t>(products));
+  for (base::quantity::ProductIndex index; index < end; ++index) {
     if (auto prepared = Prepare(frame, index); !prepared.has_value()) {
       return std::unexpected(std::move(prepared.error()));
     }
     const device::pipeline::ProductRender* UMBRA_NULLABLE const render =
-        frame.products().at(index).pass->render();
+        frame.products().at(index.Position()).pass->render();
     if (render == nullptr) {
       return std::unexpected(
           base::core::Error(base::core::ErrorCode::kInternal,
@@ -313,7 +318,7 @@ std::expected<void, base::core::Error> RenderTask::FirstResultOf(
 
 std::expected<void, base::core::Error> RenderTask::Bind(
     FrameProduct& into, const delegate::RenderProduct& product,
-    std::size_t index) {
+    base::quantity::ProductIndex index) {
   const contract::product::BufferLayout layout =
       contract::product::LayoutOf(product);
   auto buffers = CreateBuffers(product, layout, index);
@@ -327,9 +332,10 @@ std::expected<void, base::core::Error> RenderTask::Bind(
 }
 
 std::expected<void, base::core::Error> RenderTask::Prepare(
-    FrameInProgress& frame, std::size_t index) {
-  const delegate::RenderProduct& product = frame.settings().products.at(index);
-  FrameProduct& into = frame.products().at(index);
+    FrameInProgress& frame, base::quantity::ProductIndex index) {
+  const delegate::RenderProduct& product =
+      frame.settings().products.at(index.Position());
+  FrameProduct& into = frame.products().at(index.Position());
   if (auto bound = Bind(into, product, index); !bound.has_value()) {
     return bound;
   }
@@ -339,7 +345,7 @@ std::expected<void, base::core::Error> RenderTask::Prepare(
   }
   delegate::RenderPass& pass = *into.pass;
   pass.SetProduct(product, frame.parameters(),
-                  frame.statistics().products.at(index),
+                  frame.statistics().products.at(index.Position()),
                   {.passes = passes_, .index = index, .feed = *feed});
   pass.Execute(into.state, render_tags_);
   if (pass.render() != nullptr) {

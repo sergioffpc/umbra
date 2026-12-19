@@ -28,6 +28,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
 
@@ -48,7 +49,7 @@ DefaultModulePath();
 // One GPU, usable or not.
 struct GpuDevice {
   // The CUDA ordinal: gpu<ordinal> as a render device.
-  int ordinal = 0;
+  base::quantity::CudaOrdinal ordinal{};
   // Whether umbra can render on it, or why not.
   GpuUsability usability = GpuUsability::kUsable;
   // The product name the CUDA runtime gives.
@@ -60,7 +61,7 @@ struct GpuDevice {
   // Its total memory, in bytes.
   std::uint64_t memory_bytes = 0;
   // The NUMA node the GPU is attached to, when the machine says.
-  std::optional<int> numa_node;
+  std::optional<base::quantity::NumaNode> numa_node;
 };
 
 // Every GPU the CUDA runtime sees, and what they run on.
@@ -109,7 +110,7 @@ class UMBRA_OWNER Module {
   // kUnavailable, and the cause, when the GPU cannot be used.
   [[nodiscard]] std::expected<std::unique_ptr<pipeline::Device>,
                               base::core::Error>
-  CreateDevice(int ordinal) const UMBRA_LIFETIMEBOUND;
+  CreateDevice(base::quantity::CudaOrdinal ordinal) const UMBRA_LIFETIMEBOUND;
 
  private:
   // A module that dlopen gave as `handle`. Its entry point returned `api`,

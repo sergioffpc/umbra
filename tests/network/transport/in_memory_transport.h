@@ -50,6 +50,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -128,16 +129,16 @@ class InMemoryNetwork final : public Listener {
       std::chrono::milliseconds timeout) override;
 
  private:
-  // Guards the session ids, the peer's address and port, and the Links that
-  // wait for Accept.
+  // Guards the render node ids, the peer's address and port, and the Links
+  // that wait for Accept.
   std::mutex mutex_;
   // The build of the coordinator node, as the constructor gives it.
   Build coordinator_node_build_ = ThisBuild();
   // The cluster token the coordinator node holds, if any.
   std::optional<ClusterToken> coordinator_node_token_;
-  // The session id of the next render node, counting from 1. The id 0 means
-  // no session.
-  std::uint32_t next_session_ UMBRA_GUARDED_BY(mutex_) = 1;
+  // The id of the next render node, counting from 1. kNoRenderNode, 0, is
+  // no render node's.
+  base::quantity::RenderNodeId next_render_node_ UMBRA_GUARDED_BY(mutex_){1};
   // The address that the coordinator node sees for the next render node.
   std::array<std::uint8_t, 4> peer_address_ UMBRA_GUARDED_BY(mutex_) =
       kLoopback;

@@ -9,6 +9,8 @@ umbra_add_test(
   DEPENDS
   base::bridge::oiio
   base::core
+  base::quantity
+  contract::film
   contract::product
   coordinator::checkpoint
   device::pipeline)

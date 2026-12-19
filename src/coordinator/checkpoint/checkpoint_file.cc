@@ -31,6 +31,8 @@
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/film_value.h"
@@ -161,10 +163,12 @@ std::vector<base::bridge::oiio::ExrAttribute> AttributesOf(
   attributes.push_back({.name = "umbra:resolution", .value = part.resolution});
   attributes.push_back({
       .name = "umbra:samplesPerPixel",
-      .value = IntOf(product.samples_per_pixel),
+      .value = IntOf(product.samples_per_pixel.Value()),
   });
-  attributes.push_back(
-      {.name = "umbra:passes", .value = IntOf(product.ranges.passes())});
+  attributes.push_back({
+      .name = "umbra:passes",
+      .value = IntOf(product.ranges.passes().Value()),
+  });
   attributes.push_back({.name = "umbra:passRanges", .value = part.ranges});
   attributes.push_back({.name = "software", .value = run.software});
   attributes.push_back({.name = "umbra:version", .value = identity.umbra});

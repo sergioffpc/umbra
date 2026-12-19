@@ -34,6 +34,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 
 namespace umbra::base::machine {
 namespace {
@@ -79,8 +80,11 @@ std::expected<void, core::Error> SetMempolicy(
 
 }  // namespace
 
-std::expected<MemoryPolicy, core::Error> BindThreadMemory(int node) {
-  if (node < 0 || std::cmp_greater_equal(node, kMaskBits)) {
+std::expected<MemoryPolicy, core::Error> BindThreadMemory(
+    quantity::NumaNode node) {
+  // The kernel's mask names a node by its bit.
+  const std::int32_t number = std::to_underlying(node);
+  if (number < 0 || std::cmp_greater_equal(number, kMaskBits)) {
     return std::unexpected(core::Error(core::ErrorCode::kInvalidArgument,
                                        std::format("no NUMA node {}", node)));
   }
@@ -90,7 +94,7 @@ std::expected<MemoryPolicy, core::Error> BindThreadMemory(int node) {
     return std::unexpected(got.error());
   }
   MemoryPolicy bound{.mode = MPOL_BIND, .nodes = {}};
-  const auto bit = static_cast<std::size_t>(node);
+  const auto bit = static_cast<std::size_t>(number);
   bound.nodes.at(bit / kWordBits) = std::uint64_t{1} << (bit % kWordBits);
   return SetMempolicy(bound.mode, bound.nodes.data()).transform([&] {
     return before;
@@ -104,10 +108,12 @@ void RestoreThreadMemory(const MemoryPolicy& policy) {
       policy.mode, policy.mode == MPOL_DEFAULT ? nullptr : policy.nodes.data());
 }
 
-std::expected<int, core::Error> NodeOfPage(const void* address) {
+std::expected<quantity::NumaNode, core::Error> NodeOfPage(const void* address) {
+  // With MPOL_F_NODE, the kernel writes the node's number where it would
+  // write the mode.
   int node = 0;
   return GetMempolicy(&node, nullptr, address, MPOL_F_NODE | MPOL_F_ADDR)
-      .transform([&] { return node; });
+      .transform([&] { return quantity::NumaNode{node}; });
 }
 
 }  // namespace umbra::base::machine

@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/identity.h"
 
 namespace umbra::base::machine {
 namespace {
@@ -194,9 +195,9 @@ std::vector<CpuCache> CachesOf(const fs::path& root, int cpu) {
 // The kernel describes no node when the node directory is missing. Then
 // the result is one node 0 with every online CPU. Fails with kUnavailable
 // when the directory exists but cannot be read.
-std::expected<std::map<int, std::vector<int>>, core::Error> NodeCpus(
-    const fs::path& root) {
-  std::map<int, std::vector<int>> nodes;
+std::expected<std::map<quantity::NumaNode, std::vector<int>>, core::Error>
+NodeCpus(const fs::path& root) {
+  std::map<quantity::NumaNode, std::vector<int>> nodes;
   const fs::path directory = root / "sys/devices/system/node";
   // The iterator advances with an error_code. Its plain increment would
   // throw.
@@ -210,7 +211,8 @@ std::expected<std::map<int, std::vector<int>>, core::Error> NodeCpus(
     std::vector<int> cpus =
         ParseCpuList(ReadText(entry->path() / "cpulist").value_or(""));
     if (node.has_value() && !cpus.empty()) {
-      nodes.emplace(static_cast<int>(*node), std::move(cpus));
+      nodes.emplace(quantity::NumaNode{static_cast<std::int32_t>(*node)},
+                    std::move(cpus));
     }
   }
   if (error != std::error_code() &&
@@ -224,7 +226,7 @@ std::expected<std::map<int, std::vector<int>>, core::Error> NodeCpus(
     std::vector<int> online = ParseCpuList(
         ReadText(root / "sys/devices/system/cpu/online").value_or(""));
     if (!online.empty()) {
-      nodes.emplace(0, std::move(online));
+      nodes.emplace(quantity::NumaNode{0}, std::move(online));
     }
   }
   return nodes;
@@ -386,10 +388,10 @@ std::uint64_t MemTotal(const fs::path& meminfo) {
 // Returns the memory of node `node` in bytes: its own meminfo's MemTotal.
 // A node with no meminfo, on a machine with no NUMA in sysfs, gives the
 // machine's.
-std::uint64_t NodeMemory(const fs::path& root, int node) {
+std::uint64_t NodeMemory(const fs::path& root, quantity::NumaNode node) {
   const std::uint64_t memory =
-      MemTotal(root / "sys/devices/system/node" /
-               ("node" + std::to_string(node)) / "meminfo");
+      MemTotal(root / "sys/devices/system/node" / std::format("node{}", node) /
+               "meminfo");
   return memory != 0 ? memory : MemTotal(root / "proc/meminfo");
 }
 
@@ -502,7 +504,8 @@ std::vector<CoreGroup> GroupCores(const CoreMap& core_map,
 // Describes node `node`, whose logical CPUs are `cpus`, not empty.
 // `models` holds the model of each CPU. The node's model is its first
 // CPU's.
-CpuNode ReadNode(const fs::path& root, int node, const std::vector<int>& cpus,
+CpuNode ReadNode(const fs::path& root, quantity::NumaNode node,
+                 const std::vector<int>& cpus,
                  const std::map<int, std::string>& models) {
   const CoreMap core_map = CoreMapOf(root, cpus);
   const std::vector<NodeCore> cores = CoresOf(root, cpus, core_map);
@@ -548,7 +551,7 @@ std::expected<std::vector<CpuNode>, core::Error> ReadCpuNodes(
   if (!read.has_value()) {
     return std::unexpected(read.error());
   }
-  const std::map<int, std::vector<int>>& nodes = *read;
+  const std::map<quantity::NumaNode, std::vector<int>>& nodes = *read;
   if (nodes.empty()) {
     return std::unexpected(core::Error(
         core::ErrorCode::kUnavailable,
@@ -591,7 +594,7 @@ std::string_view CpuVectorIsa() { return "NEON"; }
 
 // Parses the number unsigned. libc++ stores a negative int result through
 // a conversion that changes the sign. The sanitizer builds abort on that.
-std::optional<int> ParseNumaNode(std::string_view text) {
+std::optional<base::quantity::NumaNode> ParseNumaNode(std::string_view text) {
   if (text.ends_with('\n')) {
     text.remove_suffix(1);
   }
@@ -608,7 +611,7 @@ std::optional<int> ParseNumaNode(std::string_view text) {
       value > kLargestNode) {
     return std::nullopt;
   }
-  return static_cast<int>(value);
+  return base::quantity::NumaNode{static_cast<std::int32_t>(value)};
 }
 
 }  // namespace umbra::base::machine

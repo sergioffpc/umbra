@@ -23,6 +23,7 @@ umbra_add_module(
   base::core
   base::diagnostic
   base::math
+  base::quantity
   contract::prim
   contract::product
   device::validation

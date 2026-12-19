@@ -39,6 +39,7 @@
 #include "handshake.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -144,12 +145,13 @@ class InMemoryConnection final : public Connection {
 };
 
 // Makes the greeting of an end of `build`, for a connection of `role` and
-// `session`.
-Greeting MakeGreeting(std::uint32_t role, std::uint32_t session,
+// the render node `render_node`.
+Greeting MakeGreeting(std::uint32_t role,
+                      base::quantity::RenderNodeId render_node,
                       const Build& build) {
   return {
       .role = role,
-      .session = session,
+      .render_node = render_node,
       .build = build,
   };
 }
@@ -200,8 +202,8 @@ std::expected<void, Error> ProveTokens(ConnectionPair& pair, const Ends& ends,
                            kNow);
 }
 
-// Runs the handshake of `pair` from both ends and gives the session id. The
-// steps run in the order that two machines take them:
+// Runs the handshake of `pair` from both ends and gives the render node's
+// id. The steps run in the order that two machines take them:
 //
 // 1. The render node sends its hello.
 // 2. The coordinator node answers with its welcome, or refuses the hello.
@@ -209,9 +211,8 @@ std::expected<void, Error> ProveTokens(ConnectionPair& pair, const Ends& ends,
 // 4. Both ends prove their tokens (ProveTokens).
 //
 // A refusal warns about `peer`, as a coordinator node over TCP does.
-std::expected<std::uint32_t, Error> Handshake(ConnectionPair& pair,
-                                              const Ends& ends,
-                                              const Endpoint& peer) {
+std::expected<base::quantity::RenderNodeId, Error> Handshake(
+    ConnectionPair& pair, const Ends& ends, const Endpoint& peer) {
   if (auto sent =
           SendGreeting(*pair.render_node, MessageKind::kHello, ends.hello);
       !sent.has_value()) {
@@ -229,15 +230,15 @@ std::expected<std::uint32_t, Error> Handshake(ConnectionPair& pair,
       !sent.has_value()) {
     return std::unexpected(sent.error());
   }
-  const auto session = AwaitWelcome(*pair.render_node, ends.hello, kNow);
-  if (!session.has_value()) {
-    return std::unexpected(session.error());
+  const auto render_node = AwaitWelcome(*pair.render_node, ends.hello, kNow);
+  if (!render_node.has_value()) {
+    return std::unexpected(render_node.error());
   }
   if (auto proven = ProveTokens(pair, ends, *hello, peer);
       !proven.has_value()) {
     return std::unexpected(proven.error());
   }
-  return session;
+  return render_node;
 }
 
 }  // namespace
@@ -268,11 +269,12 @@ std::expected<Link, Error> InMemoryNetwork::ConnectAs(
   const std::scoped_lock lock(mutex_);
   ++render_nodes_;
   const Endpoint peer{.address = peer_address_, .port = render_nodes_};
-  const Greeting hello = MakeGreeting(kControlRole, 0, build);
+  const Greeting hello =
+      MakeGreeting(kControlRole, base::quantity::kNoRenderNode, build);
   const Greeting welcome =
-      MakeGreeting(kControlRole, next_session_, coordinator_node_build_);
+      MakeGreeting(kControlRole, next_render_node_, coordinator_node_build_);
   ConnectionPair control = MakeConnectionPair();
-  const auto session =
+  const auto render_node =
       Handshake(control,
                 {
                     .hello = hello,
@@ -281,17 +283,18 @@ std::expected<Link, Error> InMemoryNetwork::ConnectAs(
                     .coordinator_node_token = coordinator_node_token_,
                 },
                 peer);
-  if (!session.has_value()) {
-    return std::unexpected(session.error());
+  if (!render_node.has_value()) {
+    return std::unexpected(render_node.error());
   }
-  ++next_session_;
+  next_render_node_ =
+      base::quantity::RenderNodeId{std::to_underlying(next_render_node_) + 1};
   accepted_.push_back({
-      .session = *session,
+      .render_node = *render_node,
       .peer = peer,
       .control = std::move(control.coordinator_node),
   });
   return Link{
-      .session = *session,
+      .render_node = *render_node,
       .peer = coordinator_node,
       .control = std::move(control.render_node),
   };

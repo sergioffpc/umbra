@@ -302,29 +302,32 @@ Checked CheckPrototypes(const contract::prim::PrototypeChanges& changes,
   return {};
 }
 
-// Checks that `prototype`, at `index`, reads only materials of `materials`.
-Checked CheckReadsHeld(const PrototypeRecord& prototype, std::size_t index,
+// Checks that `prototype`, held as `key`, reads only materials of
+// `materials`.
+Checked CheckReadsHeld(const PrototypeRecord& prototype,
+                       contract::prim::PrototypeId key,
                        const Materials& materials) {
   for (const contract::prim::MaterialId material : prototype.materials) {
     if (!materials.Contains(material)) {
       return Inconsistent(
           std::format("prototype {} ({}): reads material {}, "
                       "not held",
-                      index, prototype.path, std::to_underlying(material)));
+                      std::to_underlying(key), prototype.path,
+                      std::to_underlying(material)));
     }
   }
   return {};
 }
 
-// Checks that `light`, at `index`, is guided only by portals of `lights`.
-Checked CheckPortalsHeld(const LightRecord& light, std::size_t index,
+// Checks that `light`, held as `key`, is guided only by portals of `lights`.
+Checked CheckPortalsHeld(const LightRecord& light, contract::prim::LightId key,
                          const Lights& lights) {
   for (const contract::prim::LightId portal : light.portals) {
     const LightRecord* held = lights.Find(portal);
     if (held == nullptr || held->shape != kPortalShape) {
-      return Inconsistent(
-          std::format("light {} ({}): its portal {} is not a portal held",
-                      index, light.path, std::to_underlying(portal)));
+      return Inconsistent(std::format(
+          "light {} ({}): its portal {} is not a portal held",
+          std::to_underlying(key), light.path, std::to_underlying(portal)));
     }
   }
   return {};
@@ -336,9 +339,8 @@ Checked CheckHeldPortals(const State& state) {
   Checked checked;
   state.lights.ForEach(
       [&](contract::prim::LightId key, const LightRecord& light) {
-        checked = checked.and_then([&] {
-          return CheckPortalsHeld(light, std::to_underlying(key), state.lights);
-        });
+        checked = checked.and_then(
+            [&] { return CheckPortalsHeld(light, key, state.lights); });
       });
   return checked;
 }
@@ -349,9 +351,8 @@ Checked CheckHeldReferences(const State& state) {
   Checked checked;
   state.prototypes.ForEach(
       [&](contract::prim::PrototypeId key, const PrototypeRecord& held) {
-        checked = checked.and_then([&] {
-          return CheckReadsHeld(held, std::to_underlying(key), state.materials);
-        });
+        checked = checked.and_then(
+            [&] { return CheckReadsHeld(held, key, state.materials); });
       });
   return checked;
 }

@@ -68,6 +68,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -199,9 +200,10 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
       device::pipeline::Device& device) override;
   // The ProductEvents overrides. Each tells the product's render pass.
   // Finished also keeps how the product ended.
-  void Started(std::size_t index) override;
-  void Oldest(std::size_t index) override;
-  void Finished(std::size_t index, device::pipeline::ProductEnd end,
+  void Started(base::quantity::ProductIndex product) override;
+  void Oldest(base::quantity::ProductIndex product) override;
+  void Finished(base::quantity::ProductIndex product,
+                device::pipeline::ProductEnd end,
                 std::chrono::steady_clock::time_point returned) override;
 
  private:

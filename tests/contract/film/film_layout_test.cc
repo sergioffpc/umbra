@@ -26,6 +26,7 @@
 #include <optional>
 #include <span>
 
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 
@@ -47,6 +48,12 @@ product::FrameParameters FrameOf(const product::PixelWindow& window,
   frame.image.window = window;
   frame.vars = vars;
   return frame;
+}
+
+// The counts of an update: `before` samples in the mean, `batch` more.
+PassCounts Counts(std::uint32_t before, std::uint32_t batch) {
+  return {.before = base::quantity::SampleCount(before),
+          .batch = base::quantity::SampleCount(batch)};
 }
 
 // The film's layout for `frame`. It fails the test when there is none.
@@ -102,13 +109,12 @@ TEST(PlanFilmTest, CountsAtMostTheSamplesAFloatHoldsExactly) {
   product::FrameParameters frame = FrameOf({.x_end = 2, .y_end = 2}, vars);
   frame.samples_per_pixel = kMostSamplesCounted;
   EXPECT_TRUE(PlanFilm(frame).has_value());
-  frame.samples_per_pixel += 1;
+  frame.samples_per_pixel += base::quantity::SampleCount(1);
   EXPECT_FALSE(PlanFilm(frame).has_value());
-  EXPECT_EQ(SamplesOf(static_cast<float>(kMostSamplesCounted)),
-            kMostSamplesCounted);
+  EXPECT_EQ(SamplesOf(CountOf(kMostSamplesCounted)), kMostSamplesCounted);
   EXPECT_EQ(SamplesOf(1e30F), kMostSamplesCounted);
-  EXPECT_EQ(SamplesOf(-3.0F), 0U);
-  EXPECT_EQ(SamplesOf(std::nanf("")), 0U);
+  EXPECT_EQ(SamplesOf(-3.0F), base::quantity::SampleCount(0));
+  EXPECT_EQ(SamplesOf(std::nanf("")), base::quantity::SampleCount(0));
 }
 
 // An empty window takes no floats. A window whose end lies before its
@@ -148,7 +154,7 @@ TEST(PixelIndexTest, CountsRowByRowFromTheWindowsTopLeft) {
 // With n = 0, the mean is the batch's mean, whatever the film held before.
 // This holds even for an infinite depth or a NaN left by another product.
 TEST(UpdateMeanTest, IsTheBatchsMeanOverNoSample) {
-  const PassCounts first{.before = 0, .batch = 4};
+  const PassCounts first = Counts(0, 4);
   EXPECT_EQ(UpdateMean(-7.0F, 0.25F, first), 0.25F);
   EXPECT_EQ(UpdateMean(kInfinite, 0.25F, first), 0.25F);
   EXPECT_EQ(UpdateMean(std::nanf(""), 0.25F, first), 0.25F);
@@ -157,14 +163,14 @@ TEST(UpdateMeanTest, IsTheBatchsMeanOverNoSample) {
 // A batch of m samples weighs m / (n + m). 1 sample of mean 4 and 3 of
 // mean 0 average to 1. 3 samples of mean 4 and 1 of mean 0 average to 3.
 TEST(UpdateMeanTest, WeighsTheBatchByItsSamples) {
-  EXPECT_EQ(UpdateMean(4.0F, 0.0F, {.before = 1, .batch = 3}), 1.0F);
-  EXPECT_EQ(UpdateMean(4.0F, 0.0F, {.before = 3, .batch = 1}), 3.0F);
-  EXPECT_EQ(UpdateMean(2.0F, 6.0F, {.before = 2, .batch = 2}), 4.0F);
+  EXPECT_EQ(UpdateMean(4.0F, 0.0F, Counts(1, 3)), 1.0F);
+  EXPECT_EQ(UpdateMean(4.0F, 0.0F, Counts(3, 1)), 3.0F);
+  EXPECT_EQ(UpdateMean(2.0F, 6.0F, Counts(2, 2)), 4.0F);
 }
 
 // An empty batch, m = 0, leaves the mean as it is, whatever its value.
 TEST(UpdateMeanTest, KeepsTheMeanForAnEmptyBatch) {
-  EXPECT_EQ(UpdateMean(2.0F, 9.0F, {.before = 5, .batch = 0}), 2.0F);
+  EXPECT_EQ(UpdateMean(2.0F, 9.0F, Counts(5, 0)), 2.0F);
 }
 
 // A constant stays exactly constant over many updates, as an alpha of 1
@@ -172,7 +178,7 @@ TEST(UpdateMeanTest, KeepsTheMeanForAnEmptyBatch) {
 TEST(UpdateMeanTest, KeepsAConstantExact) {
   float mean = 1.0F;
   for (std::uint32_t before = 1; before < 100; before += 3) {
-    mean = UpdateMean(mean, 1.0F, {.before = before, .batch = 3});
+    mean = UpdateMean(mean, 1.0F, Counts(before, 3));
   }
   EXPECT_EQ(mean, 1.0F);
 }
@@ -180,10 +186,9 @@ TEST(UpdateMeanTest, KeepsAConstantExact) {
 // The mean is infinite once one sample is infinite. A depth is infinite
 // once any ray misses, whichever batch missed.
 TEST(UpdateMeanTest, StaysInfiniteOnceASampleIs) {
-  EXPECT_EQ(UpdateMean(kInfinite, 2.0F, {.before = 4, .batch = 4}), kInfinite);
-  EXPECT_EQ(UpdateMean(2.0F, kInfinite, {.before = 4, .batch = 4}), kInfinite);
-  EXPECT_EQ(UpdateMean(kInfinite, kInfinite, {.before = 4, .batch = 4}),
-            kInfinite);
+  EXPECT_EQ(UpdateMean(kInfinite, 2.0F, Counts(4, 4)), kInfinite);
+  EXPECT_EQ(UpdateMean(2.0F, kInfinite, Counts(4, 4)), kInfinite);
+  EXPECT_EQ(UpdateMean(kInfinite, kInfinite, Counts(4, 4)), kInfinite);
 }
 
 }  // namespace

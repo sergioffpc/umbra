@@ -52,9 +52,12 @@
 #include "umbra/base/bridge/usd/usd.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
@@ -73,18 +76,19 @@ class NoPasses final : public contract::pass::ProductPasses,
                        contract::product::FilmSchedule {
  public:
   [[nodiscard]] contract::pass::PassFeed* FeedOf(
-      std::size_t /*index*/) override {
+      base::quantity::ProductIndex /*product*/) override {
     return this;
   }
   [[nodiscard]] contract::product::FilmSchedule& Rendering(
-      std::size_t /*index*/, contract::pass::PartialFilms& /*films*/) override {
+      base::quantity::ProductIndex /*product*/,
+      contract::pass::PartialFilms& /*films*/) override {
     return *this;
   }
-  void Finished(std::size_t /*index*/) override {}
+  void Finished(base::quantity::ProductIndex /*product*/) override {}
 
  private:
   [[nodiscard]] contract::film::PassBatch Take(
-      std::uint32_t /*size*/) override {
+      base::quantity::PassCount /*size*/) override {
     return {};
   }
   void AfterBatch() override {}
@@ -133,14 +137,16 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
   for (auto _ : state) {
     // Each session takes a fresh device. A device that holds a scene's
     // prims refuses them again.
-    device::cpu::CpuDevice device(0);
+    device::cpu::CpuDevice device(base::quantity::NumaNode{0});
     device::pipeline::Device* const devices[] = {&device};
     auto session = OpenSession(path.string(), options, devices);
     if (!session.has_value()) {
       state.SkipWithError(std::string(session.error().message()));
       return;
     }
-    if (auto started = (*session)->StartFrame(0, 1.0); !started.has_value()) {
+    if (auto started =
+            (*session)->StartFrame(base::quantity::FrameIndex(0), 1.0);
+        !started.has_value()) {
       state.SkipWithError(std::string(started.error().message()));
       return;
     }

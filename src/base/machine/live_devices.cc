@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -17,6 +16,7 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
 
 namespace umbra::base::machine {
 namespace {
@@ -35,7 +35,7 @@ Board& TheBoard() {
 
 }  // namespace
 
-void PostLiveDevices(std::uint32_t node_number, std::string_view node,
+void PostLiveDevices(quantity::RenderNodeId render_node, std::string_view node,
                      std::span<const NamedFigures> devices,
                      std::chrono::steady_clock::time_point heard) {
   Board& board = TheBoard();
@@ -44,12 +44,12 @@ void PostLiveDevices(std::uint32_t node_number, std::string_view node,
   for (const NamedFigures& device : devices) {
     const auto earlier =
         std::ranges::find_if(board.devices, [&](const LiveDevice& posted) {
-          return posted.node_number == node_number &&
+          return posted.render_node == render_node &&
                  posted.named.device == device.device;
         });
     heard_devices.push_back({
         .node = std::string(node),
-        .node_number = node_number,
+        .render_node = render_node,
         .named = device,
         .heard = heard,
         .before = earlier == board.devices.end()
@@ -60,18 +60,18 @@ void PostLiveDevices(std::uint32_t node_number, std::string_view node,
                         }),
     });
   }
-  std::erase_if(board.devices, [node_number](const LiveDevice& device) {
-    return device.node_number == node_number;
+  std::erase_if(board.devices, [render_node](const LiveDevice& device) {
+    return device.render_node == render_node;
   });
   board.devices.insert(board.devices.end(), heard_devices.begin(),
                        heard_devices.end());
 }
 
-void ForgetLiveDevices(std::uint32_t node_number) {
+void ForgetLiveDevices(quantity::RenderNodeId render_node) {
   Board& board = TheBoard();
   const std::scoped_lock lock(board.mutex);
-  std::erase_if(board.devices, [node_number](const LiveDevice& device) {
-    return device.node_number == node_number;
+  std::erase_if(board.devices, [render_node](const LiveDevice& device) {
+    return device.render_node == render_node;
   });
 }
 

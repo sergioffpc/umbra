@@ -69,6 +69,8 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/identity.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -87,7 +89,7 @@ struct DeviceRow {
   std::optional<contract::metric::DeviceKind> kind;
   // The device's share of the render node's passes, as its figures split
   // them.
-  std::uint64_t passes = 0;
+  base::quantity::PassTotal passes;
   // Those passes as a whole percentage of the render's passes.
   std::uint64_t percent_of_render = 0;
   // The device's time in the render. See the file description.
@@ -105,17 +107,17 @@ struct DeviceRow {
 // One render node over the run.
 struct RenderNodeRow {
   // The render node's number in the run, as the coordinator node names it.
-  std::uint32_t number = 0;
+  base::quantity::RenderNodeId number = base::quantity::kNoRenderNode;
   // The render node's host, as the coordinator node names it.
   std::string host;
   // The passes folded from the render node's films, over every frame.
-  std::uint64_t passes = 0;
+  base::quantity::PassTotal passes;
   // Those passes as a whole percentage of the render's passes.
   std::uint64_t percent = 0;
   // The render node's time in the render. See the file description.
   contract::metric::PhaseTime render{};
   // The frames the render node sent figures of.
-  std::uint32_t frames_with_figures = 0;
+  base::quantity::FrameCount frames_with_figures;
   // The render node's mean sync per frame, over the frames with figures.
   // Zero without any.
   contract::metric::PhaseTime sync{};
@@ -156,7 +158,7 @@ struct RenderNodeRow {
 // The cluster map of a run.
 struct ClusterMap {
   // The render's passes: those folded from every render node's films.
-  std::uint64_t passes = 0;
+  base::quantity::PassTotal passes;
   // Every render node that takes part in a frame, in the order each first
   // takes part.
   std::vector<RenderNodeRow> render_nodes;

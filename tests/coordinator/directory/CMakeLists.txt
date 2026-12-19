@@ -10,6 +10,7 @@ umbra_add_test(
   run_directory_test.cc
   DEPENDS
   base::core
+  base::quantity
   contract::product
   coordinator::checkpoint
   coordinator::directory)

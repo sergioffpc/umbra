@@ -22,6 +22,7 @@
 #include "fixtures/scenes.h"
 #include "micro.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/pipeline/device.h"
@@ -134,7 +135,7 @@ std::expected<RenderFigures, base::core::Error> MeasureOnce(
     return found->second;
   }
   std::chrono::steady_clock::duration rendered{};
-  contract::pass::BatchLog recorded(frame.samples_per_pixel);
+  contract::pass::BatchLog recorded(frame.samples_per_pixel.Value());
   if (auto time = TimeRender(device, frame, film, recorded); time.has_value()) {
     rendered += *time;
   } else {
@@ -210,7 +211,8 @@ void RenderThroughput(benchmark::State& state, Device& device) {
       .shutter = {},
       .camera = contract::prim::CameraId{0},
       .image = image,
-      .samples_per_pixel = static_cast<std::uint32_t>(state.range(kPasses)),
+      .samples_per_pixel = base::quantity::SampleCount(
+          static_cast<std::uint32_t>(state.range(kPasses))),
       .vars = std::span(all_vars).first(
           static_cast<std::size_t>(state.range(kVars))),
   };
@@ -234,12 +236,12 @@ void RenderThroughput(benchmark::State& state, Device& device) {
     state.SetIterationTime(Seconds(*time));
   }
 
-  state.counters["samples"] =
-      benchmark::Counter(static_cast<double>(pixels) *
-                             static_cast<double>(frame.samples_per_pixel),
-                         benchmark::Counter::kIsIterationInvariantRate);
+  state.counters["samples"] = benchmark::Counter(
+      static_cast<double>(pixels) *
+          static_cast<double>(frame.samples_per_pixel.Value()),
+      benchmark::Counter::kIsIterationInvariantRate);
   state.counters["passes"] =
-      benchmark::Counter(static_cast<double>(frame.samples_per_pixel));
+      benchmark::Counter(static_cast<double>(frame.samples_per_pixel.Value()));
   state.counters["batches"] =
       benchmark::Counter(static_cast<double>(figures->batches));
   state.counters["allocs_per_batch"] = benchmark::Counter(

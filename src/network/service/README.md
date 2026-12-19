@@ -11,7 +11,7 @@ speaks the messages of `protocol`. It depends on these modules:
 
 - `transport` and `protocol`, of `network`;
 - `film`, `pass`, `product`, `metric` and `provenance`, of `contract`;
-- `core`, `diagnostic`, `machine` and `thread`, of `base`.
+- `core`, `quantity`, `diagnostic`, `machine` and `thread`, of `base`.
 
 A render node joins with the stage identity of `provenance`. The module
 holds no Hydra, and includes nothing of `render` or `device`. The stage a

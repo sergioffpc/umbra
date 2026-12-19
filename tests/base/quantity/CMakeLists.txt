@@ -9,7 +9,9 @@ umbra_add_test(
   SOURCES
   apportion_test.cc
   fraction_test.cc
+  identity_test.cc
   index_test.cc
+  numbered_test.cc
   quantity_format_test.cc
   quantity_test.cc
   wrapping_test.cc

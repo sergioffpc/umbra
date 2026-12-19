@@ -35,6 +35,7 @@
 
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -125,7 +126,8 @@ class LoggedStage final : public NodeStage {
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
-      std::uint32_t /*number*/, std::optional<double> time_code) override {
+      base::quantity::FrameIndex /*number*/,
+      std::optional<double> time_code) override {
     synced_ = static_cast<std::uint32_t>(time_code.value_or(0.0));
     log_->Add(std::format("sync {}", synced_));
     // The figures name the frame they are of. A sync of frame N counts
@@ -169,13 +171,14 @@ class LoggedStage final : public NodeStage {
     // 0.25 s of those 2 s.
     contract::metric::ProductStatistics& product =
         figures_[rendering_].products.emplace_back();
-    product.render.devices = {{.name = "cpu0",
-                               .passes = 10 + rendering_,
-                               .batches = 7,
-                               .batch_time = contract::metric::PhaseTime(0.25),
-                               .time = contract::metric::PhaseTime(2.0),
-                               .waiting = contract::metric::PhaseTime(0.25),
-                               .dropped_samples = 0}};
+    product.render.devices = {
+        {.name = "cpu0",
+         .passes = base::quantity::PassCount(10 + rendering_),
+         .batches = 7,
+         .batch_time = contract::metric::PhaseTime(0.25),
+         .time = contract::metric::PhaseTime(2.0),
+         .waiting = contract::metric::PhaseTime(0.25),
+         .dropped_samples = 0}};
     finished_ = rendering_;
     return {};
   }
@@ -295,7 +298,7 @@ transport::Link Admit(transport::InMemoryNetwork& network,
   protocol::RunMessage run{.scene = "/scene.usda",
                            .settings = "/Render/final",
                            .time_codes = {},
-                           .current_frame = 0};
+                           .current_frame = base::quantity::FrameIndex(0)};
   for (std::uint32_t frame = 0; frame < frames; ++frame) {
     run.time_codes.emplace_back(frame);
   }
@@ -310,7 +313,7 @@ void Announce(transport::Connection& connection, std::uint32_t frame,
               std::vector<std::string> products) {
   ASSERT_TRUE(protocol::Send(connection,
                              protocol::FrameAnnouncement{
-                                 .frame = frame,
+                                 .frame = base::quantity::FrameIndex(frame),
                                  .time_code = frame,
                                  .products = std::move(products),
                              })
@@ -334,7 +337,7 @@ TEST(RenderNodeFramesTest,
   const auto committed =
       protocol::ReadCommitted(Expect(connection, MessageKind::kCommitted));
   ASSERT_TRUE(committed.has_value());
-  EXPECT_EQ(committed->frame, 0U);
+  EXPECT_EQ(committed->frame.Value(), 0U);
 
   // Frame 0 renders until the gate opens. Frame 1 syncs meanwhile, and
   // waits for its announcement to commit.
@@ -350,7 +353,7 @@ TEST(RenderNodeFramesTest,
   const auto next =
       protocol::ReadCommitted(Expect(connection, MessageKind::kCommitted));
   ASSERT_TRUE(next.has_value());
-  EXPECT_EQ(next->frame, 1U);
+  EXPECT_EQ(next->frame.Value(), 1U);
   ASSERT_TRUE(link.control->Send(MessageKind::kEnd, {}).has_value());
   Expect(connection, MessageKind::kFigures);
   connection.Close();
@@ -383,7 +386,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   const auto first =
       protocol::ReadFigures(Expect(connection, MessageKind::kFigures));
   ASSERT_TRUE(first.has_value()) << first.error().message();
-  EXPECT_EQ(first->frame, 0U);
+  EXPECT_EQ(first->frame.Value(), 0U);
   ASSERT_TRUE(first->load.has_value());
   EXPECT_EQ(first->load->prims, 42U);
   EXPECT_EQ(first->sync.prims, 100U);
@@ -394,7 +397,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_EQ(cpu0.fit, contract::metric::CommitFit::kFits);
   EXPECT_EQ(cpu0.commit.held_bytes, 1000U);
   ASSERT_EQ(cpu0.products.size(), 1U);
-  EXPECT_EQ(cpu0.products.front().passes, 10U);
+  EXPECT_EQ(cpu0.products.front().passes.Value(), 10U);
   EXPECT_EQ(cpu0.products.front().batches, 7U);
   EXPECT_EQ(cpu0.products.front().batch_time,
             contract::metric::PhaseTime(0.25));
@@ -403,7 +406,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_GE(cpu0.waiting, contract::metric::PhaseTime(0.25));
   // cpu1 renders nothing of frame 0.
   ASSERT_EQ(first->devices.at(1).products.size(), 1U);
-  EXPECT_EQ(first->devices.at(1).products.front().passes, 0U);
+  EXPECT_EQ(first->devices.at(1).products.front().passes.Value(), 0U);
   EXPECT_GT(first->peak_rss_bytes, 0U);
 
   Expect(connection, MessageKind::kCommitted);
@@ -412,7 +415,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   const auto last =
       protocol::ReadFigures(Expect(connection, MessageKind::kFigures));
   ASSERT_TRUE(last.has_value()) << last.error().message();
-  EXPECT_EQ(last->frame, 1U);
+  EXPECT_EQ(last->frame.Value(), 1U);
   EXPECT_FALSE(last->load.has_value());
   EXPECT_EQ(last->sync.prims, 101U);
   EXPECT_EQ(last->commit, contract::metric::PhaseTime(1.5));

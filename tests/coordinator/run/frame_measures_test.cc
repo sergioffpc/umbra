@@ -69,13 +69,13 @@ TEST_F(FrameMeasuresTest, ASlowedDownDeviceCountsTheTimeSinceTheBeatBefore) {
   const network::protocol::PassBlock first = node.AskProduct(0);
   run.clock().Advance(milliseconds(3000));
   node.BeatWith(0, {SlowedBy(base::machine::Slowdown::kThermal)});
-  node.SendFilm(0, first.passes.first, first.passes.end);
+  node.SendFilm(0, first.passes);
   run.clock().Advance(milliseconds(2000));
   node.BeatWith(0, {SlowedBy(base::machine::Slowdown::kNone)});
   const network::protocol::PassBlock second = node.AskProduct(0);
   run.clock().Advance(milliseconds(4000));
   node.BeatWith(0, {SlowedBy(base::machine::Slowdown::kPower)});
-  node.SendFilm(0, second.passes.first, second.passes.end);
+  node.SendFilm(0, second.passes);
   EXPECT_TRUE(node.NextBlock().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
 
@@ -103,7 +103,7 @@ TEST_F(FrameMeasuresTest, ADeviceThatCannotTellHasNoSlowdowns) {
   const network::protocol::PassBlock block = node.AskProduct(0);
   run.clock().Advance(milliseconds(1000));
   node.BeatWith(0, {SlowedBy(std::nullopt)});
-  node.SendFilm(0, block.passes.first, block.passes.end);
+  node.SendFilm(0, block.passes);
   EXPECT_TRUE(node.NextBlock().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
 

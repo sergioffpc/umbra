@@ -35,6 +35,7 @@
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/denoiser.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -53,12 +54,15 @@ class FilmRelease {
   // Nothing held.
   FilmRelease() = default;
   // The product films of `products` products, held until freed.
-  explicit FilmRelease(std::size_t products) : held_(products, Films::kHeld) {}
+  explicit FilmRelease(base::quantity::ProductCount products)
+      : held_(products.Value(), Films::kHeld) {}
 
   // Whether the product film of the `index`th product is free.
-  [[nodiscard]] bool IsFree(std::size_t index) const UMBRA_EXCLUDES(mutex_) {
+  [[nodiscard]] bool IsFree(base::quantity::ProductIndex index) const
+      UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    return index >= held_.size() || held_.at(index) == Films::kFree;
+    return index.Position() >= held_.size() ||
+           held_.at(index.Position()) == Films::kFree;
   }
 
   // Whether every product film is free, so every product of the frame is
@@ -71,15 +75,15 @@ class FilmRelease {
 
   // Frees the product film of the `index`th product of the frame, which
   // must be held.
-  void Free(std::size_t index) UMBRA_EXCLUDES(mutex_) {
+  void Free(base::quantity::ProductIndex index) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    UMBRA_ASSERT(index < held_.size(),
+    UMBRA_ASSERT(index.Position() < held_.size(),
                  "a write frees the films of its own frame's products only");
-    UMBRA_ASSERT(held_.at(index) == Films::kHeld,
+    UMBRA_ASSERT(held_.at(index.Position()) == Films::kHeld,
                  "a write frees a product film once, as its file is "
                  "written: freed before, the next frame would fold into "
                  "films not yet in their file");
-    held_.at(index) = Films::kFree;
+    held_.at(index.Position()) = Films::kFree;
   }
 
  private:
@@ -93,7 +97,7 @@ class FilmRelease {
 // Which frame a write writes, and how its files are stamped.
 struct WrittenFrame {
   // The frame's number in the run.
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
   // The frame's time code. None for the default time.
   std::optional<double> time_code;
   // The stage's timeCodesPerSecond.

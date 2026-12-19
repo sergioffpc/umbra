@@ -17,6 +17,7 @@
 #include <cstdint>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/render/backend/camera/camera_rays.h"
@@ -83,13 +84,13 @@ struct LaunchParams {
   contract::product::PixelWindow window;
   // The frame's number in the run. The samples are drawn by it
   // (contract::product::FrameParameters).
-  std::uint32_t frame = 0;
+  base::quantity::FrameIndex frame;
   // The passes of the batch. Each pixel draws one sample per pass.
   contract::film::PassBatch passes{};
   // The passes the device film holds before the batch. When it is 0, every
   // pixel's count is 0, whatever the count plane holds (see AccumulatePixel
   // in include/umbra/render/backend/pixel/accumulation.h).
-  std::uint32_t rendered = 0;
+  base::quantity::PassCount rendered;
   // The samples the launch drops as not finite, an unsigned long long that
   // the threads add to atomically. The host zeroes it before each launch,
   // and reads it after (include/umbra/render/backend/integrator/pixel_sums.h).
