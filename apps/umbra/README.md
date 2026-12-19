@@ -333,6 +333,12 @@ The two processes share no memory. They talk over TCP on the machine's
 loopback, as the render nodes of a cluster talk over the network (see
 [Clusters](#clusters)).
 
+On a terminal, the coordinator node alone writes while the progress shows.
+Its render node writes through it, over a pipe: the coordinator node shows
+each of the render node's lines above the progress lines. Off a terminal,
+and with `-q`, nothing is drawn in place, and both processes write on the
+same stderr.
+
 ## Rendering a range of frames
 
 ```sh
@@ -724,8 +730,9 @@ cancelled or fails. While it runs, each signal has one meaning:
 
 The coordinator node alone acts on these signals. A terminal sends Ctrl-C and
 Ctrl-Z to both processes, but the render node that `umbra render` starts
-ignores them. The frames written before the frame in progress stay either
-way.
+ignores them. Ctrl-\ ends both. The coordinator node writes its stacks on
+the terminal first, and its render node writes its own after it. The frames
+written before the frame in progress stay either way.
 
 Frames render one after another. So one frame is in progress at a time,
 from its start until every sample of it is rendered. The frame before it

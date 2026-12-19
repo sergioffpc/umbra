@@ -942,11 +942,27 @@ The child is the render node, and it behaves as follows:
   Those signals reach the coordinator node too. The coordinator node alone
   decides whether the run suspends or cancels. It tells this render node as
   it tells any other.
-- It writes on the inherited stderr what a standalone render node writes,
-  each line in one `write(2)`. It writes no progress, which the
-  coordinator node shows.
-- It ends when its connection closes, and the coordinator node reaps it. A
-  child that dies is a render node lost.
+- It writes what a standalone render node writes, each line in one
+  `write(2)`. It writes no progress, which the coordinator node shows.
+- It writes through the coordinator node, when that one draws its progress
+  on a terminal. One process alone can keep lines drawn in place: a second
+  writer moves the cursor under them. So the parent opens a pipe before the
+  fork, which starts no thread. The child makes it its stderr, and its
+  writer finds no terminal. After the fork, a thread of the parent
+  (`stderr-relay`) reads the pipe. It writes each whole line above the
+  progress lines, as the parent's own diagnostics (`stderr_relay.h`).
+  Everything on the child's stderr takes that way: a library's messages,
+  the crash report and SIGUSR1's thread stacks too. Off a terminal, and
+  with `-q`, the child inherits the parent's stderr.
+- It keeps the terminal open for SIGQUIT's thread stacks. Ctrl-\ ends the
+  coordinator node too, which then relays nothing. The child waits for it
+  to end, five seconds at most, then writes on the terminal itself.
+- It ignores SIGPIPE when its stderr is the pipe. A write there fails once
+  the coordinator node is gone, and the text is dropped. The child still
+  ends on its lost connection.
+- It ends when its connection closes, and the coordinator node reaps it.
+  The coordinator node then writes what the pipe still holds, so the
+  child's last lines show. A child that dies is a render node lost.
 
 A child that ends before it joins closes no connection the coordinator node
 holds. That happens when it cannot reach the coordinator node or create its
@@ -2094,7 +2110,10 @@ follows:
 
 SIGUSR1 writes the stacks of every thread on stderr, and umbra carries on.
 SIGQUIT (Ctrl-\) writes the same, then dies of the signal
-([0033](adr/0033-diagnostic-signals-are-handled-in-process.md)). `main`
+([0033](adr/0033-diagnostic-signals-are-handled-in-process.md)). The
+render node that `umbra render` forks may write through its coordinator
+node. Its SIGQUIT report then goes to the terminal itself
+([A render](#a-render)). `main`
 installs this handler beside the crash report's. Both write their frames
 and objects alike (`stack_trace.h`). A thread can unwind only its own
 stack, so the report takes these steps:

@@ -34,12 +34,29 @@
 // `umbra render` runs the same render node in the child of its fork
 // (apps/umbra/commands/render.h). The child gets its coordinator node's
 // loopback endpoint instead of a cluster to search. The child differs in
-// three ways:
+// four ways:
 // - it ignores the terminal's signals, which its coordinator node alone acts
 //   on;
-// - it shows no progress, since its coordinator node shows the progress on the
-//   same terminal;
+// - it shows no progress, since its coordinator node shows the run's;
+// - it writes through its coordinator node, when that one draws its
+//   progress on a terminal;
 // - it ends when its run ends, as its connection closes.
+//
+// Writing through the coordinator node keeps one writer on the terminal
+// (apps/umbra/stderr_output.h). The child's stderr is then the write end of
+// a pipe that its coordinator node relays (apps/umbra/stderr_relay.h):
+// - Everything the child writes on stderr takes the pipe: its log lines, a
+//   library's own messages, a broken assertion, the crash report and
+//   SIGUSR1's thread stacks.
+// - The child finds no terminal, so its lines carry no cursor movement.
+// - SIGQUIT's thread stacks go to the terminal itself, which the child
+//   keeps open for them (apps/umbra/thread_stacks.h). Ctrl-\ ends the
+//   coordinator node too, which then relays nothing.
+// - The child ignores SIGPIPE. Once its coordinator node is gone, a write
+//   on stderr fails, and the text is dropped. The child still ends on its
+//   lost connection, as it does with any stderr.
+//
+// Off a terminal, and with -q, the child keeps the stderr it inherits.
 //
 // 1. Check the options and initialize the libraries. Resolve the devices
 //    (apps/umbra/devices.h), show them unless -q, and open the mDNS
@@ -96,17 +113,22 @@ int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command);
 // - `devices`, the devices to render on, written as --devices writes them;
 // - `coordinator_node`, the coordinator node's endpoint on the loopback;
 // - `token`, the parent's cluster token, if any
-//   (include/umbra/network/transport/token.h).
+//   (include/umbra/network/transport/token.h);
+// - `relayed_stderr`, the write end of the pipe that the parent relays, if
+//   any. The child takes it as its stderr, and closes the descriptor given.
+//   Without it, the child keeps the stderr it inherits.
 //
-// The child ignores SIGINT, SIGTERM and SIGTSTP, and hides the progress.
-// It names oneTBB's pool threads, and initializes the libraries. Then it
-// connects, and serves the one run until its connection closes. The parent
-// shows the child's devices. Returns the child's exit status, which is
-// success only when the run ends.
+// The child first writes through its parent, when given the pipe. It
+// ignores SIGINT, SIGTERM and SIGTSTP, and hides the progress. It names
+// oneTBB's pool threads, and initializes the libraries. Then it connects,
+// and serves the one run until its connection closes. The parent shows the
+// child's devices. Returns the child's exit status, which is success only
+// when the run ends.
 int ServeForkedRenderNode(
     std::string_view devices,
     const network::transport::Endpoint& coordinator_node,
-    const std::optional<network::transport::ClusterToken>& token);
+    const std::optional<network::transport::ClusterToken>& token,
+    std::optional<int> relayed_stderr);
 
 }  // namespace umbra::commands
 

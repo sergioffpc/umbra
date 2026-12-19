@@ -91,11 +91,12 @@ namespace umbra {
 inline constexpr std::size_t kMaxFrames = 64;
 
 // The text of a report, collected in a fixed buffer. The buffer is written
-// to stderr when full and at the end. So a report is a few writes, not one
-// per field.
+// to the report's output when full and at the end. So a report is a few
+// writes, not one per field.
 class ReportText {
  public:
-  ReportText() = default;
+  // Writes the report to the file descriptor `output`.
+  explicit ReportText(int output) : output_(output) {}
   ReportText(const ReportText&) = delete;
   ReportText& operator=(const ReportText&) = delete;
   ReportText(ReportText&&) = delete;
@@ -122,9 +123,11 @@ class ReportText {
   // first.
   void AppendDigits(std::uintmax_t value, std::uintmax_t base);
 
-  // Writes the buffer to stderr and empties it.
+  // Writes the buffer to the output and empties it.
   void Flush();
 
+  // The file descriptor the report is written to.
+  int output_;
   // The text not yet written. Only the first `size_` characters hold
   // text.
   std::array<char, 1024> chars_{};

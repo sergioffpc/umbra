@@ -53,6 +53,17 @@
 // - A crash ends the process at once, with its own report
 //   (crash_report.h).
 //
+// The render node that `umbra render` forks may write through its
+// coordinator node, over a pipe (apps/umbra/commands/join.h). Its reports
+// then go two ways:
+// - SIGUSR1's report goes to stderr, the pipe. The coordinator node writes
+//   it above its progress lines.
+// - SIGQUIT's report goes to the terminal itself. Ctrl-\ ends the
+//   coordinator node too, which then relays nothing. The render node first
+//   waits for its coordinator node to end, five seconds at most. So the two
+//   reports follow each other, and do not mix. The shell's line on how the
+//   coordinator node died comes between them.
+//
 // The report uses only calls that are safe in a signal handler, except
 // those the crash report makes too (stack_trace.h). See thread_stacks.cc
 // for how.
@@ -72,6 +83,15 @@ namespace umbra {
 // calls it once, beside the crash report, before any command runs and any
 // thread starts. Fails when a handler cannot be installed.
 std::expected<void, base::core::Error> InstallThreadStacks();
+
+// Sends the report of SIGQUIT to the file descriptor `output` from this
+// call on, not to stderr. A process calls it when its stderr is a pipe that
+// another process relays, and that process ends on the same SIGQUIT. The
+// report then waits for the reader of stderr to end, five seconds at most,
+// and 200 ms more for the shell's line on that end, before it is written.
+// `output` stays open for the rest of the process.
+// SIGUSR1's report still goes to stderr.
+void WriteQuitStacksTo(int output);
 
 }  // namespace umbra
 

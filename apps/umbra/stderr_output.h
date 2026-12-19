@@ -9,6 +9,10 @@
 // suffix may end the progress line, whichever phase draws it. Lines may
 // follow the progress line, such as the machine's IO line: they are drawn,
 // cleared and ended with it.
+//
+// While a process draws its progress on a terminal, it alone writes there.
+// The lines of a process it forks reach the terminal through this writer
+// (stderr_relay.h).
 
 #pragma once
 
@@ -42,9 +46,16 @@ void WriteAll(int output, std::string_view text);
 // Writes lines to stderr with one write, above the progress line. When a
 // progress line is shown, it clears the line first and draws it again
 // after. On a terminal it clears the line even when this process shows
-// none. So the lines never follow another process's progress line on the
-// same terminal.
+// none. So the lines never follow a line that another process left open on
+// the same terminal.
 void WriteAboveProgressLine(std::string_view text);
+
+// Has the writer ask again whether stderr is a terminal, at its next
+// write. The writer asks once, and keeps the answer. A process that points
+// its stderr at another file calls ForgetStderr after it does. An example
+// is the child of the fork of `umbra render`, whose stderr becomes a pipe
+// (apps/umbra/commands/join.h).
+void ForgetStderr();
 
 // Shows `line` as the progress line on the terminal, in place of the one
 // shown, and `below` under it, one line each. Each line is cut to the

@@ -128,7 +128,11 @@
 // 3. Fork, unless --devices=none, before anything starts a thread. The
 //    child closes the sockets, ignores the terminal's signals and runs the
 //    render node. The render node connects over the loopback, and ends
-//    once its connection closes.
+//    once its connection closes. When the coordinator node draws its
+//    progress on a terminal, the child's stderr is a pipe, opened before
+//    the fork. The coordinator node relays it from then on: it writes each
+//    line of its render node above its progress line
+//    (apps/umbra/stderr_relay.h).
 // 4. Start oneTBB and initialize the libraries. Show the devices of the own
 //    render node. Read the render's plan from the scene's layers, without
 //    their payloads (apps/umbra/commands/run_plan.cc, which also prints the
@@ -150,7 +154,8 @@
 //    deletes its checkpoint. A run that suspends writes its checkpoint. A
 //    cancelled run deletes its checkpoint. As the render returns, with
 //    success or not, the coordinator node withdraws the cluster's announcement
-//    and reaps the render node of the fork.
+//    and reaps the render node of the fork. Then it writes what that render
+//    node wrote last on the pipe.
 
 #pragma once
 

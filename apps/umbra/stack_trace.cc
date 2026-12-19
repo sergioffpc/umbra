@@ -513,7 +513,7 @@ void ReportText::Flush() {
   size_ = 0;
   while (!text.empty()) {
     // NOLINTNEXTLINE(misc-include-cleaner): <unistd.h> declares ssize_t.
-    const ssize_t written = write(STDERR_FILENO, text.data(), text.size());
+    const ssize_t written = write(output_, text.data(), text.size());
     // A write interrupted before any byte is retried. Any other failure
     // ends the flush, since nothing is left to report it to.
     if (written < 0 && errno == EINTR) {

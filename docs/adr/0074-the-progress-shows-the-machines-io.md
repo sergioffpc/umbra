@@ -5,6 +5,13 @@ The pressure stall information misses a wait on a FUSE or virtiofs mount. A
 thread of each process samples those waits. The IO line's `blocked` and the
 IO hints read the larger of the two.
 
+Revised by #1078: the render node that `umbra render` forks no longer
+writes on the terminal while the lines show. Its stderr is a pipe that the
+coordinator relays above the progress lines
+(docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). The
+consequence below about a process that shares the terminal holds for other
+processes only.
+
 This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
 docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md. Under
 them, a phase drawn in place on a terminal shows one line: its name, its
