@@ -249,6 +249,9 @@ The devcontainer is set up for VS Code Dev Containers on rootless Podman.
 It maps your host user onto the container's non-root `dev` user (keep-id
 user namespace), so workspace files keep your ownership. It allows ptrace
 with an unconfined seccomp profile, so that lldb and the sanitizers work.
+It lifts Podman's default limit of 2048 processes and threads per container
+(`--pids-limit=-1`). On a host of many CPUs, the tests of a parallel run
+start more threads than that.
 When it is created it:
 
 - installs the git hooks (`git config core.hooksPath .githooks`);

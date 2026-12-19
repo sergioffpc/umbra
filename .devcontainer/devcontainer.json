@@ -24,11 +24,15 @@
 
   // The host user becomes the image's dev user (uid/gid 1000), so files in
   // the workspace keep the host user's ownership. lldb and the sanitizers
-  // need ptrace and an unconfined seccomp profile.
+  // need ptrace and an unconfined seccomp profile. podman limits a container
+  // to 2048 processes and threads by default. A test run starts one test per
+  // CPU, and a test may start a thread pool of the machine's size. A host of
+  // many CPUs then needs more, so the container has no limit.
   "runArgs": [
     "--userns=keep-id:uid=1000,gid=1000",
     "--cap-add=SYS_PTRACE",
-    "--security-opt=seccomp=unconfined"
+    "--security-opt=seccomp=unconfined",
+    "--pids-limit=-1"
   ],
   "containerUser": "dev",
   "remoteUser": "dev",
