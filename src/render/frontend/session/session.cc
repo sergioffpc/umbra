@@ -115,6 +115,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/pipeline/device.h"
@@ -239,7 +240,7 @@ void CountLayerBytes(const pxr::SdfLayerHandleVector& layers,
       continue;
     }
     const std::uintmax_t bytes = std::filesystem::file_size(path, error);
-    load.layer_bytes += error ? 0U : bytes;
+    load.layer_bytes += base::quantity::Bytes(error ? 0U : bytes);
   }
 }
 
@@ -265,7 +266,7 @@ std::expected<pxr::UsdStageRefPtr, Error> LoadStage(
       .time = phase.Finish({{.value = prims, .noun = "prims"}}),
       .layers = layers.size(),
       .prims = prims,
-      .layer_bytes = 0,
+      .layer_bytes = {},
       .fileless_layers = 0,
       .io = meter.Read(),
   };
@@ -522,11 +523,7 @@ void EndSync(const Session::State& state,
   CountHostCopies(prims, sync);
   sync.time = phase.Finish({
       {.value = sync.triangles, .noun = "triangles"},
-      {
-          .value = sync.host_copy_bytes,
-          .noun = "",
-          .unit = base::diagnostic::SizeUnit::kBytes,
-      },
+      {.value = sync.host_copy_bytes, .noun = ""},
   });
   sync.prims = phase.Work();
   LogSync(sync);

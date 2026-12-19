@@ -55,6 +55,7 @@
 #include <string>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -67,9 +68,9 @@ struct SystemFigures {
   // The wall time during which a task of umbra's cgroup waited for memory.
   // None when the cgroup's PSI cannot be read.
   std::optional<std::chrono::duration<double>> memory_stalled;
-  // The cgroup's memory limit, in bytes. None when the cgroup has no limit
-  // or the limit cannot be read.
-  std::optional<std::uint64_t> memory_limit;
+  // The cgroup's memory limit. None when the cgroup has no limit or the
+  // limit cannot be read.
+  std::optional<quantity::Bytes> memory_limit;
   // The times the cgroup's memory reached that limit.
   std::uint64_t memory_limit_reached = 0;
   // The cgroup's CPU limit, in CPUs: 2.5 for a quota of 250 ms in each

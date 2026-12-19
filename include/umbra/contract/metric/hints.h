@@ -108,6 +108,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -187,22 +189,22 @@ struct NodeLink {
   PhaseTime film_wait{};
   // The bytes the coordinator node received from the render node over the
   // frame, mostly its films.
-  std::uint64_t received_bytes = 0;
+  base::quantity::Bytes received_bytes{0};
   // The TCP segments the coordinator node sent the render node over the frame,
   // those sent again included. Then the segments among them that were sent
   // again. Both are 0 over a transport in memory.
   std::uint64_t segments_sent = 0;
   std::uint64_t segments_retransmitted = 0;
-  // The size umbra wants for each buffer of the connection, in bytes: the
+  // The size umbra wants for each buffer of the connection: the
   // bandwidth-delay product that umbra sizes the buffers for.
-  std::uint64_t buffer_wanted = 0;
-  // The largest size the connection's buffers may grow to, in bytes. It is
-  // the smaller of two kernel limits, as far as either is known:
+  base::quantity::Bytes buffer_wanted{0};
+  // The largest size the connection's buffers may grow to. It is the
+  // smaller of two kernel limits, as far as either is known:
   // - the render node's kernel limits the send buffer;
   // - the coordinator node's kernel limits the receive buffer.
   // None over a transport in memory, or when neither kernel's limits can be
   // read.
-  std::optional<std::uint64_t> buffer_ceiling;
+  std::optional<base::quantity::Bytes> buffer_ceiling;
 };
 
 // Returns the hints that `link` fires: network-buffer, then
@@ -275,9 +277,8 @@ struct FilmBudget {
   std::uint64_t render_nodes = 0;
   // The longest film interval there is, at which the render node was held.
   PhaseTime longest{};
-  // The share of the coordinator node's time that the films may take, from 0
-  // to 1.
-  double budget = 0.0;
+  // The share of the coordinator node's time that the films may take.
+  base::quantity::Fraction budget{0.0F};
   // The frames of the run. More than one turns the remedy to a render farm.
   std::uint64_t frames = 0;
 };

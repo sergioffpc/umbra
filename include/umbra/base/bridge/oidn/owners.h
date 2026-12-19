@@ -31,6 +31,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -88,9 +89,11 @@ class UMBRA_OWNER Buffer {
   // No buffer.
   Buffer() = default;
 
-  // Creates a buffer of `bytes` bytes, uninitialized, in the memory of
-  // `device`. Returns no buffer when the device cannot allocate them.
-  [[nodiscard]] static Buffer Create(const Device& device, std::size_t bytes);
+  // Creates a buffer of `size`, uninitialized, in the memory of `device`.
+  // Returns no buffer when the device cannot allocate it. OIDN takes the
+  // size as a size_t of bytes.
+  [[nodiscard]] static Buffer Create(const Device& device,
+                                     quantity::Bytes size);
 
   // Whether it holds no buffer.
   [[nodiscard]] bool IsEmpty() const { return handle_.get() == nullptr; }
@@ -149,8 +152,9 @@ struct Image {
   // The height of the image, in pixels.
   std::size_t height = 0;
   // The bytes from one pixel's start to the next. 0 packs the pixels. 16
-  // reads the RGB of RGBA float32 pixels, and skips the alpha.
-  std::size_t pixel_stride = 0;
+  // bytes read the RGB of RGBA float32 pixels, and skip the alpha. OIDN
+  // takes the stride as a size_t of bytes.
+  quantity::Bytes pixel_stride{0};
 };
 
 // The function a filter calls, on OIDN's threads, as it progresses:

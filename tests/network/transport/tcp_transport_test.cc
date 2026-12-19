@@ -49,6 +49,7 @@
 
 #include "diagnostics_capture.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/token.h"
@@ -639,7 +640,8 @@ TEST(TcpTransportTest, TheProcessSumsTheBytesOfItsConnections) {
   auto [render_node, coordinator_node] = JoinedPair(*listener);
   ASSERT_TRUE(render_node.has_value() && coordinator_node.has_value());
   const ProcessLinkFigures before = ReadProcessLinkFigures();
-  const std::uint64_t sent_before = render_node->control->figures().sent_bytes;
+  const base::quantity::Bytes sent_before =
+      render_node->control->figures().sent_bytes;
 
   ExpectCarried(*render_node->control, *coordinator_node->control,
                 MessageKind::kJoin);
@@ -647,9 +649,9 @@ TEST(TcpTransportTest, TheProcessSumsTheBytesOfItsConnections) {
   // A frame's header and its 5 bytes of payload, sent by one end and
   // received by the other, both of this process.
   const ProcessLinkFigures after = ReadProcessLinkFigures();
-  const std::uint64_t message_bytes =
+  const base::quantity::Bytes message_bytes =
       render_node->control->figures().sent_bytes - sent_before;
-  EXPECT_GT(message_bytes, 5U);
+  EXPECT_GT(message_bytes, base::quantity::Bytes(5));
   EXPECT_EQ(after.sent_bytes - before.sent_bytes, message_bytes);
   EXPECT_EQ(after.received_bytes - before.received_bytes, message_bytes);
 }

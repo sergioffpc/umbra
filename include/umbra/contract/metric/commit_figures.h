@@ -35,6 +35,7 @@
 #include <cstdint>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -50,11 +51,11 @@ struct CommitFigures {
   // GPU. They exclude the memory a library keeps for itself, such as
   // OptiX's context. The figure is not system-wide, since that would depend
   // on the machine's other processes.
-  std::uint64_t held_bytes = 0;
+  base::quantity::Bytes held_bytes{0};
   // The bytes the commit copied or uploaded into the device's memory: the
   // members of the prims that changed. An unchanged scene leaves it at
   // almost none.
-  std::uint64_t copied_bytes = 0;
+  base::quantity::Bytes copied_bytes{0};
   // The time of the rest of the commit: its whole time less the time of its
   // structures and its TLAS. It covers the copies, the uploads, the waits
   // for them, and the bookkeeping of ids.

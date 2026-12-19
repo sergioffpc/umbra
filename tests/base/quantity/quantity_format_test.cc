@@ -7,7 +7,8 @@
 // - a quantity scaled by the prefixes or divisions of its unit, with three
 //   significant digits;
 // - a quantity in the unit the format fixes;
-// - a fraction as a percentage;
+// - a fraction as a percentage, with the decimals and the width its format
+//   fixes;
 // - an index and a count as numbers.
 
 #include "umbra/base/quantity/quantity_format.h"
@@ -121,12 +122,50 @@ TEST(QuantityFormatTest, WritesInTheUnitTheFormatFixes) {
   EXPECT_EQ(std::format("{:K}", Temperature(6500.0F)), "6500 K");
 }
 
-// A fraction is written as a percentage: 0.125 is "12.5 %", and 1 is
-// "100 %".
+// A fraction is written as a percentage, with three significant digits and
+// no space before the sign: 0.125 is "12.5%", and 1 is "100%".
 TEST(QuantityFormatTest, WritesAFractionAsAPercentage) {
-  EXPECT_EQ(std::format("{}", Fraction(0.125F)), "12.5 %");
-  EXPECT_EQ(std::format("{}", Fraction(1.0F)), "100 %");
-  EXPECT_EQ(std::format("{}", Fraction()), "0 %");
+  EXPECT_EQ(std::format("{}", Fraction(0.125F)), "12.5%");
+  EXPECT_EQ(std::format("{}", Fraction(1.0F)), "100%");
+  EXPECT_EQ(std::format("{}", Fraction()), "0%");
+  EXPECT_EQ(std::format("{}", Fraction(0.01234F)), "1.23%");
+}
+
+// A format fixes the decimals of a percentage. With none, 0.154 is "15%",
+// and a half rounds away from zero: 0.125 is "13%".
+TEST(QuantityFormatTest, WritesAPercentageWithNoDecimals) {
+  EXPECT_EQ(std::format("{:.0}", Fraction(0.154F)), "15%");
+  EXPECT_EQ(std::format("{:.0}", Fraction(0.125F)), "13%");
+  EXPECT_EQ(std::format("{:.0}", Fraction(1.0F)), "100%");
+  EXPECT_EQ(std::format("{:.0}", Fraction()), "0%");
+}
+
+// A half rounds up whatever the fraction's float makes of it. 7 of 40 is
+// 17.5%, held as a little less, and 1 of 200 is 0.5%. They are "18%" and
+// "1%". 25 of 2000 is 1.25%, "1.3%" with one decimal.
+TEST(QuantityFormatTest, RoundsAHalfUpDespiteTheFloat) {
+  EXPECT_EQ(std::format("{:.0}", ShareOf(7, 40)), "18%");
+  EXPECT_EQ(std::format("{:.0}", ShareOf(1, 200)), "1%");
+  EXPECT_EQ(std::format("{:.1}", ShareOf(25, 2000)), "1.3%");
+}
+
+// With one decimal fixed, 0.018 is "1.8%", and the decimal stays when it
+// is a zero: 0.02 is "2.0%".
+TEST(QuantityFormatTest, WritesAPercentageWithOneDecimal) {
+  EXPECT_EQ(std::format("{:.1}", Fraction(0.018F)), "1.8%");
+  EXPECT_EQ(std::format("{:.1}", Fraction(0.02F)), "2.0%");
+  EXPECT_EQ(std::format("{:.1}", Fraction(0.12345F)), "12.3%");
+}
+
+// A format fixes the width of a percentage too, for a column that aligns.
+// The width counts the sign, and the text is aligned to the right: 0.05 in
+// four columns is "  5%". A text wider than the width is written whole.
+TEST(QuantityFormatTest, WritesAPercentageInAWidth) {
+  EXPECT_EQ(std::format("{:4.0}", Fraction(0.05F)), "  5%");
+  EXPECT_EQ(std::format("{:4.0}", Fraction(0.5F)), " 50%");
+  EXPECT_EQ(std::format("{:4.0}", Fraction(1.0F)), "100%");
+  EXPECT_EQ(std::format("{:6}", Fraction(0.125F)), " 12.5%");
+  EXPECT_EQ(std::format("{:2.1}", Fraction(0.125F)), "12.5%");
 }
 
 // An index and a count are written as their numbers, with the options of

@@ -28,6 +28,7 @@
 #include "fuzz.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::fuzz {
 namespace {
@@ -319,7 +320,8 @@ std::expected<ExrWritten, core::Error> WriteMultipartExr(
     channels += part.layers.front().channels.size();
   }
   fuzz::File() = std::move(writer).Take();
-  return ExrWritten{.bytes = fuzz::File().size(), .channels = channels};
+  return ExrWritten{.bytes = quantity::Bytes(fuzz::File().size()),
+                    .channels = channels};
 }
 
 }  // namespace umbra::base::bridge::oiio

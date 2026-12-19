@@ -24,6 +24,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
@@ -234,7 +235,7 @@ void RunCommitCase(benchmark::State& state, const DeviceMaker& make,
   std::chrono::duration<double> structures_time{};
   std::chrono::duration<double> tlas_time{};
   std::chrono::duration<double> commit_time{};
-  std::uint64_t held_bytes = 0;
+  base::quantity::Bytes held_bytes;
   for (auto _ : state) {
     std::unique_ptr<Device> device = MakeAndCommit(
         state, make, std::span(commits).first(commits.size() - 1));
@@ -268,7 +269,7 @@ void RunCommitCase(benchmark::State& state, const DeviceMaker& make,
   state.counters["tlas_seconds"] =
       benchmark::Counter(tlas_time.count(), benchmark::Counter::kAvgIterations);
   state.counters["held_bytes"] = benchmark::Counter(
-      static_cast<double>(held_bytes), benchmark::Counter::kDefaults,
+      static_cast<double>(held_bytes.Value()), benchmark::Counter::kDefaults,
       benchmark::Counter::kIs1024);
   if (commit_time.count() > 0.0) {
     state.counters["mtris_per_second"] = benchmark::Counter(
@@ -293,7 +294,7 @@ void RunCopyCase(benchmark::State& state, const DeviceMaker& make) {
   }
 
   std::chrono::duration<double> commit_time{};
-  std::uint64_t held_bytes = 0;
+  base::quantity::Bytes held_bytes;
   for (auto _ : state) {
     std::unique_ptr<Device> device = MakeAndCommit(state, make, {});
     if (device == nullptr) {
@@ -321,7 +322,7 @@ void RunCopyCase(benchmark::State& state, const DeviceMaker& make) {
   state.counters["commit_seconds"] = benchmark::Counter(
       commit_time.count(), benchmark::Counter::kAvgIterations);
   state.counters["held_bytes"] = benchmark::Counter(
-      static_cast<double>(held_bytes), benchmark::Counter::kDefaults,
+      static_cast<double>(held_bytes.Value()), benchmark::Counter::kDefaults,
       benchmark::Counter::kIs1024);
 }
 

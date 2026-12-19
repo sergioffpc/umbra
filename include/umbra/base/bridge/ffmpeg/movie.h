@@ -280,8 +280,8 @@ struct Picture {
 
 // What Movie::Finish wrote.
 struct MovieWritten {
-  // The file's size on disk, in bytes.
-  std::uint64_t bytes = 0;
+  // The file's size on disk.
+  quantity::Bytes bytes{0};
   // The pictures it holds.
   std::uint64_t pictures = 0;
 };

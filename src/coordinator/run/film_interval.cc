@@ -29,7 +29,7 @@ FilmInterval FilmIntervalOf(std::chrono::duration<double> cost,
                             std::size_t render_nodes) {
   const std::size_t counted = std::max<std::size_t>(render_nodes, 1);
   const std::chrono::duration<double> wanted =
-      cost * static_cast<double>(counted) / kFilmBudget;
+      cost * static_cast<double>(counted) / double{kFilmBudget.Value()};
   return {
       .interval =
           std::clamp(wanted, kShortestFilmInterval, kLongestFilmInterval),

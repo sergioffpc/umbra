@@ -82,10 +82,16 @@
 #include "umbra/base/machine/machine_sample.h"
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/machine/thread_wait.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/metric/frame_statistics.h"
 
 namespace umbra::contract::metric {
 namespace {
+
+using ::umbra::base::quantity::Bytes;
+using ::umbra::base::quantity::Fraction;
 
 // The shortest phase that a hint is given for. A shorter phase is not worth
 // a change of the system.
@@ -96,45 +102,47 @@ constexpr PhaseTime kShortestPhase{1.0};
 constexpr std::uint64_t kMajorFaults = 1000;
 
 // The share of the frame from which a CPU limit's throttling is a hint.
-constexpr double kThrottledShare = 0.1;
+constexpr Fraction kThrottledShare(0.1F);
 
 // The share of the frame from which CPU or memory pressure is a hint.
-constexpr double kPressureShare = 0.1;
+constexpr Fraction kPressureShare(0.1F);
 
 // The share of the CPUs umbra may use below which its cgroup left CPUs to
 // other processes.
-constexpr double kBusyShare = 0.9;
+constexpr Fraction kBusyShare(0.9F);
 
 // The share of a device's render from which its slowdown is a hint.
-constexpr double kSlowedShare = 0.1;
+constexpr Fraction kSlowedShare(0.1F);
 
 // The share of a phase blocked on IO from which the phase is a hint.
-constexpr double kBlockedShare = 0.5;
+constexpr Fraction kBlockedShare(0.5F);
 
 // The share of segments sent again from which a link is a hint, and the
 // least count of them. A few segments sent again in a short frame are
 // noise.
-constexpr double kRetransmittedShare = 0.01;
+constexpr Fraction kRetransmittedShare(0.01F);
 constexpr std::uint64_t kRetransmitted = 100;
 
 // The factor by which the remedy raises a memory limit above what the
 // frame needed.
 constexpr double kMemoryHeadroom = 1.5;
 
-// The bytes of a GiB, the unit of `--memory=<n>g`.
-constexpr double kGibibyte = 1024.0 * 1024.0 * 1024.0;
+// A size as a number that may hold part of a byte, to divide into GiB.
+using FractionalBytes = base::quantity::Quantity<base::quantity::Byte, double>;
 
-// Returns `part` over `whole`, or 0 when `whole` is not above 0.
-double ShareOf(double part, double whole) {
-  return whole > 0.0 ? part / whole : 0.0;
+// Returns the share of `whole` that `part` took.
+Fraction ShareOf(PhaseTime part, PhaseTime whole) {
+  return base::quantity::ShareOf(part.count(), whole.count());
 }
-
-// Returns `share` as a whole percentage ("54").
-std::int64_t PercentOf(double share) { return std::llround(share * 100.0); }
 
 // Returns `count` as a figure named `name`.
 HintFigure CountFigure(std::string name, std::uint64_t count) {
   return {.name = std::move(name), .value = static_cast<double>(count)};
+}
+
+// Returns `size` as a figure named `name`, in bytes.
+HintFigure BytesFigure(std::string name, Bytes size) {
+  return CountFigure(std::move(name), size.Value());
 }
 
 // Returns `time` as a figure named `name`, in seconds.
@@ -155,13 +163,13 @@ bool IsCpuLimited(PhaseTime time, const base::machine::SystemFigures& system) {
   return system.cpu_limit.has_value() && system.cpus > 0 &&
          *system.cpu_limit < static_cast<double>(system.cpus) &&
          time >= kShortestPhase &&
-         system.throttled.count() >= kThrottledShare * time.count();
+         ShareOf(system.throttled, time) >= kThrottledShare;
 }
 
 // Returns the finding of the memory-limit hint. `peak_rss_bytes` is the
 // frame's peak RSS. `system` is the system over the frame, which has a
 // memory limit.
-std::string MemoryFinding(std::uint64_t peak_rss_bytes,
+std::string MemoryFinding(Bytes peak_rss_bytes,
                           const base::machine::SystemFigures& system) {
   const std::string stalled =
       system.memory_stalled.has_value()
@@ -173,25 +181,26 @@ std::string MemoryFinding(std::uint64_t peak_rss_bytes,
       "{} major page faults in the frame{}; the container's memory limit, "
       "{}, was reached {} {}, against a peak RSS of {}.",
       base::diagnostic::FormatCount(system.major_faults), stalled,
-      base::diagnostic::FormatBytes(system.memory_limit.value_or(0)),
+      system.memory_limit.value_or(Bytes()),
       base::diagnostic::FormatCount(system.memory_limit_reached),
       base::diagnostic::Plural(system.memory_limit_reached, "time", "times"),
-      base::diagnostic::FormatBytes(peak_rss_bytes));
+      peak_rss_bytes);
 }
 
 // Returns the memory-limit hint of a frame whose peak RSS is
 // `peak_rss_bytes`, over which the system was `system`. None when the rule
 // does not fire.
 std::optional<Hint> MemoryLimitHint(
-    std::uint64_t peak_rss_bytes, const base::machine::SystemFigures& system) {
+    Bytes peak_rss_bytes, const base::machine::SystemFigures& system) {
   if (!system.memory_limit.has_value() || system.memory_limit_reached == 0 ||
       system.major_faults < kMajorFaults) {
     return std::nullopt;
   }
-  const std::uint64_t limit = *system.memory_limit;
+  const Bytes limit = *system.memory_limit;
+  // `--memory=<n>g` counts GiB.
   const auto gibibytes = static_cast<std::uint64_t>(std::ceil(
-      kMemoryHeadroom * static_cast<double>(std::max(peak_rss_bytes, limit)) /
-      kGibibyte));
+      kMemoryHeadroom * (FractionalBytes(std::max(peak_rss_bytes, limit)) /
+                         FractionalBytes(base::quantity::kGiB))));
   Hint hint{
       .rule = "memory-limit",
       .render_node = {},
@@ -200,8 +209,8 @@ std::optional<Hint> MemoryLimitHint(
           {
               CountFigure("major_faults", system.major_faults),
               CountFigure("memory_limit_reached", system.memory_limit_reached),
-              CountFigure("memory_limit_bytes", limit),
-              CountFigure("peak_rss_bytes", peak_rss_bytes),
+              BytesFigure("memory_limit_bytes", limit),
+              BytesFigure("peak_rss_bytes", peak_rss_bytes),
           },
       .finding = MemoryFinding(peak_rss_bytes, system),
       .remedy = ContainerRemedy(
@@ -236,11 +245,10 @@ std::optional<Hint> CpuLimitHint(PhaseTime time,
           },
       .finding = std::format(
           "the container's CPU limit, {:g} CPUs, held umbra back {} of the "
-          "frame's {} ({}%); its threads may run on {} CPUs.",
+          "frame's {} ({:.0}); its threads may run on {} CPUs.",
           *system.cpu_limit, base::diagnostic::FormatDuration(system.throttled),
           base::diagnostic::FormatDuration(time),
-          PercentOf(ShareOf(system.throttled.count(), time.count())),
-          system.cpus),
+          ShareOf(system.throttled, time), system.cpus),
       .remedy = ContainerRemedy("Give the container the CPUs umbra runs on:",
                                 "--cpus", std::to_string(system.cpus)),
   };
@@ -252,14 +260,14 @@ std::optional<Hint> CpuPressureHint(
     PhaseTime time, const base::machine::SystemFigures& system) {
   if (!system.cpu_pressure.has_value() || !system.cpu_usage.has_value() ||
       system.cpus == 0 || time < kShortestPhase ||
-      system.cpu_pressure->count() < kPressureShare * time.count() ||
+      ShareOf(*system.cpu_pressure, time) < kPressureShare ||
       IsCpuLimited(time, system)) {
     return std::nullopt;
   }
   const double usable =
       base::machine::UsableCpus(system.cpu_limit, system.cpus);
   const double used = system.cpu_usage->count() / time.count();
-  if (used >= kBusyShare * usable) {
+  if (base::quantity::ShareOf(used, usable) >= kBusyShare) {
     return std::nullopt;
   }
   return Hint{
@@ -274,13 +282,12 @@ std::optional<Hint> CpuPressureHint(
               {.name = "cpus", .value = usable},
           },
       .finding = std::format(
-          "umbra's threads waited for a CPU {} of the frame's {} ({}%), "
+          "umbra's threads waited for a CPU {} of the frame's {} ({:.0}), "
           "while umbra used {:.1f} of the {:g} CPUs it may run on: other "
           "processes took the rest.",
           base::diagnostic::FormatDuration(*system.cpu_pressure),
           base::diagnostic::FormatDuration(time),
-          PercentOf(ShareOf(system.cpu_pressure->count(), time.count())), used,
-          usable),
+          ShareOf(*system.cpu_pressure, time), used, usable),
       .remedy =
           "Find the processes that take the CPUs, or render with umbra "
           "alone on the machine:\ntop -o %CPU",
@@ -292,7 +299,7 @@ std::optional<Hint> CpuPressureHint(
 std::optional<Hint> MemoryStallHint(
     PhaseTime time, const base::machine::SystemFigures& system) {
   if (!system.memory_stalled.has_value() || time < kShortestPhase ||
-      system.memory_stalled->count() < kPressureShare * time.count() ||
+      ShareOf(*system.memory_stalled, time) < kPressureShare ||
       system.major_faults < kMajorFaults || system.memory_limit_reached > 0) {
     return std::nullopt;
   }
@@ -309,12 +316,12 @@ std::optional<Hint> MemoryStallHint(
           },
       .finding = std::format(
           "{} major page faults in the frame, and umbra waited for memory {} "
-          "of the frame's {} ({}%), with no memory limit reached: the "
+          "of the frame's {} ({:.0}), with no memory limit reached: the "
           "machine's memory is short.",
           base::diagnostic::FormatCount(system.major_faults),
           base::diagnostic::FormatDuration(*system.memory_stalled),
           base::diagnostic::FormatDuration(time),
-          PercentOf(ShareOf(system.memory_stalled->count(), time.count()))),
+          ShareOf(*system.memory_stalled, time)),
       .remedy =
           "Find the processes that hold the memory, and whether the "
           "machine swaps (columns si and so):\nps -eo rss,comm "
@@ -348,7 +355,7 @@ struct IoPhase {
 
 // Returns the bytes that `phase` itself moved: those it read, or those it
 // wrote.
-std::uint64_t OwnBytesOf(const IoPhase& phase) {
+Bytes OwnBytesOf(const IoPhase& phase) {
   return phase.direction == IoDirection::kRead ? phase.io.read_bytes
                                                : phase.io.written_bytes;
 }
@@ -394,7 +401,7 @@ std::string IoCause(const IoPhase& phase) {
   }
   return std::format(", while umbra {} {}",
                      phase.direction == IoDirection::kRead ? "read" : "wrote",
-                     base::diagnostic::FormatBytes(OwnBytesOf(phase)));
+                     OwnBytesOf(phase));
 }
 
 // Returns the figures that an IO hint of `phase` read. The PSI time and
@@ -416,7 +423,7 @@ std::vector<HintFigure> IoFiguresOf(const IoPhase& phase) {
   }
   figures.push_back(SecondsFigure("phase_seconds", phase.time));
   figures.push_back(
-      CountFigure(reads ? "read_bytes" : "written_bytes", OwnBytesOf(phase)));
+      BytesFigure(reads ? "read_bytes" : "written_bytes", OwnBytesOf(phase)));
   figures.push_back(CountFigure("major_faults", phase.io.major_faults));
   return figures;
 }
@@ -427,9 +434,9 @@ std::optional<Hint> IoHint(const IoPhase& phase) {
   const std::optional<PhaseTime> blocked =
       base::machine::BlockedOn(phase.io, phase.file_system);
   if (phase.time < kShortestPhase || !blocked.has_value() ||
-      blocked->count() < kBlockedShare * phase.time.count() ||
+      ShareOf(*blocked, phase.time) < kBlockedShare ||
       (phase.file_system.kind == base::machine::FileSystemKind::kLocalDisk &&
-       OwnBytesOf(phase) == 0 && phase.io.major_faults == 0)) {
+       OwnBytesOf(phase) == Bytes() && phase.io.major_faults == 0)) {
     return std::nullopt;
   }
   return Hint{
@@ -438,24 +445,23 @@ std::optional<Hint> IoHint(const IoPhase& phase) {
       .device = {},
       .figures = IoFiguresOf(phase),
       .finding =
-          std::format("{} was blocked on IO {} of its {} ({}%){}.", phase.name,
-                      base::diagnostic::FormatDuration(*blocked),
+          std::format("{} was blocked on IO {} of its {} ({:.0}){}.",
+                      phase.name, base::diagnostic::FormatDuration(*blocked),
                       base::diagnostic::FormatDuration(phase.time),
-                      PercentOf(ShareOf(blocked->count(), phase.time.count())),
-                      IoCause(phase)),
+                      ShareOf(*blocked, phase.time), IoCause(phase)),
       .remedy = IoRemedy(phase),
   };
 }
 
 // The share of the render time from which a render node's devices,
 // waiting for their films on a capped buffer, are a hint.
-constexpr double kFilmWaitShare = 0.1;
+constexpr Fraction kFilmWaitShare(0.1F);
 
 // Returns the network-buffer hint of `link`. None when the rule does not
 // fire.
 std::optional<Hint> NetworkBufferHint(const NodeLink& link) {
   if (link.rendering < kShortestPhase ||
-      link.film_wait.count() < kFilmWaitShare * link.rendering.count() ||
+      ShareOf(link.film_wait, link.rendering) < kFilmWaitShare ||
       !link.buffer_ceiling.has_value() ||
       *link.buffer_ceiling >= link.buffer_wanted) {
     return std::nullopt;
@@ -468,34 +474,33 @@ std::optional<Hint> NetworkBufferHint(const NodeLink& link) {
           {
               SecondsFigure("film_wait_seconds", link.film_wait),
               SecondsFigure("render_seconds", link.rendering),
-              CountFigure("received_bytes", link.received_bytes),
-              CountFigure("buffer_wanted_bytes", link.buffer_wanted),
-              CountFigure("buffer_ceiling_bytes", *link.buffer_ceiling),
+              BytesFigure("received_bytes", link.received_bytes),
+              BytesFigure("buffer_wanted_bytes", link.buffer_wanted),
+              BytesFigure("buffer_ceiling_bytes", *link.buffer_ceiling),
           },
       .finding = std::format(
-          "the devices of {} waited {} of their {} of render ({}%) for a "
+          "the devices of {} waited {} of their {} of render ({:.0}) for a "
           "film still being sent, {} received from it in the frame; umbra "
           "wants {} for the connection's buffers, and a kernel caps them at "
           "{}.",
           link.render_node, base::diagnostic::FormatDuration(link.film_wait),
           base::diagnostic::FormatDuration(link.rendering),
-          PercentOf(ShareOf(link.film_wait.count(), link.rendering.count())),
-          base::diagnostic::FormatBytes(link.received_bytes),
-          base::diagnostic::FormatBytes(link.buffer_wanted),
-          base::diagnostic::FormatBytes(*link.buffer_ceiling)),
+          ShareOf(link.film_wait, link.rendering), link.received_bytes,
+          link.buffer_wanted, *link.buffer_ceiling),
       .remedy = std::format(
           "Raise the kernel's limits to the size umbra asks for, on this "
           "machine and on {}:\nsysctl -w net.core.rmem_max={} "
           "net.core.wmem_max={}",
-          link.render_node, link.buffer_wanted, link.buffer_wanted),
+          link.render_node, link.buffer_wanted.Value(),
+          link.buffer_wanted.Value()),
   };
 }
 
 // Returns the retransmissions hint of `link`. None when the rule does not
 // fire.
 std::optional<Hint> RetransmissionsHint(const NodeLink& link) {
-  const double share = ShareOf(static_cast<double>(link.segments_retransmitted),
-                               static_cast<double>(link.segments_sent));
+  const Fraction share =
+      base::quantity::ShareOf(link.segments_retransmitted, link.segments_sent);
   if (link.segments_retransmitted < kRetransmitted ||
       share < kRetransmittedShare) {
     return std::nullopt;
@@ -511,9 +516,9 @@ std::optional<Hint> RetransmissionsHint(const NodeLink& link) {
                           link.segments_retransmitted),
           },
       .finding = std::format(
-          "{:.1f}% of the TCP segments sent to {} during the frame were "
+          "{:.1} of the TCP segments sent to {} during the frame were "
           "sent again ({} of {}); a healthy link sends almost none again.",
-          share * 100.0, link.render_node,
+          share, link.render_node,
           base::diagnostic::FormatCount(link.segments_retransmitted),
           base::diagnostic::FormatCount(link.segments_sent)),
       .remedy =
@@ -572,9 +577,9 @@ std::string FilmIntervalRemedy(const FilmBudget& budget, std::uint64_t nodes) {
       1);
   return std::format(
       "Join fewer render nodes to --cluster: at most {} {} the films within "
-      "{}% of the coordinator node's time.",
+      "{:.0} of the coordinator node's time.",
       base::diagnostic::FormatCount(fewer), fewer == 1 ? "keeps" : "keep",
-      PercentOf(budget.budget));
+      budget.budget);
 }
 
 // Appends `hint` to `hints`, when there is one.
@@ -687,8 +692,9 @@ std::optional<Hint> FilmIntervalHint(const FilmBudget& budget) {
   if (budget.wanted <= budget.longest || budget.film <= PhaseTime{}) {
     return std::nullopt;
   }
-  const double fold_share = ShareOf(budget.fold.count(), budget.film.count());
-  const bool folding = fold_share > 0.5;
+  const Fraction fold_share = ShareOf(budget.fold, budget.film);
+  const Fraction receive_share(1.0F - fold_share.Value());
+  const bool folding = fold_share > receive_share;
   const std::uint64_t nodes = std::max<std::uint64_t>(budget.render_nodes, 1);
   return Hint{
       .rule = "film-interval",
@@ -703,17 +709,17 @@ std::optional<Hint> FilmIntervalHint(const FilmBudget& budget) {
           },
       .finding = std::format(
           "{}'s films took {} each from the coordinator node's grant to their "
-          "fold, {}% of it {}: keeping the films of {} {} within {}% of the "
+          "fold, {:.0} of it {}: keeping the films of {} {} within {:.0} of "
+          "the "
           "coordinator node's time needs a film interval of {:.0f} s, beyond "
           "the "
           "longest, {:.0f} s, at which it was held.",
           budget.render_node, base::diagnostic::FormatDuration(budget.film),
-          PercentOf(folding ? fold_share : 1.0 - fold_share),
+          folding ? fold_share : receive_share,
           folding ? "folding them" : "receiving them",
           base::diagnostic::FormatCount(nodes),
           base::diagnostic::Plural(nodes, "render node", "render nodes"),
-          PercentOf(budget.budget), budget.wanted.count(),
-          budget.longest.count()),
+          budget.budget, budget.wanted.count(), budget.longest.count()),
       .remedy = FilmIntervalRemedy(budget, nodes),
   };
 }
@@ -721,7 +727,7 @@ std::optional<Hint> FilmIntervalHint(const FilmBudget& budget) {
 std::optional<Hint> DeviceThrottledHint(const DeviceThrottle& throttle) {
   const PhaseTime slowed = throttle.thermal + throttle.power;
   if (throttle.rendering < kShortestPhase ||
-      slowed.count() < kSlowedShare * throttle.rendering.count()) {
+      ShareOf(slowed, throttle.rendering) < kSlowedShare) {
     return std::nullopt;
   }
   const std::string_view reason =
@@ -739,12 +745,12 @@ std::optional<Hint> DeviceThrottledHint(const DeviceThrottle& throttle) {
               SecondsFigure("render_seconds", throttle.rendering),
           },
       .finding = std::format(
-          "{} of {} ran slowed down {} of its {} of render ({}%), most of it "
+          "{} of {} ran slowed down {} of its {} of render ({:.0}), most of it "
           "{}.",
           throttle.device, throttle.render_node,
           base::diagnostic::FormatDuration(slowed),
           base::diagnostic::FormatDuration(throttle.rendering),
-          PercentOf(ShareOf(slowed.count(), throttle.rendering.count())),
+          ShareOf(slowed, throttle.rendering),
           power ? "at its power cap" : "too hot"),
       .remedy = power ? "Check the GPU's power limit, and raise it up to its "
                         "maximum:\nnvidia-smi -q -d POWER\nnvidia-smi -pl "

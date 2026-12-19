@@ -26,6 +26,7 @@
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
@@ -77,13 +78,14 @@ class Mesh {
 
   // The bytes of the mesh's points, and of its topology: its triangles,
   // source faces and face vertex counts.
-  [[nodiscard]] std::uint64_t point_bytes() const {
-    return points_.size() * sizeof(contract::prim::Float3);
+  [[nodiscard]] base::quantity::Bytes point_bytes() const {
+    return base::quantity::BytesOf<contract::prim::Float3>(points_.size());
   }
-  [[nodiscard]] std::uint64_t topology_bytes() const {
-    return (triangles_.size() * sizeof(contract::prim::Triangle)) +
-           ((source_faces_.size() + face_vertex_counts_.size()) *
-            sizeof(std::uint32_t));
+  [[nodiscard]] base::quantity::Bytes topology_bytes() const {
+    return base::quantity::BytesOf<contract::prim::Triangle>(
+               triangles_.size()) +
+           base::quantity::BytesOf<std::uint32_t>(source_faces_.size() +
+                                                  face_vertex_counts_.size());
   }
 
  private:
@@ -126,7 +128,8 @@ TEST(CpuCopiesTest, CountsEveryArrayCopiedAndHeld) {
   ASSERT_TRUE(device.Commit(Added(mesh.prototype())).has_value());
 
   const contract::metric::CommitFigures figures = device.last_commit();
-  const std::uint64_t arrays = mesh.point_bytes() + mesh.topology_bytes();
+  const base::quantity::Bytes arrays =
+      mesh.point_bytes() + mesh.topology_bytes();
   EXPECT_GE(figures.copied_bytes, arrays);
   EXPECT_GE(figures.held_bytes, figures.copied_bytes);
 }
@@ -149,7 +152,7 @@ TEST(CpuCopiesTest, CopiesOnlyThePointsOfAPointsUpdate) {
   update.prototypes.updated = updates;
   ASSERT_TRUE(device.Commit(update).has_value());
 
-  const std::uint64_t copied = device.last_commit().copied_bytes;
+  const base::quantity::Bytes copied = device.last_commit().copied_bytes;
   EXPECT_GE(copied, mesh.point_bytes());
   EXPECT_LT(copied, mesh.point_bytes() + mesh.topology_bytes());
 }
@@ -161,7 +164,7 @@ TEST(CpuCopiesTest, ReleasesTheCopiesOfARemovedPrototype) {
   const Mesh mesh;
   CpuDevice device(0);
   ASSERT_TRUE(device.Commit(Added(mesh.prototype())).has_value());
-  const std::uint64_t held = device.last_commit().held_bytes;
+  const base::quantity::Bytes held = device.last_commit().held_bytes;
 
   const std::array<contract::prim::PrototypeId, 1> removed = {
       contract::prim::PrototypeId{0}};

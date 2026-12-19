@@ -53,6 +53,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -63,15 +64,16 @@ namespace {
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 
-// The machine's physical memory, in bytes. The largest number when the
-// memory cannot be read.
-std::uint64_t MachineMemoryBytes() {
+// The machine's physical memory. The largest size when the memory cannot
+// be read. sysconf gives the pages, and a page's size in bytes.
+base::quantity::Bytes MachineMemory() {
   const std::int64_t pages = sysconf(_SC_PHYS_PAGES);
   const std::int64_t page = sysconf(_SC_PAGE_SIZE);
   if (pages <= 0 || page <= 0) {
-    return std::numeric_limits<std::uint64_t>::max();
+    return base::quantity::Bytes(std::numeric_limits<std::uint64_t>::max());
   }
-  return static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(page);
+  return base::quantity::Bytes(static_cast<std::uint64_t>(page)) *
+         static_cast<std::uint64_t>(pages);
 }
 
 // Adds the passes of `ranges`, of a film folded whole, to `folded`.
@@ -119,7 +121,7 @@ std::expected<ProductFilm, Error> ProductFilm::Reserve(std::uint64_t floats) {
       ErrorCode::kOutOfRange,
       std::format("cannot reserve two buffers of {} floats", floats));
   if (floats > std::vector<float>{}.max_size() / 2 ||
-      2 * floats * sizeof(float) > MachineMemoryBytes()) {
+      base::quantity::BytesOf<float>(2 * floats) > MachineMemory()) {
     return std::unexpected(refused);
   }
   const auto size = static_cast<std::size_t>(floats);
@@ -129,8 +131,8 @@ std::expected<ProductFilm, Error> ProductFilm::Reserve(std::uint64_t floats) {
   });
 }
 
-std::uint64_t ProductFilm::reserved_bytes() const {
-  return 2 * buffers_.front().size() * sizeof(float);
+base::quantity::Bytes ProductFilm::reserved_bytes() const {
+  return base::quantity::BytesOf<float>(2 * buffers_.front().size());
 }
 
 std::expected<void, Error> ProductFilm::Start(const FilmLayout& layout) {

@@ -65,6 +65,7 @@
 #include "umbra/base/bridge/optix/owners.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
@@ -137,10 +138,12 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
         return backend::PrototypeMaterials{
             .materials = held.materials.address(),
             .material_count = static_cast<std::uint32_t>(
-                held.materials.size() / sizeof(contract::prim::MaterialId)),
+                held.materials.size() /
+                base::quantity::BytesOf<contract::prim::MaterialId>(1)),
             .triangle_materials = held.triangle_materials.address(),
             .triangle_count = static_cast<std::uint32_t>(
-                held.triangle_materials.size() / sizeof(std::uint32_t)),
+                held.triangle_materials.size() /
+                base::quantity::BytesOf<std::uint32_t>(1)),
         };
       });
 }
@@ -267,7 +270,8 @@ std::uint64_t CountGases(const Table& table) {
 Result<DeviceBuffer> GatherInstances(const Prototypes& prototypes,
                                      const Lights& lights, std::uint32_t total,
                                      cudaStream_t stream) {
-  auto input = DeviceBuffer::Allocate(total * sizeof(OptixInstance));
+  auto input =
+      DeviceBuffer::Allocate(base::quantity::BytesOf<OptixInstance>(total));
   if (!input.has_value()) {
     return input;
   }

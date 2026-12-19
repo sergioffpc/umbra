@@ -18,12 +18,12 @@
 
 #include <embree4/rtcore_device.h>
 
-#include <cstdint>
 #include <string_view>
 
 #include "bvh.h"
 #include "held.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
 
@@ -47,7 +47,7 @@ namespace umbra::device::cpu::internal {
 // Returns the bytes of the copies and records `held` holds, and of its
 // TLAS's placements. That is what the device allocates itself, besides its
 // film and what Embree allocates for it.
-[[nodiscard]] std::uint64_t HeldBytes(const Held& held);
+[[nodiscard]] base::quantity::Bytes HeldBytes(const Held& held);
 
 }  // namespace umbra::device::cpu::internal
 

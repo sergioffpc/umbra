@@ -11,4 +11,5 @@ umbra_add_test(
   base::bridge::json
   base::core
   base::machine
+  base::quantity
   contract::metric)

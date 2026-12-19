@@ -13,6 +13,7 @@
 #include <string>
 
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
 
@@ -24,8 +25,7 @@ std::string DeviceCommitLine(
   return std::format(
       "commit {}: {} held, {} copied in {}; {} structures kept, {} refit, {} "
       "rebuilt in {}; TLAS {} instances in {}",
-      commit.name, base::diagnostic::FormatBytes(figures.held_bytes),
-      base::diagnostic::FormatBytes(figures.copied_bytes),
+      commit.name, figures.held_bytes, figures.copied_bytes,
       base::diagnostic::FormatDuration(figures.copy_time),
       base::diagnostic::FormatCount(figures.structures_kept),
       base::diagnostic::FormatCount(figures.structures_refit),

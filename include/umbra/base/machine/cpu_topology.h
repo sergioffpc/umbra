@@ -51,6 +51,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -74,10 +75,10 @@ struct CacheLevel {
   // Whether the level holds data, instructions or both. A level split in two
   // (L1d and L1i) is two CacheLevels.
   CacheType type = CacheType::kUnified;
-  // The size of one instance in bytes, or 0 when unknown. A virtual machine
-  // may describe its caches without their sizes, as Apple's Virtualization
+  // The size of one instance, or 0 when unknown. A virtual machine may
+  // describe its caches without their sizes, as Apple's Virtualization
   // framework does.
-  std::uint64_t size_bytes = 0;
+  quantity::Bytes size_bytes{0};
   // How many cores share one instance: 1 for a per-core cache.
   int cores_per_instance = 1;
   // How many distinct instances the group's cores use. A per-core cache has
@@ -110,13 +111,13 @@ struct CpuNode {
   // The hardware threads (logical CPUs) of the node. They are the cores
   // times the threads each core runs: 2 per core with SMT on.
   int threads = 0;
-  // The memory attached to the node in bytes, or 0 when unknown. A machine
-  // with no NUMA in sysfs gives the whole machine's memory.
-  std::uint64_t memory_bytes = 0;
-  // The cache line size of the node's first CPU's L1 in bytes, or 0 when
-  // unknown. It is 64 on x86-64. Memory moves between caches and DRAM in
+  // The memory attached to the node, or 0 when unknown. A machine with no
+  // NUMA in sysfs gives the whole machine's memory.
+  quantity::Bytes memory_bytes{0};
+  // The cache line size of the node's first CPU's L1, or 0 when unknown.
+  // It is 64 bytes on x86-64. Memory moves between caches and DRAM in
   // lines.
-  int cache_line_bytes = 0;
+  quantity::Bytes cache_line_bytes{0};
   // The node's cores grouped by their cache sizes, in order of their first
   // core. A node has one group unless it mixes kinds of core.
   std::vector<CoreGroup> core_groups;

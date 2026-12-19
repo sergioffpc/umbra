@@ -37,6 +37,7 @@
 #include "figure_marks.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::umbra {
@@ -51,6 +52,7 @@ using ::umbra::base::machine::LiveDevice;
 using ::umbra::base::machine::MachineSample;
 using ::umbra::base::machine::MemoryCounters;
 using ::umbra::base::machine::Slowdown;
+using ::umbra::base::quantity::Fraction;
 using ::umbra::diagnostics::FigureMarks;
 using ::umbra::diagnostics::IsNaturallyBefore;
 using ::umbra::diagnostics::Marked;
@@ -652,8 +654,8 @@ TEST(DeviceLines, KeepsApartRenderNodesNaturalOrderHoldsEqual) {
 // GPU `device` of render node 1 on `node`, busy, throttled and taken by
 // others for the shares given, with `used` of 100 bytes of VRAM in use.
 LiveDevice Gpu(std::string_view node, std::string_view device,
-               std::optional<double> busy, std::optional<double> throttled,
-               std::optional<double> others, std::uint64_t used) {
+               std::optional<Fraction> busy, std::optional<Fraction> throttled,
+               std::optional<Fraction> others, std::uint64_t used) {
   LiveDevice gpu = Device(node, 1, device, milliseconds(1000), milliseconds(0));
   gpu.named.figures.busy = busy;
   gpu.named.figures.throttled = throttled;
@@ -678,9 +680,12 @@ SampleWindow HostWindow(std::string_view host,
 TEST(GpuLine, ShowsTheMeansOverTheMachinesGpus) {
   const SampleWindow window = HostWindow(
       "render-01",
-      {Gpu("render-01", "gpu0", 0.90, 0.0, 0.10, 60),
-       Gpu("render-01", "gpu1", 0.86, 0.18, 0.20, 100),
-       Gpu("render-02", "gpu0", 0.0, 1.0, 1.0, 0),
+      {Gpu("render-01", "gpu0", Fraction(0.90F), Fraction(0.0F),
+           Fraction(0.10F), 60),
+       Gpu("render-01", "gpu1", Fraction(0.86F), Fraction(0.18F),
+           Fraction(0.20F), 100),
+       Gpu("render-02", "gpu0", Fraction(0.0F), Fraction(1.0F), Fraction(1.0F),
+           0),
        Device("render-01", 1, "cpu0", milliseconds(1000), milliseconds(0))});
 
   EXPECT_EQ(GpuLine(window),
@@ -689,10 +694,11 @@ TEST(GpuLine, ShowsTheMeansOverTheMachinesGpus) {
 
 // A share no GPU holds is left out. One that some GPUs hold is their mean.
 TEST(GpuLine, LeavesOutTheSharesNoGpuHolds) {
-  const SampleWindow window = HostWindow(
-      "render-01",
-      {Gpu("render-01", "gpu0", 0.5, std::nullopt, 0.2, 10),
-       Gpu("render-01", "gpu1", 0.5, std::nullopt, std::nullopt, 40)});
+  const SampleWindow window =
+      HostWindow("render-01", {Gpu("render-01", "gpu0", Fraction(0.5F),
+                                   std::nullopt, Fraction(0.2F), 10),
+                               Gpu("render-01", "gpu1", Fraction(0.5F),
+                                   std::nullopt, std::nullopt, 40)});
 
   EXPECT_EQ(GpuLine(window), "gpu 50% busy, 20% others · vram 25%");
 }
@@ -705,7 +711,8 @@ TEST(GpuLine, IsEmptyWithoutAGpuOrItsFigures) {
   EXPECT_EQ(GpuLine(HostWindow(
                 "render-01", {Device("render-01", 1, "cpu0", milliseconds(1000),
                                      milliseconds(0)),
-                              Gpu("render-02", "gpu0", 0.5, 0.5, 0.5, 50)})),
+                              Gpu("render-02", "gpu0", Fraction(0.5F),
+                                  Fraction(0.5F), Fraction(0.5F), 50)})),
             "");
 }
 
@@ -713,7 +720,8 @@ TEST(GpuLine, IsEmptyWithoutAGpuOrItsFigures) {
 // its own. The share busy and the VRAM are never marked, however high.
 TEST(GpuLine, MarksTheFiguresOfWaitingThatHoldTheRenderBack) {
   const SampleWindow window =
-      HostWindow("render-01", {Gpu("render-01", "gpu0", 1.0, 0.25, 0.40, 99)});
+      HostWindow("render-01", {Gpu("render-01", "gpu0", Fraction(1.0F),
+                                   Fraction(0.25F), Fraction(0.40F), 99)});
 
   EXPECT_EQ(GpuLine(window), "gpu 100% busy, " + Marked("25% throttled") +
                                  ", " + Marked("40% others") + " · vram 99%");
@@ -723,7 +731,7 @@ TEST(GpuLine, MarksTheFiguresOfWaitingThatHoldTheRenderBack) {
 // below 15%, and the share throttled and the others' keep their own.
 TEST(GpuLine, KeepsTheMarkOfEachShareUntilItFallsBelow15Percent) {
   FigureMarks marks;
-  const auto redrawn = [&marks](double throttled, double others) {
+  const auto redrawn = [&marks](Fraction throttled, Fraction others) {
     marks.BeginRedraw();
     return diagnostics::GpuLine(
         HostWindow("render-01", {Gpu("render-01", "gpu0", std::nullopt,
@@ -731,13 +739,13 @@ TEST(GpuLine, KeepsTheMarkOfEachShareUntilItFallsBelow15Percent) {
         marks);
   };
 
-  EXPECT_EQ(redrawn(0.30, 0.20),
+  EXPECT_EQ(redrawn(Fraction(0.30F), Fraction(0.20F)),
             "gpu " + Marked("30% throttled") + ", 20% others · vram 0%");
-  EXPECT_EQ(redrawn(0.20, 0.10),
+  EXPECT_EQ(redrawn(Fraction(0.20F), Fraction(0.10F)),
             "gpu " + Marked("20% throttled") + ", 10% others · vram 0%");
-  EXPECT_EQ(redrawn(0.10, 0.30),
+  EXPECT_EQ(redrawn(Fraction(0.10F), Fraction(0.30F)),
             "gpu 10% throttled, " + Marked("30% others") + " · vram 0%");
-  EXPECT_EQ(redrawn(0.20, 0.16),
+  EXPECT_EQ(redrawn(Fraction(0.20F), Fraction(0.16F)),
             "gpu 20% throttled, " + Marked("16% others") + " · vram 0%");
 }
 

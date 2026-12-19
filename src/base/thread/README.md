@@ -5,8 +5,9 @@ sets its floating point mode, its alternate signal stack and its name
 before any other work. That covers every thread umbra starts, and every
 oneTBB pool thread that enters one of umbra's arenas.
 
-The module depends on `core`. `machine`, `pipeline`, `cpu`, `service`,
-`discovery`, `run` and `apps/umbra` call it on the threads they start.
+The module depends on `core` and `quantity`. `machine`, `pipeline`, `cpu`,
+`service`, `discovery`, `run` and `apps/umbra` call it on the threads they
+start.
 
 Public headers (`include/umbra/base/thread/`):
 

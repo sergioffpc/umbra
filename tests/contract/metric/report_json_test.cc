@@ -18,6 +18,7 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 
@@ -34,9 +35,9 @@ std::string Text(const base::bridge::json::Value& value) {
 
 TEST(ReportJsonTest, ALoadGivesTheBytesOfTheNetworkMounts) {
   LoadStatistics load;
-  load.io.read_bytes = 4096;
-  load.io.network_read_bytes = 1'288'490'188;
-  load.io.network_written_bytes = 512;
+  load.io.read_bytes = base::quantity::Bytes(4096);
+  load.io.network_read_bytes = base::quantity::Bytes(1'288'490'188);
+  load.io.network_written_bytes = base::quantity::Bytes(512);
   const std::string text = Text(LoadOf(load));
   EXPECT_NE(text.find(R"("read_bytes":4096,)"), std::string::npos) << text;
   EXPECT_NE(text.find(R"("network_read_bytes":1288490188,)"
@@ -47,8 +48,8 @@ TEST(ReportJsonTest, ALoadGivesTheBytesOfTheNetworkMounts) {
 
 TEST(ReportJsonTest, AWriteGivesTheBytesOfTheNetworkMounts) {
   WriteStatistics write;
-  write.io.network_read_bytes = 0;
-  write.io.network_written_bytes = 33'185'792;
+  write.io.network_read_bytes = base::quantity::Bytes(0);
+  write.io.network_written_bytes = base::quantity::Bytes(33'185'792);
   const std::string text = Text(WriteOf(write));
   EXPECT_NE(text.find(R"("network_read_bytes":0,)"
                       R"("network_written_bytes":33185792)"),
@@ -70,9 +71,9 @@ TEST(ReportJsonTest, NetworkBytesAreNullWithoutANetworkMount) {
 TEST(ReportJsonTest, ACheckpointGivesItsIoAsAWriteDoes) {
   CheckpointWriteStatistics checkpoint;
   checkpoint.time = PhaseTime(4.0);
-  checkpoint.bytes = 65'536;
+  checkpoint.bytes = base::quantity::Bytes(65'536);
   checkpoint.io.blocked = PhaseTime(3.0);
-  checkpoint.io.written_bytes = 65'536;
+  checkpoint.io.written_bytes = base::quantity::Bytes(65'536);
   EXPECT_EQ(Text(CheckpointOf(checkpoint)),
             R"({"seconds":4.0,"bytes":65536,"blocked_seconds":3.0,)"
             R"("major_faults":0,"read_bytes":0,"written_bytes":65536,)"

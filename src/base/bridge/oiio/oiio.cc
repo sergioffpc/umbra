@@ -72,6 +72,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/quantity.h"
 
 // open, read, fsync and close are POSIX's.
 #include <fcntl.h>
@@ -110,8 +111,8 @@ Error CannotWrite(std::string_view file, std::string_view reason) {
 template <typename Write>
   requires std::is_invocable_r_v<std::expected<void, Error>, const Write&,
                                  const std::filesystem::path&>
-std::expected<std::uintmax_t, Error> WriteThenRename(std::string_view file,
-                                                     const Write& write) {
+std::expected<quantity::Bytes, Error> WriteThenRename(std::string_view file,
+                                                      const Write& write) {
   const std::filesystem::path target(file);
   const std::filesystem::path temporary(std::string(file) + ".tmp");
   std::error_code error;
@@ -127,7 +128,7 @@ std::expected<std::uintmax_t, Error> WriteThenRename(std::string_view file,
   } catch (const std::exception& exception) {
     written = std::unexpected(CannotWrite(file, exception.what()));
   }
-  auto bytes = written.and_then([&] -> std::expected<std::uintmax_t, Error> {
+  auto bytes = written.and_then([&] -> std::expected<quantity::Bytes, Error> {
     // The size is read before the rename, while no other process can have
     // replaced the file. So it counts the bytes the rename puts in place.
     const std::uintmax_t size = std::filesystem::file_size(temporary, error);
@@ -137,7 +138,7 @@ std::expected<std::uintmax_t, Error> WriteThenRename(std::string_view file,
     if (error) {
       return std::unexpected(CannotWrite(file, error.message()));
     }
-    return size;
+    return quantity::Bytes(size);
   });
   if (!bytes.has_value()) {
     std::filesystem::remove(temporary, error);
@@ -712,7 +713,7 @@ std::expected<ExrWritten, Error> WriteMultipartExr(
                          [&](const std::filesystem::path& temporary) {
                            return WritePartsTo(file, parts, temporary);
                          })
-      .transform([&](std::uintmax_t bytes) {
+      .transform([&](quantity::Bytes bytes) {
         return ExrWritten{.bytes = bytes, .channels = ChannelCountOf(parts)};
       });
 }
@@ -732,7 +733,7 @@ std::expected<std::string, Error> Sha1OfFile(std::string_view path) {
   if (descriptor < 0) {
     return std::unexpected(cannot_read(std::system_category().message(errno)));
   }
-  constexpr std::size_t kChunk = std::size_t{1} << 20U;
+  constexpr std::size_t kChunk = quantity::kMiB.Value();
   std::vector<std::byte> chunk(kChunk);
   OIIO::SHA1 digest;
   while (true) {
@@ -771,7 +772,7 @@ std::expected<ExrWritten, Error> WriteExr(const ExrImage& image) {
                          [&](const std::filesystem::path& temporary) {
                            return WriteTo(image, temporary);
                          })
-      .transform([&](std::uintmax_t bytes) {
+      .transform([&](quantity::Bytes bytes) {
         return ExrWritten{.bytes = bytes, .channels = ChannelCountOf(image)};
       });
 }

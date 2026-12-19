@@ -30,6 +30,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/hints.h"
 
 namespace umbra::stats {
@@ -57,20 +58,21 @@ void AddFrameTimes(Lines& lines, const Value& report) {
   const ProductTimes times = ProductTimesOf(report);
   lines.Add(0,
             std::format("Frame {}: {}", FrameName(report), Duration(seconds)));
-  lines.Add(1, "render",
-            std::format("{} ({})", Duration(render), Percent(render, seconds)));
+  lines.Add(
+      1, "render",
+      std::format("{} ({})", Duration(render), Percentage(render, seconds)));
   if (times.denoised > 0) {
     lines.Add(1, "denoise",
               std::format("{} ({})", Duration(times.denoise),
-                          Percent(times.denoise, seconds)));
+                          Percentage(times.denoise, seconds)));
   }
   lines.Add(1, "write",
             std::format("{} ({})", Duration(times.write),
-                        Percent(times.write, seconds)));
+                        Percentage(times.write, seconds)));
   lines.Add(
       1, "peak RSS",
       Joined({
-          BytesPart(Count(report, "peak_rss_bytes")),
+          BytesPart(Size(report, "peak_rss_bytes")),
           Count(report, "peak_rss_bytes").has_value() ? "coordinator node" : "",
       }));
 }
@@ -86,7 +88,7 @@ void AddWrite(Lines& lines, const Value& write) {
   lines.Add(1, "write",
             Joined({
                 DurationPart(Number(write, "seconds")),
-                BytesPart(Count(write, "bytes")),
+                BytesPart(Size(write, "bytes")),
                 CountPart(Count(write, "vars"), "var", "vars"),
                 CountPart(Count(write, "channels"), "channel", "channels"),
                 std::string(Text(write, "compression")),
@@ -150,8 +152,8 @@ void AddRenderNodeFilms(Lines& lines, const Value& node,
   lines.Add(1, "films",
             Joined({
                 CountPart(Count(node, "films"), "film", "films"),
-                BytesPart(Count(node, "received_bytes"), "received"),
-                BytesRatePart(Count(node, "received_bytes"), render_seconds),
+                BytesPart(Size(node, "received_bytes"), "received"),
+                BytesRatePart(Size(node, "received_bytes"), render_seconds),
                 DurationPart(Number(node, "film_interval_seconds"), "every"),
                 DurationPart(Number(node, "film_seconds"), "cost"),
             }));
@@ -164,7 +166,7 @@ void AddLoad(Lines& lines, const Value& load) {
                 DurationPart(Number(load, "seconds")),
                 CountPart(Count(load, "layers"), "layer", "layers"),
                 CountPart(Count(load, "prims"), "prim", "prims"),
-                BytesPart(Count(load, "layer_bytes")),
+                BytesPart(Size(load, "layer_bytes")),
                 Count(load, "fileless_layers").value_or(0) > 0
                     ? CountPart(Count(load, "fileless_layers"),
                                 "fileless layer", "fileless layers")
@@ -183,7 +185,8 @@ void AddDicing(Lines& lines, const Value& dicing) {
                 CountPart(Count(dicing, "meshes"), "mesh", "meshes"),
                 DurationPart(Number(dicing, "seconds")),
                 DurationPart(Number(dicing, "cpu_seconds"), "CPU"),
-                BytesPart(Count(dicing, "cage_triangles"), "cage triangles"),
+                CountPart(Count(dicing, "cage_triangles"), "cage triangle",
+                          "cage triangles"),
                 CountPart(Count(dicing, "triangles"), "triangle", "triangles"),
             }));
 }
@@ -209,7 +212,7 @@ void AddSync(Lines& lines, const Value& sync) {
                 DurationPart(Number(sync, "seconds")),
                 CountPart(Count(sync, "prims"), "prim", "prims"),
                 CountPart(Count(sync, "triangles"), "triangle", "triangles"),
-                BytesPart(Count(sync, "host_copy_bytes"), "copied"),
+                BytesPart(Size(sync, "host_copy_bytes"), "copied"),
             }));
   if (const Value* const types = Child(sync, "prim_types")) {
     AddPrimTypes(lines, *types);
@@ -227,7 +230,7 @@ std::string SystemLine(const Value& system) {
       CountPart(Count(system, "cpus"), "CPU", "CPUs"),
       cpu_limit.has_value() ? std::format("CPU limit {:.1f}", *cpu_limit)
                             : std::string(),
-      BytesPart(Count(system, "memory_limit_bytes"), "memory limit"),
+      BytesPart(Size(system, "memory_limit_bytes"), "memory limit"),
       Count(system, "memory_limit_reached").value_or(0) > 0
           ? CountPart(Count(system, "memory_limit_reached"),
                       "memory limit reached", "memory limits reached")
@@ -264,8 +267,8 @@ void AddDeviceCommit(Lines& lines, const Value& commit) {
   lines.Add(2, "commit",
             Joined({
                 DurationPart(Number(commit, "seconds")),
-                BytesPart(Count(commit, "held_bytes"), "held"),
-                BytesPart(Count(commit, "copied_bytes"), "copied"),
+                BytesPart(Size(commit, "held_bytes"), "held"),
+                BytesPart(Size(commit, "copied_bytes"), "copied"),
                 DurationPart(Number(commit, "copy_seconds"), "copy"),
             }));
   lines.Add(
@@ -302,7 +305,7 @@ void AddDevice(Lines& lines, const Value& device, double node_seconds) {
   if (const auto waiting = Number(device, "waiting_seconds")) {
     lines.Add(2, "waiting",
               std::format("{} ({})", Duration(*waiting),
-                          Percent(*waiting, node_seconds)));
+                          Percentage(*waiting, node_seconds)));
   }
 }
 
@@ -326,7 +329,7 @@ void AddRenderNodeWork(Lines& lines, const Value& node) {
     AddSync(lines, *sync);
   }
   lines.Add(1, "commit", DurationPart(Number(node, "commit_seconds")));
-  lines.Add(1, "peak RSS", BytesPart(Count(node, "peak_rss_bytes")));
+  lines.Add(1, "peak RSS", BytesPart(Size(node, "peak_rss_bytes")));
   if (const Value* const system = Child(node, "system")) {
     lines.Add(1, "system", SystemLine(*system));
   }
@@ -439,8 +442,9 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
       totals.slowest = &report;
     }
     if (totals.largest == nullptr ||
-        Count(report, "peak_rss_bytes").value_or(0) >
-            Count(*totals.largest, "peak_rss_bytes").value_or(0)) {
+        Size(report, "peak_rss_bytes").value_or(base::quantity::Bytes()) >
+            Size(*totals.largest, "peak_rss_bytes")
+                .value_or(base::quantity::Bytes())) {
       totals.largest = &report;
     }
   }
@@ -463,7 +467,7 @@ void AddTotalIo(Lines& lines, const Totals& totals) {
 std::string PhaseTotal(double seconds, const Totals& totals) {
   return std::format(
       "{} ({}), {} a frame", Duration(seconds),
-      Percent(seconds, totals.seconds),
+      Percentage(seconds, totals.seconds),
       Duration(seconds /
                static_cast<double>(std::max<std::uint64_t>(totals.frames, 1))));
 }
@@ -490,7 +494,7 @@ void AddTotals(Lines& lines, std::span<const FrameFile> frames) {
   if (totals.largest != nullptr) {
     lines.Add(1, "peak RSS",
               std::format("{}, coordinator node, frame {}",
-                          BytesPart(Count(*totals.largest, "peak_rss_bytes")),
+                          BytesPart(Size(*totals.largest, "peak_rss_bytes")),
                           FrameName(*totals.largest)));
   }
   AddTotalIo(lines, totals);
@@ -551,10 +555,10 @@ Value JoinedReport(std::span<const FrameFile> frames) {
   for (const FrameFile& frame : frames) {
     reports.push_back(frame.report);
   }
-  const Value peak =
-      totals.largest == nullptr
-          ? Value()
-          : Value(Count(*totals.largest, "peak_rss_bytes").value_or(0));
+  const Value peak = totals.largest == nullptr
+                         ? Value()
+                         : Value(Size(*totals.largest, "peak_rss_bytes")
+                                     .value_or(base::quantity::Bytes()));
   Object sums{
       {.name = "frames", .value = totals.frames},
       {.name = "seconds", .value = totals.seconds},

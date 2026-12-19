@@ -25,6 +25,8 @@
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/frame_statistics.h"
 
 namespace umbra::contract::metric {
@@ -32,26 +34,25 @@ namespace {
 
 using std::chrono::duration;
 
-// The bytes of a GiB, a MiB and a KiB.
-constexpr std::uint64_t kGiB = 1024ULL * 1024 * 1024;
-constexpr std::uint64_t kMiB = 1024ULL * 1024;
-constexpr std::uint64_t kKiB = 1024;
+using base::quantity::kGiB;
+using base::quantity::kKiB;
+using base::quantity::kMiB;
 
 // The size umbra wants for a connection's buffers.
-constexpr std::uint64_t kWanted = 6'250'000;
+constexpr base::quantity::Bytes kWanted(6'250'000);
 
 // Returns a frame of 40 s with one product, beauty.exr, written in 100 ms.
 // The frame is healthy, as long as its system is.
 FrameStatistics HealthyFrame() {
   FrameStatistics frame;
   frame.time = duration<double>(40.0);
-  frame.peak_rss_bytes = 4 * kGiB;
+  frame.peak_rss_bytes = 4U * kGiB;
   ProductStatistics product;
   product.file = "beauty.exr";
   product.render.time = duration<double>(38.0);
   product.write.time = duration<double>(0.1);
   product.write.io.blocked = duration<double>(0.01);
-  product.write.io.written_bytes = 33 * kMiB;
+  product.write.io.written_bytes = 33U * kMiB;
   frame.products.push_back(product);
   return frame;
 }
@@ -64,7 +65,7 @@ NodeLink HealthyLink() {
       .render_node = "render02",
       .rendering = duration<double>(40.0),
       .film_wait = duration<double>(0.5),
-      .received_bytes = 905'969'664,
+      .received_bytes = base::quantity::Bytes(905'969'664),
       .segments_sent = 128'402,
       .segments_retransmitted = 2,
       .buffer_wanted = kWanted,
@@ -105,17 +106,17 @@ TEST(HintsTest, AHealthyFrameFiresNone) {
 // The case reaches a 16 GiB limit 37 times, with 18,400 major faults.
 TEST(HintsTest, AMemoryLimitReachedWithMajorFaultsFires) {
   FrameStatistics frame = HealthyFrame();
-  frame.peak_rss_bytes = 16'965'120'819;  // 15.8 GiB.
+  frame.peak_rss_bytes = base::quantity::Bytes(16'965'120'819);  // 15.8 GiB.
   HintContext context = HealthyContext();
   context.system.major_faults = 18'400;
-  context.system.memory_limit = 16 * kGiB;
+  context.system.memory_limit = 16U * kGiB;
   context.system.memory_limit_reached = 37;
   const std::vector<Hint> hints = HintsOf(frame, context);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "memory-limit");
   EXPECT_EQ(hints.at(0).finding,
             "18,400 major page faults in the frame; the container's memory "
-            "limit, 16.0 GiB, was reached 37 times, against a peak RSS of "
+            "limit, 16 GiB, was reached 37 times, against a peak RSS of "
             "15.8 GiB.");
   // 1.5 times the limit, the larger of the two, is 24 GiB.
   EXPECT_EQ(hints.at(0).remedy,
@@ -129,7 +130,7 @@ TEST(HintsTest, AMemoryLimitReachedWithMajorFaultsFires) {
 TEST(HintsTest, AMemoryLimitReachedWithFewMajorFaultsIsQuiet) {
   HintContext context = HealthyContext();
   context.system.major_faults = 500;
-  context.system.memory_limit = 16 * kGiB;
+  context.system.memory_limit = 16U * kGiB;
   context.system.memory_limit_reached = 37;
   EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
 }
@@ -232,7 +233,7 @@ TEST(HintsTest, AMemoryStallAtTheLimitOrWithFewFaultsIsQuiet) {
   HintContext limited = HealthyContext();
   limited.system.memory_stalled = duration<double>(8.0);
   limited.system.major_faults = 18'400;
-  limited.system.memory_limit = 16 * kGiB;
+  limited.system.memory_limit = 16U * kGiB;
   limited.system.memory_limit_reached = 37;
   const std::vector<Hint> hints = HintsOf(HealthyFrame(), limited);
   ASSERT_EQ(hints.size(), 1U);
@@ -249,7 +250,7 @@ TEST(HintsTest, AMemoryStallAtTheLimitOrWithFewFaultsIsQuiet) {
 TEST(HintsTest, ACheckpointBlockedOnANetworkMountFires) {
   CheckpointWriteStatistics checkpoint;
   checkpoint.time = duration<double>(4.0);
-  checkpoint.bytes = 512 * kMiB;
+  checkpoint.bytes = 512U * kMiB;
   checkpoint.io.blocked = duration<double>(3.0);
   HintContext context = HealthyContext();
   context.checkpoints = {checkpoint, checkpoint};
@@ -347,7 +348,7 @@ TEST(HintsTest, AWriteBlockedOnAnOtherMountFires) {
   FrameStatistics frame = HealthyFrame();
   frame.products.at(0).write.time = duration<double>(2.0);
   frame.products.at(0).write.io.blocked = duration<double>(1.5);
-  frame.products.at(0).write.io.written_bytes = 0;
+  frame.products.at(0).write.io.written_bytes = base::quantity::Bytes();
   HintContext context = HealthyContext();
   context.product_file_systems = {
       {.kind = base::machine::FileSystemKind::kOtherMount,
@@ -375,7 +376,7 @@ TEST(HintsTest, AWriteBlockedOnTheDiskItWroteToFires) {
   EXPECT_EQ(hints.at(0).rule, "write-io");
   EXPECT_EQ(hints.at(0).finding,
             "writing beauty.exr was blocked on IO 1.50 s of its 2.00 s (75%), "
-            "while umbra wrote 33.0 MiB.");
+            "while umbra wrote 33 MiB.");
   EXPECT_EQ(hints.at(0).remedy,
             "Measure the disk while umbra renders:\niostat -x 1\nA %util "
             "near 100 with an w_await above a few ms means the disk is the "
@@ -424,7 +425,7 @@ TEST(HintsTest, AWriteWhoseSampledDiskWaitPassesTheThresholdFires) {
   frame.products.at(0).write.time = duration<double>(2.0);
   frame.products.at(0).write.io.blocked = duration<double>(0.05);
   frame.products.at(0).write.io.sampled_disk_blocked = duration<double>(1.5);
-  frame.products.at(0).write.io.written_bytes = 0;
+  frame.products.at(0).write.io.written_bytes = base::quantity::Bytes(0);
   HintContext context = HealthyContext();
   context.product_file_systems = {
       {.kind = base::machine::FileSystemKind::kOtherMount, .type = "virtiofs"}};
@@ -528,16 +529,16 @@ TEST(HintsTest, AShortPhaseBlockedOnIoIsQuiet) {
 TEST(HintsTest, DevicesWaitingForTheirFilmsOnACappedBufferFire) {
   NodeLink link = HealthyLink();
   link.film_wait = duration<double>(6.0);
-  link.buffer_ceiling = 208 * kKiB;
+  link.buffer_ceiling = 208U * kKiB;
   const std::vector<Hint> hints = LinkHintsOf(link);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "network-buffer");
   EXPECT_EQ(hints.at(0).render_node, "render02");
   EXPECT_EQ(hints.at(0).finding,
             "the devices of render02 waited 6.00 s of their 40.00 s of render "
-            "(15%) for a film still being sent, 864.0 MiB received from it "
-            "in the frame; umbra wants 6.0 MiB for the connection's "
-            "buffers, and a kernel caps them at 208.0 KiB.");
+            "(15%) for a film still being sent, 864 MiB received from it "
+            "in the frame; umbra wants 5.96 MiB for the connection's "
+            "buffers, and a kernel caps them at 208 KiB.");
   EXPECT_EQ(hints.at(0).remedy,
             "Raise the kernel's limits to the size umbra asks for, on this "
             "machine and on render02:\nsysctl -w net.core.rmem_max=6250000 "
@@ -558,7 +559,7 @@ TEST(HintsTest, DevicesWaitingForTheirFilmsOnAnUncappedBufferAreQuiet) {
 // change of the system.
 TEST(HintsTest, ACappedBufferTheDevicesHardlyWaitedOnIsQuiet) {
   NodeLink link = HealthyLink();
-  link.buffer_ceiling = 208 * kKiB;
+  link.buffer_ceiling = 208U * kKiB;
   EXPECT_TRUE(LinkHintsOf(link).empty());
 }
 
@@ -655,7 +656,7 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
       .wanted = duration<double>(80.0),
       .render_nodes = 4,
       .longest = duration<double>(60.0),
-      .budget = 0.1,
+      .budget = base::quantity::Fraction(0.1F),
       .frames = 24,
   });
   ASSERT_TRUE(hint.has_value());
@@ -695,7 +696,7 @@ TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheFold) {
       .wanted = duration<double>(80.0),
       .render_nodes = 4,
       .longest = duration<double>(60.0),
-      .budget = 0.1,
+      .budget = base::quantity::Fraction(0.1F),
       .frames = 1,
   });
   ASSERT_TRUE(hint.has_value());
@@ -721,7 +722,7 @@ TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
                                  .wanted = duration<double>(12.0),
                                  .render_nodes = 4,
                                  .longest = duration<double>(60.0),
-                                 .budget = 0.1,
+                                 .budget = base::quantity::Fraction(0.1F),
                                  .frames = 1})
                    .has_value());
   EXPECT_FALSE(FilmIntervalHint({.render_node = "render-02",
@@ -730,7 +731,7 @@ TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
                                  .wanted = duration<double>(80.0),
                                  .render_nodes = 4,
                                  .longest = duration<double>(60.0),
-                                 .budget = 0.1,
+                                 .budget = base::quantity::Fraction(0.1F),
                                  .frames = 1})
                    .has_value());
 }

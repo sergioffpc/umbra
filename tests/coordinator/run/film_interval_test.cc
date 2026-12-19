@@ -53,8 +53,8 @@ using ::umbra::network::transport::MessageKind;
 using ::umbra::render::frontend::session::StageRender;
 
 // The tolerance, in seconds, between a T read back and the T the test
-// computes. The rule's arithmetic rounds in the last bits of a double.
-constexpr double kNear = 1e-9;
+// computes. The budget f is a float, which rounds a T in its last digits.
+constexpr double kNear = 1e-5;
 
 class FilmIntervalTest : public testing::Test {
  protected:

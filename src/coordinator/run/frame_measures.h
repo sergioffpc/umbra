@@ -33,6 +33,7 @@
 #include "product_frame_state.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/liveness.h"
@@ -78,7 +79,7 @@ class FrameMeasures {
   struct Taking {
     // The connection's received bytes and link figures when the frame
     // started for the render node.
-    std::uint64_t received = 0;
+    base::quantity::Bytes received{0};
     std::optional<network::transport::LinkFigures> link;
     // The measures so far, and the passes and seconds that the rate is
     // measured over.

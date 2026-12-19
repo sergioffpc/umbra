@@ -18,6 +18,7 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/machine/io_wait.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
@@ -92,11 +93,11 @@ Object IoMembersOf(const base::machine::IoFigures& figures) {
       {.name = "written_bytes", .value = figures.written_bytes},
       {
           .name = "network_read_bytes",
-          .value = CountOrNull(figures.network_read_bytes),
+          .value = BytesOrNull(figures.network_read_bytes),
       },
       {
           .name = "network_written_bytes",
-          .value = CountOrNull(figures.network_written_bytes),
+          .value = BytesOrNull(figures.network_written_bytes),
       },
       {
           .name = "sampled_disk_blocked_seconds",
@@ -137,8 +138,8 @@ Value TextOrNull(const std::string& text) {
 
 Value SecondsOf(PhaseTime time) { return time.count(); }
 
-Value CountOrNull(std::optional<std::uint64_t> count) {
-  return count.has_value() ? Value(*count) : Value();
+Value BytesOrNull(std::optional<base::quantity::Bytes> size) {
+  return size.has_value() ? Value(*size) : Value();
 }
 
 Value BlockedOf(const base::machine::IoFigures& figures) {

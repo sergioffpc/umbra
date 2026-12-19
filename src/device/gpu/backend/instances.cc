@@ -41,6 +41,7 @@
 #include "umbra/base/bridge/optix/host.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/prim/render_data.h"
 
 namespace umbra::device::gpu::backend {
@@ -98,15 +99,16 @@ constexpr std::size_t kKeyBytes = 12 * sizeof(float);
 // up to OPTIX_TRANSFORM_BYTE_ALIGNMENT, which every transform's address
 // must keep.
 template <typename Space>
-std::size_t TransformStride(
+base::quantity::Bytes TransformStride(
     std::span<const contract::prim::Placement<Space>* const> moving) {
   std::size_t keys = 0;
   for (const contract::prim::Placement<Space>* const instance : moving) {
     keys = std::max(keys, instance->to_world.size());
   }
   const std::size_t bytes = kKeysOffset + (keys * kKeyBytes);
-  return (bytes + OPTIX_TRANSFORM_BYTE_ALIGNMENT - 1) /
-         OPTIX_TRANSFORM_BYTE_ALIGNMENT * OPTIX_TRANSFORM_BYTE_ALIGNMENT;
+  return base::quantity::Bytes((bytes + OPTIX_TRANSFORM_BYTE_ALIGNMENT - 1) /
+                               OPTIX_TRANSFORM_BYTE_ALIGNMENT *
+                               OPTIX_TRANSFORM_BYTE_ALIGNMENT);
 }
 
 // The motion transforms of `moving`, `stride` bytes apart, each pointing to
@@ -115,8 +117,10 @@ std::size_t TransformStride(
 template <typename Space>
 std::vector<std::byte> TransformsOf(
     std::span<const contract::prim::Placement<Space>* const> moving,
-    std::size_t stride, OptixTraversableHandle child) {
-  std::vector<std::byte> bytes(stride * moving.size());
+    base::quantity::Bytes stride, OptixTraversableHandle child) {
+  // A vector counts its bytes as a size_t.
+  const std::size_t step = stride.Value();
+  std::vector<std::byte> bytes(step * moving.size());
   std::size_t offset = 0;
   for (const contract::prim::Placement<Space>* const instance : moving) {
     const auto keys = static_cast<std::uint32_t>(instance->to_world.size());
@@ -129,7 +133,7 @@ std::vector<std::byte> TransformsOf(
       Put(bytes, key_offset, RowsOf(transform));
       key_offset += kKeyBytes;
     }
-    offset += stride;
+    offset += step;
   }
   return bytes;
 }
@@ -167,7 +171,8 @@ Result<std::vector<OptixInstance>> MovingRecords(const InstanceRecords& records,
   for (std::uint32_t index = 0; index < records.moving_count; ++index) {
     const auto handle = base::bridge::optix::TraversableHandle(
         gpu.context,
-        records.transforms.address() + (index * records.transform_stride),
+        records.transforms.AddressAt(records.transform_stride *
+                                     std::uint64_t{index}),
         OPTIX_TRAVERSABLE_TYPE_MATRIX_MOTION_TRANSFORM,
         "cannot address a motion transform");
     if (!handle.has_value()) {
@@ -245,9 +250,11 @@ template Result<void> UploadRecords(
 
 Result<void> PointAt(const InstanceRecords& records, OptixTraversableHandle gas,
                      cudaStream_t stream) {
-  // Writes `gas` into `count` places, `stride` bytes apart from `first`.
-  // It is a 2D copy whose rows are one handle each.
-  const auto patch = [&](CUdeviceptr first, std::size_t stride,
+  // Writes `gas` into `count` places, `stride` apart from `first`. It is a
+  // 2D copy whose rows are one handle each.
+  constexpr base::quantity::Bytes kHandle =
+      base::quantity::BytesOf<OptixTraversableHandle>(1);
+  const auto patch = [&](CUdeviceptr first, base::quantity::Bytes stride,
                          std::uint32_t count) -> Result<void> {
     if (count == 0) {
       return {};
@@ -258,8 +265,8 @@ Result<void> PointAt(const InstanceRecords& records, OptixTraversableHandle gas,
             .to = base::bridge::cuda::PointerOf(first),
             .to_pitch = stride,
             .from = handles.data(),
-            .from_pitch = sizeof(OptixTraversableHandle),
-            .row_bytes = sizeof(OptixTraversableHandle),
+            .from_pitch = kHandle,
+            .row_bytes = kHandle,
             .rows = count,
             .kind = cudaMemcpyHostToDevice,
         },
@@ -267,9 +274,9 @@ Result<void> PointAt(const InstanceRecords& records, OptixTraversableHandle gas,
   };
   // A still record's child is its traversableHandle. A motion transform's
   // child is its first field, at offset 0.
-  return patch(records.still.address() +
-                   offsetof(OptixInstance, traversableHandle),
-               sizeof(OptixInstance), records.still_count)
+  return patch(records.still.AddressAt(base::quantity::Bytes(
+                   offsetof(OptixInstance, traversableHandle))),
+               base::quantity::BytesOf<OptixInstance>(1), records.still_count)
       .and_then([&] {
         return patch(records.transforms.address(), records.transform_stride,
                      records.moving_count);
@@ -282,7 +289,8 @@ std::uint32_t CountOf(const InstanceRecords& records) {
 
 Result<void> CopyRecords(const InstanceRecords& records, DeviceBuffer& input,
                          std::uint32_t first, cudaStream_t stream) {
-  const std::size_t offset = first * sizeof(OptixInstance);
+  const base::quantity::Bytes offset =
+      base::quantity::BytesOf<OptixInstance>(first);
   return input.CopyFrom(records.still, offset, stream).and_then([&] {
     return input.CopyFrom(records.moving, offset + records.still.size(),
                           stream);

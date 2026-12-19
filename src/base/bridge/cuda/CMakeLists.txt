@@ -17,5 +17,6 @@ umbra_add_bridge(
   HEADERS
   base/core
   base/diagnostic
+  base/quantity
   LINK
   CUDA::cudart_static)

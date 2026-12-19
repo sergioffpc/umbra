@@ -9,12 +9,12 @@
 // dicing line is one line, shown here wrapped:
 //
 //   layers: 3 layers, 1.2 MiB on disk (1 with no file)
-//   load: blocked on IO 312 ms; 1,204 major faults, 41.0 MiB read, 0 B written
+//   load: blocked on IO 312 ms; 1,204 major faults, 41 MiB read, 0 B written
 //   sync: 1,180 meshes (31 diced), 40 materials, 12 lights, 1 camera
 //   sync work: meshes 77.1 s, materials 2.40 s, lights 12 ms, cameras 1 ms
 //   dicing: 31 meshes, 35.90 s of work in 35.90 s, 36.20 s of CPU,
 //           412,800 → 18.4M triangles
-//   host copies: 1.2 GiB: points 410.2 MiB, indices 520.0 MiB, ...
+//   host copies: 1.2 GiB: points 410 MiB, indices 520 MiB, ...
 //
 // The sync's work is summed across Hydra's threads, so the line labels it as
 // work. It is a sum of syncs that ran at once, not a span of the wall clock.

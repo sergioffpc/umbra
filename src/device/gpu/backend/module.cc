@@ -43,6 +43,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -109,7 +110,7 @@ GpuDescription Describe(int ordinal) {
                        : GpuUsability::kUsable,
       .sm_major = properties.major,
       .sm_minor = properties.minor,
-      .memory_bytes = properties.totalGlobalMem,
+      .memory_bytes = base::quantity::Bytes(properties.totalGlobalMem),
       .name = {},
       .pci_bus_id = {},
   };
@@ -270,10 +271,10 @@ void LastCommit(const ModuleDevice* const gpu,
 }
 
 // The share `read`, as the ABI carries it.
-ModuleShare ModuleShareOf(std::optional<double> read) {
+ModuleShare ModuleShareOf(std::optional<base::quantity::Fraction> read) {
   return {
       .state = read.has_value() ? FigureRead::kRead : FigureRead::kUnread,
-      .share = read.value_or(0.0),
+      .share = read.value_or(base::quantity::Fraction()),
   };
 }
 
@@ -298,10 +299,8 @@ void LiveFigures(const ModuleDevice* const gpu,
   *figures = {
       .memory_state = read.memory_used.has_value() ? FigureRead::kRead
                                                    : FigureRead::kUnread,
-      .memory_used =
-          read.memory_used.value_or(base::quantity::Bytes(0)).Value(),
-      .memory_total =
-          read.memory_total.value_or(base::quantity::Bytes(0)).Value(),
+      .memory_used = read.memory_used.value_or(base::quantity::Bytes()),
+      .memory_total = read.memory_total.value_or(base::quantity::Bytes()),
       .slowdown_state =
           read.slowdown.has_value() ? FigureRead::kRead : FigureRead::kUnread,
       .slowdown = read.slowdown.value_or(base::machine::Slowdown::kNone),

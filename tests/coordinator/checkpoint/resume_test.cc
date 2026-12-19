@@ -32,6 +32,7 @@
 
 #include "scratch_directory.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 
@@ -65,7 +66,8 @@ FileStamp StampOf(const std::filesystem::path& path) {
   constexpr std::int64_t kNanosecondsPerSecond = 1'000'000'000;
   return {
       .path = path.string(),
-      .bytes = static_cast<std::uint64_t>(status.st_size),
+      .bytes =
+          base::quantity::Bytes(static_cast<std::uint64_t>(status.st_size)),
       .modified_ns = (static_cast<std::int64_t>(status.st_mtim.tv_sec) *
                       kNanosecondsPerSecond) +
                      static_cast<std::int64_t>(status.st_mtim.tv_nsec),

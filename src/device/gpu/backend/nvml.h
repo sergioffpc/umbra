@@ -41,6 +41,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/fraction.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -199,9 +200,9 @@ class NvmlMeter {
     std::optional<std::chrono::nanoseconds> thermal;
   };
 
-  // The share of the time since the last read that a limit held `gpu`,
-  // from 0 to 1. Keeps this read for the next.
-  [[nodiscard]] std::optional<double> ThrottledShare(
+  // The share of the time since the last read that a limit held `gpu`.
+  // Keeps this read for the next.
+  [[nodiscard]] std::optional<base::quantity::Fraction> ThrottledShare(
       const NvmlCalls& calls, NvmlGpu* UMBRA_NULLABLE gpu,
       std::chrono::steady_clock::time_point now) const;
 

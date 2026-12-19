@@ -14,6 +14,7 @@ umbra_add_benchmark(
   base::bridge::embree
   base::core
   base::math
+  base::quantity
   contract::metric
   contract::prim
   contract::product

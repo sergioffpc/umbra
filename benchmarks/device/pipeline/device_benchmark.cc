@@ -96,6 +96,7 @@
 #include "fixtures/films.h"
 #include "micro.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/device/pipeline/device.h"
@@ -128,8 +129,9 @@ void BM_TakeFilms(benchmark::State& state) {
       fixtures::FilmLayoutOf(static_cast<std::uint32_t>(state.range(1)),
                              static_cast<std::uint32_t>(state.range(2)));
   const bool with_ranges = state.range(3) != 0;
-  const std::uint64_t film_bytes = layout.floats * sizeof(float);
-  if (!fixtures::Affordable((count + 1) * film_bytes)) {
+  const base::quantity::Bytes film_bytes =
+      base::quantity::BytesOf<float>(layout.floats);
+  if (!fixtures::Affordable((count + 1U) * film_bytes)) {
     state.SkipWithMessage("its films do not fit in half the memory available");
     return;
   }

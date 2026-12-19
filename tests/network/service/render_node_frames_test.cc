@@ -35,6 +35,7 @@
 
 #include "in_memory_transport.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -142,7 +143,7 @@ class LoggedStage final : public NodeStage {
     contract::metric::FrameStatistics& frame = figures_[synced_];
     frame.commit.time = contract::metric::PhaseTime(synced_ + 0.5);
     contract::metric::CommitFigures held;
-    held.held_bytes = 1000;
+    held.held_bytes = base::quantity::Bytes(1000);
     frame.commit.by_device = {
         {.name = "cpu0",
          .figures = held,
@@ -153,10 +154,11 @@ class LoggedStage final : public NodeStage {
                                      : contract::metric::CommitFit::kFits},
     };
     return std::vector<protocol::DeviceCommit>{
-        {.fit = protocol::DeviceFit::kFits, .held_bytes = 1000},
+        {.fit = protocol::DeviceFit::kFits,
+         .held_bytes = base::quantity::Bytes(1000)},
         {.fit = sits_out_ == synced_ ? protocol::DeviceFit::kSatOut
                                      : protocol::DeviceFit::kFits,
-         .held_bytes = 0},
+         .held_bytes = base::quantity::Bytes()},
     };
   }
 
@@ -223,10 +225,10 @@ class LoggedRenderNode {
               .host = "render-01",
               .devices = {{.name = "cpu0",
                            .kind = contract::metric::DeviceKind::kCpu,
-                           .memory_bytes = 0},
+                           .memory_bytes = base::quantity::Bytes()},
                           {.name = "cpu1",
                            .kind = contract::metric::DeviceKind::kCpu,
-                           .memory_bytes = 0}},
+                           .memory_bytes = base::quantity::Bytes()}},
           };
           end_ = ServeRun(*link, node,
                           [&](std::string_view, std::string_view,
@@ -392,7 +394,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   const protocol::DeviceFigures& cpu0 = first->devices.at(0);
   EXPECT_EQ(cpu0.name, "cpu0");
   EXPECT_EQ(cpu0.fit, contract::metric::CommitFit::kFits);
-  EXPECT_EQ(cpu0.commit.held_bytes, 1000U);
+  EXPECT_EQ(cpu0.commit.held_bytes, base::quantity::Bytes(1000));
   ASSERT_EQ(cpu0.products.size(), 1U);
   EXPECT_EQ(cpu0.products.front().passes, 10U);
   EXPECT_EQ(cpu0.products.front().batches, 7U);
@@ -404,7 +406,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   // cpu1 renders nothing of frame 0.
   ASSERT_EQ(first->devices.at(1).products.size(), 1U);
   EXPECT_EQ(first->devices.at(1).products.front().passes, 0U);
-  EXPECT_GT(first->peak_rss_bytes, 0U);
+  EXPECT_GT(first->peak_rss_bytes, base::quantity::Bytes());
 
   Expect(connection, MessageKind::kCommitted);
   ASSERT_TRUE(log.AwaitLine("finish 1"));
@@ -439,7 +441,7 @@ TEST(RenderNodeFramesTest, ReportsEachDeviceThatFitOrSatOutAFrame) {
   ASSERT_TRUE(committed.has_value());
   ASSERT_EQ(committed->devices.size(), 2U);
   EXPECT_EQ(committed->devices.at(0).fit, protocol::DeviceFit::kFits);
-  EXPECT_EQ(committed->devices.at(0).held_bytes, 1000U);
+  EXPECT_EQ(committed->devices.at(0).held_bytes, base::quantity::Bytes(1000));
   EXPECT_EQ(committed->devices.at(1).fit, protocol::DeviceFit::kSatOut);
   ASSERT_TRUE(link.control->Send(MessageKind::kEnd, {}).has_value());
   Expect(connection, MessageKind::kFigures);

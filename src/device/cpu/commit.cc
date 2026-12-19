@@ -60,6 +60,7 @@
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
@@ -76,6 +77,7 @@ namespace {
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
+using ::umbra::base::quantity::Bytes;
 
 using ::umbra::device::memory::PrimKind;
 
@@ -162,11 +164,11 @@ memory::HeldAccel HeldOf(const PrototypeRecord& record) {
 // Applies `updated` to `record`'s copy. It plans in the record's event what
 // to do with its BVH. memory::PlanAccelUpdate decides from what the BVH was
 // built from. Returns the bytes it copied.
-std::uint64_t CopyUpdate(PrototypeRecord& record,
-                         const contract::prim::UpdatedPrototype& updated) {
+Bytes CopyUpdate(PrototypeRecord& record,
+                 const contract::prim::UpdatedPrototype& updated) {
   // What the BVH was built from, read before the copy changes.
   const memory::HeldAccel held = HeldOf(record);
-  const std::uint64_t copied = UpdatePrototype(updated, record.copy);
+  const Bytes copied = UpdatePrototype(updated, record.copy);
   record.event = memory::PlanAccelUpdate(
       held, updated.changes, memory::AccelPointsOf(record.copy.view));
   return copied;
@@ -241,10 +243,11 @@ Status ForEachRecord(Held& held, const Prototypes& prototypes, const Run& run) {
 // BVH. It counts the bytes copied into `copied`.
 Status CopyPrototypes(Held& held,
                       const contract::prim::PrototypeChanges& changes,
-                      std::uint64_t& copied) {
+                      Bytes& copied) {
+  // The count the arena's threads add to at once, as a number of bytes.
   std::atomic<std::uint64_t> bytes{0};
-  const auto count = [&bytes](std::uint64_t more) {
-    bytes.fetch_add(more, std::memory_order_relaxed);
+  const auto count = [&bytes](Bytes more) {
+    bytes.fetch_add(more.Value(), std::memory_order_relaxed);
   };
   auto done =
       ForEachRecord(
@@ -262,7 +265,7 @@ Status CopyPrototypes(Held& held,
                   return {};
                 });
           });
-  copied += bytes.load(std::memory_order_relaxed);
+  copied += Bytes(bytes.load(std::memory_order_relaxed));
   return done;
 }
 
@@ -283,7 +286,7 @@ Status BuildPrototypes(Held& held,
 // goes into a fresh record that its id applied holds. It counts the bytes
 // copied into `copied`. BuildLights builds the BVHs later.
 Status CopyLights(Held& held, std::span<const contract::prim::Light> lights,
-                  std::uint64_t& copied) {
+                  Bytes& copied) {
   for (const contract::prim::Light& light : lights) {
     if (auto done =
             HeldValue(held.lights, light.id, PrimKind::kLight)
@@ -335,7 +338,7 @@ Status BuildLights(Held& held, std::span<const contract::prim::Light> lights,
 // its id. It adds the bytes copied to `copied`.
 template <typename View, typename Id>
 Status CommitCopy(memory::IdTable<Copy<View>, Id>& table, const View& view,
-                  PrimKind kind, std::uint64_t& copied) {
+                  PrimKind kind, Bytes& copied) {
   return HeldValue(table, view.id, kind).transform([&](Copy<View>* copy) {
     *copy = Copy<View>();
     copy->view = CopyOf(view, copy->storage);
@@ -348,7 +351,7 @@ Status CommitCopy(memory::IdTable<Copy<View>, Id>& table, const View& view,
 template <typename View, typename Id>
 Status CommitEachCopy(memory::IdTable<Copy<View>, Id>& table,
                       std::span<const View> views, PrimKind kind,
-                      std::uint64_t& copied) {
+                      Bytes& copied) {
   for (const View& view : views) {
     if (auto done = CommitCopy(table, view, kind, copied); !done.has_value()) {
       return done;
@@ -362,7 +365,7 @@ Status CommitEachCopy(memory::IdTable<Copy<View>, Id>& table,
 template <typename View, typename Id>
 Status CommitCopies(memory::IdTable<Copy<View>, Id>& table,
                     const contract::prim::Changes<View, Id>& changes,
-                    PrimKind kind, std::uint64_t& copied) {
+                    PrimKind kind, Bytes& copied) {
   return CommitEachCopy(table, changes.added, kind, copied).and_then([&] {
     return CommitEachCopy(table, changes.updated, kind, copied);
   });
@@ -520,11 +523,11 @@ void CountCommit(const Held& held, const contract::prim::ChangeSet& changes,
 
 // Returns the bytes of the records of `table`, and of the copies they hold.
 template <typename Record, typename Id, typename BytesOfRecord>
-std::uint64_t TableBytes(const memory::IdTable<Record, Id>& table,
-                         const BytesOfRecord& bytes_of) {
-  std::uint64_t bytes = 0;
+Bytes TableBytes(const memory::IdTable<Record, Id>& table,
+                 const BytesOfRecord& bytes_of) {
+  Bytes bytes;
   table.ForEach([&](Id /*prim*/, const Record& record) {
-    bytes += sizeof(Record) + bytes_of(record);
+    bytes += base::quantity::BytesOf<Record>(1) + bytes_of(record);
   });
   return bytes;
 }
@@ -532,7 +535,7 @@ std::uint64_t TableBytes(const memory::IdTable<Record, Id>& table,
 // Applies the ids of `changes` to `held`, and copies every prim they add
 // and update. It counts the bytes copied into `copied`.
 Status CopyAll(Held& held, const contract::prim::ChangeSet& changes,
-               std::uint64_t& copied) {
+               Bytes& copied) {
   return ApplyAllIds(held, changes)
       .and_then(
           [&] { return CopyPrototypes(held, changes.prototypes, copied); })
@@ -564,14 +567,13 @@ Status BuildAll(Held& held, const contract::prim::ChangeSet& changes,
 }
 
 // Returns the bytes of `emitters`.
-std::uint64_t EmitterBytes(
-    const render::backend::light::EmitterArrays& emitters) {
-  return (emitters.emitters.capacity() *
-          sizeof(render::backend::light::Emitter)) +
-         (emitters.placements.capacity() *
-          sizeof(render::backend::light::Placement)) +
-         (emitters.powers.capacity() * sizeof(double)) +
-         (emitters.cumulative.capacity() * sizeof(float));
+Bytes EmitterBytes(const render::backend::light::EmitterArrays& emitters) {
+  return base::quantity::BytesOf<render::backend::light::Emitter>(
+             emitters.emitters.capacity()) +
+         base::quantity::BytesOf<render::backend::light::Placement>(
+             emitters.placements.capacity()) +
+         base::quantity::BytesOf<double>(emitters.powers.capacity()) +
+         base::quantity::BytesOf<float>(emitters.cumulative.capacity());
 }
 
 }  // namespace
@@ -605,7 +607,7 @@ Status Commit(Held& held, const contract::prim::ChangeSet& changes,
   return {};
 }
 
-std::uint64_t HeldBytes(const Held& held) {
+Bytes HeldBytes(const Held& held) {
   const auto copy_bytes = [](const auto& record) {
     return record.copy.storage.bytes();
   };
@@ -620,10 +622,10 @@ std::uint64_t HeldBytes(const Held& held) {
          TableBytes(held.cameras, storage_bytes) +
          TableBytes(held.materials, storage_bytes) +
          TableBytes(held.textures, storage_bytes) +
-         (held.placements.capacity() * sizeof(Placement)) +
+         base::quantity::BytesOf<Placement>(held.placements.capacity()) +
          EmitterBytes(held.emitters) +
-         ((held.base_colors.capacity() + held.light_colors.capacity()) *
-          sizeof(base::colorimetry::Color));
+         base::quantity::BytesOf<base::colorimetry::Color>(
+             held.base_colors.capacity() + held.light_colors.capacity());
 }
 
 }  // namespace umbra::device::cpu::internal

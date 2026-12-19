@@ -19,7 +19,7 @@ holds what the bridge leaves out:
 - what a conflict is;
 - when to try a coordinator node again.
 
-It depends on `core`, `diagnostic`, `thread` and `bridge::mdns`.
+It depends on `core`, `quantity`, `diagnostic`, `thread` and `bridge::mdns`.
 
 Each half of discovery has two parts. A state machine takes the time and the
 messages heard as arguments, and says what to send and when. So it runs

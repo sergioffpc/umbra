@@ -54,6 +54,7 @@
 #include "in_memory_transport.h"
 #include "micro.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/tcp_transport.h"
@@ -82,7 +83,7 @@ constexpr std::chrono::seconds kHandshakeWait{10};
 constexpr std::chrono::milliseconds kPoll{100};
 // The least bytes that one throughput iteration sends. Messages of 64 B
 // are then many enough that the wait for the last of them weighs little.
-constexpr std::uint64_t kBatchBytes = std::uint64_t{4} << 20U;
+constexpr base::quantity::Bytes kBatchBytes = 4U * base::quantity::kMiB;
 // The most round trips that a case keeps for its percentiles. The case
 // allocates them before its loop. It times later round trips but does not
 // keep them.
@@ -169,7 +170,8 @@ void BM_Throughput(benchmark::State& state, Medium medium) {
     return;
   }
   const std::vector<std::byte> payload(static_cast<std::size_t>(size));
-  const std::uint64_t batch = std::max<std::uint64_t>(1, kBatchBytes / size);
+  const std::uint64_t batch =
+      std::max<std::uint64_t>(1, kBatchBytes.Value() / size);
   // The drain counts, and the sender reads. Release and acquire order the
   // count after the message it counts.
   std::atomic<std::uint64_t> received{0};

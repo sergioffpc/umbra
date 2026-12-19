@@ -128,8 +128,8 @@ struct ProgressEvent {
   // The work the phase had done at the event, as Done() read it. Zero for
   // a notice.
   std::uint64_t done = 0;
-  // For kFinished, the phase's sizes, each "<value> <noun>". Empty
-  // otherwise.
+  // For kFinished, the phase's sizes, each "<value> <noun>". A count is
+  // its number, and bytes are written with their unit. Empty otherwise.
   std::vector<std::string> sizes;
 };
 

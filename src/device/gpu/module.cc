@@ -58,7 +58,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/live_devices.h"
-#include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -165,7 +165,7 @@ GpuDevice DeviceOf(const GpuDescription& gpu) {
 }
 
 // The share `read` gives, or none when the module could not read it.
-std::optional<double> ShareOf(const ModuleShare& read) {
+std::optional<base::quantity::Fraction> ShareOf(const ModuleShare& read) {
   return read.state == FigureRead::kRead ? std::optional(read.share)
                                          : std::nullopt;
 }
@@ -176,11 +176,9 @@ base::machine::LiveFigures LiveFiguresOf(const ModuleLiveFigures& read) {
   return {
       .waited = std::nullopt,
       .memory_used =
-          has_memory ? std::optional(base::quantity::Bytes(read.memory_used))
-                     : std::nullopt,
+          has_memory ? std::optional(read.memory_used) : std::nullopt,
       .memory_total =
-          has_memory ? std::optional(base::quantity::Bytes(read.memory_total))
-                     : std::nullopt,
+          has_memory ? std::optional(read.memory_total) : std::nullopt,
       .slowdown = read.slowdown_state == FigureRead::kRead
                       ? std::optional(read.slowdown)
                       : std::nullopt,

@@ -16,7 +16,7 @@
 //     render: 8.50 s (91%)
 //     denoise: 753 ms (8%)
 //     write: 88 ms (1%)
-//     peak RSS: 542.0 MiB, coordinator node
+//     peak RSS: 542 MiB, coordinator node
 //   Product renders/cornell_box/final/default/cornell_box.exr
 //     pixels: 262,144
 //     ...

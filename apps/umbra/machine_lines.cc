@@ -37,10 +37,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cmath>
 #include <compare>
 #include <cstddef>
-#include <cstdint>
 #include <format>
 #include <functional>
 #include <iterator>
@@ -56,20 +54,27 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 
 namespace umbra::diagnostics {
 namespace {
 
 using base::machine::IoCounters;
 using base::machine::MachineSample;
+using base::quantity::Fraction;
+using base::quantity::RoundToHundredths;
 
 // The span of the rates: the last second.
 constexpr std::chrono::seconds kWindow{1};
-// The percentage of the whole wall time.
-constexpr double kPercent = 100.0;
 // What separates two resources on a line.
 constexpr std::string_view kSeparator = " · ";
+
+// The share `part` is of `whole`.
+Fraction ShareOf(base::quantity::Bytes part, base::quantity::Bytes whole) {
+  return base::quantity::ShareOf(part.Value(), whole.Value());
+}
 
 // What crossed a resource between two samples.
 struct Flow {
@@ -77,9 +82,9 @@ struct Flow {
   base::quantity::Bytes in{0};
   // What went out.
   base::quantity::Bytes out{0};
-  // The share of the time spent blocked, from 0 to 1 or more. None when no
+  // The share of the time spent blocked, in whole hundredths. None when no
   // source holds it.
-  std::optional<double> blocked;
+  std::optional<Fraction> blocked;
   // The time the wait sampler caught a thread waiting on the resource.
   std::chrono::microseconds sampled{0};
 };
@@ -108,18 +113,23 @@ std::optional<std::chrono::microseconds> Growth(
 
 // The larger of two shares of one span, which may overlap. A share that
 // is none leaves the other to stand alone.
-std::optional<double> Larger(std::optional<double> first,
-                             std::optional<double> second) {
+std::optional<Fraction> Larger(std::optional<Fraction> first,
+                               std::optional<Fraction> second) {
   if (!first.has_value() || !second.has_value()) {
     return first.has_value() ? first : second;
   }
   return std::max(*first, *second);
 }
 
-// The share of `span` that `time` is, or none without a time.
-std::optional<double> ShareOf(std::optional<std::chrono::microseconds> time,
-                              std::chrono::duration<double> span) {
-  return time.has_value() ? std::optional(*time / span) : std::nullopt;
+// The share of `span` that `time` is, in whole hundredths, or none
+// without a time.
+std::optional<Fraction> ShareOf(std::optional<std::chrono::microseconds> time,
+                                std::chrono::duration<double> span) {
+  if (!time.has_value()) {
+    return std::nullopt;
+  }
+  return RoundToHundredths(base::quantity::ShareOf(
+      std::chrono::duration<double>(*time).count(), span.count()));
 }
 
 // What crossed a source whose counters are `older` and `newer`, `span`
@@ -134,9 +144,10 @@ Flow FlowOf(const IoCounters& older, const IoCounters& newer,
   return {
       .in = Growth(older.in, newer.in),
       .out = Growth(older.out, newer.out),
-      .blocked = Larger(
-          ShareOf(Growth(older.blocked, newer.blocked), span),
-          sampled.count() > 0 ? std::optional(sampled / span) : std::nullopt),
+      .blocked =
+          Larger(ShareOf(Growth(older.blocked, newer.blocked), span),
+                 sampled.count() > 0 ? ShareOf(std::optional(sampled), span)
+                                     : std::nullopt),
       .sampled = sampled,
   };
 }
@@ -214,9 +225,9 @@ std::string Rates(double inward, double outward) {
 // "<share>% <word>", marked by `marks` as the figure of waiting
 // "<resource> <word>".
 std::string WaitingText(FigureMarks& marks, std::string_view resource,
-                        double share, std::string_view word) {
+                        Fraction share, std::string_view word) {
   return marks.MarkWaiting(std::format("{} {}", resource, word), share,
-                           std::format("{:.0f}% {}", share, word));
+                           std::format("{:.0} {}", share, word));
 }
 
 // The text of a resource named `name` whose flow over `span` is `flow`:
@@ -230,17 +241,15 @@ std::string ResourceText(std::string_view name, const Flow& flow,
                   Rates(static_cast<double>(flow.in.Value()) / span.count(),
                         static_cast<double>(flow.out.Value()) / span.count()));
   if (flow.blocked.has_value()) {
-    const double percent =
-        std::min(kPercent, std::round(kPercent * *flow.blocked));
-    text += ", " + WaitingText(marks, name, percent, "blocked");
+    text += ", " + WaitingText(marks, name, *flow.blocked, "blocked");
   }
   return text;
 }
 
-// The share of `span` that a time counter grew by from `older` to
-// `newer`, as a percentage of `span` times `cpus`. None when either sample
-// lacks the counter, or the window holds one sample.
-std::optional<double> TimeShare(
+// The share of `span` times `cpus` that a time counter grew by from `older`
+// to `newer`, in whole hundredths. None when either sample lacks the
+// counter, or the window holds one sample.
+std::optional<Fraction> TimeShare(
     const std::optional<std::chrono::microseconds>& older,
     const std::optional<std::chrono::microseconds>& newer,
     std::chrono::duration<double> span, double cpus) {
@@ -250,21 +259,21 @@ std::optional<double> TimeShare(
   }
   const std::chrono::duration<double> grown =
       std::max(*newer - *older, std::chrono::microseconds(0));
-  return std::min(kPercent, std::round(kPercent * (grown / span) / cpus));
+  return RoundToHundredths(base::quantity::ShareOf(grown / span, cpus));
 }
 
 // Adds "<share>% <word>" to `parts` when there is a share.
-void AddShare(std::vector<std::string>& parts, std::optional<double> share,
+void AddShare(std::vector<std::string>& parts, std::optional<Fraction> share,
               std::string_view word) {
   if (share.has_value()) {
-    parts.push_back(std::format("{:.0f}% {}", *share, word));
+    parts.push_back(std::format("{:.0} {}", *share, word));
   }
 }
 
 // Adds the text of the figure of waiting "<resource> <word>" to `parts`,
 // when there is a share.
 void AddWaitingShare(std::vector<std::string>& parts, FigureMarks& marks,
-                     std::string_view resource, std::optional<double> share,
+                     std::string_view resource, std::optional<Fraction> share,
                      std::string_view word) {
   if (share.has_value()) {
     parts.push_back(WaitingText(marks, resource, *share, word));
@@ -314,11 +323,8 @@ std::string MemoryText(const base::machine::MemoryCounters& older,
                        std::chrono::duration<double> span, FigureMarks& marks) {
   std::vector<std::string> parts;
   if (newer.held.has_value() && newer.limit.has_value() &&
-      newer.limit->Value() > 0) {
-    const double held = kPercent * static_cast<double>(newer.held->Value()) /
-                        static_cast<double>(newer.limit->Value());
-    parts.push_back(
-        std::format("{:.0f}%", std::min(kPercent, std::round(held))));
+      *newer.limit > base::quantity::Bytes()) {
+    parts.push_back(std::format("{:.0}", ShareOf(*newer.held, *newer.limit)));
   }
   AddWaitingShare(parts, marks, "ram",
                   TimeShare(older.stalled, newer.stalled, span, 1.0),
@@ -340,42 +346,40 @@ std::vector<base::machine::LiveFigures> MachineGpus(
 }
 
 // The mean of the share that `figure` picks over the `gpus` that hold it,
-// as a percentage, or none when no GPU holds it.
-std::optional<double> MeanShare(
+// in whole hundredths, or none when no GPU holds it.
+std::optional<Fraction> MeanShare(
     std::span<const base::machine::LiveFigures> gpus,
-    std::optional<double> base::machine::LiveFigures::* figure) {
+    std::optional<Fraction> base::machine::LiveFigures::* figure) {
   double sum = 0.0;
   std::size_t count = 0;
   for (const base::machine::LiveFigures& gpu : gpus) {
-    if (const std::optional<double>& share = gpu.*figure; share.has_value()) {
-      sum += *share;
+    if (const std::optional<Fraction>& share = gpu.*figure; share.has_value()) {
+      sum += static_cast<double>(share->Value());
       ++count;
     }
   }
   if (count == 0) {
     return std::nullopt;
   }
-  return std::clamp(std::round(kPercent * sum / static_cast<double>(count)),
-                    0.0, kPercent);
+  return RoundToHundredths(
+      base::quantity::ShareOf(sum, static_cast<double>(count)));
 }
 
 // "vram N%": the VRAM in use over the VRAM there is, both summed over the
 // `gpus` that hold them. Empty when none does.
 std::string VramText(std::span<const base::machine::LiveFigures> gpus) {
-  std::uint64_t used = 0;
-  std::uint64_t total = 0;
+  base::quantity::Bytes used;
+  base::quantity::Bytes total;
   for (const base::machine::LiveFigures& gpu : gpus) {
     if (gpu.memory_used.has_value() && gpu.memory_total.has_value()) {
-      used += gpu.memory_used->Value();
-      total += gpu.memory_total->Value();
+      used += *gpu.memory_used;
+      total += *gpu.memory_total;
     }
   }
-  if (total == 0) {
+  if (total == base::quantity::Bytes()) {
     return {};
   }
-  const double share =
-      kPercent * static_cast<double>(used) / static_cast<double>(total);
-  return std::format("vram {:.0f}%", std::min(kPercent, std::round(share)));
+  return std::format("vram {:.0}", ShareOf(used, total));
 }
 
 // The digits that `text` begins with, maybe none.
@@ -448,9 +452,9 @@ std::string NodeLabel(const base::machine::LiveDevice& device,
 }
 
 // The share of the time between `device`'s last two heartbeats that it
-// waited, as a percentage. None at its first heartbeat, or when either
+// waited, in whole hundredths. None at its first heartbeat, or when either
 // heartbeat lacks its time waited.
-std::optional<double> WaitingShare(const base::machine::LiveDevice& device) {
+std::optional<Fraction> WaitingShare(const base::machine::LiveDevice& device) {
   if (!device.before.has_value() || !device.before->waited.has_value() ||
       !device.named.figures.waited.has_value() ||
       device.heard <= device.before->heard) {
@@ -461,23 +465,21 @@ std::optional<double> WaitingShare(const base::machine::LiveDevice& device) {
                std::chrono::nanoseconds(0));
   const std::chrono::duration<double> span =
       device.heard - device.before->heard;
-  return std::min(kPercent, std::round(kPercent * (waited / span)));
+  return RoundToHundredths(
+      base::quantity::ShareOf(waited.count(), span.count()));
 }
 
 // "ram N%" or "vram N%", or empty without both memory figures.
 std::string MemoryShare(const base::machine::NamedFigures& named) {
   const base::machine::LiveFigures& figures = named.figures;
   if (!figures.memory_used.has_value() || !figures.memory_total.has_value() ||
-      figures.memory_total->Value() == 0) {
+      *figures.memory_total == base::quantity::Bytes()) {
     return {};
   }
-  const double share = kPercent *
-                       static_cast<double>(figures.memory_used->Value()) /
-                       static_cast<double>(figures.memory_total->Value());
   return std::format(
-      "{} {:.0f}%",
+      "{} {:.0}",
       named.memory == base::machine::DeviceMemory::kVram ? "vram" : "ram",
-      std::round(share));
+      ShareOf(*figures.memory_used, *figures.memory_total));
 }
 
 // "throttled: thermal" or "throttled: power", or empty when the clocks are
@@ -503,7 +505,7 @@ struct DeviceRow {
   // The key of the device's share waited, for its mark.
   std::string key;
   // The share waited, when there is one.
-  std::optional<double> waiting;
+  std::optional<Fraction> waiting;
   // "ram N%" or "vram N%", or empty.
   std::string memory;
   // "throttled: <reason>", or empty.
@@ -525,16 +527,16 @@ DeviceRow RowOf(const base::machine::LiveDevice& device,
 }
 
 // The figures of `row`, joined by commas, marked by `marks`. The share
-// waited is padded to 3 digits, outside its mark.
+// waited is padded to 3 digits and its sign, outside its mark.
 std::string FiguresOf(const DeviceRow& row, FigureMarks& marks) {
   std::vector<std::string> parts;
   if (row.waiting.has_value()) {
-    const std::string percent = std::format("{:.0f}", *row.waiting);
-    constexpr std::size_t kDigits = 3;
+    const std::string percentage = std::format("{:.0}", *row.waiting);
+    constexpr std::size_t kWidth = 4;
     parts.push_back(
-        std::string(kDigits - std::min(kDigits, percent.size()), ' ') +
+        std::string(kWidth - std::min(kWidth, percentage.size()), ' ') +
         marks.MarkWaiting(row.key, *row.waiting,
-                          std::format("{}% waiting", percent)));
+                          std::format("{} waiting", percentage)));
   }
   if (!row.memory.empty()) {
     parts.push_back(row.memory);
@@ -566,7 +568,7 @@ std::vector<DeviceRow> SortedRows(
 
 // The line that counts the `left` devices not shown, with the largest
 // share waited among them, `most_left`, marked by `marks`.
-std::string RestLine(std::size_t left, std::optional<double> most_left,
+std::string RestLine(std::size_t left, std::optional<Fraction> most_left,
                      FigureMarks& marks) {
   if (!most_left.has_value()) {
     return std::format("… {} more devices", left);
@@ -585,16 +587,16 @@ std::string KeepThoseThatWaitedMost(std::vector<DeviceRow>& rows,
   std::ranges::iota(by_wait, std::size_t{0});
   std::ranges::stable_sort(
       by_wait, std::ranges::greater(),
-      [&rows](std::size_t row) { return rows.at(row).waiting.value_or(-1.0); });
+      [&rows](std::size_t row) { return rows.at(row).waiting; });
   std::vector<bool> kept(rows.size());
-  std::optional<double> most_left;
+  std::optional<Fraction> most_left;
   for (std::size_t rank = 0; rank < by_wait.size(); ++rank) {
     const std::size_t row = by_wait.at(rank);
     if (rank < kKept) {
       kept.at(row) = true;
-    } else if (const std::optional<double> waiting = rows.at(row).waiting;
+    } else if (const std::optional<Fraction> waiting = rows.at(row).waiting;
                waiting.has_value()) {
-      most_left = std::max(most_left.value_or(0.0), *waiting);
+      most_left = std::max(most_left.value_or(Fraction()), *waiting);
     }
   }
   std::vector<DeviceRow> shown;

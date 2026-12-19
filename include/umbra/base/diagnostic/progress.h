@@ -52,8 +52,10 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -84,24 +86,15 @@ enum class ProgressLine : std::uint8_t {
   kLater,
 };
 
-// How the sink reads a size of a finished phase.
-enum class SizeUnit : std::uint8_t {
-  // A count of what the size's noun names ("1,204 prims").
-  kCount,
-  // Bytes ("31.6 MiB").
-  kBytes,
-};
-
 // One size a finished phase reports after its time. The sizes say how much
 // work the phase was.
 struct PhaseSize {
-  // The count, or the bytes.
-  std::uint64_t value = 0;
+  // A count of what the size's noun names ("1,204 prims"), or a size in
+  // bytes ("31.6 MiB").
+  std::variant<std::uint64_t, quantity::Bytes> value;
   // What a count counts, or what the bytes are ("prims", "sent"). Bytes
   // may have no noun. The view lives as long as the call that takes it.
   std::string_view noun;
-  // Whether the value is a count or bytes.
-  SizeUnit unit = SizeUnit::kCount;
 };
 
 class ProgressPhase;

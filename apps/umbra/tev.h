@@ -93,6 +93,7 @@ class Packet {
   // packet at most once. The next Start keeps the room. So a packet no
   // larger than an earlier one is built without growing. The packet grows at
   // least twofold, so packets that grow a little each time seldom grow.
+  // NOLINTNEXTLINE(umbra-unit-parameter): a count of the vector's elements.
   void Reserve(std::size_t bytes);
   // Appends the bytes of `values`.
   void PutFloats(std::span<const float> values);

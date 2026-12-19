@@ -11,23 +11,21 @@
 
 #include <cstdint>
 
+#include "umbra/base/quantity/quantity.h"
+
 namespace umbra::contract::metric {
-namespace {
 
-// The bytes of a KiB, ru_maxrss's unit on Linux.
-constexpr std::uint64_t kKibi = 1024;
-
-}  // namespace
-
-std::uint64_t PeakRssBytes() {
+base::quantity::Bytes PeakRssBytes() {
   // NOLINTNEXTLINE(misc-include-cleaner): <sys/resource.h> declares it.
   rusage usage{};
   if (getrusage(RUSAGE_SELF, &usage) != 0) {
-    return 0;
+    return {};
   }
+  // ru_maxrss counts KiB on Linux.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access): glibc's ABI.
   const std::int64_t kibibytes = usage.ru_maxrss;
-  return kibibytes < 0 ? 0 : static_cast<std::uint64_t>(kibibytes) * kKibi;
+  return base::quantity::kKiB *
+         (kibibytes < 0 ? 0 : static_cast<std::uint64_t>(kibibytes));
 }
 
 }  // namespace umbra::contract::metric
