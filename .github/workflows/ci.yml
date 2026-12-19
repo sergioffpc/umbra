@@ -171,15 +171,15 @@ jobs:
   # of the branch's pull request. A scheduled run, a nightly run, or a
   # release or hotfix pull request into main counts as a change to every
   # component. The job also decides the run's profile, which the later jobs
-  # read. On a schedule, it first decides whether the nightly run starts
-  # (forge/nightly.py). A night that does not start reads no changed files
-  # and takes the idle profile, so this job is the only one of the run.
+  # read. A night that does not start, as ci-night decides, reads no changed
+  # files and takes the idle profile: ci-night and this job are the only ones
+  # of the run.
   changes:
+    needs: ci-night
+    if: ${{ !cancelled() && needs.ci-night.result != 'failure' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
-      # Lists the workflow's runs, to find the last nightly run.
-      actions: read
       contents: read
       pull-requests: read
     outputs:
@@ -213,7 +213,8 @@ jobs:
       # The expression is a list of cases, one a line. The first case that
       # holds gives the profile:
       # 1. a scheduled run that does not start, since develop holds no
-      #    commit newer than the head of the last nightly run that passed;
+      #    commit newer than the head of the last nightly run that passed,
+      #    or only commits that change documents;
       # 2. a scheduled run that starts, or a run dispatched with the nightly
       #    input;
       # 3. a pull request into main from a release or a hotfix branch;
@@ -226,7 +227,7 @@ jobs:
       #    one on a pull request's branch, to report on the pull request's
       #    head.
       profile: >-
-        ${{ steps.night.outputs.starts == 'false' && 'idle'
+        ${{ needs.ci-night.outputs.starts == 'false' && 'idle'
             || (github.event_name == 'schedule' || inputs.nightly) && 'nightly'
             || github.event_name == 'pull_request' && github.base_ref == 'main'
               && (startsWith(github.head_ref, 'release/')
@@ -247,21 +248,39 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      # Only a scheduled run asks: a nightly run that is dispatched always
-      # starts.
-      - name: Whether the nightly run starts
-        id: night
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -m forge ci --nightly-start
-
       - name: Changed files
         id: files
-        if: steps.night.outputs.starts != 'false'
+        if: needs.ci-night.outputs.starts != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m forge ci --changes
+
+  # Whether a scheduled run starts (forge/nightly.py). It starts when the
+  # last night failed, or when develop holds commits newer than the last
+  # night that passed and they change more than documents. Only a scheduled
+  # run asks: a nightly run that is dispatched always starts, and the job is
+  # skipped on any other event.
+  ci-night:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      # Lists the workflow's runs, to find the last nightly run.
+      actions: read
+      contents: read
+    outputs:
+      starts: ${{ steps.night.outputs.starts }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Whether the nightly run starts
+        id: night
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge ci --nightly-start
 
   # Resolves the deps image pinned in the devcontainer configuration, so that
   # the build jobs run in it, and fails clearly when it is not published yet.

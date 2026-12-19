@@ -2685,7 +2685,8 @@ CI = Command(
         ),
         Flavor(
             "Tell whether a scheduled nightly run starts: not when develop"
-            " holds no commit newer than the last nightly run that passed.",
+            " holds no commit newer than the last nightly run that passed, or"
+            " only commits that change documents.",
             nightly_start,
             "--nightly-start",
             flag=switch(
@@ -2693,7 +2694,8 @@ CI = Command(
             ),
             details=(
                 "The answer is the step output starts (see forge/nightly.py);"
-                " gh authenticates with GH_TOKEN, which needs actions: read."
+                " gh authenticates with GH_TOKEN, which needs actions: read"
+                " and contents: read."
             ),
             ci=True,
         ),

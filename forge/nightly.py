@@ -9,16 +9,21 @@ names both runs ``nightly``, with its ``run-name``. That name is how this
 command tells the nightly runs of develop from its other scheduled and
 dispatched runs.
 
-``--start`` decides whether a scheduled run starts. The changes job of the
+``--start`` decides whether a scheduled run starts. The ci-night job of the
 workflow runs it, and its step output ``starts`` is ``true`` or ``false``.
-The run does not start when both of these hold:
+The run starts when one of these holds:
 
-- the last nightly run that completed on develop passed;
-- its head is the head of this run, so develop holds no newer commit.
+- no nightly run has completed on develop;
+- the last nightly run that completed on develop failed, or was cancelled;
+- develop holds a commit newer than the head of that run, which passed,
+  and the newer commits change more than documents.
 
-So a night after a failed or a cancelled night runs, with or without a new
-commit. A night that does not start runs no other job, and ends in
-success. It then counts as a night that passed, on the same head.
+A file changes no more than documents when it needs lint-docs alone by its
+path (forge/changes.py): a Markdown file, a file of docs/, or another text
+file. A comment is code at night. So a night after a failed or a cancelled
+night runs, with or without a new commit. A night that does not start runs
+no job but ci-night and changes, and ends in success. It then counts as a
+night that passed, on its own head.
 
 ``--report`` keeps one issue for the failed nights. The nightly-report job
 of the workflow runs it, after every other job of the run. It reads the
@@ -45,12 +50,13 @@ Usage: python3 -m forge ci --nightly-start
 """
 
 import argparse
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import json
 import sys
 from typing import Any
 import urllib.parse
 
+from forge import changes
 from forge import github
 
 # The workflow of the nightly run, by its file in .github/workflows/.
@@ -134,14 +140,38 @@ def nightly_runs(repository: str, current: int) -> list[dict[str, Any]]:
     return sorted(nightly, key=lambda run: run["run_number"], reverse=True)
 
 
+def documents_only(base: str, head: str) -> bool:
+    """Returns whether the commits from base to head change only documents.
+
+    Args:
+        base: The older commit.
+        head: The newer commit.
+
+    Returns:
+        Whether every file they change needs lint-docs alone by its path.
+        False when GitHub lists the files in part.
+
+    Raises:
+        StepError: gh fails.
+    """
+    files = changes.compared_files(base, head)
+    return files is not None and all(
+        changes.needs_of_path(path) == changes.DOCS_ONLY for path, _ in files
+    )
+
+
 def start_decision(
-    runs: Sequence[Mapping[str, Any]], head: str
+    runs: Sequence[Mapping[str, Any]],
+    head: str,
+    only_documents: Callable[[str, str], bool],
 ) -> tuple[bool, str]:
     """Returns whether a scheduled nightly run starts, and why.
 
     Args:
         runs: The completed nightly runs on develop, newest first.
         head: The commit of the run that asks.
+        only_documents: Returns whether the commits from its first
+            argument to its second change only documents.
 
     Returns:
         Whether the run starts, and a sentence that says why.
@@ -155,6 +185,11 @@ def start_decision(
     )
     if conclusion != "success":
         return True, f"The last nightly run, {url}, ended in {conclusion}."
+    if last_head != head and only_documents(last_head, head):
+        return False, (
+            f"{BRANCH} changes only documents since {last_head}, the head of"
+            f" the last nightly run that passed, {url}."
+        )
     if last_head != head:
         return True, (
             f"{BRANCH} holds commits newer than {last_head}, the head of"
@@ -170,7 +205,9 @@ def start() -> int:
     """Sets the step output ``starts`` of a scheduled nightly run."""
     repository = github.variable("GITHUB_REPOSITORY")
     runs = nightly_runs(repository, int(github.variable("GITHUB_RUN_ID")))
-    starts, why = start_decision(runs, github.variable("GITHUB_SHA"))
+    starts, why = start_decision(
+        runs, github.variable("GITHUB_SHA"), documents_only
+    )
     print(why)
     if not starts:
         github.notice(f"The nightly run does not start. {why}", title=RUN_NAME)
