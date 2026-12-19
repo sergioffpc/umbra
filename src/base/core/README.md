@@ -34,8 +34,11 @@ Public headers (`include/umbra/base/core/`):
     once for the CPU and the GPU. clang compiles them for the CPU devices,
     and nvcc for the GPU devices. `UMBRA_NONBLOCKING` declares the
     functions of the hot path `[[clang::nonblocking]]` under clang, and
-    is empty under nvcc. The header is in `core` so that every module can
-    mark its functions, `math` and the render backend among them.
+    is empty under nvcc. `UMBRA_CONSTANT_TABLE` declares a constant table
+    that single-source code indexes as it runs: `inline` under clang, and
+    `static __device__` under nvcc, in the GPU's global memory. The header
+    is in `core` so that every module can mark its functions, `math` and
+    the render backend among them.
   - `safety.h`: the `UMBRA_` annotation macros, for lifetimes,
     nullability, thread safety and unsafe buffer regions. It also holds
     the assertions of the invariants no type expresses
