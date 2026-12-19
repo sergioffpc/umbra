@@ -52,6 +52,7 @@
 #include "umbra/base/bridge/usd/usd.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/pass_counter.h"
@@ -140,7 +141,8 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
       state.SkipWithError(std::string(session.error().message()));
       return;
     }
-    if (auto started = (*session)->StartFrame(0, 1.0); !started.has_value()) {
+    if (auto started = (*session)->StartFrame(0, base::quantity::TimeCode(1.0));
+        !started.has_value()) {
       state.SkipWithError(std::string(started.error().message()));
       return;
     }

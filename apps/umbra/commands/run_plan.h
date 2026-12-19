@@ -15,6 +15,7 @@
 #include "commands/render_request.h"
 #include "frames.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -51,7 +52,7 @@ struct RunPlan {
 
 // The time code of each of `frames`, in order. A frame at the default
 // time has none.
-[[nodiscard]] std::vector<std::optional<double>> TimeCodesOf(
+[[nodiscard]] std::vector<std::optional<base::quantity::TimeCode>> TimeCodesOf(
     const umbra::Frames& frames);
 
 // Runs `umbra render --dry-run` for `request`. DryRun resolves the run as

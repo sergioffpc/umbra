@@ -43,6 +43,7 @@
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -142,7 +143,7 @@ CheckpointFrame AFrame() {
     std::ranges::fill(var.means, 0.0F);
   }
   return {
-      .time_code = 1001.0,
+      .time_code = base::quantity::TimeCode(1001.0),
       .products = {beauty, depth, waiting},
       .files = files,
   };
@@ -312,7 +313,8 @@ TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
 // A frame with no var has nothing to keep, so writing it fails.
 TEST(CheckpointFileTest, RefusesAFrameWithNoVar) {
   const ScratchDirectory scratch;
-  const CheckpointFrame frame{.time_code = 1.0, .products = {}, .files = {}};
+  const CheckpointFrame frame{
+      .time_code = base::quantity::TimeCode(1.0), .products = {}, .files = {}};
 
   const auto written = WriteCheckpoint((scratch.path() / "checkpoint").string(),
                                        RunIdentity(), frame);
@@ -410,9 +412,9 @@ TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
   }}};
   // The attributes of a part of the frame at `time_code`, with the run's
   // identity.
-  const auto attributes_of = [](double time_code) {
+  const auto attributes_of = [](base::quantity::TimeCode time_code) {
     return std::vector<base::bridge::oiio::ExrAttribute>{
-        {.name = "umbra:frame", .value = time_code},
+        {.name = "umbra:frame", .value = time_code.Value()},
         {.name = "umbra:product", .value = 0},
         {.name = "umbra:var", .value = "depth"},
         {.name = "umbra:resolution", .value = "1 1"},
@@ -428,9 +430,9 @@ TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
     };
   };
   const std::vector<base::bridge::oiio::ExrAttribute> first =
-      attributes_of(1001.0);
+      attributes_of(base::quantity::TimeCode(1001.0));
   const std::vector<base::bridge::oiio::ExrAttribute> second =
-      attributes_of(1002.0);
+      attributes_of(base::quantity::TimeCode(1002.0));
   const std::array<base::bridge::oiio::ExrPart, 2> parts = {{
       {.name = "0/depth",
        .resolution = {1, 1},

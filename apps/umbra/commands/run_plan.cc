@@ -24,6 +24,7 @@
 #include "frames.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/render/frontend/session/session.h"
@@ -123,9 +124,11 @@ constexpr int kDryRunSchema = 1;
 base::bridge::json::Value DryRunLine(const RenderRequest& request,
                                      const ResolvedRun& run) {
   base::bridge::json::Array frames;
-  for (const std::optional<double> time_code : TimeCodesOf(run.frames)) {
+  for (const std::optional<base::quantity::TimeCode> time_code :
+       TimeCodesOf(run.frames)) {
+    // The line holds each time code as its number.
     frames.push_back(time_code.has_value()
-                         ? base::bridge::json::Value(*time_code)
+                         ? base::bridge::json::Value(time_code->Value())
                          : base::bridge::json::Value(nullptr));
   }
   std::error_code error;
@@ -173,8 +176,9 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
   };
 }
 
-std::vector<std::optional<double>> TimeCodesOf(const umbra::Frames& frames) {
-  std::vector<std::optional<double>> time_codes;
+std::vector<std::optional<base::quantity::TimeCode>> TimeCodesOf(
+    const umbra::Frames& frames) {
+  std::vector<std::optional<base::quantity::TimeCode>> time_codes;
   time_codes.reserve(frames.count());
   for (std::uint64_t index = 0; index < frames.count(); ++index) {
     time_codes.push_back(frames.At(index));

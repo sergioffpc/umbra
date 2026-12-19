@@ -52,6 +52,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/rational.h"
+#include "umbra/base/quantity/time_code.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -116,7 +117,7 @@ struct ExrImage {
   std::string_view software;
   // Its USD time code, written as its frame attribute. None at the default
   // time.
-  std::optional<double> time_code;
+  std::optional<quantity::TimeCode> time_code;
   // Its framesPerSecond attribute: OpenEXR's standard rate of a sequence of
   // frames. None writes no attribute. OpenEXR stores a rational as a signed
   // numerator and an unsigned denominator, which the bridge converts to.
@@ -160,7 +161,7 @@ struct ExrHeader {
   // of their first channel, so sorted by name, as OpenEXR keeps them.
   std::vector<std::string> layers;
   // Its USD time code, read from its frame attribute, if it has one.
-  std::optional<double> time_code;
+  std::optional<quantity::TimeCode> time_code;
   // Its framesPerSecond attribute, if it has one that a Rational holds.
   // OpenEXR's denominator is unsigned. So the attribute counts when its
   // denominator is from 1 to 2³¹ − 1.

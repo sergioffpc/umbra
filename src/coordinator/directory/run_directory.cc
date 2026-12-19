@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 
 namespace umbra::coordinator::directory {
@@ -65,23 +66,23 @@ Error CannotUse(const std::filesystem::path& directory,
                       directory.string(), reason)};
 }
 
-// A time code as --frames takes it: the shortest decimal that reads back
-// to it, without an exponent. -0 gives 0.
-std::string TimeCodeText(double time_code) {
+// `value`, the number of a time code or of a step, as --frames takes it:
+// the shortest decimal that reads back to it, without an exponent. -0 gives
+// 0.
+std::string DecimalText(double value) {
   // Room for the longest fixed decimal of a double, 2¹⁰²⁴ with a sign, and
   // more.
   std::array<char, 400> text{};
-  const auto [end, error] = std::to_chars(text.begin(), text.end(),
-                                          time_code == 0.0 ? 0.0 : time_code,
-                                          std::chars_format::fixed);
+  const auto [end, error] =
+      std::to_chars(text.begin(), text.end(), value == 0.0 ? 0.0 : value,
+                    std::chars_format::fixed);
   return error == std::errc() ? std::string(text.begin(), end) : std::string();
 }
 
-// The time code at the start of `name`, as TimeCodeText writes it: an
-// optional minus sign, then digits and dots. Returns none when `name` does
-// not start with one. The time code is taken off `name`, and the rest is
-// left.
-std::optional<double> TakeTimeCode(std::string_view& name) {
+// The number at the start of `name`, as DecimalText writes it: an optional
+// minus sign, then digits and dots. Returns none when `name` does not start
+// with one. The number is taken off `name`, and the rest is left.
+std::optional<double> TakeDecimal(std::string_view& name) {
   std::size_t length = name.starts_with('-') ? 1 : 0;
   while (length < name.size() &&
          ((name.at(length) >= '0' && name.at(length) <= '9') ||
@@ -141,10 +142,12 @@ std::string FramesName(const std::optional<RunFrames>& frames) {
   if (!frames.has_value()) {
     return std::string(kDefaultTimeName);
   }
-  std::string name =
-      TimeCodeText(frames->first) + "-" + TimeCodeText(frames->last);
-  if (frames->step != 1.0) {
-    name += "x" + TimeCodeText(frames->step);
+  // A run directory's name holds its time codes and its step as bare
+  // numbers.
+  std::string name = DecimalText(frames->first.Value()) + "-" +
+                     DecimalText(frames->last.Value());
+  if (frames->step != base::quantity::TimeCodeInterval(1.0)) {
+    name += "x" + DecimalText(frames->step.Value());
   }
   return name;
 }
@@ -152,26 +155,27 @@ std::string FramesName(const std::optional<RunFrames>& frames) {
 std::optional<RunFrames> ParseFramesName(std::string_view name) {
   std::string_view rest = name;
   RunFrames frames;
-  const auto first = TakeTimeCode(rest);
+  const auto first = TakeDecimal(rest);
   if (!first.has_value() || !rest.starts_with('-')) {
     return std::nullopt;
   }
   rest.remove_prefix(1);
-  const auto last = TakeTimeCode(rest);
+  const auto last = TakeDecimal(rest);
   if (!last.has_value()) {
     return std::nullopt;
   }
-  frames.first = *first;
-  frames.last = *last;
+  frames.first = base::quantity::TimeCode(*first);
+  frames.last = base::quantity::TimeCode(*last);
   if (rest.starts_with('x')) {
     rest.remove_prefix(1);
-    const auto step = TakeTimeCode(rest);
+    const auto step = TakeDecimal(rest);
     if (!step.has_value()) {
       return std::nullopt;
     }
-    frames.step = *step;
+    frames.step = base::quantity::TimeCodeInterval(*step);
   }
-  if (!rest.empty() || frames.first > frames.last || frames.step <= 0.0 ||
+  if (!rest.empty() || frames.first > frames.last ||
+      frames.step <= base::quantity::TimeCodeInterval() ||
       FramesName(frames) != name) {
     return std::nullopt;
   }

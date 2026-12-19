@@ -41,6 +41,7 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -628,14 +629,16 @@ class CoordinatorNodeRun {
         .scene = stage_->scene().string(),
         .settings = {},
         .directory = out.string(),
-        .time_codes = std::vector<std::optional<double>>(frames),
+        .time_codes =
+            std::vector<std::optional<base::quantity::TimeCode>>(frames),
         .display = nullptr,
         .writing = {},
         .frame_ended = {},
         .cluster = cluster,
     };
     for (std::size_t frame = 0; frame < frames; ++frame) {
-      request_.time_codes.at(frame) = static_cast<double>(frame + 1);
+      request_.time_codes.at(frame) =
+          base::quantity::TimeCode(static_cast<double>(frame + 1));
     }
     if (configure) {
       configure(request_);

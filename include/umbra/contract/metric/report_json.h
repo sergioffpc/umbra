@@ -29,6 +29,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 
@@ -53,7 +54,7 @@ namespace umbra::contract::metric {
 // Returns a frame's time code: an integer when it is one (1001), else a
 // number. Null for the default time.
 [[nodiscard]] base::bridge::json::Value TimeCodeOf(
-    std::optional<double> time_code);
+    std::optional<base::quantity::TimeCode> time_code);
 
 // Returns the array of `value_of` applied to each of `items`, in their
 // order.

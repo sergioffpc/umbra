@@ -36,6 +36,7 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
@@ -229,7 +230,7 @@ ProductFramesOf(std::vector<contract::product::RenderProduct> products,
 }
 
 checkpoint::CheckpointFrame CheckpointOf(
-    std::optional<double> time_code,
+    std::optional<base::quantity::TimeCode> time_code,
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
   checkpoint::CheckpointFrame frame{
       .time_code = time_code,

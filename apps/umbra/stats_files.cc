@@ -19,7 +19,6 @@
 #include <format>
 #include <fstream>
 #include <ios>
-#include <limits>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -33,6 +32,7 @@
 #include "stats_report.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 
 namespace umbra::stats {
 namespace {
@@ -44,19 +44,19 @@ using ::umbra::base::core::ErrorCode;
 
 // The time code of the frame that `report` reports, or none for the
 // default time. The file writes it as an integer when it is whole.
-std::optional<double> TimeCodeOf(const Value& report) {
+std::optional<base::quantity::TimeCode> TimeCodeOf(const Value& report) {
   const Value* const frame = Find(report, "frame");
   if (frame == nullptr) {
     return std::nullopt;
   }
   if (const auto* const whole = std::get_if<std::uint64_t>(&frame->data())) {
-    return static_cast<double>(*whole);
+    return base::quantity::TimeCode(static_cast<double>(*whole));
   }
   if (const auto* const negative = std::get_if<std::int64_t>(&frame->data())) {
-    return static_cast<double>(*negative);
+    return base::quantity::TimeCode(static_cast<double>(*negative));
   }
   if (const auto* const number = std::get_if<double>(&frame->data())) {
-    return *number;
+    return base::quantity::TimeCode(*number);
   }
   return std::nullopt;
 }
@@ -70,9 +70,10 @@ std::optional<std::uint64_t> SchemaOf(const Value& report) {
                             : std::optional<std::uint64_t>(*version);
 }
 
-// The time code of a report, to sort by. The default time sorts first.
-double SortKey(const FrameFile& frame) {
-  return TimeCodeOf(frame.report).value_or(-std::numeric_limits<double>::max());
+// The time code of a report, to sort by. The default time, which has none,
+// sorts first.
+std::optional<base::quantity::TimeCode> SortKey(const FrameFile& frame) {
+  return TimeCodeOf(frame.report);
 }
 
 // Reads the whole of the file at `path`. Fails with kUnavailable, naming
@@ -195,7 +196,7 @@ bool HasStatsFiles(const std::filesystem::path& directory) {
 }
 
 std::string FrameName(const Value& report) {
-  const std::optional<double> frame = TimeCodeOf(report);
+  const std::optional<base::quantity::TimeCode> frame = TimeCodeOf(report);
   return frame.has_value() ? std::format("{}", *frame) : std::string("default");
 }
 

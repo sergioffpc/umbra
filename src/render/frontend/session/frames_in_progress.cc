@@ -55,6 +55,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -220,8 +221,8 @@ contract::metric::CommitStatistics CommitTally::Read() {
   return statistics_;
 }
 
-FrameInProgress::FrameInProgress(FramesInProgress& owner,
-                                 std::optional<double> time_code)
+FrameInProgress::FrameInProgress(
+    FramesInProgress& owner, std::optional<base::quantity::TimeCode> time_code)
     : owner_(&owner) {
   statistics_.time_code = time_code;
 }
@@ -384,7 +385,7 @@ bool FramesInProgress::IsRetired(const device::pipeline::Device& device) const {
 FramesInProgress::~FramesInProgress() = default;
 
 std::expected<FrameInProgress*, base::core::Error> FramesInProgress::Begin(
-    std::optional<double> time_code) {
+    std::optional<base::quantity::TimeCode> time_code) {
   // The change set of the frame before views the host copies that the sync
   // rewrites.
   if (FrameInProgress* const UMBRA_NULLABLE newest = Newest();

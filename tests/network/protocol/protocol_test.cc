@@ -34,6 +34,7 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -70,7 +71,8 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
   const RunMessage sent{
       .scene = "/shots/010/scene.usda",
       .settings = "/Render/final",
-      .time_codes = {std::nullopt, 1001.0, 1001.5},
+      .time_codes = {std::nullopt, base::quantity::TimeCode(1001.0),
+                     base::quantity::TimeCode(1001.5)},
       .current_frame = 2,
   };
   ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());

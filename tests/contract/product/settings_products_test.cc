@@ -21,6 +21,7 @@
 #include <string>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
 
@@ -56,7 +57,7 @@ SettingsDescription OneProduct() {
 
 // The naming of frame 12 of shots/shot010.usda.
 constexpr ProductNaming kFrame12{.scene = "shots/shot010.usda",
-                                 .time_code = 12.0};
+                                 .time_code = base::quantity::TimeCode(12.0)};
 
 // umbra:samplesPerPixel authored on a prim as the int `value`.
 AuthoredSamples Samples(std::int32_t value) {

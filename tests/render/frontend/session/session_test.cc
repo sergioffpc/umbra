@@ -113,6 +113,7 @@
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/render/backend/spectrum/uplift.h"
 
@@ -728,13 +729,16 @@ TEST(SessionTest, FramesOfARunDrawOtherSamplesOfAStillScene) {
   const std::string stage = StageText(Projection::kPerspective, -1000.0, 1);
   auto run = StageRender::Open(stage);
   ASSERT_TRUE(run.has_value()) << run.error().message();
-  ASSERT_TRUE((*run)->RenderFrame(1.0, 0).has_value());
+  ASSERT_TRUE(
+      (*run)->RenderFrame(base::quantity::TimeCode(1.0), 0).has_value());
   const std::vector<float> first = PixelsOf(**run, "depth");
-  ASSERT_TRUE((*run)->RenderFrame(1.0, 1).has_value());
+  ASSERT_TRUE(
+      (*run)->RenderFrame(base::quantity::TimeCode(1.0), 1).has_value());
   const std::vector<float> second = PixelsOf(**run, "depth");
   auto joined = StageRender::Open(stage);
   ASSERT_TRUE(joined.has_value()) << joined.error().message();
-  ASSERT_TRUE((*joined)->RenderFrame(1.0, 1).has_value());
+  ASSERT_TRUE(
+      (*joined)->RenderFrame(base::quantity::TimeCode(1.0), 1).has_value());
   const std::vector<float> alone = PixelsOf(**joined, "depth");
 
   ASSERT_EQ(first.size(), kResolution * kResolution);
@@ -936,7 +940,7 @@ bool AgreeUpToRounding(float a, float b) {
 void ExpectEditedFrameMatchesFreshRender(Edit edit) {
   auto edited = StageRender::Open(kEditedStage);
   ASSERT_TRUE(edited.has_value()) << edited.error().message();
-  const auto first = (*edited)->RenderFrame(1.0);
+  const auto first = (*edited)->RenderFrame(base::quantity::TimeCode(1.0));
   ASSERT_TRUE(first.has_value()) << first.error().message();
   const std::vector<std::vector<float>> before = ImageOf(**edited);
   // OpenUSD's layer registry hands back the layer that the session's stage
@@ -946,13 +950,13 @@ void ExpectEditedFrameMatchesFreshRender(Edit edit) {
       pxr::SdfLayer::FindOrOpen((*edited)->scene().string());
   ASSERT_TRUE(layer);
   edit(pxr::UsdStage::Open(layer));
-  const auto second = (*edited)->RenderFrame(2.0);
+  const auto second = (*edited)->RenderFrame(base::quantity::TimeCode(2.0));
   ASSERT_TRUE(second.has_value()) << second.error().message();
   const std::vector<std::vector<float>> after = ImageOf(**edited);
 
   auto fresh = StageRender::Open(EditedText(kEditedStage, edit));
   ASSERT_TRUE(fresh.has_value()) << fresh.error().message();
-  const auto frame = (*fresh)->RenderFrame(2.0);
+  const auto frame = (*fresh)->RenderFrame(base::quantity::TimeCode(2.0));
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   const std::vector<std::vector<float>> expected = ImageOf(**fresh);
 
@@ -1264,10 +1268,11 @@ TEST(SessionTest, FrameSyncedInOrderMatchesFrameJumpedTo) {
   auto in_order = StageRender::Open(kAnimatedStage);
   ASSERT_TRUE(in_order.has_value()) << in_order.error().message();
   std::vector<std::vector<float>> first;
-  for (const double time_code : {1.0, 2.0, 3.0}) {
+  for (const double frame : {1.0, 2.0, 3.0}) {
+    const base::quantity::TimeCode time_code(frame);
     const auto rendered = (*in_order)->RenderFrame(time_code);
     ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
-    if (time_code == 1.0) {
+    if (frame == 1.0) {
       first = ImageOf(**in_order);
     }
   }
@@ -1275,7 +1280,7 @@ TEST(SessionTest, FrameSyncedInOrderMatchesFrameJumpedTo) {
 
   auto jumped = StageRender::Open(kAnimatedStage);
   ASSERT_TRUE(jumped.has_value()) << jumped.error().message();
-  const auto rendered = (*jumped)->RenderFrame(3.0);
+  const auto rendered = (*jumped)->RenderFrame(base::quantity::TimeCode(3.0));
   ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
   const std::vector<std::vector<float>> expected = ImageOf(**jumped);
 
@@ -1724,7 +1729,7 @@ TEST(SessionTest, MotionBlurAveragesAnEdgeOverTheShutter) {
                "0.5\n        ");
   auto render = StageRender::Open(stage);
   ASSERT_TRUE(render.has_value()) << render.error().message();
-  const auto frame = (*render)->RenderFrame(1.0);
+  const auto frame = (*render)->RenderFrame(base::quantity::TimeCode(1.0));
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   const std::vector<float> albedo = PixelsOf(**render, "albedo");
   ASSERT_EQ(albedo.size(), kResolution * kResolution * kNormalChannels);
@@ -1798,7 +1803,7 @@ TEST(SessionTest, AMovingCopyOfAnInstancerBlurs) {
                "0.5\n        ");
   auto render = StageRender::Open(stage);
   ASSERT_TRUE(render.has_value()) << render.error().message();
-  const auto frame = (*render)->RenderFrame(1.0);
+  const auto frame = (*render)->RenderFrame(base::quantity::TimeCode(1.0));
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   const std::vector<float> albedo = PixelsOf(**render, "albedo");
   ASSERT_EQ(albedo.size(), kResolution * kResolution * kNormalChannels);

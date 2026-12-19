@@ -57,6 +57,7 @@
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -85,7 +86,7 @@ SettingsPathOf(const PXR_NS::UsdStage& stage, std::string_view given);
 // `path` is not the absolute path of a prim.
 [[nodiscard]] std::expected<SettingsPrim, core::Error> ReadRenderSettings(
     const PXR_NS::UsdStage& stage, std::string_view path,
-    std::optional<double> time_code, std::string_view samples_name);
+    std::optional<quantity::TimeCode> time_code, std::string_view samples_name);
 
 }  // namespace umbra::base::bridge::usd
 

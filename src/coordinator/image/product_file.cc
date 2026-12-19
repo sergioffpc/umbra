@@ -32,6 +32,7 @@
 #include "umbra/base/core/version.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/channels.h"
 #include "umbra/coordinator/image/frame_rate.h"
@@ -40,7 +41,8 @@ namespace umbra::coordinator::image {
 
 std::expected<base::bridge::oiio::ExrWritten, base::core::Error> WriteProduct(
     const contract::product::RenderedProduct& rendered,
-    std::optional<double> time_code, double time_codes_per_second) {
+    std::optional<base::quantity::TimeCode> time_code,
+    base::quantity::TimeCodesPerSecond time_codes_per_second) {
   using base::bridge::oiio::ChannelFormat;
   const contract::product::RenderProduct& product = *rendered.product;
   std::vector<base::bridge::oiio::ExrLayer> layers;

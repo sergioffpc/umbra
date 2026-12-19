@@ -37,6 +37,7 @@
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -351,7 +352,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
            .settings = "/Render/final",
            .layers = {{.identifier = "shot.usda", .sha1 = "0"}}},
           checkpoint::CheckpointFrame{
-              .time_code = 1.0,
+              .time_code = base::quantity::TimeCode(1.0),
               .products = {{.file = "beauty.exr",
                             .resolution = {2, 2},
                             .data_origin = {0, 0},

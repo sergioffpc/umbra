@@ -28,6 +28,7 @@
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -43,7 +44,7 @@ struct ProductPlace {
   std::string_view directory;
   // The frame's time code, which expands the frame tokens in the file names.
   // None means the default time.
-  std::optional<double> time_code;
+  std::optional<base::quantity::TimeCode> time_code;
 };
 
 // The products of `settings` at the frame and place `place` gives.

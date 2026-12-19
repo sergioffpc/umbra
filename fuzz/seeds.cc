@@ -75,6 +75,7 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -298,10 +299,11 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   const network::protocol::ProductFrame product{.frame = 2, .product = 1};
   WriteRemoteSeed(
       dir, "run", MessageKind::kRun,
-      network::protocol::RunMessage{.scene = "/scenes/shot.usda",
-                                    .settings = "",
-                                    .time_codes = {1.0, std::nullopt},
-                                    .current_frame = 1});
+      network::protocol::RunMessage{
+          .scene = "/scenes/shot.usda",
+          .settings = "",
+          .time_codes = {base::quantity::TimeCode(1.0), std::nullopt},
+          .current_frame = 1});
   WriteRemoteSeed(
       dir, "join", MessageKind::kJoin,
       network::protocol::NodeJoin{
@@ -314,10 +316,11 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
           .load_time = std::chrono::nanoseconds(5)});
   WriteRemoteSeed(dir, "refusal", MessageKind::kRefused,
                   network::protocol::Refusal{.reason = "another stage"});
-  WriteRemoteSeed(
-      dir, "frame", MessageKind::kFrame,
-      network::protocol::FrameAnnouncement{
-          .frame = 2, .time_code = 24.0, .products = {"beauty.exr"}});
+  WriteRemoteSeed(dir, "frame", MessageKind::kFrame,
+                  network::protocol::FrameAnnouncement{
+                      .frame = 2,
+                      .time_code = base::quantity::TimeCode(24.0),
+                      .products = {"beauty.exr"}});
   WriteRemoteSeed(dir, "committed", MessageKind::kCommitted,
                   network::protocol::CommittedFrame{
                       .frame = 2,
@@ -497,7 +500,7 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
   waiting.file.clear();
   waiting.ranges = {};
   WriteCheckpointSeed(dir, "frame",
-                      {.time_code = 1001.0,
+                      {.time_code = base::quantity::TimeCode(1001.0),
                        .products = {beauty, depth, waiting},
                        .files = {{.path = "/textures/wood.exr",
                                   .bytes = base::quantity::kMiB,

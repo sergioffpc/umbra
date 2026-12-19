@@ -17,6 +17,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/time_code.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -30,21 +31,23 @@ namespace umbra::contract::product {
 // - $F4 becomes that part zero-padded to 4 digits ("0012").
 //
 // At the default time the tokens expand to time code 0.
-[[nodiscard]] std::string ExpandFrame(std::string_view product_name,
-                                      std::optional<double> time_code);
+[[nodiscard]] std::string ExpandFrame(
+    std::string_view product_name,
+    std::optional<base::quantity::TimeCode> time_code);
 
 // The number that the files of the frame at `time_code` carry. It is the
 // time code's whole part zero-padded to 4 digits, with its fraction, if any,
 // kept ("0012", "0012.5"). The implicit product's file and the stats report
 // of a frame both carry it.
-[[nodiscard]] std::string FrameNumber(double time_code);
+[[nodiscard]] std::string FrameNumber(base::quantity::TimeCode time_code);
 
 // The file of the implicit product of settings without products. It is
 // "<scene-stem>.<frame>.exr", with <frame> the FrameNumber of `time_code`
 // ("scene.0012.exr", "scene.0012.5.exr"). At the default time it is
 // "<scene-stem>.exr".
-[[nodiscard]] std::string ImplicitProductFile(std::string_view scene_path,
-                                              std::optional<double> time_code);
+[[nodiscard]] std::string ImplicitProductFile(
+    std::string_view scene_path,
+    std::optional<base::quantity::TimeCode> time_code);
 
 // `file` resolved against `directory`. It is `file` itself when `file` is
 // absolute or `directory` is empty, else "<directory>/<file>".

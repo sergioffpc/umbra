@@ -17,6 +17,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/rational.h"
+#include "umbra/base/quantity/time_code.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -38,7 +39,7 @@ namespace umbra::coordinator::image {
 // - is below 1/2000 frames per second, whose closest fraction is 0;
 // - is above 10⁶ frames per second, whose fraction would not fit.
 [[nodiscard]] std::optional<base::quantity::Rational> FrameRateOf(
-    double time_codes_per_second);
+    base::quantity::TimeCodesPerSecond time_codes_per_second);
 
 }  // namespace umbra::coordinator::image
 

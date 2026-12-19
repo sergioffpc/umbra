@@ -51,6 +51,7 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/rational.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/movie/hdr10.h"
 
 namespace umbra::movie {
@@ -91,7 +92,15 @@ const base::bridge::ffmpeg::MasteringDisplay kMasteringDisplay{
 };
 
 // The text of `time_code`, as umbra names the frame at it: "12", or "12.5".
-std::string FrameText(double time_code) { return std::format("{}", time_code); }
+std::string FrameText(base::quantity::TimeCode time_code) {
+  return std::format("{}", time_code);
+}
+
+// The text of `spacing`, the time codes between two frames, as a bare
+// number: "1", or "0.5".
+std::string SpacingText(base::quantity::TimeCodeInterval spacing) {
+  return std::format("{}", spacing.Value());
+}
 
 // A fraction of two integers, not reduced.
 struct Fraction {
@@ -181,7 +190,7 @@ struct Frame {
   // Its header.
   ExrHeader header;
   // Its time code, from its frame attribute.
-  double time_code = 0.0;
+  base::quantity::TimeCode time_code{0.0};
   // Its framesPerSecond attribute.
   Rational rate;
 };
@@ -245,7 +254,7 @@ std::expected<Frame, Error> FrameOf(const std::string& file, ExrHeader header) {
                 "stage's timeCodesPerSecond is a frame rate, since a version "
                 "that encodes movies"));
   }
-  const double time_code = *header.time_code;
+  const base::quantity::TimeCode time_code = *header.time_code;
   const Rational rate = *header.frames_per_second;
   return Frame{
       .file = file,
@@ -299,7 +308,9 @@ std::expected<void, Error> CheckLayer(std::span<const Frame> frames,
 // missing. The frames run from `first` to `last`, `spacing` apart. `steps`
 // holds, sorted, how many spacings after `first` each present frame lies.
 std::optional<Error> MissingFrames(std::span<const std::size_t> steps,
-                                   double first, double last, double spacing) {
+                                   base::quantity::TimeCode first,
+                                   base::quantity::TimeCode last,
+                                   base::quantity::TimeCodeInterval spacing) {
   std::string list;
   std::size_t count = 0;
   std::size_t next = 0;
@@ -324,16 +335,16 @@ std::optional<Error> MissingFrames(std::span<const std::size_t> steps,
   return Error(
       ErrorCode::kInvalidArgument,
       std::format("the frames from {} to {}, every {}, lack {}: {}",
-                  FrameText(first), FrameText(last), FrameText(spacing),
+                  FrameText(first), FrameText(last), SpacingText(spacing),
                   count == 1 ? "frame" : "frames", list));
 }
 
 // Checks that `frames`, sorted by time code, lie `spacing` apart from the
 // first to the last, with none missing. Fails when a frame lies off that
 // grid, or lists the missing frames.
-std::expected<void, Error> CheckSpacing(std::span<const Frame> frames,
-                                        double spacing) {
-  const double first = frames.front().time_code;
+std::expected<void, Error> CheckSpacing(
+    std::span<const Frame> frames, base::quantity::TimeCodeInterval spacing) {
+  const base::quantity::TimeCode first = frames.front().time_code;
   std::vector<std::size_t> steps_of_frames;
   steps_of_frames.reserve(frames.size());
   for (const Frame& frame : frames) {
@@ -344,7 +355,7 @@ std::expected<void, Error> CheckSpacing(std::span<const Frame> frames,
           std::format("holds frame {}, which is not a whole number of {} "
                       "time codes after the first, {}: the frames are not "
                       "evenly spaced",
-                      FrameText(frame.time_code), FrameText(spacing),
+                      FrameText(frame.time_code), SpacingText(spacing),
                       FrameText(first))));
     }
     steps_of_frames.push_back(static_cast<std::size_t>(std::llround(steps)));
@@ -360,16 +371,19 @@ std::expected<void, Error> CheckSpacing(std::span<const Frame> frames,
 // The time codes between two frames of `frames`, sorted by time code. The
 // spacing is the least gap between two frames, or 1 for a single frame.
 // Fails when two files hold the same frame.
-std::expected<double, Error> SpacingOf(std::span<const Frame> frames) {
+std::expected<base::quantity::TimeCodeInterval, Error> SpacingOf(
+    std::span<const Frame> frames) {
   if (frames.size() == 1) {
-    return 1.0;
+    return base::quantity::TimeCodeInterval(1.0);
   }
-  double spacing = std::numeric_limits<double>::infinity();
+  base::quantity::TimeCodeInterval spacing(
+      std::numeric_limits<double>::infinity());
   for (std::size_t index = 1; index < frames.size(); ++index) {
     const Frame& before = frames.subspan(index - 1, 1).front();
     const Frame& frame = frames.subspan(index, 1).front();
-    const double gap = frame.time_code - before.time_code;
-    if (gap <= kTolerance) {
+    const base::quantity::TimeCodeInterval gap =
+        frame.time_code - before.time_code;
+    if (gap <= base::quantity::TimeCodeInterval(kTolerance)) {
       return std::unexpected(Refused(
           frame.file, std::format("holds frame {}, as '{}' does",
                                   FrameText(frame.time_code), before.file)));
@@ -383,8 +397,10 @@ std::expected<double, Error> SpacingOf(std::span<const Frame> frames) {
 // time codes per second. With p/q the ratio of the spacing:
 //
 //   rate / (p / q) = rate·q / p
-std::expected<Rational, Error> FrameRateOf(Rational rate, double spacing) {
-  const auto ratio = RatioOf(spacing);
+std::expected<Rational, Error> FrameRateOf(
+    Rational rate, base::quantity::TimeCodeInterval spacing) {
+  // The spacing as a number of time codes, which the ratio is fitted to.
+  const auto ratio = RatioOf(spacing.Value());
   std::optional<Rational> reduced;
   if (ratio.has_value() && rate.Numerator() > 0) {
     reduced = Reduced({
@@ -399,7 +415,7 @@ std::expected<Rational, Error> FrameRateOf(Rational rate, double spacing) {
         ErrorCode::kInvalidArgument,
         std::format("frames {} time codes apart at {}/{} time codes per "
                     "second make no frame rate a movie holds",
-                    FrameText(spacing), rate.Numerator(), rate.Denominator())));
+                    SpacingText(spacing), rate.Numerator(), rate.Denominator())));
   }
   return *reduced;
 }

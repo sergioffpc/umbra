@@ -18,6 +18,7 @@
 #include "frames.h"
 #include "tev.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/directory/run_directory.h"
 
 namespace umbra::commands {
@@ -113,7 +114,7 @@ std::expected<RenderRequest, Error> ParseRender(
       .scene = *scene,
       .settings = std::string(render.Value("settings")),
       .frames = std::nullopt,
-      .step = 1.0,
+      .step = base::quantity::TimeCodeInterval(1.0),
       .devices = render.Value("devices"),
       .display = std::move(*display),
       .root = render.Count("root") > 0 ? render.Value("root") : kDefaultRoot,
