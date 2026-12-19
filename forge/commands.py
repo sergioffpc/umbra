@@ -1302,7 +1302,7 @@ def dispatch_ci(options: Options) -> list[Step]:
 
 
 def changes(options: Options) -> list[Step]:
-    """Returns the step that tells whether a pull request changes code."""
+    """Returns the step that tells which checks the run needs."""
     del options  # Unused: --changes takes no options.
     return [Call("forge.changes")]
 
@@ -2542,14 +2542,14 @@ CI = Command(
             ci=True,
         ),
         Flavor(
-            "Tell whether the run's pull request changes more than"
-            " documentation, and C++.",
+            "Tell which checks the run needs, by the components of the"
+            " repository that its pull request changes.",
             changes,
             "--changes",
-            flag=switch("--changes", "", "tell which jobs the run needs"),
+            flag=switch("--changes", "", "tell which checks the run needs"),
             details=(
-                "The answers are the step outputs code and cpp (see"
-                " forge/changes.py)."
+                "The answers are the step outputs, one per check, such as"
+                " lint_cpp and check_umbra_debug (see forge/changes.py)."
             ),
             ci=True,
         ),

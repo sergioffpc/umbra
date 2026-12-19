@@ -109,10 +109,11 @@ jobs:
   # Checks third_party/versions.md against the submodule commits recorded in
   # the tree and against the upstream release tags, and every license against
   # the allow-list. Runs directly on the runner: it needs only Python 3 and
-  # git. It runs in every profile but idle.
+  # git. It runs when the run changes the submodules, and in the nightly and
+  # release profiles, which change every component.
   third-party:
     needs: changes
-    if: needs.changes.outputs.profile != 'idle'
+    if: needs.changes.outputs.deps_third_party == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -184,11 +185,11 @@ jobs:
       - name: Versions, changelog and tags
         run: python3 -m forge release --branch
 
-  # Which jobs the run needs. A pull request needs them by the kinds of files
-  # it changes (forge/changes.py, which owns the rules). GitHub counts a
-  # skipped required check as passed. A push, a dispatched run, a scheduled
-  # run, or a release or hotfix pull request into main counts as a change to
-  # every kind. The job also decides the run's profile, which the later jobs
+  # Which checks the run needs. A pull request needs those of the components
+  # of the repository it changes (forge/changes.py, which owns the table).
+  # GitHub counts a skipped required check as passed. A push, a dispatched
+  # run, a scheduled run, or a release or hotfix pull request into main
+  # counts as a change to every component. The job also decides the run's profile, which the later jobs
   # read. On a schedule, it first decides whether the nightly run starts
   # (forge/nightly.py). A night that does not start reads no changed files
   # and takes the idle profile, so this job is the only one of the run.
@@ -201,9 +202,16 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      code: ${{ steps.files.outputs.code }}
-      cpp: ${{ steps.files.outputs.cpp }}
-      penumbra: ${{ steps.files.outputs.penumbra }}
+      # The checks the run needs, one output each (forge/changes.py).
+      lint_cpp: ${{ steps.files.outputs.lint_cpp }}
+      lint_cpp_scope: ${{ steps.files.outputs.lint_cpp_scope }}
+      lint_python: ${{ steps.files.outputs.lint_python }}
+      lint_workflows: ${{ steps.files.outputs.lint_workflows }}
+      lint_docs: ${{ steps.files.outputs.lint_docs }}
+      check_umbra_debug: ${{ steps.files.outputs.check_umbra_debug }}
+      check_penumbra: ${{ steps.files.outputs.check_penumbra }}
+      deps_third_party: ${{ steps.files.outputs.deps_third_party }}
+      image: ${{ steps.files.outputs.image }}
       # The run's profile: how much of the workflow the run pays for. This
       # expression alone decides it. Each job that depends on the profile
       # reads needs.changes.outputs.profile, and tests no event for it.
@@ -277,7 +285,7 @@ jobs:
   # list, from which each runner pulls the image of its own architecture.
   image:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -309,7 +317,7 @@ jobs:
   build-debug:
     name: build-debug (${{ matrix.arch }})
     needs: [changes, image]
-    if: needs.changes.outputs.cpp == 'true'
+    if: needs.changes.outputs.check_umbra_debug == 'true'
     # amd64 only in the pull request profile, and both architectures in the
     # others.
     strategy:
@@ -400,7 +408,7 @@ jobs:
     name: build-release (${{ matrix.arch }})
     needs: [changes, image]
     if: >-
-      needs.changes.outputs.cpp == 'true'
+      needs.changes.outputs.check_umbra_debug == 'true'
       && contains(fromJSON('["nightly", "release"]'), needs.changes.outputs.profile)
     strategy:
       fail-fast: false
@@ -631,7 +639,7 @@ jobs:
     name: sanitize-address (${{ matrix.arch }})
     needs: [changes, image]
     if: >-
-      needs.changes.outputs.cpp == 'true'
+      needs.changes.outputs.check_umbra_debug == 'true'
       && contains(fromJSON('["nightly", "release"]'), needs.changes.outputs.profile)
     strategy:
       fail-fast: false
@@ -726,7 +734,7 @@ jobs:
     name: sanitize-thread (${{ matrix.arch }})
     needs: [changes, image]
     if: >-
-      needs.changes.outputs.cpp == 'true'
+      needs.changes.outputs.check_umbra_debug == 'true'
       && contains(fromJSON('["nightly", "release"]'), needs.changes.outputs.profile)
     strategy:
       fail-fast: false
@@ -820,7 +828,7 @@ jobs:
     name: sanitize-realtime (${{ matrix.arch }})
     needs: [changes, image]
     if: >-
-      needs.changes.outputs.cpp == 'true'
+      needs.changes.outputs.check_umbra_debug == 'true'
       && contains(fromJSON('["nightly", "release"]'), needs.changes.outputs.profile)
     strategy:
       fail-fast: false
@@ -913,7 +921,7 @@ jobs:
   coverage:
     needs: [changes, image]
     if: >-
-      needs.changes.outputs.cpp == 'true'
+      needs.changes.outputs.check_umbra_debug == 'true'
       && contains(fromJSON('["nightly", "release"]'), needs.changes.outputs.profile)
     runs-on: ubuntu-26.04
     timeout-minutes: 90
@@ -1056,7 +1064,7 @@ jobs:
       - coverage
     if: >-
       always()
-      && needs.changes.outputs.cpp == 'true'
+      && needs.changes.outputs.check_umbra_debug == 'true'
       && (github.event_name != 'pull_request'
           || (github.event.pull_request.head.repo.full_name == github.repository
               && github.actor != 'dependabot[bot]'))
@@ -1258,7 +1266,7 @@ jobs:
   penumbra:
     needs: [changes, image]
     if: >-
-      needs.changes.outputs.penumbra == 'true'
+      needs.changes.outputs.check_penumbra == 'true'
       && contains(fromJSON('["pull-request", "nightly", "release"]'), needs.changes.outputs.profile)
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -1292,7 +1300,7 @@ jobs:
   bench:
     needs: [changes, image]
     if: >-
-      needs.changes.outputs.cpp == 'true'
+      needs.changes.outputs.check_umbra_debug == 'true'
       && contains(fromJSON('["nightly", "release"]'), needs.changes.outputs.profile)
     runs-on: ubuntu-26.04
     timeout-minutes: 120
