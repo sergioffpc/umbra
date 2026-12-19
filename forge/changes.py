@@ -46,7 +46,11 @@ The step outputs:
   ``ci_title_and_description``;
 - ``lint_cpp_scope``: ``changed`` or ``every``;
 - ``image``: ``true`` when a check that runs in the deps image runs. Of the
-  checks of a pull request, lint-docs alone runs on the runner.
+  checks of a pull request, lint-docs alone runs on the runner;
+- ``analyze_cpp``, ``analyze_python`` and ``analyze_actions``: ``true`` when
+  the change holds code of that language for CodeQL, the codeql workflow's
+  analyses. That is a C++ or a Python file, or a workflow, that changes
+  more than comments. A file that no component names counts as all three.
 
 A skipped required check counts as passed. The event of the run gives the
 files of its change, a renamed file counted by both names:
@@ -59,6 +63,9 @@ files of its change, a renamed file counted by both names:
   request, or without one, those of the branch since develop. Its checkout
   holds no merge commit, so it tells no comments from code, and lint-cpp
   reads every file.
+- A push to a branch changes the files between the commit before the push
+  and its head. The checkout holds the commit before when the push adds one
+  commit, such as a merge into develop. Then it tells comments from code.
 
 Some runs need every check, on every file, whatever they change:
 
@@ -67,7 +74,7 @@ Some runs need every check, on every file, whatever they change:
 - a run dispatched with the ``nightly`` input, and a scheduled run;
 - a run dispatched on develop or on main;
 - a change that GitHub lists in full no longer, over MAX_FILES files;
-- a push.
+- a push that creates a branch, or that GitHub cannot compare.
 
 The command needs the GitHub Actions variables GITHUB_EVENT_NAME,
 GITHUB_EVENT_PATH, GITHUB_REF_NAME, GITHUB_REPOSITORY and GITHUB_SHA. It
@@ -89,6 +96,7 @@ from typing import Any
 from checks import comment_only
 from checks import git
 from checks import prose
+from checks import sources
 from forge import github
 from forge import pull_request
 
@@ -112,6 +120,19 @@ class Check(enum.Enum):
     def output(self) -> str:
         """The name of its step output."""
         return self.value.replace("-", "_")
+
+
+class Language(enum.Enum):
+    """A language that CodeQL analyzes, by the job's name and its output."""
+
+    CPP = "cpp"
+    PYTHON = "python"
+    ACTIONS = "actions"
+
+    @property
+    def output(self) -> str:
+        """The name of its step output."""
+        return f"analyze_{self.value}"
 
 
 class Scope(enum.IntEnum):
@@ -591,6 +612,21 @@ def dispatched_change(event: Mapping[str, Any]) -> Change | None:
     return Change(changed_files(pull.number))
 
 
+def pushed_change(event: Mapping[str, Any]) -> Change | None:
+    """Returns the change of a push; None when it needs every check."""
+    before, after = event.get("before", ""), event.get("after", "")
+    if not before.strip("0") or not after.strip("0"):
+        print("A push that creates or deletes a branch: every check runs.")
+        return None
+    print(f"The files of the push, {before}...{after}.")
+    try:
+        files = compared_files(before, after)
+    except github.StepError as error:
+        github.warning(f"cannot compare the push: {error}")
+        return None
+    return None if files is None else Change(files, before)
+
+
 def run_change() -> Change | None:
     """Returns the change of the run; None when the run needs every check."""
     event = github.event()
@@ -599,37 +635,76 @@ def run_change() -> Change | None:
         return pull_request_change(event)
     if name == "workflow_dispatch":
         return dispatched_change(event)
+    if name == "push":
+        return pushed_change(event)
     print(f"A {name} run: every check runs.")
     return None
 
 
+def languages_of(path: str, needs: Needs) -> set[Language]:
+    """Returns the languages CodeQL analyzes in a changed file.
+
+    Args:
+        path: The file, relative to the repository root.
+        needs: The checks its change needs.
+
+    Returns:
+        Its language, if CodeQL analyzes it, and the change is more than
+        comments. Every language for a file that no component names.
+    """
+    if needs == DOCS_ONLY:
+        return set()
+    if not components_of(path):
+        return set(Language)
+    if sources.is_cpp(path):
+        return {Language.CPP}
+    if sources.is_python(path):
+        return {Language.PYTHON}
+    if sources.is_workflow(path):
+        return {Language.ACTIONS}
+    return set()
+
+
 def classify(
     files: Iterable[tuple[str, str]], base: str | None
-) -> dict[Check, Scope]:
-    """Returns the checks that the changes to some files need, and logs them.
+) -> tuple[dict[Check, Scope], set[Language]]:
+    """Returns what the changes to some files need, and logs it.
 
     Args:
         files: Each file's path and GitHub's status of it.
         base: The commit the changes start from, which the checkout holds;
             None when it holds none.
+
+    Returns:
+        The checks that the changes need, and the languages they hold.
     """
     needs = []
+    languages: set[Language] = set()
     for path, status in files:
         need = needs_of_change(path, status, base)
         names = ", ".join(check.value for check in need) or "none"
         print(f"{path}: {names}")
         needs.append(need)
-    return merge(needs)
+        languages |= languages_of(path, need)
+    return merge(needs), languages
 
 
-def write_outputs(needs: Needs, merged: bool) -> None:
+def write_outputs(
+    needs: Needs, merged: bool, languages: Iterable[Language] = Language
+) -> None:
     """Writes the step outputs of the checks that a change needs.
 
     Args:
         needs: The checks.
         merged: Whether the checkout is the merge of a pull request, so
             that lint-cpp can read what changes alone.
+        languages: The languages that CodeQL analyzes.
     """
+    analyzed = set(languages)
+    for language in Language:
+        github.set_output(
+            language.output, "true" if language in analyzed else "false"
+        )
     for check in Check:
         github.set_output(check.output, "true" if check in needs else "false")
     scope = needs.get(Check.LINT_CPP, Scope.EVERY)
@@ -655,7 +730,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if change is None:
         write_outputs(EVERY_CHECK, merged=False)
         return 0
-    needs = classify(change.files, change.base)
+    needs, languages = classify(change.files, change.base)
     print("Checks:", ", ".join(check.value for check in needs) or "none")
-    write_outputs(needs, change.merged)
+    write_outputs(needs, change.merged, languages)
     return 0

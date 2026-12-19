@@ -166,9 +166,11 @@ jobs:
 
   # Which checks the run needs. A pull request needs those of the components
   # of the repository it changes (forge/changes.py, which owns the table).
-  # GitHub counts a skipped required check as passed. A push, a dispatched
-  # run, a scheduled run, or a release or hotfix pull request into main
-  # counts as a change to every component. The job also decides the run's profile, which the later jobs
+  # GitHub counts a skipped required check as passed. A push needs those of
+  # the components its merge changes, and a run dispatched on a branch those
+  # of the branch's pull request. A scheduled run, a nightly run, or a
+  # release or hotfix pull request into main counts as a change to every
+  # component. The job also decides the run's profile, which the later jobs
   # read. On a schedule, it first decides whether the nightly run starts
   # (forge/nightly.py). A night that does not start reads no changed files
   # and takes the idle profile, so this job is the only one of the run.
@@ -197,8 +199,10 @@ jobs:
       # - pull-request: conventions, build-debug, the lint jobs and
       #   penumbra run, each when the changed components need it, on amd64
       #   only. No sanitizer job runs.
-      # - push: build-debug runs, on both architectures. Neither
-      #   conventions, the lint jobs nor penumbra runs.
+      # - push: build-debug runs, on both architectures, when the merge
+      #   changes a component that needs it: a merge of documents only
+      #   builds nothing. Neither conventions, the lint jobs nor penumbra
+      #   runs.
       # - nightly: every check runs but release. The profile adds
       #   build-release, the sanitizer jobs, coverage, bench, release-image,
       #   repeatable, fuzz and vulnerabilities. The build, sanitizer,
