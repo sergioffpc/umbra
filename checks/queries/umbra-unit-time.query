@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 #
-# umbra-unit-time: no raw number, nor an array, a span, a vector or an
-# optional of raw numbers, as a member, a parameter or a return type whose
-# name says a duration or a time (a duration, a timeout, seconds or one of
-# their divisions, a TTL, an interval, a deadline, a delay, a time, a time
+# umbra-unit-time: no raw number, nor an array, a span, a vector, an optional
+# or an atomic of raw numbers, as a member, a parameter or a return type
+# whose name says a duration or a time (a duration, a timeout, seconds or one
+# of their divisions, a TTL, an interval, a deadline, a delay, a time, a time
 # code, a shutter): use a std::chrono duration or time point,
 # quantity::ShutterFraction, quantity::FrameOffset, quantity::TimeCode or
 # quantity::TimeCodesPerSecond
@@ -18,7 +18,7 @@ set bind-root false
 set output diag
 let number qualType(hasCanonicalType(builtinType()), unless(hasCanonicalType(booleanType())), unless(hasCanonicalType(asString("void"))))
 let dependent qualType(hasCanonicalType(templateTypeParmType()))
-let numbers qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::array", "::std::span", "::std::vector", "::std::optional"), hasTemplateArgument(0, refersToType(number))))))
+let numbers qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::array", "::std::span", "::std::vector", "::std::optional", "::std::atomic"), hasTemplateArgument(0, refersToType(number))))))
 let raw qualType(anyOf(number, numbers, dependent))
 let typed qualType(anyOf(raw, references(raw)))
 let named matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|secs?|milliseconds|microseconds|nanoseconds|millis|micros|nanos|msecs?|usecs?|nsecs?|ms|us|ns|ttls?|elapsed|intervals?|deadlines?|delays?|times?|shutter)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Milliseconds|Microseconds|Nanoseconds|Millis|Micros|Nanos|Ttl|Elapsed|Interval|Deadline|Delay|Time|Shutter)(s|es)?([^a-z:][^:]*)?)$")

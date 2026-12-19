@@ -134,6 +134,7 @@ class WaitClock {
   // `began_` while no wait is in progress.
   static constexpr std::int64_t kNoWait = -1;
   // The waits that ended, in nanoseconds.
+  // NOLINTNEXTLINE(umbra-unit-time): std::atomic sums a count.
   std::atomic<std::int64_t> nanoseconds_{0};
   // When the wait in progress began, in nanoseconds of the steady clock,
   // or kNoWait.

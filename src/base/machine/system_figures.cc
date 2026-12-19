@@ -124,8 +124,8 @@ SystemFigures SystemMeter::Read() const {
 SystemMeter::Sample SystemMeter::Take(const std::string& directory) {
   return {
       .major_faults = MajorFaults(),
-      .memory_stalled = Microseconds(
-          internal::PsiSomeTotal(FileOf(directory, "memory.pressure"))),
+      .memory_stalled =
+          internal::PsiSomeTotal(FileOf(directory, "memory.pressure")),
       .memory_limit_reached =
           internal::KeyedValue(FileOf(directory, "memory.events"), "max")
               .value_or(0),
@@ -133,8 +133,7 @@ SystemMeter::Sample SystemMeter::Take(const std::string& directory) {
           Microseconds(internal::KeyedValue(FileOf(directory, "cpu.stat"),
                                             "throttled_usec"))
               .value_or(std::chrono::microseconds::zero()),
-      .cpu_pressure = Microseconds(
-          internal::PsiSomeTotal(FileOf(directory, "cpu.pressure"))),
+      .cpu_pressure = internal::PsiSomeTotal(FileOf(directory, "cpu.pressure")),
       .cpu_usage = Microseconds(
           internal::KeyedValue(FileOf(directory, "cpu.stat"), "usage_usec")),
   };

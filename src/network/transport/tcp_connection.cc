@@ -92,12 +92,12 @@ constexpr int kOn = 1;
 // as a stall and polls again.
 constexpr std::chrono::milliseconds kStallSlice{100};
 
-// The seconds a connection is idle before TCP keepalive sends its first
-// probe. Keepalive is the backstop under the heartbeats
+// How long a connection is idle before TCP keepalive sends its first probe.
+// Keepalive is the backstop under the heartbeats
 // (include/umbra/network/transport/tcp_transport.h).
-constexpr int kKeepIdleSeconds = 10;
-// The seconds between two keepalive probes.
-constexpr int kKeepIntervalSeconds = 5;
+constexpr std::chrono::seconds kKeepIdle{10};
+// The time between two keepalive probes.
+constexpr std::chrono::seconds kKeepInterval{5};
 // The keepalive probes that go unanswered before the connection fails.
 constexpr int kKeepProbes = 3;
 
@@ -110,16 +110,20 @@ std::expected<void, Error> SetOption(int socket, int level, int name,
   return {};
 }
 
+// Sets the TCP option `name` of `socket` to `time`. TCP takes such a time as
+// whole seconds in an int.
+std::expected<void, Error> SetSeconds(int socket, int name,
+                                      std::chrono::seconds time) {
+  return SetOption(socket, IPPROTO_TCP, name, static_cast<int>(time.count()));
+}
+
 // Turns TCP keepalive on for `socket`, with the timings above.
 std::expected<void, Error> KeepAlive(int socket) {
   return SetOption(socket, SOL_SOCKET, SO_KEEPALIVE, kOn)
-      .and_then([socket] {
-        return SetOption(socket, IPPROTO_TCP, TCP_KEEPIDLE, kKeepIdleSeconds);
-      })
-      .and_then([socket] {
-        return SetOption(socket, IPPROTO_TCP, TCP_KEEPINTVL,
-                         kKeepIntervalSeconds);
-      })
+      .and_then(
+          [socket] { return SetSeconds(socket, TCP_KEEPIDLE, kKeepIdle); })
+      .and_then(
+          [socket] { return SetSeconds(socket, TCP_KEEPINTVL, kKeepInterval); })
       .and_then([socket] {
         return SetOption(socket, IPPROTO_TCP, TCP_KEEPCNT, kKeepProbes);
       });

@@ -117,6 +117,7 @@ struct ProcessSums {
   // See ProcessLinkFigures.
   std::atomic<std::uint64_t> received_bytes{0};
   // See ProcessLinkFigures, in nanoseconds.
+  // NOLINTNEXTLINE(umbra-unit-time): std::atomic sums a count.
   std::atomic<std::int64_t> stalled_nanoseconds{0};
 };
 
