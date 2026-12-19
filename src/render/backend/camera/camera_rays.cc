@@ -73,11 +73,10 @@ base::quantity::ShutterFraction FrameTime(
     const contract::product::Shutter& shutter) {
   const base::quantity::FrameOffset frame;
   const base::quantity::FrameOffset span = shutter.close - shutter.open;
-  if (span <= base::quantity::FrameOffset()) {
-    return {};
-  }
-  return base::quantity::ShutterFraction(
-      static_cast<float>(std::clamp((frame - shutter.open) / span, 0.0, 1.0)));
+  return span > base::quantity::FrameOffset()
+             ? base::quantity::ShutterFraction(static_cast<float>(
+                   std::clamp((frame - shutter.open) / span, 0.0, 1.0)))
+             : base::quantity::ShutterFraction();
 }
 
 // A screen window, in screen space.

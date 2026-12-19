@@ -72,8 +72,8 @@ class ShutterFraction {
   constexpr ShutterFraction() = default;
 
   // The instant `value` of the way through the shutter, within [0, 1]. A
-  // debug build aborts otherwise. The check costs a Release build nothing,
-  // since every ray of the hot path makes one
+  // debug build aborts otherwise. A Release build compiles the check out,
+  // so a ray of the hot path pays nothing for it
   // (docs/adr/0003-no-allocations-on-the-hot-path.md).
   UMBRA_HOST_DEVICE constexpr explicit ShutterFraction(float value)
       : value_(value) {
