@@ -71,6 +71,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
@@ -284,9 +285,9 @@ base::machine::LiveFigures HeartbeatFiguresOfADevice() {
       .memory_used = base::quantity::kGiB,
       .memory_total = base::quantity::Bytes(std::uint64_t{8} << 30U),
       .slowdown = base::machine::Slowdown::kNone,
-      .busy = 0.75,
-      .throttled = 0.0,
-      .others = 0.125,
+      .busy = base::quantity::Fraction(0.75F),
+      .throttled = base::quantity::Fraction(),
+      .others = base::quantity::Fraction(0.125F),
   };
 }
 
@@ -305,7 +306,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
           .host = "render-01",
           .devices = {{.name = "cpu0",
                        .kind = contract::metric::DeviceKind::kCpu,
-                       .memory_bytes = 1024}},
+                       .memory_bytes = base::quantity::kKiB}},
           .identity = {.layers = {{.identifier = "shot.usda", .sha1 = "ab"}},
                        .color_config = {.source = "builtin", .sha1 = "cd"}},
           .load_time = std::chrono::nanoseconds(5)});
@@ -319,9 +320,9 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                   network::protocol::CommittedFrame{
                       .frame = 2,
                       .devices = {{.fit = network::protocol::DeviceFit::kFits,
-                                   .held_bytes = 64},
+                                   .held_bytes = base::quantity::Bytes(64)},
                                   {.fit = network::protocol::DeviceFit::kSatOut,
-                                   .held_bytes = 0}},
+                                   .held_bytes = base::quantity::Bytes(0)}},
                       .views = {{}}});
   WriteRemoteSeed(dir, "request", MessageKind::kBlockRequest,
                   network::protocol::PassRequest{.frame = 2});
@@ -494,15 +495,15 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
   coordinator::checkpoint::CheckpointProduct waiting = depth;
   waiting.file.clear();
   waiting.ranges = {};
-  WriteCheckpointSeed(
-      dir, "frame",
-      {.time_code = 1001.0,
-       .products = {beauty, depth, waiting},
-       .files = {
-           {.path = "/textures/wood.exr",
-            .bytes = 1'048'576,
-            .modified_ns = 1'700'000'000'123'456'789},
-           {.path = "/textures/<UDIM>.exr", .bytes = 0, .modified_ns = 0}}});
+  WriteCheckpointSeed(dir, "frame",
+                      {.time_code = 1001.0,
+                       .products = {beauty, depth, waiting},
+                       .files = {{.path = "/textures/wood.exr",
+                                  .bytes = base::quantity::kMiB,
+                                  .modified_ns = 1'700'000'000'123'456'789},
+                                 {.path = "/textures/<UDIM>.exr",
+                                  .bytes = base::quantity::Bytes(0),
+                                  .modified_ns = 0}}});
   WriteCheckpointSeed(
       dir, "default-time",
       {.time_code = std::nullopt, .products = {depth}, .files = {}});
