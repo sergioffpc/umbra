@@ -182,8 +182,10 @@ summary. The command exits 0 whatever the verdicts, and 1 only when a run
 cannot be read. `forge clean` keeps the results. `forge clean --all`
 removes them with the build trees.
 
-CI's `bench` job runs on every push to `develop` and on dispatched runs,
-never on pull requests. No ruleset requires it. The job runs these steps:
+CI's `bench` job runs on every push to `develop`, and on the dispatched
+runs of the `whole` profile (see [Continuous
+integration](../docs/maintaining.md#continuous-integration)). It never runs
+on pull requests. No ruleset requires it. The job runs these steps:
 
 1. It runs the smoke suite, which catches a case that crashes.
 2. It runs the quick suite.

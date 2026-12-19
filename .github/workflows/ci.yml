@@ -157,9 +157,11 @@ jobs:
       - name: Versions, changelog and tags
         run: python3 -m forge release --branch
 
-  # Which jobs a pull request needs, by the kinds of files it changes
-  # (forge/changes.py, which owns the rules). GitHub counts a skipped
-  # required check as passed. Pushes and dispatched runs run every job.
+  # Which jobs the run needs. A pull request needs them by the kinds of files
+  # it changes (forge/changes.py, which owns the rules). GitHub counts a
+  # skipped required check as passed. A push or a dispatched run counts as a
+  # change to every kind. The job also decides the run's profile, which the
+  # later jobs read.
   changes:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -170,6 +172,31 @@ jobs:
       code: ${{ steps.files.outputs.code }}
       cpp: ${{ steps.files.outputs.cpp }}
       penumbra: ${{ steps.files.outputs.penumbra }}
+      # The run's profile: how much of the workflow the run pays for. This
+      # expression alone decides it. Each job that depends on the profile
+      # reads needs.changes.outputs.profile, and tests no event for it.
+      # - pull-request: the build, sanitizer and lint jobs run on amd64 only.
+      # - builds: they run on arm64 too, and build-release runs.
+      # - whole: coverage and bench run as well.
+      # The expression is a list of cases, one a line. The first case that
+      # holds gives the profile:
+      # 1. a pull request;
+      # 2. a push to main;
+      # 3. a push to develop;
+      # 4. a run dispatched on develop, on main, or on a release or hotfix
+      #    branch;
+      # 5. a run dispatched on any other ref. The deps workflow dispatches
+      #    one on a pull request's branch, to report on the pull request's
+      #    head.
+      profile: >-
+        ${{ github.event_name == 'pull_request' && 'pull-request'
+            || github.event_name == 'push' && github.ref == 'refs/heads/main' && 'builds'
+            || github.event_name == 'push' && 'whole'
+            || (github.ref == 'refs/heads/develop'
+                || github.ref == 'refs/heads/main'
+                || startsWith(github.ref, 'refs/heads/release/')
+                || startsWith(github.ref, 'refs/heads/hotfix/')) && 'whole'
+            || 'pull-request' }}
     steps:
       # A depth of 2 holds the merge commit's first parent, the base
       # branch's tip, which a file's change is compared with.
@@ -217,18 +244,19 @@ jobs:
         id: pin
         run: python3 -m forge image --resolve
 
-  # A pull request runs the build, sanitizer and lint jobs on amd64 only;
-  # a push to develop or main, or a dispatched run, runs them on arm64 too.
+  # The pull request profile runs the build, sanitizer and lint jobs on
+  # amd64 only. The other profiles run them on arm64 too. The changes job
+  # decides the profile.
   build-debug:
     name: build-debug (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
-    # amd64 only on a pull request; both architectures on a push or a
-    # dispatched run.
+    # amd64 only in the pull request profile, and both architectures in the
+    # others.
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+        arch: ${{ fromJSON(needs.changes.outputs.profile == 'pull-request' && '["amd64"]' || '["amd64", "arm64"]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 60
     permissions:
@@ -307,14 +335,14 @@ jobs:
       - name: Build tree
         run: python3 -m forge audit --preset debug
 
-  # Not on pull requests: build-debug and the sanitizers run the tests
-  # there, and every push to develop runs this on both architectures.
+  # Not in the pull request profile: build-debug and the sanitizers run the
+  # tests there. The other profiles run this on both architectures.
   build-release:
     name: build-release (${{ matrix.arch }})
     needs: [changes, image]
     if: >-
       needs.changes.outputs.cpp == 'true'
-      && github.event_name != 'pull_request'
+      && needs.changes.outputs.profile != 'pull-request'
     strategy:
       fail-fast: false
       matrix:
@@ -536,12 +564,12 @@ jobs:
     name: sanitize-address (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
-    # amd64 only on a pull request; both architectures on a push or a
-    # dispatched run.
+    # amd64 only in the pull request profile, and both architectures in the
+    # others.
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+        arch: ${{ fromJSON(needs.changes.outputs.profile == 'pull-request' && '["amd64"]' || '["amd64", "arm64"]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 90
     permissions:
@@ -627,12 +655,12 @@ jobs:
     name: sanitize-thread (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
-    # amd64 only on a pull request; both architectures on a push or a
-    # dispatched run.
+    # amd64 only in the pull request profile, and both architectures in the
+    # others.
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+        arch: ${{ fromJSON(needs.changes.outputs.profile == 'pull-request' && '["amd64"]' || '["amd64", "arm64"]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 90
     permissions:
@@ -719,12 +747,12 @@ jobs:
     name: sanitize-realtime (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
-    # amd64 only on a pull request; both architectures on a push or a
-    # dispatched run.
+    # amd64 only in the pull request profile, and both architectures in the
+    # others.
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+        arch: ${{ fromJSON(needs.changes.outputs.profile == 'pull-request' && '["amd64"]' || '["amd64", "arm64"]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 90
     permissions:
@@ -804,14 +832,12 @@ jobs:
   # The coverage of every source file of src/, for information: the coverage
   # per module goes to the job's summary and the HTML report is kept as an
   # artifact of the run. It has no minimum and fails only when the build or
-  # a test does. Not a required check: it runs on pushes to develop and on
-  # dispatched runs, not on pull requests.
+  # a test does. Not a required check: it runs in the whole profile only.
   coverage:
     needs: [changes, image]
     if: >-
       needs.changes.outputs.cpp == 'true'
-      && ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
-          || github.event_name == 'workflow_dispatch')
+      && needs.changes.outputs.profile == 'whole'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     permissions:
@@ -911,7 +937,7 @@ jobs:
         run: python3 -m forge ci --prune-caches
 
   # The one check the rulesets of develop and main require for the build and
-  # sanitizer jobs, whichever architectures the event runs; it needs lint's
+  # sanitizer jobs, whichever architectures the profile runs; it needs lint's
   # and penumbra's too. A matrix job that its if skips is
   # reported under its unexpanded name, never as build-debug (amd64), so the
   # rulesets cannot name those jobs: a pull request that changes no C++ would
@@ -954,18 +980,18 @@ jobs:
   # keeps the cache warm for the pull requests. clang-tidy's cache is restored
   # from the latest one of the image, on the branch or else its base branch, and
   # saved even when the job fails. Then the target graph.
-  # On a push or a dispatched run it runs on both architectures, so that the
-  # code only arm64 compiles is linted too, each with its own clang-tidy
+  # Outside the pull request profile it runs on both architectures, so that
+  # the code only arm64 compiles is linted too, each with its own clang-tidy
   # cache: the image ref names one manifest list for both.
   lint:
     name: lint (${{ matrix.arch }})
-    needs: image
-    # amd64 only on a pull request; both architectures on a push or a
-    # dispatched run.
+    needs: [changes, image]
+    # amd64 only in the pull request profile, and both architectures in the
+    # others.
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+        arch: ${{ fromJSON(needs.changes.outputs.profile == 'pull-request' && '["amd64"]' || '["amd64", "arm64"]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 45
     permissions:
@@ -1064,17 +1090,15 @@ jobs:
   # The job's summary compares them with those of the last successful develop
   # run, on the same machine where one of the last runs was. It fails only when
   # a case or the build does, never on a slower number, and leaves out the cases
-  # that need a GPU. Not a required check: it runs on pushes to develop and on
-  # dispatched runs, not on pull requests. Its macro cases render one scene on a
-  # cluster of render nodes on the runner, in a network namespace of its own
-  # (forge/cluster_network.py), so the container has CAP_SYS_ADMIN and
-  # CAP_NET_ADMIN.
+  # that need a GPU. Not a required check: it runs in the whole profile only.
+  # Its macro cases render one scene on a cluster of render nodes on the
+  # runner, in a network namespace of its own (forge/cluster_network.py), so
+  # the container has CAP_SYS_ADMIN and CAP_NET_ADMIN.
   bench:
     needs: [changes, image]
     if: >-
       needs.changes.outputs.cpp == 'true'
-      && ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
-          || github.event_name == 'workflow_dispatch')
+      && needs.changes.outputs.profile == 'whole'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
