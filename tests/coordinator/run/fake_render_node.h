@@ -475,6 +475,8 @@ class FakeRenderNode {
                                     .frame = base::quantity::FrameIndex(frame),
                                     .finished = {base::quantity::PassCount(0)},
                                     .devices = std::move(devices),
+                                    .sampled_disk = std::nullopt,
+                                    .sampled_network = std::nullopt,
                                 })
             .has_value());
   }

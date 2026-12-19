@@ -36,7 +36,9 @@
 //    - the run, a kReady, a refusal and a frame;
 //    - a commit with a product's view, a request and a block;
 //    - a film's readiness and grant, its header and a chunk;
-//    - a heartbeat and the figures of a frame;
+//    - a heartbeat with its sampled waits, one without them, and one of a
+//      render node not ready yet, with its sampled waits alone;
+//    - the figures of a frame;
 //    - a kBye with those figures, and a kBye without them.
 // 4. ies_profile_fuzzer: an IES profile of each photometric type that umbra
 //    reads, and of each symmetry. One more profile includes TILT data.
@@ -381,6 +383,24 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                       .frame = FrameIndex(2),
                       .finished = {PassCount(4), PassCount(0)},
                       .devices = {HeartbeatFiguresOfADevice()},
+                      .sampled_disk = std::chrono::milliseconds(250),
+                      .sampled_network = std::chrono::nanoseconds(0),
+                  });
+  WriteRemoteSeed(dir, "heartbeat-no-sampler", MessageKind::kHeartbeat,
+                  network::protocol::NodeHeartbeat{
+                      .frame = FrameIndex(2),
+                      .finished = {PassCount(4)},
+                      .devices = {HeartbeatFiguresOfADevice()},
+                      .sampled_disk = std::nullopt,
+                      .sampled_network = std::nullopt,
+                  });
+  WriteRemoteSeed(dir, "heartbeat-not-ready", MessageKind::kHeartbeat,
+                  network::protocol::NodeHeartbeat{
+                      .frame = FrameIndex(0),
+                      .finished = {},
+                      .devices = {},
+                      .sampled_disk = std::chrono::milliseconds(40),
+                      .sampled_network = std::chrono::milliseconds(10),
                   });
   WriteRemoteSeed(dir, "figures", MessageKind::kFigures, FiguresOfAFrame());
   WriteRemoteSeed(

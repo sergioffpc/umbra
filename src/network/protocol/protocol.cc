@@ -361,6 +361,8 @@ std::expected<void, Error> Send(transport::Connection& connection,
   for (const base::machine::LiveFigures& device : heartbeat.devices) {
     PutLiveFigures(out, device);
   }
+  PutOptionalDuration(out, heartbeat.sampled_disk);
+  PutOptionalDuration(out, heartbeat.sampled_network);
   return SendWritten(connection, MessageKind::kHeartbeat, out);
 }
 
@@ -593,6 +595,8 @@ std::expected<NodeHeartbeat, Error> ReadHeartbeat(
   for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
     heartbeat.devices.push_back(GetLiveFigures(wire));
   }
+  heartbeat.sampled_disk = GetOptionalDuration(wire);
+  heartbeat.sampled_network = GetOptionalDuration(wire);
   return Whole(wire, std::move(heartbeat), MessageKind::kHeartbeat);
 }
 

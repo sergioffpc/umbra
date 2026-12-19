@@ -42,6 +42,7 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/wait_sampler.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
@@ -96,18 +97,23 @@ void PostOwnDevices(const RenderNode& node,
       std::chrono::steady_clock::now());
 }
 
-// The heartbeat of `sources` now. Until the render node is ready, it
-// holds nothing of a frame, a pass or a device. From then on it says how
-// far the feeds are and what each device says of itself, and the devices'
-// figures go on the process's board.
+// The heartbeat of `sources` now. It holds the time the process's wait
+// sampler has caught so far. Until the render node is ready, it holds
+// nothing else. From then on it says how far the feeds are and what each
+// device says of itself, and the devices' figures go on the process's board.
 protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources) {
-  const NodeStage* const stage = sources.stage.load();
-  if (stage == nullptr) {
-    return {};
+  protocol::NodeHeartbeat heartbeat;
+  if (const NodeStage* const stage = sources.stage.load(); stage != nullptr) {
+    heartbeat = sources.feeds->Heartbeat();
+    heartbeat.devices = stage->LiveFigures();
+    PostOwnDevices(*sources.node, *sources.host, heartbeat.devices);
   }
-  protocol::NodeHeartbeat heartbeat = sources.feeds->Heartbeat();
-  heartbeat.devices = stage->LiveFigures();
-  PostOwnDevices(*sources.node, *sources.host, heartbeat.devices);
+  if (const std::optional<base::machine::SampledWaits> waits =
+          base::machine::ProcessWaitSampler().Read();
+      waits.has_value()) {
+    heartbeat.sampled_disk = waits->disk;
+    heartbeat.sampled_network = waits->network;
+  }
   return heartbeat;
 }
 
