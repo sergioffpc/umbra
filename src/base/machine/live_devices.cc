@@ -12,11 +12,10 @@
 #include <mutex>
 #include <optional>
 #include <span>
-#include <string>
-#include <string_view>
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/network.h"
 
 namespace umbra::base::machine {
 namespace {
@@ -35,7 +34,7 @@ Board& TheBoard() {
 
 }  // namespace
 
-void PostLiveDevices(std::uint32_t node_number, std::string_view node,
+void PostLiveDevices(std::uint32_t node_number, const quantity::HostName& node,
                      std::span<const NamedFigures> devices,
                      std::chrono::steady_clock::time_point heard) {
   Board& board = TheBoard();
@@ -48,7 +47,7 @@ void PostLiveDevices(std::uint32_t node_number, std::string_view node,
                  posted.named.device == device.device;
         });
     heard_devices.push_back({
-        .node = std::string(node),
+        .node = node,
         .node_number = node_number,
         .named = device,
         .heard = heard,
