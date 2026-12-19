@@ -533,13 +533,11 @@ std::expected<PassBlock, Error> ReadBlock(std::span<const std::byte> payload) {
   block.product = GetProduct(wire);
   block.passes.first = wire.Get<base::quantity::PassIndex>();
   block.passes.end = wire.Get<base::quantity::PassIndex>();
-  block.film_interval = GetSeconds(wire);
-  // T must be above 0, and a time that a count of nanoseconds holds. The
-  // largest count stands for a longer T, an infinite one among them.
-  // Otherwise the render node would send a film after every batch, or never.
+  block.film_interval = GetDuration(wire);
+  // T must be above 0. Otherwise the render node would send a film after
+  // every batch.
   if (block.passes.end < block.passes.first ||
-      block.film_interval <= std::chrono::duration<double>::zero() ||
-      block.film_interval >= std::chrono::nanoseconds::max()) {
+      block.film_interval <= std::chrono::nanoseconds::zero()) {
     wire.Fail();
   }
   return Whole(wire, block, MessageKind::kBlock);
