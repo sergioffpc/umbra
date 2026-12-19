@@ -20,8 +20,9 @@ Public headers (`include/umbra/render/backend/pixel/`):
   weighs the same.
 - `accumulation.h`: `PixelValue`, the mean of a batch of a pixel's samples.
   A `PixelValue` holds one value per quantity a render var holds, with its
-  light in CIE XYZ. `ChannelsOf` returns the channels that a `PixelValue`
-  gives one var, as `PixelChannels`. `Exposed` scales the light of a
-  `PixelValue` by the camera's exposure. `AccumulatePixel` takes a
-  `PixelValue` into each plane of the film by the running mean, weighted by
-  the pixel's own count.
+  light in CIE XYZ. Its albedo is a `Color`. Its normal is the mean of the
+  samples' normals, a `math::Vector` of the world. `ChannelsOf` returns the
+  channels that a `PixelValue` gives one var, as `PixelChannels`. `Exposed`
+  scales the light of a `PixelValue` by the camera's exposure.
+  `AccumulatePixel` takes a `PixelValue` into each plane of the film by the
+  running mean, weighted by the pixel's own count.

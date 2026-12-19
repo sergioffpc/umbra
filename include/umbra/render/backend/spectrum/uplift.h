@@ -220,10 +220,10 @@ struct LargestFirst {
 
 // `color`, its channels clamped, as LargestFirst.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr LargestFirst Ordered(
-    const std::array<float, 3>& color) UMBRA_NONBLOCKING {
-  const float red = Clamped(std::get<0>(color));
-  const float green = Clamped(std::get<1>(color));
-  const float blue = Clamped(std::get<2>(color));
+    const base::colorimetry::Color& color) UMBRA_NONBLOCKING {
+  const float red = Clamped(std::get<0>(color.rgb));
+  const float green = Clamped(std::get<1>(color.rgb));
+  const float blue = Clamped(std::get<2>(color.rgb));
   if (red >= green && red >= blue) {
     return {.part = 0, .largest = red, .next = green, .after = blue};
   }
@@ -242,8 +242,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline SigmoidPolynomial ReflectanceOf(
     const base::colorimetry::Color& color,
     const SpectralTables& tables) UMBRA_NONBLOCKING {
   using uplift_internal::Between;
-  const uplift_internal::LargestFirst ordered =
-      uplift_internal::Ordered(color.rgb);
+  const uplift_internal::LargestFirst ordered = uplift_internal::Ordered(color);
   if (ordered.next == ordered.largest && ordered.after == ordered.largest) {
     return uplift_internal::GrayOf(ordered.largest);
   }

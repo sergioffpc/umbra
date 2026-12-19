@@ -329,14 +329,14 @@ struct IesProfile {
   HostBuffer<base::quantity::Radians<float>> vertical_angles;
   // The horizontal angles, ascending, within 0 and 2π.
   HostBuffer<base::quantity::Radians<float>> horizontal_angles;
-  // The luminous intensity, in candelas, at each angle. For each horizontal
-  // angle, it holds one value per vertical angle. The horizontal angles
-  // follow one after another.
-  HostBuffer<float> candelas;
-  // Its mean intensity, in candelas, over the sphere. A profile whose
-  // vertical angles end by about 95.7° takes the mean over the hemisphere
+  // The luminous intensity at each angle. For each horizontal angle, it
+  // holds one value per vertical angle. The horizontal angles follow one
+  // after another.
+  HostBuffer<base::quantity::Candelas<float>> candelas;
+  // Its mean intensity over the sphere. A profile whose vertical angles end
+  // by about 95.7° takes the mean over the hemisphere
   // (src/render/frontend/delegate/ies_profile.h).
-  float power = 0.0F;
+  base::quantity::Candelas<float> power{0.0F};
   // With kNormalized, what the profile gives is divided by `power`. So it
   // shapes the light without changing its power (shaping:ies:normalize).
   Normalization normalization = Normalization::kUnnormalized;
@@ -411,20 +411,20 @@ struct Light {
   std::string path;
   // Its shape.
   Shape shape;
-  // Its luminance, in nits, before its color, is intensity · 2ᴱ, with E the
-  // exposure in stops. This is the intensity.
-  float intensity = 1.0F;
-  // The exposure E, in stops.
-  float exposure = 0.0F;
+  // Its luminance before its color is intensity · 2ᴱ, with E the exposure.
+  // This is the intensity.
+  base::quantity::Nits<float> intensity{1.0F};
+  // The exposure E.
+  base::quantity::Stops<float> exposure{0.0F};
   // Whether its emission is divided by its size. The size is its area, or
   // its solid angle for a distant light. So its power does not change with
   // its size.
   Normalization normalization = Normalization::kUnnormalized;
   // The color it emits, in ACEScg.
   Color color{.rgb = {1.0F, 1.0F, 1.0F}};
-  // The temperature, in kelvin, of the blackbody that multiplies its color.
-  // It is none for its color alone.
-  std::optional<float> color_temperature;
+  // The temperature of the blackbody that multiplies its color. It is none
+  // for its color alone.
+  std::optional<base::quantity::Kelvins<float>> color_temperature;
   // The half-angle of the cone around -Z outside which it emits nothing,
   // from 0 to π. It is π for no cone.
   base::quantity::Radians<float> cone_angle{std::numbers::pi_v<float>};
@@ -462,6 +462,7 @@ struct Camera {
   base::quantity::Meters<double> focus_distance{0.0};
   // The linear scale of its physical exposure at the frame. It is 1 with
   // the default exposure attributes.
+  // NOLINTNEXTLINE(umbra-unit-field): a linear scale has no unit.
   float exposure_scale = 1.0F;
 };
 

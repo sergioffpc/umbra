@@ -59,8 +59,9 @@ TEST(PixelSumsTest, IsTheMeanOfItsSamples) {
   EXPECT_EQ(sums.dropped(), 0U);
   EXPECT_EQ(mean.color.xyz, (std::array{2.5F, 3.0F, 3.5F}));
   EXPECT_EQ(mean.alpha, 1.0F);
-  EXPECT_EQ(mean.albedo, (std::array{0.05F, 0.1F, 0.15F}));
-  EXPECT_EQ(mean.normal, (std::array{0.0F, 0.0F, 0.5F}));
+  EXPECT_EQ(mean.albedo.rgb, (std::array{0.05F, 0.1F, 0.15F}));
+  EXPECT_EQ(mean.normal,
+            base::math::Vectorf<base::math::World>(0.0F, 0.0F, 0.5F));
   EXPECT_EQ(mean.depth, kNoHitDistance);
 }
 
@@ -73,7 +74,7 @@ TEST(PixelSumsTest, DropsASampleWithANaNInAnyChannel) {
   in_normal.first.normal =
       base::math::Vectorf<base::math::World>(kNaN, 0.0F, 1.0F);
   PathSample in_albedo = Hit();
-  in_albedo.first.base_color[2] = kNaN;
+  in_albedo.first.base_color.rgb[2] = kNaN;
   PathSample in_depth = Hit();
   in_depth.first.distance = base::quantity::Meters<float>(kNaN);
   PixelSums kept;
@@ -88,7 +89,7 @@ TEST(PixelSumsTest, DropsASampleWithANaNInAnyChannel) {
   const pixel::PixelValue mean = sums.Mean();
   const pixel::PixelValue expected = kept.Mean();
   EXPECT_EQ(mean.color.xyz, expected.color.xyz);
-  EXPECT_EQ(mean.albedo, expected.albedo);
+  EXPECT_EQ(mean.albedo.rgb, expected.albedo.rgb);
   EXPECT_EQ(mean.normal, expected.normal);
   EXPECT_EQ(mean.depth, expected.depth);
 }

@@ -33,6 +33,7 @@
 namespace umbra::fuzz {
 namespace {
 
+using base::quantity::Candelas;
 using base::quantity::Radians;
 using render::frontend::ies::IesPhotometry;
 
@@ -57,12 +58,13 @@ void CheckPhotometry(const IesPhotometry& photometry) {
                                             photometry.horizontal_angles.size(),
           "a profile has a candela for each pair of angles");
   Require(std::ranges::all_of(photometry.candelas,
-                              [](float candela) {
-                                return std::isfinite(candela) &&
-                                       candela >= 0.0F;
+                              [](Candelas<float> candela) {
+                                return std::isfinite(candela.Value()) &&
+                                       candela >= Candelas<float>();
                               }),
           "a profile's candelas are finite and not negative");
-  Require(std::isfinite(photometry.power) && photometry.power > 0.0F,
+  Require(std::isfinite(photometry.power.Value()) &&
+              photometry.power > Candelas<float>(),
           "a profile's power is finite and above 0");
 }
 

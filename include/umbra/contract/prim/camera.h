@@ -77,7 +77,10 @@ struct Camera {
   //   scale = responsivity · (time · ISO / 100 · 2ᴱ) / N²
   //
   // E is the exposure in stops, and N is exposure:fStop. The defaults give 1.
-  // That exposure f-stop is not f_stop, so a pinhole is still exposed.
+  // That exposure f-stop is not f_stop, so a pinhole is still exposed. Hydra
+  // computes the scale from the stops. So the camera holds no stops, and the
+  // scale is a number without unit.
+  // NOLINTNEXTLINE(umbra-unit-field): a linear scale has no unit.
   float exposure_scale = 1.0F;
 };
 

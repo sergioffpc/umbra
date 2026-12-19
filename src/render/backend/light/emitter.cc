@@ -77,25 +77,31 @@ double WorldArea(const LightShape& shape, const Placement& to_world) {
          static_cast<double>(AreaOf(shape));
 }
 
-// Returns I 2ᴱ m: the factor by which the light's intensity, exposure and IES
-// profile multiply its color.
-double LuminanceOf(const contract::prim::Light& light) {
+// Returns I 2ᴱ m: the luminance by which the light's intensity, exposure and
+// IES profile multiply its color. UsdLux scales the luminance by the
+// profile's candelas as a plain number. So m is how many candelas the
+// profile's mean holds.
+base::quantity::Nits<double> LuminanceOf(const contract::prim::Light& light) {
+  constexpr base::quantity::Candelas<double> kCandela(1.0);
   const double mean_of_profile =
       light.ies_profile.has_value() &&
               light.ies_profile->normalization !=
                   contract::prim::Normalization::kNormalized
-          ? static_cast<double>(light.ies_profile->power)
+          ? base::quantity::Candelas<double>(light.ies_profile->power) /
+                kCandela
           : 1.0;
-  return static_cast<double>(light.intensity) *
-         std::exp2(static_cast<double>(light.exposure)) * mean_of_profile;
+  return base::quantity::Nits<double>(light.intensity) *
+         base::quantity::ToLinearScale(
+             base::quantity::Stops<double>(light.exposure)) *
+         mean_of_profile;
 }
 
-// Returns `color` times `luminance`, as an emitter holds it. Each channel lies
+// Returns `color` times `scale`, as an emitter holds it. Each channel lies
 // within [0, kBrightest]. A channel that is NaN or negative becomes 0.
 base::colorimetry::Color Scaled(const base::colorimetry::Color& color,
-                                double luminance) {
-  const auto scaled = [luminance](float channel) {
-    const double light = static_cast<double>(channel) * luminance;
+                                double scale) {
+  const auto scaled = [scale](float channel) {
+    const double light = static_cast<double>(channel) * scale;
     return light > 0.0 ? static_cast<float>(
                              std::min(light, static_cast<double>(kBrightest)))
                        : 0.0F;
@@ -313,7 +319,10 @@ void AddEmitters(const contract::prim::Light& light, EmitterArrays& arrays) {
       common->emitter.kind == EmitterKind::kPoint) {
     common->emitter.cone_cosine = ConeCosineOf(light.cone_angle);
   }
-  const double luminance = LuminanceOf(light);
+  // The luminance as a number of nits. The terms below turn it into the
+  // unit of the emitter's kind: nits, candelas or lux (Emitter::light).
+  const double luminance =
+      LuminanceOf(light) / base::quantity::Nits<double>(1.0);
   auto tilt = light.tilt_factors.begin();
   for (const contract::prim::LightInstance& instance : light.instances) {
     Emitter emitter = common->emitter;

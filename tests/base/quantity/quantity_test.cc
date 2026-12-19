@@ -18,20 +18,13 @@
 
 #include <cstdint>
 #include <numbers>
-#include <string_view>
 #include <type_traits>
 
 namespace umbra::base::quantity {
 namespace {
 
-// A temperature, a unit that takes no prefix.
-struct Kelvin {
-  static constexpr UnitScaling kScaling = UnitScaling::kFixed;
-  static constexpr std::string_view kSymbol = "K";
-};
-
 using Length = Meters<float>;
-using Temperature = Quantity<Kelvin, float>;
+using Temperature = Kelvins<float>;
 
 // Whether `left + right` compiles.
 template <typename Left, typename Right>
@@ -66,6 +59,12 @@ static_assert(!Orderable<Length, Temperature>);
 static_assert(!Addable<Length, Meters<double>>);
 // A wavelength is not a length of a scene.
 static_assert(!Addable<Nanometers<float>, Meters<float>>);
+
+// The units of light do not mix either. A luminance is not an intensity,
+// and an exposure in stops is no factor until ToLinearScale makes it one.
+static_assert(!Addable<Nits<float>, Candelas<float>>);
+static_assert(!Multipliable<Nits<float>, Stops<float>>);
+static_assert(!std::is_convertible_v<Stops<float>, float>);
 
 // Degrees and radians, both angles, do not mix. Only ToRadians and
 // ToDegrees convert one to the other.
@@ -142,6 +141,16 @@ TEST(QuantityTest, ConvertsBetweenDegreesAndRadians) {
             Degrees<float>(180.0F));
   EXPECT_DOUBLE_EQ(ToDegrees(Radians<double>(0.5 * std::numbers::pi)).Value(),
                    90.0);
+}
+
+// Each stop doubles the light: 0 stops scale by 1, 3 stops by 8, and one
+// stop less halves. A luminance of 2 cd/m² exposed 3 stops up is 16 cd/m².
+TEST(QuantityTest, TurnsStopsIntoALinearScale) {
+  EXPECT_EQ(ToLinearScale(Stops<float>(0.0F)), 1.0F);
+  EXPECT_EQ(ToLinearScale(Stops<float>(3.0F)), 8.0F);
+  EXPECT_EQ(ToLinearScale(Stops<double>(-1.0)), 0.5);
+  EXPECT_EQ(Nits<float>(2.0F) * ToLinearScale(Stops<float>(3.0F)),
+            Nits<float>(16.0F));
 }
 
 // The binary multiples of a byte step by 1024: a KiB is 1024 bytes, and

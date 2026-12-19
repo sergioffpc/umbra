@@ -186,7 +186,7 @@ render::backend::integrator::FirstSurface FirstSurfaceOf(
   return {
       .distance = base::math::DistanceAlong(DirectionOf(ray), hit.parameter),
       .normal = hit.normal.AsVector(),
-      .base_color = BaseColorOf(state.held, hit).rgb,
+      .base_color = BaseColorOf(state.held, hit),
   };
 }
 

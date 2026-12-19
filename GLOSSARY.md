@@ -744,9 +744,9 @@ _Avoid:_ matrix, for this
 
 **Quantity**:
 A quantity is a number with its unit. An angle in radians, a length in
-meters, a duration and a size in bytes are quantities. Quantities of one unit
-add and compare. They change unit only through a named conversion
-(docs/adr/0069-quantities-carry-their-unit.md).
+meters, a luminance in nits, a duration and a size in bytes are quantities.
+Quantities of one unit add and compare. They change unit only through a named
+conversion (docs/adr/0069-quantities-carry-their-unit.md).
 
 **Index**:
 An index is a position in an ordered sequence of one kind: a frame, a pass or

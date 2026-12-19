@@ -65,13 +65,13 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::spectrum {
 
-// The temperature, in kelvin, at which a light shows its color untinted.
-inline constexpr float kWhiteTemperature = 6500.0F;
+// The temperature at which a light shows its color untinted.
+inline constexpr base::quantity::Kelvins<float> kWhiteTemperature(6500.0F);
 
 // The tint of a light's temperature, ready to evaluate; white by default.
 struct Blackbody {
-  // T, in kelvin: above 0 and finite.
-  float temperature = kWhiteTemperature;
+  // T: above 0 K and finite.
+  base::quantity::Kelvins<float> temperature = kWhiteTemperature;
   // ln k(T).
   float log_scale = 0.0F;
 };
@@ -88,29 +88,33 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline T LogExpMinusOne(T exponent)
   return exponent + std::log(-std::expm1(-exponent));
 }
 
-// ln(B(λ, T) / B(λ, 6500 K)) at `wavelength`, T being `temperature`.
+// ln(B(λ, T) / B(λ, 6500 K)) at `wavelength`, T being `temperature`. The
+// constant a is in nanometers times kelvins. So it divides by the numbers
+// of a wavelength in nanometers and of a temperature in kelvins.
 template <typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] inline T LogRatio(
-    base::quantity::Nanometers<T> wavelength, T temperature) UMBRA_NONBLOCKING {
+    base::quantity::Nanometers<T> wavelength,
+    base::quantity::Kelvins<T> temperature) UMBRA_NONBLOCKING {
   const T over_wavelength =
       static_cast<T>(kSecondRadiation) / wavelength.Value();
-  return LogExpMinusOne(over_wavelength / static_cast<T>(kWhiteTemperature)) -
-         LogExpMinusOne(over_wavelength / temperature);
+  return LogExpMinusOne(over_wavelength /
+                        static_cast<T>(kWhiteTemperature.Value())) -
+         LogExpMinusOne(over_wavelength / temperature.Value());
 }
 
 }  // namespace blackbody_internal
 
-// The tint of a light at `temperature`, in kelvin, above 0 and finite. Host
-// code, run once per light at each commit.
-[[nodiscard]] Blackbody BlackbodyOf(float temperature);
+// The tint of a light at `temperature`, above 0 K and finite. Host code,
+// run once per light at each commit.
+[[nodiscard]] Blackbody BlackbodyOf(base::quantity::Kelvins<float> temperature);
 
 // What `blackbody` multiplies the light at each of `wavelengths` by. Each
 // factor is finite and not negative, and is 1 at 6500 K.
 UMBRA_HOST_DEVICE [[nodiscard]] inline SampledSpectrum TintAt(
     const Blackbody& blackbody,
     const PathWavelengths& wavelengths) UMBRA_NONBLOCKING {
-  UMBRA_EXPECTS(blackbody.temperature > 0.0F &&
-                    base::math::IsFinite(blackbody.temperature) &&
+  UMBRA_EXPECTS(blackbody.temperature > base::quantity::Kelvins<float>() &&
+                    base::math::IsFinite(blackbody.temperature.Value()) &&
                     base::math::IsFinite(blackbody.log_scale),
                 "the sync keeps no temperature that is not above 0 K");
   const auto tint =

@@ -133,6 +133,7 @@ class CameraPrim final : public pxr::HdCamera {
   Changed changed_ = Changed::kNo;
   // Its exposure:fStop, which names the fault of an infinite exposure scale.
   // HdCamera reads it, but does not give it.
+  // NOLINTNEXTLINE(umbra-unit-field): an f-number has no unit.
   float exposure_f_stop_ = 1.0F;
   // The samples of its transform over its own shutter, in the stage's units.
   // It holds the transform at the frame alone when that shutter spans no

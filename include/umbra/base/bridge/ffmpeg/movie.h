@@ -135,6 +135,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -203,22 +204,21 @@ struct MasteringDisplay {
   std::array<Chromaticity, 3> primaries{};
   // The xy chromaticity of its white, in [0, 1].
   Chromaticity white_point;
-  // Its least luminance, in cd/m². It is at least 0 and below
-  // max_luminance.
-  double min_luminance = 0.0;
-  // Its greatest luminance, in cd/m². It is at most 10000, PQ's peak.
-  double max_luminance = 0.0;
+  // Its least luminance. It is at least 0 and below max_luminance.
+  quantity::Nits<double> min_luminance;
+  // Its greatest luminance. It is at most 10000 cd/m², PQ's peak.
+  quantity::Nits<double> max_luminance;
 };
 
 // The content light levels of CTA-861.3. The caller measures them over the
 // whole movie before the bridge writes it. A pixel's light level is the
 // greatest of its linear R, G and B.
 struct ContentLightLevel {
-  // MaxCLL: the light level of the movie's brightest pixel, in cd/m².
-  std::uint16_t max_content_light_level = 0;
-  // MaxFALL: the greatest average light level of any one picture, in cd/m².
-  // It is at most MaxCLL.
-  std::uint16_t max_frame_average_light_level = 0;
+  // MaxCLL: the light level of the movie's brightest pixel, in whole cd/m².
+  quantity::Nits<std::uint16_t> max_content_light_level;
+  // MaxFALL: the greatest average light level of any one picture, in whole
+  // cd/m². It is at most MaxCLL.
+  quantity::Nits<std::uint16_t> max_frame_average_light_level;
 };
 
 // A ratio of two integers, kept exact: a frame rate of 24000/1001 is not

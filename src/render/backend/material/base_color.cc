@@ -36,16 +36,21 @@
 namespace umbra::render::backend::material {
 namespace {
 
+// The gray of `level` in each channel.
+constexpr base::colorimetry::Color Gray(float level) {
+  return {.rgb = {level, level, level}};
+}
+
 // The names of a shading node's color and weight inputs, and their
 // defaults.
 struct ShadingInputs {
   // The MaterialX nodedef id of the node, such as
   // ND_standard_surface_surfaceshader.
   std::string_view shader;
-  // The name of the color input, and its default in each channel. The
-  // default is 18% gray unless the nodedef declares another.
+  // The name of the color input, and its default. The default is 18% gray
+  // unless the nodedef declares another.
   std::string_view color;
-  float default_color = kFallbackBaseColor;
+  base::colorimetry::Color default_color = kFallbackColor;
   // The name of the weight input, and its default. The name is empty when
   // the node has no weight input.
   std::string_view weight;
@@ -58,42 +63,42 @@ constexpr std::array kShadingNodes = {
     ShadingInputs{
         .shader = "ND_UsdPreviewSurface_surfaceshader",
         .color = "diffuseColor",
-        .default_color = kFallbackBaseColor,
+        .default_color = kFallbackColor,
         .weight = "",
         .default_weight = 1.0F,
     },
     ShadingInputs{
         .shader = "ND_standard_surface_surfaceshader",
         .color = "base_color",
-        .default_color = 0.8F,
+        .default_color = Gray(0.8F),
         .weight = "base",
         .default_weight = 1.0F,
     },
     ShadingInputs{
         .shader = "ND_open_pbr_surface_surfaceshader",
         .color = "base_color",
-        .default_color = 0.8F,
+        .default_color = Gray(0.8F),
         .weight = "base_weight",
         .default_weight = 1.0F,
     },
     ShadingInputs{
         .shader = "ND_gltf_pbr_surfaceshader",
         .color = "base_color",
-        .default_color = 1.0F,
+        .default_color = Gray(1.0F),
         .weight = "",
         .default_weight = 1.0F,
     },
     ShadingInputs{
         .shader = "ND_oren_nayar_diffuse_bsdf",
         .color = "color",
-        .default_color = kFallbackBaseColor,
+        .default_color = kFallbackColor,
         .weight = "weight",
         .default_weight = 1.0F,
     },
     ShadingInputs{
         .shader = "ND_burley_diffuse_bsdf",
         .color = "color",
-        .default_color = kFallbackBaseColor,
+        .default_color = kFallbackColor,
         .weight = "weight",
         .default_weight = 1.0F,
     },
@@ -147,19 +152,19 @@ ValueOf(const contract::prim::MaterialNode& node, std::string_view input) {
   return parameter == node.parameters.end() ? nullptr : &parameter->value;
 }
 
-// The color that `node` gives `input`. The color is `fallback` in each
-// channel when the node gives no value. None when the input is connected,
-// or when its value is not a color.
+// The color that `node` gives `input`. The color is `fallback` when the
+// node gives no value. None when the input is connected, or when its value
+// is not a color.
 std::optional<base::colorimetry::Color> ColorInput(
     const contract::prim::MaterialNode& node, std::string_view input,
-    float fallback) {
+    const base::colorimetry::Color& fallback) {
   if (IsConnected(node, input)) {
     return std::nullopt;
   }
   const contract::prim::ParameterValue* UMBRA_NULLABLE const value =
       ValueOf(node, input);
   if (value == nullptr) {
-    return base::colorimetry::Color{.rgb = {fallback, fallback, fallback}};
+    return fallback;
   }
   if (const auto* const color = std::get_if<base::colorimetry::Color>(value)) {
     return *color;

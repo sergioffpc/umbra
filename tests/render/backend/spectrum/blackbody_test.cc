@@ -59,7 +59,8 @@ TEST(BlackbodyTest, AnyTemperatureKeepsTheLuminance) {
   InitializeSpectralTables(*tables);
   for (const float temperature :
        {500.0F, 1900.0F, 3200.0F, 6500.0F, 20000.0F}) {
-    const Blackbody blackbody = BlackbodyOf(temperature);
+    const Blackbody blackbody =
+        BlackbodyOf(base::quantity::Kelvins<float>(temperature));
     double white = 0.0;
     double tinted = 0.0;
     for (std::size_t step = 0; step < kObserverSamples; ++step) {
@@ -78,7 +79,8 @@ TEST(BlackbodyTest, AnyTemperatureKeepsTheLuminance) {
 // CIE 015:2018, table 5: illuminant A is 14.7080 at 400 nm and 198.261 at
 // 700 nm. The table scales it to 100 at 560 nm.
 TEST(BlackbodyTest, MatchesIlluminantA) {
-  const Blackbody blackbody = BlackbodyOf(2856.0F);
+  const Blackbody blackbody =
+      BlackbodyOf(base::quantity::Kelvins<float>(2856.0F));
   const auto spectrum = [&](float nanometers) {
     return static_cast<double>(TintOf(
                blackbody, base::quantity::Nanometers<float>(nanometers))) *
@@ -90,7 +92,8 @@ TEST(BlackbodyTest, MatchesIlluminantA) {
 
 TEST(BlackbodyTest, IsFiniteAtAnyTemperature) {
   for (const float temperature : {1.0F, 100.0F, 1e5F, 1e30F}) {
-    const Blackbody blackbody = BlackbodyOf(temperature);
+    const Blackbody blackbody =
+        BlackbodyOf(base::quantity::Kelvins<float>(temperature));
     for (const float nanometers : {360.0F, 555.0F, 829.0F}) {
       const float tint =
           TintOf(blackbody, base::quantity::Nanometers<float>(nanometers));

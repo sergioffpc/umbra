@@ -128,7 +128,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelSums PlaceholderPixel(
               {
                   .distance = hit.distance,
                   .normal = hit.normal.AsVector(),
-                  .base_color = hit.base_color.rgb,
+                  .base_color = hit.base_color,
               },
       });
     } else {

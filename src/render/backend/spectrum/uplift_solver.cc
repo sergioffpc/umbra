@@ -22,6 +22,7 @@
 #include <span>
 
 #include "linear_solve.h"
+#include "umbra/base/colorimetry/color.h"
 #include "umbra/base/colorimetry/colorimetry.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
@@ -299,13 +300,13 @@ struct Column {
 Triple ColorAt(const Column& column, std::size_t layer) {
   constexpr double kDarkest = 1e-5;
   const double largest = std::fmax(ValueAt(layer), kDarkest);
-  std::array<float, 3> color{};
-  color.at(column.part) = static_cast<float>(largest);
-  color.at((column.part + 1) % 3) =
+  base::colorimetry::Color color;
+  color.rgb.at(column.part) = static_cast<float>(largest);
+  color.rgb.at((column.part + 1) % 3) =
       static_cast<float>(largest * ValueAt(column.next));
-  color.at((column.part + 2) % 3) =
+  color.rgb.at((column.part + 2) % 3) =
       static_cast<float>(largest * ValueAt(column.after));
-  const std::array<float, 3> xyz = base::colorimetry::ToXyz({.rgb = color}).xyz;
+  const std::array<float, 3> xyz = base::colorimetry::ToXyz(color).xyz;
   return {
       static_cast<double>(std::get<0>(xyz)),
       static_cast<double>(std::get<1>(xyz)),

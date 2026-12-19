@@ -201,6 +201,21 @@ std::vector<base::quantity::Radians<float>> AnglesOfRadians(
   return angles;
 }
 
+// Converts `rows`, intensities in candelas as pxrIES gives them, into typed
+// intensities. pxrIES holds one row of vertical angles per horizontal angle.
+// The result keeps that order, flattened.
+std::vector<base::quantity::Candelas<float>> CandelasOfRows(
+    std::span<const std::vector<float>> rows) {
+  std::vector<base::quantity::Candelas<float>> candelas;
+  for (const std::vector<float>& row : rows) {
+    candelas.reserve(candelas.size() + row.size());
+    for (const float value : row) {
+      candelas.emplace_back(value);
+    }
+  }
+  return candelas;
+}
+
 // Whether `angles` are finite, do not descend, and lie within 0 and
 // `limit`, give or take kAngleTolerance. A lookup by angle into the table
 // needs all three. An empty list fails.
@@ -216,12 +231,15 @@ bool IsAscendingWithin(std::span<const base::quantity::Radians<float>> angles,
          std::ranges::is_sorted(angles);
 }
 
-// Whether every one of `candelas` is finite and not negative. An
-// intensity, in candelas, is never infinite or negative.
-bool IsIntensityTable(std::span<const float> candelas) {
-  return std::ranges::all_of(candelas, [](float candela) {
-    return std::isfinite(candela) && candela >= 0.0F;
-  });
+// Whether every one of `candelas` is finite and not negative. A luminous
+// intensity is never infinite or negative.
+bool IsIntensityTable(
+    std::span<const base::quantity::Candelas<float>> candelas) {
+  return std::ranges::all_of(
+      candelas, [](base::quantity::Candelas<float> candela) {
+        return std::isfinite(candela.Value()) &&
+               candela >= base::quantity::Candelas<float>();
+      });
 }
 
 // A profile as pxrIES reads it. It loads as PxrIESFile::load does, except
@@ -268,21 +286,16 @@ class Profile final : public pxr::PxrIESFile {
     IesPhotometry photometry{
         .vertical_angles = std::move(vertical),
         .horizontal_angles = std::move(horizontal),
-        .candelas = {},
-        .power = power(),
+        .candelas = CandelasOfRows(intensity),
+        // pxrIES gives the power in candelas. Here it becomes typed.
+        .power = base::quantity::Candelas<float>(power()),
     };
-    // pxrIES holds one row of vertical angles per horizontal angle. The
-    // table keeps that order, flattened.
-    photometry.candelas.reserve(v_angles.size() * h_angles.size());
-    for (const std::vector<float>& row : intensity) {
-      photometry.candelas.insert(photometry.candelas.end(), row.begin(),
-                                 row.end());
-    }
     if (photometry.candelas.size() != v_angles.size() * h_angles.size() ||
         !IsIntensityTable(photometry.candelas)) {
       return Failure("its intensities are missing, negative or not finite");
     }
-    if (!std::isfinite(photometry.power) || photometry.power <= 0.0F) {
+    if (!std::isfinite(photometry.power.Value()) ||
+        photometry.power <= base::quantity::Candelas<float>()) {
       return Failure("it emits nothing");
     }
     return photometry;

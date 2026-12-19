@@ -42,10 +42,13 @@
 #include <span>
 #include <tuple>
 
+#include "umbra/base/colorimetry/color.h"
 #include "umbra/base/colorimetry/colorimetry.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/math/scalar.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/image.h"
@@ -63,17 +66,17 @@ struct PixelValue {
   // The coverage of that light.
   float alpha = 0.0F;
   // The mean of the base colors of the samples' first hits: the albedo that
-  // the denoiser reads. It is linear RGB in ACEScg. A sample whose ray meets
-  // nothing counts as 0.
-  std::array<float, 3> albedo{};
+  // the denoiser reads. A sample whose ray meets nothing counts as black.
+  base::colorimetry::Color albedo;
   // The mean distance to the first hit, along the ray. It is infinite when
   // any sample's ray meets nothing.
   base::quantity::Meters<float> depth{0.0F};
-  // The sum of the hits' geometric normals, in world space, over the number
-  // of samples. Each normal faces its ray. The result is not renormalized.
-  // So it is shorter than 1 where the normals differ or some rays miss, and
-  // 0 where all rays miss.
-  std::array<float, 3> normal{};
+  // The sum of the hits' geometric normals over the number of samples. Each
+  // normal faces its ray. The mean of normals is a vector, and no normal: it
+  // is not renormalized (include/umbra/base/math/values.h). So it is shorter
+  // than 1 where the normals differ or some rays miss, and 0 where all rays
+  // miss.
+  base::math::Vectorf<base::math::World> normal;
 };
 
 // What a pixel's value gives one var, as the film holds it. The channels
@@ -87,7 +90,8 @@ struct PixelChannels {
 };
 
 // The channels that `value` gives a var of `source`. Here the quantities
-// become the film's plain numbers. A depth becomes its meters.
+// become the film's plain numbers. A depth becomes its meters, a color its
+// three channels, and the normal its three components.
 UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
     const PixelValue& value,
     contract::product::VarSource source) UMBRA_NONBLOCKING {
@@ -117,9 +121,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
     case contract::product::VarSource::kDepth:
       return {.values = {value.depth.Value()}, .count = 1};
     case contract::product::VarSource::kNormal:
-      return three(value.normal);
+      return three({value.normal.x(), value.normal.y(), value.normal.z()});
     case contract::product::VarSource::kAlbedo:
-      return three(value.albedo);
+      return three(value.albedo.rgb);
   }
   return {};
 }
@@ -135,7 +139,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
 // camera whose exposure is not
 // (include/umbra/render/frontend/delegate/camera_prim.h).
 UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue Exposed(
-    PixelValue value, float exposure_scale) UMBRA_NONBLOCKING {
+    PixelValue value,
+    // NOLINTNEXTLINE(umbra-unit-parameter): a linear scale has no unit.
+    float exposure_scale) UMBRA_NONBLOCKING {
   UMBRA_EXPECTS(base::math::IsFinite(exposure_scale) && exposure_scale > 0.0F,
                 "the render delegate gives a camera of an invalid exposure a "
                 "scale of 1");
@@ -222,8 +228,8 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
     std::span<float> film) UMBRA_NONBLOCKING {
   UMBRA_EXPECTS(accumulation_internal::IsFinite(value.color.xyz) &&
                     base::math::IsFinite(value.alpha) &&
-                    accumulation_internal::IsFinite(value.albedo) &&
-                    accumulation_internal::IsFinite(value.normal) &&
+                    accumulation_internal::IsFinite(value.albedo.rgb) &&
+                    base::math::IsFinite(value.normal) &&
                     accumulation_internal::IsDepth(value.depth),
                 "a pixel's values are finite, but for the depth of a ray that "
                 "meets nothing");

@@ -49,6 +49,7 @@
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/movie/hdr10.h"
 
 namespace umbra::movie {
@@ -85,8 +86,8 @@ const base::bridge::ffmpeg::MasteringDisplay kMasteringDisplay{
             base::bridge::ffmpeg::Chromaticity{.x = 0.150, .y = 0.060},
         },
     .white_point = {.x = 0.3127, .y = 0.3290},
-    .min_luminance = 0.0001,
-    .max_luminance = 1000.0,
+    .min_luminance = base::quantity::Nits<double>(0.0001),
+    .max_luminance = base::quantity::Nits<double>(1000.0),
 };
 
 // The text of `time_code`, as umbra names the frame at it: "12", or "12.5".

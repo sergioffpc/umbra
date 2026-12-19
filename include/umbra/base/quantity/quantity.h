@@ -26,7 +26,8 @@
 // The last line fails on purpose: umbra does no dimensional analysis.
 // Meters times meters is not an area by itself. A product with a meaning
 // in a renderer is a named function where it is written. A change of unit
-// is a named function too: ToRadians and ToDegrees.
+// is a named function too: ToRadians and ToDegrees. So is the factor an
+// exposure in stops stands for: ToLinearScale.
 //
 // A quantity of one Rep does not mix with the same quantity of another Rep
 // either. A change of precision is an explicit conversion, as it is
@@ -47,6 +48,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <compare>
 #include <concepts>
 #include <cstdint>
@@ -230,6 +232,64 @@ struct Nanometer {
 // A wavelength in nanometers.
 template <typename Rep>
 using Nanometers = Quantity<Nanometer, Rep>;
+
+// Nits are the unit of luminance: how bright a surface looks from one
+// direction. A nit is one candela per square meter, cd/m². UsdLux states a
+// light's emission in nits
+// (include/umbra/render/frontend/delegate/light.h).
+struct Nit {
+  static constexpr UnitScaling kScaling = UnitScaling::kSi;
+  static constexpr std::string_view kSymbol = "cd/m²";
+};
+
+// A luminance in nits.
+template <typename Rep>
+using Nits = Quantity<Nit, Rep>;
+
+// Candelas are the unit of luminous intensity: the light a source sends
+// into each unit of solid angle around one direction. An IES profile
+// measures a lamp in candelas (include/umbra/contract/prim/light.h).
+struct Candela {
+  static constexpr UnitScaling kScaling = UnitScaling::kSi;
+  static constexpr std::string_view kSymbol = "cd";
+};
+
+// A luminous intensity in candelas.
+template <typename Rep>
+using Candelas = Quantity<Candela, Rep>;
+
+// Kelvins are the unit of a color temperature: the temperature of the
+// blackbody whose light tints a light's color
+// (include/umbra/render/backend/spectrum/blackbody.h).
+struct Kelvin {
+  static constexpr UnitScaling kScaling = UnitScaling::kFixed;
+  static constexpr std::string_view kSymbol = "K";
+};
+
+// A temperature in kelvins.
+template <typename Rep>
+using Kelvins = Quantity<Kelvin, Rep>;
+
+// Stops are the unit of an exposure. One stop more doubles the light, so
+// an exposure is the power of 2 that scales it. A stop is no factor by
+// itself: ToLinearScale gives the factor. A person reads an exposure in
+// EV, the symbol photographers write a difference of exposure with.
+struct Stop {
+  static constexpr UnitScaling kScaling = UnitScaling::kFixed;
+  static constexpr std::string_view kSymbol = "EV";
+};
+
+// An exposure in stops.
+template <typename Rep>
+using Stops = Quantity<Stop, Rep>;
+
+// The factor `exposure` scales light by: 2ᴱ for E stops. The factor is a
+// number without unit, 1 at 0 stops. No other function turns stops into a
+// factor.
+template <std::floating_point Rep>
+UMBRA_HOST_DEVICE [[nodiscard]] inline Rep ToLinearScale(Stops<Rep> exposure) {
+  return std::exp2(exposure.Value());
+}
 
 // Radians are the unit of every angle in render data. The trigonometric
 // functions take only radians (include/umbra/base/math/trigonometry.h). An

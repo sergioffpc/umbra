@@ -78,7 +78,7 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
   const PixelValue value{
       .color = {.xyz = {0.1F, 0.2F, 0.3F}},
       .alpha = 1.0F,
-      .albedo = {0.4F, 0.5F, 0.6F},
+      .albedo = {.rgb = {0.4F, 0.5F, 0.6F}},
       .depth = base::quantity::Meters<float>(5.0F),
       .normal = {0.0F, 1.0F, 0.0F},
   };
@@ -209,14 +209,14 @@ TEST(ExposedTest, ScalesTheColorAlone) {
   const PixelValue value{
       .color = {.xyz = {1.0F, 2.0F, 3.0F}},
       .alpha = 0.5F,
-      .albedo = {0.1F, 0.2F, 0.3F},
+      .albedo = {.rgb = {0.1F, 0.2F, 0.3F}},
       .depth = base::quantity::Meters<float>(7.0F),
       .normal = {0.0F, 0.6F, 0.8F},
   };
   const PixelValue exposed = Exposed(value, 4.0F);
   EXPECT_EQ(exposed.color.xyz, (std::array{4.0F, 8.0F, 12.0F}));
   EXPECT_EQ(exposed.alpha, 0.5F);
-  EXPECT_EQ(exposed.albedo, value.albedo);
+  EXPECT_EQ(exposed.albedo.rgb, value.albedo.rgb);
   EXPECT_EQ(exposed.depth, base::quantity::Meters<float>(7.0F));
   EXPECT_EQ(exposed.normal, value.normal);
 }

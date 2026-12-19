@@ -114,15 +114,15 @@ float SentAlong(const contract::prim::Light& light, const Direction& toward,
 // multiplies by 1.
 TEST(EmitterTest, ScalesItsLightByItsTerms) {
   PlacedLight rect(kRect, {ToWorld()});
-  rect.light.intensity = 3.0F;
+  rect.light.intensity = base::quantity::Nits<float>(3.0F);
   EXPECT_FLOAT_EQ(LuminanceOf(rect.light), 3.0F);
-  rect.light.exposure = 2.0F;
+  rect.light.exposure = base::quantity::Stops<float>(2.0F);
   EXPECT_FLOAT_EQ(LuminanceOf(rect.light), 12.0F);
   constexpr std::array kTilt = {0.5F};
   rect.light.tilt_factors = kTilt;
   EXPECT_FLOAT_EQ(LuminanceOf(rect.light), 6.0F);
   rect.light.ies_profile = contract::prim::IesProfile{};
-  rect.light.ies_profile->power = 100.0F;
+  rect.light.ies_profile->power = base::quantity::Candelas<float>(100.0F);
   EXPECT_FLOAT_EQ(LuminanceOf(rect.light), 600.0F);
   rect.light.ies_profile->normalization =
       contract::prim::Normalization::kNormalized;
@@ -133,12 +133,12 @@ TEST(EmitterTest, ScalesItsLightByItsTerms) {
 // NaN exposure or a negative intensity gives 0.
 TEST(EmitterTest, HoldsFiniteLight) {
   PlacedLight rect(kRect, {ToWorld()});
-  rect.light.exposure = 1000.0F;
+  rect.light.exposure = base::quantity::Stops<float>(1000.0F);
   EXPECT_EQ(LuminanceOf(rect.light), kBrightest);
-  rect.light.exposure = std::nanf("");
+  rect.light.exposure = base::quantity::Stops<float>(std::nanf(""));
   EXPECT_EQ(LuminanceOf(rect.light), 0.0F);
-  rect.light.exposure = 0.0F;
-  rect.light.intensity = -1.0F;
+  rect.light.exposure = base::quantity::Stops<float>(0.0F);
+  rect.light.intensity = base::quantity::Nits<float>(-1.0F);
   EXPECT_EQ(LuminanceOf(rect.light), 0.0F);
 }
 
@@ -227,7 +227,7 @@ TEST(EmitterTest, MovesWithinTheShutter) {
 // of π m² and luminance 1 has π².
 TEST(EmitterTest, IsChosenByItsPower) {
   PlacedLight rect(kRect, {ToWorld()});
-  rect.light.intensity = 2.0F;
+  rect.light.intensity = base::quantity::Nits<float>(2.0F);
   rect.light.cone_angle =
       base::quantity::Radians<float>(std::numbers::pi_v<float> / 6);
   const PlacedLight sphere(kSphere, {ToWorld()});
@@ -287,7 +287,7 @@ TEST(EmitterTest, GivesAPointTheIntensityOfItsSphere) {
       contract::prim::Light::Sphere{.radius = Meters(0.5),
                                     .kind = contract::prim::SphereKind::kPoint},
       {ToWorld::Scaling(2.0, 2.0, 2.0)});
-  bulb.light.intensity = 3.0F;
+  bulb.light.intensity = base::quantity::Nits<float>(3.0F);
   EXPECT_EQ(ArraysOf({&bulb.light}).emitters.at(0).kind, EmitterKind::kPoint);
   EXPECT_NEAR(LuminanceOf(bulb.light), 3.0 * kPi, 1e-5);
   bulb.light.normalization = contract::prim::Normalization::kNormalized;
@@ -295,7 +295,7 @@ TEST(EmitterTest, GivesAPointTheIntensityOfItsSphere) {
 
   PlacedLight tiny(contract::prim::Light::Sphere{.radius = Meters(0.0)},
                    {ToWorld()});
-  tiny.light.intensity = 3.0F;
+  tiny.light.intensity = base::quantity::Nits<float>(3.0F);
   EXPECT_EQ(ArraysOf({&tiny.light}).emitters.at(0).kind, EmitterKind::kPoint);
   EXPECT_EQ(LuminanceOf(tiny.light), 0.0F);
   tiny.light.normalization = contract::prim::Normalization::kNormalized;
@@ -308,7 +308,7 @@ TEST(EmitterTest, GivesAPointTheIntensityOfItsSphere) {
 // A dome ignores normalize.
 TEST(EmitterTest, NormalizesAnInfiniteLightByItsSolidAngle) {
   PlacedLight parallel(contract::prim::Light::Distant{}, {ToWorld()});
-  parallel.light.intensity = 2.0F;
+  parallel.light.intensity = base::quantity::Nits<float>(2.0F);
   EXPECT_FLOAT_EQ(LuminanceOf(parallel.light), 2.0F);
   parallel.light.normalization = contract::prim::Normalization::kNormalized;
   EXPECT_FLOAT_EQ(LuminanceOf(parallel.light), 2.0F);
@@ -317,7 +317,7 @@ TEST(EmitterTest, NormalizesAnInfiniteLightByItsSolidAngle) {
       contract::prim::Light::Distant{
           .angular_diameter = base::quantity::Radians<double>(kPi / 3.0)},
       {ToWorld()});
-  wide.light.intensity = 2.0F;
+  wide.light.intensity = base::quantity::Nits<float>(2.0F);
   EXPECT_FLOAT_EQ(LuminanceOf(wide.light), 2.0F);
   wide.light.normalization = contract::prim::Normalization::kNormalized;
   EXPECT_NEAR(LuminanceOf(wide.light), 8.0 / kPi, 1e-5);
@@ -337,21 +337,21 @@ TEST(EmitterTest, NormalizesAnInfiniteLightByItsSolidAngle) {
 TEST(EmitterTest, CountsThePowerOfEachKind) {
   PlacedLight bulb(contract::prim::Light::Sphere{.radius = Meters(0.0)},
                    {ToWorld()});
-  bulb.light.intensity = 4.0F;
+  bulb.light.intensity = base::quantity::Nits<float>(4.0F);
   bulb.light.normalization = contract::prim::Normalization::kNormalized;
   PlacedLight spot(contract::prim::Light::Sphere{.radius = Meters(0.0)},
                    {ToWorld()});
-  spot.light.intensity = 4.0F;
+  spot.light.intensity = base::quantity::Nits<float>(4.0F);
   spot.light.normalization = contract::prim::Normalization::kNormalized;
   spot.light.cone_angle =
       base::quantity::Radians<float>(std::numbers::pi_v<float> / 3);
   PlacedLight parallel(contract::prim::Light::Distant{}, {ToWorld()});
-  parallel.light.intensity = 2.0F;
+  parallel.light.intensity = base::quantity::Nits<float>(2.0F);
   PlacedLight wide(
       contract::prim::Light::Distant{
           .angular_diameter = base::quantity::Radians<double>(kPi / 3.0)},
       {ToWorld()});
-  wide.light.intensity = 2.0F;
+  wide.light.intensity = base::quantity::Nits<float>(2.0F);
   const PlacedLight sky(contract::prim::Light::Dome{}, {ToWorld()});
   EmitterArrays arrays;
   for (const contract::prim::Light* const light :

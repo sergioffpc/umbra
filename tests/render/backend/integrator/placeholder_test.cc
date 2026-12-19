@@ -98,7 +98,7 @@ TEST(PlaceholderPixelTest, HasNoNormalWhereEveryRayMeetsNothing) {
   };
   const auto trace = [](const camera::CameraRay&) { return FirstHit{}; };
   EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).Mean().normal,
-            (std::array{0.0F, 0.0F, 0.0F}));
+            base::math::Vectorf<base::math::World>());
 }
 
 // A pixel is the mean of its samples, each of weight 1. Four hits alternate
@@ -138,11 +138,11 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   EXPECT_EQ(traced, 4);
   EXPECT_LT(towards, 0.0F);
   EXPECT_FLOAT_EQ(value.depth.Value(), 2.0F);
-  EXPECT_FLOAT_EQ(value.normal.at(0), 0.5F);
-  EXPECT_FLOAT_EQ(value.normal.at(1), 0.5F);
-  EXPECT_FLOAT_EQ(value.normal.at(2), 0.0F);
+  EXPECT_FLOAT_EQ(value.normal.x(), 0.5F);
+  EXPECT_FLOAT_EQ(value.normal.y(), 0.5F);
+  EXPECT_FLOAT_EQ(value.normal.z(), 0.0F);
   EXPECT_EQ(value.alpha, 1.0F);
-  EXPECT_EQ(value.albedo, (std::array{0.5F, 0.0F, 0.5F}));
+  EXPECT_EQ(value.albedo.rgb, (std::array{0.5F, 0.0F, 0.5F}));
 }
 
 // A ray that meets nothing adds black. Of four samples, only the first
@@ -180,7 +180,7 @@ TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
     EXPECT_GT(alone.color.xyz.at(channel), 0.0F);
   }
   EXPECT_EQ(value.alpha, 1.0F);
-  EXPECT_EQ(value.albedo, (std::array{0.25F, 0.25F, 0.25F}));
+  EXPECT_EQ(value.albedo.rgb, (std::array{0.25F, 0.25F, 0.25F}));
 }
 
 // One ray that meets nothing makes the depth kNoHitDistance, however the

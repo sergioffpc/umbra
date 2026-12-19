@@ -43,8 +43,11 @@ TEST(ParseIesPhotometryTest, ReadsAsManyValuesAsItCounts) {
     const auto profile = ParseIesPhotometry(ProfileOf(tilt, "2", "1", "1"));
     ASSERT_TRUE(profile.has_value()) << tilt << ": " << profile.error();
     EXPECT_EQ(profile->vertical_angles.size(), 2U) << tilt;
-    EXPECT_EQ(profile->candelas.front(), 100.0F) << tilt;
-    EXPECT_EQ(profile->candelas.at(1), 50.0F) << tilt;
+    EXPECT_EQ(profile->candelas.front(),
+              base::quantity::Candelas<float>(100.0F))
+        << tilt;
+    EXPECT_EQ(profile->candelas.at(1), base::quantity::Candelas<float>(50.0F))
+        << tilt;
   }
 }
 
@@ -60,7 +63,7 @@ TEST(ParseIesPhotometryTest, GivesACandelaForEachPairOfAngles) {
                 photometry->horizontal_angles.size());
   EXPECT_EQ(photometry->vertical_angles.front(),
             base::quantity::Radians<float>(0.0F));
-  EXPECT_GT(photometry->power, 0.0F);
+  EXPECT_GT(photometry->power, base::quantity::Candelas<float>(0.0F));
 }
 
 // A negative count of TILT angles spoils only the TILT data, which the TILT
@@ -69,7 +72,7 @@ TEST(ParseIesPhotometryTest, ReadsPastANegativeTiltCount) {
   const auto profile =
       ParseIesPhotometry(ProfileOf("INCLUDE\n1\n-2", "2", "1", "1"));
   ASSERT_TRUE(profile.has_value()) << profile.error();
-  EXPECT_EQ(profile->candelas.front(), 100.0F);
+  EXPECT_EQ(profile->candelas.front(), base::quantity::Candelas<float>(100.0F));
 }
 
 // The parse refuses a count beyond the values the text holds. The cases

@@ -35,7 +35,10 @@
 // (docs/adr/0007-spectral-rendering-from-acescg.md; see
 // include/umbra/base/bridge/ocio/ocio.h). Emission is a luminance in nits,
 // cd/m² (see include/umbra/render/frontend/delegate/light.h for the units of
-// light). Materials are neutral networks
+// light). An exposure in stops scales it, and a color temperature in
+// kelvins may tint it. Each is typed by its unit: base::quantity::Nits,
+// Stops and Kelvins. An IES profile's intensities are base::quantity::Candelas.
+// Materials are neutral networks
 // (docs/adr/0008-materials-cross-as-neutral-networks.md).
 //
 // Points and transforms are umbra::base::math's, typed by their coordinate
