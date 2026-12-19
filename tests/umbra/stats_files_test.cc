@@ -25,12 +25,12 @@
 #include <string_view>
 #include <system_error>
 
-#include "umbra/core/error.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra::umbra {
 namespace {
 
-using ::umbra::core::ErrorCode;
+using ::umbra::base::core::ErrorCode;
 using ::umbra::stats::FindFrame;
 using ::umbra::stats::FrameName;
 using ::umbra::stats::HasStatsFiles;

@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The transforms in the layout that OptiX takes. Here they cross from
-// umbra's row-vector convention (include/umbra/device/render_data.h) to
+// umbra's row-vector convention (include/umbra/contract/prim/render_data.h) to
 // OptiX's column vectors. The file is host code that needs neither CUDA nor
 // OptiX.
 
@@ -10,8 +10,8 @@
 
 #include <array>
 
-#include "umbra/core/safety.h"
-#include "umbra/math/transform.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -31,8 +31,8 @@ namespace umbra::device::gpu::backend {
 // to the space `To` by these rows.
 template <typename From, typename To>
 [[nodiscard]] std::array<float, 12> RowsOf(
-    const math::Transformd<From, To>& transform) {
-  return RowsOf(math::RowMajor<float>(transform));
+    const base::math::Transformd<From, To>& transform) {
+  return RowsOf(base::math::RowMajor<float>(transform));
 }
 
 }  // namespace umbra::device::gpu::backend

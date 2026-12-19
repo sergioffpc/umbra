@@ -3,7 +3,8 @@
 #
 # The GPU module, libumbra-gpu.so, which umbra loads at run time (see
 # include/umbra/device/gpu/module.h). It calls the CUDA runtime and OptiX
-# through their bridges, umbra::ext::cuda and umbra::ext::optix, which it
+# through their bridges, umbra::base::bridge::cuda and
+# umbra::base::bridge::optix, which it
 # links: the CUDA runtime is linked statically, so it needs no CUDA shared
 # library, and optixInit loads the driver's OptiX runtime. It goes to lib/ of
 # the build tree, next to bin/umbra.
@@ -21,16 +22,22 @@ umbra_add_loadable_module(umbra_device_gpu_backend
           # layout, which it plans for it, the copy of the spectral tables,
           # which it uploads, and the words of the messages every device
           # fails a commit with.
-          "${PROJECT_SOURCE_DIR}/src/camera/camera_rays.cc"
-          "${PROJECT_SOURCE_DIR}/src/device/accel_update.cc"
-          "${PROJECT_SOURCE_DIR}/src/device/film_layout.cc"
-          "${PROJECT_SOURCE_DIR}/src/device/held_prims.cc"
-          "${PROJECT_SOURCE_DIR}/src/device/image.cc"
-          "${PROJECT_SOURCE_DIR}/src/material/base_color.cc"
-          "${PROJECT_SOURCE_DIR}/src/spectrum/spectral_tables.cc"
-  HEADERS camera core device film integrator light material math sampling
-          spectrum
-  LINK umbra::ext::cuda umbra::ext::optix Imath::Imath OpenQMC::OpenQMC
+          "${PROJECT_SOURCE_DIR}/src/render/backend/camera/camera_rays.cc"
+          "${PROJECT_SOURCE_DIR}/src/device/memory/accel_update.cc"
+          "${PROJECT_SOURCE_DIR}/src/contract/film/film_layout.cc"
+          "${PROJECT_SOURCE_DIR}/src/device/memory/held_prims.cc"
+          "${PROJECT_SOURCE_DIR}/src/contract/product/image.cc"
+          "${PROJECT_SOURCE_DIR}/src/render/backend/material/base_color.cc"
+          "${PROJECT_SOURCE_DIR}/src/render/backend/spectrum/spectral_tables.cc"
+  HEADERS base/colorimetry base/core base/diagnostic base/machine base/math
+          base/quantity contract/film contract/metric contract/pass
+          contract/prim contract/product device/gpu device/memory
+          device/pipeline render/backend/camera render/backend/density
+          render/backend/integrator render/backend/light
+          render/backend/material render/backend/pixel render/backend/sampler
+          render/backend/spectrum
+  LINK umbra::base::bridge::cuda umbra::base::bridge::optix Imath::Imath
+       OpenQMC::OpenQMC
        umbra_spectral_tables ${CMAKE_DL_LIBS})
 set_target_properties(umbra_device_gpu_backend PROPERTIES
   OUTPUT_NAME umbra-gpu

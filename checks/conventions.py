@@ -10,7 +10,7 @@ The validators check:
 - assume-nonnull headers;
 - #pragma once in headers;
 - namespaces that match their directory;
-- Imath named only in umbra::math and the bridges;
+- Imath named only in umbra::base::math and the bridges;
 - the limits of lines of sources and headers;
 - prose in the present tense;
 - the size budget of the reference images.
@@ -47,7 +47,7 @@ VALIDATORS = (
     ("header without assume-nonnull", assume_nonnull),
     ("header not included once by #pragma once", pragma_once),
     ("namespace does not match the directory", namespace),
-    ("Imath named outside umbra::math", imath),
+    ("Imath named outside umbra::base::math", imath),
     ("file over its limit of lines", file_length),
     ("prose about the past or the future", tense),
 )

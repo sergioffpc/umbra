@@ -7,43 +7,45 @@
 // The integrator is a placeholder, and shades no light. For each pixel, it
 // writes the base color of what the camera rays first meet. It writes the
 // first hit's depth and normal too, as the CPU devices do
-// (include/umbra/integrator/placeholder.h). The color goes through its
-// spectrum at each path's wavelengths.
+// (include/umbra/render/backend/integrator/placeholder.h). The color goes
+// through its spectrum at each path's wavelengths.
 //
 // A triangle's base color is its material's. The closest-hit program finds it
 // through the prototype's materials and the base colors of the materials.
-// Each commit uploads both by id (include/umbra/material/base_color.h). A
-// light's shape takes the light's color.
+// Each commit uploads both by id
+// (include/umbra/render/backend/material/base_color.h). A light's shape takes
+// the light's color.
 //
 // The ray generation program renders each pixel's samples of a batch of
 // passes with the single-source placeholder pixel. It folds their mean into
 // the device film's running mean with the single-source film
-// (include/umbra/film/accumulation.h). include/umbra/core/single_source.h
-// explains code that compiles for the CPU and CUDA alike. The other programs
-// find the first hit: a triangle's, or a light shape's. An intersection
-// program meets a light's shape in the light's own space.
+// (include/umbra/render/backend/pixel/accumulation.h).
+// include/umbra/base/core/single_source.h explains code that compiles for the
+// CPU and CUDA alike. The other programs find the first hit: a triangle's, or a
+// light shape's. An intersection program meets a light's shape in the light's
+// own space.
 //
 // See pipeline.h for how OptiX runs these programs and traverses the IAS. See
-// include/umbra/camera/camera_rays.h for the rays.
+// include/umbra/render/backend/camera/camera_rays.h for the rays.
 
 #include <optix.h>
 
 #include <cstdint>
 
 #include "launch.h"
-#include "umbra/camera/camera_rays.h"
-#include "umbra/device/color.h"
-#include "umbra/device/film_layout.h"
-#include "umbra/ext/optix/programs.h"
-#include "umbra/film/accumulation.h"
-#include "umbra/integrator/placeholder.h"
-#include "umbra/light/light_shapes.h"
-#include "umbra/material/base_color.h"
-#include "umbra/math/ray.h"
-#include "umbra/math/spaces.h"
-#include "umbra/math/values.h"
-#include "umbra/spectrum/spectral_tables.h"
-#include "umbra/spectrum/uplift.h"
+#include "umbra/base/bridge/optix/programs.h"
+#include "umbra/base/colorimetry/color.h"
+#include "umbra/base/math/ray.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/values.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/integrator/placeholder.h"
+#include "umbra/render/backend/light/light_shapes.h"
+#include "umbra/render/backend/material/base_color.h"
+#include "umbra/render/backend/pixel/accumulation.h"
+#include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "umbra/render/backend/spectrum/uplift.h"
 
 // The launch's parameters, in constant memory. OptiX fills them from the
 // LaunchParams that the host wrote before each launch. The name is the one
@@ -72,7 +74,8 @@ __device__ Value ValueOf(float3 numbers) {
 }
 
 // `kind` as the bits of a payload register.
-__device__ unsigned int PayloadOf(spectrum::SpectralKind kind) {
+__device__ unsigned int PayloadOf(
+    render::backend::spectrum::SpectralKind kind) {
   return static_cast<unsigned int>(kind);
 }
 
@@ -87,36 +90,39 @@ __device__ unsigned int PayloadOf(spectrum::SpectralKind kind) {
 // where it is at that time. The ray sees every instance (mask 0xFF), and
 // skips any-hit programs. It uses SBT offset 0, stride 1 and miss record 0,
 // so the hit record is the instance's SBT offset.
-__device__ integrator::FirstHit TraceRay(const camera::CameraRay& ray) {
-  unsigned int parameter = ext::optix::PayloadOf(light::kNoHit);
+__device__ render::backend::integrator::FirstHit TraceRay(
+    const render::backend::camera::CameraRay& ray) {
+  unsigned int parameter =
+      base::bridge::optix::PayloadOf(render::backend::light::kNoHit);
   unsigned int normal_x = 0;
   unsigned int normal_y = 0;
   unsigned int normal_z = __float_as_uint(1.0F);
   unsigned int red = 0;
   unsigned int green = 0;
   unsigned int blue = 0;
-  unsigned int kind = PayloadOf(spectrum::SpectralKind::kReflectance);
-  ext::optix::Trace(params.top,
-                    {
-                        .origin = Float3Of(ray.origin),
-                        .direction = Float3Of(ray.direction),
-                        .t_min = ray.t_min,
-                        .t_max = ray.t_max,
-                        .time = ray.time,
-                    },
-                    {
-                        .mask = OptixVisibilityMask(0xFF),
-                        .flags = OPTIX_RAY_FLAG_DISABLE_ANYHIT,
-                        .sbt_offset = 0,
-                        .sbt_stride = 1,
-                        .miss_record = 0,
-                    },
-                    parameter, normal_x, normal_y, normal_z, red, green, blue,
-                    kind);
+  unsigned int kind =
+      PayloadOf(render::backend::spectrum::SpectralKind::kReflectance);
+  base::bridge::optix::Trace(params.top,
+                             {
+                                 .origin = Float3Of(ray.origin),
+                                 .direction = Float3Of(ray.direction),
+                                 .t_min = ray.t_min,
+                                 .t_max = ray.t_max,
+                                 .time = ray.time,
+                             },
+                             {
+                                 .mask = OptixVisibilityMask(0xFF),
+                                 .flags = OPTIX_RAY_FLAG_DISABLE_ANYHIT,
+                                 .sbt_offset = 0,
+                                 .sbt_stride = 1,
+                                 .miss_record = 0,
+                             },
+                             parameter, normal_x, normal_y, normal_z, red,
+                             green, blue, kind);
   return {
-      .distance = math::DistanceAlong(ray.direction,
-                                      ext::optix::ParameterOf(parameter)),
-      .normal = math::Normalf<math::World>::Along({
+      .distance = base::math::DistanceAlong(
+          ray.direction, base::bridge::optix::ParameterOf(parameter)),
+      .normal = base::math::Normalf<base::math::World>::Along({
           __uint_as_float(normal_x),
           __uint_as_float(normal_y),
           __uint_as_float(normal_z),
@@ -130,7 +136,7 @@ __device__ integrator::FirstHit TraceRay(const camera::CameraRay& ray) {
                       __uint_as_float(blue),
                   },
           },
-      .kind = static_cast<spectrum::SpectralKind>(kind),
+      .kind = static_cast<render::backend::spectrum::SpectralKind>(kind),
   };
 }
 
@@ -146,10 +152,11 @@ __device__ T Load(CUdeviceptr address, std::uint32_t index) {
 // primitive index, which is the triangle's, find the material. A prototype or
 // a material out of the tables shows the fallback material's color. So does
 // a prototype without materials.
-__device__ device::Color TriangleBaseColor() {
-  const device::Color fallback{.rgb = {material::kFallbackBaseColor,
-                                       material::kFallbackBaseColor,
-                                       material::kFallbackBaseColor}};
+__device__ base::colorimetry::Color TriangleBaseColor() {
+  const base::colorimetry::Color fallback{
+      .rgb = {render::backend::material::kFallbackBaseColor,
+              render::backend::material::kFallbackBaseColor,
+              render::backend::material::kFallbackBaseColor}};
   const unsigned int prototype = optixGetInstanceId();
   if (prototype >= params.prototype_count) {
     return fallback;
@@ -167,10 +174,10 @@ __device__ device::Color TriangleBaseColor() {
   if (index >= held.material_count) {
     return fallback;
   }
-  // A device::MaterialId is its 32-bit number.
+  // A contract::prim::MaterialId is its 32-bit number.
   const std::uint32_t material = Load<std::uint32_t>(held.materials, index);
   return material < params.base_color_count
-             ? Load<device::Color>(params.base_colors, material)
+             ? Load<base::colorimetry::Color>(params.base_colors, material)
              : fallback;
 }
 
@@ -179,22 +186,23 @@ __device__ device::Color TriangleBaseColor() {
 // of the instance hit, an object's or a light's. The payload gets the normal
 // in world space, of unit length and facing the ray:
 // 1. The inverse transpose of the instance's transform at the ray's time
-//    carries the normal to world space (include/umbra/math/transform.h).
+//    carries the normal to world space (include/umbra/base/math/transform.h).
 // 2. The normal is flipped when it points along the ray. So the geometric
 //    normal faces the viewer whichever way the triangle winds.
 // RayMax is the accepted hit's t, the same in every space. `color` is the
 // base color of what the ray hit, of `kind`.
-__device__ void ReportHit(float3 normal, const device::Color& color,
-                          spectrum::SpectralKind kind) {
-  const auto world =
-      math::Normalf<math::World>::Along(ValueOf<math::Vectorf<math::World>>(
+__device__ void ReportHit(float3 normal, const base::colorimetry::Color& color,
+                          render::backend::spectrum::SpectralKind kind) {
+  const auto world = base::math::Normalf<base::math::World>::Along(
+      ValueOf<base::math::Vectorf<base::math::World>>(
           optixTransformNormalFromObjectToWorldSpace(normal)));
-  const auto direction =
-      ValueOf<math::Vectorf<math::World>>(optixGetWorldRayDirection());
+  const auto direction = ValueOf<base::math::Vectorf<base::math::World>>(
+      optixGetWorldRayDirection());
   // Handed over as its components, which the payload carries.
-  const math::Vectorf<math::World> faced =
-      (math::Dot(world, direction) > 0.0F ? -world : world).AsVector();
-  optixSetPayload_0(ext::optix::PayloadOf(ext::optix::RayMax()));
+  const base::math::Vectorf<base::math::World> faced =
+      (base::math::Dot(world, direction) > 0.0F ? -world : world).AsVector();
+  optixSetPayload_0(
+      base::bridge::optix::PayloadOf(base::bridge::optix::RayMax()));
   optixSetPayload_1(__float_as_uint(faced.x()));
   optixSetPayload_2(__float_as_uint(faced.y()));
   optixSetPayload_3(__float_as_uint(faced.z()));
@@ -224,30 +232,33 @@ extern "C" __global__ void __raygen__placeholder() {
       params.window.x_min + static_cast<std::int32_t>(index.x);
   const std::int32_t row =
       params.window.y_min + static_cast<std::int32_t>(index.y);
-  const umbra::integrator::PixelSampling sampling{
+  const umbra::render::backend::integrator::PixelSampling sampling{
       .camera = &params.camera,
       .sampler_cache = reinterpret_cast<const void*>(params.sampler_cache),
-      .spectral_tables =
-          reinterpret_cast<const umbra::spectrum::SpectralTables*>(
-              params.spectral_tables),
+      .spectral_tables = reinterpret_cast<
+          const umbra::render::backend::spectrum::SpectralTables*>(
+          params.spectral_tables),
       .frame = params.frame,
       .passes = params.passes,
   };
   // A lambda, which the program calls directly, as OptiX requires.
-  const auto trace = [](const umbra::camera::CameraRay& ray) {
+  const auto trace = [](const umbra::render::backend::camera::CameraRay& ray) {
     return umbra::device::gpu::backend::TraceRay(ray);
   };
-  const umbra::integrator::PixelSums sums =
-      umbra::integrator::PlaceholderPixel(sampling, column, row, trace);
+  const umbra::render::backend::integrator::PixelSums sums =
+      umbra::render::backend::integrator::PlaceholderPixel(sampling, column,
+                                                           row, trace);
   // A sample is dropped only after a fault, so the atomic is rare.
   if (sums.dropped() > 0) {
     atomicAdd(reinterpret_cast<unsigned long long*>(params.dropped),
               static_cast<unsigned long long>(sums.dropped()));
   }
-  umbra::film::AccumulatePixel(
-      umbra::film::Exposed(sums.Mean(), params.camera.exposure_scale),
+  umbra::render::backend::pixel::AccumulatePixel(
+      umbra::render::backend::pixel::Exposed(sums.Mean(),
+                                             params.camera.exposure_scale),
       {.before = params.rendered, .batch = sums.samples()},
-      umbra::device::PixelIndex(params.window, column, row), params.layout,
+      umbra::contract::film::PixelIndex(params.window, column, row),
+      params.layout,
       {reinterpret_cast<float*>(params.film), params.layout.floats});
 }
 
@@ -262,7 +273,7 @@ extern "C" __global__ void __miss__placeholder() {}
 extern "C" __global__ void __closesthit__triangle() {
   float3 vertices[3];
   optixGetTriangleVertexData(vertices);
-  using ObjectPoint = umbra::math::Pointf<umbra::math::Object>;
+  using ObjectPoint = umbra::base::math::Pointf<umbra::base::math::Object>;
   const auto first =
       umbra::device::gpu::backend::ValueOf<ObjectPoint>(vertices[0]);
   const auto second =
@@ -271,9 +282,9 @@ extern "C" __global__ void __closesthit__triangle() {
       umbra::device::gpu::backend::ValueOf<ObjectPoint>(vertices[2]);
   umbra::device::gpu::backend::ReportHit(
       umbra::device::gpu::backend::Float3Of(
-          umbra::math::Cross(second - first, third - first)),
+          umbra::base::math::Cross(second - first, third - first)),
       umbra::device::gpu::backend::TriangleBaseColor(),
-      umbra::spectrum::SpectralKind::kReflectance);
+      umbra::render::backend::spectrum::SpectralKind::kReflectance);
 }
 
 // The intersection program of the lights' shapes. OptiX runs it when the ray
@@ -284,23 +295,26 @@ extern "C" __global__ void __closesthit__triangle() {
 // within the ray's current interval.
 extern "C" __global__ void __intersection__light_shape() {
   const auto* const shapes =
-      reinterpret_cast<const umbra::light::LightShape*>(params.light_shapes);
-  const umbra::light::ShapeRay ray{
+      reinterpret_cast<const umbra::render::backend::light::LightShape*>(
+          params.light_shapes);
+  const umbra::render::backend::light::ShapeRay ray{
       .origin = umbra::device::gpu::backend::ValueOf<
-          umbra::math::Pointf<umbra::math::Light>>(optixGetObjectRayOrigin()),
+          umbra::base::math::Pointf<umbra::base::math::Light>>(
+          optixGetObjectRayOrigin()),
       .direction = umbra::device::gpu::backend::ValueOf<
-          umbra::math::Vectorf<umbra::math::Light>>(
+          umbra::base::math::Vectorf<umbra::base::math::Light>>(
           optixGetObjectRayDirection()),
-      .t_min = umbra::ext::optix::RayMin(),
-      .t_max = umbra::ext::optix::RayMax(),
+      .t_min = umbra::base::bridge::optix::RayMin(),
+      .t_max = umbra::base::bridge::optix::RayMax(),
   };
-  const umbra::light::ShapeHit hit =
-      umbra::light::Intersect(shapes[optixGetInstanceId()], ray);
-  if (umbra::light::IsHit(hit)) {
+  const umbra::render::backend::light::ShapeHit hit =
+      umbra::render::backend::light::Intersect(shapes[optixGetInstanceId()],
+                                               ray);
+  if (umbra::render::backend::light::IsHit(hit)) {
     // Handed over as its components, which OptiX's attributes carry.
-    const umbra::math::Vectorf<umbra::math::Light> normal =
+    const umbra::base::math::Vectorf<umbra::base::math::Light> normal =
         hit.normal.AsVector();
-    umbra::ext::optix::ReportIntersection(
+    umbra::base::bridge::optix::ReportIntersection(
         hit.parameter, 0, __float_as_uint(normal.x()),
         __float_as_uint(normal.y()), __float_as_uint(normal.z()));
   }
@@ -314,9 +328,9 @@ extern "C" __global__ void __closesthit__light() {
       make_float3(__uint_as_float(optixGetAttribute_0()),
                   __uint_as_float(optixGetAttribute_1()),
                   __uint_as_float(optixGetAttribute_2())),
-      umbra::device::gpu::backend::Load<umbra::device::Color>(
+      umbra::device::gpu::backend::Load<umbra::base::colorimetry::Color>(
           params.light_colors, optixGetInstanceId()),
-      umbra::spectrum::SpectralKind::kIlluminant);
+      umbra::render::backend::spectrum::SpectralKind::kIlluminant);
 }
 
 // NOLINTEND(readability-identifier-naming)

@@ -6,16 +6,17 @@
 // [--root=<dir>] [--cluster=<name> [--interface=<name>] [--port=<port>]
 // [--cluster-token-file=<path>]] [--dry-run] <scene>` renders each frame of
 // the scene (apps/umbra/frames.h) into its run directory
-// (include/umbra/resume/run_directory.h). It is the coordinator node of a
-// distributed render (include/umbra/coordinator/coordinator_node.h), on one
-// machine and on a cluster alike. The coordinator node:
+// (include/umbra/coordinator/directory/run_directory.h). It is the coordinator
+// node of a distributed render
+// (include/umbra/coordinator/run/coordinator_node.h), on one machine and on a
+// cluster alike. The coordinator node:
 // - reads the render settings without Hydra;
 // - hands out the sample passes of each product frame to its render nodes;
 // - folds the partial films they send back;
 // - denoises the products that ask for it, with Open Image Denoise on the
 //   CPU;
 // - writes the products as OpenEXR files
-//   (include/umbra/render/product_file.h);
+//   (include/umbra/coordinator/image/product_file.h);
 // - writes each frame's figures to a JSON file of its own in the run
 //   directory (apps/umbra/stats_report.h).
 //
@@ -35,9 +36,9 @@
 //
 // With --cluster=<name>, umbra render is the coordinator node of that cluster.
 // While it renders, it claims and announces the cluster's name by mDNS
-// (include/umbra/discovery/announcer.h). It refuses to start when another
-// machine holds the name, and it withdraws the name when the run ends. The
-// render nodes of the cluster (`umbra join`) find the coordinator node, and
+// (include/umbra/network/discovery/announcer.h). It refuses to start when
+// another machine holds the name, and it withdraws the name when the run ends.
+// The render nodes of the cluster (`umbra join`) find the coordinator node, and
 // join at any time. The coordinator node accepts a render node only when the
 // stage the render node opened has the coordinator node's stage identity.
 //
@@ -46,17 +47,17 @@
 // listens on, and the system chooses one otherwise. The coordinator node always
 // listens on the loopback too. The coordinator node chooses how often each
 // render node sends a partial film
-// (include/umbra/coordinator/film_interval.h).
+// (include/umbra/coordinator/run/film_interval.h).
 //
 // A cluster token comes from --cluster-token-file or UMBRA_CLUSTER_TOKEN
-// (include/umbra/cluster/token.h). With one, the coordinator node accepts only
-// the render nodes that prove they hold the same cluster token. The
-// coordinator node proves it holds the cluster token to each of them. Its own
-// render node holds the cluster token too. With --cluster and no cluster
+// (include/umbra/network/transport/token.h). With one, the coordinator node
+// accepts only the render nodes that prove they hold the same cluster token.
+// The coordinator node proves it holds the cluster token to each of them. Its
+// own render node holds the cluster token too. With --cluster and no cluster
 // token, the coordinator node warns that any machine that reaches it can join.
 //
 // The run directory's contents decide what the run does
-// (include/umbra/resume/run_directory.h):
+// (include/umbra/coordinator/directory/run_directory.h):
 // - a missing or empty run directory renders from the first frame;
 // - a run directory that holds a checkpoint resumes from it;
 // - any other run directory is refused, with an error that says to remove
@@ -65,7 +66,7 @@
 // While it renders, the coordinator node writes a checkpoint of the frame in
 // progress in the run directory every 15 minutes. It deletes the
 // checkpoint once every frame is written. The signals act as follows
-// (include/umbra/coordinator/cancel_confirmation.h):
+// (include/umbra/coordinator/run/cancel_confirmation.h):
 // - SIGTERM and SIGTSTP (Ctrl-Z) suspend the render. The coordinator node hands
 //   out no more passes, and asks every render node to leave with its
 //   partial films sent. Then it writes the checkpoint, and says that the
@@ -83,13 +84,13 @@
 //   (apps/umbra/thread_stacks.h).
 //
 // The render node of the fork ignores these signals, and the coordinator node
-// alone acts on them (include/umbra/render/checkpoint.h).
+// alone acts on them (include/umbra/coordinator/checkpoint/checkpoint.h).
 //
 // When the run directory holds a checkpoint, the coordinator node first checks
-// that the checkpoint is of this same run (include/umbra/resume/resume.h).
-// If it is not, or cannot be read, umbra refuses to render and keeps the
-// checkpoint. It says to remove the run directory. If the checkpoint is of
-// this run, the render resumes:
+// that the checkpoint is of this same run
+// (include/umbra/coordinator/checkpoint/resume.h). If it is not, or cannot be
+// read, umbra refuses to render and keeps the checkpoint. It says to remove the
+// run directory. If the checkpoint is of this run, the render resumes:
 // - it skips the frames written before the checkpoint;
 // - the render nodes render only the samples that the checkpoint's frame
 //   lacks;
@@ -157,7 +158,7 @@
 
 #include "command_line.h"
 #include "commands/command.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

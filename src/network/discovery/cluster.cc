@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The checks and descriptions of what a coordinator node and its render nodes
+// share, declared in include/umbra/network/discovery/cluster.h.
+
+#include "umbra/network/discovery/cluster.h"
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <cstddef>
+#include <expected>
+#include <format>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+#include "names.h"
+#include "umbra/base/bridge/mdns/records.h"
+#include "umbra/base/core/build_info.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/version.h"
+
+namespace umbra::network::discovery {
+namespace {
+
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
+using ::umbra::network::discovery::internal::kMaxLabel;
+
+// The ASCII DEL, a control character like those below the space.
+constexpr char kDelete = '\x7f';
+
+// Whether `byte` is an ASCII control character. RFC 6763 (section 4.1.1)
+// keeps those out of instance names.
+bool IsControl(char byte) {
+  return static_cast<unsigned char>(byte) < static_cast<unsigned char>(' ') ||
+         byte == kDelete;
+}
+
+// Room for the longest host name that POSIX allows, 255 bytes, and its NUL.
+// Linux allows 64 bytes.
+constexpr std::size_t kHostNameBytes = 256;
+
+}  // namespace
+
+std::expected<void, Error> CheckClusterName(std::string_view name) {
+  if (name.empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument, "the cluster's name is empty"));
+  }
+  if (name.size() > kMaxLabel) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("the cluster's name '{}' is {} bytes long; at most {}",
+                    name, name.size(), kMaxLabel)));
+  }
+  if (name.contains('.')) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("the cluster's name '{}' has a dot", name)));
+  }
+  if (std::ranges::any_of(name, IsControl)) {
+    return std::unexpected(Error(ErrorCode::kInvalidArgument,
+                                 "the cluster's name has a control character"));
+  }
+  return {};
+}
+
+std::vector<base::bridge::mdns::TxtEntry> TxtOfThisBuild() {
+  return {
+      {
+          .key = std::string(kVersionKey),
+          .value = std::string(base::core::Version()),
+      },
+      {
+          .key = std::string(kCommitKey),
+          .value = std::string(base::core::GetBuildInfo().commit),
+      },
+  };
+}
+
+std::string Describe(const CoordinatorNode& coordinator_node) {
+  return std::format("{} ({}:{})", coordinator_node.host,
+                     base::bridge::mdns::ToString(coordinator_node.address),
+                     coordinator_node.port);
+}
+
+std::expected<std::string, Error> HostLabel() {
+  // The buffer has one byte more than gethostname may fill. So the name
+  // always ends in a NUL, even when the system cuts it.
+  std::array<char, kHostNameBytes + 1> name{};
+  if (gethostname(name.data(), name.size() - 1) != 0) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("cannot read the host name: {}",
+                          std::system_category().message(errno))));
+  }
+  std::string label = internal::FirstLabel(std::string_view(name.data()));
+  if (label.empty() || label.size() > kMaxLabel) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("the host name '{}' does not start with a DNS label of "
+                    "1 to {} bytes",
+                    std::string_view(name.data()), kMaxLabel)));
+  }
+  return label;
+}
+
+}  // namespace umbra::network::discovery

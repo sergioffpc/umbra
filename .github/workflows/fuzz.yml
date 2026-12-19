@@ -44,39 +44,34 @@ on:
       - cmake/UmbraSafety.cmake
       - cmake/UmbraSanitizers.cmake
       - cmake/UmbraWarnings.cmake
-      - include/umbra/cluster/**
-      - include/umbra/core/error.h
-      - include/umbra/core/io_wait.h
-      - include/umbra/core/log.h
-      - include/umbra/core/progress.h
-      - include/umbra/core/quantity.h
-      - include/umbra/core/safety.h
-      - include/umbra/core/single_source.h
-      - include/umbra/core/system_figures.h
-      - include/umbra/device/**
-      - include/umbra/ext/mdns/records.h
-      - include/umbra/ext/oiio/oiio.h
-      - include/umbra/math/**
-      - include/umbra/remote/protocol.h
-      - include/umbra/remote/render_node_figures.h
-      - include/umbra/render/checkpoint.h
-      - include/umbra/render/frame_statistics.h
-      - include/umbra/render/stage_identity.h
-      - include/umbra/resume/checkpoint_file.h
-      - include/umbra/resume/resume.h
-      - src/cluster/**
-      - src/core/error.cc
-      - src/core/log.cc
-      - src/core/stderr_output.*
-      - src/delegate/ies_photometry.*
-      - src/delegate/ies_tilt.*
-      - src/device/pass_ranges.cc
-      - src/ext/mdns/records.cc
-      - src/remote/figures_wire.*
-      - src/remote/protocol.cc
-      - src/remote/wire.h
-      - src/resume/checkpoint_file.cc
-      - src/resume/resume.cc
+      - include/umbra/base/bridge/mdns/records.h
+      - include/umbra/base/bridge/oiio/oiio.h
+      - include/umbra/base/colorimetry/**
+      - include/umbra/base/core/error.h
+      - include/umbra/base/core/safety.h
+      - include/umbra/base/core/single_source.h
+      - include/umbra/base/diagnostic/log.h
+      - include/umbra/base/machine/**
+      - include/umbra/base/math/**
+      - include/umbra/base/quantity/quantity.h
+      - include/umbra/contract/**
+      - include/umbra/coordinator/checkpoint/**
+      - include/umbra/network/protocol/protocol.h
+      - include/umbra/network/protocol/render_node_figures.h
+      - include/umbra/network/transport/**
+      - include/umbra/render/frontend/ies/**
+      - src/base/bridge/mdns/records.cc
+      - src/base/core/error.cc
+      - src/base/diagnostic/log.cc
+      - src/contract/film/pass_ranges.cc
+      - src/coordinator/checkpoint/checkpoint_file.cc
+      - src/coordinator/checkpoint/resume.cc
+      - src/network/protocol/figures_wire.*
+      - src/network/protocol/protocol.cc
+      - src/network/protocol/wire.h
+      - src/network/transport/**
+      - src/render/frontend/ies/ies_photometry.cc
+      - src/render/frontend/ies/ies_tilt.cc
       - fuzz/**
       - sanitizers/ubsan_ignorelist.txt
       - third_party/Imath

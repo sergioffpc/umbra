@@ -33,8 +33,9 @@
 //
 // The traversable graph is made of acceleration structures and transforms.
 // Each acceleration structure is a BVH over bounding boxes. Many instances
-// share one GAS. See include/umbra/device/accel_update.h for BVHs, and for
-// when one is built, refitted or rebuilt. The graph has three kinds of node:
+// share one GAS. See include/umbra/device/memory/accel_update.h for BVHs, and
+// for when one is built, refitted or rebuilt. The graph has three kinds of
+// node:
 // 1. The IAS (instance acceleration structure) is the root. It is a BVH in
 //    world space over the instances of every prototype, and of every light
 //    with a shape. Each instance carries:
@@ -60,12 +61,13 @@
 //
 // OptiX does not renormalize d', so a hit's t is the same in object and world
 // space. Camera rays have a unit direction in world space
-// (include/umbra/camera/camera_rays.h). So t is the hit's distance in meters.
-// A normal n found in object space reaches world space as (M⁻¹)ᵀ·n (see
-// include/umbra/math/transform.h). The graph is at most three levels deep:
-// IAS, motion transform, GAS. The pipeline's stacks are sized for that depth.
-// src/delegate/motion.h explains motion blur itself: the shutter, and how a
-// transform's samples are spaced.
+// (include/umbra/render/backend/camera/camera_rays.h). So t is the hit's
+// distance in meters. A normal n found in object space reaches world space as
+// (M⁻¹)ᵀ·n (see include/umbra/base/math/transform.h). The graph is at most
+// three levels deep: IAS, motion transform, GAS. The pipeline's stacks are
+// sized for that depth. include/umbra/render/frontend/delegate/motion.h
+// explains motion blur itself: the shutter, and how a transform's samples are
+// spaced.
 //
 // The shader binding table (SBT) is an array of records in the GPU's memory.
 // Each record is a header of OPTIX_SBT_RECORD_HEADER_SIZE bytes that names a
@@ -105,9 +107,9 @@
 #include <cstdint>
 
 #include "support.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/cuda/owners.h"
-#include "umbra/ext/optix/owners.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/bridge/optix/owners.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -148,15 +150,15 @@ class Pipeline {
   Pipeline() = default;
 
   // The programs of placeholder.cu, compiled from their PTX.
-  ext::optix::Module module_;
+  base::bridge::optix::Module module_;
   // A program group per entry point of the module, in the order of
   // kProgramGroups. The pipeline links them.
-  std::array<ext::optix::ProgramGroup, kProgramGroups> groups_;
+  std::array<base::bridge::optix::ProgramGroup, kProgramGroups> groups_;
   // The program groups linked with OptiX's traversal, with sized stacks.
-  ext::optix::Pipeline pipeline_;
+  base::bridge::optix::Pipeline pipeline_;
   // The SBT's records in the GPU's memory, one per program group, in their
   // order. sbt_ points into it.
-  ext::cuda::DeviceBuffer records_;
+  base::bridge::cuda::DeviceBuffer records_;
   // Where the ray generation, miss and hit records are within records_.
   OptixShaderBindingTable sbt_{};
 };

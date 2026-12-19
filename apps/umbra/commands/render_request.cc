@@ -17,15 +17,15 @@
 #include "commands/command.h"
 #include "frames.h"
 #include "tev.h"
-#include "umbra/core/error.h"
-#include "umbra/resume/run_directory.h"
+#include "umbra/base/core/error.h"
+#include "umbra/coordinator/directory/run_directory.h"
 
 namespace umbra::commands {
 namespace {
 
-using core::Error;
-using core::ErrorCode;
-using resume::kDefaultRoot;
+using base::core::Error;
+using base::core::ErrorCode;
+using coordinator::directory::kDefaultRoot;
 
 // The tev of `render`'s --display, if it has one.
 std::expected<std::optional<umbra::TevAddress>, Error> DisplayOf(

@@ -25,7 +25,8 @@
 //   report does. Then it gives the number of threads, the signal, the
 //   process ID and the time, in UTC.
 // - Each thread follows, by its ID and its name
-//   (include/umbra/core/thread_setup.h), with its frames, innermost first.
+//   (include/umbra/base/thread/thread_setup.h), with its frames, innermost
+//   first.
 // - The objects the frames lie in close the report, with their build IDs.
 //
 // Frames and objects take the crash report's format (stack_trace.h). So
@@ -60,8 +61,8 @@
 
 #include <expected>
 
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -70,7 +71,7 @@ namespace umbra {
 // Installs the report on SIGUSR1 and SIGQUIT, for the whole process. main
 // calls it once, beside the crash report, before any command runs and any
 // thread starts. Fails when a handler cannot be installed.
-std::expected<void, core::Error> InstallThreadStacks();
+std::expected<void, base::core::Error> InstallThreadStacks();
 
 }  // namespace umbra
 

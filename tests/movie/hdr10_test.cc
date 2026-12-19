@@ -23,7 +23,7 @@
 #include <limits>
 #include <vector>
 
-#include "umbra/ext/ffmpeg/movie.h"
+#include "umbra/base/bridge/ffmpeg/movie.h"
 
 namespace umbra::movie {
 namespace {
@@ -161,7 +161,7 @@ TEST(LightLevelsTest, MeasuresTheBrightestPixelAndPictureAverage) {
       Rgb{kPq100, kPq100, kPq100},
   };
   levels.Add(second);
-  const ext::ffmpeg::ContentLightLevel measured = levels.Measured();
+  const base::bridge::ffmpeg::ContentLightLevel measured = levels.Measured();
   EXPECT_EQ(measured.max_content_light_level, 1000);
   EXPECT_EQ(measured.max_frame_average_light_level, 550);
 }

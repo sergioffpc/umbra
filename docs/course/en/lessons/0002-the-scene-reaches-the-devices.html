@@ -115,15 +115,15 @@ No device needs to know how to subdivide.
 <h2>Where it lives in the code</h2>
 <table>
 <tr><th>Step</th><th>File</th></tr>
-<tr><td>Hydra syncs the dirty prims</td><td><code>src/delegate/hydra.h</code></td></tr>
-<tr><td>Host copies, in umbra's types</td><td><code>src/delegate/host_copy.h</code></td></tr>
-<tr><td>Subdivision surfaces diced into triangles</td><td><code>src/delegate/dicing.h</code>, <code>src/delegate/subdivision.h</code></td></tr>
-<tr><td>The ledger</td><td><code>src/delegate/ledger.h</code></td></tr>
-<tr><td>The commit builds the change set</td><td><code>src/delegate/commit.h</code></td></tr>
-<tr><td>The frames in progress, one synced ahead</td><td><code>src/delegate/frames_in_progress.h</code></td></tr>
-<tr><td>The change set's shape: added, updated, removed, by id</td><td><code>include/umbra/device/change_set.h</code></td></tr>
-<tr><td>The device interface and its <code>Commit</code></td><td><code>include/umbra/device/device.h</code></td></tr>
-<tr><td>Keep, refit or rebuild an acceleration structure</td><td><code>include/umbra/device/accel_update.h</code></td></tr>
+<tr><td>Hydra syncs the dirty prims</td><td><code>include/umbra/render/frontend/delegate/hydra.h</code></td></tr>
+<tr><td>Host copies, in umbra's types</td><td><code>include/umbra/render/frontend/scene/host_copy.h</code></td></tr>
+<tr><td>Subdivision surfaces diced into triangles</td><td><code>include/umbra/render/frontend/subdivision/dicing.h</code>, <code>include/umbra/render/frontend/subdivision/subdivision.h</code></td></tr>
+<tr><td>The ledger</td><td><code>include/umbra/render/frontend/commit/ledger.h</code></td></tr>
+<tr><td>The commit builds the change set</td><td><code>include/umbra/render/frontend/commit/commit.h</code></td></tr>
+<tr><td>The frames in progress, one synced ahead</td><td><code>src/render/frontend/session/frames_in_progress.h</code></td></tr>
+<tr><td>The change set's shape: added, updated, removed, by id</td><td><code>include/umbra/contract/prim/change_set.h</code></td></tr>
+<tr><td>The device interface and its <code>Commit</code></td><td><code>include/umbra/device/pipeline/device.h</code></td></tr>
+<tr><td>Keep, refit or rebuild an acceleration structure</td><td><code>include/umbra/device/memory/accel_update.h</code></td></tr>
 <tr><td>A CPU device's commit, into its own memory</td><td><code>src/device/cpu/commit.h</code></td></tr>
 </table>
 
@@ -170,7 +170,7 @@ No device needs to know how to subdivide.
 <button>To count the sample passes each device has rendered.</button>
 <button>To choose which device receives each prim of the change set.</button>
 </div>
-<div class="why">The ledger records each prim by kind and dense id. The next change set is the difference between the host copies and it (<code>src/delegate/ledger.h</code>).</div>
+<div class="why">The ledger records each prim by kind and dense id. The next change set is the difference between the host copies and it (<code>include/umbra/render/frontend/commit/ledger.h</code>).</div>
 </div>
 
 <div class="q" data-correct="2">

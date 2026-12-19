@@ -16,7 +16,7 @@
 #include "bash_completion.h"
 #include "command_line.h"
 #include "commands/command.h"
-#include "umbra/core/error.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra::commands {
 
@@ -25,8 +25,8 @@ int Completion(const cli::ParsedCommand& completion,
                std::span<const cli::CommandSpec> commands) {
   const auto shells = completion.arguments();
   if (shells.size() != 1) {
-    return UsageError(core::Error(
-        core::ErrorCode::kInvalidArgument,
+    return UsageError(base::core::Error(
+        base::core::ErrorCode::kInvalidArgument,
         shells.empty()
             ? std::string("missing the shell; see 'umbra completion -h'")
             : std::format("umbra completion takes one shell, not {}; see "

@@ -21,9 +21,9 @@
 #include <string_view>
 #include <vector>
 
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -34,7 +34,7 @@ struct FrameFile {
   // Where the file is.
   std::filesystem::path path;
   // The file's object, as the coordinator node wrote it.
-  ext::json::Value report;
+  base::bridge::json::Value report;
 };
 
 // Reads the stats files at `path`, a run directory or one stats file. In a
@@ -45,8 +45,8 @@ struct FrameFile {
 // - a file is not JSON, or not an object;
 // - a file's schema is not the one umbra writes.
 // Fails with kUnavailable when a file or the directory cannot be read.
-[[nodiscard]] std::expected<std::vector<FrameFile>, core::Error> ReadStats(
-    const std::filesystem::path& path);
+[[nodiscard]] std::expected<std::vector<FrameFile>, base::core::Error>
+ReadStats(const std::filesystem::path& path);
 
 // Whether the run directory `directory` holds a stats file. It is false
 // for a directory that cannot be read.
@@ -54,12 +54,12 @@ struct FrameFile {
 
 // The name of the frame that `report` reports: its time code, such as
 // "1001" or "12.5", or "default" for the default time.
-[[nodiscard]] std::string FrameName(const ext::json::Value& report);
+[[nodiscard]] std::string FrameName(const base::bridge::json::Value& report);
 
 // The index in `frames` of the frame whose name is `name`, as FrameName
 // gives it. Fails with kInvalidArgument, naming the frames there are, when
 // none is.
-[[nodiscard]] std::expected<std::size_t, core::Error> FindFrame(
+[[nodiscard]] std::expected<std::size_t, base::core::Error> FindFrame(
     std::span<const FrameFile> frames, std::string_view name);
 
 }  // namespace umbra::stats

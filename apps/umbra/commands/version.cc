@@ -11,17 +11,17 @@
 
 #include "command_line.h"
 #include "commands/command.h"
-#include "umbra/core/build_info.h"
-#include "umbra/core/version.h"
+#include "umbra/base/core/build_info.h"
+#include "umbra/base/core/version.h"
 
 namespace umbra::commands {
 
 void PrintVersion(const cli::ParsedCommand& version) {
-  std::println("umbra version {}", core::Version());
+  std::println("umbra version {}", base::core::Version());
   if (version.Count("build-options") == 0) {
     return;
   }
-  const core::BuildInfo build = core::GetBuildInfo();
+  const base::core::BuildInfo build = base::core::GetBuildInfo();
   std::println("cpu: {}", build.arch);
   const std::string commit = ShortCommit(build.commit);
   if (commit.empty()) {

@@ -47,18 +47,18 @@ cada um divide a sua luz, e porque é que um path leva ratios. Demora uns 25 min
 <div class="prompt">Porque é que o código do <code>spectrum</code> não pode chamar uma bridge?</div>
 <div class="opts">
 <button>Porque o coordinator node também liga o <code>spectrum</code>.</button>
-<button>Porque o <code>spectrum</code> vive do lado do delegate.</button>
+<button>Porque o <code>spectrum</code> vive no render frontend.</button>
 <button>Porque as bridges só existem nos testes de integração.</button>
 <button>Porque o nvcc também o compila, e não vê as bridges.</button>
 </div>
-<div class="why">Da lição 3: os módulos de rendering são single-source, e ficam longe das bridges (ADR 0066).</div>
+<div class="why">Da lição 3: o render backend é single-source, e não alcança nenhuma bridge (ADR 0066).</div>
 </div>
 
 <h2>A ideia central: um path, quatro pontos do espectro</h2>
 <p>
 A luz é uma mistura de comprimentos de onda, e o que uma superfície faz à luz depende do comprimento de onda λ. A cor de um
 pixel é um integral sobre λ, e o path tracer estima-o como estima qualquer integral: sorteia comprimentos de onda
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/spectrum/wavelengths.h"><code>wavelengths.h</code></a>).
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/spectrum/wavelengths.h"><code>wavelengths.h</code></a>).
 </p>
 <p>
 Com um comprimento de onda por path, o brilho de um pixel assenta depressa e a cor devagar: um path a 450 nm não diz nada
@@ -72,7 +72,7 @@ e os quatro aproveitam-nas
 As cenas são autoradas em cores ACEScg, três números
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0007-spectral-rendering-from-acescg.md">ADR 0007</a>).
 O <em>uplift</em> transforma cada cor num espectro suave, entre 0 e 1, que devolve a mesma cor sob luz branca
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/spectrum/uplift.h"><code>uplift.h</code></a>).
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/spectrum/uplift.h"><code>uplift.h</code></a>).
 O path tracer lê esse espectro só nos quatro comprimentos de onda do path.
 </p>
 
@@ -95,7 +95,7 @@ densidade pode depender de λ: um metal colorido escolhe os seus lobos noutras p
 Dividir os quatro só pela densidade do herói daria <em>fireflies</em> coloridos: onde o herói quase nunca sorteia X, e outro
 comprimento de onda leva muita luz por ali, o quociente explode. Mas qualquer dos quatro podia ter sido o herói, com a mesma
 probabilidade. Por isso a densidade de X é a <strong>média das quatro</strong>
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/spectral_density.h"><code>spectral_density.h</code></a>):
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/density/spectral_density.h"><code>spectral_density.h</code></a>):
 </p>
 <pre><code>p(X) = (1/4) Σₖ p(X | λₖ)</code></pre>
 <p>Com as densidades 0, 2, 4 e 2, a média é 2. O primeiro comprimento de onda nunca sortearia X, mas divide por 2, não por 0.</p>
@@ -103,7 +103,7 @@ probabilidade. Por isso a densidade de X é a <strong>média das quatro</strong>
 <h2>Ao longo do path: os ratios</h2>
 <p>
 O mesmo herói conduz todos os vértices do path. A densidade do path inteiro é a média dos <em>produtos</em>, não o produto das
-médias (<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/hero_ratios.h"><code>hero_ratios.h</code></a>):
+médias (<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/density/hero_ratios.h"><code>hero_ratios.h</code></a>):
 </p>
 <pre><code>p(X₁ … Xₙ) = (1/4) Σₖ p(X₁ | λₖ) · … · p(Xₙ | λₖ)</code></pre>
 <p>
@@ -121,7 +121,7 @@ das médias daria 1,5 × 1,5 = 2,25, e o path sairia 11 % claro demais. Os ratio
 <h2>Até ao film: CIE XYZ</h2>
 <p>
 O film recebe os quatro já reduzidos a uma cor CIE XYZ, pelas curvas do observador CIE 1931
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/spectrum/observer.h"><code>observer.h</code></a>):
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/spectrum/observer.h"><code>observer.h</code></a>):
 <code>X ≈ (1/4) Σₖ L(λₖ) x̄(λₖ) / (k · p(λₖ))</code>, e Y e Z da mesma forma. Um só sample dá uma cor longe da certa; a média
 converge para ela.
 </p>
@@ -129,11 +129,11 @@ converge para ela.
 <h2>Onde vive no código</h2>
 <table>
 <tr><th>Passo</th><th>Ficheiro</th></tr>
-<tr><td>Sortear os quatro comprimentos de onda</td><td><code>include/umbra/spectrum/wavelengths.h</code></td></tr>
-<tr><td>Uma cor ACEScg feita espectro</td><td><code>include/umbra/spectrum/uplift.h</code></td></tr>
-<tr><td>As quatro densidades de um sample, e a sua média</td><td><code>include/umbra/sampling/spectral_density.h</code></td></tr>
-<tr><td>Os ratios de um path inteiro</td><td><code>include/umbra/sampling/hero_ratios.h</code></td></tr>
-<tr><td>A redução a CIE XYZ</td><td><code>include/umbra/spectrum/observer.h</code></td></tr>
+<tr><td>Sortear os quatro comprimentos de onda</td><td><code>include/umbra/render/backend/spectrum/wavelengths.h</code></td></tr>
+<tr><td>Uma cor ACEScg feita espectro</td><td><code>include/umbra/render/backend/spectrum/uplift.h</code></td></tr>
+<tr><td>As quatro densidades de um sample, e a sua média</td><td><code>include/umbra/render/backend/density/spectral_density.h</code></td></tr>
+<tr><td>Os ratios de um path inteiro</td><td><code>include/umbra/render/backend/density/hero_ratios.h</code></td></tr>
+<tr><td>A redução a CIE XYZ</td><td><code>include/umbra/render/backend/spectrum/observer.h</code></td></tr>
 </table>
 
 <h2>Exercício</h2>
@@ -209,7 +209,7 @@ comprimento de onda.</p>
 
 <div class="source">
 <strong>Fonte primária para ler a seguir:</strong>
-<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/hero_ratios.h"><code>hero_ratios.h</code></a>,
+<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/density/hero_ratios.h"><code>hero_ratios.h</code></a>,
 o bloco de comentário do início, com o exemplo dos 11 %. São 5 minutos. Para a teoria, o artigo de Wilkie et al.,
 <a href="https://doi.org/10.1111/cgf.12419">“Hero Wavelength Spectral Sampling”</a> (EGSR 2014).
 </div>

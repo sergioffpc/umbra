@@ -5,6 +5,10 @@ calls what" is superseded, since any module may call a dependency directly.
 ADR 0032 lists the modules there are today. The table below keeps the
 modules this decision drew.
 
+Revised by docs/adr/0075-modules-are-grouped-by-component.md, by name. A bridge
+is `umbra::base::bridge::<dep>` under `src/base/bridge/<dep>`. What a bridge
+holds does not change.
+
 Revised by #657. The errors of the GPU module and of the CUDA and OptiX
 bridges stay messages. But out of memory is told apart. A device that runs
 out of memory at its commit sits out the rest of the run

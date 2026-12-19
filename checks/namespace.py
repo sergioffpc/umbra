@@ -2,11 +2,17 @@
 # Copyright The Umbra Authors
 """The namespace matches the directory.
 
-The C++ files of a module declare their code in the module's namespace:
+The C++ files of a module declare their code in the module's namespace. A
+module's directory is its group's and its own, under include/umbra/, src/,
+tests/ and benchmarks/:
 
-- include/umbra/<module>/, src/<module>/, tests/<module>/ and
-  benchmarks/<module>/: umbra::<module>;
-- the same trees under ext/<dependency>/: umbra::ext::<dependency>.
+- <group>/<module>/: umbra::<group>::<module>, as umbra::base::core for
+  src/base/core/;
+- render/frontend/<module>/ and render/backend/<module>/:
+  umbra::render::frontend::<module> and umbra::render::backend::<module>;
+- base/bridge/<dependency>/: umbra::base::bridge::<dependency>;
+- a directory outside the groups, as movie/ or tests/end_to_end/:
+  umbra::<directory>.
 
 Every named namespace opened at file scope is that namespace or one nested in
 it. Anonymous namespaces are allowed. Files outside a module directory (apps/,
@@ -27,6 +33,19 @@ from checks import sources
 RULE = "namespace"
 
 MODULE_TREES = (("include", "umbra"), ("src",), ("tests",), ("benchmarks",))
+# The groups of modules, by the directories that lead to them. A group's
+# modules are the directories right under it. The longest match holds:
+# base/bridge/usd is a module of the bridges, not of base.
+GROUPS = (
+    ("base", "bridge"),
+    ("render", "backend"),
+    ("render", "frontend"),
+    ("base",),
+    ("contract",),
+    ("coordinator",),
+    ("device",),
+    ("network",),
+)
 # Comments, string and character literals, and preprocessor lines. The
 # validator blanks them out before it reads the namespaces and braces.
 NOISE = re.compile(
@@ -51,17 +70,22 @@ def expected_namespace(path: str) -> str | None:
         path: The file, relative to the repository root.
 
     Returns:
-        For example ``"umbra::core"`` for src/core/version.cc, or None when
-        the file is not in a module directory.
+        For example ``"umbra::base::core"`` for src/base/core/version.cc, or
+        None when the file is not in a module directory.
     """
     parts = pathlib.PurePosixPath(path).parts
     for tree in MODULE_TREES:
         if parts[: len(tree)] != tree:
             continue
-        module = parts[len(tree) : -1]
-        if module[:1] == ("ext",):
-            return "umbra::ext::" + module[1] if len(module) > 1 else None
-        return "umbra::" + module[0] if module else None
+        directories = parts[len(tree) : -1]
+        group = next(
+            (group for group in GROUPS if directories[: len(group)] == group),
+            (),
+        )
+        module = directories[: len(group) + 1]
+        if len(module) <= len(group):
+            return None
+        return "::".join(("umbra",) + module)
     return None
 
 

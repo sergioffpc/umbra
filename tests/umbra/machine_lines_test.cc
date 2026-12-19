@@ -32,22 +32,22 @@
 #include <vector>
 
 #include "figure_marks.h"
-#include "umbra/core/live_devices.h"
-#include "umbra/core/machine_sample.h"
-#include "umbra/core/quantity.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::umbra {
 namespace {
 
 using std::chrono::microseconds;
 using std::chrono::milliseconds;
-using ::umbra::core::CpuCounters;
-using ::umbra::core::DeviceMemory;
-using ::umbra::core::IoCounters;
-using ::umbra::core::LiveDevice;
-using ::umbra::core::MachineSample;
-using ::umbra::core::MemoryCounters;
-using ::umbra::core::Slowdown;
+using ::umbra::base::machine::CpuCounters;
+using ::umbra::base::machine::DeviceMemory;
+using ::umbra::base::machine::IoCounters;
+using ::umbra::base::machine::LiveDevice;
+using ::umbra::base::machine::MachineSample;
+using ::umbra::base::machine::MemoryCounters;
+using ::umbra::base::machine::Slowdown;
 using ::umbra::diagnostics::FigureMarks;
 using ::umbra::diagnostics::IsNaturallyBefore;
 using ::umbra::diagnostics::Marked;
@@ -88,7 +88,9 @@ const Clock::time_point kStart = Clock::time_point(std::chrono::hours(1));
 // Counters of `in` and `out` bytes, blocked for `blocked`.
 IoCounters Io(std::uint64_t in, std::uint64_t out,
               std::optional<microseconds> blocked = std::nullopt) {
-  return {.in = core::Bytes(in), .out = core::Bytes(out), .blocked = blocked};
+  return {.in = base::quantity::Bytes(in),
+          .out = base::quantity::Bytes(out),
+          .blocked = blocked};
 }
 
 // A sample at `after` past kStart, with no counters.
@@ -242,8 +244,8 @@ CpuCounters Cpu(microseconds usage, std::optional<double> cpus,
 // A cgroup that holds `held` bytes of `limit`, stalled for `stalled`.
 MemoryCounters Memory(std::uint64_t held, std::uint64_t limit,
                       std::optional<microseconds> stalled) {
-  return {.held = core::Bytes(held),
-          .limit = core::Bytes(limit),
+  return {.held = base::quantity::Bytes(held),
+          .limit = base::quantity::Bytes(limit),
           .stalled = stalled};
 }
 
@@ -380,8 +382,8 @@ SampleWindow DevicesWindow(const std::vector<LiveDevice>& before,
     for (const LiveDevice& earlier : before) {
       if (earlier.node_number == device.node_number &&
           earlier.named.device == device.named.device) {
-        device.before = core::HeardWait{.waited = earlier.named.figures.waited,
-                                        .heard = earlier.heard};
+        device.before = base::machine::HeardWait{
+            .waited = earlier.named.figures.waited, .heard = earlier.heard};
       }
     }
   }
@@ -396,13 +398,13 @@ SampleWindow DevicesWindow(const std::vector<LiveDevice>& before,
 TEST(DeviceLines, ShowsEachDevicesShareWaitedMemoryAndSlowdown) {
   LiveDevice cpu =
       Device("render-01", 1, "cpu1", milliseconds(1000), milliseconds(530));
-  cpu.named.figures.memory_used = core::Bytes(62);
-  cpu.named.figures.memory_total = core::Bytes(100);
+  cpu.named.figures.memory_used = base::quantity::Bytes(62);
+  cpu.named.figures.memory_total = base::quantity::Bytes(100);
   cpu.named.figures.slowdown = Slowdown::kThermal;
   LiveDevice gpu =
       Device("render-02", 2, "gpu0", milliseconds(1000), milliseconds(980));
-  gpu.named.figures.memory_used = core::Bytes(29);
-  gpu.named.figures.memory_total = core::Bytes(100);
+  gpu.named.figures.memory_used = base::quantity::Bytes(29);
+  gpu.named.figures.memory_total = base::quantity::Bytes(100);
   gpu.named.figures.slowdown = Slowdown::kNone;
   const SampleWindow window = DevicesWindow(
       {Device("render-01", 1, "cpu1", milliseconds(0), milliseconds(500)),
@@ -544,8 +546,8 @@ LiveDevice Gpu(std::string_view node, std::string_view device,
   gpu.named.figures.busy = busy;
   gpu.named.figures.throttled = throttled;
   gpu.named.figures.others = others;
-  gpu.named.figures.memory_used = core::Bytes(used);
-  gpu.named.figures.memory_total = core::Bytes(100);
+  gpu.named.figures.memory_used = base::quantity::Bytes(used);
+  gpu.named.figures.memory_total = base::quantity::Bytes(100);
   return gpu;
 }
 

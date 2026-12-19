@@ -8,7 +8,7 @@
 # thread stacks (stack_trace.h); umbra links nothing else of Abseil.
 find_package(absl CONFIG REQUIRED)
 
-# How umbra presents the diagnostics core reports: the log's lines, the
+# How umbra presents the diagnostics base reports: the log's lines, the
 # progress lines and the stderr writer they share
 # (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md). A
 # library of its own, so that tests/umbra/ checks the presentation.
@@ -18,7 +18,12 @@ add_library(umbra_app_diagnostics STATIC figure_marks.cc log_output.cc
                                          stderr_output.cc)
 target_include_directories(umbra_app_diagnostics PUBLIC
                            "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(umbra_app_diagnostics PUBLIC umbra::core)
+target_link_libraries(umbra_app_diagnostics PUBLIC
+                      umbra::base::core
+                      umbra::base::diagnostic
+                      umbra::base::machine
+                      umbra::base::quantity
+                      umbra::base::thread)
 umbra_apply_settings(umbra_app_diagnostics)
 
 # How `umbra stats` reads a run's stats files and lays out their figures
@@ -29,9 +34,12 @@ add_library(umbra_app_stats STATIC stats_compare.cc stats_fields.cc stats_files.
                                    stats_view.cc)
 target_include_directories(umbra_app_stats PUBLIC
                            "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(umbra_app_stats PUBLIC umbra::core umbra::coordinator
-                                             umbra::render
-                                             umbra::ext::json)
+target_link_libraries(umbra_app_stats PUBLIC
+                      umbra::base::bridge::json
+                      umbra::base::core
+                      umbra::base::diagnostic
+                      umbra::contract::metric
+                      umbra::coordinator::run)
 umbra_apply_settings(umbra_app_stats)
 
 umbra_add_executable(umbra
@@ -47,12 +55,22 @@ umbra_add_executable(umbra
                              frames.cc movies.cc node_stage.cc
                              stack_trace.cc stats_report.cc tev.cc
                              thread_stacks.cc
-                     DEPENDS core cluster coordinator delegate device device::cpu
-                             device::gpu discovery movie remote render resume
-                             ext::mdns ext::ocio
-                             ext::oidn ext::oiio ext::openvdb ext::opensubdiv
-                             ext::embree ext::usd ext::osl ext::json
-                             ext::ffmpeg)
+                     DEPENDS base::bridge::embree base::bridge::ffmpeg
+                             base::bridge::json base::bridge::mdns
+                             base::bridge::ocio base::bridge::oidn
+                             base::bridge::oiio base::bridge::opensubdiv
+                             base::bridge::openvdb base::bridge::osl
+                             base::bridge::sodium base::bridge::usd base::core
+                             base::diagnostic base::machine base::quantity
+                             base::thread contract::metric contract::pass
+                             contract::product contract::provenance
+                             coordinator::checkpoint coordinator::directory
+                             coordinator::image coordinator::run device::cpu
+                             device::gpu device::pipeline movie
+                             network::discovery network::protocol
+                             network::service network::transport
+                             render::frontend::delegate
+                             render::frontend::session)
 # The CPU check runs before anything else, on any CPU of the target
 # (cpu_check.cc): the last -march wins over the one of every
 # build.

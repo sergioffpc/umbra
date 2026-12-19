@@ -5,7 +5,7 @@
 // (docs/adr/0013-devices-render-from-their-own-memory.md). The device holds
 // its copies of the prims, the BVHs built from them, and the TLAS that
 // instances them. It keeps them in the memory of its NUMA node, in the
-// tables by id of include/umbra/device/id_table.h.
+// tables by id of include/umbra/device/memory/id_table.h.
 //
 // The BVHs are the two levels that a ray traces (src/device/cpu/trace.h):
 //
@@ -24,14 +24,14 @@
 
 #include "bvh.h"
 #include "copies.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/accel_update.h"
-#include "umbra/device/color.h"
-#include "umbra/device/id_table.h"
-#include "umbra/device/render_data.h"
-#include "umbra/ext/embree/owners.h"
-#include "umbra/light/emitter.h"
-#include "umbra/light/light_shapes.h"
+#include "umbra/base/bridge/embree/owners.h"
+#include "umbra/base/colorimetry/color.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/contract/prim/render_data.h"
+#include "umbra/device/memory/accel_update.h"
+#include "umbra/device/memory/id_table.h"
+#include "umbra/render/backend/light/emitter.h"
+#include "umbra/render/backend/light/light_shapes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -42,16 +42,16 @@ struct PrototypeRecord {
   // The device's own copy, in the node's memory. The BVH reads it.
   PrototypeCopy copy;
   // The BLAS of the prototype's triangles, in object space.
-  ext::embree::Scene bvh;
+  base::bridge::embree::Scene bvh;
   // How the BVH was built. It is static until the prototype's points first
-  // change, and refittable after that (device::PlanAccelUpdate).
+  // change, and refittable after that (memory::PlanAccelUpdate).
   BvhKind kind = BvhKind::kStatic;
-  // The refits in a row since the BVH was built, up to device::kMaxRefits.
+  // The refits in a row since the BVH was built, up to memory::kMaxRefits.
   // Each refit loosens the BVH's boxes.
   int refits = 0;
   // What the last commit did to the BVH. It is none when that commit added
   // the prototype, and so built the BVH.
-  std::optional<device::AccelUpdate> event;
+  std::optional<memory::AccelUpdate> event;
 };
 
 // A light held: its copy and, when rays meet the light, its shape. The
@@ -59,44 +59,49 @@ struct PrototypeRecord {
 // holds the record keeps the shape there.
 struct LightRecord {
   // The device's own copy of the light.
-  Copy<device::Light> copy;
+  Copy<contract::prim::Light> copy;
   // The light's shape in light space, in meters. It is none for a distant
   // light, a dome or a portal, which no ray meets.
-  std::optional<light::LightShape> shape;
+  std::optional<render::backend::light::LightShape> shape;
   // The BLAS of the light's one user primitive. Null without a shape.
-  ext::embree::Scene bvh;
+  base::bridge::embree::Scene bvh;
 };
 
 // Everything a CPU device holds of the commits, each kind by its dense id.
 struct Held {
   // Every prototype, with its BVH.
-  device::IdTable<PrototypeRecord, device::PrototypeId> prototypes;
+  memory::IdTable<PrototypeRecord, contract::prim::PrototypeId> prototypes;
   // Every light, with the BVH of its shape when it has one.
-  device::IdTable<LightRecord, device::LightId> lights;
+  memory::IdTable<LightRecord, contract::prim::LightId> lights;
   // Every camera, from which a render makes its camera model.
-  device::IdTable<Copy<device::Camera>, device::CameraId> cameras;
+  memory::IdTable<Copy<contract::prim::Camera>, contract::prim::CameraId>
+      cameras;
   // Every material network, as the change set gives it. The render reads
   // the networks' base colors, below.
-  device::IdTable<Copy<device::MaterialNetwork>, device::MaterialId> materials;
+  memory::IdTable<Copy<contract::prim::MaterialNetwork>,
+                  contract::prim::MaterialId>
+      materials;
   // The base color of each material, by material id, resolved at every
-  // commit (include/umbra/material/base_color.h). An id that no material
-  // holds has the fallback material's.
-  std::vector<device::Color> base_colors;
+  // commit (include/umbra/render/backend/material/base_color.h). An id that no
+  // material holds has the fallback material's.
+  std::vector<base::colorimetry::Color> base_colors;
   // The color of each light, by light id. A ray that meets the light's
   // shape takes it as its albedo. An id that no light holds has black.
-  std::vector<device::Color> light_colors;
+  std::vector<base::colorimetry::Color> light_colors;
   // Every texture, by file and color space. The render reads none.
-  device::IdTable<Copy<device::Texture>, device::TextureId> textures;
+  memory::IdTable<Copy<contract::prim::Texture>, contract::prim::TextureId>
+      textures;
   // The TLAS that instances every prototype's and shaped light's BVH,
   // rebuilt at every commit. It is null before the first commit, and after
   // a commit failed.
-  ext::embree::Scene top;
+  base::bridge::embree::Scene top;
   // What each instance of `top` places, by instance id.
   std::vector<Placement> placements;
-  // The lights the render samples (include/umbra/light/emitter.h). There is
-  // one emitter per instance of a light with a shape, with the probability
-  // of choosing it. Remade with `top` at every commit.
-  light::EmitterArrays emitters;
+  // The lights the render samples
+  // (include/umbra/render/backend/light/emitter.h). There is one emitter per
+  // instance of a light with a shape, with the probability of choosing it.
+  // Remade with `top` at every commit.
+  render::backend::light::EmitterArrays emitters;
 };
 
 }  // namespace umbra::device::cpu::internal

@@ -14,7 +14,7 @@
 //
 // The copy of a prototype is split by the groups of members an update
 // replaces. So an update of its points copies only its points. See
-// include/umbra/device/change_set.h for the change flags.
+// include/umbra/contract/prim/change_set.h for the change flags.
 //
 // The copies are the one place a CPU device allocates through an arena of
 // its own. This ADR says why, and why nowhere else:
@@ -32,9 +32,9 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/core/safety.h"
-#include "umbra/device/change_set.h"
-#include "umbra/device/render_data.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -150,7 +150,7 @@ class UMBRA_OWNER Storage {
   template <typename T>
   [[nodiscard]] std::span<T> Array(std::size_t count) {
     static_assert(std::is_trivially_destructible_v<T>);
-    static_assert(alignof(T) <= device::kBufferAlignment);
+    static_assert(alignof(T) <= contract::prim::kBufferAlignment);
     const std::span<std::byte> bytes = Bytes(count * sizeof(T));
     // SAFETY: Bytes gives count * sizeof(T) bytes that no other array
     // holds, at a multiple of kBufferAlignment, which alignof(T) divides.
@@ -181,7 +181,7 @@ class UMBRA_OWNER Storage {
 // replaces together.
 struct PrototypeCopy {
   // The prototype. Its spans point into the storages below.
-  device::Prototype view;
+  contract::prim::Prototype view;
   // The prototype's path.
   Storage path;
   // kPlacement: its instances.
@@ -211,26 +211,27 @@ struct Copy {
 
 // Copies `prototype` into `copy`, every member. Returns the bytes it
 // copied.
-std::uint64_t CopyPrototype(const device::Prototype& prototype,
+std::uint64_t CopyPrototype(const contract::prim::Prototype& prototype,
                             PrototypeCopy& copy);
 
 // Applies `updated` to `copy`. It copies the members the flags name, and
 // keeps the others. Returns the bytes it copied.
-std::uint64_t UpdatePrototype(const device::UpdatedPrototype& updated,
+std::uint64_t UpdatePrototype(const contract::prim::UpdatedPrototype& updated,
                               PrototypeCopy& copy);
 
 // Return copies of a light, a camera, a material network and a texture. The
 // arrays and strings they point to are copied into `storage`. `storage` must
 // outlive the copy.
-[[nodiscard]] device::Light CopyOf(const device::Light& light,
-                                   Storage& storage UMBRA_LIFETIMEBOUND);
-[[nodiscard]] device::Camera CopyOf(const device::Camera& camera,
-                                    Storage& storage UMBRA_LIFETIMEBOUND);
-[[nodiscard]] device::MaterialNetwork CopyOf(
-    const device::MaterialNetwork& material,
+[[nodiscard]] contract::prim::Light CopyOf(
+    const contract::prim::Light& light, Storage& storage UMBRA_LIFETIMEBOUND);
+[[nodiscard]] contract::prim::Camera CopyOf(
+    const contract::prim::Camera& camera, Storage& storage UMBRA_LIFETIMEBOUND);
+[[nodiscard]] contract::prim::MaterialNetwork CopyOf(
+    const contract::prim::MaterialNetwork& material,
     Storage& storage UMBRA_LIFETIMEBOUND);
-[[nodiscard]] device::Texture CopyOf(const device::Texture& texture,
-                                     Storage& storage UMBRA_LIFETIMEBOUND);
+[[nodiscard]] contract::prim::Texture CopyOf(
+    const contract::prim::Texture& texture,
+    Storage& storage UMBRA_LIFETIMEBOUND);
 
 }  // namespace umbra::device::cpu::internal
 

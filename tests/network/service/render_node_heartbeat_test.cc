@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests a render node's heartbeats
+// (include/umbra/network/service/render_node.h). Every second of its clock, a
+// render node sends its coordinator node a heartbeat. The heartbeat says how
+// many passes the devices have finished of each product of the current frame.
+// The counts are cumulative. So the coordinator node's progress moves between
+// two partial films.
+//
+// The test scripts the coordinator node. The render node's stage renders
+// nothing. Its one device takes the passes of the first product from its
+// feed, batch by batch, as a device's loop does.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "in_memory_transport.h"
+#include "umbra/base/core/error.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/network/protocol/liveness.h"
+#include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/render_node.h"
+#include "umbra/network/transport/connection.h"
+#include "umbra/network/transport/message.h"
+#include "umbra/network/transport/transport.h"
+
+namespace umbra::network::service {
+namespace {
+
+using ::umbra::network::transport::MessageKind;
+using ::umbra::network::transport::ReceiveStatus;
+
+// The number of passes of the frame's one product.
+constexpr std::uint32_t kPasses = 4;
+
+// A clock that moves on by one second at each read. So the heartbeat's
+// thread finds a beat due each time it looks.
+class SteppedClock {
+ public:
+  // Returns this clock as a Clock. This clock outlives the Clock.
+  [[nodiscard]] protocol::Clock AsClock() {
+    return [this] {
+      return std::chrono::steady_clock::time_point(
+          std::chrono::seconds(steps_.fetch_add(1)));
+    };
+  }
+
+ private:
+  // The number of reads so far, which is the seconds since its epoch.
+  std::atomic<std::int64_t> steps_{0};
+};
+
+// A stage of one product, /beauty, that renders nothing. Its device takes
+// every pass of the product from the feed that its sync took. It takes one
+// pass per batch, until the feed ends.
+class TakingStage final : public NodeStage {
+ public:
+  explicit TakingStage(contract::pass::ProductPasses& passes)
+      : passes_(&passes) {}
+
+  std::expected<contract::provenance::StageIdentity, base::core::Error>
+  Identity() const override {
+    return contract::provenance::StageIdentity{};
+  }
+
+  std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
+      std::uint32_t /*number*/, std::optional<double> /*time_code*/) override {
+    feed_ = passes_->FeedOf(0);
+    return std::vector<std::string>{"/beauty"};
+  }
+
+  std::expected<std::vector<protocol::DeviceCommit>, base::core::Error>
+  CommitFrame() override {
+    return std::vector<protocol::DeviceCommit>{{}};
+  }
+
+  std::expected<void, base::core::Error> FinishFrame() override {
+    if (feed_ == nullptr) {
+      return std::unexpected(
+          base::core::Error(base::core::ErrorCode::kInternal, "no feed"));
+    }
+    contract::pass::PassCounter counter(kPasses, *feed_);
+    contract::pass::BatchLog unrecorded;
+    return counter.ForEachBatch(
+        contract::pass::BatchSize::Fixed(1), unrecorded,
+        [](contract::film::PassBatch)
+            -> std::expected<void, base::core::Error> { return {}; });
+  }
+
+ private:
+  contract::pass::ProductPasses* passes_;
+  // The feed of the product synced last; null before the first sync.
+  contract::pass::PassFeed* UMBRA_NULLABLE feed_ = nullptr;
+};
+
+// Returns the next message on `connection` within 10 s. It returns kNone
+// when no message comes, or when the connection closes.
+transport::Received Next(transport::Connection& connection) {
+  const auto until =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (std::chrono::steady_clock::now() < until) {
+    auto received = connection.Receive(std::chrono::milliseconds(10));
+    if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+      break;
+    }
+    if (received->status == ReceiveStatus::kMessage) {
+      return *received;
+    }
+  }
+  ADD_FAILURE() << "no message";
+  return {};
+}
+
+// A heartbeat says the passes that the devices have finished so far. The
+// render node gets all 4 passes of its product in one block. The counts
+// it sends never fall, and the last one holds all 4 passes.
+TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Link link{
+      .session = 1, .peer = {}, .control = std::move(pair.render_node)};
+  SteppedClock clock;
+  RunEnd end = RunEnd::kCoordinatorNodeLost;
+  std::thread serving([&] {
+    end = ServeRun(
+        link,
+        {.host = "render-01",
+         .devices = {{.name = "cpu0",
+                      .kind = contract::metric::DeviceKind::kCpu,
+                      .memory_bytes = 0}}},
+        [](std::string_view, std::string_view,
+           contract::pass::ProductPasses& passes)
+            -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
+          return std::make_unique<TakingStage>(passes);
+        },
+        clock.AsClock());
+  });
+  transport::Connection& coordinator_node = *pair.coordinator_node;
+  ASSERT_TRUE(protocol::Send(coordinator_node,
+                             protocol::RunMessage{.scene = "scene.usda",
+                                                  .settings = "/Render/final",
+                                                  .time_codes = {std::nullopt},
+                                                  .current_frame = 0})
+                  .has_value());
+
+  // The coordinator node accepts the render node's join and announces the
+  // frame. At the first block request, the coordinator node sends every pass of
+  // the product in one block. Then it sends the empty block that ends the
+  // feed.
+  std::vector<std::uint32_t> heard;
+  bool joined = false;
+  bool handed = false;
+  while (heard.empty() || heard.back() < kPasses) {
+    const transport::Received received = Next(coordinator_node);
+    if (received.kind == MessageKind::kNone) {
+      break;
+    }
+    if (received.kind == MessageKind::kJoin && !joined) {
+      joined = true;
+      ASSERT_TRUE(
+          coordinator_node.Send(MessageKind::kAccepted, {}).has_value());
+      ASSERT_TRUE(protocol::Send(
+                      coordinator_node,
+                      protocol::FrameAnnouncement{
+                          .frame = 0, .time_code = {}, .products = {"/beauty"}})
+                      .has_value());
+    } else if (received.kind == MessageKind::kBlockRequest && !handed) {
+      handed = true;
+      const protocol::ProductFrame product{.frame = 0, .product = 0};
+      ASSERT_TRUE(
+          protocol::Send(coordinator_node,
+                         protocol::PassBlock{
+                             .product = product,
+                             .passes = {.first = 0, .end = kPasses},
+                             .film_interval = protocol::kFirstFilmInterval})
+              .has_value());
+      ASSERT_TRUE(
+          protocol::Send(coordinator_node,
+                         protocol::PassBlock{
+                             .product = product,
+                             .passes = {.first = 0, .end = 0},
+                             .film_interval = protocol::kFirstFilmInterval})
+              .has_value());
+    } else if (received.kind == MessageKind::kHeartbeat) {
+      const auto beat = protocol::ReadHeartbeat(received.payload);
+      ASSERT_TRUE(beat.has_value()) << beat.error().message();
+      EXPECT_EQ(beat->frame, 0U);
+      // Once the frame has begun, a heartbeat holds one count per product.
+      if (!beat->finished.empty()) {
+        ASSERT_EQ(beat->finished.size(), 1U);
+        heard.push_back(beat->finished.front());
+      }
+    }
+  }
+  ASSERT_TRUE(coordinator_node.Send(MessageKind::kEnd, {}).has_value());
+  // The render node sends its figures, then waits for the coordinator node to
+  // close.
+  coordinator_node.Close();
+  serving.join();
+  EXPECT_EQ(end, RunEnd::kRunEnded);
+
+  // No count is fewer than the count before. The last count holds every
+  // pass, so no count holds more than the product's passes.
+  ASSERT_FALSE(heard.empty());
+  EXPECT_TRUE(std::ranges::is_sorted(heard));
+  EXPECT_EQ(heard.back(), kPasses);
+}
+
+}  // namespace
+}  // namespace umbra::network::service

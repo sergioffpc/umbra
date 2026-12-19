@@ -52,18 +52,19 @@
 
 <h2 id="modules">The modules <span class="aside">· <a href="../lessons/0003-the-module-map.html">lesson 3</a></span></h2>
 <table>
-<tr><th>Layer</th><th>Modules</th></tr>
+<tr><th>Group</th><th>Modules</th></tr>
 <tr><td>Application</td><td><code>apps/umbra</code></td></tr>
-<tr><td>Coordinator node</td><td><code>coordinator node</code>, <code>resume</code>, <code>discovery</code>, <code>movie</code></td></tr>
-<tr><td>Render node</td><td><code>delegate</code>, <code>remote</code></td></tr>
-<tr><td>Shared</td><td><code>render</code>, <code>cluster</code></td></tr>
-<tr><td>Backends</td><td><code>device/cpu</code>, <code>device/gpu</code></td></tr>
-<tr><td>Single-source rendering</td><td><code>sampling</code>, <code>spectrum</code>, <code>camera</code>, <code>film</code>, <code>light</code>, <code>material</code>, <code>integrator</code></td></tr>
-<tr><td>Contract</td><td><code>device</code></td></tr>
-<tr><td>Bridges</td><td><code>ext::*</code></td></tr>
-<tr><td>Foundation</td><td><code>core</code>, <code>math</code></td></tr>
+<tr><td><code>render/frontend</code></td><td><code>delegate</code>, <code>subdivision</code>, <code>ies</code>, <code>scene</code>, <code>commit</code>, <code>session</code></td></tr>
+<tr><td><code>device</code></td><td><code>validation</code>, <code>memory</code>, <code>pipeline</code>, and the device backends <code>cpu</code>, <code>gpu</code></td></tr>
+<tr><td><code>render/backend</code>, single-source</td><td><code>sampler</code>, <code>density</code>, <code>spectrum</code>, <code>camera</code>, <code>pixel</code>, <code>light</code>, <code>material</code>, <code>integrator</code></td></tr>
+<tr><td><code>coordinator</code></td><td><code>run</code>, <code>checkpoint</code>, <code>directory</code>, <code>image</code></td></tr>
+<tr><td><code>network</code></td><td><code>protocol</code>, <code>service</code>, <code>transport</code>, <code>discovery</code></td></tr>
+<tr><td><code>contract</code></td><td><code>product</code>, <code>film</code>, <code>pass</code>, <code>metric</code>, <code>provenance</code>, <code>prim</code></td></tr>
+<tr><td><code>base</code></td><td><code>core</code>, <code>quantity</code>, <code>diagnostic</code>, <code>machine</code>, <code>thread</code>, <code>math</code>, <code>colorimetry</code>, <code>bridge::*</code></td></tr>
+<tr><td>A module of its own</td><td><code>movie</code></td></tr>
 </table>
-<p>Rules (<code>forge lint --only modules</code>): no cycles; no OpenUSD below the delegate; the coordinator node reaches neither Hydra, the delegate, the backends nor rendering; delegate and remote do not know each other (the app connects them); <code>device</code> and rendering do not reach the bridges, and rendering does not reach the backends; <code>math</code> uses only Imath and <code>core</code>.</p>
+<p>A render node runs <code>network</code>, <code>render</code> and <code>device</code>; the coordinator node runs <code>network</code> and <code>coordinator</code>; both run <code>contract</code> and <code>base</code>. The module <code>run</code> is the coordinator node.</p>
+<p>Rules (<code>forge lint --only modules</code>): no cycles; a module reaches its own group and the groups under it: <code>render/frontend</code> over <code>device</code> over <code>render/backend</code>, <code>coordinator</code> over <code>network</code>, all over <code>contract</code> over <code>base</code>, <code>movie</code> on <code>base</code> alone; <code>network</code> and <code>coordinator</code> include nothing of <code>render</code> or <code>device</code>; Hydra lies in the render frontend alone (<code>delegate</code>, <code>commit</code>, <code>session</code>); OpenUSD lies under the render frontend, <code>bridge::usd</code> and <code>run</code>; the render backend, <code>film</code>, <code>pass</code>, <code>prim</code>, <code>product</code>, <code>validation</code> and <code>memory</code> reach no bridge; a bridge depends on <code>base</code> alone, and no other module of <code>base</code> reaches a bridge; <code>math</code> depends on Imath, <code>core</code> and <code>quantity</code> alone; the render frontend and <code>network</code> do not know each other (the app wires them).</p>
 
 <h2 id="path-tracer">The path tracer <span class="aside">· <a href="../lessons/0004-the-path-tracer.html">lesson 4</a></span></h2>
 <p>A sample is one random path from the camera. Each sample divides what it finds by the density it was drawn with, <code>f/p</code>; the mean converges to the image.</p>
@@ -121,11 +122,12 @@
 <tr><td>Devices render from their own memory, fed a change set at each commit</td><td>0013</td></tr>
 <tr><td>Subdivision surfaces are diced in the sync</td><td>0016</td></tr>
 <tr><td>Frames one after another; the render node syncs one ahead</td><td>0036</td></tr>
+<tr><td>Modules are grouped by component; a group includes only the groups under it</td><td>0075</td></tr>
 <tr><td>Single-source rendering lives apart from the devices</td><td>0066</td></tr>
 <tr><td>Only the render node renders</td><td>0035</td></tr>
 <tr><td>One TCP connection per render node, local or remote; fork before threads</td><td>0037</td></tr>
 <tr><td>Frames in sample passes from one counter; batches of ≈ 100 ms</td><td>0021</td></tr>
-<tr><td>The coordinator chooses each render node's T (1–60 s)</td><td>0040</td></tr>
+<tr><td>The coordinator node chooses each render node's T (1–60 s)</td><td>0040</td></tr>
 <tr><td>A path tracer in single-source stages; unidirectional, with NEE and MIS</td><td>0011, 0068</td></tr>
 <tr><td>CPU and GPU share the math, and each has its own control flow</td><td>0071</td></tr>
 <tr><td>Four wavelengths per path, led by a hero</td><td>0050</td></tr>

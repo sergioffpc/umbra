@@ -1,0 +1,578 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests the messages of a render node's run as they cross a connection
+// (include/umbra/network/protocol/protocol.h). The tests check three
+// properties:
+//
+// - each message reads back as it was sent;
+// - a partial film's planes arrive as one stream of floats in the film's
+//   order, however its chunks cut them;
+// - a payload of the wrong length is refused, not read as something else.
+
+#include "umbra/network/protocol/protocol.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "in_memory_transport.h"
+#include "send_film.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/machine/file_system.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/math/projection.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/product/frame_parameters.h"
+#include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/network/transport/connection.h"
+#include "umbra/network/transport/message.h"
+
+namespace umbra::network::protocol {
+namespace {
+
+using ::umbra::network::transport::MessageKind;
+using ::umbra::network::transport::ReceiveStatus;
+
+// Returns the payload of the next message on `connection`. The message
+// must be of `kind`.
+std::vector<std::byte> Next(transport::Connection& connection,
+                            MessageKind kind) {
+  const auto received = connection.Receive(std::chrono::milliseconds(0));
+  EXPECT_TRUE(received.has_value());
+  if (!received.has_value()) {
+    return {};
+  }
+  EXPECT_EQ(received->status, ReceiveStatus::kMessage);
+  EXPECT_EQ(received->kind, kind);
+  return {received->payload.begin(), received->payload.end()};
+}
+
+// A run message reads back as sent. Its scene, settings, time codes and
+// current frame all arrive, an absent time code included.
+TEST(ProtocolTest, ARunReadsBackAsSent) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  const RunMessage sent{
+      .scene = "/shots/010/scene.usda",
+      .settings = "/Render/final",
+      .time_codes = {std::nullopt, 1001.0, 1001.5},
+      .current_frame = 2,
+  };
+  ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
+
+  const auto run = ReadRun(Next(*pair.render_node, MessageKind::kRun));
+  ASSERT_TRUE(run.has_value()) << run.error().message();
+  EXPECT_EQ(run->scene, sent.scene);
+  EXPECT_EQ(run->settings, sent.settings);
+  EXPECT_EQ(run->time_codes, sent.time_codes);
+  EXPECT_EQ(run->current_frame, 2U);
+}
+
+// A join reads back with its devices and its stage identity. A render
+// node of a CPU and a GPU joins with two layers and an OpenColorIO config.
+// The host, the devices, the layers' digests and the load time arrive.
+TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.render_node,
+           NodeJoin{
+               .host = "render-02",
+               .devices = {{.name = "cpu0",
+                            .kind = contract::metric::DeviceKind::kCpu,
+                            .memory_bytes = 64},
+                           {.name = "gpu0",
+                            .kind = contract::metric::DeviceKind::kGpu,
+                            .memory_bytes = 24}},
+               .identity =
+                   {.layers = {{.identifier = "/shots/a.usda", .sha1 = "aaaa"},
+                               {.identifier = "anon:0x1", .sha1 = "bbbb"}},
+                    .color_config = {.source = "/ocio/config.ocio",
+                                     .sha1 = "cccc"}},
+               .load_time = std::chrono::milliseconds(1500),
+           })
+          .has_value());
+
+  const auto join = ReadJoin(Next(*pair.coordinator_node, MessageKind::kJoin));
+  ASSERT_TRUE(join.has_value()) << join.error().message();
+  EXPECT_EQ(join->host, "render-02");
+  ASSERT_EQ(join->devices.size(), 2U);
+  EXPECT_EQ(join->devices.at(1).name, "gpu0");
+  EXPECT_EQ(join->devices.at(1).kind, contract::metric::DeviceKind::kGpu);
+  EXPECT_EQ(join->devices.at(1).memory_bytes, 24U);
+  ASSERT_EQ(join->identity.layers.size(), 2U);
+  EXPECT_EQ(join->identity.layers.at(1).identifier, "anon:0x1");
+  EXPECT_EQ(join->identity.layers.at(1).sha1, "bbbb");
+  EXPECT_EQ(join->identity.color_config.source, "/ocio/config.ocio");
+  EXPECT_EQ(join->identity.color_config.sha1, "cccc");
+  EXPECT_EQ(join->load_time, std::chrono::milliseconds(1500));
+}
+
+// A partial film is granted for its product frame. The render node says
+// that the film of frame 4, product 2, is ready. The coordinator node's grant
+// names the same product frame.
+TEST(ProtocolTest, AFilmIsGrantedForItsProductFrame) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  const ProductFrame product{.frame = 4, .product = 2};
+  ASSERT_TRUE(
+      Send(*pair.render_node, FilmReady{.product = product}).has_value());
+  const auto ready =
+      ReadFilmReady(Next(*pair.coordinator_node, MessageKind::kFilmReady));
+  ASSERT_TRUE(ready.has_value()) << ready.error().message();
+  EXPECT_EQ(ready->product, product);
+
+  ASSERT_TRUE(
+      Send(*pair.coordinator_node, FilmGrant{.product = product}).has_value());
+  const auto grant =
+      ReadFilmGrant(Next(*pair.render_node, MessageKind::kFilmSend));
+  ASSERT_TRUE(grant.has_value()) << grant.error().message();
+  EXPECT_EQ(grant->product, product);
+}
+
+// A commit carries each device's fit and each product's view. One device
+// fits the frame and one sits it out. The view's transforms and pixel
+// aspect ratio read back as sent.
+TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  const auto world_to_camera =
+      base::math::Transformd<base::math::World,
+                             base::math::Camera>::Translation(0.0, 0.0, -4.0);
+  // The translation, with its first row scaled by 2.5.
+  const std::array<double, 16> numbers{
+      2.5, 0.0, 0.0,  0.0,  //
+      0.0, 1.0, 0.0,  0.0,  //
+      0.0, 0.0, 1.0,  0.0,  //
+      0.0, 0.0, -4.0, 1.0,
+  };
+  const auto world_to_ndc =
+      base::math::Projectiond<base::math::World>::FromRows(numbers);
+  const CommittedFrame sent{
+      .frame = 2,
+      .devices = {{.fit = DeviceFit::kFits, .held_bytes = 4096},
+                  {.fit = DeviceFit::kSatOut, .held_bytes = 0}},
+      .views = {{.world_to_camera = world_to_camera,
+                 .world_to_ndc = world_to_ndc,
+                 .file_pixel_aspect_ratio = 1.25F}},
+  };
+  ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
+
+  const auto committed =
+      ReadCommitted(Next(*pair.coordinator_node, MessageKind::kCommitted));
+  ASSERT_TRUE(committed.has_value()) << committed.error().message();
+  EXPECT_EQ(committed->frame, 2U);
+  ASSERT_EQ(committed->devices.size(), 2U);
+  EXPECT_EQ(committed->devices.at(0).held_bytes, 4096U);
+  EXPECT_EQ(committed->devices.at(1).fit, DeviceFit::kSatOut);
+  ASSERT_EQ(committed->views.size(), 1U);
+  EXPECT_EQ(committed->views.at(0).world_to_camera, world_to_camera);
+  EXPECT_EQ(committed->views.at(0).world_to_ndc, world_to_ndc);
+  EXPECT_EQ(committed->views.at(0).file_pixel_aspect_ratio, 1.25F);
+}
+
+// A heartbeat carries the passes finished of each product of its frame.
+// The counts 12, 0 and 5 of frame 3 read back in order.
+TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.render_node,
+           NodeHeartbeat{.frame = 3, .finished = {12, 0, 5}, .devices = {}})
+          .has_value());
+  const auto beat =
+      ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
+  ASSERT_TRUE(beat.has_value()) << beat.error().message();
+  EXPECT_EQ(beat->frame, 3U);
+  EXPECT_EQ(beat->finished, (std::vector<std::uint32_t>{12, 0, 5}));
+}
+
+// A heartbeat carries each device's live figures, each figure present or
+// absent. A device with every figure and one with none read back as sent.
+TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  const base::machine::LiveFigures every{
+      .waited = std::chrono::nanoseconds(1'500'000'000),
+      .memory_used = base::quantity::Bytes(3'000'000'000),
+      .memory_total = base::quantity::Bytes(24'000'000'000),
+      .slowdown = base::machine::Slowdown::kPower,
+      .busy = 0.88,
+      .throttled = 0.09,
+      .others = 0.15,
+  };
+  const base::machine::LiveFigures none{};
+  ASSERT_TRUE(
+      Send(*pair.render_node,
+           NodeHeartbeat{.frame = 1, .finished = {4}, .devices = {every, none}})
+          .has_value());
+  const auto beat =
+      ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
+  ASSERT_TRUE(beat.has_value()) << beat.error().message();
+  ASSERT_EQ(beat->devices.size(), 2U);
+  EXPECT_EQ(beat->devices.at(0).waited, every.waited);
+  EXPECT_EQ(beat->devices.at(0).memory_used, every.memory_used);
+  EXPECT_EQ(beat->devices.at(0).memory_total, every.memory_total);
+  EXPECT_EQ(beat->devices.at(0).slowdown, every.slowdown);
+  EXPECT_EQ(beat->devices.at(0).busy, every.busy);
+  EXPECT_EQ(beat->devices.at(0).throttled, every.throttled);
+  EXPECT_EQ(beat->devices.at(0).others, every.others);
+  EXPECT_EQ(beat->devices.at(1).waited, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).memory_used, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).memory_total, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).slowdown, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).busy, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).throttled, std::nullopt);
+  EXPECT_EQ(beat->devices.at(1).others, std::nullopt);
+  EXPECT_EQ(beat->finished, (std::vector<std::uint32_t>{4}));
+}
+
+// A share outside 0 to 1 is no share: a heartbeat that carries one is
+// malformed.
+TEST(ProtocolTest, AHeartbeatWithAShareOutOfRangeIsMalformed) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  base::machine::LiveFigures figures{};
+  figures.busy = 1.5;
+  ASSERT_TRUE(
+      Send(*pair.render_node,
+           NodeHeartbeat{.frame = 1, .finished = {}, .devices = {figures}})
+          .has_value());
+  const auto beat =
+      ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
+
+  EXPECT_FALSE(beat.has_value());
+}
+
+// A leave carries its reason and the error's message. A render node that
+// fails to render frame 2 leaves with both, and both read back.
+TEST(ProtocolTest, ALeaveCarriesItsReasonAndTheError) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.render_node,
+                   NodeLeave{.reason = "it failed to render frame 2",
+                             .message = "gpu0: an illegal memory access",
+                             .figures = {}})
+                  .has_value());
+  const auto left =
+      ReadLeave(Next(*pair.coordinator_node, MessageKind::kLeave));
+  ASSERT_TRUE(left.has_value()) << left.error().message();
+  EXPECT_EQ(left->reason, "it failed to render frame 2");
+  EXPECT_EQ(left->message, "gpu0: an illegal memory access");
+}
+
+// Returns a render node's figures of frame 3. They hold a load, a sync, a
+// commit and two devices, one of which sits the frame out. Every kind of
+// field has a value of its own. So a field read in the place of another
+// shows.
+RenderNodeFigures SomeFigures() {
+  RenderNodeFigures figures;
+  figures.frame = 3;
+  contract::metric::LoadStatistics load;
+  load.time = std::chrono::duration<double>(1.5);
+  load.layers = 4;
+  load.prims = 1204;
+  load.io.blocked = std::chrono::duration<double>(0.25);
+  load.io.read_bytes = 4096;
+  load.io.network_read_bytes = 1'288'490'188;
+  load.io.network_written_bytes = 0;
+  figures.load = load;
+  figures.sync.time = std::chrono::duration<double>(2.25);
+  figures.sync.prims = 1180;
+  figures.sync.host_copies.cameras = 77;
+  figures.sync.prim_types.at(2).prims = 9;
+  figures.sync.dicing.triangles = 18'400'000;
+  figures.commit = std::chrono::duration<double>(0.5);
+  DeviceFigures cpu{
+      .name = "cpu0",
+      .fit = contract::metric::CommitFit::kFits,
+      .commit = {},
+      .products = {{.passes = 12,
+                    .batches = 5,
+                    .batch_time = std::chrono::duration<double>(0.5),
+                    .time = std::chrono::duration<double>(3.0),
+                    .waiting = std::chrono::duration<double>(0.125),
+                    .dropped_samples = 37},
+                   {.passes = 4,
+                    .batches = 1,
+                    .batch_time = std::chrono::duration<double>(1.0),
+                    .time = std::chrono::duration<double>(1.0),
+                    .waiting = {},
+                    .dropped_samples = 0}},
+      .waiting = std::chrono::duration<double>(0.375)};
+  cpu.commit.held_bytes = 1'288'490'188;
+  cpu.commit.tlas_time = std::chrono::duration<double>(0.004);
+  figures.devices = {cpu,
+                     DeviceFigures{.name = "gpu0",
+                                   .fit = contract::metric::CommitFit::kSatOut,
+                                   .commit = {},
+                                   .products = {},
+                                   .waiting = {}}};
+  figures.film_wait = std::chrono::duration<double>(0.0625);
+  figures.send_buffer_ceiling = 212'992;
+  figures.time = std::chrono::duration<double>(9.5);
+  figures.peak_rss_bytes = 10'522'669'875;
+  figures.system.major_faults = 1200;
+  figures.system.memory_limit = 8ULL << 30U;
+  figures.system.cpu_limit = 2.5;
+  figures.system.cpus = 32;
+  figures.system.cpu_pressure = std::chrono::milliseconds(4500);
+  figures.scene_file_system = {
+      .kind = base::machine::FileSystemKind::kOtherMount, .type = "virtiofs"};
+  return figures;
+}
+
+// Expects `read` to be SomeFigures().
+void ExpectSomeFigures(const RenderNodeFigures& read) {
+  const RenderNodeFigures sent = SomeFigures();
+  EXPECT_EQ(read.frame, 3U);
+  ASSERT_TRUE(read.load.has_value());
+  EXPECT_EQ(read.load->time, sent.load->time);
+  EXPECT_EQ(read.load->prims, 1204U);
+  EXPECT_EQ(read.load->io.blocked, sent.load->io.blocked);
+  EXPECT_EQ(read.load->io.read_bytes, 4096U);
+  EXPECT_EQ(read.load->io.network_read_bytes, 1'288'490'188U);
+  EXPECT_EQ(read.load->io.network_written_bytes, 0U);
+  EXPECT_EQ(read.sync.time, sent.sync.time);
+  EXPECT_EQ(read.sync.prims, 1180U);
+  EXPECT_EQ(read.sync.host_copies.cameras, 77U);
+  EXPECT_EQ(read.sync.prim_types.at(2).prims, 9U);
+  EXPECT_EQ(read.sync.dicing.triangles, 18'400'000U);
+  EXPECT_EQ(read.commit, sent.commit);
+  ASSERT_EQ(read.devices.size(), 2U);
+  const DeviceFigures& cpu = read.devices.at(0);
+  EXPECT_EQ(cpu.name, "cpu0");
+  EXPECT_EQ(cpu.fit, contract::metric::CommitFit::kFits);
+  EXPECT_EQ(cpu.commit.held_bytes, 1'288'490'188U);
+  EXPECT_EQ(cpu.commit.tlas_time, sent.devices.at(0).commit.tlas_time);
+  ASSERT_EQ(cpu.products.size(), 2U);
+  EXPECT_EQ(cpu.products.at(0).passes, 12U);
+  EXPECT_EQ(cpu.products.at(0).batches, 5U);
+  EXPECT_EQ(cpu.products.at(0).batch_time,
+            sent.devices.at(0).products.at(0).batch_time);
+  EXPECT_EQ(cpu.products.at(0).waiting,
+            sent.devices.at(0).products.at(0).waiting);
+  EXPECT_EQ(cpu.products.at(0).dropped_samples, 37U);
+  EXPECT_EQ(cpu.products.at(1).time, sent.devices.at(0).products.at(1).time);
+  EXPECT_EQ(cpu.waiting, sent.devices.at(0).waiting);
+  EXPECT_EQ(read.devices.at(1).name, "gpu0");
+  EXPECT_EQ(read.devices.at(1).fit, contract::metric::CommitFit::kSatOut);
+  EXPECT_EQ(read.film_wait, sent.film_wait);
+  EXPECT_EQ(read.send_buffer_ceiling, 212'992U);
+  EXPECT_EQ(read.time, sent.time);
+  EXPECT_EQ(read.peak_rss_bytes, 10'522'669'875U);
+  EXPECT_EQ(read.system.major_faults, 1200U);
+  EXPECT_FALSE(read.system.memory_stalled.has_value());
+  EXPECT_EQ(read.system.memory_limit, 8ULL << 30U);
+  EXPECT_EQ(read.system.cpu_limit, 2.5);
+  EXPECT_EQ(read.system.cpus, 32U);
+  EXPECT_EQ(read.system.cpu_pressure, sent.system.cpu_pressure);
+  EXPECT_FALSE(read.system.cpu_usage.has_value());
+  EXPECT_EQ(read.scene_file_system.kind,
+            base::machine::FileSystemKind::kOtherMount);
+  EXPECT_EQ(read.scene_file_system.type, "virtiofs");
+}
+
+// A render node's figures read back as sent. Every field of
+// SomeFigures() arrives with its value.
+TEST(ProtocolTest, FiguresReadBackAsSent) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.render_node, SomeFigures()).has_value());
+  const auto figures =
+      ReadFigures(Next(*pair.coordinator_node, MessageKind::kFigures));
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectSomeFigures(*figures);
+}
+
+// A clean leave carries the figures of the frame it leaves. A render node
+// that the coordinator node asks to stop leaves with SomeFigures(), and they
+// read back.
+TEST(ProtocolTest, ACleanLeaveCarriesItsFigures) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.render_node,
+                   NodeLeave{.reason = "the coordinator node asked it to stop",
+                             .message = {},
+                             .figures = SomeFigures()})
+                  .has_value());
+  const auto left =
+      ReadLeave(Next(*pair.coordinator_node, MessageKind::kLeave));
+  ASSERT_TRUE(left.has_value()) << left.error().message();
+  ASSERT_TRUE(left->figures.has_value());
+  ExpectSomeFigures(*left->figures);
+}
+
+// Figures cut short are refused. A payload of figures one byte short
+// does not read.
+TEST(ProtocolTest, FiguresCutShortAreRefused) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.render_node, SomeFigures()).has_value());
+  const std::vector<std::byte> payload =
+      Next(*pair.coordinator_node, MessageKind::kFigures);
+  EXPECT_FALSE(
+      ReadFigures(std::span(payload).first(payload.size() - 1)).has_value());
+}
+
+// A partial film arrives as its planes in order, however its chunks cut
+// them. The film holds a count plane, a color plane and a depth plane. The
+// floats of every chunk, in order, are the three planes, and every chunk
+// ends on a pixel.
+TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  // The count plane comes first, then two planes. The color plane is
+  // longer than a chunk, so a chunk carries the end of one plane and the
+  // start of the next. The counts leave the first chunk room for part of a
+  // color pixel. The first chunk must not carry that part.
+  constexpr std::size_t kPixels = (kFilmChunkBytes / 16) + 3;
+  std::vector<float> counts(kPixels);
+  std::vector<float> color(kPixels * 4);
+  std::vector<float> depth(kPixels);
+  for (std::size_t index = 0; index < counts.size(); ++index) {
+    counts.at(index) = static_cast<float>(index % 7);
+  }
+  for (std::size_t index = 0; index < color.size(); ++index) {
+    color.at(index) = static_cast<float>(index);
+  }
+  for (std::size_t index = 0; index < depth.size(); ++index) {
+    depth.at(index) = -static_cast<float>(index + 1);
+  }
+  const std::vector<contract::product::FilmVar> planes{
+      {.source = contract::product::VarSource::kColor,
+       .pixels = color,
+       .channels = 4},
+      {.source = contract::product::VarSource::kDepth,
+       .pixels = depth,
+       .channels = 1},
+  };
+  const contract::film::PassRanges ranges{{.first = 0, .end = 2},
+                                          {.first = 5, .end = 6}};
+  const ProductFrame product{.frame = 3, .product = 1};
+  ASSERT_TRUE(SendFilm(*pair.render_node, product, ranges,
+                       {.counts = counts, .vars = planes})
+                  .has_value());
+
+  const auto head =
+      ReadFilmHead(Next(*pair.coordinator_node, MessageKind::kFilmHeader));
+  ASSERT_TRUE(head.has_value()) << head.error().message();
+  EXPECT_EQ(head->product, product);
+  EXPECT_EQ(head->ranges, ranges);
+  EXPECT_EQ(head->floats, counts.size() + color.size() + depth.size());
+  std::vector<float> arrived;
+  while (arrived.size() < head->floats) {
+    const std::vector<std::byte> payload =
+        Next(*pair.coordinator_node, MessageKind::kFilmChunk);
+    const auto chunk = ReadFilmChunk(payload);
+    ASSERT_TRUE(chunk.has_value()) << chunk.error().message();
+    EXPECT_EQ(chunk->product, product);
+    EXPECT_LE(chunk->bytes.size(), kFilmChunkBytes);
+    std::vector<float> floats(chunk->bytes.size() / sizeof(float));
+    std::ranges::copy(chunk->bytes,
+                      std::as_writable_bytes(std::span(floats)).begin());
+    arrived.insert(arrived.end(), floats.begin(), floats.end());
+    // Every chunk ends on a pixel. Within the color plane, a chunk ends on
+    // a multiple of its 4 channels.
+    const std::size_t end = arrived.size();
+    if (end > counts.size() && end < counts.size() + color.size()) {
+      EXPECT_EQ((end - counts.size()) % 4, 0U) << "a chunk ends at " << end;
+    }
+  }
+  std::vector<float> expected = counts;
+  expected.insert(expected.end(), color.begin(), color.end());
+  expected.insert(expected.end(), depth.begin(), depth.end());
+  EXPECT_EQ(arrived, expected);
+}
+
+// A pixel larger than a chunk goes alone in a chunk of its own. The film
+// has one var of two pixels, each of one float more than a chunk holds.
+// The counts go in one chunk, then each pixel in one chunk.
+TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  // One var of two pixels, each of more floats than a chunk holds.
+  constexpr std::uint32_t kChannels = (kFilmChunkBytes / sizeof(float)) + 1;
+  std::vector<float> counts(2, 1.0F);
+  std::vector<float> wide(2 * std::size_t{kChannels}, 0.5F);
+  const std::vector<contract::product::FilmVar> planes{
+      {.source = contract::product::VarSource::kColor,
+       .pixels = wide,
+       .channels = kChannels}};
+  ASSERT_TRUE(SendFilm(*pair.render_node, {.frame = 0, .product = 0},
+                       {{.first = 0, .end = 1}},
+                       {.counts = counts, .vars = planes})
+                  .has_value());
+  ASSERT_TRUE(
+      ReadFilmHead(Next(*pair.coordinator_node, MessageKind::kFilmHeader))
+          .has_value());
+  // The counts go first, then each pixel in a chunk of its own.
+  for (const std::size_t floats :
+       {std::size_t{2}, std::size_t{kChannels}, std::size_t{kChannels}}) {
+    const std::vector<std::byte> payload =
+        Next(*pair.coordinator_node, MessageKind::kFilmChunk);
+    const auto chunk = ReadFilmChunk(payload);
+    ASSERT_TRUE(chunk.has_value());
+    EXPECT_EQ(chunk->bytes.size(), floats * sizeof(float));
+  }
+}
+
+// A block carries the film interval T that the coordinator node sized it by.
+// The render node schedules its partial films by that T. A block with
+// T = 12.5 s reads back with its product frame, its passes and its T. A
+// block with a T of zero, below zero, infinite or NaN does not read.
+TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.coordinator_node,
+                   PassBlock{.product = {.frame = 3, .product = 1},
+                             .passes = {.first = 4, .end = 6},
+                             .film_interval = std::chrono::milliseconds(12500)})
+                  .has_value());
+  const auto block = ReadBlock(Next(*pair.render_node, MessageKind::kBlock));
+  ASSERT_TRUE(block.has_value()) << block.error().message();
+  EXPECT_EQ(block->product, (ProductFrame{.frame = 3, .product = 1}));
+  EXPECT_EQ(block->passes.first, 4U);
+  EXPECT_EQ(block->passes.end, 6U);
+  EXPECT_EQ(block->film_interval, std::chrono::duration<double>(12.5));
+
+  for (const double interval :
+       {0.0, -1.0, std::numeric_limits<double>::infinity(),
+        std::numeric_limits<double>::quiet_NaN()}) {
+    ASSERT_TRUE(Send(*pair.coordinator_node,
+                     PassBlock{.product = {.frame = 0, .product = 0},
+                               .passes = {.first = 0, .end = 1},
+                               .film_interval =
+                                   std::chrono::duration<double>(interval)})
+                    .has_value());
+    const auto refused =
+        ReadBlock(Next(*pair.render_node, MessageKind::kBlock));
+    ASSERT_FALSE(refused.has_value()) << interval;
+    EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
+  }
+}
+
+// A payload of the wrong length is refused. A block's payload reads back
+// whole. One byte more, or one byte less, does not read.
+TEST(ProtocolTest, RefusesAPayloadOfTheWrongLength) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.coordinator_node,
+                   PassBlock{.product = {.frame = 0, .product = 0},
+                             .passes = {.first = 4, .end = 6},
+                             .film_interval = kFirstFilmInterval})
+                  .has_value());
+  std::vector<std::byte> payload = Next(*pair.render_node, MessageKind::kBlock);
+  const auto block = ReadBlock(payload);
+  ASSERT_TRUE(block.has_value()) << block.error().message();
+  EXPECT_EQ(block->passes.first, 4U);
+  EXPECT_EQ(block->passes.end, 6U);
+
+  payload.push_back(std::byte{0});
+  const auto longer = ReadBlock(payload);
+  ASSERT_FALSE(longer.has_value());
+  EXPECT_EQ(longer.error().code(), base::core::ErrorCode::kInvalidArgument);
+  payload.resize(payload.size() - 2);
+  EXPECT_FALSE(ReadBlock(payload).has_value());
+}
+
+}  // namespace
+}  // namespace umbra::network::protocol

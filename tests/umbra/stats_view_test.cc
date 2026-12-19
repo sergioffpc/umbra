@@ -33,14 +33,14 @@
 #include <vector>
 
 #include "stats_files.h"
-#include "umbra/core/error.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra::umbra {
 namespace {
 
-using ::umbra::core::ErrorCode;
-using ::umbra::ext::json::Value;
+using ::umbra::base::bridge::json::Value;
+using ::umbra::base::core::ErrorCode;
 using ::umbra::stats::FrameFile;
 using ::umbra::stats::FrameText;
 using ::umbra::stats::JoinedReport;
@@ -110,7 +110,7 @@ constexpr std::string_view kHint =
 
 // `text` parsed. The test fails when it is not JSON.
 Value Parsed(std::string_view text) {
-  auto value = ext::json::Parse(text);
+  auto value = base::bridge::json::Parse(text);
   EXPECT_TRUE(value.has_value()) << value.error().message();
   return value.has_value() ? std::move(*value) : Value();
 }
@@ -361,9 +361,9 @@ TEST(StatsViewTest, ARunSumsTheBytesOfNetworkMounts) {
 
 TEST(StatsViewTest, TheJoinedTotalsHoldTheBytesOfNetworkMounts) {
   const Value joined = JoinedReport(FramesWithANetworkLoad());
-  const Value* const totals = ext::json::Find(joined, "totals");
+  const Value* const totals = base::bridge::json::Find(joined, "totals");
   ASSERT_NE(totals, nullptr);
-  const auto written = ext::json::Serialize(*totals);
+  const auto written = base::bridge::json::Serialize(*totals);
   ASSERT_TRUE(written.has_value());
   EXPECT_TRUE(written->contains(
       R"("load_blocked_seconds":0.5,"load_read_bytes":0,)"
@@ -378,9 +378,9 @@ TEST(StatsViewTest, TheJoinedReportHoldsTheReportsAndTheirTotals) {
       Report("2", 12.0),
   });
   const Value joined = JoinedReport(frames);
-  const Value* const totals = ext::json::Find(joined, "totals");
+  const Value* const totals = base::bridge::json::Find(joined, "totals");
   ASSERT_NE(totals, nullptr);
-  const auto written = ext::json::Serialize(*totals);
+  const auto written = base::bridge::json::Serialize(*totals);
   ASSERT_TRUE(written.has_value());
   EXPECT_EQ(*written,
             R"({"frames":2,"seconds":22.0,"render_seconds":17.0,)"
@@ -389,9 +389,9 @@ TEST(StatsViewTest, TheJoinedReportHoldsTheReportsAndTheirTotals) {
             R"("load_read_bytes":0,"load_written_bytes":0,)"
             R"("write_read_bytes":0,"write_written_bytes":3751936,)"
             R"("received_bytes":226513666})");
-  const Value* const reports = ext::json::Find(joined, "frames");
+  const Value* const reports = base::bridge::json::Find(joined, "frames");
   ASSERT_NE(reports, nullptr);
-  EXPECT_EQ(std::get<ext::json::Array>(reports->data()).size(), 2U);
+  EXPECT_EQ(std::get<base::bridge::json::Array>(reports->data()).size(), 2U);
 }
 
 }  // namespace

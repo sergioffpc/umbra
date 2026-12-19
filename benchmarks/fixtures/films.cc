@@ -25,18 +25,26 @@
 #include <string>
 #include <vector>
 
-#include "umbra/device/film_layout.h"
-#include "umbra/device/image.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/product/image.h"
 
 namespace umbra::fixtures {
 namespace {
 
 // The vars of a film of 4: the color, then what a denoiser reads beside it.
-constexpr std::array<device::FilmPlane, 4> kFourVars = {{
-    {.offset = 0, .channels = 4, .source = device::VarSource::kColor},
-    {.offset = 0, .channels = 3, .source = device::VarSource::kAlbedo},
-    {.offset = 0, .channels = 1, .source = device::VarSource::kDepth},
-    {.offset = 0, .channels = 3, .source = device::VarSource::kNormal},
+constexpr std::array<contract::film::FilmPlane, 4> kFourVars = {{
+    {.offset = 0,
+     .channels = 4,
+     .source = contract::product::VarSource::kColor},
+    {.offset = 0,
+     .channels = 3,
+     .source = contract::product::VarSource::kAlbedo},
+    {.offset = 0,
+     .channels = 1,
+     .source = contract::product::VarSource::kDepth},
+    {.offset = 0,
+     .channels = 3,
+     .source = contract::product::VarSource::kNormal},
 }};
 
 // The least time over which CopyRate repeats its passes.
@@ -46,15 +54,16 @@ constexpr std::size_t kCopyPasses = 3;
 
 }  // namespace
 
-device::FilmLayout FilmLayoutOf(std::uint32_t height, std::uint32_t vars) {
+contract::film::FilmLayout FilmLayoutOf(std::uint32_t height,
+                                        std::uint32_t vars) {
   const std::uint64_t pixels =
       std::uint64_t{height} * 16 / 9 * std::uint64_t{height};
   const std::size_t count = vars == kFourVars.size() ? kFourVars.size() : 1;
-  device::FilmLayout layout;
+  contract::film::FilmLayout layout;
   layout.pixels = pixels;
   layout.floats = pixels;
   for (std::size_t index = 0; index < count; ++index) {
-    device::FilmPlane plane = kFourVars.at(index);
+    contract::film::FilmPlane plane = kFourVars.at(index);
     plane.offset = layout.floats;
     layout.storage.at(index) = plane;
     layout.floats += pixels * plane.channels;
@@ -63,10 +72,10 @@ device::FilmLayout FilmLayoutOf(std::uint32_t height, std::uint32_t vars) {
   return layout;
 }
 
-std::vector<device::FilmVar> FilmVarsOver(const device::FilmLayout& layout,
-                                          std::span<float> buffer) {
-  std::vector<device::FilmVar> vars;
-  const std::span<const device::FilmPlane> planes = layout.Planes();
+std::vector<contract::product::FilmVar> FilmVarsOver(
+    const contract::film::FilmLayout& layout, std::span<float> buffer) {
+  std::vector<contract::product::FilmVar> vars;
+  const std::span<const contract::film::FilmPlane> planes = layout.Planes();
   for (std::size_t index = 0; index < planes.size(); ++index) {
     const std::uint64_t end =
         index + 1 < planes.size() ? planes[index + 1].offset : layout.floats;

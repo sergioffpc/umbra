@@ -67,13 +67,14 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/ext/oiio/oiio.h"
+#include "umbra/base/bridge/oiio/oiio.h"
 
 // Defined when ThreadSanitizer (TSan) instruments the build. OpenUSD
 // registers its plugins on oneTBB. The OpenUSD libraries are not
 // instrumented, so TSan cannot see that synchronization. Under TSan, every
 // umbra here runs OpenUSD's work on one thread.
-// tests/ext/usd/render_settings_test.cc does the same in its own process.
+// tests/base/bridge/usd/render_settings_test.cc does the same in its own
+// process.
 #ifdef __has_feature
 #if __has_feature(thread_sanitizer)
 #define UMBRA_END_TO_END_TEST_UNDER_TSAN
@@ -334,13 +335,13 @@ std::optional<std::string> MulticastInterface() {
 // `file`. Empty when the file cannot be read.
 std::vector<float> VarOf(const std::filesystem::path& file,
                          std::string_view var) {
-  const auto parts = ext::oiio::ReadMultipartExr(file.string());
+  const auto parts = base::bridge::oiio::ReadMultipartExr(file.string());
   EXPECT_TRUE(parts.has_value())
       << file << ": " << (parts ? "" : parts.error().message());
   if (!parts.has_value() || parts->empty()) {
     return {};
   }
-  const ext::oiio::ExrReadPart& part = parts->front();
+  const base::bridge::oiio::ExrReadPart& part = parts->front();
   std::vector<std::size_t> columns;
   for (std::size_t index = 0; index < part.channels.size(); ++index) {
     if (part.channels.at(index).starts_with(std::string(var) + ".")) {
@@ -652,8 +653,8 @@ TEST_F(EndToEndTest, OneMachineRendersWithTheRenderNodeOfItsFork) {
 
 // A .usda that references an Alembic file renders the archive's geometry
 // as it moves. OpenUSD's usdAbc plugin reads the file as a layer. The quad
-// of tests/ext/usd/data/animated.abc slides and stretches over its three
-// time codes. So the first and last frames differ.
+// of tests/base/bridge/usd/data/animated.abc slides and stretches over its
+// three time codes. So the first and last frames differ.
 TEST_F(EndToEndTest, RendersAnAlembicFileAUsdaReferences) {
   const auto scene = WriteScene(std::format(R"(#usda 1.0
 (

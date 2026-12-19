@@ -26,22 +26,22 @@
 #include "stats_fields.h"
 #include "stats_files.h"
 #include "stats_io.h"
-#include "umbra/core/error.h"
-#include "umbra/core/number_format.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/json/json.h"
-#include "umbra/render/hints.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/number_format.h"
+#include "umbra/contract/metric/hints.h"
 
 namespace umbra::stats {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
-using ::umbra::ext::json::Array;
-using ::umbra::ext::json::Find;
-using ::umbra::ext::json::Member;
-using ::umbra::ext::json::Object;
-using ::umbra::ext::json::Value;
+using ::umbra::base::bridge::json::Array;
+using ::umbra::base::bridge::json::Find;
+using ::umbra::base::bridge::json::Member;
+using ::umbra::base::bridge::json::Object;
+using ::umbra::base::bridge::json::Value;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
 
 // The run that `report` measured: its scene, its settings and its build.
 std::string RunLine(const Value& report) {
@@ -137,12 +137,12 @@ std::string RenderNodeHeading(const Value& node) {
 void AddRenderNodeFilms(Lines& lines, const Value& node,
                         std::optional<double> render_seconds) {
   const std::optional<double> rate = Number(node, "rate");
-  lines.Add(
-      1, "passes",
-      Joined({
-          NumberPart(Count(node, "passes")),
-          rate.has_value() ? core::FormatRate(*rate, "passes") : std::string(),
-      }));
+  lines.Add(1, "passes",
+            Joined({
+                NumberPart(Count(node, "passes")),
+                rate.has_value() ? base::diagnostic::FormatRate(*rate, "passes")
+                                 : std::string(),
+            }));
   if (Count(node, "passes_returned").value_or(0) > 0) {
     lines.Add(1, "returned",
               CountPart(Count(node, "passes_returned"), "pass", "passes"));
@@ -350,7 +350,7 @@ void AddRenderNode(Lines& lines, const Value& node,
 
 // The hint of a report's `hints` entry, as the log writes it.
 std::string HintText(const Value& hint) {
-  return render::HintLine({
+  return contract::metric::HintLine({
       .rule = std::string(Text(hint, "rule")),
       .render_node = std::string(Text(hint, "render_node")),
       .device = std::string(Text(hint, "device")),
@@ -563,7 +563,7 @@ Value JoinedReport(std::span<const FrameFile> frames) {
       {.name = "write_seconds", .value = totals.products.write},
       {.name = "peak_rss_bytes", .value = peak},
   };
-  for (ext::json::Member& member : IoMembers(totals.io)) {
+  for (Member& member : IoMembers(totals.io)) {
     sums.push_back(std::move(member));
   }
   return Object{

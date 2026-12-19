@@ -115,16 +115,16 @@ any library, and each process initializes its own.
 <table>
 <tr><th>Step</th><th>File</th></tr>
 <tr><td>The fork of the render node, before any library starts</td><td><code>apps/umbra/commands/render.h</code></td></tr>
-<tr><td>The coordinator node reads RenderSettings without Hydra</td><td><code>include/umbra/ext/usd/render_settings.h</code></td></tr>
-<tr><td>The render node opens the stage, joins and renders</td><td><code>include/umbra/remote/render_node.h</code></td></tr>
+<tr><td>The coordinator node reads RenderSettings without Hydra</td><td><code>include/umbra/base/bridge/usd/render_settings.h</code></td></tr>
+<tr><td>The render node opens the stage, joins and renders</td><td><code>include/umbra/network/service/render_node.h</code></td></tr>
 <tr><td>One device per NUMA node and per GPU</td><td><code>apps/umbra/devices.h</code></td></tr>
-<tr><td>Blocks of passes, and when the render node asks for the next</td><td><code>include/umbra/remote/blocks.h</code></td></tr>
-<tr><td>The coordinator node hands out the blocks</td><td><code>src/coordinator/frame_passes.h</code></td></tr>
-<tr><td>Batches from the pass counter</td><td><code>include/umbra/device/pass_counter.h</code></td></tr>
-<tr><td>Device films, host films and the partial film</td><td><code>include/umbra/device/host_film.h</code></td></tr>
-<tr><td>Each render node's T</td><td><code>include/umbra/coordinator/film_interval.h</code></td></tr>
-<tr><td>The fold into the product film</td><td><code>include/umbra/coordinator/product_film.h</code></td></tr>
-<tr><td>The denoise and the write of the EXR files</td><td><code>src/coordinator/frame_write.h</code></td></tr>
+<tr><td>Blocks of passes, and when the render node asks for the next</td><td><code>include/umbra/contract/pass/blocks.h</code></td></tr>
+<tr><td>The coordinator node hands out the blocks</td><td><code>src/coordinator/run/frame_passes.h</code></td></tr>
+<tr><td>Batches from the pass counter</td><td><code>include/umbra/contract/pass/pass_counter.h</code></td></tr>
+<tr><td>Device films, host films and the partial film</td><td><code>include/umbra/contract/film/host_film.h</code></td></tr>
+<tr><td>Each render node's T</td><td><code>include/umbra/coordinator/run/film_interval.h</code></td></tr>
+<tr><td>The fold into the product film</td><td><code>include/umbra/contract/film/product_film.h</code></td></tr>
+<tr><td>The denoise and the write of the EXR files</td><td><code>src/coordinator/run/frame_write.h</code></td></tr>
 </table>
 
 <h2>Exercise</h2>
@@ -184,7 +184,7 @@ any library, and each process initializes its own.
 <button>The delegate's host copies, compressed at each commit.</button>
 <button>Blocks of passes one way, partial films the other.</button>
 </div>
-<div class="why">No scene crosses: each render node opens the stage. Only the run, the frames, the blocks, the films, the figures and the heartbeats go across (<code>include/umbra/remote/protocol.h</code>).</div>
+<div class="why">No scene crosses: each render node opens the stage. Only the run, the frames, the blocks, the films, the figures and the heartbeats go across (<code>include/umbra/network/protocol/protocol.h</code>).</div>
 </div>
 
 <h2>Recall · explain in your own words</h2>

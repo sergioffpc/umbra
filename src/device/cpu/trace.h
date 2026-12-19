@@ -13,14 +13,14 @@
 //   r(t) = o + t·d
 //
 // The origin is in meters, in world space. The parameter t counts lengths
-// of d, and d need not be of unit length (include/umbra/math/ray.h).
+// of d, and d need not be of unit length (include/umbra/base/math/ray.h).
 // Tracing the ray means finding the smallest t in that interval at which
 // r(t) lies on a surface, and which surface that is.
 //
 // Testing every triangle costs O(n) per ray. An acceleration structure
 // brings the cost to about O(log n). umbra's is a bounding volume hierarchy
 // (BVH) of nested boxes. A ray that misses a box skips everything inside
-// it. include/umbra/device/accel_update.h explains BVHs, and how umbra
+// it. include/umbra/device/memory/accel_update.h explains BVHs, and how umbra
 // builds, refits and rebuilds them.
 //
 // Embree is Intel's CPU ray tracing library. It holds geometry in scenes.
@@ -37,14 +37,15 @@
 //   triangles. Each light with a shape (sphere, rect, disk or cylinder) has
 //   one BLAS of a single user primitive. That primitive's bounds and
 //   intersection are the analytic ones of
-//   include/umbra/light/light_shapes.h. So a light is its exact surface,
-//   not a tessellation of it.
+//   include/umbra/render/backend/light/light_shapes.h. So a light is its exact
+//   surface, not a tessellation of it.
 // - The TLAS, in world space. It is one scene whose geometries are
 //   instances. Each instance is a BLAS placed by an object-to-world
 //   transform M. The TLAS holds one instance per instance of every
 //   prototype and every shaped light. Its BVH bounds each instance's
 //   world-space box. A prototype is held once, however many instances
-//   place it (src/delegate/instancer.h explains instancing).
+//   place it (include/umbra/render/frontend/delegate/instancer.h explains
+//   instancing).
 //
 // A ray descends the TLAS. At each instance it reaches, Embree carries the
 // ray into the instance's object space, and descends that BLAS:
@@ -60,7 +61,8 @@
 //
 // Motion blur. A frame integrates over its shutter. Each ray carries a time
 // τ in [0, 1], 0 when the shutter opens and 1 when it closes
-// (src/delegate/motion.h explains the shutter and motion samples).
+// (include/umbra/render/frontend/delegate/motion.h explains the shutter and
+// motion samples).
 //
 // - A prototype whose points move has N > 1 time steps, equally spaced
 //   over [0, 1]. Each time step holds the points of one motion sample.
@@ -108,10 +110,10 @@
 
 #include "bvh.h"
 #include "held.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/color.h"
+#include "umbra/base/colorimetry/color.h"
+#include "umbra/base/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/integrator/direct_light.h"
+#include "umbra/render/backend/integrator/direct_light.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -135,8 +137,8 @@ namespace umbra::device::cpu::internal {
 // will do, so this costs less than finding the nearest. Returns false when
 // there is no TLAS. Never allocates or locks.
 [[nodiscard]] bool IsOccluded(RTCScene UMBRA_NULLABLE top,
-                              const integrator::ShadowRay& ray, float time)
-    [[clang::nonblocking]];
+                              const render::backend::integrator::ShadowRay& ray,
+                              float time) [[clang::nonblocking]];
 
 // The instance that `hit` met, in `held`'s TLAS since its last commit.
 // Never allocates or locks.
@@ -146,7 +148,7 @@ namespace umbra::device::cpu::internal {
 
 // The base color of what `hit` met, in linear RGB in ACEScg. Intersect
 // found `hit` in `held`'s TLAS since its last commit. The color is one of
-// these (include/umbra/material/base_color.h):
+// these (include/umbra/render/backend/material/base_color.h):
 //
 // - a prototype's material's, resolved at the commit;
 // - the fallback material's, for a prototype with no material or an
@@ -155,7 +157,8 @@ namespace umbra::device::cpu::internal {
 // - black, for an unknown light.
 //
 // Never allocates or locks.
-[[nodiscard]] device::Color BaseColorOf(const Held& held, const Hit& hit)
+[[nodiscard]] base::colorimetry::Color BaseColorOf(const Held& held,
+                                                   const Hit& hit)
     [[clang::nonblocking]];
 
 }  // namespace umbra::device::cpu::internal

@@ -8,9 +8,9 @@
 //
 // On a NUMA machine, each node's memory is nearer to its own cores than to
 // the others'. Linux places a page on the node of the thread that first
-// touches it (include/umbra/core/cpu_topology.h). The device runs its work
-// only on its node's cores, with their memory policy bound to the node. This
-// keeps its render data and film in local memory.
+// touches it (include/umbra/base/machine/cpu_topology.h). The device runs its
+// work only on its node's cores, with their memory policy bound to the node.
+// This keeps its render data and film in local memory.
 //
 // The observer also points each thread's Embree allocations at the device's
 // account. So the device counts the bytes Embree holds for it (see
@@ -25,7 +25,7 @@
 #include <string_view>
 
 #include "embree_memory.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -57,8 +57,8 @@ class ArenaObserver final : public tbb::task_scheduler_observer {
   ~ArenaObserver() override;
 
   // Configures the entering thread as every umbra thread is (see
-  // include/umbra/core/thread_setup.h). It binds the thread's memory to the
-  // node, and saves the policy the thread had. It charges the thread's
+  // include/umbra/base/thread/thread_setup.h). It binds the thread's memory to
+  // the node, and saves the policy the thread had. It charges the thread's
   // Embree allocations to the device. It warns once, as the device, when the
   // policy cannot be bound. The pages then lie where the kernel places them.
   // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.

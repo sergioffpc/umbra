@@ -15,14 +15,14 @@
 //
 // Every call is synchronous. The module reads what it is given only during
 // the call. The change set and the frame parameters cross as views of plain
-// data, which include/umbra/device/change_set.h and
-// include/umbra/device/frame_parameters.h describe. The module hands back
-// plain data of a fixed size: a status, or a commit's figures
-// (include/umbra/device/commit_figures.h). The loader's memory holds that
-// data, so nothing is allocated across the boundary.
+// data, which include/umbra/contract/prim/change_set.h and
+// include/umbra/contract/product/frame_parameters.h describe. The module hands
+// back plain data of a fixed size: a status, or a commit's figures
+// (include/umbra/contract/metric/commit_figures.h). The loader's memory holds
+// that data, so nothing is allocated across the boundary.
 //
 // The GPU renders a batch of sample passes in one launch over the whole data
-// window. include/umbra/device/pass_counter.h defines sample passes.
+// window. include/umbra/contract/pass/pass_counter.h defines sample passes.
 // src/device/gpu/backend/pipeline.h says how the GPU traces rays with OptiX.
 
 #pragma once
@@ -34,13 +34,13 @@
 #include <span>
 #include <string_view>
 
-#include "umbra/core/live_devices.h"
-#include "umbra/core/log.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/change_set.h"
-#include "umbra/device/commit_figures.h"
-#include "umbra/device/film_layout.h"
-#include "umbra/device/frame_parameters.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi_version.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -66,7 +66,7 @@ enum class ModuleOutcome : std::uint8_t {
   // It did not, because the GPU ran out of memory, or the host did for
   // OptiX. ModuleStatus::message says where. Only commit gives it. The loader
   // turns it into kResourceExhausted. A device whose commit gives that sits
-  // out the rest of the run (include/umbra/device/device.h).
+  // out the rest of the run (include/umbra/device/pipeline/device.h).
   kOutOfMemory,
 };
 
@@ -95,9 +95,9 @@ inline ModuleStatus FailedStatus(
 // umbra's diagnostics, as the loader hands them to the module. The module
 // keeps no logging state of its own. It logs through this function, as the
 // gpu component, from the source line that `origin` names.
-using ModuleLogFunction = void (*)(core::LogLevel level,
+using ModuleLogFunction = void (*)(base::diagnostic::LogLevel level,
                                    std::string_view message,
-                                   core::LogOrigin origin);
+                                   base::diagnostic::LogOrigin origin);
 
 // Whether the module can run on a GPU, or why not.
 enum class GpuUsability : std::uint8_t {
@@ -177,8 +177,8 @@ struct ModuleShare {
 };
 
 // A GPU's live figures, as the module reads them from NVML
-// (include/umbra/core/live_devices.h). NVML may be missing, or not know a
-// figure: each says whether it was read.
+// (include/umbra/base/machine/live_devices.h). NVML may be missing, or not know
+// a figure: each says whether it was read.
 struct ModuleLiveFigures {
   // Whether the memory figures were read.
   FigureRead memory_state = FigureRead::kUnread;
@@ -188,9 +188,9 @@ struct ModuleLiveFigures {
   // Whether the slowdown was read.
   FigureRead slowdown_state = FigureRead::kUnread;
   // Why the GPU's clocks are slowed down, or kNone.
-  core::Slowdown slowdown = core::Slowdown::kNone;
+  base::machine::Slowdown slowdown = base::machine::Slowdown::kNone;
   // The shares of the time a kernel ran, the GPU ran throttled, and other
-  // processes took (core::LiveFigures).
+  // processes took (base::machine::LiveFigures).
   ModuleShare busy;
   ModuleShare throttled;
   ModuleShare others;
@@ -213,7 +213,7 @@ struct ModuleApi {
   // Hands the module umbra's log function and the gpu component's threshold.
   // With the threshold, the module formats only the messages that are shown.
   // The loader calls it once, before any other function.
-  void (*set_log)(ModuleLogFunction log, core::LogLevel threshold);
+  void (*set_log)(ModuleLogFunction log, base::diagnostic::LogLevel threshold);
 
   // Describes in *inventory every GPU the CUDA runtime sees, usable or not.
   // A GPU is usable when it is sm_120 or newer and the module can use the
@@ -235,7 +235,8 @@ struct ModuleApi {
   // them. It waits for both, so it reads the change set only during the
   // call. Fails with the cause when it cannot. The device must then not
   // render.
-  ModuleStatus (*commit)(ModuleDevice* gpu, const device::ChangeSet* changes);
+  ModuleStatus (*commit)(ModuleDevice* gpu,
+                         const contract::prim::ChangeSet* changes);
 
   // Prepares `gpu` to render the render product that `frame` describes,
   // from what it committed. It sets the camera model. It makes a device film
@@ -243,16 +244,17 @@ struct ModuleApi {
   // film across products while it is large enough. At the first render, it
   // uploads the sampler's cache. It reads `frame` only during the call. Fails
   // with the cause when it cannot.
-  ModuleStatus (*prepare_render)(ModuleDevice* gpu,
-                                 const device::FrameParameters* frame);
+  ModuleStatus (*prepare_render)(
+      ModuleDevice* gpu, const contract::product::FrameParameters* frame);
 
   // Renders the passes of `batch` in one launch over every pixel of the data
   // window, into the device film of the prepared product. The device film
   // holds a running mean over the `rendered` passes. Each pixel folds its
   // mean of the batch into that running mean. The call waits for the
   // launch. It writes into *dropped the samples the launch dropped as not
-  // finite (include/umbra/integrator/pixel_sums.h).
-  ModuleStatus (*render_passes)(ModuleDevice* gpu, device::PassBatch batch,
+  // finite (include/umbra/render/backend/integrator/pixel_sums.h).
+  ModuleStatus (*render_passes)(ModuleDevice* gpu,
+                                contract::film::PassBatch batch,
                                 std::uint32_t rendered, std::uint64_t* dropped);
 
   // Copies the device film of the prepared product into `film`, in host
@@ -265,7 +267,7 @@ struct ModuleApi {
   // commit. After a failed commit, they count as far as it went. It reads
   // only what the device counted.
   void (*commit_figures)(const ModuleDevice* gpu,
-                         device::CommitFigures* figures);
+                         contract::metric::CommitFigures* figures);
 
   // Writes into *figures the VRAM, the slowdown and the load of `gpu`, as
   // NVML says them now. Any thread calls it, even while the device renders.

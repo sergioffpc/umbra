@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+
+umbra_add_test(
+  umbra_base_machine_tests
+  SOURCES
+  cpu_topology_test.cc
+  file_system_test.cc
+  live_devices_test.cc
+  machine_sample_test.cc
+  network_mounts_test.cc
+  node_figures_test.cc
+  DEPENDS
+  base::core
+  base::machine
+  base::quantity)

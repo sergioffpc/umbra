@@ -9,9 +9,10 @@
     [footers]
 
 - type: one of TYPES;
-- scope: optional. A module (a directory directly under src/), or one of
-  FIXED_SCOPES. Among those are penumbra, the application of apps/penumbra,
-  and release, the release's images and assets;
+- scope: optional. A group of modules or a module, by the name of its
+  directory under src/ (render, backend, sampler), or one of FIXED_SCOPES.
+  Among those are penumbra, the application of apps/penumbra, and release,
+  the release's images and assets;
 - description: English (ASCII), imperative, starting with a lowercase letter,
   no trailing period;
 - header: at most MAX_HEADER_LENGTH characters;
@@ -44,6 +45,7 @@ import subprocess
 import sys
 
 from checks import git
+from checks import namespace
 from checks import report
 
 # The rule that names this validator's failures.
@@ -101,12 +103,23 @@ def module_scopes(root: pathlib.Path = git.REPO_ROOT) -> frozenset[str]:
         root: The repository root.
 
     Returns:
-        The names of the directories directly under ``src/``.
+        The names of the directories of ``src/`` that are a group of
+        modules, lead to one, or are a module. The bridges are one scope,
+        ``bridge``: a dependency's bridge is none.
     """
     src = root / "src"
     if not src.is_dir():
         return frozenset()
-    return frozenset(entry.name for entry in src.iterdir() if entry.is_dir())
+    scopes = {entry.name for entry in src.iterdir() if entry.is_dir()}
+    for group in namespace.GROUPS:
+        directory = src.joinpath(*group)
+        if group[-1] == "bridge" or not directory.is_dir():
+            continue
+        scopes.update(group)
+        scopes.update(
+            entry.name for entry in directory.iterdir() if entry.is_dir()
+        )
+    return frozenset(scopes)
 
 
 def allowed_scopes(root: pathlib.Path = git.REPO_ROOT) -> frozenset[str]:

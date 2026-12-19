@@ -19,13 +19,14 @@
 # OpenUSD: its libraries' static initializers allocate through oneTBB's
 # allocator objects they keep until the process exits, and never free.
 # LeakSanitizer reports 1008 bytes in 6 objects whenever OpenUSD's libraries
-# are loaded, by a test that links the render delegate, even when it runs
-# no code of umbra's (--gtest_list_tests). OpenUSD and libtbb are built
-# without frame pointers, so the report's stack stops at oneTBB's allocator,
-# and the entry cannot name OpenUSD. It would also hide a leak of umbra's own
-# through oneTBB's allocator, whose stack stops there as well: umbra's one
-# such object is the enumerable_thread_specific of src/delegate/subdivision.cc,
-# a member whose owner frees it.
+# are loaded, by a test that links the render delegate, even when it runs no
+# code of umbra's (--gtest_list_tests). OpenUSD and libtbb are built without
+# frame pointers, so the report's stack stops at oneTBB's allocator, and the
+# entry cannot name OpenUSD. It would also hide a leak of umbra's own through
+# oneTBB's allocator, whose stack stops there as well: umbra's one such object
+# is the enumerable_thread_specific of
+# src/render/frontend/subdivision/subdivision.cc, a member whose owner frees
+# it.
 leak:tbb::detail::r1::allocate_memory
 
 # OpenUSD: the registry of the identities of the specs of open layers keeps

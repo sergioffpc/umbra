@@ -7,9 +7,10 @@ policy.
 
 - The benchmarks have one directory per module, mirroring `src/` as
   `tests/` does. Each module has one executable, in `bin/` of the build
-  tree: `umbra_cluster_benchmarks`, `umbra_delegate_benchmarks`,
-  `umbra_device_benchmarks` and, with the GPU module,
-  `umbra_gpu_benchmarks` (`benchmarks/device/gpu/`).
+  tree, named by its path: `umbra_network_transport_benchmarks`,
+  `umbra_render_frontend_session_benchmarks`,
+  `umbra_device_pipeline_benchmarks`, `umbra_device_cpu_benchmarks` and,
+  with the GPU module, `umbra_device_gpu_benchmarks`.
 - `UMBRA_BENCHMARKS` builds them. The debug and release presets keep it on,
   so that the benchmarks keep compiling. The asan, tsan, rtsan, coverage
   and fuzz presets turn it off. Numbers count only from the release preset.
@@ -46,17 +47,17 @@ policy.
 - A case whose buffers do not fit in half the available memory is skipped
   with a message, never failed (`fixtures::Affordable`). An example is an
   8K merge of dozens of films.
-- `benchmarks/device/render_throughput.h` holds the `BM_Render` cases that
-  the CPU and the GPU devices share. They time `Device::Render` of the
-  plane and the cloud, committed once, over windows, passes and vars. They
-  report samples per second. Their warm-up of 1 s covers the OptiX JIT.
-  `umbra_gpu_benchmarks` skips them without a usable GPU.
-- `BM_RenderTiles` (`benchmarks/device/cpu_device_benchmark.cc`) runs in
+- `benchmarks/device/pipeline/render_throughput.h` holds the `BM_Render`
+  cases that the CPU and the GPU devices share. They time `Device::Render`
+  of the plane and the cloud, committed once, over windows, passes and vars.
+  They report samples per second. Their warm-up of 1 s covers the OptiX JIT.
+  `umbra_device_gpu_benchmarks` skips them without a usable GPU.
+- `BM_RenderTiles` (`benchmarks/device/cpu/cpu_device_benchmark.cc`) runs in
   the full suite only. It is `BM_Render` of a CPU device with tiles of 8,
   16, 32 and 64 pixels a side, at 1080p and 4K. `kTileSize` is set from it,
   on a machine with nothing else running.
-- `BM_PassTail` (`benchmarks/device/device_benchmark.cc`) times the tail of
-  a product's passes:
+- `BM_PassTail` (`benchmarks/device/pipeline/device_benchmark.cc`) times the
+  tail of a product's passes:
   - It simulates 2 to 64 devices of different speeds, as threads that sleep
     for each batch.
   - The devices take a product's passes from one `PassCounter`, in batches
@@ -69,7 +70,7 @@ policy.
 
 ```sh
 cmake --build build/release
-build/release/bin/umbra_device_benchmarks --benchmark_format=json
+build/release/bin/umbra_device_pipeline_benchmarks --benchmark_format=json
 ```
 
 Add a case to the file of its module's source (`cpu_device_benchmark.cc`
@@ -91,7 +92,7 @@ executables. It files every case of the run in
   `UMBRA_BENCH_SUITE`.
 - Other options choose the cases:
   - `--label gpu` runs only the cases that need a GPU
-    (`umbra_gpu_benchmarks`), which are otherwise left out;
+    (`umbra_device_gpu_benchmarks`), which are otherwise left out;
   - `--tier micro` runs only the Google Benchmark cases;
   - `--tier macro` runs only the macro cases, below;
   - `--filter REGEX` runs only the cases whose name matches.
@@ -124,8 +125,9 @@ and add no timer.
   render, `/Render/open` and `/Render/denoise`. The generator writes each
   scene as `.usda`, and OpenUSD's `usdcat` converts it to `.usdc`. A scene
   is made again only when the generator or its parameters change.
-  `BM_SessionOpen` (`benchmarks/delegate/`) opens the same scenes in one
-  process. It times their load and sync without umbra's start-up.
+  `BM_SessionOpen` (`benchmarks/render/frontend/session/`) opens the same
+  scenes in one process. It times their load and sync without umbra's
+  start-up.
 - Production scenes come only from the paths in `UMBRA_BENCH_SCENES`,
   separated by `:`. Each path is a USD file or a directory of them. They
   render with their own settings and frames. They are never fetched or
@@ -202,12 +204,12 @@ request into `develop`. The job runs these steps:
 The job fails only when a case or the build does, never on a slower number.
 The cases that need a GPU never run in CI.
 
-`umbra_cluster_benchmarks` times the cluster's transfers in one process, in
-memory and over TCP on the loopback. It times a connection's throughput and
-round trip for messages of 64 B to 1 MiB, the largest a message carries.
-Its loopback cases are named and labeled `loopback`. No packet leaves the
-machine, so they time the kernel's TCP path, not a network. To measure a
-real link, render on two machines with umbra itself:
+`umbra_network_transport_benchmarks` times the cluster's transfers in one
+process, in memory and over TCP on the loopback. It times a connection's
+throughput and round trip for messages of 64 B to 1 MiB, the largest a
+message carries. Its loopback cases are named and labeled `loopback`. No
+packet leaves the machine, so they time the kernel's TCP path, not a
+network. To measure a real link, render on two machines with umbra itself:
 
 1. On the coordinator node, `umbra render scene.usda --cluster=bench
    --devices=none`, so that every pass is the render node's and every byte

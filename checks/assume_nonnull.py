@@ -21,7 +21,7 @@ from checks import sources
 RULE = "assume_nonnull"
 
 # Defines the macros, and declares nothing a pointer could appear in.
-SAFETY_HEADER = "include/umbra/core/safety.h"
+SAFETY_HEADER = "include/umbra/base/core/safety.h"
 BEGIN = "UMBRA_ASSUME_NONNULL_BEGIN"
 END = "UMBRA_ASSUME_NONNULL_END"
 INCLUDE = re.compile(r"^\s*#\s*include\b")

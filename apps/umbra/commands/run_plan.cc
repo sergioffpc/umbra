@@ -22,17 +22,17 @@
 #include "commands/command.h"
 #include "commands/render_request.h"
 #include "frames.h"
-#include "umbra/coordinator/coordinator_node.h"
-#include "umbra/core/error.h"
-#include "umbra/delegate/session.h"
-#include "umbra/ext/json/json.h"
-#include "umbra/resume/run_directory.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/error.h"
+#include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/coordinator/run/coordinator_node.h"
+#include "umbra/render/frontend/session/session.h"
 
 namespace umbra::commands {
 namespace {
 
-using core::Error;
-using core::ErrorCode;
+using base::core::Error;
+using base::core::ErrorCode;
 
 // What a run of a request renders, as its plan resolves it from the
 // scene's layers before anything is created: its frames and where they go.
@@ -59,7 +59,8 @@ struct ResolvedRun {
 //   name has no frame token;
 // - a failure when the scene cannot be read, or the frames are invalid.
 std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
-  auto read = delegate::ReadRenderPlan(request.scene, request.settings);
+  auto read = render::frontend::session::ReadRenderPlan(request.scene,
+                                                        request.settings);
   if (!read.has_value()) {
     return std::unexpected(Failure(read.error()));
   }
@@ -67,17 +68,18 @@ std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
   if (!frames.has_value()) {
     return std::unexpected(Failure(frames.error()));
   }
-  if (auto checked = resume::CheckFrameTokens(read->products, frames->count());
+  if (auto checked = coordinator::directory::CheckFrameTokens(read->products,
+                                                              frames->count());
       !checked.has_value()) {
     return std::unexpected(UsageError(checked.error()));
   }
   const std::optional<umbra::FrameRange> range = frames->range();
   return ResolvedRun{
-      .settings_directory = resume::SettingsDirectory(
+      .settings_directory = coordinator::directory::SettingsDirectory(
           request.root, request.scene, read->settings),
-      .directory = resume::RunDirectory(
+      .directory = coordinator::directory::RunDirectory(
           request.root, request.scene, read->settings,
-          range.has_value() ? std::optional(resume::RunFrames{
+          range.has_value() ? std::optional(coordinator::directory::RunFrames{
                                   .first = range->start,
                                   .last = range->end,
                                   .step = frames->step(),
@@ -118,12 +120,13 @@ constexpr int kDryRunSchema = 1;
 // - the settings' name;
 // - the settings' directory, as an absolute path;
 // - the time codes the run would render, with null for the default time.
-ext::json::Value DryRunLine(const RenderRequest& request,
-                            const ResolvedRun& run) {
-  ext::json::Array frames;
+base::bridge::json::Value DryRunLine(const RenderRequest& request,
+                                     const ResolvedRun& run) {
+  base::bridge::json::Array frames;
   for (const std::optional<double> time_code : TimeCodesOf(run.frames)) {
-    frames.push_back(time_code.has_value() ? ext::json::Value(*time_code)
-                                           : ext::json::Value(nullptr));
+    frames.push_back(time_code.has_value()
+                         ? base::bridge::json::Value(*time_code)
+                         : base::bridge::json::Value(nullptr));
   }
   std::error_code error;
   std::filesystem::path directory =
@@ -132,7 +135,7 @@ ext::json::Value DryRunLine(const RenderRequest& request,
     directory = run.settings_directory;
   }
   std::string scene = std::filesystem::path(request.scene).stem().string();
-  return ext::json::Object{
+  return base::bridge::json::Object{
       {.name = "schema", .value = kDryRunSchema},
       {.name = "scene", .value = std::move(scene)},
       {.name = "settings", .value = run.settings},
@@ -152,7 +155,8 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
   if (!scene.has_value()) {
     return std::unexpected(Failure(scene.error()));
   }
-  const auto state = resume::ClassifyRunDirectory(run->directory);
+  const auto state =
+      coordinator::directory::ClassifyRunDirectory(run->directory);
   if (!state.has_value()) {
     return std::unexpected(state.error().code() == ErrorCode::kInvalidArgument
                                ? UsageError(state.error())
@@ -160,9 +164,9 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
   }
   return RunPlan{
       .directory = run->directory.string(),
-      .start = *state == resume::RunDirectoryState::kResumable
-                   ? coordinator::RunStart::kResume
-                   : coordinator::RunStart::kNew,
+      .start = *state == coordinator::directory::RunDirectoryState::kResumable
+                   ? coordinator::run::RunStart::kResume
+                   : coordinator::run::RunStart::kNew,
       .frames = run->frames,
       .settings_path = std::move(run->settings_path),
       .scene = *std::move(scene),
@@ -186,7 +190,7 @@ int DryRun(const RenderRequest& request) {
   if (!run.has_value()) {
     return kExitUsage;
   }
-  const auto line = ext::json::Serialize(DryRunLine(request, *run));
+  const auto line = base::bridge::json::Serialize(DryRunLine(request, *run));
   if (!line.has_value()) {
     return Failure(line.error());
   }

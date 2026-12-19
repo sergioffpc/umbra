@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests that the coordinator node and the render delegate agree on the render
+// products. The coordinator node converts the products from the render settings
+// read without Hydra (include/umbra/coordinator/run/products.h, through
+// include/umbra/base/bridge/usd/render_settings.h). The render delegate commits
+// its products through Hydra (Session::synced). The coordinator node sizes its
+// films and names its products from its own. Its render nodes render the render
+// delegate's. So the two must agree plane for plane. The test compares them at
+// several time codes of a stage whose products animate their framing.
+//
+// Both convert through one function of `render`
+// (include/umbra/contract/product/settings_products.h), each from its own
+// reader. The test compares each product field by field: its file, its framing,
+// its data window, its samples per pixel and its vars. It computes none of the
+// rules again. The coordinator node's file is the render node's, resolved
+// against the directory the coordinator node writes into.
+
+#include <gtest/gtest.h>
+#include <pxr/usd/usd/stage.h>
+
+#include <cstddef>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <string_view>
+
+#include "stage_render.h"
+#include "umbra/base/bridge/usd/render_settings.h"
+#include "umbra/base/bridge/usd/stage.h"
+#include "umbra/contract/product/outputs.h"
+#include "umbra/contract/product/render_product.h"
+#include "umbra/coordinator/run/products.h"
+#include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/render/frontend/session/session.h"
+
+namespace umbra::render::frontend::session {
+namespace {
+
+// The time codes the stage animates over, each rendered as a frame.
+constexpr double kFirst = 1.0;
+constexpr double kLast = 3.0;
+
+// An empty scene seen by one camera, through settings of two products:
+// - beauty animates its resolution, an integer held from sample to sample,
+//   and its data window, which is interpolated. It authors its own framing
+//   and samples. It orders a primvar var, which devices leave at 0, and a
+//   raw var umbra does not render, which is left out.
+// - aux inherits all of the settings' attributes, the camera and the
+//   disabled depth of field among them.
+constexpr std::string_view kStage = R"usda(#usda 1.0
+(
+    startTimeCode = 1
+    endTimeCode = 3
+    metersPerUnit = 0.01
+    renderSettingsPrimPath = "/Render/settings"
+)
+
+def Camera "camera"
+{
+    float focalLength = 50
+    float horizontalAperture = 36
+    float verticalAperture = 36
+}
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        rel camera = </camera>
+        uniform int2 resolution = (8, 8)
+        uniform bool disableDepthOfField = true
+        int umbra:samplesPerPixel = 2
+        rel products = [</Render/beauty>, </Render/aux>]
+    }
+
+    def RenderProduct "beauty"
+    {
+        token productName = "beauty.$F4.exr"
+        uniform int2 resolution.timeSamples = {
+            1: (8, 8),
+            3: (6, 4),
+        }
+        uniform float4 dataWindowNDC.timeSamples = {
+            1: (0, 0, 1, 1),
+            3: (0, 0, 0.5, 1),
+        }
+        uniform float pixelAspectRatio = 2
+        uniform token aspectRatioConformPolicy = "cropAperture"
+        int umbra:samplesPerPixel = 1
+        rel orderedVars = [</Render/color>, </Render/depth>, </Render/st>,
+                           </Render/primId>]
+    }
+
+    def RenderProduct "aux"
+    {
+        token productName = "aux.$F4.exr"
+        rel orderedVars = </Render/depth>
+    }
+
+    def RenderVar "color"
+    {
+        uniform string sourceName = "color"
+    }
+
+    def RenderVar "depth"
+    {
+        uniform token dataType = "float"
+        uniform string sourceName = "depth"
+    }
+
+    def RenderVar "st"
+    {
+        uniform token dataType = "float2"
+        uniform token sourceType = "primvar"
+    }
+
+    def RenderVar "primId"
+    {
+        uniform token dataType = "int"
+    }
+}
+)usda";
+
+// The same scene through settings that name no product. A render writes
+// their implicit product, framed as the settings are, with their samples.
+constexpr std::string_view kImplicitStage = R"usda(#usda 1.0
+(
+    startTimeCode = 1
+    endTimeCode = 3
+    metersPerUnit = 0.01
+    renderSettingsPrimPath = "/Render/settings"
+)
+
+def Camera "camera"
+{
+    float focalLength = 50
+    float horizontalAperture = 36
+    float verticalAperture = 36
+}
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        rel camera = </camera>
+        uniform int2 resolution.timeSamples = {
+            1: (8, 8),
+            3: (6, 4),
+        }
+        uniform token aspectRatioConformPolicy = "adjustApertureWidth"
+        int umbra:samplesPerPixel = 3
+    }
+}
+)usda";
+
+// Expects `committed`, a product the render delegate committed, to equal
+// `converted`, as the coordinator node converted it into `directory`.
+void ExpectSame(const delegate::RenderProduct& committed,
+                const delegate::RenderProduct& converted,
+                const std::filesystem::path& directory) {
+  EXPECT_EQ(committed.path, converted.path);
+  EXPECT_EQ(contract::product::InDirectory(directory.string(), committed.file),
+            converted.file);
+  EXPECT_EQ(committed.resolution, converted.resolution);
+  EXPECT_EQ(committed.pixel_aspect_ratio, converted.pixel_aspect_ratio);
+  EXPECT_EQ(committed.aspect_ratio_conform_policy,
+            converted.aspect_ratio_conform_policy);
+  EXPECT_EQ(committed.data_window_ndc, converted.data_window_ndc);
+  EXPECT_EQ(committed.window, converted.window);
+  EXPECT_EQ(committed.motion_blur, converted.motion_blur);
+  EXPECT_EQ(committed.depth_of_field, converted.depth_of_field);
+  EXPECT_EQ(committed.samples_per_pixel, converted.samples_per_pixel);
+  ASSERT_EQ(committed.vars.size(), converted.vars.size());
+  for (std::size_t index = 0; index < committed.vars.size(); ++index) {
+    const delegate::RenderVar& var = committed.vars.at(index);
+    const delegate::RenderVar& other = converted.vars.at(index);
+    EXPECT_EQ(var.name, other.name);
+    EXPECT_EQ(var.source, other.source);
+    EXPECT_EQ(var.source_name, other.source_name);
+    EXPECT_EQ(var.type, other.type);
+    EXPECT_EQ(var.channels, other.channels);
+  }
+}
+
+// Renders `usda` at each of its time codes. Expects the products the render
+// delegate commits at each to be those the coordinator node converts.
+void ExpectConvertedAlike(std::string_view usda) {
+  auto render = StageRender::Open(usda);
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  const auto stage = base::bridge::usd::OpenStage((*render)->scene().string());
+  ASSERT_TRUE(stage.has_value()) << stage.error().message();
+  const std::string scene = (*render)->scene().string();
+  const std::string directory = (*render)->directory().string();
+  for (double time_code = kFirst; time_code <= kLast; time_code += 1.0) {
+    SCOPED_TRACE(time_code);
+    const auto frame = (*render)->RenderFrame(time_code);
+    ASSERT_TRUE(frame.has_value()) << frame.error().message();
+    const auto read = base::bridge::usd::ReadRenderSettings(
+        **stage, "/Render/settings", time_code,
+        umbra::contract::product::kSamplesPerPixelName);
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    const auto converted = coordinator::run::ProductsOf(
+        *read,
+        {.scene = scene, .directory = directory, .time_code = time_code});
+    ASSERT_TRUE(converted.has_value()) << converted.error().message();
+    const delegate::RenderSettings& committed = (*render)->settings();
+    EXPECT_EQ(committed.path, read->path);
+    ASSERT_EQ(committed.products.size(), converted->size());
+    for (std::size_t index = 0; index < converted->size(); ++index) {
+      ExpectSame(committed.products.at(index), converted->at(index),
+                 (*render)->directory());
+    }
+  }
+}
+
+// The coordinator node converts the products the render delegate commits, as
+// they animate. The case: a stage with two products, at each of its time
+// codes.
+TEST(RenderSettingsReaderTest, ConvertsWhatTheDelegateCommitsAtEachTimeCode) {
+  ExpectConvertedAlike(kStage);
+}
+
+// The coordinator node converts the implicit product as the render delegate
+// does. The case: settings that name no product.
+TEST(RenderSettingsReaderTest, ConvertsTheImplicitProductAsTheDelegateDoes) {
+  ExpectConvertedAlike(kImplicitStage);
+}
+
+}  // namespace
+}  // namespace umbra::render::frontend::session

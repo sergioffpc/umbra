@@ -22,8 +22,8 @@ umbra_add_test(
   reference_test.cc
   ${reference_sources}
   DEPENDS
-  core
-  ext::oiio)
+  base::bridge::oiio
+  base::core)
 target_compile_definitions(
   umbra_reference_tests
   PRIVATE ${reference_definitions}
@@ -36,8 +36,8 @@ umbra_add_executable(
   write_references.cc
   ${reference_sources}
   DEPENDS
-  core
-  ext::oiio)
+  base::bridge::oiio
+  base::core)
 target_compile_definitions(umbra_write_references
                            PRIVATE ${reference_definitions})
 add_dependencies(umbra_write_references umbra)

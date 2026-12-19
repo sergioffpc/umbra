@@ -15,39 +15,39 @@
 #include <string>
 
 #include "support.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/render_data.h"
-#include "umbra/ext/cuda/owners.h"
+#include "umbra/base/bridge/cuda/owners.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/contract/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
 // A primvar in a GPU's memory: its values and, per corner, their indices.
-// It is the GPU's own copy of a device::Primvar. See
-// include/umbra/device/primvar.h for what each rate means.
+// It is the GPU's own copy of a contract::prim::Primvar. See
+// include/umbra/contract/prim/primvar.h for what each rate means.
 struct HeldPrimvar {
   // The primvar's name. HeldPrimvar owns it, since the change set's views
   // end with the commit.
   std::string name;
   // How the values are given over the mesh: per point, face or corner, or
   // for the whole mesh.
-  device::PrimvarRate rate = device::PrimvarRate::kConstant;
+  contract::prim::PrimvarRate rate = contract::prim::PrimvarRate::kConstant;
   // The count of numbers in each value: 1 to 4, or 16 for a 4×4 matrix.
   std::uint32_t components = 1;
   // The values as floats, `components` each. It is empty for integers.
-  ext::cuda::DeviceBuffer floats;
+  base::bridge::cuda::DeviceBuffer floats;
   // The values as 32-bit integers. It is empty for floats.
-  ext::cuda::DeviceBuffer integers;
+  base::bridge::cuda::DeviceBuffer integers;
   // For a per-corner primvar, three indices into the values per triangle.
   // It is empty otherwise.
-  ext::cuda::DeviceBuffer indices;
+  base::bridge::cuda::DeviceBuffer indices;
 };
 
 // Uploads `primvar` on `stream`. The upload is queued. The caller waits for
 // the stream before the views of `primvar` end.
-[[nodiscard]] Result<HeldPrimvar> UploadPrimvar(const device::Primvar& primvar,
-                                                cudaStream_t stream);
+[[nodiscard]] Result<HeldPrimvar> UploadPrimvar(
+    const contract::prim::Primvar& primvar, cudaStream_t stream);
 
 // Where each instance of a prim is, in a GPU's memory. It holds the first
 // key and the count of keys of each instance, and every key, as RowsOf
@@ -56,9 +56,9 @@ struct HeldPrimvar {
 // shutter.
 struct HeldPlacements {
   // A KeyRange per instance, in the order of the instances.
-  ext::cuda::DeviceBuffer ranges;
+  base::bridge::cuda::DeviceBuffer ranges;
   // Every instance's keys, one after another: 12 floats each.
-  ext::cuda::DeviceBuffer keys;
+  base::bridge::cuda::DeviceBuffer keys;
   // The number of instances.
   std::uint32_t count = 0;
 };
@@ -75,7 +75,8 @@ struct KeyRange {
 // for the stream before `instances` ends.
 template <typename Space>
 [[nodiscard]] Result<HeldPlacements> UploadPlacements(
-    std::span<const device::Placement<Space>> instances, cudaStream_t stream);
+    std::span<const contract::prim::Placement<Space>> instances,
+    cudaStream_t stream);
 
 }  // namespace umbra::device::gpu::backend
 

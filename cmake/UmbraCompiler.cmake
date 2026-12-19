@@ -8,8 +8,9 @@
 #     compiler-rt and libunwind, linked with lld: no GCC runtime library;
 #   - the LLVM binary tools (llvm-ar, llvm-ranlib, llvm-nm), required to
 #     archive the LTO bitcode of the static modules;
-#   - no exceptions and no RTTI (the bridges and the render delegate
-#     re-enable both, through umbra_enable_exceptions);
+#   - no exceptions and no RTTI (the bridges and the modules of the render
+#     frontend that include OpenUSD re-enable both, through
+#     umbra_enable_exceptions);
 #   - every build type targets UMBRA_ARCH, the one baseline of the target
 #     the build runs on, and uses the same floating-point flags, so Debug
 #     and Release compute identical results;
@@ -19,10 +20,11 @@
 #     whole-program vtables devirtualize its virtual calls, and gives its
 #     type_info a copy of umbra's own. Both are wrong for the classes of a
 #     third-party library, whose shared objects hold subclasses umbra never
-#     sees and the type_info that libc++ compares by address. The bridges
-#     and the render delegate, the only code that includes third-party
-#     headers, keep the default visibility (umbra_enable_exceptions), as
-#     Debug does; the rest of umbra keeps both for its own classes;
+#     sees and the type_info that libc++ compares by address. The bridges and
+#     those modules of the render frontend, the only code that includes
+#     third-party headers, keep the default visibility
+#     (umbra_enable_exceptions), as Debug does; the rest of umbra keeps both
+#     for its own classes;
 #   - Release keeps the frame pointers, including in leaf functions, so that
 #     profilers (perf) unwind call stacks cheaply and reliably; the cost is
 #     about 1%, and the major Linux distributions build this way too;
@@ -99,11 +101,11 @@ if(UMBRA_CCACHE)
   endforeach()
   # The devcontainer sets ccache's base_dir to /workspaces. ccache then
   # gives the compiler paths relative to the build tree, such as
-  # ../../src/core/log.cc, and worktrees share objects. The maps write
-  # those paths from the source root, src/core/log.cc, in the debug info
-  # and in __FILE__, as -fmacro-prefix-map does for absolute paths. The
-  # debug info names the compile's directory as ".", the same in every
-  # tree. Without base_dir, only that last map applies.
+  # ../../src/base/diagnostic/log.cc, and worktrees share objects. The maps
+  # write those paths from the source root, src/base/diagnostic/log.cc, in
+  # the debug info and in __FILE__, as -fmacro-prefix-map does for absolute
+  # paths. The debug info names the compile's directory as ".", the same in
+  # every tree. Without base_dir, only that last map applies.
   file(RELATIVE_PATH umbra_root_from_build "${CMAKE_BINARY_DIR}"
        "${PROJECT_SOURCE_DIR}")
   # One trailing slash, which RELATIVE_PATH may or may not give.

@@ -31,23 +31,23 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/core/cpu_topology.h"
-#include "umbra/core/error.h"
-#include "umbra/core/log.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/bridge/embree/embree.h"
+#include "umbra/base/bridge/osl/osl.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/device.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
-#include "umbra/ext/embree/embree.h"
-#include "umbra/ext/osl/osl.h"
+#include "umbra/device/pipeline/device.h"
 
 namespace umbra::devices {
 namespace {
 
-using ::umbra::core::CpuNode;
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
+using ::umbra::base::machine::CpuNode;
 using ::umbra::device::gpu::GpuDevice;
 using ::umbra::device::gpu::GpuUsability;
 
@@ -106,7 +106,7 @@ std::expected<device::gpu::Module*, Error> LoadOnce(
 // GPU device made through the GPU module. `module` holds the module once it
 // is loaded. Fails with the cause, naming the device, when the module cannot
 // be loaded or the GPU cannot be used.
-std::expected<std::unique_ptr<device::Device>, Error> Create(
+std::expected<std::unique_ptr<device::pipeline::Device>, Error> Create(
     const RenderDevice& device,
     std::optional<device::gpu::Module>& module UMBRA_LIFETIMEBOUND) {
   if (device.kind == DeviceKind::kCpu) {
@@ -124,7 +124,8 @@ std::expected<std::unique_ptr<device::Device>, Error> Create(
 
 // Adds `device` to the devices of `created`, which owns it. Keeps `devices`
 // and `owned` in the same order.
-void Own(std::unique_ptr<device::Device> device, CreatedDevices& created) {
+void Own(std::unique_ptr<device::pipeline::Device> device,
+         CreatedDevices& created) {
   created.devices.push_back(device.get());
   created.owned.push_back(std::move(device));
 }
@@ -136,16 +137,16 @@ std::string DeviceName(DeviceKind kind, int index) {
 }
 
 std::expected<Hardware, Error> ReadHardware() {
-  auto cpus = core::ReadCpuNodes();
+  auto cpus = base::machine::ReadCpuNodes();
   if (!cpus.has_value()) {
     return std::unexpected(cpus.error());
   }
   return Hardware{
       .cpus = *std::move(cpus),
       .gpus = ReadGpus(),
-      .cpu_isa = core::CpuVectorIsa(),
-      .embree_isa = ext::embree::NativeIsa(),
-      .osl_batch_width = ext::osl::BatchWidth(),
+      .cpu_isa = base::machine::CpuVectorIsa(),
+      .embree_isa = base::bridge::embree::NativeIsa(),
+      .osl_batch_width = base::bridge::osl::BatchWidth(),
   };
 }
 

@@ -43,17 +43,17 @@
 #include <system_error>
 #include <vector>
 
-#include "umbra/core/error.h"
-#include "umbra/ext/ffmpeg/ffmpeg.h"
-#include "umbra/ext/ocio/ocio.h"
-#include "umbra/ext/oiio/oiio.h"
+#include "umbra/base/bridge/ffmpeg/ffmpeg.h"
+#include "umbra/base/bridge/ocio/ocio.h"
+#include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra::movie {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
-using ::umbra::ext::oiio::ExrRational;
+using ::umbra::base::bridge::oiio::ExrRational;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
 
 // The layer the frames' color is in, as umbra names a product's.
 constexpr std::string_view kLayer = "color";
@@ -89,9 +89,9 @@ struct FrameSpec {
 // process.
 const std::expected<void, Error>& InitializeOnce() {
   static const std::expected<void, Error> kInitialized =
-      ext::oiio::Initialize()
-          .and_then(ext::ocio::Initialize)
-          .and_then(ext::ffmpeg::Initialize);
+      base::bridge::oiio::Initialize()
+          .and_then(base::bridge::ocio::Initialize)
+          .and_then(base::bridge::ffmpeg::Initialize);
   return kInitialized;
 }
 
@@ -135,13 +135,13 @@ class EncodeTest : public ::testing::Test {
         static_cast<std::size_t>(spec.data_size.at(0)) *
             static_cast<std::size_t>(spec.data_size.at(1)) * kChannels.size(),
         spec.value);
-    const std::array<ext::oiio::ExrLayer, 1> layers = {{{
+    const std::array<base::bridge::oiio::ExrLayer, 1> layers = {{{
         .name = spec.layer,
         .channels = kChannels,
-        .format = ext::oiio::ChannelFormat::kFloat,
+        .format = base::bridge::oiio::ChannelFormat::kFloat,
         .pixels = pixels,
     }}};
-    const auto written = ext::oiio::WriteExr({
+    const auto written = base::bridge::oiio::WriteExr({
         .file = file,
         .resolution = spec.resolution,
         .data_origin = spec.data_origin,

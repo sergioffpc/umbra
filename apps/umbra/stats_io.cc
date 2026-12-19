@@ -21,12 +21,12 @@
 #include <string_view>
 
 #include "stats_fields.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
 
 namespace umbra::stats {
 namespace {
 
-using ::umbra::ext::json::Value;
+using ::umbra::base::bridge::json::Value;
 
 // A byte figure of a phase.
 struct BytesField {
@@ -211,8 +211,8 @@ std::array<IoFigure, kIoFigures> IoFiguresOf(const FrameIo& frame) {
   return figures;
 }
 
-ext::json::Object IoMembers(const FrameIo& frame) {
-  ext::json::Object members;
+base::bridge::json::Object IoMembers(const FrameIo& frame) {
+  base::bridge::json::Object members;
   for (const IoFigure& figure : IoFiguresOf(frame)) {
     if (figure.seconds.has_value()) {
       members.push_back(

@@ -12,15 +12,17 @@ umbra_add_test(
   SOURCES
   end_to_end_test.cc
   DEPENDS
-  core
-  ext::oiio
+  base::bridge::oiio
   TIMEOUT
   900)
 # The executable, and the Alembic archive of the OpenUSD bridge's tests,
-# tests/ext/usd/data/animated.abc, which a stage of these tests references.
+# tests/base/bridge/usd/data/animated.abc, which a stage of these tests
+# references.
+set(umbra_test_alembic
+    "${PROJECT_SOURCE_DIR}/tests/base/bridge/usd/data/animated.abc")
 target_compile_definitions(
   umbra_end_to_end_tests
   PRIVATE
     UMBRA_EXECUTABLE="$<TARGET_FILE:umbra>"
-    UMBRA_TEST_ALEMBIC="${PROJECT_SOURCE_DIR}/tests/ext/usd/data/animated.abc")
+    UMBRA_TEST_ALEMBIC="${umbra_test_alembic}")
 add_dependencies(umbra_end_to_end_tests umbra)

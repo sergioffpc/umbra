@@ -14,8 +14,8 @@
 
 #include "commands/render_request.h"
 #include "frames.h"
-#include "umbra/coordinator/coordinator_node.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/coordinator/run/coordinator_node.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -29,7 +29,7 @@ struct RunPlan {
   std::string directory;
   // Whether the run resumes from the checkpoint in its run directory. The
   // run starts anew when the run directory is missing or empty.
-  coordinator::RunStart start = coordinator::RunStart::kNew;
+  coordinator::run::RunStart start = coordinator::run::RunStart::kNew;
   // The frames the run renders.
   umbra::Frames frames;
   // The path of the run's render settings prim.

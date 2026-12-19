@@ -2,10 +2,10 @@
 // Copyright The Umbra Authors
 //
 // The fuzz target of the two parsers of an IES profile's TILT data
-// (src/delegate/ies_tilt.h). One parser reads the TILT line of a profile,
-// with the data that it includes. The other reads a TILT file. The input is
-// the text of either file. Such a file comes with a scene's assets, from
-// anyone. See fuzz/fuzz.h for fuzzing.
+// (include/umbra/render/frontend/ies/ies_tilt.h). One parser reads the TILT
+// line of a profile, with the data that it includes. The other reads a TILT
+// file. The input is the text of either file. Such a file comes with a scene's
+// assets, from anyone. See fuzz/fuzz.h for fuzzing.
 //
 // The contract. On any text, each parser gives what it reads, or fails and
 // says why. The TILT data that either parser gives is a table to look the
@@ -32,16 +32,16 @@
 #include <variant>
 
 #include "fuzz.h"
-#include "ies_tilt.h"
-#include "umbra/core/quantity.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/render/frontend/ies/ies_tilt.h"
 
 namespace umbra::fuzz {
 namespace {
 
-using core::Radians;
-using delegate::internal::IesTilt;
-using delegate::internal::IesTiltFile;
-using delegate::internal::IesTiltLine;
+using base::quantity::Radians;
+using render::frontend::ies::IesTilt;
+using render::frontend::ies::IesTiltFile;
+using render::frontend::ies::IesTiltLine;
 
 // Checks `tilt`, parsed from an input, against the parsers' contract.
 void CheckTilt(const IesTilt& tilt) {
@@ -58,7 +58,7 @@ void CheckTilt(const IesTilt& tilt) {
     const float factor = tilt.factors.at(index);
     Require(std::isfinite(factor) && factor >= 0.0F,
             "a tilt factor is finite and not negative");
-    Require(delegate::internal::IesTiltFactor(tilt, tilt.angles.at(index)) ==
+    Require(render::frontend::ies::IesTiltFactor(tilt, tilt.angles.at(index)) ==
                 factor,
             "the tilt factor at a tilt angle is that angle's");
   }
@@ -85,14 +85,14 @@ void CheckLine(const IesTiltLine& line) {
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   const std::string_view text = umbra::fuzz::InputText(data, size);
-  const auto line = umbra::delegate::internal::ParseIesTiltLine(text);
+  const auto line = umbra::render::frontend::ies::ParseIesTiltLine(text);
   if (line.has_value()) {
     umbra::fuzz::CheckLine(*line);
   } else {
     umbra::fuzz::Require(!line.error().empty(),
                          "a TILT line that does not parse fails with why");
   }
-  const auto tilt = umbra::delegate::internal::ParseIesTiltFile(text);
+  const auto tilt = umbra::render::frontend::ies::ParseIesTiltFile(text);
   if (tilt.has_value()) {
     umbra::fuzz::CheckTilt(*tilt);
   } else {

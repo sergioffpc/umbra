@@ -68,7 +68,7 @@ guarda invariantes entre estruturas, também em Release.
 <h2>1 · Densidades tipadas pela medida</h2>
 <p>
 Uma densidade é <em>por unidade</em> de alguma coisa, e essa coisa é a sua <strong>medida</strong>
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/density.h"><code>density.h</code></a>,
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/density/density.h"><code>density.h</code></a>,
 <a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0068-densities-are-typed-by-their-measure.md">ADR 0068</a>):
 </p>
 <table>
@@ -97,14 +97,14 @@ p_ω = 3 × 2² / 0,5 = 24 por esterradiano. Só depois disto o MIS o pode compa
 somam-se, como os lobos de uma mistura: 0,25 × 2 + 0,75 × 4 = 3,5 por esterradiano.</li>
 <li><strong>Um delta não tem densidade.</strong> Uma luz pontual está numa só direção, e um espelho perfeito reflete numa só.
 <code>SampledDensity</code> guarda uma densidade ou um <code>Delta</code>, e o MIS dá-lhe peso 1
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/sampled_density.h"><code>sampled_density.h</code></a>).</li>
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/density/sampled_density.h"><code>sampled_density.h</code></a>).</li>
 </ul>
 
 <h2>2 · Quantidades com unidade</h2>
 <p>
 Um número cru não diz o que é. O tamanho de uma luz em metros e o ângulo de um cone em graus são ambos <code>float</code>.
-<code>core::Quantity&lt;Unit, Rep&gt;</code> guarda um número e põe a unidade no tipo, sem custo em tempo de execução
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/core/quantity.h"><code>quantity.h</code></a>,
+<code>base::quantity::Quantity&lt;Unit, Rep&gt;</code> guarda um número e põe a unidade no tipo, sem custo em tempo de execução
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/base/quantity/quantity.h"><code>quantity.h</code></a>,
 <a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0069-quantities-carry-their-unit.md">ADR 0069</a>):
 </p>
 <pre><code>Meters&lt;float&gt; size(0.5F);
@@ -121,7 +121,7 @@ fronteira, à entrada de uma dependência ou num encoder, lido por <code>.Value(
 <h2>3 · Contratos e asserts</h2>
 <p>
 Um tipo diz a medida de um número, não que ele é finito. Uma direção que devia ter comprimento 1, ou uma densidade 0, não
-falha onde nasce. Por isso uma função pública de um módulo de rendering declara o seu contrato
+falha onde nasce. Por isso uma função pública de um módulo do render backend declara o seu contrato
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0059-invariants-no-type-expresses-are-asserted.md">ADR 0059</a>):
 </p>
 <table>
@@ -141,10 +141,10 @@ OpenUSD) nunca se verifica com asserts: é um erro, devolvido em <code>std::expe
 <h2>Onde vive no código</h2>
 <table>
 <tr><th>O quê</th><th>Ficheiro</th></tr>
-<tr><td>As medidas, <code>ToSolidAngle</code>, <code>ToSpace</code>, <code>Probability</code></td><td><code>include/umbra/sampling/density.h</code></td></tr>
-<tr><td>O delta</td><td><code>include/umbra/sampling/sampled_density.h</code></td></tr>
-<tr><td><code>Quantity</code>, <code>Meters</code>, <code>Radians</code>, <code>Degrees</code></td><td><code>include/umbra/core/quantity.h</code></td></tr>
-<tr><td>As macros de asserts e contratos</td><td><code>include/umbra/core/safety.h</code></td></tr>
+<tr><td>As medidas, <code>ToSolidAngle</code>, <code>ToSpace</code>, <code>Probability</code></td><td><code>include/umbra/render/backend/density/density.h</code></td></tr>
+<tr><td>O delta</td><td><code>include/umbra/render/backend/density/sampled_density.h</code></td></tr>
+<tr><td><code>Quantity</code>, <code>Meters</code>, <code>Radians</code>, <code>Degrees</code></td><td><code>include/umbra/base/quantity/quantity.h</code></td></tr>
+<tr><td>As macros de asserts e contratos</td><td><code>include/umbra/base/core/safety.h</code></td></tr>
 <tr><td>O que cada contrato verifica</td><td><code>CONTRIBUTING.md</code>, “Contracts” e “Invariants”</td></tr>
 </table>
 
@@ -221,7 +221,7 @@ ficam para o <code>UMBRA_ASSERT</code>, ativo em Release.</p>
 
 <div class="source">
 <strong>Fonte primária para ler a seguir:</strong>
-<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/sampling/density.h"><code>density.h</code></a>,
+<a href="https://github.com/sergioffpc/umbra/blob/develop/include/umbra/render/backend/density/density.h"><code>density.h</code></a>,
 o bloco de comentário do início, com os exemplos das medidas, dos espaços e das misturas. São 8 minutos. Para a teoria, a
 secção 4.2 do <a href="https://pbr-book.org/4ed/Radiometry,_Spectra,_and_Color/Working_with_Radiometric_Integrals">pbrt-v4,
 “Working with Radiometric Integrals”</a>.

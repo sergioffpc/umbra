@@ -19,19 +19,19 @@
 #include "command_line.h"
 #include "commands/command.h"
 #include "movies.h"
-#include "umbra/core/error.h"
-#include "umbra/core/log.h"
-#include "umbra/core/number_format.h"
-#include "umbra/delegate/session.h"
-#include "umbra/ext/ffmpeg/movie.h"
+#include "umbra/base/bridge/ffmpeg/movie.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/number_format.h"
+#include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/movie/encode.h"
-#include "umbra/resume/run_directory.h"
+#include "umbra/render/frontend/session/session.h"
 
 namespace umbra::commands {
 namespace {
 
-using core::Error;
-using core::ErrorCode;
+using base::core::Error;
+using base::core::ErrorCode;
 
 // What `umbra encode` encodes: the runs of its scene, and how.
 struct EncodeRequest {
@@ -42,7 +42,7 @@ struct EncodeRequest {
   std::string_view settings;
   // The root of the run directories, from --root, or kDefaultRoot. It views
   // argv or static storage.
-  std::string_view root = resume::kDefaultRoot;
+  std::string_view root = coordinator::directory::kDefaultRoot;
   // The layer from --layer. Empty means the default. It views argv.
   std::string_view layer;
 };
@@ -60,7 +60,7 @@ std::expected<EncodeRequest, Error> ParseEncode(
       .scene = *scene,
       .settings = encode.Value("settings"),
       .root = encode.Count("root") > 0 ? encode.Value("root")
-                                       : resume::kDefaultRoot,
+                                       : coordinator::directory::kDefaultRoot,
       .layer = encode.Value("layer"),
   };
   if (request.root.empty()) {
@@ -75,7 +75,7 @@ std::expected<EncodeRequest, Error> ParseEncode(
 }
 
 // A frame rate as a movie's summary shows it: "24", or "24000/1001".
-std::string RateText(ext::ffmpeg::Rational rate) {
+std::string RateText(base::bridge::ffmpeg::Rational rate) {
   return rate.denominator == 1
              ? std::format("{}", rate.numerator)
              : std::format("{}/{}", rate.numerator, rate.denominator);
@@ -89,12 +89,12 @@ void LogEncoded(const std::filesystem::path& file,
       kFfmpeg,
       "Encoded {} in {}: {} frames of {} at {} fps, {}×{}, MaxCLL {} cd/m², "
       "MaxFALL {} cd/m², {}",
-      file.string(), core::FormatDuration(encoded.time),
-      core::FormatCount(encoded.written.pictures), sequence.layer,
+      file.string(), base::diagnostic::FormatDuration(encoded.time),
+      base::diagnostic::FormatCount(encoded.written.pictures), sequence.layer,
       RateText(sequence.frame_rate), sequence.size.at(0), sequence.size.at(1),
       encoded.light_level.max_content_light_level,
       encoded.light_level.max_frame_average_light_level,
-      core::FormatBytes(encoded.written.bytes));
+      base::diagnostic::FormatBytes(encoded.written.bytes));
 }
 
 // `directories`, each quoted, and separated by commas: "'a', 'b'".
@@ -150,13 +150,16 @@ struct EncodePlan {
 // reports the error and returns the exit status. Refused runs or frames
 // are usage errors. A scene or file that cannot be read is a failure.
 std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
-  const auto plan = delegate::ReadRenderPlan(request.scene, request.settings);
+  const auto plan = render::frontend::session::ReadRenderPlan(request.scene,
+                                                              request.settings);
   if (!plan.has_value()) {
     return std::unexpected(Failure(plan.error()));
   }
   const std::filesystem::path settings =
-      resume::SettingsDirectory(request.root, request.scene, plan->settings);
-  const auto runs = resume::CompletedRuns(settings, request.root);
+      coordinator::directory::SettingsDirectory(request.root, request.scene,
+                                                plan->settings);
+  const auto runs =
+      coordinator::directory::CompletedRuns(settings, request.root);
   if (!runs.has_value()) {
     return std::unexpected(Refused(runs.error()));
   }

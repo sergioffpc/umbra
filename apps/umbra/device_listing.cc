@@ -35,18 +35,18 @@
 #include <vector>
 
 #include "devices.h"
-#include "umbra/core/cpu_topology.h"
-#include "umbra/core/number_format.h"
+#include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
 
 namespace umbra::devices {
 namespace {
 
-using ::umbra::core::CacheLevel;
-using ::umbra::core::CacheType;
-using ::umbra::core::CoreGroup;
-using ::umbra::core::CpuNode;
+using ::umbra::base::machine::CacheLevel;
+using ::umbra::base::machine::CacheType;
+using ::umbra::base::machine::CoreGroup;
+using ::umbra::base::machine::CpuNode;
 using ::umbra::device::gpu::GpuDevice;
 using ::umbra::device::gpu::GpuDevices;
 using ::umbra::device::gpu::GpuUsability;
@@ -77,7 +77,7 @@ std::string NamedCache(const CacheLevel& cache) {
     return CacheName(cache);
   }
   return std::format("{} {}", CacheName(cache),
-                     core::FormatBytes(cache.size_bytes));
+                     base::diagnostic::FormatBytes(cache.size_bytes));
 }
 
 // The caches that each core has to itself, or empty when there are none:
@@ -110,8 +110,8 @@ std::string SharedCache(const CacheLevel& cache) {
   return std::format(
       "{} per {} cores, {} in {} slices", NamedCache(cache),
       cache.cores_per_instance,
-      core::FormatBytes(cache.size_bytes *
-                        static_cast<std::uint64_t>(cache.instances)),
+      base::diagnostic::FormatBytes(
+          cache.size_bytes * static_cast<std::uint64_t>(cache.instances)),
       cache.instances);
 }
 
@@ -174,7 +174,7 @@ void AppendCpu(const CpuNode& node, const Hardware& hardware,
   std::format_to(std::back_inserter(text),
                  "{}NUMA node {}: {} cores, {} threads, {}\n", kIndent,
                  node.node, node.cores, node.threads,
-                 core::FormatBytes(node.memory_bytes));
+                 base::diagnostic::FormatBytes(node.memory_bytes));
   if (node.core_groups.size() == 1) {
     AppendUniformCaches(node, text);
   } else {
@@ -243,7 +243,7 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
                  NameColumn(DeviceName(DeviceKind::kGpu, gpu.ordinal)),
                  gpu.name, gpu.sm_major, gpu.sm_minor);
   std::format_to(std::back_inserter(text), "{}{}", kIndent,
-                 core::FormatBytes(gpu.memory_bytes));
+                 base::diagnostic::FormatBytes(gpu.memory_bytes));
   if (gpu.numa_node.has_value()) {
     std::format_to(std::back_inserter(text), ", NUMA node {}", *gpu.numa_node);
   }
@@ -297,7 +297,7 @@ std::string DeviceSummary(const Hardware& hardware,
   return gpu == hardware.gpus->gpus.end()
              ? std::string()
              : std::format("{}, {}", gpu->name,
-                           core::FormatBytes(gpu->memory_bytes));
+                           base::diagnostic::FormatBytes(gpu->memory_bytes));
 }
 
 }  // namespace

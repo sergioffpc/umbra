@@ -6,8 +6,8 @@
 //
 // - The messages that a peer really sends, and the checkpoints that a run
 //   writes. The encoder that each parser answers writes them.
-// - IES files: those of the delegate's tests (tests/delegate/), and one of
-//   each symmetry. They are written out here, since umbra writes none.
+// - IES files: those of the tests of ies (tests/render/frontend/ies/), and one
+//   of each symmetry. They are written out here, since umbra writes none.
 //
 // The fuzz-seeds target of fuzz/CMakeLists.txt runs this program on
 // fuzz/corpus/. Run it again when an encoder changes.
@@ -42,7 +42,7 @@
 //    file.
 // 6. checkpoint_fuzzer: two checkpoints, as WriteCheckpoint writes them into
 //    the file in memory of fuzz/memory_exr.h:
-//    - the checkpoint of tests/resume/, of three products;
+//    - the checkpoint of tests/coordinator/checkpoint/, of three products;
 //    - a checkpoint of a single product at the default time.
 //
 // Usage: umbra_fuzz_seeds DIR
@@ -67,24 +67,27 @@
 #include "handshake.h"
 #include "memory_exr.h"
 #include "replay_connection.h"
-#include "umbra/cluster/message.h"
-#include "umbra/core/error.h"
-#include "umbra/device/device_kind.h"
-#include "umbra/device/frame_parameters.h"
-#include "umbra/device/pass_ranges.h"
-#include "umbra/ext/mdns/records.h"
-#include "umbra/remote/protocol.h"
-#include "umbra/remote/render_node_figures.h"
-#include "umbra/render/checkpoint.h"
-#include "umbra/render/frame_statistics.h"
-#include "umbra/resume/checkpoint_file.h"
+#include "umbra/base/bridge/mdns/records.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/machine/file_system.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/product/frame_parameters.h"
+#include "umbra/coordinator/checkpoint/checkpoint.h"
+#include "umbra/coordinator/checkpoint/checkpoint_file.h"
+#include "umbra/network/protocol/protocol.h"
+#include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/network/transport/message.h"
 
 namespace umbra::fuzz {
 namespace {
 
-using cluster::Greeting;
-using cluster::kControlRole;
-using cluster::MessageKind;
+using network::transport::Greeting;
+using network::transport::kControlRole;
+using network::transport::MessageKind;
 
 // Writes `bytes` to the file `name` of `dir`, which exists.
 void WriteSeed(const std::filesystem::path& dir, std::string_view name,
@@ -102,14 +105,14 @@ void WriteSeed(const std::filesystem::path& dir, std::string_view name,
 
 // The value of `encoded`, which must have been encoded.
 template <typename T>
-const T& Encoded(const std::expected<T, core::Error>& encoded) {
+const T& Encoded(const std::expected<T, base::core::Error>& encoded) {
   Require(encoded.has_value(), "a seed encodes");
   return *encoded;
 }
 
 // Writes the mDNS messages into `dir`.
 void WriteMdnsSeeds(const std::filesystem::path& dir) {
-  using ext::mdns::Instance;
+  using base::bridge::mdns::Instance;
   // umbra's service type, written out. Discovery owns it, but the seeds link
   // only the bridge.
   constexpr std::string_view kServiceType = "_umbra._tcp.local.";
@@ -129,21 +132,24 @@ void WriteMdnsSeeds(const std::filesystem::path& dir) {
       .addresses = {},
       .txt = {},
   };
-  WriteSeed(dir, "query", Encoded(ext::mdns::EncodeQuery(kServiceType)));
-  WriteSeed(dir, "probe", Encoded(ext::mdns::EncodeProbe(full)));
-  WriteSeed(dir, "announcement", Encoded(ext::mdns::EncodeAnnouncement(full)));
-  WriteSeed(dir, "goodbye", Encoded(ext::mdns::EncodeGoodbye(full)));
-  WriteSeed(dir, "bare-probe", Encoded(ext::mdns::EncodeProbe(bare)));
+  WriteSeed(dir, "query",
+            Encoded(base::bridge::mdns::EncodeQuery(kServiceType)));
+  WriteSeed(dir, "probe", Encoded(base::bridge::mdns::EncodeProbe(full)));
+  WriteSeed(dir, "announcement",
+            Encoded(base::bridge::mdns::EncodeAnnouncement(full)));
+  WriteSeed(dir, "goodbye", Encoded(base::bridge::mdns::EncodeGoodbye(full)));
+  WriteSeed(dir, "bare-probe", Encoded(base::bridge::mdns::EncodeProbe(bare)));
   WriteSeed(dir, "bare-announcement",
-            Encoded(ext::mdns::EncodeAnnouncement(bare)));
+            Encoded(base::bridge::mdns::EncodeAnnouncement(bare)));
 }
 
 // Sends `greeting` on `connection`, which records it. The message is of
 // `kind`, kHello or kWelcome, and framed as the handshake frames it.
 void Greet(ReplayConnection& connection, MessageKind kind,
            const Greeting& greeting) {
-  Require(cluster::SendGreeting(connection, kind, greeting).has_value(),
-          "a greeting is sent");
+  Require(
+      network::transport::SendGreeting(connection, kind, greeting).has_value(),
+      "a greeting is sent");
 }
 
 // Writes a message of `kind` with `payload` into `connection`.
@@ -160,7 +166,7 @@ void WriteStream(const std::filesystem::path& dir, std::string_view name,
 
 // Writes the streams of a connection into `dir`.
 void WriteClusterSeeds(const std::filesystem::path& dir) {
-  const cluster::Build build = RecordedBuild();
+  const network::transport::Build build = RecordedBuild();
   const std::array<std::byte, 8> small{};
   struct Stream {
     std::string_view name;
@@ -169,15 +175,17 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   };
   // The token's messages, as two ends that hold one token send them. The
   // parsers read their bytes, not their proofs.
-  cluster::Nonce nonce{};
+  network::transport::Nonce nonce{};
   nonce.fill(std::byte{0x5a});
-  cluster::Proof proof{};
+  network::transport::Proof proof{};
   proof.fill(std::byte{0xa5});
-  const cluster::Challenge challenge{.token = cluster::TokenHeld::kYes,
-                                     .nonce = nonce};
-  const cluster::Answer answer{
-      .token = cluster::TokenHeld::kYes, .nonce = nonce, .proof = proof};
-  const auto sent = [](const std::expected<void, core::Error>& result) {
+  const network::transport::Challenge challenge{
+      .token = network::transport::TokenHeld::kYes, .nonce = nonce};
+  const network::transport::Answer answer{
+      .token = network::transport::TokenHeld::kYes,
+      .nonce = nonce,
+      .proof = proof};
+  const auto sent = [](const std::expected<void, base::core::Error>& result) {
     Require(result.has_value(), "a message of the token is sent");
   };
   for (const Stream& stream : {
@@ -196,27 +204,27 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
     ReplayConnection connection;
     Greet(connection, stream.kind, stream.greeting);
     if (stream.kind == MessageKind::kHello) {
-      sent(cluster::SendAnswer(connection, answer));
+      sent(network::transport::SendAnswer(connection, answer));
     } else if (stream.greeting.session != 0) {
-      sent(cluster::SendChallenge(connection, challenge));
-      sent(cluster::SendVerdict(
+      sent(network::transport::SendChallenge(connection, challenge));
+      sent(network::transport::SendVerdict(
           connection,
-          {.verdict = cluster::Verdict::kAccepted, .proof = proof}));
+          {.verdict = network::transport::Verdict::kAccepted, .proof = proof}));
     }
     WriteStream(dir, stream.name, connection);
   }
   ReplayConnection refused;
   Greet(refused, MessageKind::kWelcome,
         {.role = kControlRole, .session = 1, .build = build});
-  sent(cluster::SendChallenge(
-      refused, {.token = cluster::TokenHeld::kNo, .nonce = nonce}));
-  sent(cluster::SendVerdict(refused,
-                            {.verdict = cluster::Verdict::kTokenUnexpected}));
+  sent(network::transport::SendChallenge(
+      refused, {.token = network::transport::TokenHeld::kNo, .nonce = nonce}));
+  sent(network::transport::SendVerdict(
+      refused, {.verdict = network::transport::Verdict::kTokenUnexpected}));
   WriteStream(dir, "refusal-token", refused);
   ReplayConnection run;
   Greet(run, MessageKind::kHello,
         {.role = kControlRole, .session = 0, .build = build});
-  sent(cluster::SendAnswer(run, answer));
+  sent(network::transport::SendAnswer(run, answer));
   Send(run, MessageKind::kJoin, small);
   Send(run, MessageKind::kHeartbeat);
   Send(run, MessageKind::kBlockRequest, small);
@@ -237,22 +245,23 @@ void WriteMessageSeed(const std::filesystem::path& dir, std::string_view name,
 }
 
 // Writes into `dir`, as `name`, the seed of `message`, of `kind`.
-// remote::Send encodes the message.
+// network::protocol::Send encodes the message.
 template <typename T>
 void WriteRemoteSeed(const std::filesystem::path& dir, std::string_view name,
                      MessageKind kind, const T& message) {
   ReplayConnection connection;
-  Require(remote::Send(connection, message).has_value(), "a message is sent");
+  Require(network::protocol::Send(connection, message).has_value(),
+          "a message is sent");
   WriteMessageSeed(dir, name, kind, connection.SentPayload());
 }
 
 // The figures of a frame of a render node of one device.
-remote::RenderNodeFigures FiguresOfAFrame() {
-  remote::RenderNodeFigures figures;
+network::protocol::RenderNodeFigures FiguresOfAFrame() {
+  network::protocol::RenderNodeFigures figures;
   figures.frame = 2;
   figures.devices.push_back({
       .name = "cpu0",
-      .fit = render::CommitFit::kFits,
+      .fit = contract::metric::CommitFit::kFits,
       .commit = {},
       .products = {{.passes = 4,
                     .batches = 1,
@@ -261,73 +270,96 @@ remote::RenderNodeFigures FiguresOfAFrame() {
                     .waiting = {}}},
       .waiting = {},
   });
-  figures.scene_file_system = "ext4";
+  figures.scene_file_system = {
+      .kind = base::machine::FileSystemKind::kLocalDisk,
+      .type = "ext4",
+  };
   return figures;
+}
+
+// Returns the live figures of one device in a heartbeat, each present.
+base::machine::LiveFigures HeartbeatFiguresOfADevice() {
+  return {
+      .waited = std::chrono::milliseconds(250),
+      .memory_used = base::quantity::kGiB,
+      .memory_total = base::quantity::Bytes(std::uint64_t{8} << 30U),
+      .slowdown = base::machine::Slowdown::kNone,
+      .busy = 0.75,
+      .throttled = 0.0,
+      .others = 0.125,
+  };
 }
 
 // Writes the messages of a run into `dir`.
 void WriteRemoteSeeds(const std::filesystem::path& dir) {
-  const remote::ProductFrame product{.frame = 2, .product = 1};
-  WriteRemoteSeed(dir, "run", MessageKind::kRun,
-                  remote::RunMessage{.scene = "/scenes/shot.usda",
-                                     .settings = "",
-                                     .time_codes = {1.0, std::nullopt},
-                                     .current_frame = 1});
+  const network::protocol::ProductFrame product{.frame = 2, .product = 1};
+  WriteRemoteSeed(
+      dir, "run", MessageKind::kRun,
+      network::protocol::RunMessage{.scene = "/scenes/shot.usda",
+                                    .settings = "",
+                                    .time_codes = {1.0, std::nullopt},
+                                    .current_frame = 1});
   WriteRemoteSeed(
       dir, "join", MessageKind::kJoin,
-      remote::NodeJoin{
+      network::protocol::NodeJoin{
           .host = "render-01",
           .devices = {{.name = "cpu0",
-                       .kind = device::DeviceKind::kCpu,
+                       .kind = contract::metric::DeviceKind::kCpu,
                        .memory_bytes = 1024}},
           .identity = {.layers = {{.identifier = "shot.usda", .sha1 = "ab"}},
                        .color_config = {.source = "builtin", .sha1 = "cd"}},
           .load_time = std::chrono::nanoseconds(5)});
   WriteRemoteSeed(dir, "refusal", MessageKind::kRefused,
-                  remote::Refusal{.reason = "another stage"});
+                  network::protocol::Refusal{.reason = "another stage"});
   WriteRemoteSeed(
       dir, "frame", MessageKind::kFrame,
-      remote::FrameAnnouncement{
+      network::protocol::FrameAnnouncement{
           .frame = 2, .time_code = 24.0, .products = {"beauty.exr"}});
-  WriteRemoteSeed(
-      dir, "committed", MessageKind::kCommitted,
-      remote::CommittedFrame{
-          .frame = 2,
-          .devices = {{.fit = remote::DeviceFit::kFits, .held_bytes = 64},
-                      {.fit = remote::DeviceFit::kSatOut, .held_bytes = 0}},
-          .views = {{}}});
+  WriteRemoteSeed(dir, "committed", MessageKind::kCommitted,
+                  network::protocol::CommittedFrame{
+                      .frame = 2,
+                      .devices = {{.fit = network::protocol::DeviceFit::kFits,
+                                   .held_bytes = 64},
+                                  {.fit = network::protocol::DeviceFit::kSatOut,
+                                   .held_bytes = 0}},
+                      .views = {{}}});
   WriteRemoteSeed(dir, "request", MessageKind::kBlockRequest,
-                  remote::PassRequest{.frame = 2});
-  WriteRemoteSeed(
-      dir, "block", MessageKind::kBlock,
-      remote::PassBlock{.product = product,
-                        .passes = {.first = 4, .end = 8},
-                        .film_interval = remote::kFirstFilmInterval});
+                  network::protocol::PassRequest{.frame = 2});
+  WriteRemoteSeed(dir, "block", MessageKind::kBlock,
+                  network::protocol::PassBlock{
+                      .product = product,
+                      .passes = {.first = 4, .end = 8},
+                      .film_interval = network::protocol::kFirstFilmInterval});
   WriteRemoteSeed(dir, "film-ready", MessageKind::kFilmReady,
-                  remote::FilmReady{.product = product});
+                  network::protocol::FilmReady{.product = product});
   WriteRemoteSeed(dir, "film-grant", MessageKind::kFilmSend,
-                  remote::FilmGrant{.product = product});
+                  network::protocol::FilmGrant{.product = product});
   WriteRemoteSeed(dir, "heartbeat", MessageKind::kHeartbeat,
-                  remote::NodeHeartbeat{.frame = 2, .finished = {4, 0}});
+                  network::protocol::NodeHeartbeat{
+                      .frame = 2,
+                      .finished = {4, 0},
+                      .devices = {HeartbeatFiguresOfADevice()},
+                  });
   WriteRemoteSeed(dir, "figures", MessageKind::kFigures, FiguresOfAFrame());
   WriteRemoteSeed(
       dir, "leave", MessageKind::kLeave,
-      remote::NodeLeave{
+      network::protocol::NodeLeave{
           .reason = "suspended", .message = "", .figures = FiguresOfAFrame()});
   WriteRemoteSeed(dir, "leave-failed", MessageKind::kLeave,
-                  remote::NodeLeave{.reason = "a device failed",
-                                    .message = "out of memory",
-                                    .figures = std::nullopt});
+                  network::protocol::NodeLeave{.reason = "a device failed",
+                                               .message = "out of memory",
+                                               .figures = std::nullopt});
   const std::vector<float> counts(2, 4.0F);
   std::vector<float> means(8, 0.5F);
-  const std::array planes = {device::FilmVar{
-      .source = device::VarSource::kColor,
+  const std::array planes = {contract::product::FilmVar{
+      .source = contract::product::VarSource::kColor,
       .pixels = means,
       .channels = 4,
   }};
-  remote::FilmSender film(
+  network::protocol::FilmSender film(
       product,
-      device::PassRanges{{.first = 0, .end = 2}, {.first = 4, .end = 6}},
+      contract::film::PassRanges{{.first = 0, .end = 2},
+                                 {.first = 4, .end = 6}},
       counts, planes);
   for (const auto& [name, kind] :
        {std::pair{"film-header", MessageKind::kFilmHeader},
@@ -344,7 +376,8 @@ void WriteTextSeed(const std::filesystem::path& dir, std::string_view name,
   WriteSeed(dir, name, std::as_bytes(std::span(text)));
 }
 
-// The header of a profile, before its TILT line, as tests/delegate/ writes it.
+// The header of a profile, before its TILT line, as tests/render/frontend/ies/
+// writes it.
 constexpr std::string_view kIesHeader =
     "IESNA:LM-63-2002\r\n[TEST] tilt\r\n[MANUFAC] umbra\r\n";
 
@@ -402,12 +435,14 @@ void WriteIesTiltSeeds(const std::filesystem::path& dir) {
 }
 
 // A var of `channels` values per pixel over `pixels` pixels, which differ.
-render::CheckpointVar CheckpointVarOf(std::string name, std::uint32_t channels,
-                                      std::size_t pixels) {
-  render::CheckpointVar var{.name = std::move(name),
-                            .channels = channels,
-                            .value = render::FilmValue::kAsShown,
-                            .means = {}};
+coordinator::checkpoint::CheckpointVar CheckpointVarOf(std::string name,
+                                                       std::uint32_t channels,
+                                                       std::size_t pixels) {
+  coordinator::checkpoint::CheckpointVar var{
+      .name = std::move(name),
+      .channels = channels,
+      .value = contract::product::FilmValue::kAsShown,
+      .means = {}};
   for (std::size_t index = 0; index < pixels * channels; ++index) {
     var.means.push_back(0.25F * static_cast<float>(index));
   }
@@ -415,10 +450,10 @@ render::CheckpointVar CheckpointVarOf(std::string name, std::uint32_t channels,
 }
 
 // Writes into `dir`, as `name`, the checkpoint of `frame`.
-void WriteCheckpointSeed(const std::filesystem::path& dir,
-                         std::string_view name,
-                         const render::CheckpointFrame& frame) {
-  const resume::CheckpointIdentity identity{
+void WriteCheckpointSeed(
+    const std::filesystem::path& dir, std::string_view name,
+    const coordinator::checkpoint::CheckpointFrame& frame) {
+  const coordinator::checkpoint::CheckpointIdentity identity{
       .umbra = "1.4.0",
       .commit = "8bf805a",
       .scene = "/shots/shot010.usda",
@@ -428,14 +463,15 @@ void WriteCheckpointSeed(const std::filesystem::path& dir,
                  {.identifier = "anon:0x5634:session.usda",
                   .sha1 = "a9993e364706816aba3e25717850c26c9cd0d89d"}},
   };
-  Require(resume::WriteCheckpoint(name, identity, frame).has_value(),
+  Require(coordinator::checkpoint::WriteCheckpoint(name, identity, frame)
+              .has_value(),
           "a checkpoint is written");
   WriteSeed(dir, name, ExrFile());
 }
 
 // Writes the checkpoints into `dir`.
 void WriteCheckpointSeeds(const std::filesystem::path& dir) {
-  const render::CheckpointProduct beauty{
+  const coordinator::checkpoint::CheckpointProduct beauty{
       .file = "beauty.1001.exr",
       .resolution = {4, 2},
       .data_origin = {0, 0},
@@ -445,7 +481,7 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .samples = std::vector<float>(8, 8.0F),
       .vars = {CheckpointVarOf("color", 4, 8), CheckpointVarOf("albedo", 3, 8)},
   };
-  const render::CheckpointProduct depth{
+  const coordinator::checkpoint::CheckpointProduct depth{
       .file = "depth.1001.exr",
       .resolution = {2, 3},
       .data_origin = {1, 1},
@@ -455,7 +491,7 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .samples = std::vector<float>(2, 8.0F),
       .vars = {CheckpointVarOf("depth", 1, 2)},
   };
-  render::CheckpointProduct waiting = depth;
+  coordinator::checkpoint::CheckpointProduct waiting = depth;
   waiting.file.clear();
   waiting.ranges = {};
   WriteCheckpointSeed(

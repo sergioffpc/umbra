@@ -24,7 +24,7 @@
 // A figure without its source is left out, and a resource without any.
 //
 // The GPU line shows the machine's GPU devices, as their render node reads
-// them through NVML (include/umbra/core/live_devices.h), over the last
+// them through NVML (include/umbra/base/machine/live_devices.h), over the last
 // second:
 // - "N% busy": the share of the time a kernel ran;
 // - "N% throttled": the share of the time the GPU ran slowed by its power
@@ -51,8 +51,8 @@
 // "pressure", "stalled", the GPUs' "throttled" and "others", and "blocked"
 // here, and on the device lines each "waiting" and "throttled: <reason>".
 //
-// The counters come from core (include/umbra/core/machine_sample.h). A
-// SampleWindow keeps the phase's first sample, and the samples of the last
+// The counters come from machine (include/umbra/base/machine/machine_sample.h).
+// A SampleWindow keeps the phase's first sample, and the samples of the last
 // second. The functions here only compute and format, so that tests give
 // them samples made by hand.
 
@@ -65,8 +65,8 @@
 #include <vector>
 
 #include "figure_marks.h"
-#include "umbra/core/machine_sample.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/machine/machine_sample.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -77,31 +77,34 @@ namespace umbra::diagnostics {
 class SampleWindow {
  public:
   // A window that starts with `first`, the phase's first sample.
-  explicit SampleWindow(const core::MachineSample& first);
+  explicit SampleWindow(const base::machine::MachineSample& first);
 
   // Adds `sample`, newer than every sample before. Drops the samples that
   // a sample at least a second older than `sample` makes useless.
-  void Add(const core::MachineSample& sample);
+  void Add(const base::machine::MachineSample& sample);
 
   // The phase's first sample.
-  [[nodiscard]] const core::MachineSample& first() const UMBRA_LIFETIMEBOUND {
+  [[nodiscard]] const base::machine::MachineSample& first() const
+      UMBRA_LIFETIMEBOUND {
     return first_;
   }
   // The oldest sample of the window: the newest one at least a second
   // before the newest sample, or the first one when none is that old.
-  [[nodiscard]] const core::MachineSample& oldest() const UMBRA_LIFETIMEBOUND {
+  [[nodiscard]] const base::machine::MachineSample& oldest() const
+      UMBRA_LIFETIMEBOUND {
     return samples_.front();
   }
   // The newest sample.
-  [[nodiscard]] const core::MachineSample& newest() const UMBRA_LIFETIMEBOUND {
+  [[nodiscard]] const base::machine::MachineSample& newest() const
+      UMBRA_LIFETIMEBOUND {
     return samples_.back();
   }
 
  private:
   // The phase's first sample.
-  core::MachineSample first_;
+  base::machine::MachineSample first_;
   // The samples of the window, oldest first. It is never empty.
-  std::deque<core::MachineSample> samples_;
+  std::deque<base::machine::MachineSample> samples_;
 };
 
 // The CPU and memory line of `window`: the CPU's shares and the memory's,

@@ -8,9 +8,9 @@
 // A frame renders at a USD time code. At that time code, the render delegate
 // syncs the stage, and the devices render every render product once. Within
 // a frame, motion blur spans the camera's shutter around the time code (see
-// src/delegate/motion.h). The stage's timeCodesPerSecond maps time codes to
-// seconds. A file stores that rate as an exact fraction of frames over
-// seconds.
+// include/umbra/render/frontend/delegate/motion.h). The stage's
+// timeCodesPerSecond maps time codes to seconds. A file stores that rate as an
+// exact fraction of frames over seconds.
 
 #pragma once
 
@@ -19,9 +19,9 @@
 #include <optional>
 #include <string_view>
 
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/delegate/session.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/render/frontend/session/session.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -29,18 +29,18 @@ namespace umbra {
 
 // A range of time codes, both ends included. Once parsed, the start never
 // follows the end.
-using FrameRange = delegate::TimeCodes;
+using FrameRange = render::frontend::session::TimeCodes;
 
 // Parses the frames of --frames: "<start>..<end>", both included, or
 // "<frame>" alone. Each is a time code, an integer or a decimal fraction
 // without an exponent ("12", "12.5", "-3"). Fails with kInvalidArgument when
 // a time code is malformed, or when the start follows the end.
-[[nodiscard]] std::expected<FrameRange, core::Error> ParseFrames(
+[[nodiscard]] std::expected<FrameRange, base::core::Error> ParseFrames(
     std::string_view text);
 
 // Parses the step of --step, a time code above 0. Fails with
 // kInvalidArgument otherwise.
-[[nodiscard]] std::expected<double, core::Error> ParseStep(
+[[nodiscard]] std::expected<double, base::core::Error> ParseStep(
     std::string_view text);
 
 // The frames that a render renders: the time codes from a range's start to
@@ -57,7 +57,7 @@ class Frames {
   // The frames of `range`, `step` apart. Fails with kInvalidArgument when
   // there are more than one process renders. That limit is 2⁵³, past which
   // the frame indices are no longer exact.
-  [[nodiscard]] static std::expected<Frames, core::Error> Of(
+  [[nodiscard]] static std::expected<Frames, base::core::Error> Of(
       const FrameRange& range, double step);
 
   // The number of frames: at least 1, at most 2⁵³. Cheap.
@@ -94,7 +94,7 @@ class Frames {
 // `stage`, else they are the default time alone. Fails with
 // kInvalidArgument when the stage's end precedes its start. Fails the same
 // when there are more frames than Frames::Of allows.
-[[nodiscard]] std::expected<Frames, core::Error> FramesOf(
+[[nodiscard]] std::expected<Frames, base::core::Error> FramesOf(
     const std::optional<FrameRange>& requested,
     const std::optional<FrameRange>& stage, double step);
 

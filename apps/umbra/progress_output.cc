@@ -8,7 +8,7 @@
 //
 // 1. ConfigureProgress reads whether stderr is a terminal, and installs the
 //    sink. When progress is hidden, the sink shows only notices.
-// 2. When core begins a phase, the sink starts the phase's timer thread.
+// 2. When a library begins a phase, the sink starts the phase's timer thread.
 //    Every 100 ms the thread shows the line:
 //    a. On a terminal, it reads the machine's counters into the phase's
 //       window of samples, and redraws the line in place, with the
@@ -16,11 +16,11 @@
 //       waiting carry from one redraw to the next.
 //    b. Elsewhere, it writes a line when the work reaches a further tenth of
 //       the total, below 100%.
-// 3. When core ends the phase, finished or failed, the sink stops the timer
-//    thread. The thread wakes at once through its stop token. Then the sink
-//    writes the phase's last line. Core may end a phase that it never began,
-//    one whose line was to show later. That phase has no timer thread, and
-//    writes only its last line.
+// 3. When the library ends the phase, finished or failed, the sink stops the
+//    timer thread. The thread wakes at once through its stop token. Then the
+//    sink writes the phase's last line. Core may end a phase that it never
+//    began, one whose line was to show later. That phase has no timer thread,
+//    and writes only its last line.
 // 4. On a terminal, a notice ends the line drawn in place, through the
 //    writer's suffix. Off a terminal or with progress hidden, a notice set
 //    where none was set is logged once, at info.
@@ -50,19 +50,19 @@
 #include "figure_marks.h"
 #include "machine_lines.h"
 #include "stderr_output.h"
-#include "umbra/core/log.h"
-#include "umbra/core/machine_sample.h"
-#include "umbra/core/number_format.h"
-#include "umbra/core/progress.h"
-#include "umbra/core/safety.h"
-#include "umbra/core/thread_setup.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/thread/thread_setup.h"
 
 namespace umbra::diagnostics {
 namespace {
 
-using ::umbra::core::PhaseSize;
-using ::umbra::core::ProgressPhase;
-using ::umbra::core::ProgressRate;
+using ::umbra::base::diagnostic::PhaseSize;
+using ::umbra::base::diagnostic::ProgressPhase;
+using ::umbra::base::diagnostic::ProgressRate;
 
 // How often the line is drawn on a terminal. Elsewhere, how often the work
 // is checked for the next 10%.
@@ -104,13 +104,14 @@ std::uint64_t Percent(std::uint64_t done, std::uint64_t total) {
 std::string Status(const ProgressPhase& phase, std::uint64_t done,
                    std::uint64_t total) {
   if (total == ProgressPhase::kUnknownTotal) {
-    return std::format("{}: {} {}", phase.name(), core::FormatCount(done),
-                       phase.unit());
+    return std::format("{}: {} {}", phase.name(),
+                       base::diagnostic::FormatCount(done), phase.unit());
   }
   const std::uint64_t shown = std::min(done, total);
   return std::format("{}: {:3}% ({}/{} {})", phase.name(),
-                     Percent(shown, total), core::FormatCount(shown),
-                     core::FormatCount(total), phase.unit());
+                     Percent(shown, total),
+                     base::diagnostic::FormatCount(shown),
+                     base::diagnostic::FormatCount(total), phase.unit());
 }
 
 // The line of a running phase. It adds the throughput and the time left
@@ -126,11 +127,11 @@ std::string RunningLine(const ProgressPhase& phase, ProgressRate rate) {
   }
   // The mean rate since the phase began, and the time left at that rate.
   const double per_second = static_cast<double>(done) / elapsed.count();
-  line += " | " + core::FormatRate(per_second, phase.unit());
+  line += " | " + base::diagnostic::FormatRate(per_second, phase.unit());
   if (total != ProgressPhase::kUnknownTotal && done < total) {
     const double left = static_cast<double>(total - done) / per_second;
-    line +=
-        ", ETA " + core::FormatDuration(std::chrono::duration<double>(left));
+    line += ", ETA " + base::diagnostic::FormatDuration(
+                           std::chrono::duration<double>(left));
   }
   return line;
 }
@@ -143,11 +144,12 @@ std::string FinishedLine(const ProgressPhase& phase,
                          std::span<const PhaseSize> sizes) {
   const std::uint64_t all = phase.Work();
   std::string line = std::format("{}, {}", Status(phase, all, all),
-                                 core::FormatDuration(time));
+                                 base::diagnostic::FormatDuration(time));
   for (const PhaseSize& size : sizes) {
-    line += std::format(", {}", size.unit == core::SizeUnit::kBytes
-                                    ? core::FormatBytes(size.value)
-                                    : core::FormatCount(size.value));
+    line +=
+        std::format(", {}", size.unit == base::diagnostic::SizeUnit::kBytes
+                                ? base::diagnostic::FormatBytes(size.value)
+                                : base::diagnostic::FormatCount(size.value));
     if (!size.noun.empty()) {
       line += std::format(" {}", size.noun);
     }
@@ -184,7 +186,7 @@ class ShownPhase {
   // The timer thread's body. It shows the line until it is stopped.
   void Run(const std::stop_token& stop) {
     // umbra owns this thread, so it sets the state every thread runs with.
-    core::ConfigureThread("progress");
+    base::thread::ConfigureThread("progress");
     // Nothing notifies this condition variable. Its wait sleeps kInterval,
     // and ends early when the stop token is triggered.
     std::mutex mutex;
@@ -222,7 +224,7 @@ class ShownPhase {
     if (machine_ == nullptr) {
       return {};
     }
-    const core::MachineSample sample = machine_();
+    const base::machine::MachineSample sample = machine_();
     if (!window_.has_value()) {
       window_.emplace(sample);
     } else {
@@ -247,7 +249,7 @@ class ShownPhase {
     return lines;
   }
 
-  // The phase shown. Core keeps it alive until core ends it.
+  // The phase shown. Its library keeps it alive until it ends it.
   const ProgressPhase& phase_;
   // Where the phase's line goes.
   Output output_;
@@ -266,9 +268,9 @@ class ShownPhase {
   std::jthread timer_;
 };
 
-// The sink of core's phases. It holds the phases shown, each with its timer
-// thread, and the notice on their line.
-class StderrProgress final : public core::ProgressSink {
+// The sink of diagnostic's phases. It holds the phases shown, each with its
+// timer thread, and the notice on their line.
+class StderrProgress final : public base::diagnostic::ProgressSink {
  public:
   // Shows phases on `output` from this call on, with the machine's lines
   // that `machine` reads.
@@ -351,7 +353,7 @@ class StderrProgress final : public core::ProgressSink {
   std::atomic<MachineReader UMBRA_NULLABLE> machine_{nullptr};
   // Guards shown_ and notice_.
   std::mutex mutex_;
-  // The phases shown, by address. A phase never moves, and core ends it
+  // The phases shown, by address. A phase never moves, and its library ends it
   // before it is destroyed.
   std::map<const ProgressPhase*, std::unique_ptr<ShownPhase>> shown_
       UMBRA_GUARDED_BY(mutex_);
@@ -360,7 +362,7 @@ class StderrProgress final : public core::ProgressSink {
 };
 
 // The process's one StderrProgress, made on first use. It outlives every
-// phase, as core requires of its sink.
+// phase, as the progress requires of its sink.
 StderrProgress& Sink() {
   static StderrProgress sink;
   return sink;
@@ -378,7 +380,7 @@ void ConfigureProgress(ProgressDisplay display,
         isatty(STDERR_FILENO) == 1 ? Output::kTerminal : Output::kLines,
         machine);
   }
-  core::SetProgressSink(&sink);
+  base::diagnostic::SetProgressSink(&sink);
 }
 
 }  // namespace umbra::diagnostics

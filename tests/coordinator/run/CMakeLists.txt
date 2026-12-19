@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# A coordinator node and a render node against each other in one process.
+# The render node's stage is opened through the render delegate on a CPU
+# device, beside a local render of the same stage through the session's
+# test harness, tests/render/frontend/session/stage_render.h. The render
+# nodes that the tests play run over the transport in memory, and send their
+# films whole.
+
+umbra_add_test(
+  umbra_coordinator_run_tests
+  SOURCES
+  blocks_test.cc
+  cancel_confirmation_test.cc
+  checkpoints_test.cc
+  cluster_map_test.cc
+  coordinator_node_test.cc
+  display_test.cc
+  film_interval_test.cc
+  frame_measures_test.cc
+  frame_report_test.cc
+  losses_test.cc
+  product_progress_test.cc
+  layer_registry.cc
+  "${PROJECT_SOURCE_DIR}/tests/render/frontend/session/stage_render.cc"
+  DEPENDS
+  base::bridge::embree
+  base::bridge::json
+  base::bridge::ocio
+  base::bridge::oiio
+  base::bridge::usd
+  base::colorimetry
+  base::core
+  base::diagnostic
+  base::machine
+  base::math
+  contract::film
+  contract::metric
+  contract::pass
+  contract::prim
+  contract::product
+  contract::provenance
+  coordinator::checkpoint
+  coordinator::image
+  coordinator::run
+  device::cpu
+  device::pipeline
+  network::protocol
+  network::service
+  network::transport
+  render::frontend::delegate
+  render::frontend::session)
+target_link_libraries(umbra_coordinator_run_tests PRIVATE
+                      umbra_base_diagnostic_test_support
+                      umbra_network_protocol_test_support
+                      umbra_network_transport_test_support)
+target_include_directories(
+  umbra_coordinator_run_tests PRIVATE
+  "${PROJECT_SOURCE_DIR}/tests/render/frontend/session")
+# OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer,
+# and Sdf, whose layer registry shows that the coordinator node closed its
+# stage. The one source that reads it includes OpenUSD's headers, and so is
+# built as a bridge is, with exceptions and RTTI.
+find_package(pxr CONFIG REQUIRED)
+target_link_libraries(umbra_coordinator_run_tests PRIVATE sdf work)
+set_source_files_properties(layer_registry.cc PROPERTIES COMPILE_OPTIONS
+                                                         "-fexceptions;-frtti")

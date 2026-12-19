@@ -26,19 +26,19 @@
 #include <vector>
 
 #include "fuzz.h"
-#include "umbra/core/error.h"
-#include "umbra/ext/oiio/oiio.h"
+#include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra::fuzz {
 namespace {
 
-using core::Error;
-using core::ErrorCode;
-using ext::oiio::ExrAttribute;
-using ext::oiio::ExrLayer;
-using ext::oiio::ExrPart;
-using ext::oiio::ExrReadAttribute;
-using ext::oiio::ExrReadPart;
+using base::bridge::oiio::ExrAttribute;
+using base::bridge::oiio::ExrLayer;
+using base::bridge::oiio::ExrPart;
+using base::bridge::oiio::ExrReadAttribute;
+using base::bridge::oiio::ExrReadPart;
+using base::core::Error;
+using base::core::ErrorCode;
 
 static_assert(std::endian::native == std::endian::little,
               "the corpus is little-endian, as the machines umbra runs on");
@@ -286,7 +286,7 @@ std::span<const std::byte> ExrFile() { return File(); }
 
 }  // namespace umbra::fuzz
 
-namespace umbra::ext::oiio {
+namespace umbra::base::bridge::oiio {
 
 std::expected<std::vector<ExrReadPart>, core::Error> ReadMultipartExr(
     std::string_view file) {
@@ -322,4 +322,4 @@ std::expected<ExrWritten, core::Error> WriteMultipartExr(
   return ExrWritten{.bytes = fuzz::File().size(), .channels = channels};
 }
 
-}  // namespace umbra::ext::oiio
+}  // namespace umbra::base::bridge::oiio

@@ -8,12 +8,12 @@
 // Each GPU is a device of its own, gpu<ordinal>. The device commits into the
 // GPU's memory. It renders the sample passes it takes from the counter that
 // every device shares. Pointers:
-// - include/umbra/device/device.h: devices and frames;
-// - include/umbra/device/pass_counter.h: sample passes;
+// - include/umbra/device/pipeline/device.h: devices and frames;
+// - include/umbra/contract/pass/pass_counter.h: sample passes;
 // - src/device/gpu/backend/pipeline.h: how a GPU traces rays with OptiX.
 //
 // Each GPU is attached to a NUMA node, which the loader reads from sysfs.
-// See include/umbra/core/cpu_topology.h.
+// See include/umbra/base/machine/cpu_topology.h.
 
 #pragma once
 
@@ -26,10 +26,10 @@
 #include <string_view>
 #include <vector>
 
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/device.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
 #include "umbra/device/gpu/module_abi.h"
+#include "umbra/device/pipeline/device.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -42,7 +42,7 @@ inline constexpr std::string_view kModuleFileName = "libumbra-gpu.so";
 // directory of the running executable. The path is the same in the build
 // tree and when installed. Fails with kUnavailable when /proc/self/exe cannot
 // be read.
-[[nodiscard]] std::expected<std::filesystem::path, core::Error>
+[[nodiscard]] std::expected<std::filesystem::path, base::core::Error>
 DefaultModulePath();
 
 // One GPU, usable or not.
@@ -84,7 +84,7 @@ class UMBRA_OWNER Module {
  public:
   // Loads the module at `path`. Fails with kNotFound when there is no file,
   // and with kUnavailable when it is not a GPU module of this build.
-  [[nodiscard]] static std::expected<Module, core::Error> Load(
+  [[nodiscard]] static std::expected<Module, base::core::Error> Load(
       const std::filesystem::path& path);
 
   Module(const Module&) = delete;
@@ -96,17 +96,19 @@ class UMBRA_OWNER Module {
   // Every GPU, usable or not, with the driver's version, read from sysfs.
   // Each GPU's NUMA node comes from its PCI address in sysfs. Fails with
   // kUnavailable when the CUDA runtime cannot be initialized.
-  [[nodiscard]] std::expected<GpuDevices, core::Error> DescribeDevices() const;
+  [[nodiscard]] std::expected<GpuDevices, base::core::Error> DescribeDevices()
+      const;
 
   // A device on the usable GPU of CUDA ordinal `ordinal`, named gpu<ordinal>.
   // The device commits into the GPU's memory and renders through the module.
   // The module must stay loaded while the device lives. The device renders a
-  // product in batches of about device::kBatchTarget passes. Each batch is
-  // one launch over the whole data window. The device copies its film into
+  // product in batches of about contract::pass::kBatchTarget passes. Each batch
+  // is one launch over the whole data window. The device copies its film into
   // host memory once the counter is exhausted. It also copies after a batch
-  // when a copy request asks (device::CopyRequest). Fails with kUnavailable,
-  // and the cause, when the GPU cannot be used.
-  [[nodiscard]] std::expected<std::unique_ptr<device::Device>, core::Error>
+  // when a copy request asks (contract::product::CopyRequest). Fails with
+  // kUnavailable, and the cause, when the GPU cannot be used.
+  [[nodiscard]] std::expected<std::unique_ptr<pipeline::Device>,
+                              base::core::Error>
   CreateDevice(int ordinal) const UMBRA_LIFETIMEBOUND;
 
  private:
@@ -124,7 +126,7 @@ class UMBRA_OWNER Module {
 // The GPUs of the module at `path`: what `umbra devices` lists. It loads the
 // module for the call and unloads it after. Fails, with the reason, when the
 // module is missing or the CUDA runtime cannot be initialized.
-[[nodiscard]] std::expected<GpuDevices, core::Error> DescribeGpus(
+[[nodiscard]] std::expected<GpuDevices, base::core::Error> DescribeGpus(
     const std::filesystem::path& path);
 
 }  // namespace umbra::device::gpu

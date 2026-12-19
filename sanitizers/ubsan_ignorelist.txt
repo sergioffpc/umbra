@@ -8,10 +8,10 @@
 # Those presets also enable the integer checks that plain -fsanitize=undefined
 # leaves out, which report arithmetic the language defines, such as unsigned
 # overflow. umbra's own code overflows on purpose only through the wrapping
-# helpers of include/umbra/core/wrapping.h. A header-only dependency compiled
-# into umbra's code is not umbra's to rewrite: when one is proven to overflow
-# or convert on purpose, exempt its headers here, never a pattern matching
-# umbra's code.
+# helpers of include/umbra/base/quantity/wrapping.h. A header-only dependency
+# compiled into umbra's code is not umbra's to rewrite: when one is proven to
+# overflow or convert on purpose, exempt its headers here, never a pattern
+# matching umbra's code.
 #
 # Keep this file minimal. Every entry is preceded by a comment that names the
 # library, the report it causes and why that report is not a bug:

@@ -102,7 +102,7 @@
 #include <system_error>
 
 #include "stack_trace.h"
-#include "umbra/core/error.h"
+#include "umbra/base/core/error.h"
 
 namespace umbra {
 namespace {
@@ -556,7 +556,7 @@ void OnSignal(int signal, siginfo_t* info, void* context) {
 
 }  // namespace
 
-std::expected<void, core::Error> InstallThreadStacks() {
+std::expected<void, base::core::Error> InstallThreadStacks() {
   PrepareStackTraces();
   struct sigaction action{};
   action.sa_sigaction = OnSignal;
@@ -566,10 +566,10 @@ std::expected<void, core::Error> InstallThreadStacks() {
   sigaddset(&action.sa_mask, SIGQUIT);
   for (const int signal : {SIGUSR1, SIGQUIT}) {
     if (sigaction(signal, &action, nullptr) != 0) {
-      return std::unexpected(
-          core::Error(core::ErrorCode::kUnavailable,
-                      std::format("cannot install the thread stacks: {}",
-                                  std::generic_category().message(errno))));
+      return std::unexpected(base::core::Error(
+          base::core::ErrorCode::kUnavailable,
+          std::format("cannot install the thread stacks: {}",
+                      std::generic_category().message(errno))));
     }
   }
   return {};

@@ -26,9 +26,9 @@
 #include <string>
 #include <vector>
 
-#include "umbra/core/live_devices.h"
-#include "umbra/core/quantity.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::device::gpu::backend {
 namespace {
@@ -171,46 +171,46 @@ NvmlProcessSample Sample(unsigned int pid, unsigned int sm) {
 }
 
 // One read of a fresh meter at the fixed instant.
-core::LiveFigures ReadOnce(const NvmlCalls* UMBRA_NULLABLE calls,
-                           const char* bus_id = kBusId) {
+base::machine::LiveFigures ReadOnce(const NvmlCalls* UMBRA_NULLABLE calls,
+                                    const char* bus_id = kBusId) {
   const NvmlMeter meter(kUmbra);
   return meter.Read(calls, bus_id, At(milliseconds(0)));
 }
 
 TEST(NvmlTest, ReadsTheVramInUseAndInAll) {
   Driver() = {};
-  const core::LiveFigures figures = ReadOnce(&kFakes);
+  const base::machine::LiveFigures figures = ReadOnce(&kFakes);
 
-  EXPECT_EQ(figures.memory_used, core::Bytes(4'000));
-  EXPECT_EQ(figures.memory_total, core::Bytes(16'000));
-  EXPECT_EQ(figures.slowdown, core::Slowdown::kNone);
+  EXPECT_EQ(figures.memory_used, base::quantity::Bytes(4'000));
+  EXPECT_EQ(figures.memory_total, base::quantity::Bytes(16'000));
+  EXPECT_EQ(figures.slowdown, base::machine::Slowdown::kNone);
 }
 
 // The thermal reasons are thermal, the power cap and the power brake are
 // power, and the rest, the GPU idle among them, are no slowdown.
 TEST(NvmlTest, NamesEachReasonThermalPowerOrNone) {
-  EXPECT_EQ(SlowdownOf(kSoftwareThermal), core::Slowdown::kThermal);
-  EXPECT_EQ(SlowdownOf(kHardwareThermal), core::Slowdown::kThermal);
-  EXPECT_EQ(SlowdownOf(kSoftwarePowerCap), core::Slowdown::kPower);
-  EXPECT_EQ(SlowdownOf(kHardwarePowerBrake), core::Slowdown::kPower);
+  EXPECT_EQ(SlowdownOf(kSoftwareThermal), base::machine::Slowdown::kThermal);
+  EXPECT_EQ(SlowdownOf(kHardwareThermal), base::machine::Slowdown::kThermal);
+  EXPECT_EQ(SlowdownOf(kSoftwarePowerCap), base::machine::Slowdown::kPower);
+  EXPECT_EQ(SlowdownOf(kHardwarePowerBrake), base::machine::Slowdown::kPower);
   EXPECT_EQ(SlowdownOf(kHardwareThermal | kSoftwarePowerCap),
-            core::Slowdown::kThermal);
+            base::machine::Slowdown::kThermal);
   // GPU idle, then the hardware slowdown NVML does not explain.
-  EXPECT_EQ(SlowdownOf(0x1), core::Slowdown::kNone);
-  EXPECT_EQ(SlowdownOf(0x8), core::Slowdown::kNone);
-  EXPECT_EQ(SlowdownOf(0), core::Slowdown::kNone);
+  EXPECT_EQ(SlowdownOf(0x1), base::machine::Slowdown::kNone);
+  EXPECT_EQ(SlowdownOf(0x8), base::machine::Slowdown::kNone);
+  EXPECT_EQ(SlowdownOf(0), base::machine::Slowdown::kNone);
 }
 
 TEST(NvmlTest, ReadsTheSlowdownOfTheReasons) {
   Driver() = {.reasons = kSoftwarePowerCap};
-  const core::LiveFigures figures = ReadOnce(&kFakes);
+  const base::machine::LiveFigures figures = ReadOnce(&kFakes);
 
-  EXPECT_EQ(figures.slowdown, core::Slowdown::kPower);
+  EXPECT_EQ(figures.slowdown, base::machine::Slowdown::kPower);
 }
 
 TEST(NvmlTest, ReadsTheShareBusyOfTheUtilization) {
   Driver() = {.busy = 88};
-  const core::LiveFigures figures = ReadOnce(&kFakes);
+  const base::machine::LiveFigures figures = ReadOnce(&kFakes);
 
   EXPECT_EQ(figures.busy, 0.88);
 }
@@ -221,11 +221,11 @@ TEST(NvmlTest, ReadsTheShareBusyOfTheUtilization) {
 TEST(NvmlTest, ReadsTheShareThrottledBetweenTwoReads) {
   Driver() = {.power_held = 1'000'000'000, .thermal_held = 500'000'000};
   const NvmlMeter meter(kUmbra);
-  const core::LiveFigures first =
+  const base::machine::LiveFigures first =
       meter.Read(&kFakes, kBusId, At(milliseconds(0)));
   Driver().power_held += 300'000'000;
   Driver().thermal_held += 100'000'000;
-  const core::LiveFigures second =
+  const base::machine::LiveFigures second =
       meter.Read(&kFakes, kBusId, At(milliseconds(1000)));
 
   EXPECT_EQ(first.throttled, std::nullopt);
@@ -237,7 +237,7 @@ TEST(NvmlTest, LeavesOutTheShareThrottledWithoutTheTimesHeld) {
   Driver() = {.violation_result = 3};
   const NvmlMeter meter(kUmbra);
   static_cast<void>(meter.Read(&kFakes, kBusId, At(milliseconds(0))));
-  const core::LiveFigures figures =
+  const base::machine::LiveFigures figures =
       meter.Read(&kFakes, kBusId, At(milliseconds(1000)));
 
   EXPECT_EQ(figures.throttled, std::nullopt);
@@ -249,7 +249,7 @@ TEST(NvmlTest, SumsTheMeanSharesOfTheOtherProcesses) {
   Driver() = {.samples = {Sample(7, 10), Sample(kUmbra, 80), Sample(7, 20),
                           Sample(8, 5)},
               .computing = {7, kUmbra, 8}};
-  const core::LiveFigures figures = ReadOnce(&kFakes);
+  const base::machine::LiveFigures figures = ReadOnce(&kFakes);
 
   ASSERT_TRUE(figures.others.has_value());
   EXPECT_DOUBLE_EQ(*figures.others, 0.2);
@@ -258,7 +258,7 @@ TEST(NvmlTest, SumsTheMeanSharesOfTheOtherProcesses) {
 // NVML says that no process ran in the last second.
 TEST(NvmlTest, ReadsNoOthersWithoutSamples) {
   Driver() = {.samples_result = kNvmlNotFound, .computing = {kUmbra}};
-  const core::LiveFigures figures = ReadOnce(&kFakes);
+  const base::machine::LiveFigures figures = ReadOnce(&kFakes);
 
   EXPECT_EQ(figures.others, 0.0);
 }
@@ -267,13 +267,13 @@ TEST(NvmlTest, ReadsNoOthersWithoutSamples) {
 // PID is not among them: the share is left out, not counted as others'.
 TEST(NvmlTest, LeavesOutTheOthersWhenNvmlCannotTellTheProcessesApart) {
   Driver() = {.samples = {Sample(4321, 90)}, .computing = {4321}};
-  const core::LiveFigures figures = ReadOnce(&kFakes);
+  const base::machine::LiveFigures figures = ReadOnce(&kFakes);
 
   EXPECT_EQ(figures.others, std::nullopt);
 }
 
 TEST(NvmlTest, ReadsNothingWithoutNvml) {
-  const core::LiveFigures figures = ReadOnce(nullptr);
+  const base::machine::LiveFigures figures = ReadOnce(nullptr);
 
   EXPECT_EQ(figures.memory_used, std::nullopt);
   EXPECT_EQ(figures.memory_total, std::nullopt);
@@ -284,7 +284,7 @@ TEST(NvmlTest, ReadsNothingWithoutNvml) {
 
 TEST(NvmlTest, ReadsNothingOfAGpuNvmlDoesNotFind) {
   Driver() = {.busy = 50, .computing = {kUmbra}};
-  const core::LiveFigures figures = ReadOnce(&kFakes, "0000:02:00.0");
+  const base::machine::LiveFigures figures = ReadOnce(&kFakes, "0000:02:00.0");
 
   EXPECT_EQ(figures.memory_used, std::nullopt);
   EXPECT_EQ(figures.memory_total, std::nullopt);
@@ -299,10 +299,10 @@ TEST(NvmlTest, LeavesOutAFigureWhoseCallFails) {
               .utilization_result = 3,
               .samples_result = 3,
               .computing = {kUmbra}};
-  const core::LiveFigures figures = ReadOnce(&kFakes);
+  const base::machine::LiveFigures figures = ReadOnce(&kFakes);
 
   EXPECT_EQ(figures.memory_used, std::nullopt);
-  EXPECT_EQ(figures.slowdown, core::Slowdown::kNone);
+  EXPECT_EQ(figures.slowdown, base::machine::Slowdown::kNone);
   EXPECT_EQ(figures.busy, std::nullopt);
   EXPECT_EQ(figures.others, std::nullopt);
 }

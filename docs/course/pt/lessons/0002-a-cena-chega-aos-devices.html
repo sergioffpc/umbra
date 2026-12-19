@@ -115,15 +115,15 @@ Nenhum device precisa de saber subdividir.
 <h2>Onde vive no código</h2>
 <table>
 <tr><th>Passo</th><th>Ficheiro</th></tr>
-<tr><td>Hydra faz sync dos prims dirty</td><td><code>src/delegate/hydra.h</code></td></tr>
-<tr><td>As host copies, nos tipos do umbra</td><td><code>src/delegate/host_copy.h</code></td></tr>
-<tr><td>As subdivision surfaces divididas em triângulos</td><td><code>src/delegate/dicing.h</code>, <code>src/delegate/subdivision.h</code></td></tr>
-<tr><td>O ledger</td><td><code>src/delegate/ledger.h</code></td></tr>
-<tr><td>O commit constrói a change set</td><td><code>src/delegate/commit.h</code></td></tr>
-<tr><td>Os frames in progress, um em sync à frente</td><td><code>src/delegate/frames_in_progress.h</code></td></tr>
-<tr><td>A forma da change set: added, updated, removed, por id</td><td><code>include/umbra/device/change_set.h</code></td></tr>
-<tr><td>A interface Device e o seu <code>Commit</code></td><td><code>include/umbra/device/device.h</code></td></tr>
-<tr><td>Manter, refit ou reconstruir uma acceleration structure</td><td><code>include/umbra/device/accel_update.h</code></td></tr>
+<tr><td>Hydra faz sync dos prims dirty</td><td><code>include/umbra/render/frontend/delegate/hydra.h</code></td></tr>
+<tr><td>As host copies, nos tipos do umbra</td><td><code>include/umbra/render/frontend/scene/host_copy.h</code></td></tr>
+<tr><td>As subdivision surfaces divididas em triângulos</td><td><code>include/umbra/render/frontend/subdivision/dicing.h</code>, <code>include/umbra/render/frontend/subdivision/subdivision.h</code></td></tr>
+<tr><td>O ledger</td><td><code>include/umbra/render/frontend/commit/ledger.h</code></td></tr>
+<tr><td>O commit constrói a change set</td><td><code>include/umbra/render/frontend/commit/commit.h</code></td></tr>
+<tr><td>Os frames in progress, um em sync à frente</td><td><code>src/render/frontend/session/frames_in_progress.h</code></td></tr>
+<tr><td>A forma da change set: added, updated, removed, por id</td><td><code>include/umbra/contract/prim/change_set.h</code></td></tr>
+<tr><td>A interface Device e o seu <code>Commit</code></td><td><code>include/umbra/device/pipeline/device.h</code></td></tr>
+<tr><td>Manter, refit ou reconstruir uma acceleration structure</td><td><code>include/umbra/device/memory/accel_update.h</code></td></tr>
 <tr><td>O commit de um CPU device, para a sua memória</td><td><code>src/device/cpu/commit.h</code></td></tr>
 </table>
 
@@ -170,7 +170,7 @@ Nenhum device precisa de saber subdividir.
 <button>Contar os sample passes que cada device já renderizou.</button>
 <button>Escolher que device recebe cada prim da change set.</button>
 </div>
-<div class="why">O ledger regista cada prim por tipo e dense id. A próxima change set é a diferença entre as host copies e ele (<code>src/delegate/ledger.h</code>).</div>
+<div class="why">O ledger regista cada prim por tipo e dense id. A próxima change set é a diferença entre as host copies e ele (<code>include/umbra/render/frontend/commit/ledger.h</code>).</div>
 </div>
 
 <div class="q" data-correct="2">

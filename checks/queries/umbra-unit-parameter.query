@@ -4,12 +4,12 @@
 # umbra-unit-parameter: no raw number or string parameter whose name says a
 # unit or a role (a duration, bytes, a percentage, a frame, a pass, an index,
 # an ordinal, a session, a port, a host, a commit, a version, an intensity, an
-# exposure; angles and lengths are umbra-unit-geometry's): use a core::Quantity
-# of its unit, an Index, a Count or an enum class
+# exposure; angles and lengths are umbra-unit-geometry's): use a
+# quantity::Quantity of its unit, an Index, a Count or an enum class
 # (docs/adr/0069-quantities-carry-their-unit.md, rule 10). A name says one when
 # one of its words, between underscores in snake_case or capitalized in
 # CamelCase, is one of them. A warning until every module is migrated;
-# checks/clang_query.py exempts ext/ and the encoders.
+# checks/clang_query.py exempts base/bridge/ and the encoders.
 set traversal IgnoreUnlessSpelledInSource
 set bind-root false
 set output diag

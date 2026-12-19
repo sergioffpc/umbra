@@ -36,7 +36,7 @@
 // leaves out its line, or its part of a line. So a lost render node shows
 // the coordinator node's measures of it alone, and a product without a denoise
 // shows no denoise. The numbers are formatted as the log formats them
-// (include/umbra/core/number_format.h).
+// (include/umbra/base/diagnostic/number_format.h).
 
 #pragma once
 
@@ -48,9 +48,9 @@
 #include <string_view>
 
 #include "stats_files.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -60,8 +60,8 @@ namespace umbra::stats {
 // `node`, it shows the run, the frame's heading and that render node alone.
 // Fails with kInvalidArgument, naming the render nodes there are, when the
 // frame has no render node `node`.
-[[nodiscard]] std::expected<std::string, core::Error> FrameText(
-    const ext::json::Value& report, std::optional<std::uint64_t> node);
+[[nodiscard]] std::expected<std::string, base::core::Error> FrameText(
+    const base::bridge::json::Value& report, std::optional<std::uint64_t> node);
 
 // The text of a run of several frames, ending with a newline: the run's
 // totals, a line per frame, and the hints of every frame, each once.
@@ -75,7 +75,8 @@ namespace umbra::stats {
 // `peak_rss_bytes` of the coordinator node, and the IO summed, named as
 // IoFiguresOf names it (apps/umbra/stats_io.h). An IO figure no frame
 // holds is left out.
-[[nodiscard]] ext::json::Value JoinedReport(std::span<const FrameFile> frames);
+[[nodiscard]] base::bridge::json::Value JoinedReport(
+    std::span<const FrameFile> frames);
 
 }  // namespace umbra::stats
 

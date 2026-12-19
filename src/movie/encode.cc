@@ -44,21 +44,21 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/core/error.h"
-#include "umbra/core/progress.h"
-#include "umbra/ext/ffmpeg/movie.h"
-#include "umbra/ext/ocio/ocio.h"
-#include "umbra/ext/oiio/oiio.h"
+#include "umbra/base/bridge/ffmpeg/movie.h"
+#include "umbra/base/bridge/ocio/ocio.h"
+#include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/progress.h"
 #include "umbra/movie/hdr10.h"
 
 namespace umbra::movie {
 namespace {
 
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
-using ::umbra::ext::ffmpeg::Rational;
-using ::umbra::ext::oiio::ExrHeader;
-using ::umbra::ext::oiio::ExrRational;
+using ::umbra::base::bridge::ffmpeg::Rational;
+using ::umbra::base::bridge::oiio::ExrHeader;
+using ::umbra::base::bridge::oiio::ExrRational;
+using ::umbra::base::core::Error;
+using ::umbra::base::core::ErrorCode;
 
 // The greatest denominator of a ratio read from a float. The float is a
 // pixel aspect ratio, or the time codes between two frames. Authored values
@@ -77,12 +77,12 @@ constexpr std::size_t kMissingListed = 20;
 // The mastering display of kView. It has P3's red, green and blue
 // primaries and D65's white, as CIE 1931 xy. Its luminance runs from 0.0001
 // to 1000 cd/m².
-const ext::ffmpeg::MasteringDisplay kMasteringDisplay{
+const base::bridge::ffmpeg::MasteringDisplay kMasteringDisplay{
     .primaries =
         {
-            ext::ffmpeg::Chromaticity{.x = 0.680, .y = 0.320},
-            ext::ffmpeg::Chromaticity{.x = 0.265, .y = 0.690},
-            ext::ffmpeg::Chromaticity{.x = 0.150, .y = 0.060},
+            base::bridge::ffmpeg::Chromaticity{.x = 0.680, .y = 0.320},
+            base::bridge::ffmpeg::Chromaticity{.x = 0.265, .y = 0.690},
+            base::bridge::ffmpeg::Chromaticity{.x = 0.150, .y = 0.060},
         },
     .white_point = {.x = 0.3127, .y = 0.3290},
     .min_luminance = 0.0001,
@@ -265,7 +265,7 @@ std::expected<std::vector<Frame>, Error> ReadFrames(
   std::vector<Frame> frames;
   frames.reserve(files.size());
   for (const std::string& file : files) {
-    auto frame = ext::oiio::ReadExrHeader(file).and_then(
+    auto frame = base::bridge::oiio::ReadExrHeader(file).and_then(
         [&file](ExrHeader header) { return FrameOf(file, std::move(header)); });
     if (!frame.has_value()) {
       return std::unexpected(frame.error());
@@ -478,16 +478,16 @@ void PlaceInWindow(const Sequence& sequence, const ExrHeader& header,
 std::expected<void, Error> LoadPicture(const Sequence& sequence,
                                        const std::string& file,
                                        Pixels& pixels) {
-  const auto header = ext::oiio::ReadExrHeader(file);
+  const auto header = base::bridge::oiio::ReadExrHeader(file);
   if (!header.has_value()) {
     return std::unexpected(header.error());
   }
-  const auto rgb = ext::oiio::ReadExrRgb(file, sequence.layer);
+  const auto rgb = base::bridge::oiio::ReadExrRgb(file, sequence.layer);
   if (!rgb.has_value()) {
     return std::unexpected(rgb.error());
   }
   PlaceInWindow(sequence, *header, *rgb, pixels);
-  return ext::ocio::ConvertToDisplay(kDisplay, kView, pixels);
+  return base::bridge::ocio::ConvertToDisplay(kDisplay, kView, pixels);
 }
 
 // The number of pixels of a picture of `sequence`.
@@ -499,11 +499,12 @@ std::size_t PixelCount(const Sequence& sequence) {
 // The first pass, which measures the light levels of every picture of
 // `sequence`. Measure reads each picture into `pixels`. It runs as the
 // phase "Measuring <file>", and adds the phase's time to `time`.
-std::expected<ext::ffmpeg::ContentLightLevel, Error> Measure(
+std::expected<base::bridge::ffmpeg::ContentLightLevel, Error> Measure(
     const Sequence& sequence, std::string_view file, Pixels& pixels,
     std::chrono::duration<double>& time) {
-  core::ProgressPhase phase(std::format("Measuring {}", file), "frames",
-                            sequence.files.size(), core::ProgressRate::kShown);
+  base::diagnostic::ProgressPhase phase(std::format("Measuring {}", file),
+                                        "frames", sequence.files.size(),
+                                        base::diagnostic::ProgressRate::kShown);
   LightLevels levels;
   for (const std::string& frame : sequence.files) {
     if (auto loaded = LoadPicture(sequence, frame, pixels);
@@ -524,9 +525,9 @@ std::int32_t EncoderThreads() {
 }
 
 // The movie of `sequence` in `file`, with the light levels `light_level`.
-ext::ffmpeg::MovieSpec MovieSpecOf(const Sequence& sequence,
-                                   std::string_view file,
-                                   ext::ffmpeg::ContentLightLevel light_level) {
+base::bridge::ffmpeg::MovieSpec MovieSpecOf(
+    const Sequence& sequence, std::string_view file,
+    base::bridge::ffmpeg::ContentLightLevel light_level) {
   return {
       .file = file,
       .size = sequence.size,
@@ -548,17 +549,18 @@ ext::ffmpeg::MovieSpec MovieSpecOf(const Sequence& sequence,
 // `file`. The movie carries the levels `light_level`. EncodePictures reads
 // each picture into `pixels`. It runs as the phase "Encoding <file>", and
 // adds the phase's time to `time`.
-std::expected<ext::ffmpeg::MovieWritten, Error> EncodePictures(
+std::expected<base::bridge::ffmpeg::MovieWritten, Error> EncodePictures(
     const Sequence& sequence, std::string_view file,
-    ext::ffmpeg::ContentLightLevel light_level, Pixels& pixels,
+    base::bridge::ffmpeg::ContentLightLevel light_level, Pixels& pixels,
     std::chrono::duration<double>& time) {
-  auto movie =
-      ext::ffmpeg::Movie::Open(MovieSpecOf(sequence, file, light_level));
+  auto movie = base::bridge::ffmpeg::Movie::Open(
+      MovieSpecOf(sequence, file, light_level));
   if (!movie.has_value()) {
     return std::unexpected(movie.error());
   }
-  core::ProgressPhase phase(std::format("Encoding {}", file), "frames",
-                            sequence.files.size(), core::ProgressRate::kShown);
+  base::diagnostic::ProgressPhase phase(std::format("Encoding {}", file),
+                                        "frames", sequence.files.size(),
+                                        base::diagnostic::ProgressRate::kShown);
   YCbCrPicture planes;
   for (const std::string& frame : sequence.files) {
     if (auto loaded = LoadPicture(sequence, frame, pixels);
@@ -579,7 +581,7 @@ std::expected<ext::ffmpeg::MovieWritten, Error> EncodePictures(
       {
           .value = written->bytes,
           .noun = "",
-          .unit = core::SizeUnit::kBytes,
+          .unit = base::diagnostic::SizeUnit::kBytes,
       },
   });
   return written;
@@ -640,7 +642,7 @@ std::expected<Sequence, Error> ReadSequence(std::span<const std::string> files,
 
 std::expected<Encoded, Error> Encode(const Sequence& sequence,
                                      std::string_view file) {
-  if (auto checked = ext::ocio::ConvertToDisplay(kDisplay, kView, {});
+  if (auto checked = base::bridge::ocio::ConvertToDisplay(kDisplay, kView, {});
       !checked.has_value()) {
     return std::unexpected(checked.error());
   }

@@ -51,16 +51,16 @@
 #include <vector>
 
 #include "figure_marks.h"
-#include "umbra/core/live_devices.h"
-#include "umbra/core/machine_sample.h"
-#include "umbra/core/number_format.h"
-#include "umbra/core/quantity.h"
+#include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::diagnostics {
 namespace {
 
-using core::IoCounters;
-using core::MachineSample;
+using base::machine::IoCounters;
+using base::machine::MachineSample;
 
 // The span of the rates: the last second.
 constexpr std::chrono::seconds kWindow{1};
@@ -72,9 +72,9 @@ constexpr std::string_view kSeparator = " · ";
 // What crossed a resource between two samples.
 struct Flow {
   // What came in.
-  core::Bytes in{0};
+  base::quantity::Bytes in{0};
   // What went out.
-  core::Bytes out{0};
+  base::quantity::Bytes out{0};
   // The share of the time spent blocked, from 0 to 1 or more. None when no
   // source holds it.
   std::optional<double> blocked;
@@ -82,10 +82,11 @@ struct Flow {
 
 // The growth of a counter from `older` to `newer`. It is 0 when either
 // lacks the counter, or when the counter fell.
-core::Bytes Growth(const std::optional<core::Bytes>& older,
-                   const std::optional<core::Bytes>& newer) {
+base::quantity::Bytes Growth(
+    const std::optional<base::quantity::Bytes>& older,
+    const std::optional<base::quantity::Bytes>& newer) {
   if (!older.has_value() || !newer.has_value() || *newer < *older) {
-    return core::Bytes(0);
+    return base::quantity::Bytes(0);
   }
   return *newer - *older;
 }
@@ -152,7 +153,7 @@ constexpr std::array kResources = {
 
 // A rate split into its number and its unit: "150.0" and "MB/s".
 std::pair<std::string, std::string> SplitRate(double per_second) {
-  const std::string rate = core::FormatRate(per_second, "B");
+  const std::string rate = base::diagnostic::FormatRate(per_second, "B");
   const std::size_t space = rate.find(' ');
   if (space == std::string::npos) {
     return {rate, {}};
@@ -177,7 +178,7 @@ std::string Rates(double inward, double outward) {
   if (outward > 0.0) {
     return std::format("↑{} {}", out_number, out_unit);
   }
-  return core::FormatRate(0.0, "B");
+  return base::diagnostic::FormatRate(0.0, "B");
 }
 
 // "<share>% <word>", marked by `marks` as the figure of waiting
@@ -259,8 +260,8 @@ std::string JoinedAfter(std::string_view name,
 
 // The CPU's part of the line, between `older` and `newer`, its figures of
 // waiting marked by `marks`.
-std::string CpuText(const core::CpuCounters& older,
-                    const core::CpuCounters& newer,
+std::string CpuText(const base::machine::CpuCounters& older,
+                    const base::machine::CpuCounters& newer,
                     std::chrono::duration<double> span, FigureMarks& marks) {
   std::vector<std::string> parts;
   if (newer.cpus.has_value()) {
@@ -278,8 +279,8 @@ std::string CpuText(const core::CpuCounters& older,
 
 // The memory's part of the line, between `older` and `newer`: its share of
 // its limit now, then the share of the time stalled, marked by `marks`.
-std::string MemoryText(const core::MemoryCounters& older,
-                       const core::MemoryCounters& newer,
+std::string MemoryText(const base::machine::MemoryCounters& older,
+                       const base::machine::MemoryCounters& newer,
                        std::chrono::duration<double> span, FigureMarks& marks) {
   std::vector<std::string> parts;
   if (newer.held.has_value() && newer.limit.has_value() &&
@@ -296,11 +297,12 @@ std::string MemoryText(const core::MemoryCounters& older,
 }
 
 // The figures of the GPU devices of `sample`'s host.
-std::vector<core::LiveFigures> MachineGpus(const MachineSample& sample) {
-  std::vector<core::LiveFigures> gpus;
-  for (const core::LiveDevice& device : sample.devices) {
+std::vector<base::machine::LiveFigures> MachineGpus(
+    const MachineSample& sample) {
+  std::vector<base::machine::LiveFigures> gpus;
+  for (const base::machine::LiveDevice& device : sample.devices) {
     if (device.node == sample.host &&
-        device.named.memory == core::DeviceMemory::kVram) {
+        device.named.memory == base::machine::DeviceMemory::kVram) {
       gpus.push_back(device.named.figures);
     }
   }
@@ -310,11 +312,11 @@ std::vector<core::LiveFigures> MachineGpus(const MachineSample& sample) {
 // The mean of the share that `figure` picks over the `gpus` that hold it,
 // as a percentage, or none when no GPU holds it.
 std::optional<double> MeanShare(
-    std::span<const core::LiveFigures> gpus,
-    std::optional<double> core::LiveFigures::* figure) {
+    std::span<const base::machine::LiveFigures> gpus,
+    std::optional<double> base::machine::LiveFigures::* figure) {
   double sum = 0.0;
   std::size_t count = 0;
-  for (const core::LiveFigures& gpu : gpus) {
+  for (const base::machine::LiveFigures& gpu : gpus) {
     if (const std::optional<double>& share = gpu.*figure; share.has_value()) {
       sum += *share;
       ++count;
@@ -329,10 +331,10 @@ std::optional<double> MeanShare(
 
 // "vram N%": the VRAM in use over the VRAM there is, both summed over the
 // `gpus` that hold them. Empty when none does.
-std::string VramText(std::span<const core::LiveFigures> gpus) {
+std::string VramText(std::span<const base::machine::LiveFigures> gpus) {
   std::uint64_t used = 0;
   std::uint64_t total = 0;
-  for (const core::LiveFigures& gpu : gpus) {
+  for (const base::machine::LiveFigures& gpu : gpus) {
     if (gpu.memory_used.has_value() && gpu.memory_total.has_value()) {
       used += gpu.memory_used->Value();
       total += gpu.memory_total->Value();
@@ -391,8 +393,8 @@ bool IsNameBefore(std::string_view name, std::string_view other) {
 
 // Whether `first` goes before `second` on the device lines: by render
 // node's name, then number, then by device name.
-bool IsShownBefore(const core::LiveDevice& first,
-                   const core::LiveDevice& second) {
+bool IsShownBefore(const base::machine::LiveDevice& first,
+                   const base::machine::LiveDevice& second) {
   if (first.node != second.node) {
     return IsNameBefore(first.node, second.node);
   }
@@ -404,10 +406,10 @@ bool IsShownBefore(const core::LiveDevice& first,
 
 // How the device lines name the render node of `device`: its host name,
 // and its number too when another render node on `board` has that name.
-std::string NodeLabel(const core::LiveDevice& device,
-                      std::span<const core::LiveDevice> board) {
-  const bool has_twin =
-      std::ranges::any_of(board, [&device](const core::LiveDevice& other) {
+std::string NodeLabel(const base::machine::LiveDevice& device,
+                      std::span<const base::machine::LiveDevice> board) {
+  const bool has_twin = std::ranges::any_of(
+      board, [&device](const base::machine::LiveDevice& other) {
         return other.node == device.node &&
                other.node_number != device.node_number;
       });
@@ -418,7 +420,7 @@ std::string NodeLabel(const core::LiveDevice& device,
 // The share of the time between `device`'s last two heartbeats that it
 // waited, as a percentage. None at its first heartbeat, or when either
 // heartbeat lacks its time waited.
-std::optional<double> WaitingShare(const core::LiveDevice& device) {
+std::optional<double> WaitingShare(const base::machine::LiveDevice& device) {
   if (!device.before.has_value() || !device.before->waited.has_value() ||
       !device.named.figures.waited.has_value() ||
       device.heard <= device.before->heard) {
@@ -433,8 +435,8 @@ std::optional<double> WaitingShare(const core::LiveDevice& device) {
 }
 
 // "ram N%" or "vram N%", or empty without both memory figures.
-std::string MemoryShare(const core::NamedFigures& named) {
-  const core::LiveFigures& figures = named.figures;
+std::string MemoryShare(const base::machine::NamedFigures& named) {
+  const base::machine::LiveFigures& figures = named.figures;
   if (!figures.memory_used.has_value() || !figures.memory_total.has_value() ||
       figures.memory_total->Value() == 0) {
     return {};
@@ -442,20 +444,22 @@ std::string MemoryShare(const core::NamedFigures& named) {
   const double share = kPercent *
                        static_cast<double>(figures.memory_used->Value()) /
                        static_cast<double>(figures.memory_total->Value());
-  return std::format("{} {:.0f}%",
-                     named.memory == core::DeviceMemory::kVram ? "vram" : "ram",
-                     std::round(share));
+  return std::format(
+      "{} {:.0f}%",
+      named.memory == base::machine::DeviceMemory::kVram ? "vram" : "ram",
+      std::round(share));
 }
 
 // "throttled: thermal" or "throttled: power", or empty when the clocks are
 // not slowed down, or nothing says.
-std::string_view ThrottledText(std::optional<core::Slowdown> slowdown) {
-  switch (slowdown.value_or(core::Slowdown::kNone)) {
-    case core::Slowdown::kThermal:
+std::string_view ThrottledText(
+    std::optional<base::machine::Slowdown> slowdown) {
+  switch (slowdown.value_or(base::machine::Slowdown::kNone)) {
+    case base::machine::Slowdown::kThermal:
       return "throttled: thermal";
-    case core::Slowdown::kPower:
+    case base::machine::Slowdown::kPower:
       return "throttled: power";
-    case core::Slowdown::kNone:
+    case base::machine::Slowdown::kNone:
       break;
   }
   return {};
@@ -477,8 +481,8 @@ struct DeviceRow {
 };
 
 // The row of `device`, among the devices of `board`.
-DeviceRow RowOf(const core::LiveDevice& device,
-                std::span<const core::LiveDevice> board) {
+DeviceRow RowOf(const base::machine::LiveDevice& device,
+                std::span<const base::machine::LiveDevice> board) {
   return {
       .label =
           std::format("{} {}", NodeLabel(device, board), device.named.device),
@@ -512,10 +516,11 @@ std::string FiguresOf(const DeviceRow& row, FigureMarks& marks) {
 }
 
 // The rows of the devices of `board`, in the order the lines show them.
-std::vector<DeviceRow> SortedRows(std::span<const core::LiveDevice> board) {
-  std::vector<const core::LiveDevice*> devices;
+std::vector<DeviceRow> SortedRows(
+    std::span<const base::machine::LiveDevice> board) {
+  std::vector<const base::machine::LiveDevice*> devices;
   devices.reserve(board.size());
-  for (const core::LiveDevice& device : board) {
+  for (const base::machine::LiveDevice& device : board) {
     devices.push_back(&device);
   }
   std::ranges::sort(devices, [](const auto* first, const auto* second) {
@@ -523,7 +528,7 @@ std::vector<DeviceRow> SortedRows(std::span<const core::LiveDevice> board) {
   });
   std::vector<DeviceRow> rows;
   rows.reserve(devices.size());
-  for (const core::LiveDevice* const device : devices) {
+  for (const base::machine::LiveDevice* const device : devices) {
     rows.push_back(RowOf(*device, board));
   }
   return rows;
@@ -602,13 +607,16 @@ std::string CpuMemoryLine(const SampleWindow& window, FigureMarks& marks) {
 }
 
 std::string GpuLine(const SampleWindow& window, FigureMarks& marks) {
-  const std::vector<core::LiveFigures> gpus = MachineGpus(window.newest());
+  const std::vector<base::machine::LiveFigures> gpus =
+      MachineGpus(window.newest());
   std::vector<std::string> parts;
-  AddShare(parts, MeanShare(gpus, &core::LiveFigures::busy), "busy");
+  AddShare(parts, MeanShare(gpus, &base::machine::LiveFigures::busy), "busy");
   AddWaitingShare(parts, marks, "gpu",
-                  MeanShare(gpus, &core::LiveFigures::throttled), "throttled");
+                  MeanShare(gpus, &base::machine::LiveFigures::throttled),
+                  "throttled");
   AddWaitingShare(parts, marks, "gpu",
-                  MeanShare(gpus, &core::LiveFigures::others), "others");
+                  MeanShare(gpus, &base::machine::LiveFigures::others),
+                  "others");
   std::string line = JoinedAfter("gpu", parts);
   const std::string vram = VramText(gpus);
   if (!line.empty() && !vram.empty()) {
@@ -628,7 +636,8 @@ std::string IoLine(const SampleWindow& window, FigureMarks& marks) {
   std::string line;
   for (const Resource& resource : kResources) {
     const Flow since_begin = resource.flow(window.first(), newer, phase);
-    if (since_begin.in == core::Bytes(0) && since_begin.out == core::Bytes(0)) {
+    if (since_begin.in == base::quantity::Bytes(0) &&
+        since_begin.out == base::quantity::Bytes(0)) {
       continue;
     }
     if (!line.empty()) {

@@ -29,9 +29,9 @@
 #include <string>
 
 #include "stats_files.h"
-#include "umbra/core/error.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -40,7 +40,7 @@ namespace umbra::stats {
 // The text that compares the run `current` with the run `base`, ending with
 // a newline. Fails with kInvalidArgument, naming each run's frames, when
 // the runs share no frame.
-[[nodiscard]] std::expected<std::string, core::Error> CompareText(
+[[nodiscard]] std::expected<std::string, base::core::Error> CompareText(
     std::span<const FrameFile> base, std::span<const FrameFile> current);
 
 // The comparison of the run `current` with the run `base`, as one JSON
@@ -56,8 +56,9 @@ namespace umbra::stats {
 //   named as in the totals;
 // - `only_in_base` and `only_in_new`, the frames one run alone holds.
 // Fails as CompareText does.
-[[nodiscard]] std::expected<ext::json::Value, core::Error> ComparedReport(
-    std::span<const FrameFile> base, std::span<const FrameFile> current);
+[[nodiscard]] std::expected<base::bridge::json::Value, base::core::Error>
+ComparedReport(std::span<const FrameFile> base,
+               std::span<const FrameFile> current);
 
 }  // namespace umbra::stats
 

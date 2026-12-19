@@ -29,9 +29,9 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/core/live_devices.h"
-#include "umbra/core/quantity.h"
-#include "umbra/core/safety.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/machine/live_devices.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::device::gpu::backend {
 namespace {
@@ -98,11 +98,11 @@ NvmlGpu* UMBRA_NULLABLE FindGpu(const NvmlCalls& calls,
 
 // Reads the VRAM in use and in all, and the slowdown, into `figures`.
 void ReadMemoryAndSlowdown(const NvmlCalls& calls, NvmlGpu* UMBRA_NULLABLE gpu,
-                           core::LiveFigures& figures) {
+                           base::machine::LiveFigures& figures) {
   if (NvmlMemory memory;
       calls.memory != nullptr && calls.memory(gpu, &memory) == kNvmlSuccess) {
-    figures.memory_used = core::Bytes(memory.used);
-    figures.memory_total = core::Bytes(memory.total);
+    figures.memory_used = base::quantity::Bytes(memory.used);
+    figures.memory_total = base::quantity::Bytes(memory.total);
   }
   // NOLINTNEXTLINE(google-runtime-int): NVML's type.
   if (unsigned long long reasons = 0;
@@ -230,20 +230,20 @@ std::optional<double> OthersShare(const NvmlCalls& calls,
 
 }  // namespace
 
-core::Slowdown SlowdownOf(std::uint64_t reasons) {
+base::machine::Slowdown SlowdownOf(std::uint64_t reasons) {
   if ((reasons & (kSoftwareThermal | kHardwareThermal)) != 0) {
-    return core::Slowdown::kThermal;
+    return base::machine::Slowdown::kThermal;
   }
   if ((reasons & (kSoftwarePowerCap | kHardwarePowerBrake)) != 0) {
-    return core::Slowdown::kPower;
+    return base::machine::Slowdown::kPower;
   }
-  return core::Slowdown::kNone;
+  return base::machine::Slowdown::kNone;
 }
 
-core::LiveFigures NvmlMeter::Read(const NvmlCalls* UMBRA_NULLABLE calls,
-                                  std::string_view bus_id,
-                                  const NvmlReadTime& now) const {
-  core::LiveFigures figures;
+base::machine::LiveFigures NvmlMeter::Read(
+    const NvmlCalls* UMBRA_NULLABLE calls, std::string_view bus_id,
+    const NvmlReadTime& now) const {
+  base::machine::LiveFigures figures;
   if (calls == nullptr) {
     return figures;
   }

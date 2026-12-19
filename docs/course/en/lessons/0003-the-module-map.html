@@ -54,10 +54,16 @@ each step of lessons 1 and 2. You can also say which rules of the module graph t
 <div class="why">From lesson 1: a local render and a cluster render run the same code over the same transport (ADR 0037).</div>
 </div>
 
-<h2>The central idea: one module, one library, a graph without cycles</h2>
+<h2>The central idea: modules in groups, and a graph without cycles</h2>
 <p>
-Each folder of <code>src/</code> is a module: a static CMake library. A module sees only its own headers and
-those of the modules it depends on. The graph between them has no cycles.
+A folder of <code>src/</code> is a group of modules: one component of umbra. Each module is a static CMake library.
+Its folder, its namespace and its CMake target are one name: <code>src/render/backend/sampler</code>,
+<code>umbra::render::backend::sampler</code> and <code>umbra_render_backend_sampler</code>
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0075-modules-are-grouped-by-component.md">ADR 0075</a>).
+</p>
+<p>
+A module sees only its own headers and those of the modules it depends on. The groups are layers: a group includes
+only the groups under it. The graph between the modules has no cycles.
 <code>python3 -m forge lint --only modules</code> checks that, plus the rules below
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/forge/modules.py"><code>forge/modules.py</code></a>).
 </p>
@@ -67,28 +73,36 @@ For a contributor, this answers two questions: where does this code go, and what
 
 <h2>The layers, from the bottom up</h2>
 <ol class="flow">
-<li><strong>Foundation:</strong> <code>core</code> (errors, log, quantities, threads) and <code>math</code> (points, vectors and transforms typed by their space).</li>
-<li><strong>Bridges:</strong> <code>ext::*</code>, one thin layer per external library: usd, embree, optix, oidn, oiio…</li>
-<li><strong>Device contract:</strong> <code>device</code>, the interface every device implements, plus the change sets, the pass counter and the films.</li>
-<li><strong>Single-source rendering:</strong> <code>sampling</code>, <code>spectrum</code>, <code>camera</code>, <code>film</code>, <code>light</code>, <code>material</code>, <code>integrator</code>. The same code compiles with clang for the CPU and with nvcc for the GPU.</li>
-<li><strong>Backends:</strong> <code>device/cpu</code> (Embree, oneTBB) and <code>device/gpu</code> (CUDA, OptiX).</li>
-<li><strong>Shared:</strong> <code>render</code> (products, vars, buffers, denoise, files) and <code>cluster</code> (the TCP connection).</li>
-<li><strong>Render node:</strong> <code>delegate</code> (Hydra) and <code>remote</code> (the render node service and the protocol).</li>
-<li><strong>Coordinator node:</strong> <code>coordinator node</code>, <code>resume</code> (run directory and checkpoint), <code>discovery</code> (mDNS) and <code>movie</code>.</li>
+<li><strong><code>base</code>, under every module:</strong> <code>core</code> (errors, safety macros), <code>quantity</code> (numbers with a unit), <code>diagnostic</code> (log, progress), <code>machine</code> (NUMA, IO figures), <code>thread</code>, <code>math</code> (points, vectors and transforms typed by their space), <code>colorimetry</code> (ACEScg, CIE XYZ) and <code>bridge</code>, one thin layer per external library: <code>bridge::usd</code>, <code>bridge::embree</code>, <code>bridge::optix</code>…</li>
+<li><strong><code>contract</code>, what umbra's parts agree on:</strong> the two processes agree on <code>product</code> (render products and vars), <code>film</code>, <code>pass</code> (pass counter, blocks), <code>metric</code> (frame statistics) and <code>provenance</code> (stage identity). <code>prim</code> holds the render data and the change sets, which the groups of a render node agree on.</li>
+<li><strong><code>network</code>, what joins the two processes:</strong> <code>transport</code> (the TCP connection), <code>protocol</code> (the messages), <code>service</code> (the render node's service) and <code>discovery</code> (mDNS).</li>
+<li><strong><code>coordinator</code>, over <code>network</code>:</strong> <code>run</code> (the coordinator node), <code>checkpoint</code>, <code>directory</code> (the run directory) and <code>image</code> (denoise, EXR files).</li>
+<li><strong><code>render/backend</code>, the render backend:</strong> <code>sampler</code>, <code>density</code>, <code>spectrum</code>, <code>camera</code>, <code>pixel</code>, <code>light</code>, <code>material</code>, <code>integrator</code>. It is single-source: the same code compiles with clang for the CPU and with nvcc for the GPU.</li>
+<li><strong><code>device</code>, over the render backend:</strong> <code>validation</code> (the change set check), <code>memory</code> (what a device holds between commits), <code>pipeline</code> (the <code>Device</code> interface, the frame render), and the two device backends: <code>cpu</code> (Embree, oneTBB) and <code>gpu</code> (CUDA, OptiX).</li>
+<li><strong><code>render/frontend</code>, over <code>device</code>:</strong> <code>delegate</code> (Hydra's prims and render pass), <code>subdivision</code>, <code>ies</code>, <code>scene</code> (the host copies), <code>commit</code> (the committer, the ledger) and <code>session</code> (the stage, the frames in progress).</li>
+<li><strong><code>movie</code>, a module of its own:</strong> it encodes for <code>umbra encode</code>, and stands on <code>base</code> alone.</li>
 <li><strong>Application:</strong> <code>apps/umbra</code>, the command line, which wires everything together.</li>
 </ol>
+<p>
+A render node runs <code>network</code>, <code>render</code> and <code>device</code>. The coordinator node runs
+<code>network</code> and <code>coordinator</code>. Both run <code>contract</code> and <code>base</code>.
+</p>
 
 <h2>The rules the lint enforces</h2>
 <ol class="flow">
 <li><strong>No cycles.</strong> No module depends on itself through others.</li>
-<li><strong>No OpenUSD below the delegate.</strong> <code>core</code>, <code>device</code>, <code>render</code> and the backends reach neither OpenUSD, <code>ext::usd</code> nor the delegate. Only the delegate speaks Hydra
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0012-umbra-is-a-hydra-renderer.md">ADR 0012</a>).</li>
-<li><strong>The coordinator node does not render.</strong> It reaches neither Hydra, the delegate, the backends nor the rendering modules
+<li><strong>A module reaches its own group and the groups under it, and no other.</strong> <code>render/frontend</code> stands on <code>device</code>, and <code>device</code> on <code>render/backend</code>. <code>coordinator</code> stands on <code>network</code>. All stand on <code>contract</code> and <code>base</code>, and <code>movie</code> on <code>base</code> alone
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0075-modules-are-grouped-by-component.md">ADR 0075</a>).
+So the coordinator node does not render: <code>network</code> and <code>coordinator</code> include nothing of <code>render</code> or <code>device</code>
 (<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0035-only-the-render-node-renders.md">ADR 0035</a>).</li>
-<li><strong>The delegate and remote do not know each other.</strong> <code>apps/umbra</code> wires them in <code>node_stage.h</code>: the delegate's session is the <code>NodeStage</code> through which remote renders.</li>
-<li><strong>Rendering stays away from the bridges.</strong> <code>device</code> and the rendering modules reach no bridge, and the rendering modules reach no backend. The same code must compile with clang and with nvcc
-(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md">ADR 0066</a>).</li>
-<li><strong><code>math</code> uses only Imath and <code>core</code>.</strong> And no module except <code>math</code> and the bridges names Imath (<code>checks/imath.py</code>).</li>
+<li><strong>Hydra lies in the render frontend alone.</strong> <code>delegate</code> links it, and so do <code>commit</code> and <code>session</code>, which stand on <code>delegate</code>. <code>ies</code>, <code>scene</code> and <code>subdivision</code> reach none
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0012-umbra-is-a-hydra-renderer.md">ADR 0012</a>).</li>
+<li><strong>OpenUSD lies under the render frontend, <code>bridge::usd</code> and <code>run</code>.</strong> <code>run</code> reads the stage's render settings through that bridge, and reaches no Hydra. <code>contract</code>, <code>network</code>, <code>device</code>, the render backend, <code>movie</code>, and the other modules of <code>base</code> and <code>coordinator</code> reach neither OpenUSD nor that bridge.</li>
+<li><strong>The render backend reaches no bridge.</strong> Both clang and nvcc compile its code
+(<a href="https://github.com/sergioffpc/umbra/blob/develop/docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md">ADR 0066</a>).
+What a device's code reads of <code>contract</code> reaches none either: <code>film</code>, <code>pass</code>, <code>prim</code> and <code>product</code>. Neither do <code>validation</code> and <code>memory</code>.</li>
+<li><strong><code>base</code> stands on nothing else of umbra.</strong> A bridge depends on modules of <code>base</code> alone, and no other module of <code>base</code> reaches a bridge. <code>math</code> depends on Imath, <code>core</code> and <code>quantity</code> alone. No module except <code>math</code> and the bridges names Imath (<code>checks/imath.py</code>).</li>
+<li><strong>The render frontend and <code>network</code> do not know each other.</strong> <code>apps/umbra</code> wires them in <code>node_stage.h</code>: a session of the render delegate is the <code>NodeStage</code> that <code>service</code> renders through.</li>
 </ol>
 
 <h3>Explore the graph</h3>
@@ -98,86 +112,92 @@ For a contributor, this answers two questions: where does this code go, and what
 <table>
 <tr><th>Step, from lessons 1 and 2</th><th>Module</th></tr>
 <tr><td>Render node fork, signals, commands</td><td><code>apps/umbra</code></td></tr>
-<tr><td>TCP connection, handshake, cluster token</td><td><code>cluster</code></td></tr>
+<tr><td>TCP connection, handshake, cluster token</td><td><code>transport</code></td></tr>
 <tr><td>Finding the coordinator node of a cluster</td><td><code>discovery</code></td></tr>
-<tr><td>Messages: ask for blocks, send partial films</td><td><code>remote</code></td></tr>
-<tr><td>Hand out blocks; fold into the product film</td><td><code>coordinator node</code></td></tr>
-<tr><td>Denoise and writing the EXRs</td><td><code>render</code>, called by the coordinator node</td></tr>
-<tr><td>Sync, host copies, ledger, change set</td><td><code>delegate</code></td></tr>
-<tr><td>Device interface, pass counter, host films, partial films</td><td><code>device</code></td></tr>
-<tr><td>Embree BVH, tiles</td><td><code>device/cpu</code></td></tr>
-<tr><td>Camera rays, samples, accumulation into the device film</td><td><code>camera</code>, <code>sampling</code>, <code>film</code></td></tr>
+<tr><td>The messages between the two processes</td><td><code>protocol</code></td></tr>
+<tr><td>Asking for blocks, sending partial films</td><td><code>service</code></td></tr>
+<tr><td>Hand out blocks; fold into the product film</td><td><code>run</code></td></tr>
+<tr><td>Denoise and writing the EXRs</td><td><code>image</code>, called by <code>run</code></td></tr>
+<tr><td>Sync of the prims into host copies</td><td><code>delegate</code>, into the types of <code>scene</code></td></tr>
+<tr><td>Committer, ledger, building the change set</td><td><code>commit</code></td></tr>
+<tr><td>Frames in progress, one synced ahead</td><td><code>session</code></td></tr>
+<tr><td>The shape of render data and change sets</td><td><code>prim</code></td></tr>
+<tr><td>Pass counter, blocks, batch size</td><td><code>pass</code></td></tr>
+<tr><td>Film layout, host films, product film</td><td><code>film</code></td></tr>
+<tr><td><code>Device</code> interface, device threads</td><td><code>pipeline</code></td></tr>
+<tr><td>Embree BVH, tiles</td><td><code>cpu</code></td></tr>
+<tr><td>Camera rays, samples, accumulation into the device film</td><td><code>camera</code>, <code>sampler</code>, <code>pixel</code></td></tr>
 </table>
 
 <h2>Exercise</h2>
 <h3>Where does the contributor make the change?</h3>
 
 <div class="q" data-correct="1">
-<div class="prompt">They want to change how the render node asks for the next block.</div>
+<div class="prompt">They want to change when the render node asks for its next block.</div>
 <div class="opts">
-<button><code>coordinator node</code></button>
-<button><code>remote</code></button>
-<button><code>cluster</code></button>
-<button><code>delegate</code></button>
+<button><code>run</code></button>
+<button><code>service</code></button>
+<button><code>transport</code></button>
+<button><code>session</code></button>
 </div>
-<div class="why">The render node service, which asks for blocks and sends partial films, lives in <code>remote</code> (<code>src/remote/frame_feeds.h</code>).</div>
+<div class="why">The render node's service, which asks for blocks and sends partial films, lives in <code>service</code> (<code>src/network/service/frame_feeds.h</code>). <code>protocol</code> only lays out the message.</div>
 </div>
 
 <div class="q" data-correct="3">
 <div class="prompt">They want the committer to stop sending a prim that only changed its name.</div>
 <div class="opts">
-<button><code>device/cpu</code></button>
-<button><code>render</code></button>
-<button><code>remote</code></button>
-<button><code>delegate</code></button>
+<button><code>cpu</code></button>
+<button><code>prim</code></button>
+<button><code>scene</code></button>
+<button><code>commit</code></button>
 </div>
-<div class="why">The committer and the ledger live in the delegate: it decides what goes into the change set. <code>device</code> only defines its shape.</div>
+<div class="why">The committer and the ledger live in <code>commit</code>: it decides what goes into the change set (<code>include/umbra/render/frontend/commit/ledger.h</code>). <code>prim</code> only defines its shape.</div>
 </div>
 
 <div class="q" data-correct="0">
 <div class="prompt">They want to change the tile size of the CPU device.</div>
 <div class="opts">
-<button><code>device/cpu</code></button>
-<button><code>device</code></button>
-<button><code>film</code></button>
+<button><code>cpu</code></button>
+<button><code>pipeline</code></button>
+<button><code>pixel</code></button>
 <button><code>integrator</code></button>
 </div>
-<div class="why">Tiles belong to the CPU device: the GPU has none, and the <code>device</code> contract knows nothing of them.</div>
+<div class="why">Tiles belong to the CPU device: the GPU has none, and the <code>Device</code> interface of <code>pipeline</code> knows nothing of them.</div>
 </div>
 
 <div class="q" data-correct="2">
-<div class="prompt">They want to write a new kind of render var into the EXR file.</div>
+<div class="prompt">They want to rename the channels of a render var's layer in the EXR file.</div>
 <div class="opts">
-<button><code>coordinator node</code></button>
+<button><code>run</code></button>
 <button><code>delegate</code></button>
-<button><code>render</code></button>
+<button><code>image</code></button>
 <button><code>movie</code></button>
 </div>
-<div class="why">Render products, vars and file writing belong to <code>render</code>, which the delegate and the coordinator node share.</div>
+<div class="why"><code>image</code> writes each product's EXR file, and names its channels (<code>include/umbra/coordinator/image/channels.h</code>). <code>run</code> only calls it.</div>
 </div>
 
 <h3>What does the lint say?</h3>
 
 <div class="q" data-correct="1">
-<div class="prompt"><code>coordinator node</code> now includes a header from <code>camera</code>, to compute the view. What happens?</div>
+<div class="prompt">A change makes <code>run</code> include a header of <code>camera</code>, to compute the view. What happens?</div>
 <div class="opts">
 <button>It passes, because <code>camera</code> is single-source and has no bridges.</button>
-<button>It fails: the coordinator node cannot reach rendering modules.</button>
-<button>It passes, as long as <code>camera</code> does not depend on the delegate.</button>
+<button>It fails: <code>coordinator</code> cannot reach the render backend.</button>
+<button>It passes, as long as <code>camera</code> does not reach Hydra.</button>
 <button>It fails only if <code>camera</code> depends on a bridge.</button>
 </div>
-<div class="why">ADR 0035: the coordinator node does not render. The render node sends it each product's view, at the commit.</div>
+<div class="why"><code>coordinator</code> includes nothing of <code>render</code> or <code>device</code> (ADR 0075): the coordinator node does not render (ADR 0035). The render node sends it each product's view, at the commit.</div>
 </div>
 
 <div class="q" data-correct="3">
-<div class="prompt"><code>light</code> now uses <code>ext::embree</code> directly. What happens?</div>
+<div class="prompt">A change makes <code>light</code> call <code>bridge::embree</code> directly. What happens?</div>
 <div class="opts">
-<button>It passes, because <code>ext::embree</code> depends only on <code>math</code>.</button>
+<button>It passes, because <code>bridge::embree</code> depends only on <code>base</code>.</button>
 <button>It passes, as long as only the CPU device uses that code.</button>
-<button>It fails only because <code>ext::embree</code> is not in <code>device</code>.</button>
-<button>It fails: single-source rendering code reaches a bridge.</button>
+<button>It fails only because <code>bridge::embree</code> is not in <code>contract</code>.</button>
+<button>It fails: the single-source render backend reaches a bridge.</button>
 </div>
-<div class="why">Single-source code cannot reach bridges, because nvcc compiles it too (ADR 0066). <code>ext::embree</code> itself reaches no rendering module.</div>
+<div class="why">The render backend reaches no bridge, because nvcc compiles it too (ADR 0066). The device backend <code>cpu</code> is the one that calls Embree.</div>
 </div>
 
 <h2>Recall · explain in your own words</h2>
@@ -186,18 +206,19 @@ For a contributor, this answers two questions: where does this code go, and what
 <textarea placeholder="Write from memory before you see the answer."></textarea>
 <button class="reveal">Show an answer</button>
 <div class="answer">
-<p>Each folder of <code>src/</code> is a module, a static CMake library in a layer, from <code>core</code> up to
-<code>apps/umbra</code>. A step of the flow belongs to the module that owns its concept: blocks and partial films to
-<code>remote</code>, the change set's contents to <code>delegate</code>, tiles to <code>device/cpu</code>. A module sees
-only its own headers and those of the modules it depends on. <code>python3 -m forge lint --only modules</code> rejects
-cycles, OpenUSD below the delegate, a coordinator node that reaches rendering, and rendering that reaches a bridge.</p>
+<p>A folder of <code>src/</code> is a group of modules, and each module is a static CMake library. A step of the flow
+belongs to the module that owns its concept: asking for blocks and sending partial films to <code>service</code>, the
+change set's contents to <code>commit</code>, tiles to <code>cpu</code>. A module sees only its own headers and those of
+the modules it depends on, and reaches only its own group and the groups under it.
+<code>python3 -m forge lint --only modules</code> rejects cycles, a group that reaches a group it does not stand on,
+Hydra outside the render frontend, and a render backend that reaches a bridge.</p>
 </div>
 </div>
 
 <div class="source">
 <strong>Primary source to read next:</strong>
 <a href="https://github.com/sergioffpc/umbra/blob/develop/docs/architecture.md#level-1-the-executable-and-its-modules">architecture §5, Level 1</a>:
-the diagram and the paragraph after it, “Each module is a static CMake library…”. It takes 5 minutes.
+the diagram, the paragraphs after it and the list of rules, up to the table of modules. It takes 5 minutes.
 </div>
 
 <p>Summary to review: <a href="../reference/map.html#modules">the umbra map, modules section</a>.</p>

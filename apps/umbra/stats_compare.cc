@@ -28,17 +28,17 @@
 #include "stats_fields.h"
 #include "stats_files.h"
 #include "stats_io.h"
-#include "umbra/core/error.h"
-#include "umbra/core/number_format.h"
-#include "umbra/core/safety.h"
-#include "umbra/ext/json/json.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/number_format.h"
 
 namespace umbra::stats {
 namespace {
 
-using ::umbra::ext::json::Array;
-using ::umbra::ext::json::Object;
-using ::umbra::ext::json::Value;
+using ::umbra::base::bridge::json::Array;
+using ::umbra::base::bridge::json::Object;
+using ::umbra::base::bridge::json::Value;
 
 // The share of a change beyond which a phase is marked: 5%.
 constexpr double kMarkedShare = 0.05;
@@ -207,8 +207,8 @@ void AddPeakRss(Lines& lines, const FrameFigures& was,
     return;
   }
   lines.Add(1, "peak RSS",
-            Was(core::FormatBytes(*now.peak_rss_bytes),
-                core::FormatBytes(*was.peak_rss_bytes),
+            Was(base::diagnostic::FormatBytes(*now.peak_rss_bytes),
+                base::diagnostic::FormatBytes(*was.peak_rss_bytes),
                 Change(static_cast<double>(*now.peak_rss_bytes),
                        static_cast<double>(*was.peak_rss_bytes))) +
                 ", coordinator node");
@@ -219,7 +219,8 @@ void AddPeakRss(Lines& lines, const FrameFigures& was,
 std::string IoFigureText(const IoFigure& was, const IoFigure& now) {
   if (now.bytes.has_value() && was.bytes.has_value() &&
       (*now.bytes > 0 || *was.bytes > 0)) {
-    return Was(core::FormatBytes(*now.bytes), core::FormatBytes(*was.bytes),
+    return Was(base::diagnostic::FormatBytes(*now.bytes),
+               base::diagnostic::FormatBytes(*was.bytes),
                Change(static_cast<double>(*now.bytes),
                       static_cast<double>(*was.bytes)));
   }
@@ -278,8 +279,8 @@ void AddDevices(Lines& lines, const Value& base, const Value& current) {
     }
     lines.Add(0, std::format("Device {}", device.name));
     lines.Add(1, "rate",
-              Was(core::FormatRate(device.rate, "passes"),
-                  core::FormatRate(before->rate, "passes"),
+              Was(base::diagnostic::FormatRate(device.rate, "passes"),
+                  base::diagnostic::FormatRate(before->rate, "passes"),
                   Change(device.rate, before->rate)));
     lines.Add(1, "waiting", DurationsCompared(device.waiting, before->waiting));
   }
@@ -493,7 +494,7 @@ void AddFrames(Lines& lines, std::span<const FramePair> pairs) {
 // The time code of the frame that `report` reports, as its report gives
 // it: a number, or null for the default time.
 Value TimeCodeOf(const Value& report) {
-  const Value* const frame = ext::json::Find(report, "frame");
+  const Value* const frame = base::bridge::json::Find(report, "frame");
   return frame == nullptr ? Value() : *frame;
 }
 
@@ -514,7 +515,7 @@ Object FiguresJson(const FrameFigures& figures) {
       {.name = "commit_seconds", .value = figures.commit},
       {.name = "peak_rss_bytes", .value = BytesJson(figures.peak_rss_bytes)},
   };
-  for (ext::json::Member& member : IoMembers(figures.io)) {
+  for (base::bridge::json::Member& member : IoMembers(figures.io)) {
     members.push_back(std::move(member));
   }
   return members;
@@ -529,7 +530,7 @@ Value TotalsJson(const Value& report, const FrameFigures& sum,
       {.name = "run", .value = run == nullptr ? Value() : *run},
       {.name = "frames", .value = frames},
   };
-  for (ext::json::Member& member : FiguresJson(sum)) {
+  for (base::bridge::json::Member& member : FiguresJson(sum)) {
     members.push_back(std::move(member));
   }
   return members;
@@ -555,9 +556,9 @@ Value OnlyInJson(std::span<const FrameFile> frames,
 }
 
 // The error for runs that share no frame, naming each run's frames.
-core::Error NoFrameShared(std::span<const FrameFile> base,
-                          std::span<const FrameFile> current) {
-  return {core::ErrorCode::kInvalidArgument,
+base::core::Error NoFrameShared(std::span<const FrameFile> base,
+                                std::span<const FrameFile> current) {
+  return {base::core::ErrorCode::kInvalidArgument,
           std::format("stats: the runs share no frame; the base has {}, and "
                       "this run has {}",
                       OnlyIn(base, current), OnlyIn(current, base))};
@@ -565,7 +566,7 @@ core::Error NoFrameShared(std::span<const FrameFile> base,
 
 }  // namespace
 
-std::expected<std::string, core::Error> CompareText(
+std::expected<std::string, base::core::Error> CompareText(
     std::span<const FrameFile> base, std::span<const FrameFile> current) {
   const std::vector<FramePair> pairs = PairsOf(base, current);
   if (pairs.empty()) {
@@ -583,7 +584,7 @@ std::expected<std::string, core::Error> CompareText(
   return lines.Take();
 }
 
-std::expected<ext::json::Value, core::Error> ComparedReport(
+std::expected<Value, base::core::Error> ComparedReport(
     std::span<const FrameFile> base, std::span<const FrameFile> current) {
   const std::vector<FramePair> pairs = PairsOf(base, current);
   if (pairs.empty()) {

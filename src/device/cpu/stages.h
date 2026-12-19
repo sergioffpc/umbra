@@ -13,8 +13,8 @@
 
 #include "paths.h"
 #include "render.h"
-#include "umbra/core/safety.h"
-#include "umbra/device/film_layout.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/contract/film/film_layout.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -26,8 +26,8 @@ namespace umbra::device::cpu::internal {
 // is the calling thread's own path buffer. What it held before does not
 // matter.
 void RenderTile(const RenderState& state, PathBuffer& paths,
-                const device::PixelWindow& tile, std::span<float> film)
-    [[clang::nonblocking]];
+                const contract::product::PixelWindow& tile,
+                std::span<float> film) [[clang::nonblocking]];
 
 }  // namespace umbra::device::cpu::internal
 
