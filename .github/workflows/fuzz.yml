@@ -134,11 +134,16 @@ jobs:
       matrix:
         sanitizer: [address, undefined]
     steps:
+      # Every target is kept. To drop the targets a pull request does not
+      # affect, ClusterFuzzLite reads a coverage report, which no job here
+      # writes. Its search for one lists the repository's artifacts. It may
+      # request pages until the API's rate limit, which every workflow shares.
       - name: Build the fuzz targets
         uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
           language: c++
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          keep-unaffected-fuzz-targets: true
           sanitizer: ${{ matrix.sanitizer }}
 
       # Two minutes in all, shared by the targets.
