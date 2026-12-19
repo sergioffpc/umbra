@@ -37,7 +37,6 @@
 #include <benchmark/benchmark.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -54,6 +53,7 @@
 #include "in_memory_transport.h"
 #include "micro.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -74,8 +74,6 @@ enum class Medium : std::uint8_t {
   kLoopback,
 };
 
-// The loopback address, 127.0.0.1.
-constexpr std::array<std::uint8_t, 4> kLoopbackAddress = {127, 0, 0, 1};
 // How long the case waits for the loopback's handshake.
 constexpr std::chrono::seconds kHandshakeWait{10};
 // How long one Receive waits before it looks again. A transport in memory
@@ -113,15 +111,15 @@ std::expected<Ends, Error> Open(Medium medium) {
     ends.peer = std::move(pair.coordinator_node);
     return ends;
   }
-  auto listener = TcpListener::Open({.address = kLoopbackAddress, .port = 0});
+  auto listener = TcpListener::Open({.address = kLoopback, .port = kAnyPort});
   if (!listener.has_value()) {
     return std::unexpected(listener.error());
   }
   ends.listener = std::move(*listener);
-  const std::uint16_t port = ends.listener->port();
+  const base::quantity::Port port = ends.listener->port();
   auto dialed = std::async(std::launch::async, [port] {
     TcpDialer dialer;
-    return dialer.Connect({.address = kLoopbackAddress, .port = port});
+    return dialer.Connect({.address = kLoopback, .port = port});
   });
   auto accepted = ends.listener->Accept(kHandshakeWait);
   auto render_node = dialed.get();
